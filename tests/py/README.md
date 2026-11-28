@@ -1,7 +1,15 @@
-This is a testing project based on `pytest`. Overall it is a standard python project.
+# Python integration tests
 
-Prerequisites:
+Run the suite with Python 3.11 and a built node executable.
 
-- python 3.8+ - this is the version used in the initial development, the actual minimal version may be lower
+```sh
+./run.sh --node_executable_path=/build/bin/taraxad
+```
 
-Run `./run.sh` to setup the environment (install dependencies, etc.) and run all tests.
+Set `PYTHON_BIN` to select a Python 3.11 executable. The runner reuses the virtual environment when the interpreter and requirements match. Use `./run.sh --setup-only` to install the Python dependencies.
+
+The Solidity JSON-RPC case downloads a checksum-verified compiler on Linux x86-64. Set `SOLCX_BINARY_PATH` to select its cache directory. The recovery case uses checked-in bytecode and can run independently.
+
+```sh
+./run.sh --collect-only tests/test_concrete_root_recovery.py --node_executable_path=/build/bin/taraxad
+```
