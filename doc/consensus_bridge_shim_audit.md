@@ -119,7 +119,7 @@ retain concrete state and prune consensus history through the production Rust st
 | Consumer path | Named client family | Removal condition |
 | --- | --- | --- |
 | `libraries/core_libs/consensus/include/consensus/consensus_application.hpp` | Application bootstrap/process host | Delete include when no application-root/host handle crosses CXX. |
-| `libraries/core_libs/consensus/src/application/consensus_host_ports.cpp` | Application host, signing, transport, EVM, observer | Delete declarations with their exact physical leaves. |
+| `libraries/core_libs/consensus/src/application/consensus_host_ports.cpp` | Application host, digest signing, transport, observer | Delete declarations with their exact physical leaves. |
 | `libraries/core_libs/network/graphql/include/graphql/block.hpp` | Public reads | Delete include when GraphQL block formatting moves native. |
 | `libraries/core_libs/network/graphql/include/graphql/query.hpp` | Public reads | Delete include when GraphQL query formatting moves native. |
 | `libraries/core_libs/network/graphql/include/graphql/transaction.hpp` | Public reads/submission | Delete include when GraphQL transaction formatting/mutation moves native. |
@@ -170,7 +170,7 @@ table. Delete its row in the same change that deletes the surface.
 
 ## Reduction review at `14468cd6d`
 
-The guard counts 4,490 Rust bridge lines, 72 functions exported from Rust, 120 carriers and seven opaque handles.
+At the start of the review, the guard counted 4,490 Rust bridge lines, 72 functions exported from Rust, 120 carriers and seven opaque handles.
 Its zero shim-line result applies to the consensus shim directory. The network facade alone has 1,192 C++
 implementation lines and a 655-line header. The 30 Rust-mode tarcap handler headers and sources add 1,771 lines.
 The guard also excludes the native-config crate and counts direct generated-header consumers only. Track release
@@ -183,18 +183,54 @@ exports, test-only exports, reverse C++ calls and handwritten adapter lines on b
 | 3 | Narrow transaction submission to signed bytes once historical admission policy has a test owner. | C++ currently supplies five policy/head fields for historical submission. Production already derives them under its mutation guard. Remove those fields from public submission and network transaction input, with their C++ setup and Rust conversions. | Verify submission and network ingress at a changing head, fee and chain checks, duplicate handling, slashing submission and transaction observation. |
 | 4 | Migrate public read clients by endpoint family. Start with a family whose last C++ formatter can move in the same change. | The query declaration and conversion files total 1,336 Rust lines. Their 33 named query operations serve RPC, GraphQL, stats, plugins and network clients. A migrated endpoint saves a carrier only after the final consumer releases it. | Compare external responses for current and historical blocks, missing data and errors. Exercise shared GraphQL and RPC reads and repeat current-height block, balance and receipt checks after restart. |
 
-For the first slice, compare the four adjacent [vote facade methods](../libraries/core_libs/network/src/consensus_network_api.cpp)
-with the [Rust member conversions](../rust/crates/rustaxa-bridge/src/network/votes.rs). The single-vote handler can
-advance peer height and relay the original signed packet. The bundle handler relays the bytes selected by Rust.
-Preserve both behaviors. Peer snapshots, socket sends, disconnects, cache updates and executor acknowledgements still
-have C++ owners. A broader transport reduction requires migrating those owners or keeping a narrow physical executor.
+## Reduction results
 
-The [historical factory](../libraries/core_libs/consensus/src/application/consensus_application.cpp) opens StateAPI.
-The [production factory](../libraries/app/src/production_consensus_application.cpp) opens the qualified Rust owner.
-Native network tests, the external-EVM tests, and the storage conformance runner still need historical construction
-or its bridge. The production integration fixture already has feature-gated exports. Fresh production startup and
-operator rebuild are separate roadmap decisions. Neither is a prerequisite for using a seeded production pair in tests.
+| Measured surface | Before | After |
+| --- | ---: | ---: |
+| Rust bridge source lines, including fixture code | 4,490 | 3,766 |
+| Rust functions exported through CXX, including fixtures | 72 | 72 |
+| C++ callbacks declared through CXX, including fixtures | 21 | 14 |
+| CXX structs and enums | 120 | 90 |
+| Opaque handles, including the historical fixture | 7 | 7 |
+| Non-test C++ files that directly include a generated header | 16 | 14 |
 
-The production process still supplies interruptible wait/stop, wallet signing and VRF proofs, and tarcap transport.
-Remove these reverse calls as their physical owners move. Preserve independent query and network client lifetimes.
-For each slice, compare release and test surfaces and lower the inventory budget after verifying the last caller.
+Rust owns wallet VRF custody, identity checks and proof generation. The App releases its configuration keys after
+opening the signer. The CLI consumes the VRF option and clears its process arguments. The C++ digest signer remains
+in use for node signatures. Two-wallet vectors compare all 80 proof bytes and all 64 output bytes with C++.
+
+Tarcap consumes terminal vote results and ordered slashing actions. A duplicate followed by a new vote preserved
+the original 193 relay bytes. Transaction submission takes signed bytes and the Rust mutation owner selects the
+admission policy at the observed head. The network and account fixtures now exercise a seeded production owner.
+
+RPC uses Rust formatters for pillar responses, PBFT schedules and previous-certificate votes. WebSocket delivery
+uses the same PBFT schedule as HTTP. A certificate vote preserves its original signature bytes for the response.
+The fixture archive retains five Rust exports and two reverse calls for tests. The daemon links the production archive.
+
+### Remaining ownership boundaries
+
+- Tarcap owns peer sockets, protocol versions, packet sealing, lane locks and effect acknowledgements. Removing
+  this part of the network facade requires a transport owner that can perform those operations in order.
+- GraphQL resolvers, Ethereum RPC, stats and plugins still consume typed block, transaction and account reads.
+  Retire each shared carrier after migrating its last reader. GraphQL field selection and trace errors require
+  client-level checks.
+- The process host still owns node digest signing, interruptible waits, shutdown and public event dispatch.
+  Each reverse call can disappear when its physical operation moves.
+- The fixture owner still checks StateAPI recovery and generates the historical storage transcript. Removing
+  the fixture requires replacement coverage for exact bytes, failed discard and epoch mismatch.
+
+### Validation results
+
+- The locked workspace run with all features passed 2,325 tests. One test requires a separately copied mainnet
+  snapshot and was ignored. The source-size audit, bridge inventory and configured C++ static check passed.
+- The C++ reference and Rust signer produced identical proof and output bytes for both wallets. Both supported
+  VRF command-line forms opened the qualified database and cleared the key from the running daemon's arguments.
+- Two starts of the qualified daemon matched the captured responses for blocks, balances, transactions, receipts,
+  pillar blocks, PBFT schedules and previous-certificate votes. All 20 Debug HTTP response bodies matched exactly.
+  Eleven WebSocket notifications matched the baseline, including the order of finalized-DAG, full PBFT and hash events.
+- The storage bridge passed all four tests and its transcript matched the retained C++ reference. The release symbol
+  check excluded the retired VRF callback, historical factory and recovery hooks.
+- The offline App, owner and concurrent lifecycle tests passed. All three affected native RPC tests passed.
+  The network test verified effect scope and acknowledgements.
+- Fourteen of the fifteen native consensus tests passed. The markerless rebuild test still stops at
+  `PRODUCTION_PRIMARY_PATH_MISSING` as it did before this work. The rebuild assertions and the separate fresh
+  startup work remain in the [rewrite plan](../PLAN.md).

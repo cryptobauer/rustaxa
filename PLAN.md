@@ -168,7 +168,8 @@ With `RUSTAXA_ENABLE` enabled, `App::init` calls `createQualifiedProductionAppli
 The C++ adapter validates the selected node configuration and passes it and the concrete store path to
 `create_production_application`. The Rust bridge constructs the production variant of
 `BridgeConsensusApplication` with `ProductionApplication::open_existing`.
-The historical consensus factory that binds a C++ `ExternalEvmStateOwner` uses a separate backend.
+Only fixture executables link the historical consensus factory. StateAPI recovery and storage conformance retain
+that backend. The daemon links a separate production archive.
 Preserve the pure-C++ reference configuration for parity and upstream synchronization.
 
 The Rust owner opens the existing primary RocksDB store under `db/` and the concrete store under `state_db/`.
@@ -215,8 +216,9 @@ Preserve these constraints when changing execution or publication:
 Rust owns PBFT period, round and step progression, proposal selection, certificate weight, vote admission,
 sync intake, DAG and transaction state, reward planning, pillar state, persistence decisions, and recovery.
 It chooses network admission, ordering, and egress effects using canonical payloads. Tarcap performs packet
-wrapping, physical transmission, lane scheduling, and peer actions. The process host supplies timers, signing
-and VRF custody, lifecycle mechanics, and public event delivery.
+wrapping, physical transmission, lane scheduling, and peer actions. The Rust execution owner holds the wallet VRF
+keys and generates and verifies proofs. The process host supplies timers, node digest signing, lifecycle mechanics,
+and public event delivery.
 
 Keep cross-service lock ordering explicit. Release native locks across external work and check the matching
 operation identity and result before advancing state. Preserve duplicate-report handling, cancellation, and
