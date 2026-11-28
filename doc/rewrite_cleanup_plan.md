@@ -4,7 +4,7 @@ Remove obsolete rewrite work, reduce the maintained C++ interface, and bring eve
 
 ## Execution status
 
-All six cleanup milestones are complete. The remaining product decisions and baseline test failures are listed under [Open work and evidence](#open-work-and-evidence).
+All six cleanup milestones are complete. Follow-up work is tracked in the [second-pass cleanup backlog](rewrite_cleanup_backlog.md). The remaining product decisions and baseline test failures are listed under [Open work and evidence](#open-work-and-evidence).
 
 The source-size backlog fell from 117 to zero across 1,127 tracked source files. The largest source under `rust/` is 19,997 bytes. All 38 tracked JSON fixtures and the workspace lockfile retain their original bytes. No source path needs a size exemption. Run `make audit-rust-file-size` to repeat the measurement on the Git index.
 
