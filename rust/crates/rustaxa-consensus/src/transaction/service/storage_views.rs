@@ -29,10 +29,10 @@ fn transaction_service_transaction_view_source_from_sidecar_transaction_source(
     source: u8,
 ) -> Result<u8> {
     match source {
-        crate::transaction_manager::TransactionManagerSidecarLookup::SOURCE_NON_FINALIZED => {
+        crate::transaction::manager::TransactionManagerSidecarLookup::SOURCE_NON_FINALIZED => {
             Ok(TM_TRANSACTION_VIEW_SOURCE_NON_FINALIZED_SIDECAR)
         }
-        crate::transaction_manager::TransactionManagerSidecarLookup::SOURCE_RECENTLY_FINALIZED => {
+        crate::transaction::manager::TransactionManagerSidecarLookup::SOURCE_RECENTLY_FINALIZED => {
             Ok(TM_TRANSACTION_VIEW_SOURCE_RECENTLY_FINALIZED_SIDECAR)
         }
         _ => Err(anyhow!("TM_TRANSACTION_VIEW_UNKNOWN_SIDECAR_SOURCE")),

@@ -28,10 +28,10 @@ use crate::sortition::{
     PeriodEfficiencyCounts, SortitionConfig, SortitionParamsChange, SortitionService,
     SortitionServiceGuard, calculate_dag_efficiency,
 };
-use crate::transaction_manager::TransactionManagerVerifyTransactionFact;
-use crate::transaction_packing_service::{TransactionPackingEstimate, TransactionPackingOwner};
-use crate::transaction_queue::TransactionQueueEntry;
-use crate::transaction_service::{
+use crate::transaction::manager::TransactionManagerVerifyTransactionFact;
+use crate::transaction::packing::{TransactionPackingEstimate, TransactionPackingOwner};
+use crate::transaction::queue::TransactionQueueEntry;
+use crate::transaction::service::{
     DagTransactionSaveInput, TransactionService, TransactionServiceAccountNonceFact,
     TransactionServiceAdmissionReport, TransactionServiceConfig, TransactionServiceEstimateRequest,
     TransactionServiceFinalChainAdmissionFact, TransactionServiceFinalizedFilterRequest,

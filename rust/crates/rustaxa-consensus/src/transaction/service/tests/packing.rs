@@ -1,7 +1,7 @@
 use super::*;
 
-fn pack_parameters() -> crate::dag_service::DagProposerPackParameters {
-    crate::dag_service::DagProposerPackParameters {
+fn pack_parameters() -> crate::dag::service::DagProposerPackParameters {
+    crate::dag::service::DagProposerPackParameters {
         weight_limit: 63_000,
         proposal_period: 7,
         total_transaction_shards: 1,

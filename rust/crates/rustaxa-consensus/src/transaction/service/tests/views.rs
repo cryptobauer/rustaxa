@@ -34,7 +34,7 @@ fn runtime_lookup_transaction_views_enforces_source_precedence_and_bounds() -> R
     runtime
         .queue
         .insert(
-            crate::transaction_queue::TransactionQueueEntry {
+            crate::transaction::queue::TransactionQueueEntry {
                 hash: ethereum_types::H256::from_low_u64_be(1),
                 sender: ethereum_types::H160::from_low_u64_be(11),
                 nonce: U256::zero(),

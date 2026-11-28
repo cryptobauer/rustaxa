@@ -1,7 +1,7 @@
 //! Restores the transaction queue, serves bounded reads, and coordinates admission, packing, and durable finalization.
 
 use crate::gas_pricer::{GasPriceOracle, GasPricerConfig};
-use crate::transaction_manager::{
+use crate::transaction::manager::{
     DagTransactionSaveFact, FinalizedTransactionFilterFact, FinalizedTransactionFilterPlan,
     FinalizedTransactionStatusFact, FinalizedTransactionStatusPlan,
     TransactionManagerInsertTransactionFact, TransactionManagerInsertTransactionStatus,
@@ -12,16 +12,16 @@ use crate::transaction_manager::{
     plan_insert_transaction, plan_transactions_from_dag_block, plan_validated_insert,
     plan_verify_not_finalized_transactions, plan_verify_transaction,
 };
-use crate::transaction_packing_service::{
+use crate::transaction::packing::{
     TransactionPackingCandidate, TransactionPackingEffect, TransactionPackingEstimate,
     TransactionPackingEstimateRequest, TransactionPackingOwner, TransactionPackingRequest,
     TransactionPackingSelection, TransactionPackingService,
 };
-use crate::transaction_queue::{
+use crate::transaction::queue::{
     TransactionQueue, TransactionQueueDemoteStatus, TransactionQueueEntry,
     TransactionQueueInsertStatus,
 };
-use crate::transaction_storage::{
+use crate::transaction::storage::{
     NonFinalizedTransactionStoragePayload, STORED_TRANSACTION_SOURCE_FINALIZED_REGULAR,
     STORED_TRANSACTION_SOURCE_FINALIZED_SYSTEM, STORED_TRANSACTION_SOURCE_MISSING,
     STORED_TRANSACTION_SOURCE_PENDING, StoredTransactionLookupRequest,
@@ -45,9 +45,9 @@ mod admission;
 mod dag_storage;
 mod finalization;
 mod gas;
+mod owner;
 mod packing;
 mod recovery;
-mod service;
 mod storage_views;
 #[cfg(test)]
 mod tests;

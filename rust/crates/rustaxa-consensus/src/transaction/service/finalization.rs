@@ -181,7 +181,7 @@ impl TransactionServiceState {
             .map(|sender| {
                 let (account_found, account_nonce) =
                     supplied.get(&sender).copied().unwrap_or_default();
-                crate::transaction_queue::TransactionQueueAccountNonceFact {
+                crate::transaction::queue::TransactionQueueAccountNonceFact {
                     sender,
                     account_found,
                     account_nonce,

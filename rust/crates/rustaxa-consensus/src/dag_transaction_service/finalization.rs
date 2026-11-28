@@ -47,7 +47,7 @@ pub(crate) struct OwnerDagSuccessor {
     prior_anchor: H256,
     prior_transaction_count: u64,
     pub(super) dag: crate::dag::DagManagerState,
-    pub(super) transactions: crate::transaction_service::PreparedFinalizedTransactionUpdate,
+    pub(super) transactions: crate::transaction::service::PreparedFinalizedTransactionUpdate,
     pub(super) gas_prices: Vec<U256>,
 }
 
@@ -110,7 +110,7 @@ impl DagTransactionService {
         let (next_dag, plan) =
             dag.prepare_finalized_order_state(anchor, period, &order, anchor_level)?;
         let facts =
-            crate::transaction_service::finalized_status_facts_from_period_data(period_data_rlp)?;
+            crate::transaction::service::finalized_status_facts_from_period_data(period_data_rlp)?;
         let finalized = facts.iter().map(|fact| fact.hash).collect::<Vec<_>>();
         let gas_prices = facts
             .iter()

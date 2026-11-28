@@ -232,7 +232,7 @@ impl TransactionServiceState {
             .map(|lookup| {
                 let found = lookup.found
                     && lookup.source
-                        == crate::transaction_manager::TransactionManagerSidecarLookup::SOURCE_NON_FINALIZED;
+                        == crate::transaction::manager::TransactionManagerSidecarLookup::SOURCE_NON_FINALIZED;
                 Ok(TransactionServiceTransactionView {
                     input_index: lookup.input_index,
                     hash: lookup.hash.0,

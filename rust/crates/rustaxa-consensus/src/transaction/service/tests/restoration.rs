@@ -266,7 +266,7 @@ fn pool_bid_respects_queue_limit_and_oracle_floor() -> Result<()> {
         runtime
             .queue
             .insert(
-                crate::transaction_queue::TransactionQueueEntry {
+                crate::transaction::queue::TransactionQueueEntry {
                     hash: ethereum_types::H256::from_low_u64_be(1),
                     sender: ethereum_types::H160::from_low_u64_be(1),
                     nonce: ethereum_types::U256::zero(),
@@ -282,7 +282,7 @@ fn pool_bid_respects_queue_limit_and_oracle_floor() -> Result<()> {
         runtime
             .queue
             .insert(
-                crate::transaction_queue::TransactionQueueEntry {
+                crate::transaction::queue::TransactionQueueEntry {
                     hash: ethereum_types::H256::from_low_u64_be(2),
                     sender: ethereum_types::H160::from_low_u64_be(2),
                     nonce: ethereum_types::U256::zero(),

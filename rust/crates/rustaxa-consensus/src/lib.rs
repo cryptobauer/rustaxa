@@ -40,11 +40,7 @@ pub mod pillar_votes;
 pub mod rewards_stats;
 pub mod slashing;
 pub mod sortition;
-pub mod transaction_manager;
-pub mod transaction_packing_service;
-pub mod transaction_queue;
-pub mod transaction_service;
-pub mod transaction_storage;
+pub mod transaction;
 pub(crate) mod vdf_executor;
 pub mod verified_votes;
 
@@ -276,28 +272,32 @@ pub use slashing::{
     SlashingProofService, SlashingSubmitterFact, SlashingSubmitterIdentity,
     SlashingTransactionEffect,
 };
-pub use transaction_manager::{
+pub use transaction::manager::{
     DagTransactionSaveFact, DagTransactionSavePayload, DagTransactionSavePlan,
     TransactionPackCandidate, TransactionPackCandidateDecision, TransactionPackEstimate,
     TransactionPackEstimateOutcome, TransactionPackingPlanner, plan_transactions_from_dag_block,
 };
-pub use transaction_packing_service::{
+pub use transaction::packing::{
     TransactionPackingCacheIntent, TransactionPackingCandidate, TransactionPackingDemotionIntent,
     TransactionPackingEffect, TransactionPackingEstimate, TransactionPackingEstimateRequest,
     TransactionPackingOwner, TransactionPackingRequest, TransactionPackingSelection,
     TransactionPackingService, TransactionPackingStep,
 };
-pub use transaction_queue::TransactionQueue;
-pub use transaction_service::{
+pub use transaction::queue::TransactionQueue;
+pub use transaction::service::{
     DAG_TRANSACTION_SERVICE_TRANSACTION_LOCK_POISONED, TransactionService,
     TransactionServiceConfig, TransactionServiceGuard, TransactionServiceState,
 };
-pub use transaction_storage::{
+pub use transaction::storage::{
     NonFinalizedTransactionRecoveryEntry, NonFinalizedTransactionStoragePayload,
     STORED_TRANSACTION_SOURCE_FINALIZED_REGULAR, STORED_TRANSACTION_SOURCE_FINALIZED_SYSTEM,
     STORED_TRANSACTION_SOURCE_MISSING, STORED_TRANSACTION_SOURCE_PENDING, StoredTransactionLookup,
     StoredTransactionLookupRequest, load_non_finalized_recovery_entries, load_stored_transactions,
     save_non_finalized_transactions, save_transaction_count, transaction_finalized,
+};
+pub use transaction::{
+    manager as transaction_manager, packing as transaction_packing_service,
+    queue as transaction_queue, service as transaction_service, storage as transaction_storage,
 };
 pub use verified_votes::{VerifiedVotes, VerifiedVotesCleanupPlan};
 

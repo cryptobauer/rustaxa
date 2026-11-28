@@ -87,7 +87,7 @@ impl DagTransactionService {
     pub fn transaction_filter_non_finalized(
         &self,
         requests: Vec<TransactionServiceFinalizedFilterRequest>,
-    ) -> Result<crate::transaction_manager::FinalizedTransactionFilterPlan> {
+    ) -> Result<crate::transaction::manager::FinalizedTransactionFilterPlan> {
         self.transaction.filter_non_finalized(requests)
     }
 

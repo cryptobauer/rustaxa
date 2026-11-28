@@ -35,7 +35,7 @@ use crate::dag::{
 };
 use crate::pbft_chain::restore_pbft_chain_from_storage;
 use crate::sortition::{SortitionParams, VdfParams, VrfParams};
-use crate::transaction_packing_service::TransactionPackingSelection;
+use crate::transaction::packing::TransactionPackingSelection;
 use anyhow::{Context, Result, anyhow, ensure};
 use ethereum_types::H256;
 use rustaxa_storage::Storage;

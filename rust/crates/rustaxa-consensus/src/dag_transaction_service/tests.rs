@@ -36,9 +36,9 @@ use crate::sortition::{
     HUNDRED_PERCENT, SortitionParams, SortitionParamsChange, VdfParams, VrfParams,
 };
 
-use crate::transaction_queue::TransactionQueueEntry;
+use crate::transaction::queue::TransactionQueueEntry;
 
-use crate::transaction_service::{
+use crate::transaction::service::{
     TM_TRANSACTION_VIEW_SOURCE_NON_FINALIZED_SIDECAR, TM_TRANSACTION_VIEW_SOURCE_QUEUE,
 };
 

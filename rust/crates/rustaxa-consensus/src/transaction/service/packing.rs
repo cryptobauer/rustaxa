@@ -70,12 +70,12 @@ impl TransactionServiceState {
     pub(crate) fn prepare_proposer_pack(
         &mut self,
         owner: TransactionPackingOwner,
-        params: crate::dag_service::DagProposerPackParameters,
+        params: crate::dag::service::DagProposerPackParameters,
         min_transaction_gas: u64,
         estimate_gas_limit: u64,
         last_block_number: u64,
     ) -> Result<TransactionServiceProposerPackPrepared> {
-        let crate::dag_service::DagProposerPackParameters {
+        let crate::dag::service::DagProposerPackParameters {
             weight_limit,
             proposal_period,
             total_transaction_shards: total_shards,
@@ -185,7 +185,7 @@ impl TransactionServiceState {
 
 fn apply_packing_step_effects(
     runtime: &mut TransactionServiceState,
-    step: &crate::transaction_packing_service::TransactionPackingStep,
+    step: &crate::transaction::packing::TransactionPackingStep,
     cache_context: &'static str,
 ) -> Result<(Vec<TransactionPackingSelection>, Vec<H256>)> {
     let mut next_queue = runtime.queue.clone();

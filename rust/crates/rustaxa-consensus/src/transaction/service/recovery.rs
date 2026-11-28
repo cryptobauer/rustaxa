@@ -113,14 +113,14 @@ impl TransactionServiceState {
 
     pub(super) fn recover_non_finalized_read_only(&mut self) -> Result<u64> {
         let entries =
-            crate::transaction_storage::read_non_finalized_recovery_entries(&self.storage)
+            crate::transaction::storage::read_non_finalized_recovery_entries(&self.storage)
                 .context("TM_NONFINALIZED_RECOVERY_STORAGE")?;
         self.restore_non_finalized_entries(entries)
     }
 
     fn restore_non_finalized_entries(
         &mut self,
-        entries: Vec<crate::transaction_storage::NonFinalizedTransactionRecoveryEntry>,
+        entries: Vec<crate::transaction::storage::NonFinalizedTransactionRecoveryEntry>,
     ) -> Result<u64> {
         let mut recovered = Vec::with_capacity(entries.len());
         for entry in entries {

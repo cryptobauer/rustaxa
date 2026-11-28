@@ -6,10 +6,10 @@
 //! transaction application owner; this service returns typed intents for those
 //! effects and never exposes its state or lock guard.
 
-use crate::transaction_manager::{
+use crate::transaction::manager::{
     TransactionPackCandidate, TransactionPackEstimate, TransactionPackingPlanner,
 };
-use crate::transaction_queue::TransactionQueueEntry;
+use crate::transaction::queue::TransactionQueueEntry;
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use ethereum_types::H256;
 use std::sync::{Mutex, MutexGuard};

@@ -50,8 +50,8 @@ pub struct PublicTransactionSubmissionReport {
     pub transaction_hash: H256,
     pub accepted: bool,
     pub message: String,
-    pub verification_status: crate::transaction_manager::TransactionManagerVerifyTransactionStatus,
-    pub queue_status: Option<crate::transaction_queue::TransactionQueueInsertStatus>,
+    pub verification_status: crate::transaction::manager::TransactionManagerVerifyTransactionStatus,
+    pub queue_status: Option<crate::transaction::queue::TransactionQueueInsertStatus>,
     pub transaction_observed: bool,
 }
 
