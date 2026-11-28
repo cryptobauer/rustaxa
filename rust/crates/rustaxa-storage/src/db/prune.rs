@@ -89,14 +89,13 @@ pub struct LightHistoryPruneReport {
     pub rebuilt_secondary_indexes: bool,
 }
 
-/// Item returned by the database iterator.
-/// Key and Value are boxed slices.
 impl Storage {
     /// Atomically removes finalized light-node history below explicit period and DAG-level cutoffs.
     ///
     /// The operation owns the complete RocksDB batch, including bulk period rows and their transaction,
-    /// DAG, PBFT, and receipt reverse indexes. Level zero is a valid no-DAG-deletion cutoff. A retry with
-    /// the same cutoffs is idempotent and reports `changed = false` after the first successful commit.
+    /// DAG, PBFT, and receipt reverse indexes. It retains the genesis lambda and the closest lambda
+    /// checkpoint at or before the period cutoff. Level zero leaves DAG-level indexes intact. A retry
+    /// with the same cutoffs is idempotent and reports `changed = false` after the first successful commit.
     pub fn prune_light_history(
         &self,
         request: LightHistoryPruneRequest,
@@ -172,7 +171,6 @@ impl Storage {
             Column::PeriodData,
             Column::PillarBlock,
             Column::FinalChainReceiptByPeriod,
-            Column::PeriodLambda,
         ] {
             self.batch_delete_range_raw(
                 &mut batch,
@@ -180,6 +178,26 @@ impl Storage {
                 &first_period.to_le_bytes(),
                 &request.end_period_exclusive.to_le_bytes(),
             )?;
+        }
+        if let Some((key, _)) = self.db.get_at_or_before(
+            Column::PeriodLambda,
+            &request.end_period_exclusive.to_le_bytes(),
+        )? {
+            let checkpoint = decode_u64(&key, Column::PeriodLambda.name())?;
+            if checkpoint > request.end_period_exclusive {
+                return Err(StorageError::Read(
+                    "LIGHT_HISTORY_PRUNE_PERIOD_LAMBDA_OUTSIDE_CUTOFF".into(),
+                )
+                .into());
+            }
+            if checkpoint > 1 {
+                self.batch_delete_range_raw(
+                    &mut batch,
+                    Column::PeriodLambda,
+                    &1_u64.to_le_bytes(),
+                    &key,
+                )?;
+            }
         }
         if request.first_retained_dag_level > 0 {
             self.batch_delete_range_raw(

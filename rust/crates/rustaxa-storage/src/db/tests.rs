@@ -392,6 +392,59 @@ fn light_history_prune_is_atomic_idempotent_and_survives_reopen() {
 }
 
 #[test]
+fn light_history_prune_keeps_sparse_lambda_until_a_later_cutoff() -> Result<()> {
+    let (path, storage) = storage_at("light_history_sparse_lambda");
+    let period_data = period_data_with_transactions(&[]);
+    for period in 1..=5 {
+        storage.period().write(period, &period_data)?;
+    }
+    for (period, lambda) in [(0, 500), (1, 800), (2, 900), (5, 1_100), (8, 1_300)] {
+        storage.metadata().write_period_lambda(period, lambda)?;
+    }
+    storage.put(Column::FinalChainReceiptByPeriod, &u64_le(5), b"receipt")?;
+
+    let first_cut = LightHistoryPruneRequest {
+        end_period_exclusive: 4,
+        first_retained_dag_level: 0,
+        non_block_periods_to_keep: 2,
+        live_cleanup: true,
+    };
+    assert!(storage.prune_light_history(first_cut)?.changed);
+    assert!(storage.period().data_raw(2)?.is_empty());
+    assert_eq!(storage.period().data_raw(4)?, period_data);
+    assert_eq!(storage.metadata().period_lambda(1, false)?, None);
+    assert_eq!(storage.metadata().period_lambda(4, true)?, Some(900));
+    drop(storage);
+
+    let storage = Storage::open_existing(Config::new(path.clone()))?;
+    assert!(!storage.prune_light_history(first_cut)?.changed);
+    assert_eq!(storage.metadata().period_lambda(4, true)?, Some(900));
+
+    let second_cut = LightHistoryPruneRequest {
+        end_period_exclusive: 5,
+        ..first_cut
+    };
+    assert!(storage.prune_light_history(second_cut)?.changed);
+    assert!(storage.period().data_raw(4)?.is_empty());
+    drop(storage);
+
+    let storage = Storage::open_existing(Config::new(path.clone()))?;
+    assert!(!storage.prune_light_history(second_cut)?.changed);
+    assert_eq!(storage.period().data_raw(5)?, period_data);
+    assert_eq!(
+        storage.get_raw(Column::FinalChainReceiptByPeriod, &u64_le(5))?,
+        Some(b"receipt".to_vec())
+    );
+    assert_eq!(storage.metadata().period_lambda(0, false)?, Some(500));
+    assert_eq!(storage.metadata().period_lambda(2, false)?, None);
+    assert_eq!(storage.metadata().period_lambda(5, false)?, Some(1_100));
+    assert_eq!(storage.metadata().period_lambda(8, false)?, Some(1_300));
+    drop(storage);
+    fs::remove_dir_all(path)?;
+    Ok(())
+}
+
+#[test]
 fn malformed_light_history_index_does_not_commit_partial_prune() {
     let (path, storage) = storage_at("invalid_light_history_prune");
     storage
