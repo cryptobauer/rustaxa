@@ -457,16 +457,12 @@ class ConsensusProcess::Impl final {
     if (!this->application) {
       throw std::invalid_argument("ConsensusProcess requires ConsensusApplication");
     }
-    if (!this->application->usesRustExecution()) {
-      evm = std::make_unique<ExternalEvmPort>(this->application);
-    }
   }
 
   std::shared_ptr<ConsensusApplication> application;
   ConsensusProcessPort process;
   ConsensusSignerPort signer;
   ConsensusTransportPort transport;
-  std::unique_ptr<ExternalEvmPort> evm;
   // Serializes complete public start/stop transitions, including joins. The
   // worker never acquires this mutex, so stop may retain it while joining.
   std::mutex lifecycle_mutex;
@@ -511,10 +507,10 @@ void ConsensusProcess::start() {
     impl_->worker = std::thread([impl = impl_.get()] {
       bool completed = false;
       try {
-        const auto result = rustaxa::consensus_application_run(
-            impl->application->service(), impl->process, impl->signer, impl->transport, impl->evm);
+        const auto result = rustaxa::consensus_application_run(impl->application->service(), impl->process,
+                                                               impl->signer, impl->transport);
         constexpr uint8_t kRunCompleted = 1;
-        completed = !impl->evm && result.reason == kRunCompleted;
+        completed = result.reason == kRunCompleted;
       } catch (const std::exception& error) {
         std::fprintf(stderr, "native consensus process terminated: %s\n", error.what());
       } catch (...) {

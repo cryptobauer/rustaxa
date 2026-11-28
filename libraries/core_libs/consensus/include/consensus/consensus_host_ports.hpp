@@ -182,7 +182,7 @@ class ExternalEvmPort final {
 };
 
 /**
- * App-owned process shell for the blocking native consensus runner.
+ * App-owned process shell for the production Rust consensus scheduler.
  *
  * This type owns one worker thread plus the exact host ports above. It
  * contains no PBFT actions, phases, manager references, protocol mirrors, or

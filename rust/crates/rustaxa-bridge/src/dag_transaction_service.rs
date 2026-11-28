@@ -22,7 +22,7 @@ impl ApplicationBackend {
         }
     }
 
-    #[cfg(feature = "production_integration_test")]
+    /// Borrows the production owner or rejects a historical fixture root.
     pub(crate) fn production(&self) -> Result<&rustaxa_execution::ProductionApplication> {
         match self {
             Self::Production(application) => Ok(application),

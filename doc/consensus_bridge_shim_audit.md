@@ -27,7 +27,7 @@ flags, and shim directories are not supported classifications.
 | Signing | App-owned node-wallet adapter | Secret-key custody, digest signing, and VRF proof execution | Retain only exact requests/reports; Rust owns selection and sequencing. |
 | Public submission | RPC and GraphQL mutation adapters | Protocol formatting, error-text mapping, and best-effort event delivery | Keep one operation-shaped application-root submission; no caller-supplied consensus/account facts. |
 | Public reads | RPC, GraphQL, debug/Test RPC, stats, and light plugin | Client formatting and bounded response assembly | Keep bounded DTO reads; never expose private services, locks, queues, cursors, or mutable objects. |
-| Admin/conformance | Light-history pruning and storage differential fixtures | Named root operation invocation and transcript formatting | Keep only exact admin tasks and the versioned production-root conformance transcript; never expose storage handles/batches. |
+| Admin/conformance | Light-history pruning and storage differential fixtures | Named root operation invocation and transcript formatting | Keep only exact admin tasks and the versioned historical-fixture transcript; never expose storage handles/batches. |
 | Pure-C++ reference | All-Rust-disabled `cpp-reference` composition | Complete untouched legacy behavior | Retain while upstream synchronization requires the pure-C++ parity gate. |
 
 ## Checked Surface Budgets
@@ -38,7 +38,7 @@ include a generated bridge header.
 
 | Metric | Exact budget |
 | --- | ---: |
-| `bridge_lines` | 4606 |
+| `bridge_lines` | 4601 |
 | `shim_lines` | 0 |
 | `cxx_functions` | 74 |
 | `cxx_carriers` | 122 |
@@ -50,8 +50,9 @@ include a generated bridge header.
 | `non_test_cpp_consumers` | 16 |
 
 The production App opens `ProductionApplication` and uses its Rust execution owner for state queries, tracing,
-finalization, and recovery. Historical fixtures still create `ExternalEvmStateOwner` and bind a host port for StateAPI
-coverage. The light plugin uses the production Rust storage owner for consensus history pruning. The separate
+finalization, and recovery. The App scheduler borrows the process, signing, and transport ports. Historical
+fixtures create `ExternalEvmStateOwner` and bind a host port for StateAPI coverage. The light plugin uses the
+production Rust storage owner for consensus history pruning. The separate
 concrete-state pruning call requires a fixture StateAPI owner and reports an unavailable operation in production.
 
 StateAPI epochs cross the existing leaf operations as plain scalars; discard
@@ -71,9 +72,8 @@ transport failure only.
 | --- | --- | --- | --- |
 | `create_consensus_network_api` | Supported boundary | Tarcap transport | Delete when no C++ transport client remains. |
 | `create_consensus_query_api` | Supported boundary | RPC, GraphQL, debug/Test RPC, stats, light plugin | Delete when public formatting no longer crosses CXX. |
-| `create_consensus_application` | Supported boundary | `App` and Rust-mode fixture bootstrap | Delete when application bootstrap itself moves native. |
-
-| `create_production_application` | Supported boundary | Qualified native application factory | Consolidate with the application root after complete node adoption. |
+| `create_consensus_application` | Supported boundary | Historical Rust-mode fixtures and the storage conformance runner | Delete after their parity tests use the production owner or the pure C++ reference. |
+| `create_production_application` | Supported boundary | `App` production bootstrap and its offline tests | Keep while the C++ entry point opens the qualified Rust application. |
 
 ## Partial-Service Factory Inventory
 
@@ -84,8 +84,7 @@ transport failure only.
 
 | Export | Named test client | Removal condition |
 | --- | --- | --- |
-| `consensus_application_run_storage_conformance_v1` | `tests/storage_conformance/storage_conformance_runner.cpp`, `tests/rust/storage/test_storage.cpp` | Delete when the differential no longer requires a production-root transcript. |
-
+| `consensus_application_run_storage_conformance_v1` | `tests/storage_conformance/storage_conformance_runner.cpp`, `tests/rust/storage/test_storage.cpp` | Delete when the differential no longer requires the historical-fixture transcript. |
 | `production_fixture_disk_step` | `tests/rust/production_owner_test.cpp` | Delete with the offline fixture and restart test. |
 | `production_fixture_live_step` | `tests/rust/production_owner_test.cpp` | Delete with the offline App and scheduler test. |
 
@@ -94,7 +93,7 @@ transport failure only.
 | Module | Surface | Named consumers | Classification | Removal or narrowing condition |
 | --- | --- | --- | --- | --- |
 | `rust/crates/rustaxa-bridge/src/application_ffi.rs` | Application handle, historical factory, and admin and transaction types | App, historical fixtures, admin and transaction clients | Bootstrap/application boundary | Remove each declaration after its last C++ consumer migrates. |
-| `rust/crates/rustaxa-bridge/src/application_host_ffi.rs` | Application-only process, signing, transport, concrete EVM/gas, and observer declarations | App-owned consensus process | External boundary | Delete each declaration with its physical host leaf. |
+| `rust/crates/rustaxa-bridge/src/application_host_ffi.rs` | Production scheduler, physical host operations, and historical StateAPI operations | App-owned consensus process, network adapters, and historical fixtures | External boundary | Delete each declaration with its physical host operation or fixture. |
 | `rust/crates/rustaxa-bridge/src/consensus_host_ports.rs` | Plain conversion for exact application host requests/reports | App process, transport, executor, and public-event adapters | External boundary | Keep conversion/error mapping only. |
 | `rust/crates/rustaxa-bridge/src/dag_transaction_service.rs` | Application bootstrap and public transaction submission | App, RPC, GraphQL, fixtures | Bootstrap/application boundary | Delete when bootstrap/submission no longer crosses CXX. |
 | `rust/crates/rustaxa-bridge/src/ffi.rs` | Query declarations and shared generated header | All C++ bridge clients | External boundary | Delete each declaration with its exact last caller. |

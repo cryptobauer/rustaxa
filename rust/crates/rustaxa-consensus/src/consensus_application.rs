@@ -382,36 +382,6 @@ impl ConsensusApplication {
         )
     }
 
-    /// Runs the restartable native consensus daemon on the calling thread.
-    pub fn run_consensus<P, S, T, E, O>(
-        &self,
-        process: &P,
-        signer: &S,
-        transport: &T,
-        evm: &E,
-        observer: &O,
-    ) -> Result<ConsensusRunExit>
-    where
-        P: ConsensusProcessPort,
-        S: ConsensusSigningPort,
-        T: ConsensusTransportPort,
-        E: ConsensusExecutionPort,
-        O: crate::ConsensusObserverPort,
-    {
-        self.runtime.run(
-            crate::ConsensusRuntimeServices {
-                pbft: self.pbft.as_ref(),
-                dag: self.dag_transaction.as_ref(),
-                final_chain: self.final_chain.as_ref(),
-            },
-            process,
-            signer,
-            transport,
-            evm,
-            observer,
-        )
-    }
-
     /// Executes one operation-shaped FinalChain task through the native root.
     ///
     /// This entrypoint is used by focused fixtures and non-daemon callers. It

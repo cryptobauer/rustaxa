@@ -422,16 +422,15 @@ pub mod application_host_ffi {
     }
 
     extern "Rust" {
-        /// Runs the native consensus scheduler on the calling thread.
+        /// Runs the production Rust consensus scheduler on the calling thread.
         ///
-        /// The borrowed ports must outlive this blocking call; no CXX object is
-        /// retained after the native runner returns.
+        /// The call rejects a historical application and borrows the process,
+        /// signer, and transport ports until the scheduler stops or completes.
         pub fn consensus_application_run(
             application: &BridgeConsensusApplication,
             process: &ConsensusProcessPort,
             signer: &ConsensusSignerPort,
             transport: &ConsensusTransportPort,
-            external_evm: &UniquePtr<ExternalEvmPort>,
         ) -> Result<ConsensusRunExit>;
         /// Executes one FinalChain task through the native application root.
         pub fn consensus_application_finalize(

@@ -209,27 +209,23 @@ impl rustaxa_consensus::ConsensusTransportPort for TransportPortAdapter<'_> {
     }
 }
 
-/// Runs one native generation against borrowed exact ports; native effect
-/// validation/progression errors propagate without retaining host references.
+/// Runs one production scheduler generation with borrowed host ports.
+///
+/// Returns the generation and exit reason when the scheduler stops. A
+/// historical application or a scheduler error produces a bridge error.
 pub fn consensus_application_run(
     application: &BridgeConsensusApplication,
     process: &ConsensusProcessPort,
     signer: &ConsensusSignerPort,
     transport: &ConsensusTransportPort,
-    external_evm: &cxx::UniquePtr<ExternalEvmPort>,
 ) -> Result<ConsensusRunExit> {
     let process = ProcessPortAdapter(process);
     let signer = SigningPortAdapter(signer);
     let transport = TransportPortAdapter(transport);
-    let exit = match &application.0 {
-        crate::dag_transaction_service::ApplicationBackend::Historical(owner) => {
-            let external_evm = ExternalEvmPortAdapter::required(external_evm)?;
-            owner.run_consensus(&process, &signer, &transport, &external_evm, &process)?
-        }
-        crate::dag_transaction_service::ApplicationBackend::Production(owner) => {
-            owner.run(&process, &signer, &transport, &process)?
-        }
-    };
+    let exit = application
+        .0
+        .production()?
+        .run(&process, &signer, &transport, &process)?;
     let reason = match exit.reason {
         ConsensusRunReason::Stopped => 0,
         ConsensusRunReason::Completed => 1,
