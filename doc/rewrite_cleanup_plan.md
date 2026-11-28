@@ -1,12 +1,12 @@
 # Rust rewrite cleanup plan
 
-Remove obsolete rewrite work, reduce the maintained C++ interface, and bring every authored source file under `rust/` to at most **20,000 bytes**. Keep consensus, wire, storage, RPC, and startup behavior verifiable throughout. Use [the rewrite roadmap](../PLAN.md) for product scope and [the validation strategy](rewrite_validation_strategy.md) to select tests. This plan tracks cleanup across sessions.
+Remove obsolete rewrite work, reduce the maintained C++ interface, and bring every authored source file under `rust/` to at most **20,000 bytes**. Keep consensus, wire, storage, RPC, and startup behavior verifiable throughout. Use [the rewrite roadmap](../PLAN.md) for product scope and [the validation strategy](rewrite_validation_strategy.md) to select tests. This file records the first cleanup campaign.
 
 ## Execution status
 
-All six cleanup milestones are complete. Follow-up work is tracked in the [second-pass cleanup backlog](rewrite_cleanup_backlog.md). The remaining product decisions and baseline test failures are listed under [Open work and evidence](#open-work-and-evidence).
+All six cleanup milestones are complete. All 31 items from the second audit are closed. The [second-pass cleanup backlog](rewrite_cleanup_backlog.md#implementation-and-verification) records the changes and validation results. The remaining product decisions and baseline test failures are listed under [Open work and evidence](#open-work-and-evidence).
 
-The source-size backlog fell from 117 to zero across 1,127 tracked source files. The largest source under `rust/` is 19,997 bytes. All 38 tracked JSON fixtures and the workspace lockfile retain their original bytes. No source path needs a size exemption. Run `make audit-rust-file-size` to repeat the measurement on the Git index.
+At the first closeout (`015d2b842`), the source-size backlog had fallen from 117 to zero across 1,127 tracked source files. The largest source under `rust/` was 19,997 bytes. All 38 tracked JSON fixtures and the workspace lockfile retained their original bytes. No source path needed a size exemption. Run `make audit-rust-file-size` to repeat the measurement on the Git index.
 
 The cleanup removed the separate Rust TODO list and consolidated the active rewrite roadmap. The inventory identified consumers for the tracked fixtures and validation scripts. No old project captures were found on the accessible artifact mount. After baseline comparison, seven temporary validation worktrees and their disposable outputs were retired (11.38 GiB gross). Verified patches and failure logs remain under the evidence root. The production light-history route now uses the existing Rust storage admin client. The scheduler now accepts the production owner directly. Its historical EVM adapter, C++ worker field, and unused Rust facade have been retired. Rust light nodes retain concrete state and continue startup when concrete-state pruning is requested. The task owner deferred deletion.
 
