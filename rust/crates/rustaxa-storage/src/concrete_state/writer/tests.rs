@@ -1,0 +1,167 @@
+use std::path::PathBuf;
+
+use num_bigint::BigUint;
+use rustaxa_types::FinalChainNonce;
+use rustaxa_types::concrete_state::{
+    ConcreteAccount, ConcreteAccountBalance, ConcreteRead, ConcreteStateRead,
+};
+
+use super::*;
+use crate::ConcreteStateReader;
+
+struct TestDb {
+    path: PathBuf,
+}
+
+impl TestDb {
+    fn new() -> Self {
+        let path = crate::test_paths::new_path("concrete-writer");
+        let mut options = Options::default();
+        options.create_if_missing(true);
+        options.create_missing_column_families(true);
+        let descriptors = REQUIRED_COLUMNS
+            .iter()
+            .map(|name| ColumnFamilyDescriptor::new(*name, Options::default()));
+        let db = DB::open_cf_descriptors(&options, &path, descriptors).unwrap();
+        let genesis = ConcreteStateIdentity {
+            period: FinalChainBlockNumber::GENESIS,
+            state_root: empty_trie_root(),
+        };
+        db.put(DESCRIPTOR_KEY, encode_descriptor(genesis)).unwrap();
+        drop(db);
+        Self { path }
+    }
+}
+
+impl Drop for TestDb {
+    fn drop(&mut self) {
+        std::fs::remove_dir_all(&self.path).unwrap();
+    }
+}
+
+fn account(
+    nonce: u64,
+    balance: u64,
+    storage_root: Option<[u8; 32]>,
+    code_hash: Option<[u8; 32]>,
+    code_size: u64,
+) -> ConcreteAccountRecord {
+    let mut stream = RlpStream::new_list(5);
+    stream.append(&nonce);
+    stream.append(&balance);
+    match storage_root {
+        Some(root) => stream.append(&root.as_slice()),
+        None => stream.append_empty_data(),
+    };
+    match code_hash {
+        Some(hash) => stream.append(&hash.as_slice()),
+        None => stream.append_empty_data(),
+    };
+    stream.append(&code_size);
+    ConcreteAccountRecord {
+        account: ConcreteAccount {
+            nonce: FinalChainNonce::from_u64(nonce),
+            balance: ConcreteAccountBalance::new(BigUint::from(balance)),
+            storage_root,
+            code_hash,
+            code_size,
+        },
+        physical_rlp: stream.out().to_vec(),
+    }
+}
+
+fn seed_two_periods(
+    database: &TestDb,
+    address: [u8; 20],
+) -> (
+    ConcreteStateIdentity,
+    ConcreteStateIdentity,
+    ConcreteAccountRecord,
+) {
+    let genesis = ConcreteStateIdentity {
+        period: FinalChainBlockNumber::GENESIS,
+        state_root: empty_trie_root(),
+    };
+    let writer = ConcreteStateWriter::open(&database.path, genesis).unwrap();
+    let prepared = writer
+        .prepare(
+            FinalChainBlockNumber::new(1),
+            ConcreteStateMutationBatch {
+                accounts: vec![ConcreteAccountMutation::Upsert {
+                    address,
+                    record: account(0, 100, None, None, 0),
+                }],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    writer.persist_contents(&prepared).unwrap();
+    writer
+        .publish_descriptor_for_reopen_test(&prepared)
+        .unwrap();
+    let first = prepared.next_identity();
+    drop(writer);
+
+    let second_account = account(1, 90, None, None, 0);
+    let writer = ConcreteStateWriter::open(&database.path, first).unwrap();
+    let prepared = writer
+        .prepare(
+            FinalChainBlockNumber::new(2),
+            ConcreteStateMutationBatch {
+                accounts: vec![ConcreteAccountMutation::Upsert {
+                    address,
+                    record: second_account.clone(),
+                }],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    writer.persist_contents(&prepared).unwrap();
+    writer
+        .publish_descriptor_for_reopen_test(&prepared)
+        .unwrap();
+    let second = prepared.next_identity();
+    drop(writer);
+    (first, second, second_account)
+}
+
+fn assert_hex_row(writer: &ConcreteStateWriter, column: &str, key: &str, value: &str) {
+    assert_eq!(
+        writer.get(column, &hex::decode(key).unwrap()).unwrap(),
+        Some(hex::decode(value).unwrap())
+    );
+}
+
+fn assert_version_value(
+    writer: &ConcreteStateWriter,
+    column: &str,
+    prefix: [u8; 32],
+    period: FinalChainBlockNumber,
+    value: &str,
+) {
+    assert_eq!(
+        writer.get(column, &versioned_key(prefix, period)).unwrap(),
+        Some(hex::decode(value).unwrap())
+    );
+}
+
+fn genesis_with_period(period: u64) -> ConcreteStateIdentity {
+    ConcreteStateIdentity {
+        period: FinalChainBlockNumber::new(period),
+        state_root: empty_trie_root(),
+    }
+}
+
+fn decode_hash(hexadecimal: &str) -> [u8; 32] {
+    hex::decode(hexadecimal).unwrap().try_into().unwrap()
+}
+
+mod reference_rows;
+
+mod preparation;
+
+mod historical;
+
+mod probe;
+
+mod probe_isolation;
