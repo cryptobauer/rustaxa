@@ -30,6 +30,7 @@ broader tier.
 `make rewrite-validate-fast` runs:
 
 ```bash
+python3 scripts/test_storage_conformance_compare.py
 cargo fmt --manifest-path rust/Cargo.toml --all --check
 cargo clippy --manifest-path rust/Cargo.toml
 cargo test --manifest-path rust/Cargo.toml
@@ -37,6 +38,9 @@ make rewrite-storage-boundary-guard
 make rewrite-bridge-inventory-guard
 git diff --check
 ```
+
+The pre-commit hook also runs `make check-staged-whitespace` to validate the index, including partially staged files.
+After a change to these Make gates, the intersection helpers, or the hook, run `python3 tests/scripts/test_rewrite_gates.py`.
 
 The bridge inventory guard checks live CXX handles, bridge modules, shim directories, and their audit rows. Like the
 storage boundary guard, it is a structural regression check rather than proof of behavioral parity or successful
@@ -66,41 +70,27 @@ Consensus:
 make rewrite-validate-consensus
 ```
 
-This runs the fast Rust gate and each available suite in the Makefile's
-`REWRITE_CONSENSUS_TESTS` list. The `network_test` suite includes
+This runs the fast Rust gate and every suite in `REWRITE_CONSENSUS_TESTS`. The target requires
+`RUSTAXA_ENABLE=ON` and stops when a build or test fails. The `network_test` suite includes
 `NetworkTest.rust_mode_consensus_lifecycle_and_pbft_sync_via_query_client` for the application lifecycle and PBFT sync.
 Native Rust tests cover insufficient certificate weight in `pbft_sync::tests::cert_vote_bundle_rejects_bad_shape_and_threshold`.
 The pure-C++ configuration retains the legacy PBFT manager, chain, vote, and rewards tests.
 
-The target tolerates CMake targets that are unavailable in the configured build. A skipped test that this validation
-policy or the changed boundary requires is a validation gap and does not satisfy Tier 2. Reconfigure the
-build, run the required test directly, or report the unresolved gap; do not treat the aggregate target's zero exit status
-as sufficient by itself.
-
-FinalChain:
+For FinalChain, run the fast gate, `rust_consensus_tests`, `state_api_test`, `rpc_test`, the CLI check, and the
+startup check with:
 
 ```bash
 make rewrite-validate-final-chain
 ```
 
-This runs the fast Rust gate, builds targeted native FinalChain/runtime tests, runs `rust_consensus_tests`,
-`state_api_test`, and `rpc_test` when available, then runs the Rust-enabled binary link/CLI smoke target. The legacy
-`final_chain_test` is pure-C++ reference coverage and is exercised by the parity gate. Before treating this as Rust
-FinalChain evidence, require `RUSTAXA_ENABLE` to be `ON`.
+The pure-C++ parity gate runs the reference `final_chain_test`.
 
-As with the consensus target, a skipped test required by the changed boundary is a validation gap. The target must not
-be reported as complete Tier 2 evidence unless all required tests actually ran.
+For a binary load and CLI check, use `make rewrite-validate-smoke`. It builds `taraxad` and runs
+`taraxad --version`.
 
-Binary link/CLI smoke:
-
-```bash
-make rewrite-validate-smoke
-```
-
-This builds `taraxad` and runs `taraxad --version`. It proves binary loading, linkage, and basic CLI handling only. It
-does not initialize storage, initialize or start `App`, restore native services, or prove node startup. For
-startup-facing changes, require an actual bounded startup/subsystem test or the applicable full-node/Python integration
-coverage in addition to this smoke.
+For startup coverage, configure the Rust build with `RUSTAXA_APP_OFFLINE_TEST=ON` and run
+`make rewrite-validate-startup`. The offline App fixture opens a qualified store in a temporary directory and
+reads the current head. The test has a 60-second timeout.
 
 VDF:
 
@@ -169,6 +159,11 @@ intersection, or otherwise high-risk rewrite changes.
   a regular Tier 3 gate. A task owner's standing authorization to run warranted Tier 3 validation includes this script;
   no separate script-specific approval is required. Without standing Tier 3 authorization, coordinate before running
   it as required by the repository guidelines.
+
+  The script locks the build root to serialize builds that share it. It saves each run in a private `run.*`
+  directory. Set `STORAGE_CONFORMANCE_OUTPUT_ROOT` to select the parent directory. With an explicit build root,
+  the default parent is `<build-root>/out`. Otherwise it is `~/artifacts/rustaxa-cleanup/storage-conformance`.
+  The version 1 comparator requires all 52 observation keys from each mode and compares their values in any order.
 
 - Current-source FinalChain C++/Rust parity for any DPoS, slashing, receipt, or persisted-state method family that claims
   legacy parity:
