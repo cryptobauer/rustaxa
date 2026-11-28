@@ -1,0 +1,310 @@
+//! Qualification of measured positive, nonpayable, and trace claim-all sources.
+
+use super::*;
+
+impl FinalChainNativeSession<'_> {
+    /// Admits the measured underfunded P1 and zero-payout P0 trace profiles.
+    /// The source must associate the loaded semantics with its raw/account
+    /// view. These pure checks map Go's lazy setup values; they do not authenticate
+    /// arbitrary substituted bootstrap bytes or reproduce callback fault timing.
+    /// Funded calls retain their existing invocation-stage qualification.
+    pub(super) fn qualify_underfunded_claim_all(
+        &self,
+        prepared: &PreparedClaimAll,
+    ) -> Result<(), FinalChainNativeSessionError> {
+        self.qualify_claim_all(
+            prepared.caller,
+            prepared.validators,
+            self.pending_period.as_u64(),
+        )?;
+        if self.origin == NativeSessionOrigin::HistoricalTraceBoundary {
+            // The shared qualifier already binds votes400/stake4000/mint0.
+            // This origin cannot use the positive P1 minted800 profile below.
+            return Ok(());
+        }
+        self.qualify_positive_claim_all_bootstrap()
+    }
+
+    /// Pure numeric lazy-bootstrap mapping shared by qualified positive P1
+    /// terminals. This does not construct a prepared claim or read its count.
+    fn qualify_positive_claim_all_bootstrap(&self) -> Result<(), FinalChainNativeSessionError> {
+        if self.dpos_state.total_vote_count != 400
+            || total_staked_amount(&self.dpos_state)
+                .map_err(|error| FinalChainNativeSessionError::Domain(error.to_string()))?
+                != U256::from(4000)
+            || !matches!(
+                &self.dpos_state.aspen_supply_state,
+                AspenSupplyState::Unmigrated { minted_tokens }
+                    if minted_tokens.as_u256() == U256::from(800)
+            )
+        {
+            return scope();
+        }
+        Ok(())
+    }
+
+    /// Qualifies exact positive P1 before private execution-context adjustment.
+    /// Raw bootstrap values/absence and ordinary accounts must be associated
+    /// with this semantic history at composition, outside native callbacks.
+    pub(in crate::final_chain::native_session) fn qualify_nonpayable_claim_all_source(
+        &self,
+        graph_period: u64,
+    ) -> Result<(), FinalChainNativeSessionError> {
+        if !matches!(self.pending_period.as_u64(), 1 | 2)
+            || self.pending_period < self.final_chain.rewards_config.fix_claim_all_block_num
+            || self.pending_period < self.final_chain.rewards_config.aspen_part_one_period
+            || !self.final_chain.magnolia_active(self.pending_period)
+            || !self.final_chain.ficus_active_at(self.pending_period)
+            || self.final_chain.aspen_part_two_active(self.pending_period)
+            || self.final_chain.dpos_validator_maximum_stake.as_u256() != U256::from(1_000_000)
+        {
+            return scope();
+        }
+        let Ok(validators) = <[[u8; 20]; 2]>::try_from(self.dpos_state.validator_order.as_slice())
+        else {
+            return scope();
+        };
+        let Some(owner) = self
+            .dpos_state
+            .validator_metadata
+            .get(&validators[0])
+            .map(|m| m.owner)
+        else {
+            return scope();
+        };
+        let Some(caller) = self
+            .dpos_state
+            .delegator_validators
+            .keys()
+            .find(|a| **a != owner)
+        else {
+            return scope();
+        };
+        self.qualify_claim_all(*caller, validators, graph_period)?;
+        self.qualify_positive_claim_all_bootstrap()?;
+        let s = &self.dpos_state;
+        if validators.contains(&DPOS_CONTRACT_ADDRESS)
+            || s.vote_counts.len() != 2
+            || validators.iter().any(|v| {
+                s.vote_counts.get(v) != Some(&200)
+                    || s.validator_metadata
+                        .get(v)
+                        .is_none_or(|m| m.commission != 100 || m.last_commission_change != 0)
+            })
+            || !s.undelegations.is_empty()
+            || !s.undelegations_v2.is_empty()
+            || !s.undelegation_v2_last_ids.is_empty()
+            || !s.slashing_jail_blocks.is_empty()
+            || !s.slashing_jailed_validators.is_empty()
+            || !s.slashing_double_voting_proofs.is_empty()
+        {
+            return scope();
+        }
+        Ok(())
+    }
+
+    /// Binds a read-free nonpayable terminal for only the measured value1 caps.
+    /// The ordinary owner has already transferred value and advanced the nonce;
+    /// failure rollback remains outside this semantic session.
+    pub(super) fn prepare_nonpayable_claim_all(
+        &mut self,
+        request: &FinalChainNativeRequest,
+    ) -> Result<FinalChainNativeGasQuote, FinalChainNativeSessionError> {
+        if self.next_sequence != 0
+            || request.id.transaction != FinalChainTransactionPosition::new(0)
+            || request.input != DPOS_CLAIM_ALL_REWARDS_SELECTOR
+            || request.depth != 0
+            || request.kind != FinalChainNativeCallKind::Call
+            || request.is_static
+            || request.value.value() != &BigUint::from(1u8)
+            || !matches!(
+                request.supplied_gas.as_u64(),
+                0 | 1 | 68728 | 89999 | 90000 | 90001
+            )
+        {
+            return scope();
+        }
+        self.qualify_nonpayable_claim_all_source(self.pending_period.as_u64())?;
+        if !self
+            .dpos_state
+            .delegator_validators
+            .contains_key(&request.caller)
+            || self
+                .dpos_state
+                .validator_metadata
+                .values()
+                .any(|m| m.owner == request.caller)
+        {
+            return scope();
+        }
+        let quote = FinalChainNativeGasQuote {
+            invocation: request.id,
+            required_gas: 0.into(),
+        };
+        self.prepared = Some(PreparedCall {
+            request: request.clone(),
+            quote,
+            kind: PreparedKind::NonPayable,
+        });
+        Ok(quote)
+    }
+
+    /// Qualifies the measured role/order/graph shape without extra raw reads.
+    /// Address renaming is allowed; numeric stake, reward and node topology are
+    /// the canonical witness. Missing provenance and graph inconsistencies fail
+    /// closed. Ordinary account existence and affordability are checked below.
+    pub(super) fn qualify_claim_all(
+        &self,
+        caller: [u8; 20],
+        validators: [[u8; 20]; 2],
+        graph_period: u64,
+    ) -> Result<(), FinalChainNativeSessionError> {
+        let s = &self.dpos_state;
+        let [first, second] = validators;
+        let trace = self.origin.is_claim_all_trace();
+        let Some(metadata) = s.validator_metadata.get(&first) else {
+            return scope();
+        };
+        let owner = metadata.owner;
+        if first == second
+            || (trace && [first, second].contains(&DPOS_CONTRACT_ADDRESS))
+            || caller == DPOS_CONTRACT_ADDRESS
+            || [first, second, owner].contains(&caller)
+            || [first, second, DPOS_CONTRACT_ADDRESS].contains(&owner)
+            || s.validator_order != validators
+            || s.total_stakes.len() != 2
+            || s.validator_metadata.len() != 2
+            || s.vrf_keys.len() != 2
+            || s.delegations.len() != 2
+            || s.delegator_validators.len() != 2
+            || !s.validator_reward_per_stake.is_empty()
+            || s.delegation_reward_cursors.len() != 2
+            || !s.delegation_ledger_history_complete
+            || !s.redelegate_same_validator_history_complete
+            || !s.redelegate_same_validator_corruption.is_empty()
+            || s.delegator_rewards
+                .keys()
+                .chain(s.commission_rewards.keys())
+                .any(|v| !validators.contains(v))
+        {
+            return scope();
+        }
+        validate_dpos_principal_ledger(s).map_err(map_kernel_error)?;
+        let graph = &s.reward_reference_graph;
+        let graph_error =
+            |e: DposRewardGraphError| FinalChainNativeSessionError::Domain(e.to_string());
+        if graph.current_block().map_err(graph_error)? != graph_period
+            || graph.live_nodes().map_err(graph_error)?.len() != 2
+        {
+            return scope();
+        }
+        // Canonical genesis mirrors are absent. The graph carries the zero
+        // indices. Its older head is not the exceptional legacy stale flag.
+        let zero = DposRewardIndex::zero();
+        for (index, validator) in validators.into_iter().enumerate() {
+            if s.validator_metadata.get(&validator).is_none_or(|m| {
+                m.owner != owner
+                    || (trace && (m.commission != 100 || m.last_commission_change != 0))
+            }) || !s.vrf_keys.contains_key(&validator)
+                || s.total_stakes
+                    .get(&validator)
+                    .is_none_or(|v| v.as_u256() != U256::from(2000))
+                || s.delegations.get(&validator).is_none_or(|rows| {
+                    rows.len() != 2
+                        || [caller, owner]
+                            .iter()
+                            .any(|a| rows.get(a).is_none_or(|v| v.as_u256() != U256::from(1000)))
+                })
+                || [caller, owner].iter().any(|a| {
+                    s.delegator_validators.get(a).map(Vec::as_slice) != Some(validators.as_slice())
+                })
+                || s.delegation_reward_cursors
+                    .get(&validator)
+                    .is_none_or(|rows| {
+                        rows.len() != 2
+                            || [caller, owner]
+                                .iter()
+                                .any(|a| rows.get(a).is_none_or(|v| v.index != zero))
+                    })
+                || s.validator_reward_per_stake
+                    .get(&validator)
+                    .is_some_and(|v| v.index != zero)
+                || s.delegator_rewards
+                    .get(&validator)
+                    .map(StoredDposTokenAmount::as_u256)
+                    .unwrap_or_default()
+                    != U256::from(if index == 0 && !trace { 792 } else { 0 })
+                || s.commission_rewards
+                    .get(&validator)
+                    .map(StoredDposTokenAmount::as_u256)
+                    .unwrap_or_default()
+                    != U256::from(if index == 0 && !trace { 8 } else { 0 })
+                || graph.read_validator_head(&validator).map_err(graph_error)? != 0
+                || graph.is_stale_head(&validator).map_err(graph_error)?
+                || [caller, owner]
+                    .iter()
+                    .any(|a| graph.read_cursor(&validator, a).ok() != Some(0))
+            {
+                return scope();
+            }
+            let node = graph
+                .load_node(&NodeKey {
+                    validator,
+                    block: 0,
+                })
+                .map_err(graph_error)?;
+            if node.count != 3 || node.reward_per_stake != zero {
+                return scope();
+            }
+        }
+        if trace
+            && (s.total_vote_count != 400
+                || s.vote_counts.len() != 2
+                || validators
+                    .iter()
+                    .any(|v| s.vote_counts.get(v) != Some(&200))
+                || !s.undelegations.is_empty()
+                || !s.undelegations_v2.is_empty()
+                || !s.undelegation_v2_last_ids.is_empty()
+                || !s.slashing_jail_blocks.is_empty()
+                || !s.slashing_jailed_validators.is_empty()
+                || !s.slashing_double_voting_proofs.is_empty()
+                || total_staked_amount(s).map_err(map_kernel_error)? != U256::from(4000)
+                || !matches!(
+                    &s.aspen_supply_state,
+                    AspenSupplyState::Unmigrated { minted_tokens }
+                        if minted_tokens.as_u256().is_zero()
+                ))
+        {
+            return scope();
+        }
+        Ok(())
+    }
+
+    /// Authenticates the complete genesis topology before private context binding.
+    pub(in crate::final_chain::native_session) fn qualify_trace_claim_all_source(
+        &self,
+    ) -> Result<(), FinalChainNativeSessionError> {
+        let Ok(validators) = <[[u8; 20]; 2]>::try_from(self.dpos_state.validator_order.as_slice())
+        else {
+            return scope();
+        };
+        let Some(owner) = self
+            .dpos_state
+            .validator_metadata
+            .get(&validators[0])
+            .map(|m| m.owner)
+        else {
+            return scope();
+        };
+        let Some(caller) = self
+            .dpos_state
+            .delegator_validators
+            .keys()
+            .find(|a| **a != owner)
+        else {
+            return scope();
+        };
+        self.qualify_claim_all(*caller, validators, 0)
+    }
+}
