@@ -20,37 +20,7 @@ mod admission;
 mod queries;
 mod thresholds;
 
-/// PBFT vote type encoded as legacy numeric step-compatible values.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-#[repr(u8)]
-pub enum PbftVoteType {
-    Invalid = 0,
-    Propose = 1,
-    Soft = 2,
-    Cert = 3,
-    Next = 4,
-}
-
-impl TryFrom<u8> for PbftVoteType {
-    type Error = anyhow::Error;
-
-    fn try_from(value: u8) -> Result<Self> {
-        match value {
-            0 => Ok(Self::Invalid),
-            1 => Ok(Self::Propose),
-            2 => Ok(Self::Soft),
-            3 => Ok(Self::Cert),
-            4 => Ok(Self::Next),
-            _ => Err(anyhow!("unsupported PBFT vote type value: {value}")),
-        }
-    }
-}
-
-impl From<PbftVoteType> for u8 {
-    fn from(value: PbftVoteType) -> Self {
-        value as u8
-    }
-}
+pub use crate::pbft_voting::PbftVoteType;
 
 /// 2t+1 voted-block category.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]

@@ -28,7 +28,7 @@ use crate::pbft_vote_validation::{
     calculate_pbft_vote_weight, legacy_pbft_vote_signed_hash, legacy_pbft_vote_signing_hash,
     legacy_vrf_message_rlp, pbft_vote_sortition_threshold,
 };
-use crate::verified_votes::PbftVoteType;
+use crate::pbft_voting::PbftVoteType;
 use rustaxa_types::keccak256;
 
 /// Status for a local PBFT vote generation attempt.

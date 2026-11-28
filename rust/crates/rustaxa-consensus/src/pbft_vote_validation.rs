@@ -12,7 +12,7 @@ use rustaxa_vdf::vrf::{
     self, VRF_OUTPUT_BYTES, VRF_PROOF_BYTES, VRF_PUBLIC_KEY_BYTES, VRF_SECRET_KEY_BYTES,
 };
 
-use crate::verified_votes::PbftVoteType;
+use crate::pbft_voting::PbftVoteType;
 
 mod canonical;
 mod replay_cache;
