@@ -31,16 +31,6 @@ pub mod declarations {
         value: String,
     }
 
-    /// Canonical signed transaction. Only historical fixtures supply policy and height.
-    struct PublicTransactionSubmissionRequest {
-        transaction_rlp: Vec<u8>,
-        expected_chain_id: u64,
-        maximum_gas_limit: u64,
-        minimum_gas_price: [u8; 32],
-        last_block_number: u64,
-        cornus_active: bool,
-    }
-
     /// A rejected transaction clears `accepted`. Malformed input and backend failures return bridge errors.
     struct PublicTransactionSubmissionReport {
         transaction_hash: [u8; 32],
@@ -49,17 +39,12 @@ pub mod declarations {
         transaction_observed: bool,
     }
 
-    /// Canonical transaction packet with transport identity. Only historical fixtures supply policy.
+    /// Canonical transaction packet with transport identity.
     struct NetworkTransactionPacketRequest {
         transport_lane: u32,
         peer_id: [u8; 64],
         source_payload_id: u64,
         packet_rlp: Vec<u8>,
-        expected_chain_id: u64,
-        maximum_gas_limit: u64,
-        minimum_gas_price: [u8; 32],
-        last_block_number: u64,
-        cornus_active: bool,
     }
 
     impl Vec<DagHash> {}
@@ -100,13 +85,14 @@ pub mod declarations {
         ) -> Result<Vec<StorageConformanceObservation>>;
         pub fn create_consensus_application(
             config: ConsensusApplicationBootstrapConfig,
+            maximum_transaction_gas: u64,
         ) -> Result<Box<BridgeConsensusApplication>>;
         pub fn consensus_application_live_status(
             application: &BridgeConsensusApplication,
         ) -> Result<HostConsensusLiveStatus>;
         pub fn consensus_application_submit_transaction(
             application: &BridgeConsensusApplication,
-            request: PublicTransactionSubmissionRequest,
+            transaction_rlp: Vec<u8>,
         ) -> Result<PublicTransactionSubmissionReport>;
     }
 }

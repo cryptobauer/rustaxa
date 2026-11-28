@@ -118,7 +118,7 @@ inline rust::Box<BridgeConsensusApplication> createConsensusApplication(
                                           std::move(genesis_accounts),
                                           std::move(genesis_validators),
                                           std::move(dpos_config),
-                                          std::move(rewards_config)});
+                                          std::move(rewards_config)}, 1'000'000);
 }
 
 }  // namespace rustaxa::test

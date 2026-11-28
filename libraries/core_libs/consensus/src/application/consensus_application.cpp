@@ -38,7 +38,8 @@ rust::Vec<uint8_t> toBridgeBytes(const dev::bytes& value) {
   auto external_evm_state = std::make_shared<ExternalEvmStateOwner>(config);
   const auto state_api_descriptor = external_evm_state->lastCommittedStateDescriptor();
   auto application = std::make_shared<ConsensusApplication>(
-      rustaxa::create_consensus_application(makeConsensusBootstrapConfig(config, state_api_descriptor.blk_num, state_api_descriptor.state_root.asArray())),
+      rustaxa::create_consensus_application(makeConsensusBootstrapConfig(config, state_api_descriptor.blk_num, state_api_descriptor.state_root.asArray()),
+                                          config.genesis.state.hardforks.soleirolia_hf.trx_max_gas_limit),
       external_evm_state);
   external_evm_state->bindApplication(application);
   application->recoverExternalEvmPendingPublication(application);
@@ -65,19 +66,12 @@ ExternalEvmStateOwner& ConsensusApplication::legacyExecution() const {
 }
 
 PublicTransactionSubmissionResult ConsensusApplication::submitTransaction(const SharedTransaction& transaction,
-                                                                          const FullNodeConfig& config) const {
+                                                                          const FullNodeConfig&) const {
   if (!transaction) {
     throw std::invalid_argument("PUBLIC_TRANSACTION_MISSING");
   }
 
-  rustaxa::PublicTransactionSubmissionRequest request{};
-  request.transaction_rlp = toBridgeBytes(transaction->rlp());
-  if (!usesRustExecution()) {
-    production_config_detail::setHistoricalAdmissionPolicy(
-        request, config, (*query_client_)->consensus_query_final_chain_last_block_number());
-  }
-
-  auto report = rustaxa::consensus_application_submit_transaction(service(), std::move(request));
+  auto report = rustaxa::consensus_application_submit_transaction(service(), toBridgeBytes(transaction->rlp()));
   auto result =
       PublicTransactionSubmissionResult{trx_hash_t(report.transaction_hash.data(), trx_hash_t::ConstructFromPointer),
                                         report.accepted, std::string(report.message), report.transaction_observed};

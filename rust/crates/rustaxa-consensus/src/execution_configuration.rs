@@ -99,6 +99,7 @@ impl ExecutionConfiguration {
         bridge: [u8; 20],
     ) -> Result<Self, ConfigurationUnavailable> {
         let ConsensusApplicationConfig {
+            maximum_transaction_gas: _,
             dag_transaction,
             pbft,
             signing_identities: _,

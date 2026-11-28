@@ -79,7 +79,8 @@ fn native_public_submission_rejects_a_stale_or_future_head_before_account_admiss
     request.last_block_number = 1;
 
     let error = root
-        .submit_public_transaction_from_native_state(request)
+        .ingress
+        .submit_transaction_at_head(request)
         .expect_err("head mismatch rejects before account facts can be mixed");
     assert!(
         error
@@ -128,4 +129,111 @@ fn public_submission_restart_does_not_restore_ephemeral_queue() {
 
     drop(restarted);
     let _ = std::fs::remove_dir_all(path);
+}
+
+#[test]
+fn historical_public_and_packet_admission_follow_the_finalized_cornus_boundary() -> Result<()> {
+    let path = temp_path("historical_transaction_cornus");
+    let (first, sender) = signed_public_transaction_with_gas(20_998);
+    let (second, _) = signed_public_transaction_with_gas(20_999);
+    let mut config = bootstrap(path.clone());
+    config.consensus.pbft.network_identity.chain_id = 2_999;
+    config.consensus.pbft.cornus_activation_period = 1;
+    config.final_chain.genesis_accounts.push(GenesisAccount {
+        address: sender,
+        balance: rustaxa_types::FinalChainAccountBalance::new_account(U256::from(1_000_000)),
+    });
+    let root = config.bootstrap()?;
+    let mut packet_head = None;
+    let first = root
+        .ingress
+        .submit_packet_member_at_head(first, &mut packet_head)?;
+    assert_eq!(packet_head, Some(0));
+    assert!(first.accepted && first.transaction_observed);
+
+    let reference = include_bytes!("../../../tests/fixtures/finalization_order/cpp-period.rlp");
+    let block = Rlp::new(reference).at(0)?.as_raw().to_vec();
+    root.final_chain.finalize_block(block, vec![], vec![])?;
+    let changed = root
+        .ingress
+        .submit_packet_member_at_head(second.clone(), &mut packet_head)
+        .unwrap_err();
+    assert_eq!(
+        changed.to_string(),
+        "PUBLIC_TRANSACTION_ACCOUNT_FACTS_HEAD_MISMATCH"
+    );
+    let second_report = root.submit_public_transaction_from_native_state(second.clone())?;
+    assert_eq!(second_report.message, "intrinsic gas too low");
+    assert!(!second_report.accepted && !second_report.transaction_observed);
+
+    let mut packet = RlpStream::new_list(2);
+    packet.begin_list(1).append_raw(&second, 1).begin_list(0);
+    let received = root.network_api.ingest_transaction_packet(
+        crate::NetworkTransactionPacketContext {
+            transport_lane: 0,
+            peer_id: [7; 64],
+            source_payload_id: 1,
+        },
+        &packet.out(),
+    )?;
+    assert_eq!(received.transactions.len(), 1);
+    assert_eq!(received.transactions[0].submission, second_report);
+    assert!(!received.transactions[0].observe_transaction);
+    drop(root);
+    std::fs::remove_dir_all(path)?;
+    Ok(())
+}
+
+#[test]
+fn invalid_transaction_input_and_empty_packets_do_not_read_finalized_head() -> Result<()> {
+    let path = temp_path("transaction_decode_precedes_head");
+    let root = bootstrap(path.clone()).bootstrap()?;
+    let mut batch = root.storage.create_write_batch();
+    root.storage.batch_put_raw(
+        &mut batch,
+        rustaxa_storage::Column::FinalChainMeta,
+        &FinalChain::DB_META_LAST_NUMBER.to_le_bytes(),
+        &[0xff],
+    )?;
+    root.storage.commit_write_batch_with_sync(batch, false)?;
+    let head_error = root
+        .final_chain
+        .last_block_number_typed()
+        .unwrap_err()
+        .to_string();
+
+    let context = crate::NetworkTransactionPacketContext {
+        transport_lane: 0,
+        peer_id: [7; 64],
+        source_payload_id: 1,
+    };
+    let malformed = root
+        .network_api
+        .ingest_transaction_packet(context.clone(), &[0xc0])?;
+    assert_eq!(
+        malformed.decision.error_code,
+        "NETWORK_TRANSACTION_PACKET_MALFORMED"
+    );
+    let empty = root
+        .network_api
+        .ingest_transaction_packet(context.clone(), &[0xc2, 0xc0, 0xc0])?;
+    assert!(empty.decision.payload_accepted);
+    assert!(empty.transactions.is_empty());
+    let decode_error = root
+        .submit_public_transaction_from_native_state(vec![0xc0])
+        .unwrap_err();
+    assert_eq!(decode_error.to_string(), "PUBLIC_TRANSACTION_DECODE_FAILED");
+    let member_error = root
+        .network_api
+        .ingest_transaction_packet(context, &[0xc3, 0xc1, 0xc0, 0xc0])
+        .unwrap_err();
+    assert_eq!(member_error.to_string(), "PUBLIC_TRANSACTION_DECODE_FAILED");
+    let (signed, _) = signed_public_transaction();
+    let valid_error = root
+        .submit_public_transaction_from_native_state(signed)
+        .unwrap_err();
+    assert_eq!(valid_error.to_string(), head_error);
+    drop(root);
+    std::fs::remove_dir_all(path)?;
+    Ok(())
 }

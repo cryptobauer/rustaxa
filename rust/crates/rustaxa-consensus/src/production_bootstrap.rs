@@ -18,7 +18,7 @@ use rustaxa_native_config::*;
 pub fn application_bootstrap_from_selected(
     source: &SelectedProductionConfig,
 ) -> Result<ConsensusApplicationBootstrap> {
-    application_bootstrap_from_bridge(source.bootstrap().clone())
+    application_bootstrap_from_bridge(source.bootstrap().clone(), source.transaction_max_gas())
 }
 
 fn domain_gas_pricer_config(config: GasPricerConfig) -> DomainGasPricerConfig {
@@ -90,6 +90,7 @@ fn domain_pbft_config(config: &PbftServiceConfig) -> Result<DomainPbftServiceCon
 
 pub fn application_bootstrap_from_bridge(
     config: ConsensusApplicationBootstrapConfig,
+    maximum_transaction_gas: u64,
 ) -> Result<ConsensusApplicationBootstrap> {
     let polling_interval_ms = config.pbft_config.polling_interval_ms;
     let signing_identities = config
@@ -121,6 +122,7 @@ pub fn application_bootstrap_from_bridge(
             rewards_config: config.final_chain_rewards_config,
         })?,
         consensus: ConsensusApplicationConfig {
+            maximum_transaction_gas,
             dag_transaction: DagTransactionServiceConfig {
                 transaction: TransactionServiceConfig {
                     queue_max_size: config.transaction_queue_capacity,

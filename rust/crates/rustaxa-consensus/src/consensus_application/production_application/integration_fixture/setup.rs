@@ -82,7 +82,7 @@ pub fn signed_fixture_transaction(
     selected: &rustaxa_native_config::SelectedProductionConfig,
     secret: [u8; 32],
     nonce: u64,
-) -> Result<PublicTransactionSubmissionRequest> {
+) -> Result<Vec<u8>> {
     sign_fixture_transaction(
         selected,
         secret,
@@ -97,7 +97,7 @@ pub fn signed_fixture_transaction(
 pub fn signed_fixture_bridge_creation(
     selected: &rustaxa_native_config::SelectedProductionConfig,
     secret: [u8; 32],
-) -> Result<PublicTransactionSubmissionRequest> {
+) -> Result<Vec<u8>> {
     // The getter returns the block timestamp. The system sender writes slot zero.
     let init = [
         0x60, 0x15, 0x60, 0x0c, 0x60, 0x00, 0x39, 0x60, 0x15, 0x60, 0x00, 0xf3, 0x33, 0x15, 0x60,
@@ -115,7 +115,7 @@ fn sign_fixture_transaction(
     receiver: Option<ethereum_types::H160>,
     value: u64,
     input: &[u8],
-) -> Result<PublicTransactionSubmissionRequest> {
+) -> Result<Vec<u8>> {
     let bootstrap = crate::production_bootstrap::application_bootstrap_from_selected(selected)?;
     let chain_id = bootstrap.consensus.pbft.network_identity.chain_id;
     let key = SigningKey::from_slice(&secret)?;
@@ -156,12 +156,5 @@ fn sign_fixture_transaction(
         )
         .append(&U256::from_big_endian(&signature[..32]))
         .append(&U256::from_big_endian(&signature[32..]));
-    Ok(PublicTransactionSubmissionRequest {
-        transaction_rlp: signed.out().to_vec(),
-        expected_chain_id: chain_id,
-        maximum_gas_limit: selected.transaction_max_gas(),
-        minimum_gas_price: selected.transaction_min_gas_price().into(),
-        last_block_number: 0,
-        cornus_active: bootstrap.consensus.pbft.cornus_activation_period == 0,
-    })
+    Ok(signed.out().to_vec())
 }

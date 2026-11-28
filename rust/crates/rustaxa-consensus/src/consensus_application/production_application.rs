@@ -217,11 +217,11 @@ impl BoundConsensusApplication {
 
     pub fn submit_public_transaction_from_native_state(
         &self,
-        request: PublicTransactionSubmissionRequest,
+        transaction_rlp: Vec<u8>,
     ) -> Result<PublicTransactionSubmissionReport> {
         let _action = self.source.mutation()?;
         self.core
-            .submit_public_transaction_from_native_state(request)
+            .submit_public_transaction_from_native_state(transaction_rlp)
     }
 
     #[doc(hidden)]
@@ -465,19 +465,13 @@ impl ProductionConfiguration {
 }
 
 impl ApplicationScopeSource {
-    /// Selects the transaction policy for the head held by the mutation scope.
-    pub(crate) fn admission_request(
-        &self,
-        transaction_rlp: Vec<u8>,
-        committed: FinalChainBlockNumber,
-    ) -> PublicTransactionSubmissionRequest {
-        PublicTransactionSubmissionRequest {
-            transaction_rlp,
-            expected_chain_id: self.schedule.chain_id(),
-            maximum_gas_limit: self.admission.transaction_max_gas.as_u64(),
-            minimum_gas_price: self.admission.transaction_min_gas_price,
-            last_block_number: committed.as_u64(),
-            cornus_active: committed.as_u64() >= self.cornus_period,
+    /// Captures the selected chain and admission limits when ingress is constructed.
+    pub(super) fn transaction_policy(&self) -> transaction_ingress::TransactionAdmissionPolicy {
+        transaction_ingress::TransactionAdmissionPolicy {
+            chain_id: self.schedule.chain_id(),
+            maximum_gas: self.admission.transaction_max_gas.as_u64(),
+            minimum_price: self.admission.transaction_min_gas_price,
+            cornus_period: self.cornus_period,
         }
     }
 }

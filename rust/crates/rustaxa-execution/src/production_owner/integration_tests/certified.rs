@@ -96,15 +96,11 @@ pub(super) fn run_certified_fixture_checks(
             "PRODUCTION_TEST_CERT_TRANSACTION_ADMISSION"
         );
     }
-    let raw: Vec<_> = transactions
-        .iter()
-        .map(|t| t.transaction_rlp.clone())
-        .collect();
     let (candidate, empty, _) = application
         .inner
         .application
         .integration_transition_candidates(
-            &raw,
+            &transactions,
             certificate_secret,
             config
                 .final_chain
@@ -379,7 +375,7 @@ pub(super) fn run_certified_fixture_checks(
         first.results().count() == 3,
         "PRODUCTION_CERTIFIED_RESULT_COUNT"
     );
-    for ((transaction, result), input) in first.results().zip(&raw) {
+    for ((transaction, result), input) in first.results().zip(&transactions) {
         let mut h = Keccak::v256();
         let mut bytes = [0; 32];
         h.update(input);

@@ -20,7 +20,7 @@ enum Behavior {
 
 struct TestProcess<'a> {
     application: &'a ProductionApplication,
-    transactions: &'a [PublicTransactionSubmissionRequest],
+    transactions: &'a [Vec<u8>],
     behavior: Behavior,
     waits: AtomicU64,
     generation: AtomicU64,
@@ -300,7 +300,7 @@ fn run_transition_checks(
     application: &ProductionApplication,
     selected: &rustaxa_native_config::SelectedProductionConfig,
     secret: [u8; 32],
-    transactions: &[PublicTransactionSubmissionRequest],
+    transactions: &[Vec<u8>],
 ) -> Result<String> {
     use rustaxa_evm::contracts::{CodeExecutionStatus, TransactionExecutionResult};
     use rustaxa_types::concrete_state::ConcreteRead;
@@ -311,14 +311,10 @@ fn run_transition_checks(
         .genesis_timestamp
         .checked_add(1)
         .context("fixture timestamp")?;
-    let raw: Vec<_> = transactions
-        .iter()
-        .map(|t| t.transaction_rlp.clone())
-        .collect();
     let (candidate, empty, bad_order) = application
         .inner
         .application
-        .integration_transition_candidates(&raw, secret, timestamp)?;
+        .integration_transition_candidates(transactions, secret, timestamp)?;
     let before = application
         .inner
         .application
@@ -353,7 +349,7 @@ fn run_transition_checks(
     for ((transaction, result), request) in prepared.results().zip(transactions) {
         let mut hash = Keccak::v256();
         let mut expected = [0; 32];
-        hash.update(&request.transaction_rlp);
+        hash.update(request);
         hash.finalize(&mut expected);
         ensure!(
             transaction.hash == expected,

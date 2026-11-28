@@ -2,9 +2,7 @@
 
 use super::external_evm::ExternalEvmPortAdapter;
 use crate::application_host_bridge::application_host_ffi::*;
-use crate::dag_transaction_service::{
-    public_transaction_report_to_ffi, public_transaction_request_to_native,
-};
+use crate::dag_transaction_service::public_transaction_report_to_ffi;
 use crate::ffi::{rustaxa_ffi, BridgeConsensusNetworkApi};
 use crate::network::to_bridge_network_ingress_decision;
 use anyhow::Result;
@@ -21,13 +19,11 @@ pub fn consensus_network_transaction_gas_price_bid(
 /// Submits one host-signed network transaction without escaping to the root.
 pub fn consensus_network_submit_transaction(
     network: &BridgeConsensusNetworkApi,
-    request: rustaxa_ffi::PublicTransactionSubmissionRequest,
+    transaction_rlp: Vec<u8>,
 ) -> Result<rustaxa_ffi::PublicTransactionSubmissionReport> {
     crate::ffi::dispatch_client!(network, NetworkBackend, api, {
         Ok(public_transaction_report_to_ffi(
-            api.submit_transaction_from_native_state(public_transaction_request_to_native(
-                request,
-            ))?,
+            api.submit_transaction_from_native_state(transaction_rlp)?,
         ))
     })
 }
@@ -43,15 +39,7 @@ pub fn consensus_network_ingest_transaction_packet(
             peer_id: request.peer_id,
             source_payload_id: request.source_payload_id,
         };
-        let policy = rustaxa_consensus::PublicTransactionSubmissionRequest {
-            transaction_rlp: Vec::new(),
-            expected_chain_id: request.expected_chain_id,
-            maximum_gas_limit: request.maximum_gas_limit,
-            minimum_gas_price: ethereum_types::U256::from_big_endian(&request.minimum_gas_price),
-            last_block_number: request.last_block_number,
-            cornus_active: request.cornus_active,
-        };
-        let report = api.ingest_transaction_packet(context, &request.packet_rlp, policy)?;
+        let report = api.ingest_transaction_packet(context, &request.packet_rlp)?;
         Ok(rustaxa_ffi::NetworkTransactionPacketReport {
             decision: to_bridge_network_ingress_decision(report.decision),
             transactions: report
@@ -110,20 +98,6 @@ fn dag_ingress_context(
     }
 }
 
-fn dag_packet_policy(
-    request: &rustaxa_ffi::NetworkDagPacketRequest,
-    transaction_rlp: Vec<u8>,
-) -> rustaxa_consensus::PublicTransactionSubmissionRequest {
-    rustaxa_consensus::PublicTransactionSubmissionRequest {
-        transaction_rlp,
-        expected_chain_id: request.expected_chain_id,
-        maximum_gas_limit: request.maximum_gas_limit,
-        minimum_gas_price: ethereum_types::U256::from_big_endian(&request.minimum_gas_price),
-        last_block_number: request.last_block_number,
-        cornus_active: request.cornus_active,
-    }
-}
-
 /// Routes one canonical DAG-block packet through native verification/admission.
 pub fn consensus_network_ingest_dag_block_packet(
     network: &BridgeConsensusNetworkApi,
@@ -167,20 +141,13 @@ pub fn consensus_network_ingest_dag_sync_packet(
 ) -> Result<rustaxa_ffi::NetworkDagSyncIngressReport> {
     use crate::ffi::NetworkBackend;
     let context = dag_ingress_context(&request, false);
-    let policy = dag_packet_policy(&request, Vec::new());
     let report = match &network.0 {
         NetworkBackend::Historical(network) => {
             let external_evm = ExternalEvmPortAdapter::required(external_evm)?;
-            network.ingest_dag_sync_packet(
-                context,
-                &request.packet_rlp,
-                policy,
-                &external_evm,
-                None,
-            )?
+            network.ingest_dag_sync_packet(context, &request.packet_rlp, &external_evm, None)?
         }
         NetworkBackend::Production(client) => {
-            client.ingest_dag_sync_packet(context, &request.packet_rlp, policy)?
+            client.ingest_dag_sync_packet(context, &request.packet_rlp)?
         }
     };
     Ok(dag_sync_packet_to_ffi(report))

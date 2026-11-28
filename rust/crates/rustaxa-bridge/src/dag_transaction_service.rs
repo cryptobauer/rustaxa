@@ -2,7 +2,6 @@
 
 use crate::ffi::rustaxa_ffi::*;
 use anyhow::Result;
-use ethereum_types::U256;
 use rustaxa_consensus::ConsensusApplication;
 
 /// Opaque CXX lifetime receiver for one fully restored native application.
@@ -31,19 +30,6 @@ impl ApplicationBackend {
     }
 }
 
-pub(crate) fn public_transaction_request_to_native(
-    request: PublicTransactionSubmissionRequest,
-) -> rustaxa_consensus::PublicTransactionSubmissionRequest {
-    rustaxa_consensus::PublicTransactionSubmissionRequest {
-        transaction_rlp: request.transaction_rlp,
-        expected_chain_id: request.expected_chain_id,
-        maximum_gas_limit: request.maximum_gas_limit,
-        minimum_gas_price: U256::from_big_endian(&request.minimum_gas_price),
-        last_block_number: request.last_block_number,
-        cornus_active: request.cornus_active,
-    }
-}
-
 pub(crate) fn public_transaction_report_to_ffi(
     report: rustaxa_consensus::PublicTransactionSubmissionReport,
 ) -> PublicTransactionSubmissionReport {
@@ -58,15 +44,14 @@ pub(crate) fn public_transaction_report_to_ffi(
 /// Submits one canonical signed transaction through the native application root.
 pub fn consensus_application_submit_transaction(
     application: &BridgeConsensusApplication,
-    request: PublicTransactionSubmissionRequest,
+    transaction_rlp: Vec<u8>,
 ) -> Result<PublicTransactionSubmissionReport> {
-    let request = public_transaction_request_to_native(request);
     let report = match &application.0 {
         ApplicationBackend::Historical(owner) => {
-            owner.submit_public_transaction_from_native_state(request)?
+            owner.submit_public_transaction_from_native_state(transaction_rlp)?
         }
         ApplicationBackend::Production(owner) => {
-            owner.submit_public_transaction_from_native_state(request)?
+            owner.submit_public_transaction_from_native_state(transaction_rlp)?
         }
     };
     Ok(public_transaction_report_to_ffi(report))
@@ -74,9 +59,13 @@ pub fn consensus_application_submit_transaction(
 
 pub fn create_consensus_application(
     config: ConsensusApplicationBootstrapConfig,
+    maximum_transaction_gas: u64,
 ) -> Result<Box<BridgeConsensusApplication>> {
-    let root = rustaxa_consensus::production_bootstrap::application_bootstrap_from_bridge(config)?
-        .bootstrap()?;
+    let root = rustaxa_consensus::production_bootstrap::application_bootstrap_from_bridge(
+        config,
+        maximum_transaction_gas,
+    )?
+    .bootstrap()?;
     Ok(Box::new(BridgeConsensusApplication(
         ApplicationBackend::Historical(root),
     )))

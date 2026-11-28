@@ -287,6 +287,23 @@ impl ConsensusApplication {
         >,
         composition: production_application::ApplicationComposition,
     ) -> Result<Self> {
+        let transaction_policy = match &composition {
+            production_application::ApplicationComposition::Historical => {
+                transaction_ingress::TransactionAdmissionPolicy {
+                    chain_id: config.pbft.network_identity.chain_id,
+                    maximum_gas: config.maximum_transaction_gas,
+                    minimum_price: config
+                        .dag_transaction
+                        .transaction
+                        .gas_pricer_config
+                        .minimum_price,
+                    cornus_period: config.pbft.cornus_activation_period,
+                }
+            }
+            production_application::ApplicationComposition::Production(source) => {
+                source.transaction_policy()
+            }
+        };
         let (dag_transaction, max_levels_per_period) =
             DagTransactionService::restore_deferred_mapping(
                 storage.clone(),
@@ -323,6 +340,7 @@ impl ConsensusApplication {
             composition.clone(),
         );
         let ingress = Arc::new(ConsensusIngressService {
+            transaction_policy,
             composition: composition.clone(),
             final_chain: Arc::clone(&final_chain),
             dag_transaction: Arc::clone(&dag_transaction),

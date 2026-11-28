@@ -166,12 +166,11 @@ impl ProductionNetworkClient {
         &self,
         context: NetworkTransactionPacketContext,
         packet_rlp: &[u8],
-        policy: PublicTransactionSubmissionRequest,
     ) -> Result<NetworkTransactionPacketReport> {
         self.owner
             .inner
             .application
-            .network_ingest_transaction_packet(context, packet_rlp, policy)
+            .network_ingest_transaction_packet(context, packet_rlp)
     }
     pub fn ingest_dag_block_packet(
         &self,
@@ -191,12 +190,10 @@ impl ProductionNetworkClient {
         &self,
         context: NetworkDagBlockIngressContext,
         packet_rlp: &[u8],
-        policy: PublicTransactionSubmissionRequest,
     ) -> Result<NetworkDagSyncIngressReport> {
         self.owner.inner.application.network_ingest_dag_sync_packet(
             context,
             packet_rlp,
-            policy,
             &ProductionExecutionState::Network(&self.owner),
         )
     }
@@ -208,12 +205,12 @@ impl ProductionNetworkClient {
     }
     pub fn submit_transaction_from_native_state(
         &self,
-        request: PublicTransactionSubmissionRequest,
+        transaction_rlp: Vec<u8>,
     ) -> Result<PublicTransactionSubmissionReport> {
         self.owner
             .inner
             .application
-            .network_submit_transaction_from_native_state(request)
+            .network_submit_transaction_from_native_state(transaction_rlp)
     }
     pub fn prepare_egress(
         &self,

@@ -31,7 +31,7 @@ use super::service::{
 };
 use crate::consensus_application::{
     ConsensusIngressService, DagBlockIngressRequest, DagSyncIngressRequest,
-    TransactionPacketIngressRequest,
+    TransactionPacketIngressReport, TransactionPacketIngressRequest,
 };
 use crate::consensus_application_runtime::ConsensusExecutionPort;
 use crate::consensus_query_api::ConsensusQueryApi;
@@ -269,18 +269,20 @@ impl ConsensusNetworkApi {
         &self,
         context: NetworkTransactionPacketContext,
         packet_rlp: &[u8],
-        policy: PublicTransactionSubmissionRequest,
     ) -> Result<NetworkTransactionPacketReport> {
         let peer_id = context.peer_id;
+        let mut packet_head = None;
         self.network
             .ingest_transaction_packet(context, packet_rlp, |transaction_rlp| {
-                let mut submission = policy.clone();
-                submission.transaction_rlp = transaction_rlp;
-                self.ingress
-                    .ingest_transaction_packet(TransactionPacketIngressRequest {
-                        submission,
-                        peer_id,
-                    })
+                let submission = self
+                    .ingress
+                    .submit_packet_member_at_head(transaction_rlp.clone(), &mut packet_head)?;
+                Ok(TransactionPacketIngressReport {
+                    observe_transaction: submission.transaction_observed,
+                    submission,
+                    peer_id,
+                    transaction_rlp,
+                })
             })
     }
 
@@ -309,11 +311,11 @@ impl ConsensusNetworkApi {
         &self,
         context: NetworkDagBlockIngressContext,
         packet_rlp: &[u8],
-        policy: PublicTransactionSubmissionRequest,
         execution: &E,
         owner_period: Option<u64>,
     ) -> Result<NetworkDagSyncIngressReport> {
         let peer_id = context.peer_id;
+        let policy = self.ingress.transaction_request(Vec::new())?;
         self.network.ingest_dag_sync_packet(
             context,
             packet_rlp,
@@ -355,10 +357,10 @@ impl ConsensusNetworkApi {
     /// ingress owner used by network packets.
     pub fn submit_transaction_from_native_state(
         &self,
-        request: PublicTransactionSubmissionRequest,
+        transaction_rlp: Vec<u8>,
     ) -> Result<PublicTransactionSubmissionReport> {
         self.ingress
-            .submit_public_transaction_from_native_state(request)
+            .submit_public_transaction_from_native_state(transaction_rlp)
     }
 
     /// Resolves native DAG/transaction inputs and publishes one bounded egress

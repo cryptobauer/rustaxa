@@ -65,6 +65,8 @@ use std::sync::Arc;
 /// partial construction paths; restoration errors prevent root publication.
 #[derive(Clone, Debug)]
 pub struct ConsensusApplicationConfig {
+    /// Maximum gas for a signed transaction admitted by the historical application.
+    pub maximum_transaction_gas: u64,
     /// Configuration for transaction, DAG, and sortition ownership.
     pub dag_transaction: DagTransactionServiceConfig,
     /// Configuration for PBFT, vote, pillar, slashing, and network ownership.
@@ -183,6 +185,7 @@ pub struct ConsensusApplication {
 /// no transport state and exposes only canonical admission operations with an
 /// exact execution leaf borrowed for the duration of each call.
 pub(crate) struct ConsensusIngressService {
+    transaction_policy: transaction_ingress::TransactionAdmissionPolicy,
     composition: production_application::ApplicationComposition,
     final_chain: Arc<FinalChain>,
     dag_transaction: Arc<DagTransactionService>,
@@ -322,10 +325,10 @@ impl ConsensusApplication {
     /// Submits canonical public bytes through the native FinalChain owner.
     pub fn submit_public_transaction_from_native_state(
         &self,
-        request: PublicTransactionSubmissionRequest,
+        transaction_rlp: Vec<u8>,
     ) -> Result<PublicTransactionSubmissionReport> {
         self.ingress
-            .submit_public_transaction_from_native_state(request)
+            .submit_public_transaction_from_native_state(transaction_rlp)
     }
 }
 

@@ -12,7 +12,6 @@
 #ifdef RUSTAXA_ENABLE
 #include "consensus/consensus_application.hpp"
 #include "consensus/consensus_host_ports.hpp"
-#include "consensus/native_config_projection.hpp"
 #include "network/consensus_query.hpp"
 #include "rustaxa-bridge/application_host_ffi.rs.h"
 #include "rustaxa-bridge/ffi.rs.h"
@@ -617,7 +616,7 @@ ConsensusPacketOutcome ConsensusNetworkApi::requestPillarVotesBundle(
 
 TransactionPacketOutcome ConsensusNetworkApi::ingestTransactionPacket(
     uint32_t transport_lane, const std::array<uint8_t, 64>& peer_id, uint64_t source_payload_id,
-    const std::vector<uint8_t>& packet_rlp, const FullNodeConfig& config, const ConsensusTransportExecutor& executor) {
+    const std::vector<uint8_t>& packet_rlp, const FullNodeConfig&, const ConsensusTransportExecutor& executor) {
   auto lane_lock = lockTransportLane(transport_lane);
   rustaxa::NetworkTransactionPacketRequest request{};
   request.transport_lane = transport_lane;
@@ -626,10 +625,6 @@ TransactionPacketOutcome ConsensusNetworkApi::ingestTransactionPacket(
   request.packet_rlp.reserve(packet_rlp.size());
   for (const auto byte : packet_rlp) {
     request.packet_rlp.push_back(byte);
-  }
-  if (impl_->external_evm) {
-    production_config_detail::setHistoricalAdmissionPolicy(
-        request, config, (*impl_->query)->consensus_query_final_chain_last_block_number());
   }
   const auto report = rustaxa::consensus_network_ingest_transaction_packet(*impl_->api, std::move(request));
 
@@ -757,7 +752,7 @@ DagBlockPacketOutcome ConsensusNetworkApi::ingestDagBlockPacket(
 
 DagSyncPacketOutcome ConsensusNetworkApi::ingestDagSyncPacket(
     uint32_t transport_lane, const std::array<uint8_t, 64>& peer_id, uint64_t source_payload_id,
-    const std::vector<uint8_t>& packet_rlp, const FullNodeConfig& config, const DagPacketExecutor& executor) {
+    const std::vector<uint8_t>& packet_rlp, const FullNodeConfig&, const DagPacketExecutor& executor) {
   auto lane_lock = lockTransportLane(transport_lane);
   rustaxa::NetworkDagPacketRequest request{};
   request.transport_lane = transport_lane;
@@ -766,10 +761,6 @@ DagSyncPacketOutcome ConsensusNetworkApi::ingestDagSyncPacket(
   request.packet_rlp.reserve(packet_rlp.size());
   for (const auto byte : packet_rlp) {
     request.packet_rlp.push_back(byte);
-  }
-  if (impl_->external_evm) {
-    production_config_detail::setHistoricalAdmissionPolicy(
-        request, config, (*impl_->query)->consensus_query_final_chain_last_block_number());
   }
   request.rebroadcast = false;
   request.local_pbft_syncing = false;
@@ -874,13 +865,7 @@ bool ConsensusNetworkApi::submitSlashingTransaction(size_t wallet_index, const s
   const auto gas_price = dev::fromBigEndian<u256>(dev::bytes(gas_price_bytes.begin(), gas_price_bytes.end()));
   const auto transaction = std::make_shared<Transaction>(nonce, value, gas_price, gas_limit, call_data,
                                                          wallet.node_secret, contract, config.genesis.chain_id);
-  rustaxa::PublicTransactionSubmissionRequest request{};
-  request.transaction_rlp = toRustBytes(transaction->rlp());
-  if (impl_->external_evm) {
-    production_config_detail::setHistoricalAdmissionPolicy(
-        request, config, (*impl_->query)->consensus_query_final_chain_last_block_number());
-  }
-  const auto submission = rustaxa::consensus_network_submit_transaction(*impl_->api, std::move(request));
+  const auto submission = rustaxa::consensus_network_submit_transaction(*impl_->api, toRustBytes(transaction->rlp()));
   return submission.accepted;
 }
 

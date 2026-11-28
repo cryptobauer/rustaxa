@@ -53,6 +53,7 @@ pub(crate) fn consensus_application_test_bootstrap(
 
 pub(super) fn deterministic_test_config() -> ConsensusApplicationConfig {
     ConsensusApplicationConfig {
+        maximum_transaction_gas: 1_000_000,
         signing_identities: Vec::new(),
         polling_interval_ms: 100,
         dag_proposer: DagProposerConfig {

@@ -171,12 +171,12 @@ fn candidate(
     first_nonce: u64,
     vrf: [u8; 64],
     deploy_bridge: bool,
-) -> Result<(Vec<u8>, Vec<PublicTransactionSubmissionRequest>, Vec<u8>)> {
+) -> Result<(Vec<u8>, Vec<Vec<u8>>, Vec<u8>)> {
     let config =
         rustaxa_consensus::production_bootstrap::application_bootstrap_from_selected(selected)?;
     let mut transactions = Vec::new();
     for nonce in first_nonce..first_nonce + 3 {
-        let mut request = if deploy_bridge && nonce == 0 {
+        let request = if deploy_bridge && nonce == 0 {
             rustaxa_consensus::production_bootstrap::signed_fixture_bridge_creation(
                 selected, secret,
             )?
@@ -185,7 +185,6 @@ fn candidate(
                 selected, secret, nonce,
             )?
         };
-        request.last_block_number = application.query_client().final_chain_last_block_number()?;
         let report = application
             .network_client()
             .submit_transaction_from_native_state(request.clone())?;
@@ -196,10 +195,6 @@ fn candidate(
         );
         transactions.push(request);
     }
-    let inputs = transactions
-        .iter()
-        .map(|t| t.transaction_rlp.clone())
-        .collect::<Vec<_>>();
     let period = application
         .query_client()
         .final_chain_last_block_number()?
@@ -209,7 +204,7 @@ fn candidate(
         .inner
         .application
         .integration_transition_candidates(
-            &inputs,
+            &transactions,
             [0x66; 32],
             config
                 .final_chain
@@ -223,7 +218,7 @@ fn candidate(
 
 fn check_committed(
     application: &ProductionApplication,
-    transactions: &[PublicTransactionSubmissionRequest],
+    transactions: &[Vec<u8>],
     period: u64,
 ) -> Result<()> {
     ensure!(
@@ -240,7 +235,7 @@ fn check_committed(
     for (index, transaction) in transactions.iter().enumerate() {
         let mut hash = Keccak::v256();
         let mut bytes = [0; 32];
-        hash.update(&transaction.transaction_rlp);
+        hash.update(transaction);
         hash.finalize(&mut bytes);
         let receipt = application
             .query_client()
@@ -265,7 +260,7 @@ fn check_committed(
             tx.found
                 && tx.location_found
                 && tx.block_number == period
-                && tx.transaction_rlp == transaction.transaction_rlp,
+                && tx.transaction_rlp == *transaction,
             "PUBLICATION_TEST_TRANSACTION_LOOKUP"
         );
     }

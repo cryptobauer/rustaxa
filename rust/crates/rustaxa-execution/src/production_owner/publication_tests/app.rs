@@ -144,16 +144,7 @@ pub fn retain_app_certificate(
         })?
         .context("APP_TEST_SCHEDULER_SELECTION_NOT_CURRENT")?;
     let before = images(application)?;
-    application.submit_public_transaction_from_native_state(
-        PublicTransactionSubmissionRequest {
-            transaction_rlp: transactions[0].clone(),
-            expected_chain_id: config.consensus.pbft.network_identity.chain_id,
-            maximum_gas_limit: selected.transaction_max_gas(),
-            minimum_gas_price: ethereum_types::U256::from(selected.transaction_min_gas_price()),
-            last_block_number: predecessor,
-            cornus_active: predecessor >= config.consensus.pbft.cornus_activation_period,
-        },
-    )?;
+    application.submit_public_transaction_from_native_state(transactions[0].clone())?;
     let error = application
         .publish_verified_transition(prepared)
         .expect_err("stale scheduler preparation must not publish");
@@ -219,10 +210,7 @@ pub fn interrupt_app_publication(
     };
     save_image(&expected.0, &evidence.join("expected-primary.rlp"))?;
     save_image(&expected.1, &evidence.join("expected-concrete.rlp"))?;
-    Ok(transactions
-        .into_iter()
-        .map(|request| request.transaction_rlp)
-        .collect())
+    Ok(transactions)
 }
 
 /// Checks the recovered App's complete logical stores under its actual owner.

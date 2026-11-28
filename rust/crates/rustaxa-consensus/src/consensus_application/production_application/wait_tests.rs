@@ -95,7 +95,12 @@ fn production_admission_uses_selected_limits_and_the_committed_cornus_boundary()
     let boundary = source.cornus_period;
     for (head, active) in [(boundary - 1, false), (boundary, true)] {
         let bytes = vec![0xf8, 0x42];
-        let request = source.admission_request(bytes.clone(), head.into());
+        let request = fixture
+            .application
+            .core
+            .ingress
+            .transaction_policy
+            .at_head(bytes.clone(), head);
         assert_eq!(request.transaction_rlp, bytes);
         assert_eq!(request.expected_chain_id, source.schedule.chain_id());
         assert_eq!(request.maximum_gas_limit, 1_000_000);

@@ -10,8 +10,6 @@ pub mod declarations {
         include!("rustaxa-bridge/src/application_ffi.rs.h");
         type BridgeConsensusApplication = crate::ffi::BridgeConsensusApplication;
         type DagHash = crate::application_ffi::declarations::DagHash;
-        type PublicTransactionSubmissionRequest =
-            crate::application_ffi::declarations::PublicTransactionSubmissionRequest;
         type PublicTransactionSubmissionReport =
             crate::application_ffi::declarations::PublicTransactionSubmissionReport;
         type NetworkTransactionPacketRequest =
@@ -158,11 +156,6 @@ pub mod declarations {
         peer_id: [u8; 64],
         source_payload_id: u64,
         packet_rlp: Vec<u8>,
-        expected_chain_id: u64,
-        maximum_gas_limit: u64,
-        minimum_gas_price: [u8; 32],
-        last_block_number: u64,
-        cornus_active: bool,
         rebroadcast: bool,
         peer_dag_synced: bool,
         dag_sync_allowed: bool,
@@ -514,7 +507,7 @@ pub mod declarations {
         ) -> Result<[u8; 32]>;
         pub fn consensus_network_submit_transaction(
             network: &BridgeConsensusNetworkApi,
-            request: PublicTransactionSubmissionRequest,
+            transaction_rlp: Vec<u8>,
         ) -> Result<PublicTransactionSubmissionReport>;
         /// Returns admission results for a canonical transaction packet.
         pub fn consensus_network_ingest_transaction_packet(

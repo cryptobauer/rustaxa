@@ -55,8 +55,8 @@ rust::String check_common_clients(const rustaxa::BridgeConsensusApplication& app
   const taraxa::Transaction transaction(0, 1, price, 21000, {}, config.getFirstWallet().node_secret,
                                         config.getFirstWallet().node_addr, config.genesis.chain_id);
   const auto request = [](const taraxa::Transaction& signed_transaction) {
-    rustaxa::PublicTransactionSubmissionRequest value{};
-    for (const auto byte : signed_transaction.rlp()) value.transaction_rlp.push_back(byte);
+    rust::Vec<uint8_t> value;
+    for (const auto byte : signed_transaction.rlp()) value.push_back(byte);
     return value;
   };
   const taraxa::Transaction wrong_chain(0, 1, price, 21000, {}, config.getFirstWallet().node_secret,
@@ -389,9 +389,8 @@ rust::String check_actual_app(const taraxa::cli::Config& cli, const std::array<s
     const taraxa::val_t price = taraxa::val_t(config.genesis.state.hardforks.soleirolia_hf.trx_min_gas_price) + 1;
     const taraxa::Transaction next_transaction(6, 1, price, 21000, {}, wallet.node_secret, wallet.node_addr,
                                                config.genesis.chain_id);
-    rustaxa::PublicTransactionSubmissionRequest pending{};
-    for (const auto byte : next_transaction.rlp()) pending.transaction_rlp.push_back(byte);
-    pending.last_block_number = (*query)->consensus_query_final_chain_last_block_number();
+    rust::Vec<uint8_t> pending;
+    for (const auto byte : next_transaction.rlp()) pending.push_back(byte);
     rust::Vec<rustaxa::AppFixtureTransaction> inputs;
     for (std::uint64_t nonce = 3; nonce < 6; ++nonce) {
       const bool native = native_call && nonce == 3;

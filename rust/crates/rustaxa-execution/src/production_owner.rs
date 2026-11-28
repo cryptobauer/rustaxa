@@ -13,7 +13,7 @@ use rustaxa_consensus::*;
 use rustaxa_consensus::{
     BoundConsensusApplication, ConsensusExecutionPort, ConsensusObserverPort, ConsensusProcessPort,
     ConsensusRunExit, ConsensusTransportPort, PillarAnchorStateReport, PillarAnchorStateRequest,
-    PublicTransactionSubmissionReport, PublicTransactionSubmissionRequest,
+    PublicTransactionSubmissionReport,
 };
 use rustaxa_storage::{
     ConcreteStateLifecycle, Config, Storage, application_control::ApplicationConcreteState,
@@ -367,11 +367,11 @@ impl ProductionApplication {
 
     pub fn submit_public_transaction_from_native_state(
         &self,
-        request: PublicTransactionSubmissionRequest,
+        transaction_rlp: Vec<u8>,
     ) -> Result<PublicTransactionSubmissionReport> {
         self.inner
             .application
-            .submit_public_transaction_from_native_state(request)
+            .submit_public_transaction_from_native_state(transaction_rlp)
     }
 
     /// Runs one scheduler generation. The host signs digests and this owner

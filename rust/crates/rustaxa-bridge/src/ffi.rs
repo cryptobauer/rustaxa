@@ -33,7 +33,6 @@ pub mod rustaxa_ffi {
     pub use crate::application_ffi::declarations::*;
     pub use crate::application_ffi::declarations::{
         DagHash, NetworkTransactionPacketRequest, PublicTransactionSubmissionReport,
-        PublicTransactionSubmissionRequest,
     };
     pub use crate::network_ffi::declarations::*;
 }

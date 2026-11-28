@@ -20,16 +20,6 @@ std::array<uint8_t, 32> toBridgeU256(const Value& value) {
   std::copy(bytes.begin(), bytes.end(), out.begin() + static_cast<std::ptrdiff_t>(out.size() - bytes.size()));
   return out;
 }
-/** Supplies the configured policy and observed head for historical transaction admission. */
-template <typename Request>
-void setHistoricalAdmissionPolicy(Request& request, const FullNodeConfig& config, uint64_t head) {
-  const auto& hardforks = config.genesis.state.hardforks;
-  request.expected_chain_id = config.genesis.chain_id;
-  request.maximum_gas_limit = hardforks.soleirolia_hf.trx_max_gas_limit;
-  request.minimum_gas_price = toBridgeU256(val_t(hardforks.soleirolia_hf.trx_min_gas_price));
-  request.last_block_number = head;
-  request.cornus_active = hardforks.isOnCornusHardfork(head);
-}
 }  // namespace production_config_detail
 rust::Vec<rustaxa::GenesisAccount> makeGenesisAccounts(const state_api::Config& config);
 rust::Vec<rustaxa::GenesisValidator> makeGenesisValidators(const state_api::Config& config);

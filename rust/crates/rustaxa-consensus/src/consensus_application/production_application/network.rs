@@ -197,12 +197,11 @@ impl BoundConsensusApplication {
         &self,
         context: NetworkTransactionPacketContext,
         packet_rlp: &[u8],
-        policy: PublicTransactionSubmissionRequest,
     ) -> Result<NetworkTransactionPacketReport> {
         let _action = self.source.mutation()?;
         self.core
             .network_api
-            .ingest_transaction_packet(context, packet_rlp, policy)
+            .ingest_transaction_packet(context, packet_rlp)
     }
     #[doc(hidden)]
     pub fn network_ingest_dag_block_packet<E: ConsensusExecutionPort>(
@@ -221,16 +220,13 @@ impl BoundConsensusApplication {
         &self,
         context: NetworkDagBlockIngressContext,
         packet_rlp: &[u8],
-        _policy: PublicTransactionSubmissionRequest,
         execution: &E,
     ) -> Result<NetworkDagSyncIngressReport> {
         let _action = self.source.mutation()?;
         let period = self.core.final_chain.last_block_number_typed()?;
-        let policy = self.source.admission_request(Vec::new(), period);
         self.core.network_api.ingest_dag_sync_packet(
             context,
             packet_rlp,
-            policy,
             execution,
             Some(period.as_u64()),
         )
@@ -243,12 +239,12 @@ impl BoundConsensusApplication {
     #[doc(hidden)]
     pub fn network_submit_transaction_from_native_state(
         &self,
-        request: PublicTransactionSubmissionRequest,
+        transaction_rlp: Vec<u8>,
     ) -> Result<PublicTransactionSubmissionReport> {
         let _action = self.source.mutation()?;
         self.core
             .network_api
-            .submit_transaction_from_native_state(request)
+            .submit_transaction_from_native_state(transaction_rlp)
     }
     #[doc(hidden)]
     pub fn network_prepare_egress(

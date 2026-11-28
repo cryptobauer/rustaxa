@@ -270,8 +270,6 @@ pub mod application_host_ffi {
             crate::dag_transaction_service::BridgeConsensusApplication;
         type DagHash = crate::ffi::rustaxa_ffi::DagHash;
         type HostValidatorVoteCount = crate::ffi::rustaxa_ffi::HostValidatorVoteCount;
-        type PublicTransactionSubmissionRequest =
-            crate::ffi::rustaxa_ffi::PublicTransactionSubmissionRequest;
         type PublicTransactionSubmissionReport =
             crate::ffi::rustaxa_ffi::PublicTransactionSubmissionReport;
         type NetworkTransactionPacketRequest =
