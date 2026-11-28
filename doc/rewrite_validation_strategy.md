@@ -10,6 +10,34 @@ The default rule for existing and new rewrites is:
 - existing rewrite gaps are not retroactive blockers, but the gap must be documented and backfilled when the area is
   touched
 
+## Define the acceptance check
+
+Choose the smallest check at the boundary where the claim could fail. Name the caller,
+input, expected observation, and reference. Use the tiers below for closeout. For
+example, an execution test can prove a refund calculation. A claim about a historical
+receipt also requires a read through the public caller after the stores reopen.
+
+- For repeated cases under one contract, run a complete case through the consumer,
+  replay previously accepted cases through the shared implementation, and include a
+  case the consumer must reject. Check that the intended tests actually ran.
+- For compatibility, use an independent reference with the applicable rules and
+  input state. If instrumentation changes the reference output, compare it with an
+  unmodified run and identify the affected observations. Expected writes belong in
+  assertions. The implementation must produce them from the input.
+- For a protocol correction, capture the historical result first. Record the
+  authorized behavior and activation condition. Exercise both sides of the boundary
+  through the production caller, including the next operation after a rejection.
+- For a long or scarce run, check that the required inputs exist, that the consumer
+  can read a representative complete input, and that the build and output fit the
+  available storage. Preserve original captures and failed occurrences. Use private
+  working copies for tests that can write or clean up state.
+- To reuse expensive evidence, identify the tested revision and local changes,
+  effective build features, generated inputs, binary, reference, and fixture or store
+  identity relevant to the claim. Compare those dependencies with the proposed build.
+  Rerun affected checks when a dependency changed or its identity is unknown. Keep
+  the command, exit status, matched cases, and raw output with the result. State which
+  behavior the result covers and which inputs or release conditions remain open.
+
 ## Validation Tiers
 
 ### Tier 1: Fast Per-Change Gate

@@ -1,3 +1,23 @@
+# Git practices
+
+For the Rust rewrite, branch from `main`. Follow the [branch, commit, and PR guidelines](../AGENTS.md#commit-and-pr-guidelines) and the [upstream sync procedure](../PLAN.md#branch-and-gate-model).
+
+## Carry changes to the C++ reference branch
+
+```bash
+make cpp-intersection-list
+make cpp-reference-apply-intersection FROM=<base_sha> TO=<tip_sha>
+make cpp-intersection-patch FROM=<base_sha> TO=<tip_sha>
+```
+
+The intersection helpers are intentionally narrow. `make cpp-intersection-list` defaults to `upstream-main..main`. Patch/apply targets use the explicit `FROM..TO` range. In both cases, helpers select only modified paths that already exist in upstream-owned code, excluding Rust-only, devcontainer, GitHub workflow, docs, Makefile, and `.gitignore` changes. New files that exist only on `main` are not included in the intersection patch.
+
+Use `make cpp-intersection-list` before applying a carry-back patch and verify it is the smallest set of upstream-owned files touched by `main`. Use `make cpp-reference-apply-intersection` after Rust feature work lands on `main` when those original-file changes need to be carried back to `cpp-reference`.
+
+## Historical upstream Git flow
+
+The following guide describes the upstream `master` and `develop` workflow.
+
 Git-flow Guide
 -------------------
 

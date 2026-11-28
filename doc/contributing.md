@@ -1,8 +1,12 @@
-Contributing Guide
--------------------
+# Contributing to the Rust rewrite
 
-Please read these two documents that are related to the taraxa development.
- - [Git practices](git_practices.md)
- - [Coding practices](coding_practices.md)
+Start with the [repository instructions](../AGENTS.md) for branch names, compatibility
+rules, and build commands. Use the [rewrite plan](../PLAN.md) to find the production
+caller and the Rust module that owns the behavior.
 
-TODO: add proper description for external contributors 
+Before implementing a change, identify the result that caller must observe. Select
+the check for it from the [rewrite validation strategy](rewrite_validation_strategy.md).
+For execution or recovery work, see the [EVM cutover validation guide](evm_cutover_validation.md).
+
+The [Git guide](git_practices.md) covers upstream synchronization. The
+[C++ coding guide](coding_practices.md) covers C++ implementation practices.
