@@ -1,0 +1,100 @@
+use super::{h256_hex, hex_bytes, pillar_fixture};
+use crate::pillar::WORD_SIZE;
+use crate::pillar::block::{PillarBlock, ValidatorVoteCountChange};
+use ethereum_types::{H160, U256};
+use rlp::RlpStream;
+
+#[test]
+fn pillar_block_solidity_encoding_matches_cpp_fixture() {
+    let expected = hex_bytes(concat!(
+        "0000000000000000000000000000000000000000000000000000000000000020",
+        "000000000000000000000000000000000000000000000000000000000000000b",
+        "0000000000000000000000000000000000000000000000000000000000000016",
+        "0000000000000000000000000000000000000000000000000000000000000021",
+        "000000000000000000000000000000000000000000000000000000000000002c",
+        "0000000000000000000000000000000000000000000000000000000000000037",
+        "00000000000000000000000000000000000000000000000000000000000000c0",
+        "0000000000000000000000000000000000000000000000000000000000000005",
+        "0000000000000000000000000000000000000000000000000000000000000001",
+        "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+        "0000000000000000000000000000000000000000000000000000000000000002",
+        "0000000000000000000000000000000000000000000000000000000000000002",
+        "0000000000000000000000000000000000000000000000000000000000000003",
+        "fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffd",
+        "0000000000000000000000000000000000000000000000000000000000000004",
+        "0000000000000000000000000000000000000000000000000000000000000004",
+        "0000000000000000000000000000000000000000000000000000000000000005",
+        "fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffb"
+    ));
+
+    assert_eq!(pillar_fixture().encode_solidity(), expected);
+}
+
+#[test]
+fn pillar_block_preserves_full_u256_epoch_across_canonical_codecs() {
+    let mut block = pillar_fixture();
+    block.epoch = U256::from_big_endian(&[0xab; 32]);
+
+    let rlp = block.encode_rlp();
+    assert_eq!(PillarBlock::decode_rlp(&rlp).unwrap(), block);
+
+    let solidity = block.encode_solidity();
+    assert_eq!(&solidity[5 * WORD_SIZE..6 * WORD_SIZE], &[0xab; 32]);
+    assert_eq!(PillarBlock::decode_solidity(&solidity).unwrap(), block);
+}
+
+#[test]
+fn pillar_block_hash_matches_cpp_solidity_hash_definition() {
+    assert_eq!(
+        pillar_fixture().hash(),
+        h256_hex("d683e69bd0a4b315549bcc3d171b4ab25c277774131c4a37b8ae5815b9cd87b4")
+    );
+}
+
+#[test]
+fn validator_vote_count_change_rlp_round_trips_negative() {
+    let change = ValidatorVoteCountChange {
+        address: H160::from_low_u64_be(9),
+        vote_count_change: -123,
+    };
+
+    let decoded = ValidatorVoteCountChange::decode_rlp(&change.encode_rlp()).unwrap();
+
+    assert_eq!(decoded, change);
+}
+
+#[test]
+fn validator_vote_count_change_rlp_rejects_shape_mismatch() {
+    let mut malformed = RlpStream::new_list(1);
+    malformed.append(&H160::zero());
+
+    assert!(ValidatorVoteCountChange::decode_rlp(&malformed.out()).is_err());
+}
+
+#[test]
+fn pillar_block_rlp_round_trips_with_mixed_deltas() {
+    let block = pillar_fixture();
+
+    let decoded = PillarBlock::decode_rlp(&block.encode_rlp()).unwrap();
+
+    assert_eq!(decoded, block);
+}
+
+#[test]
+fn pillar_block_solidity_round_trips_and_rejects_bad_layout() {
+    let block = pillar_fixture();
+
+    let decoded = PillarBlock::decode_solidity(&block.encode_solidity()).unwrap();
+
+    assert_eq!(decoded, block);
+
+    let mut bad_offset = block.encode_solidity();
+    bad_offset[(6 * WORD_SIZE) + WORD_SIZE - 1] = 0xbf;
+    assert!(PillarBlock::decode_solidity(&bad_offset).is_err());
+
+    let mut bad_sign_extension = block.encode_solidity();
+    bad_sign_extension[9 * WORD_SIZE] = 0;
+    assert!(PillarBlock::decode_solidity(&bad_sign_extension).is_err());
+
+    assert!(PillarBlock::decode_solidity(&block.encode_solidity()[..13]).is_err());
+}
