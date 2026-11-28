@@ -3,7 +3,6 @@ if(TARGET rustaxa-bridge)
 endif()
 
 find_program(CARGO_EXE NAMES cargo REQUIRED)
-find_program(OBJCOPY_EXE NAMES llvm-objcopy objcopy REQUIRED)
 find_package(RocksDB REQUIRED)
 
 get_target_property(RUSTAXA_ROCKSDB_INCLUDE_DIRS RocksDB::rocksdb INTERFACE_INCLUDE_DIRECTORIES)
@@ -57,60 +56,6 @@ set(RUST_LIB "${RUST_LIB_DIR}/${CMAKE_STATIC_LIBRARY_PREFIX}rustaxa_bridge${CMAK
 set(RUST_APPLICATION_HOST_LIB
     "${RUST_LIB_DIR}/${CMAKE_STATIC_LIBRARY_PREFIX}rustaxa_application_host_bridge${CMAKE_STATIC_LIBRARY_SUFFIX}")
 
-set(BRIDGE_LOCALIZE_SYMBOLS "")
-
-# --- Helper Script for Header Sync ---
-# Generates a script to copy cxxbridge headers from the cargo build tree to our include dir.
-# We generate this file at configure time, to be run at build time.
-set(SYNC_SCRIPT "${CMAKE_CURRENT_BINARY_DIR}/sync_bridge_headers.cmake")
-file(WRITE "${SYNC_SCRIPT}" "
-    file(MAKE_DIRECTORY \"${BRIDGE_INCLUDE_DIR}/rustaxa-bridge/src\")
-    file(GLOB_RECURSE HEADERS
-        \"\${TARGET_DIR}/cxxbridge/rustaxa-bridge/src/*.rs.h\"
-        \"\${TARGET_DIR}/*/out/cxxbridge/include/rustaxa-bridge/src/*.rs.h\"
-    )
-    foreach(HEADER \${HEADERS})
-        get_filename_component(FNAME \"\${HEADER}\" NAME)
-        # Using configure_file with COPYONLY updates timestamps only on change, preventing rebuilds
-        configure_file(\"\${HEADER}\" \"${BRIDGE_INCLUDE_DIR}/rustaxa-bridge/\${FNAME}\" COPYONLY)
-        configure_file(\"\${HEADER}\" \"${BRIDGE_INCLUDE_DIR}/rustaxa-bridge/src/\${FNAME}\" COPYONLY)
-    endforeach()
-
-    set(NATIVE_CONFIG_HEADER \"\${TARGET_DIR}/cxxbridge/rustaxa-native-config/src/lib.rs.h\")
-    if(NOT EXISTS \"\${NATIVE_CONFIG_HEADER}\")
-        message(FATAL_ERROR \"Missing generated Rustaxa native config header\")
-    endif()
-    file(MAKE_DIRECTORY \"${BRIDGE_INCLUDE_DIR}/rustaxa-native-config/src\")
-    configure_file(\"\${NATIVE_CONFIG_HEADER}\"
-        \"${BRIDGE_INCLUDE_DIR}/rustaxa-native-config/src/lib.rs.h\" COPYONLY)
-
-    # Copy rust/cxx.h
-    file(MAKE_DIRECTORY \"${BRIDGE_INCLUDE_DIR}/rust\")
-    set(CXX_H \"\${TARGET_DIR}/cxxbridge/rust/cxx.h\")
-    if(EXISTS \"\${CXX_H}\")
-        configure_file(\"\${CXX_H}\" \"${BRIDGE_INCLUDE_DIR}/rust/cxx.h\" COPYONLY)
-    endif()
-")
-
-set(FILTER_SCRIPT "${CMAKE_CURRENT_BINARY_DIR}/filter_bridge_symbols.cmake")
-file(WRITE "${FILTER_SCRIPT}" "
-    execute_process(
-        COMMAND \"${OBJCOPY_EXE}\" --wildcard
-")
-
-foreach(SYMBOL IN LISTS BRIDGE_LOCALIZE_SYMBOLS)
-    file(APPEND "${FILTER_SCRIPT}" "        --localize-symbol \"${SYMBOL}\"\n")
-endforeach()
-
-file(APPEND "${FILTER_SCRIPT}" "
-        \"${RUST_LIB}\"
-        RESULT_VARIABLE OBJCOPY_RES
-    )
-    if(NOT OBJCOPY_RES EQUAL 0)
-        message(FATAL_ERROR \"Failed to localize bridge dependency symbols\")
-    endif()
-")
-
 # --- Build Target ---
 
 add_custom_target(rust-workspace-build ALL
@@ -127,12 +72,11 @@ add_custom_target(rust-workspace-build ALL
         "RUSTAXA_APPLICATION_HOST_BRIDGE_OUT=${RUST_APPLICATION_HOST_LIB}"
         "${CARGO_EXE}" build --locked ${CARGO_MODE_ARGS} --target-dir "${RUST_TARGET_DIR}" -p rustaxa-bridge
 
-    COMMAND ${CMAKE_COMMAND} -P "${FILTER_SCRIPT}"
-
     # 2. Sync Headers
     COMMAND ${CMAKE_COMMAND}
         -DTARGET_DIR=${RUST_TARGET_DIR}
-        -P "${SYNC_SCRIPT}"
+        -DINCLUDE_DIR=${BRIDGE_INCLUDE_DIR}
+        -P "${PROJECT_SOURCE_DIR}/CMakeModules/SyncRustaxaBridgeHeaders.cmake"
 
     WORKING_DIRECTORY "${RUST_ROOT}"
     BYPRODUCTS "${RUST_LIB}" "${RUST_APPLICATION_HOST_LIB}"
