@@ -1,0 +1,29 @@
+name: Rust source size
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  check-rust-file-size:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Test the size check
+        run: python3 -m unittest discover -s scripts -p test_check_staged_file_size.py
+      - name: Check changed source blobs
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if [ "$BASE" = 0000000000000000000000000000000000000000 ]; then
+            BASE=$(git hash-object -w -t tree --stdin </dev/null)
+          fi
+          scripts/check-staged-file-size --range "$BASE" HEAD

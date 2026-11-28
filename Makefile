@@ -135,6 +135,14 @@ rust-update: ## Update the Rust toolchain (works around overlayfs cross-device r
 	rustup toolchain install stable
 	rustup default stable
 
+.PHONY: check-staged-file-size
+check-staged-file-size: ## Check staged Rust workspace source blobs for the size limit.
+	scripts/check-staged-file-size
+
+.PHONY: audit-rust-file-size
+audit-rust-file-size: ## Check all tracked Rust workspace source blobs for the size limit.
+	scripts/check-staged-file-size --all
+
 .PHONY: rewrite-validate-fast
 rewrite-validate-fast: ## Run fast Rust rewrite checks and whitespace validation.
 	cargo fmt --manifest-path $(RUST_MANIFEST) --all --check
