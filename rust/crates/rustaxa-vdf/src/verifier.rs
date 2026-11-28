@@ -1,10 +1,14 @@
+//! Verification of a Wesolowski proof and its output.
+
 use crate::vdf::{Solution, WesolowskiVdf};
 
+/// Verifies proofs against one fixed puzzle and hash-to-prime bound.
 pub struct WesolowskiVerifier<'a> {
     vdf: &'a WesolowskiVdf,
 }
 
 impl<'a> WesolowskiVerifier<'a> {
+    /// Binds the verifier to the supplied puzzle.
     pub fn new(vdf: &'a WesolowskiVdf) -> Self {
         WesolowskiVerifier { vdf }
     }
@@ -24,29 +28,26 @@ impl<'a> WesolowskiVerifier<'a> {
     /// # Returns
     /// * `true` if the solution is valid, `false` otherwise
     pub fn verify(&self, solution: &Solution) -> bool {
+        self.verify_bytes(&solution.first, &solution.second)
+    }
+
+    /// Verifies borrowed unsigned proof and output bytes.
+    ///
+    /// Returns false for invalid values, a failed hash, or a proof mismatch.
+    pub(crate) fn verify_bytes(&self, proof: &[u8], output: &[u8]) -> bool {
         let modulus = self.vdf.modulus(); // N
         let base = self.vdf.base(); // x
         let iterations = self.vdf.iterations(); // T
 
-        let pi = rug::Integer::from_digits(&solution.first, rug::integer::Order::MsfBe); // pi = proof element
-        let sigma = rug::Integer::from_digits(&solution.second, rug::integer::Order::MsfBe); // sigma = y = solution
+        let pi = rug::Integer::from_digits(proof, rug::integer::Order::MsfBe);
+        let sigma = rug::Integer::from_digits(output, rug::integer::Order::MsfBe);
 
         // Check that sigma (y) and pi are not zero and within valid range
         if sigma.is_zero() || pi.is_zero() || sigma >= *modulus || pi >= *modulus {
             return false;
         }
 
-        // Prepare xy for hashing: xy = x || y (concatenate x and y)
-        // More efficient: compute xy = x * 2^(modulus_bits) + y
-        let modulus_bits = modulus.significant_bits();
-        let xy = {
-            let mut temp = rug::Integer::from(base);
-            temp <<= modulus_bits; // Left shift x by number of bits in N
-            temp + &sigma // Add y to get x||y
-        };
-
-        // Hash xy to get prime p
-        let p = match self.vdf.hash_to_prime(&xy) {
+        let p = match self.vdf.challenge_prime(&sigma) {
             Ok(prime) => prime,
             Err(_) => return false, // Hash-to-prime failed
         };

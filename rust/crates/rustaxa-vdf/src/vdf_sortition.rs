@@ -6,12 +6,10 @@
 //! module deliberately keeps owned byte vectors at the boundary so adapters do
 //! not borrow Rust internals across calls.
 
-use crate::prover::{CancellationToken, WesolowskiProver};
-use crate::sortition::{self, LEGACY_ASCII_HEX_MODULUS, LegacySortitionParams, LegacyVdfSortition};
-use crate::vdf::WesolowskiVdf;
-use crate::verifier::WesolowskiVerifier;
+use crate::prover::CancellationToken;
+use crate::sortition::{self, LEGACY_ASCII_HEX_MODULUS, LegacySortitionParams};
 use crate::vrf::{
-    VRF_OUTPUT_BYTES, VRF_PROOF_BYTES, normalized_vote_count,
+    VRF_OUTPUT_BYTES, VRF_PROOF_BYTES, normalized_vote_count, proof_array,
     threshold_from_output as legacy_threshold_from_output,
 };
 use anyhow::{Result, ensure};
@@ -82,12 +80,12 @@ pub fn legacy_vdf_modulus_ascii_hex() -> &'static [u8] {
 
 /// Encodes a VdfSortition payload with legacy field order.
 pub fn encode_vdf_sortition_payload(payload: &VdfSortitionPayload) -> Vec<u8> {
-    sortition::encode_legacy_vdf_sortition(&LegacyVdfSortition {
-        vrf_proof: payload.vrf_proof,
-        vdf_proof: payload.vdf_solution_proof.clone(),
-        vdf_output: payload.vdf_solution_output.clone(),
-        difficulty: payload.difficulty,
-    })
+    sortition::encode_sortition_fields(
+        &payload.vrf_proof,
+        &payload.vdf_solution_proof,
+        &payload.vdf_solution_output,
+        payload.difficulty,
+    )
 }
 
 /// Decodes a legacy VdfSortition payload while preserving wire shape checks.
@@ -153,24 +151,12 @@ pub fn prove_vdf_sortition(
         lambda_bound != 0,
         "VDF lambda bound must be greater than zero"
     );
-    let vrf_proof: [u8; VRF_PROOF_BYTES] = vrf_proof
-        .try_into()
-        .map_err(|_| anyhow::anyhow!("VRF proof must be {VRF_PROOF_BYTES} bytes"))?;
-    let vdf = WesolowskiVdf::new(
-        u32::from(lambda_bound),
-        u32::from(difficulty),
-        vdf_input.to_vec(),
-        legacy_vdf_modulus_ascii_hex().to_vec(),
-    );
-    let solution = WesolowskiProver::new(&vdf).prove(cancellation_token);
-    if solution.first.is_empty() && solution.second.is_empty() && cancellation_token.is_cancelled()
-    {
+    let vrf_proof = proof_array(vrf_proof)?;
+    let Some(solution) =
+        sortition::prove_sortition_vdf(difficulty, lambda_bound, vdf_input, cancellation_token)?
+    else {
         return Ok(VdfSortitionProofOutcome::Cancelled);
-    }
-    ensure!(
-        !solution.first.is_empty() && !solution.second.is_empty(),
-        "VDF prover returned an empty proof or output"
-    );
+    };
     Ok(VdfSortitionProofOutcome::Completed(VdfSortitionPayload {
         vrf_proof,
         vdf_solution_proof: solution.first,
@@ -231,24 +217,19 @@ pub fn verify_with_normalized_votes(
     ensure!(!modulus.is_empty(), "VDF modulus cannot be empty");
     let vrf_threshold = threshold_from_vrf_output(vrf_output, vote_count)?;
     let expected_difficulty = calculate_vdf_sortition_difficulty(config, vrf_threshold)?;
-    let mut status = DAG_VERIFY_VDF_STATUS_VALID;
-    if payload.difficulty != expected_difficulty {
-        status = DAG_VERIFY_VDF_STATUS_INVALID;
+    let status = if payload.difficulty == expected_difficulty
+        && sortition::verify_sortition_vdf(
+            payload.difficulty,
+            config.lambda_bound,
+            vdf_input,
+            modulus,
+            &payload.vdf_solution_proof,
+            &payload.vdf_solution_output,
+        ) {
+        DAG_VERIFY_VDF_STATUS_VALID
     } else {
-        let vdf = WesolowskiVdf::new(
-            u32::from(config.lambda_bound),
-            u32::from(payload.difficulty),
-            vdf_input.to_vec(),
-            modulus.to_vec(),
-        );
-        let solution = crate::vdf::Solution {
-            first: payload.vdf_solution_proof.clone(),
-            second: payload.vdf_solution_output.clone(),
-        };
-        if !WesolowskiVerifier::new(&vdf).verify(&solution) {
-            status = DAG_VERIFY_VDF_STATUS_INVALID;
-        }
-    }
+        DAG_VERIFY_VDF_STATUS_INVALID
+    };
 
     Ok(VdfSortitionVerifyResult {
         vdf_status: status,

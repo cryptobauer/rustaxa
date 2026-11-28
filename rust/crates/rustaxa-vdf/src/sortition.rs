@@ -14,7 +14,7 @@ use crate::vrf::{
     normalized_vote_count, proof_array, prove as prove_vrf, public_key_from_secret,
     threshold_from_output, verify_output,
 };
-use anyhow::{Result, bail, ensure};
+use anyhow::{Result, ensure};
 use rlp::{Rlp, RlpStream};
 
 /// Legacy VDF/VRF sortition verification succeeded.
@@ -113,11 +113,26 @@ pub struct LegacyVdfSortitionProof {
 
 /// Encodes a legacy sortition payload with the C++ field order.
 pub fn encode_legacy_vdf_sortition(sortition: &LegacyVdfSortition) -> Vec<u8> {
+    encode_sortition_fields(
+        &sortition.vrf_proof,
+        &sortition.vdf_proof,
+        &sortition.vdf_output,
+        sortition.difficulty,
+    )
+}
+
+/// Encodes the shared legacy RLP layout directly from borrowed proof bytes.
+pub(crate) fn encode_sortition_fields(
+    vrf_proof: &[u8; VRF_PROOF_BYTES],
+    vdf_proof: &[u8],
+    vdf_output: &[u8],
+    difficulty: u16,
+) -> Vec<u8> {
     let mut stream = RlpStream::new_list(4);
-    stream.append(&&sortition.vrf_proof[..]);
-    stream.append(&sortition.vdf_proof);
-    stream.append(&sortition.vdf_output);
-    stream.append(&sortition.difficulty);
+    stream.append(&vrf_proof.as_slice());
+    stream.append(&vdf_proof);
+    stream.append(&vdf_output);
+    stream.append(&difficulty);
     stream.out().to_vec()
 }
 
@@ -223,17 +238,14 @@ pub fn verify_legacy_vdf_sortition(
         ));
     }
 
-    let vdf = WesolowskiVdf::new(
-        u32::from(params.vdf_lambda_bound),
-        u32::from(sortition.difficulty),
-        vdf_input.to_vec(),
-        LEGACY_ASCII_HEX_MODULUS.to_vec(),
-    );
-    let solution = Solution {
-        first: sortition.vdf_proof,
-        second: sortition.vdf_output,
-    };
-    if !WesolowskiVerifier::new(&vdf).verify(&solution) {
+    if !verify_sortition_vdf(
+        sortition.difficulty,
+        params.vdf_lambda_bound,
+        vdf_input,
+        LEGACY_ASCII_HEX_MODULUS,
+        &sortition.vdf_proof,
+        &sortition.vdf_output,
+    ) {
         return Ok(verification_failure(
             LEGACY_SORTITION_STATUS_INVALID_VDF_PROOF,
             vrf_threshold,
@@ -274,15 +286,13 @@ pub fn prove_legacy_vdf_sortition(
     let vrf_threshold = threshold_from_output(&vrf_output, normalized_votes);
     let difficulty = calculate_legacy_difficulty(params, vrf_threshold)?;
 
-    let vdf = WesolowskiVdf::new(
-        u32::from(params.vdf_lambda_bound),
-        u32::from(difficulty),
-        vdf_input.to_vec(),
-        LEGACY_ASCII_HEX_MODULUS.to_vec(),
-    );
-    let solution = WesolowskiProver::new(&vdf).prove(cancellation_token);
-    if solution.first.is_empty() && solution.second.is_empty() && cancellation_token.is_cancelled()
-    {
+    let Some(solution) = prove_sortition_vdf(
+        difficulty,
+        params.vdf_lambda_bound,
+        vdf_input,
+        cancellation_token,
+    )?
+    else {
         return Ok(LegacyVdfSortitionProof {
             ok: false,
             status: LEGACY_SORTITION_STATUS_PROVER_CANCELLED,
@@ -293,10 +303,7 @@ pub fn prove_legacy_vdf_sortition(
             vdf_proof: Vec::new(),
             vdf_output: Vec::new(),
         });
-    }
-    if solution.first.is_empty() || solution.second.is_empty() {
-        bail!("VDF prover returned an empty proof or output");
-    }
+    };
 
     Ok(LegacyVdfSortitionProof {
         ok: true,
@@ -308,6 +315,54 @@ pub fn prove_legacy_vdf_sortition(
         vdf_proof: solution.first,
         vdf_output: solution.second,
     })
+}
+
+/// Proves the VDF portion of a sortition payload with the legacy modulus.
+///
+/// Returns no solution on observed cancellation and an error when the prover
+/// reports an incomplete solution for another reason.
+pub(crate) fn prove_sortition_vdf(
+    difficulty: u16,
+    lambda_bound: u16,
+    input: &[u8],
+    cancellation: &CancellationToken,
+) -> Result<Option<Solution>> {
+    let vdf = WesolowskiVdf::from_bytes(
+        u32::from(lambda_bound),
+        u32::from(difficulty),
+        input,
+        LEGACY_ASCII_HEX_MODULUS,
+    );
+    let solution = WesolowskiProver::new(&vdf).prove(cancellation);
+    if solution.first.is_empty() && solution.second.is_empty() && cancellation.is_cancelled() {
+        return Ok(None);
+    }
+    ensure!(
+        !solution.first.is_empty() && !solution.second.is_empty(),
+        "VDF prover returned an empty proof or output"
+    );
+    Ok(Some(solution))
+}
+
+/// Checks borrowed VDF proof and output bytes for a selected sortition puzzle.
+///
+/// The caller supplies the nonzero modulus and derives the difficulty from
+/// its VRF result before checking the proof.
+pub(crate) fn verify_sortition_vdf(
+    difficulty: u16,
+    lambda_bound: u16,
+    input: &[u8],
+    modulus: &[u8],
+    proof: &[u8],
+    output: &[u8],
+) -> bool {
+    let vdf = WesolowskiVdf::from_bytes(
+        u32::from(lambda_bound),
+        u32::from(difficulty),
+        input,
+        modulus,
+    );
+    WesolowskiVerifier::new(&vdf).verify_bytes(proof, output)
 }
 
 fn verification_failure(

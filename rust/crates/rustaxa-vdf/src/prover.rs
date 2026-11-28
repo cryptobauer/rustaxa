@@ -1,210 +1,95 @@
+//! Sequential Wesolowski proof generation and worker cancellation.
+
 use crate::vdf::{Solution, WesolowskiVdf};
+use rug::{Integer, integer::Order};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+/// Generates a proof for one fixed Wesolowski puzzle.
 pub struct WesolowskiProver<'a> {
     vdf: &'a WesolowskiVdf,
 }
 
 impl<'a> WesolowskiProver<'a> {
+    /// Binds the prover to the supplied puzzle.
     pub fn new(vdf: &'a WesolowskiVdf) -> Self {
-        WesolowskiProver { vdf }
+        Self { vdf }
     }
 
-    /// Helper method for efficient modular squaring
-    #[inline]
-    fn square_mod(value: &mut rug::Integer, modulus: &rug::Integer) {
-        value.square_mut();
-        *value %= modulus;
-    }
-
-    // Wesolowski prover
+    /// Computes the proof and its output in unsigned big-endian bytes.
+    ///
+    /// Both fields are empty if cancellation is observed or challenge
+    /// generation fails.
     pub fn prove(&self, cancelled: &CancellationToken) -> Solution {
-        // Get puzzle parameters
-        let modulus = self.vdf.modulus(); // N
-        let base = self.vdf.base(); // x
-        let iterations = self.vdf.iterations(); // T
-
-        // Convert iterations to u64 for efficient counting
-        // For VDF, T = 2^time_bits, so this should fit in u64 for reasonable time_bits (up to 63)
-        let iterations_u64 = match iterations.to_u64() {
-            Some(val) => val,
-            None => {
-                // If iterations is too large for u64, fall back to BigInt iteration
-                return self.prove_large_iterations(cancelled);
-            }
-        };
-
-        // Compute y = x^(2^T) mod N by repeatedly squaring
-        let mut y = base.clone();
-
-        // Optimize cancellation check frequency based on iteration count
-        let check_interval = (iterations_u64 / 100).clamp(1, 10000);
-
-        for i in 1..=iterations_u64 {
-            // Check cancellation at optimal intervals
-            if i % check_interval == 0 && cancelled.is_cancelled() {
-                return Solution {
-                    first: vec![],
-                    second: vec![],
-                };
-            }
-
-            // y = y^2 mod N - use helper method for consistency
-            Self::square_mod(&mut y, modulus);
-        }
-
-        // Prepare xy for hashing: xy = x || y (concatenate x and y)
-        // Use the same method as verifier: x * 2^(modulus_bits) + y
-        let modulus_bits = modulus.significant_bits();
-        let mut xy = base.clone();
-        xy <<= modulus_bits; // Left shift x by number of bits in N
-        xy += &y; // Add y to get x||y
-
-        // Hash xy to get prime p
-        let p = match self.vdf.hash_to_prime(&xy) {
-            Ok(prime) => prime,
-            Err(_) => {
-                // Return empty solution if hashing failed
-                return Solution {
-                    first: vec![],
-                    second: vec![],
-                };
-            }
-        };
-
-        // Compute pi using the binary representation approach
-        let mut r = rug::Integer::from(1);
-        let mut pi = rug::Integer::from(1);
-
-        for i in 1..=iterations_u64 {
-            // Check cancellation at optimal intervals
-            if i % check_interval == 0 && cancelled.is_cancelled() {
-                return Solution {
-                    first: vec![],
-                    second: vec![],
-                };
-            }
-
-            // pi = pi^2 mod N - use helper method for consistency
-            Self::square_mod(&mut pi, modulus);
-
-            // r = r * 2 = left shift by 1
-            r <<= 1;
-
-            // If r >= p, then r = r - p and pi = pi * x mod N
-            if r >= p {
-                r -= &p;
-                pi *= base;
-                pi %= modulus;
-            }
-        }
-
-        // Convert pi and y to byte vectors
-        let pi_bytes = pi.to_digits::<u8>(rug::integer::Order::MsfBe);
-        let y_bytes = y.to_digits::<u8>(rug::integer::Order::MsfBe);
-
-        // Return solution as (pi, y)
-        Solution {
-            first: pi_bytes,
-            second: y_bytes,
-        }
+        self.prove_solution(cancelled).unwrap_or(Solution {
+            first: Vec::new(),
+            second: Vec::new(),
+        })
     }
 
-    // Fallback method for very large iteration counts that don't fit in u64
-    fn prove_large_iterations(&self, cancelled: &CancellationToken) -> Solution {
-        // Get puzzle parameters
-        let modulus = self.vdf.modulus(); // N
-        let base = self.vdf.base(); // x
-        let iterations = self.vdf.iterations(); // T
+    fn prove_solution(&self, cancelled: &CancellationToken) -> Option<Solution> {
+        let modulus = self.vdf.modulus();
+        let base = self.vdf.base();
+        let iterations = self.vdf.iterations();
 
-        // Compute y = x^(2^T) mod N by repeatedly squaring
-        let mut y = base.clone();
-        let mut current_iteration = rug::Integer::from(1);
+        let mut output = base.clone();
+        run_iterations(iterations, cancelled, || square_mod(&mut output, modulus))?;
+        let prime = self.vdf.challenge_prime(&output).ok()?;
 
-        // For very large iterations, check cancellation less frequently
-        let mut check_counter = 0u64;
-        const LARGE_CHECK_INTERVAL: u64 = 100000;
+        let mut remainder = Integer::from(1);
+        let mut proof = Integer::from(1);
+        run_iterations(iterations, cancelled, || {
+            square_mod(&mut proof, modulus);
+            remainder <<= 1;
+            if remainder >= prime {
+                remainder -= &prime;
+                proof *= base;
+                proof %= modulus;
+            }
+        })?;
 
-        while &current_iteration <= iterations {
-            // Check cancellation periodically
+        Some(Solution {
+            first: proof.to_digits::<u8>(Order::MsfBe),
+            second: output.to_digits::<u8>(Order::MsfBe),
+        })
+    }
+}
+
+fn square_mod(value: &mut Integer, modulus: &Integer) {
+    value.square_mut();
+    *value %= modulus;
+}
+
+fn run_iterations(
+    iterations: &Integer,
+    cancelled: &CancellationToken,
+    mut step: impl FnMut(),
+) -> Option<()> {
+    if let Some(count) = iterations.to_u64() {
+        let check_interval = (count / 100).clamp(1, 10_000);
+        for index in 1..=count {
+            if index % check_interval == 0 && cancelled.is_cancelled() {
+                return None;
+            }
+            step();
+        }
+    } else {
+        const CHECK_INTERVAL: u64 = 100_000;
+        let mut index = Integer::from(1);
+        let mut check_counter = 0;
+        while &index <= iterations {
             check_counter += 1;
-            if check_counter >= LARGE_CHECK_INTERVAL {
+            if check_counter == CHECK_INTERVAL {
                 check_counter = 0;
                 if cancelled.is_cancelled() {
-                    return Solution {
-                        first: vec![],
-                        second: vec![],
-                    };
+                    return None;
                 }
             }
-
-            // y = y^2 mod N
-            Self::square_mod(&mut y, modulus);
-            current_iteration += 1;
-        }
-
-        // Prepare xy for hashing: xy = x || y (concatenate x and y)
-        let modulus_bits = modulus.significant_bits();
-        let mut xy = base.clone();
-        xy <<= modulus_bits;
-        xy += &y;
-
-        // Hash xy to get prime p
-        let p = match self.vdf.hash_to_prime(&xy) {
-            Ok(prime) => prime,
-            Err(_) => {
-                return Solution {
-                    first: vec![],
-                    second: vec![],
-                };
-            }
-        };
-
-        // Compute pi using the binary representation approach
-        let mut r = rug::Integer::from(1);
-        let mut pi = rug::Integer::from(1);
-        let mut current_iteration = rug::Integer::from(1);
-        check_counter = 0;
-
-        while &current_iteration <= iterations {
-            // Check cancellation periodically
-            check_counter += 1;
-            if check_counter >= LARGE_CHECK_INTERVAL {
-                check_counter = 0;
-                if cancelled.is_cancelled() {
-                    return Solution {
-                        first: vec![],
-                        second: vec![],
-                    };
-                }
-            }
-
-            // pi = pi^2 mod N
-            Self::square_mod(&mut pi, modulus);
-
-            // r = r * 2 = left shift by 1
-            r <<= 1;
-
-            // If r >= p, then r = r - p and pi = pi * x mod N
-            if r >= p {
-                r -= &p;
-                pi *= base;
-                pi %= modulus;
-            }
-
-            current_iteration += 1;
-        }
-
-        // Convert pi and y to byte vectors
-        let pi_bytes = pi.to_digits::<u8>(rug::integer::Order::MsfBe);
-        let y_bytes = y.to_digits::<u8>(rug::integer::Order::MsfBe);
-
-        Solution {
-            first: pi_bytes,
-            second: y_bytes,
+            step();
+            index += 1;
         }
     }
+    Some(())
 }
 
 /// Owned cancellation signal shared by VDF job owners and proof workers.
@@ -224,6 +109,7 @@ impl Default for CancellationToken {
 }
 
 impl CancellationToken {
+    /// Creates a cancellation signal with the flag clear.
     pub fn new() -> Self {
         CancellationToken {
             flag: Arc::new(AtomicBool::new(false)),
@@ -246,6 +132,21 @@ mod tests {
     use crate::prover::WesolowskiProver;
 
     use super::*;
+
+    #[test]
+    fn large_iteration_count_observes_cancellation_at_the_existing_interval() {
+        let cancellation = CancellationToken::new();
+        cancellation.cancel();
+        let iterations = Integer::from(1) << 64;
+        let mut steps = 0;
+
+        assert_eq!(
+            run_iterations(&iterations, &cancellation, || steps += 1),
+            None
+        );
+        assert_eq!(steps, 99_999);
+    }
+
     #[test]
     fn test_prove_with_cancellation() {
         // Test that prove function respects cancellation
