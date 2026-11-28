@@ -1,6 +1,7 @@
 ARG BUILD_OUTPUT_DIR=cmake-docker-build
 ARG WORKDIR=/opt/taraxa
 ARG BUILD_TYPE=RelWithDebInfo
+ARG RUSTAXA_ENABLE=ON
 
 #############################################
 # builder image - contains all dependencies #
@@ -26,21 +27,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     software-properties-common \
     && rm -rf /var/lib/apt/lists/*
 
-# install solc for py_test if arch is not arm64 because it is not available
-
-# Install solc 0.8.24 as we do not support 0.8.25 yet
-RUN \
-if [ `arch` != "aarch64" ]; \
-then  \
-curl -L -o solc-0.8.25 https://github.com/ethereum/solidity/releases/download/v0.8.25/solc-static-linux \
-    && chmod +x solc-0.8.25 \
-    && mv solc-0.8.25 /usr/bin/solc; \
-fi
-
-# install standard tools
-RUN add-apt-repository ppa:ethereum/ethereum \
-    && apt-get update \
+RUN apt-get update \
     && apt-get install -y \
+    clang-$LLVM_VERSION \
     clang-format-$LLVM_VERSION \
     clang-tidy-$LLVM_VERSION \
     llvm-$LLVM_VERSION \
@@ -65,13 +54,14 @@ ENV CXX="clang++-${LLVM_VERSION}"
 ENV CC="clang-${LLVM_VERSION}"
 
 # HACK remove this when update to conan 2.0
-RUN ln -s /usr/bin/clang-${LLVM_VERSION} /usr/bin/clang
-RUN ln -s /usr/bin/clang++-${LLVM_VERSION} /usr/bin/clang++
+RUN ln -sf /usr/bin/clang-${LLVM_VERSION} /usr/bin/clang
+RUN ln -sf /usr/bin/clang++-${LLVM_VERSION} /usr/bin/clang++
 
 # Install conan
 RUN apt-get remove -y python3-distro
 RUN pip3 install conan --break-system-packages
 
+ARG WORKDIR
 WORKDIR $WORKDIR
 COPY scripts scripts
 COPY conanfile.py .
@@ -92,24 +82,38 @@ FROM builder AS build
 # Default output dir containing build artifacts
 ARG BUILD_OUTPUT_DIR
 ARG BUILD_TYPE
+ARG RUSTAXA_ENABLE
+ARG RUST_TOOLCHAIN=1.100.0
+
+RUN case "$RUSTAXA_ENABLE" in \
+      ON) apt-get update && apt-get install -y --no-install-recommends libclang-$LLVM_VERSION-dev \
+          && rm -rf /var/lib/apt/lists/* \
+          && curl -fsSL --retry 3 https://sh.rustup.rs -o /tmp/rustup-init.sh \
+          && sh /tmp/rustup-init.sh -y --profile minimal --default-toolchain "$RUST_TOOLCHAIN" \
+          && rm /tmp/rustup-init.sh ;; \
+      OFF) ;; \
+      *) echo "RUSTAXA_ENABLE must be ON or OFF" >&2; exit 1 ;; \
+    esac
+ENV PATH="/root/.cargo/bin:${PATH}"
 
 WORKDIR $WORKDIR
 COPY . .
 
-# Remove the duplicate mkdir and combine commands
+# The Rust application host and leaf bridge use static project libraries.
 RUN cd $BUILD_OUTPUT_DIR \
     && cmake -DCMAKE_BUILD_TYPE=$BUILD_TYPE \
+    -DRUSTAXA_ENABLE="$RUSTAXA_ENABLE" \
     -DTARAXA_ENABLE_LTO=OFF \
-    -DTARAXA_STATIC_BUILD=OFF \
+    -DTARAXA_STATIC_BUILD="$RUSTAXA_ENABLE" \
     -DTARAXA_GPERF=ON \
-    ../
+    ../ \
+    && grep -Fx "RUSTAXA_ENABLE:BOOL=$RUSTAXA_ENABLE" CMakeCache.txt \
+    && grep -Fx "TARAXA_STATIC_BUILD:BOOL=$RUSTAXA_ENABLE" CMakeCache.txt
 
-RUN cd $BUILD_OUTPUT_DIR && make -j$(nproc) all \
-    # Copy CMake generated Testfile to be able to trigger ctest from bin directory
-    && cp tests/CTestTestfile.cmake bin/;
-    # \
-    # keep only required shared libraries and final binaries
-    # && find . -maxdepth 1 ! -name "lib" ! -name "bin" -exec rm -rfv {} \;
+RUN cmake --build "$BUILD_OUTPUT_DIR" --parallel 12 \
+    && cp "$BUILD_OUTPUT_DIR/tests/CTestTestfile.cmake" "$BUILD_OUTPUT_DIR/bin/" \
+    && mkdir -p /opt/runtime-libraries \
+    && find "$BUILD_OUTPUT_DIR/lib" -maxdepth 1 -name '*.so*' -exec cp -a -t /opt/runtime-libraries {} +
 
 # Set LD_LIBRARY_PATH so taraxad binary finds shared libs
 ENV LD_LIBRARY_PATH=$LD_LIBRARY_PATH:/usr/local/lib
@@ -134,12 +138,15 @@ RUN apt-get update \
 RUN pip3 install click eth-account eth-utils typing-extensions --break-system-packages
 
 ARG BUILD_OUTPUT_DIR
+ARG WORKDIR
+ARG RUSTAXA_ENABLE
+LABEL org.taraxa.rustaxa-enable=$RUSTAXA_ENABLE
 WORKDIR /root/.taraxa
 
 # Copy required binaries
 COPY --from=build $WORKDIR/$BUILD_OUTPUT_DIR/bin/taraxad /usr/local/bin/taraxad
 COPY --from=build $WORKDIR/$BUILD_OUTPUT_DIR/bin/taraxa-bootnode /usr/local/bin/taraxa-bootnode
-COPY --from=build $WORKDIR/$BUILD_OUTPUT_DIR/lib/*.so* /usr/local/lib/
+COPY --from=build /opt/runtime-libraries/ /usr/local/lib/
 
 # Copy scripts
 COPY scripts/taraxa-sign.py /usr/local/bin/taraxa-sign

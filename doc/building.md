@@ -6,6 +6,19 @@
 
 Specifies whether to build with or without optimization and without or with the symbol table for debugging. Unless you are specifically debugging or running tests, it is recommended to build as release.
 
+## Container images
+
+The Dockerfile builds the Rust daemon with static project libraries by default. Set `RUSTAXA_ENABLE=OFF` to build the C++ reference daemon with shared project libraries from the same source.
+
+```sh
+docker build --build-arg RUSTAXA_ENABLE=ON -t taraxa-node:rust .
+docker build --build-arg RUSTAXA_ENABLE=OFF -t taraxa-node:cpp-reference .
+```
+
+Each build checks its CMake cache. The final image records the selected mode in the `org.taraxa.rustaxa-enable` label. The Docker Hub release tag and `latest` select Rust. The corresponding C++ tags end in `-cpp-reference`. Pull requests build both images locally on the CI runner.
+
+The Rust daemon requires a qualified pair of stores for startup. Follow the [release qualification instructions](evm_cutover_validation.md) to check the current head after restart.
+
 ## Building project 
 
 ### 1. Install dependencies 
@@ -27,11 +40,6 @@ Specifies whether to build with or without optimization and without or with the 
         libzstd-dev \
         libsnappy-dev \
         libmicrohttpd-dev
-
-    # Optional. Needed to run py_test. This won't install on arm64 OS because package is missing in apt
-    sudo add-apt-repository ppa:ethereum/ethereum
-    sudo apt-get update
-    sudo apt install solc
 
     # Install conan package manager
     sudo python3 -m pip install conan==2.15.0

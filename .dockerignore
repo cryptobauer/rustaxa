@@ -16,3 +16,7 @@
 !conanfile.py
 !.git
 !build.sh
+!rust
+rust/target
+**/venv
+**/__pycache__
