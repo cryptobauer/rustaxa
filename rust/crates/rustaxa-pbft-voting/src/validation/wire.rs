@@ -140,7 +140,7 @@ fn decode_legacy_vrf_sortition(vrf_sortition_rlp: &[u8]) -> Result<LegacyVrfSort
 /// Inputs are the voted block hash and encoded `VrfPbftSortition` payload.
 /// The output must match C++ `PbftVote::sha3(false)` and is shared by Rust
 /// validation and generation so both paths use one canonical byte contract.
-pub(crate) fn legacy_pbft_vote_signing_hash(block_hash: H256, vrf_sortition_rlp: &[u8]) -> H256 {
+pub fn legacy_pbft_vote_signing_hash(block_hash: H256, vrf_sortition_rlp: &[u8]) -> H256 {
     let mut stream = RlpStream::new_list(2);
     stream.append(&block_hash);
     stream.append(&vrf_sortition_rlp);

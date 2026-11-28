@@ -25,10 +25,8 @@ pub use sortition::{
     generate_and_validate_proposer_sortition_with_prepared_request, pbft_vote_sortition_threshold,
     prepare_and_validate_pbft_proposer_sortition_request, prepare_public_proposer_vrf,
 };
-pub use wire::inspect_canonical_pbft_vote;
-pub(crate) use wire::{
-    legacy_pbft_vote_signed_hash, legacy_pbft_vote_signing_hash, legacy_vrf_message_rlp,
-};
+pub use wire::{inspect_canonical_pbft_vote, legacy_pbft_vote_signing_hash};
+pub(crate) use wire::{legacy_pbft_vote_signed_hash, legacy_vrf_message_rlp};
 
 const SIGNATURE_BYTES: usize = 65;
 const RECOVERED_PUBLIC_KEY_BYTES: usize = 64;

@@ -46,7 +46,7 @@ pub mod pbft_vote_progress;
 pub mod pbft_vote_runtime;
 pub mod pbft_vote_storage;
 pub mod pbft_vote_validation;
-pub mod pbft_voting;
+pub use rustaxa_pbft_voting as pbft_voting;
 pub mod period_data_queue;
 pub mod pillar_chain;
 pub mod pillar_chain_service;

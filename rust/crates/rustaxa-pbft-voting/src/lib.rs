@@ -1,4 +1,6 @@
-//! PBFT vote kinds and the rules for signed votes.
+//! Build and inspect signed PBFT votes and calculate sortition weights.
+//! Callers supply canonical bytes, signatures, VRF proofs and stake facts.
+//! Validation reports the decision and when the caller should record a replay marker.
 
 use anyhow::{Result, anyhow};
 

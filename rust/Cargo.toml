@@ -3,6 +3,7 @@ members = [
     "crates/rustaxa-native-config",
     "crates/rustaxa-bridge",
     "crates/rustaxa-consensus",
+    "crates/rustaxa-pbft-voting",
     "crates/rustaxa-evm",
     "crates/rustaxa-execution",
     "crates/rustaxa-storage",

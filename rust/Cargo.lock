@@ -3023,6 +3023,7 @@ dependencies = [
  "rlp 0.6.1",
  "rocksdb",
  "rustaxa-native-config",
+ "rustaxa-pbft-voting",
  "rustaxa-storage",
  "rustaxa-types",
  "rustaxa-vdf",
@@ -3081,6 +3082,19 @@ dependencies = [
  "anyhow",
  "cxx",
  "cxx-build",
+]
+
+[[package]]
+name = "rustaxa-pbft-voting"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "ethereum-types",
+ "k256",
+ "rlp 0.6.1",
+ "rustaxa-types",
+ "rustaxa-vdf",
+ "tiny-keccak",
 ]
 
 [[package]]

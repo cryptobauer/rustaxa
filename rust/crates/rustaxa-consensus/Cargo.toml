@@ -8,6 +8,7 @@ production_integration_test = ["rustaxa-storage/production_integration_test"]
 synthetic-fixtures = ["rustaxa-storage/synthetic-fixtures"]
 
 [dependencies]
+rustaxa-pbft-voting = { path = "../rustaxa-pbft-voting" }
 rustaxa-native-config = { path = "../rustaxa-native-config" }
 anyhow = "1.0.100"
 ethereum-types = { version = "0.16.0", features = ["rlp"] }

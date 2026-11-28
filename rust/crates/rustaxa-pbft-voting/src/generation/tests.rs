@@ -1,5 +1,5 @@
 use super::*;
-use crate::pbft_voting::validation::{
+use crate::validation::{
     PbftCanonicalVoteInspectionStatus, PbftVoteValidationExternalFacts,
     inspect_canonical_pbft_vote, validate_canonical_pbft_vote,
 };

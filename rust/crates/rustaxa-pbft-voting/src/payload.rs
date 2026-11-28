@@ -287,8 +287,8 @@ fn ensure_weighted_vote_payload(record: &PbftVotePayloadRecord) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::pbft_voting::PbftVoteType;
-    use crate::pbft_voting::generation::{
+    use crate::PbftVoteType;
+    use crate::generation::{
         PbftVoteGenerationInput, PbftVoteGenerationStatus, generate_pbft_vote,
     };
     use k256::ecdsa::SigningKey;
