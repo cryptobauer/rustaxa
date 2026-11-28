@@ -1,5 +1,8 @@
+#include <algorithm>
 #include <array>
+#include <cerrno>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -7,7 +10,9 @@
 #include <limits>
 #include <optional>
 #include <sstream>
+#include <stdexcept>
 #include <string>
+#include <system_error>
 #include <utility>
 #include <vector>
 
@@ -35,7 +40,7 @@ class Transcript {
 
   std::string toJson() const {
     std::ostringstream out;
-    out << "{\n  \"entries\": [\n";
+    out << "{\n  \"version\": 1,\n  \"entries\": [\n";
     for (size_t i = 0; i < entries_.size(); ++i) {
       out << "    {\"key\": \"" << escape(entries_[i].key) << "\", \"value\": \"" << escape(entries_[i].value) << "\"}";
       if (i + 1 != entries_.size()) {
@@ -81,11 +86,11 @@ class Transcript {
 class TempDir {
  public:
   TempDir() {
-    auto const path = fs::temp_directory_path() / "taraxa_storage_conformance";
-    std::error_code ec;
-    fs::remove_all(path, ec);
-    fs::create_directories(path);
-    path_ = path;
+    auto name = (fs::temp_directory_path() / "taraxa_storage_conformance.XXXXXX").string();
+    if (!::mkdtemp(name.data())) {
+      throw std::system_error(errno, std::generic_category(), "Cannot create the storage conformance directory");
+    }
+    path_ = std::move(name);
   }
 
   ~TempDir() {
@@ -424,23 +429,38 @@ void runConformance(const fs::path& db_path, Transcript& transcript) {
 int main(int argc, char** argv) {
   using namespace taraxa::storage_conformance;
   std::optional<std::string> output_file;
-  for (int i = 1; i < argc; ++i) {
-    std::string arg = argv[i];
-    if (arg == "--output" && i + 1 < argc) {
-      output_file = argv[++i];
-    }
+  if (argc == 3 && std::string(argv[1]) == "--output") {
+    output_file = argv[2];
+  } else if (argc != 1) {
+    std::cerr << "Usage: storage_conformance_runner [--output PATH]\n";
+    return 2;
   }
 
-  TempDir temp_dir;
-  Transcript transcript;
-  runConformance(temp_dir.path(), transcript);
+  try {
+    TempDir temp_dir;
+    Transcript transcript;
+    runConformance(temp_dir.path(), transcript);
 
-  auto const json = transcript.toJson();
-  if (output_file) {
-    std::ofstream out(*output_file);
-    out << json;
-  } else {
-    std::cout << json;
+    auto const json = transcript.toJson();
+    if (output_file) {
+      std::ofstream out(*output_file);
+      if (!out) {
+        throw std::runtime_error("Cannot open transcript " + *output_file);
+      }
+      out << json;
+      out.close();
+      if (!out) {
+        throw std::runtime_error("Cannot complete transcript " + *output_file);
+      }
+    } else {
+      std::cout << json << std::flush;
+      if (!std::cout) {
+        throw std::runtime_error("Cannot complete transcript on standard output");
+      }
+    }
+  } catch (const std::exception& error) {
+    std::cerr << "Storage conformance failed. " << error.what() << '\n';
+    return 1;
   }
   return 0;
 }
