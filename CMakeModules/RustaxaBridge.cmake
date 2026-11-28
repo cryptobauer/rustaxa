@@ -165,7 +165,7 @@ endif()
 set_target_properties(rustaxa-bridge PROPERTIES
     IMPORTED_LOCATION "${RUST_LIB}"
     INTERFACE_INCLUDE_DIRECTORIES
-        "${BRIDGE_INCLUDE_DIR};${PROJECT_SOURCE_DIR}/libraries/core_libs/consensus/include"
+        "${BRIDGE_INCLUDE_DIR};${PROJECT_SOURCE_DIR}/libraries/core_libs/consensus/include;${RUST_ROOT}/crates/rustaxa-native-config/include"
     INTERFACE_LINK_LIBRARIES "${RUSTAXA_BRIDGE_LINK_LIBRARIES}"
 )
 
