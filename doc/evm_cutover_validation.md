@@ -14,10 +14,10 @@ Set `RUSTAXA_OWNER_TEST_SCRATCH_ROOT` to a new empty directory for that binary.
 
 ## Release qualification
 
-Follow the [two-peer restart instructions on the feature branch](https://github.com/cryptobauer/rustaxa/blob/feat/rust/evm-state-db/doc/evm_research/two_peer_restart.md).
+Follow the [two-peer restart instructions](https://github.com/cryptobauer/rustaxa/blob/b8a7bff2ab24532316854bcd2dadb341aec0cb45/doc/evm_research/two_peer_restart.md).
 Verify the synced receipt before and after restart, historical Debug and
 OpenEthereum RPC results, and finalization of the successor period.
-The feature branch also holds the Go parity suites, witness capture tools,
+That revision also holds the Go parity suites, witness capture tools,
 and reference fixtures.
 
 Production-network continuation, performance qualification, and activation remain

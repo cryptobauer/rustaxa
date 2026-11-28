@@ -66,18 +66,11 @@ Consensus:
 make rewrite-validate-consensus
 ```
 
-This runs the fast Rust gate and the current `REWRITE_CONSENSUS_TESTS` inventory from the Makefile:
-`rust_consensus_tests`, `dag_test`, `dag_block_test`, and `pillar_chain_test`.
-`pbft_chain_test` remains a pure-C++ reference target; the Rust-mode facade/shim test is retired. Proposed-block behavior is covered by the native Rust
-service tests and `rust_consensus_tests`; there is no Rust-mode manager facade test. `pbft_manager_test` and `vote_test`
-remain pure-C++ reference targets. The legacy
-`rewards_stats_test` remains available only in all-Rust-disabled pure-C++ reference builds; native FinalChain rewards
-behavior is covered by Rust consensus and FinalChain tests.
-
-The gate also runs `NetworkTest.rust_mode_consensus_lifecycle_and_pbft_sync_via_query_client` as the focused
-application-root lifecycle/query-client PBFT sync integration case. Insufficient certificate weight is covered by the native
-`pbft_sync::tests::cert_vote_bundle_rejects_bad_shape_and_threshold` test, replacing the legacy fixture that mutated the
-C++ chain facade directly.
+This runs the fast Rust gate and each available suite in the Makefile's
+`REWRITE_CONSENSUS_TESTS` list. The `network_test` suite includes
+`NetworkTest.rust_mode_consensus_lifecycle_and_pbft_sync_via_query_client` for the application lifecycle and PBFT sync.
+Native Rust tests cover insufficient certificate weight in `pbft_sync::tests::cert_vote_bundle_rejects_bad_shape_and_threshold`.
+The pure-C++ configuration retains the legacy PBFT manager, chain, vote, and rewards tests.
 
 The target tolerates CMake targets that are unavailable in the configured build. A skipped test that this validation
 policy or the changed boundary requires is a validation gap and does not satisfy Tier 2. Reconfigure the
@@ -130,8 +123,8 @@ Execution orchestration:
 - For FinalChain/EVM request planning, canonical payloads, result validation, commit ordering, recovery, publication,
   or public query routing, run Rust unit tests, `make rewrite-validate-final-chain`, focused `state_api_test`/`rpc_test`
   coverage, and the pure-C++ `final_chain_test` parity gate when legacy behavior is claimed.
-- Preserve concrete EVM and `state_db/` execution as a leaf boundary unless the roadmap explicitly changes it. Validate
-  CXX request/result conversion and error mapping separately from native orchestration behavior.
+- Exercise the production Rust execution owner with its paired stores. Validate CXX request/result conversion and
+  error mapping separately from native execution and publication.
 - Treat an execution-authority cutover as Tier 3. Use current-source parity where deterministic legacy behavior is
   claimed, plus full-node or Python integration coverage when finalization, receipts, recovery, or RPC behavior changes.
 
@@ -200,16 +193,10 @@ intersection, or otherwise high-risk rewrite changes.
   make rewrite-validate-e02
   ```
 
-  This runs the complete FinalChain differential first, then the focused Python 3.11 full-node gate for mixed native
-  transfer and arbitrary-EVM finalization, graceful and crash restart, timestamped paired-database rebuild, clean full
-  resync, and multi-node header/root/hash agreement. `tests/py/run.sh` accepts `PYTHON_BIN` for an explicit Python 3.11
-  executable. A missing interpreter or unavailable full-node dependency is a validation gap, not a pass. Treat the
-  concrete-root boundary as non-deployable until this gate and the native DPoS/slashing/reward differential evidence all
-  pass; never substitute an in-place synthetic-history rewrite or a link-only smoke test.
-
-  The 2026-09-01 closeout passed this composite gate and the complete two-test, five-node Python suite. The runner pins
-  Python dependencies and downloads Solidity 0.6.12 only by a fixed URL and SHA-256, so a clean environment can
-  reproduce the legacy Ethereum/RPC and concrete-root rebuild/recovery evidence without a system `solc` installation.
+  This target runs the FinalChain differential and the Python concrete-root recovery test. The Python scenarios
+  require fresh bootstrap and `--rebuild-db`. The current Rust production entry point requires existing qualified
+  stores and rejects rebuild mode. Record this coverage gap for work that changes bootstrap or migration.
+  For restart of an existing qualified pair, follow the [EVM cutover validation](evm_cutover_validation.md).
 
 - Pure C++ validation on `cpp-reference` for upstream sync work or C++ intersection changes. Use the repository
   intersection helpers to identify and carry the smallest applicable upstream-owned change, verify the staged patch,

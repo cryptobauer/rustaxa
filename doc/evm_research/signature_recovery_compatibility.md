@@ -1,6 +1,6 @@
 # Signature recovery compatibility
 
-The pinned default Go recovery backend treats bit 4 of the recovery byte as compressed-key metadata. Recovery bytes 0 through 7 select the corresponding recovery coordinates after that bit is cleared. Bytes 8 and above remain invalid.
+The pinned default Go recovery backend treats the recovery-byte flag with mask `0x04` as compressed-key metadata. Recovery bytes 0 through 7 select the corresponding recovery coordinates after that bit is cleared. Bytes 8 and above remain invalid.
 
 This rule does not add an activation height. Existing Magnolia checks and proof ordering remain in effect. Existing canonical histories retain their roots. A proof with changed signature bytes uses its own transaction and state fixtures. It does not authorize a state migration or database repair.
 
