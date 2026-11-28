@@ -2031,10 +2031,7 @@ TEST_F(NetworkTest, peer_cache_test) {
 
 #ifdef RUSTAXA_ENABLE
 TEST_F(NetworkTest, consensus_effect_execution_is_source_scoped_and_exactly_acknowledged) {
-  const auto node_cfgs = make_node_cfgs(1, 1, 5);
-  const auto nodes = create_nodes(node_cfgs, true);
-  const auto& node = nodes[0];
-  auto conf = node->getConfig();
+  auto conf = make_node_cfgs(1, 1, 5, /*enable_rpc_http=*/true).front();
   conf.db_path = data_dir / "consensus_network_api";
   auto consensus_service = createConsensusApplication(conf);
   auto network_api = std::make_shared<network::ConsensusNetworkApi>(consensus_service);

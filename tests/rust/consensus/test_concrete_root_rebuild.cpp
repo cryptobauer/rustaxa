@@ -65,7 +65,7 @@ void removeConcreteRootPolicyMarker(const std::filesystem::path& database_root) 
 }
 
 TEST_F(ConcreteRootRebuildTest, MarkerlessHistoryRejectsUntilTimestampedPairRebuild) {
-  auto configs = make_node_cfgs(1, 1, 5);
+  auto configs = make_node_cfgs(1, 1, 5, /*enable_rpc_http=*/true);
   auto& config = configs.front();
   const auto database_root = config.db_path;
   const auto backup_prefix = database_root.filename().string() + ".concrete-root-rebuild-backup-";
