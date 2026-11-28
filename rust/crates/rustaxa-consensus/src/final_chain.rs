@@ -1,3 +1,7 @@
+use self::dpos_reward_graph::{
+    DposRewardGraph, DposRewardGraphError, DposRewardIndex, Node, NodeKey,
+    decode_dpos_reward_graph, encode_dpos_reward_graph,
+};
 use crate::concrete_state_projection::{
     FINAL_CHAIN_CONCRETE_INVOCATION_NORMAL, FINAL_CHAIN_CONCRETE_INVOCATION_OWN_FRAME_REVERTED,
     FinalChainConcreteAccountProjection, FinalChainConcreteIdentity, FinalChainConcreteInvocation,
@@ -8,10 +12,6 @@ use crate::dag::{
     DAG_VERIFY_DPOS_STATUS_ELIGIBLE, DAG_VERIFY_DPOS_STATUS_NOT_CHECKED,
     DAG_VERIFY_DPOS_STATUS_NOT_ELIGIBLE, DAG_VERIFY_DPOS_STATUS_SNAPSHOT_UNAVAILABLE,
     DagDposAuthorizationFacts,
-};
-use crate::dpos_reward_graph::{
-    DposRewardGraph, DposRewardGraphError, DposRewardIndex, Node, NodeKey,
-    decode_dpos_reward_graph, encode_dpos_reward_graph,
 };
 use crate::final_chain_execution::{
     FINAL_CHAIN_EVM_COMMIT_DECISION_READY_TO_PUBLISH,
@@ -218,6 +218,7 @@ mod dpos_calldata;
 mod dpos_eligibility;
 mod dpos_mutation_dispatch;
 mod dpos_queries;
+pub(crate) mod dpos_reward_graph;
 mod dpos_snapshot_decoding;
 mod dpos_snapshot_encoding;
 mod dpos_snapshot_state;

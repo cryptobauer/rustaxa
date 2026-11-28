@@ -11,7 +11,6 @@ pub mod consensus_state_actions;
 pub mod consensus_value_proposal;
 pub mod dag;
 pub(crate) mod dag_transaction_service;
-pub(crate) mod dpos_reward_graph;
 mod execution_configuration;
 pub mod gas_pricer;
 pub mod maybe_broadcast_votes;
@@ -102,6 +101,7 @@ pub use dag_transaction_service::{
     PublicTransactionSubmissionReport, PublicTransactionSubmissionRequest,
     TransactionGossipAccount, TransactionGossipEntry, TransactionPoolStatus,
 };
+pub(crate) use final_chain::dpos_reward_graph;
 pub use final_chain::native_session;
 pub use final_chain::{FinalChain, FinalChainGenesisAllocation};
 pub use final_chain_execution::{

@@ -11,7 +11,6 @@ use rustaxa_types::DposTokenAmount;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-/// Ethereum-style address type for validator identity.
 mod codec;
 mod cursors;
 mod error;
@@ -20,6 +19,7 @@ mod heads;
 pub use codec::{decode_dpos_reward_graph, encode_dpos_reward_graph};
 pub use error::DposRewardGraphError;
 
+/// Ethereum-style address type for validator identity.
 pub type Validator = [u8; 20];
 
 /// Ethereum-style address type for delegator identity.
