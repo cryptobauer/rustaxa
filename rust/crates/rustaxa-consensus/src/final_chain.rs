@@ -53,11 +53,12 @@ use keccak_hasher::KeccakHasher;
 use num_bigint::{BigInt, BigUint};
 use rlp::Rlp;
 use rustaxa_storage::{
-    FINAL_CHAIN_BLOOM_INDEX_LEVELS, FINAL_CHAIN_BLOOM_INDEX_SIZE, FinalChainExecutionStatus,
-    FinalChainExternalEvmPendingPublication, FinalChainLogBloom, FinalChainLogBloomIndexUpdate,
-    FinalChainPeriodSystemTransactionsUpdate, FinalChainProposalPeriodDagLevelUpdate,
-    FinalChainRewardsStatsUpdate, FinalChainTransactionIndexUpdate, StatusField, Storage,
-    decode_final_chain_log_bloom_chunk, final_chain_log_bloom_chunk_id,
+    FINAL_CHAIN_BLOOM_INDEX_LEVELS, FINAL_CHAIN_BLOOM_INDEX_SIZE, FinalChainBlockPublication,
+    FinalChainExecutionStatus, FinalChainExternalEvmPendingPublication, FinalChainLogBloom,
+    FinalChainLogBloomIndexUpdate, FinalChainPeriodSystemTransactionsUpdate,
+    FinalChainProposalPeriodDagLevelUpdate, FinalChainRewardsStatsUpdate,
+    FinalChainTransactionIndexUpdate, StatusField, Storage, decode_final_chain_log_bloom_chunk,
+    final_chain_log_bloom_chunk_id,
 };
 use rustaxa_types::codec::rlp::final_chain::{
     LegacyBlockHeaderRlp, LegacyBlockHeaderRlpInput, StoredBlockHeaderRlp,

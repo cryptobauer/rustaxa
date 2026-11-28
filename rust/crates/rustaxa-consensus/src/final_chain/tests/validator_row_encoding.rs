@@ -416,7 +416,7 @@ fn validator_row_shape_cf1_closed_handle_reopen_preserves_legacy_zero_without_qu
         let storage = Storage::new(Config::new(path.clone())).unwrap();
         storage
             .final_chain()
-            .write_block_header_with_dpos_snapshot(1, H256::zero(), &[0xc0], &[0xc0], Some(&raw))
+            .write_block_header_with_snapshots(1, H256::zero(), &[0xc0], &[0xc0], Some(&raw), None)
             .unwrap();
     }
     {

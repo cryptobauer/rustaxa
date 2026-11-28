@@ -265,26 +265,27 @@ impl FinalChain {
         );
         self.storage
             .final_chain()
-            .prepare_block_header_with_snapshots_execution_status_and_rewards_stats(
-                plan.period.as_u64(),
-                H256(plan.block_hash),
-                &plan.stored_header_rlp,
-                &plan.receipts_rlp,
-                Some(&plan.dpos_snapshot_rlp),
-                Some(&plan.account_snapshot_rlp),
-                Some(status),
-                rewards,
-                Some(FinalChainLogBloomIndexUpdate {
+            .prepare_block(FinalChainBlockPublication {
+                dpos_snapshot_rlp: Some(&plan.dpos_snapshot_rlp),
+                account_snapshot_rlp: Some(&plan.account_snapshot_rlp),
+                execution_status: Some(status),
+                rewards_stats_update: rewards,
+                log_bloom_index_update: Some(FinalChainLogBloomIndexUpdate {
                     block_number: plan.period.as_u64(),
                     bloom: &plan.indexed_log_bloom,
                 }),
-                &indexes,
-                Some(FinalChainPeriodSystemTransactionsUpdate {
+                transaction_index_updates: &indexes,
+                period_system_transactions_update: Some(FinalChainPeriodSystemTransactionsUpdate {
                     period: plan.period.as_u64(),
                     hashes_rlp: &plan.system_transaction_hashes_rlp,
                 }),
-                update,
-                false,
-            )
+                proposal_period_dag_level_update: update,
+                ..FinalChainBlockPublication::new(
+                    plan.period.as_u64(),
+                    H256(plan.block_hash),
+                    &plan.stored_header_rlp,
+                    &plan.receipts_rlp,
+                )
+            })
     }
 }

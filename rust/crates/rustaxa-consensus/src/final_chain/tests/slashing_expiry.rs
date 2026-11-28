@@ -114,12 +114,13 @@ fn total_eligibility_uses_delayed_jailed_list_after_expiry() {
             let encoded_header = StoredBlockHeaderRlpOwned::from(&header);
             storage
                 .final_chain()
-                .write_block_header_with_dpos_snapshot(
+                .write_block_header_with_snapshots(
                     period,
                     H256::from_low_u64_be(period),
                     encoded_header.as_bytes(),
                     empty_receipts_rlp().as_slice(),
                     Some(raw),
+                    None,
                 )
                 .unwrap();
         }

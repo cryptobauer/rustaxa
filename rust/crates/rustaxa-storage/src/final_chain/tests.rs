@@ -446,6 +446,34 @@ fn test_write_conformance_lookup_rows_commits_expected_raw_indexes() {
 }
 
 #[test]
+fn block_publication_stays_private_until_commit() {
+    let db = Arc::new(MockFinalChainStore::new());
+    let repo = FinalChainRepository::new(db.clone());
+    let block =
+        || FinalChainBlockPublication::new(7, H256::from_low_u64_be(9), b"header", b"receipts");
+    let rejected = FinalChainBlockPublication {
+        proposal_period_dag_level_update: Some(FinalChainProposalPeriodDagLevelUpdate {
+            level: 8,
+            period: 6,
+        }),
+        ..block()
+    };
+    assert!(repo.write_block(rejected).is_err());
+    let batch = repo.prepare_block(block()).unwrap();
+    assert_eq!(repo.block_header_raw(7).unwrap(), None);
+    assert_eq!(repo.meta_value(1).unwrap(), None);
+    db.commit_batch(batch).unwrap();
+    assert_eq!(
+        repo.block_header_raw(7).unwrap().as_deref(),
+        Some(b"header".as_slice())
+    );
+    assert_eq!(
+        repo.meta_value(1).unwrap(),
+        Some(7u64.to_le_bytes().to_vec())
+    );
+}
+
+#[test]
 fn test_external_evm_publication_batch_clears_marker_and_updates_indexes_before_last_number() {
     let db = Arc::new(MockFinalChainStore::new());
     let repo = FinalChainRepository::new(db.clone());
@@ -457,33 +485,25 @@ fn test_external_evm_publication_batch_clears_marker_and_updates_indexes_before_
     })
     .unwrap();
 
-    repo.write_block_header_with_snapshots_execution_status_and_rewards_stats(
-        17,
-        H256::from_low_u64_be(0x5555),
-        b"header",
-        b"receipts",
-        None,
-        None,
-        None,
-        None,
-        Some(FinalChainLogBloomIndexUpdate {
+    repo.write_block(FinalChainBlockPublication {
+        log_bloom_index_update: Some(FinalChainLogBloomIndexUpdate {
             block_number: 17,
             bloom: &bloom,
         }),
-        &[FinalChainTransactionIndexUpdate {
+        transaction_index_updates: &[FinalChainTransactionIndexUpdate {
             transaction_hash: H256::from_low_u64_be(0x7777),
             position: 2,
             is_system: false,
             system_transaction_rlp: None,
             receipt_rlp: b"receipt-by-hash",
         }],
-        Some(FinalChainPeriodSystemTransactionsUpdate {
+        period_system_transactions_update: Some(FinalChainPeriodSystemTransactionsUpdate {
             period: 17,
             hashes_rlp: b"system-hashes",
         }),
-        None,
-        true,
-    )
+        clear_pending_publication: true,
+        ..FinalChainBlockPublication::new(17, H256::from_low_u64_be(0x5555), b"header", b"receipts")
+    })
     .unwrap();
 
     let level_zero_chunk_id = final_chain_log_bloom_chunk_id(0, 1).unwrap();

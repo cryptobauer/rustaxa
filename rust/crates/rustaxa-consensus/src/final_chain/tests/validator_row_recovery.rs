@@ -44,12 +44,13 @@ fn validator_row_shape_genesis_reopen_preserves26_and_old24_never_mints_authorit
             // Explicit old-schema fixture, not imported execution authority.
             storage
                 .final_chain()
-                .write_block_header_with_dpos_snapshot(
+                .write_block_header_with_snapshots(
                     0,
                     H256::zero(),
                     &header,
                     &[0xc0],
                     Some(&old),
+                    None,
                 )
                 .unwrap();
         }
@@ -73,12 +74,13 @@ fn validator_row_shape_genesis_reopen_preserves26_and_old24_never_mints_authorit
             assert_eq!(storage.final_chain().dpos_snapshot_raw(0).unwrap(), before);
             storage
                 .final_chain()
-                .write_block_header_with_dpos_snapshot(
+                .write_block_header_with_snapshots(
                     0,
                     H256::zero(),
                     &header,
                     &[0xc0],
                     Some(&[0xff]),
+                    None,
                 )
                 .unwrap();
         }
@@ -407,7 +409,7 @@ fn retained_counter_cf1_bytes_survive_closed_storage_handle_reopen() {
         // authenticate a concrete root or claim execution acceptance.
         storage
             .final_chain()
-            .write_block_header_with_dpos_snapshot(1, H256::zero(), &[0xc0], &[0xc0], Some(&raw))
+            .write_block_header_with_snapshots(1, H256::zero(), &[0xc0], &[0xc0], Some(&raw), None)
             .unwrap();
     }
     {

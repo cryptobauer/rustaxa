@@ -2,6 +2,65 @@
 
 use super::*;
 
+/// One FinalChain block and the rows that become visible with its head number.
+/// All payloads are borrowed canonical database bytes. Omitted sidecars leave
+/// the corresponding rows unchanged. Preparation validates dependent indexes
+/// before the caller can commit any part of the batch.
+pub struct FinalChainBlockPublication<'a> {
+    /// Finalized block number used for forward indexes and head metadata.
+    pub number: u64,
+    /// Canonical block hash used for the reverse index.
+    pub hash: H256,
+    /// Stored block header, including the legacy header representation.
+    pub stored_header_rlp: &'a [u8],
+    /// Encoded receipts for this block in transaction order.
+    pub receipts_rlp: &'a [u8],
+    /// Native DPoS state at this block, when available.
+    pub dpos_snapshot_rlp: Option<&'a [u8]>,
+    /// Native account state at this block, when available.
+    pub account_snapshot_rlp: Option<&'a [u8]>,
+    /// Absolute DAG and transaction execution counters after this block.
+    pub execution_status: Option<FinalChainExecutionStatus>,
+    /// Rewards statistics to cache or clear with this block.
+    pub rewards_stats_update: Option<FinalChainRewardsStatsUpdate<'a>>,
+    /// Log bloom index changes for this block.
+    pub log_bloom_index_update: Option<FinalChainLogBloomIndexUpdate<'a>>,
+    /// Transaction locations, receipts and system payloads in block order.
+    pub transaction_index_updates: &'a [FinalChainTransactionIndexUpdate<'a>],
+    /// System transaction hashes for this block.
+    pub period_system_transactions_update: Option<FinalChainPeriodSystemTransactionsUpdate<'a>>,
+    /// Proposal-period boundary for this block.
+    pub proposal_period_dag_level_update: Option<FinalChainProposalPeriodDagLevelUpdate>,
+    /// Clear the pending external EVM recovery marker in the same batch.
+    pub clear_pending_publication: bool,
+}
+
+impl<'a> FinalChainBlockPublication<'a> {
+    /// Creates a header and receipt publication with no optional row changes.
+    pub fn new(
+        number: u64,
+        hash: H256,
+        stored_header_rlp: &'a [u8],
+        receipts_rlp: &'a [u8],
+    ) -> Self {
+        Self {
+            number,
+            hash,
+            stored_header_rlp,
+            receipts_rlp,
+            dpos_snapshot_rlp: None,
+            account_snapshot_rlp: None,
+            execution_status: None,
+            rewards_stats_update: None,
+            log_bloom_index_update: None,
+            transaction_index_updates: &[],
+            period_system_transactions_update: None,
+            proposal_period_dag_level_update: None,
+            clear_pending_publication: false,
+        }
+    }
+}
+
 impl<D: DbReader + DbWriter> FinalChainRepository<D> {
     /// Atomically removes block lookup rows below `first_to_keep`.
     ///
@@ -45,33 +104,12 @@ impl<D: DbReader + DbWriter> FinalChainRepository<D> {
         stored_header_rlp: &[u8],
         receipts_rlp: &[u8],
     ) -> Result<()> {
-        self.write_block_header_with_dpos_snapshot(
+        self.write_block(FinalChainBlockPublication::new(
             number,
             hash,
             stored_header_rlp,
             receipts_rlp,
-            None,
-        )
-    }
-
-    /// Persists a finalized block header, its lookup indexes, and an optional
-    /// Rust-owned DPoS snapshot atomically.
-    pub fn write_block_header_with_dpos_snapshot(
-        &self,
-        number: u64,
-        hash: H256,
-        stored_header_rlp: &[u8],
-        receipts_rlp: &[u8],
-        dpos_snapshot_rlp: Option<&[u8]>,
-    ) -> Result<()> {
-        self.write_block_header_with_snapshots(
-            number,
-            hash,
-            stored_header_rlp,
-            receipts_rlp,
-            dpos_snapshot_rlp,
-            None,
-        )
+        ))
     }
 
     /// Persists a finalized block header, lookup indexes, optional Rust-owned
@@ -91,115 +129,24 @@ impl<D: DbReader + DbWriter> FinalChainRepository<D> {
         dpos_snapshot_rlp: Option<&[u8]>,
         account_snapshot_rlp: Option<&[u8]>,
     ) -> Result<()> {
-        self.write_block_header_with_snapshots_and_execution_status(
-            number,
-            hash,
-            stored_header_rlp,
-            receipts_rlp,
+        self.write_block(FinalChainBlockPublication {
             dpos_snapshot_rlp,
             account_snapshot_rlp,
-            None,
-        )
+            ..FinalChainBlockPublication::new(number, hash, stored_header_rlp, receipts_rlp)
+        })
     }
 
-    /// Persists a finalized block header, lookup indexes, Rust-owned snapshots,
-    /// optional execution counters, and LAST_NUMBER in one database batch.
-    ///
-    /// Inputs are the finalized block number and hash, stored-header and
-    /// receipt RLP payloads, optional Rust snapshot payloads, and optional
-    /// absolute execution counters. Outputs are durable database records only.
-    /// LAST_NUMBER remains the final write in the batch, so a committed block is
-    /// never visible without the supplied snapshot payloads and status counters.
-    #[allow(clippy::too_many_arguments)]
-    pub fn write_block_header_with_snapshots_and_execution_status(
-        &self,
-        number: u64,
-        hash: H256,
-        stored_header_rlp: &[u8],
-        receipts_rlp: &[u8],
-        dpos_snapshot_rlp: Option<&[u8]>,
-        account_snapshot_rlp: Option<&[u8]>,
-        execution_status: Option<FinalChainExecutionStatus>,
-    ) -> Result<()> {
-        self.write_block_header_with_snapshots_execution_status_and_rewards_stats(
-            number,
-            hash,
-            stored_header_rlp,
-            receipts_rlp,
-            dpos_snapshot_rlp,
-            account_snapshot_rlp,
-            execution_status,
-            None,
-            None,
-            &[],
-            None,
-            None,
-            false,
-        )
+    /// Commits the block and all supplied sidecars in one database batch.
+    /// A preparation or commit error leaves the old block visibility intact.
+    pub fn write_block(&self, block: FinalChainBlockPublication<'_>) -> Result<()> {
+        self.db.commit_batch(self.prepare_block(block)?)
     }
 
-    /// Persists finalized-block state, optional rewards-stat cache mutation,
-    /// and optional log-bloom index mutation in one batch.
-    ///
-    /// Inputs match `write_block_header_with_snapshots_and_execution_status`
-    /// with additional rewards-stat, log-bloom index, transaction-index, and
-    /// period system transaction intents. If supplied, all mutations are
-    /// committed before `LAST_NUMBER`, so startup cannot observe the new
-    /// finalized head without the corresponding native cache, bloom-index
-    /// state, transaction indexes, and period system transaction hash list.
-    #[allow(clippy::too_many_arguments)]
-    pub fn write_block_header_with_snapshots_execution_status_and_rewards_stats(
-        &self,
-        number: u64,
-        hash: H256,
-        stored_header_rlp: &[u8],
-        receipts_rlp: &[u8],
-        dpos_snapshot_rlp: Option<&[u8]>,
-        account_snapshot_rlp: Option<&[u8]>,
-        execution_status: Option<FinalChainExecutionStatus>,
-        rewards_stats_update: Option<FinalChainRewardsStatsUpdate<'_>>,
-        log_bloom_index_update: Option<FinalChainLogBloomIndexUpdate<'_>>,
-        transaction_index_updates: &[FinalChainTransactionIndexUpdate<'_>],
-        period_system_transactions_update: Option<FinalChainPeriodSystemTransactionsUpdate<'_>>,
-        proposal_period_dag_level_update: Option<FinalChainProposalPeriodDagLevelUpdate>,
-        external_evm_pending_publication_clear: bool,
-    ) -> Result<()> {
-        let batch = self.prepare_block_header_with_snapshots_execution_status_and_rewards_stats(
-            number,
-            hash,
-            stored_header_rlp,
-            receipts_rlp,
-            dpos_snapshot_rlp,
-            account_snapshot_rlp,
-            execution_status,
-            rewards_stats_update,
-            log_bloom_index_update,
-            transaction_index_updates,
-            period_system_transactions_update,
-            proposal_period_dag_level_update,
-            external_evm_pending_publication_clear,
-        )?;
-        self.db.commit_batch(batch)
-    }
-
-    /// Prepares the existing complete publication batch without writing.
-    #[allow(clippy::too_many_arguments)]
-    pub fn prepare_block_header_with_snapshots_execution_status_and_rewards_stats(
-        &self,
-        number: u64,
-        hash: H256,
-        stored_header_rlp: &[u8],
-        receipts_rlp: &[u8],
-        dpos_snapshot_rlp: Option<&[u8]>,
-        account_snapshot_rlp: Option<&[u8]>,
-        execution_status: Option<FinalChainExecutionStatus>,
-        rewards_stats_update: Option<FinalChainRewardsStatsUpdate<'_>>,
-        log_bloom_index_update: Option<FinalChainLogBloomIndexUpdate<'_>>,
-        transaction_index_updates: &[FinalChainTransactionIndexUpdate<'_>],
-        period_system_transactions_update: Option<FinalChainPeriodSystemTransactionsUpdate<'_>>,
-        proposal_period_dag_level_update: Option<FinalChainProposalPeriodDagLevelUpdate>,
-        external_evm_pending_publication_clear: bool,
-    ) -> Result<D::Batch> {
+    /// Stages block indexes, optional sidecars and the head number in one new
+    /// batch. Returns a validation or database error without committing rows.
+    /// The caller can append more writes before the atomic commit.
+    pub fn prepare_block(&self, block: FinalChainBlockPublication<'_>) -> Result<D::Batch> {
+        let number = block.number;
         const DB_META_LAST_NUMBER: u32 = 1;
 
         let mut batch = self.db.create_batch();
@@ -207,27 +154,27 @@ impl<D: DbReader + DbWriter> FinalChainRepository<D> {
             &mut batch,
             Column::FinalChainBlkByNumber,
             &number.to_le_bytes(),
-            stored_header_rlp,
+            block.stored_header_rlp,
         )?;
         self.db.batch_put(
             &mut batch,
             Column::FinalChainReceiptByPeriod,
             &number.to_le_bytes(),
-            receipts_rlp,
+            block.receipts_rlp,
         )?;
         self.db.batch_put(
             &mut batch,
             Column::FinalChainBlkHashByNumber,
             &number.to_le_bytes(),
-            hash.as_bytes(),
+            block.hash.as_bytes(),
         )?;
         self.db.batch_put(
             &mut batch,
             Column::FinalChainBlkNumberByHash,
-            hash.as_bytes(),
+            block.hash.as_bytes(),
             &number.to_le_bytes(),
         )?;
-        if let Some(dpos_snapshot_rlp) = dpos_snapshot_rlp {
+        if let Some(dpos_snapshot_rlp) = block.dpos_snapshot_rlp {
             self.db.batch_put(
                 &mut batch,
                 Column::FinalChainMeta,
@@ -235,7 +182,7 @@ impl<D: DbReader + DbWriter> FinalChainRepository<D> {
                 dpos_snapshot_rlp,
             )?;
         }
-        if let Some(account_snapshot_rlp) = account_snapshot_rlp {
+        if let Some(account_snapshot_rlp) = block.account_snapshot_rlp {
             self.db.batch_put(
                 &mut batch,
                 Column::FinalChainMeta,
@@ -243,7 +190,7 @@ impl<D: DbReader + DbWriter> FinalChainRepository<D> {
                 account_snapshot_rlp,
             )?;
         }
-        if let Some(execution_status) = execution_status {
+        if let Some(execution_status) = block.execution_status {
             self.db.batch_put(
                 &mut batch,
                 Column::Status,
@@ -257,7 +204,7 @@ impl<D: DbReader + DbWriter> FinalChainRepository<D> {
                 &execution_status.executed_transaction_count.to_le_bytes(),
             )?;
         }
-        if let Some(update) = rewards_stats_update {
+        if let Some(update) = block.rewards_stats_update {
             if update.cache_current_period && update.clear_cached_stats {
                 bail!("final-chain rewards stats update cannot both cache and clear");
             }
@@ -279,13 +226,13 @@ impl<D: DbReader + DbWriter> FinalChainRepository<D> {
                 )?;
             }
         }
-        if let Some(update) = log_bloom_index_update {
+        if let Some(update) = block.log_bloom_index_update {
             self.write_log_bloom_index_update(&mut batch, update)?;
         }
-        for update in transaction_index_updates {
+        for update in block.transaction_index_updates {
             self.write_transaction_index_update(number, &mut batch, *update)?;
         }
-        if let Some(update) = period_system_transactions_update {
+        if let Some(update) = block.period_system_transactions_update {
             if update.period != number {
                 bail!(
                     "final-chain period system transaction update period {} does not match block number {number}",
@@ -299,7 +246,7 @@ impl<D: DbReader + DbWriter> FinalChainRepository<D> {
                 update.hashes_rlp,
             )?;
         }
-        if let Some(update) = proposal_period_dag_level_update {
+        if let Some(update) = block.proposal_period_dag_level_update {
             if update.period != number {
                 bail!(
                     "final-chain proposal-period DAG-level update period {} does not match block number {number}",
@@ -313,7 +260,7 @@ impl<D: DbReader + DbWriter> FinalChainRepository<D> {
                 &update.period.to_le_bytes(),
             )?;
         }
-        if external_evm_pending_publication_clear {
+        if block.clear_pending_publication {
             self.db.batch_delete(
                 &mut batch,
                 Column::FinalChainMeta,

@@ -473,6 +473,7 @@ impl<D: DbReader + DbWriter> FinalChainRepository<D> {
 }
 
 mod publication;
+pub use publication::FinalChainBlockPublication;
 
 #[cfg(test)]
 mod tests;

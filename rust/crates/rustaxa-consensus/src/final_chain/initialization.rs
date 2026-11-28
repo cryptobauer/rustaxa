@@ -347,12 +347,13 @@ impl FinalChain {
         let snapshot = encode_dpos_snapshot_rlp(&snapshot)?;
         self.storage
             .final_chain()
-            .write_block_header_with_dpos_snapshot(
+            .write_block_header_with_snapshots(
                 0,
                 full_header.hash()?,
                 stored_header_rlp.as_bytes(),
                 empty_receipts_rlp().as_slice(),
                 Some(&snapshot),
+                None,
             )
     }
 }

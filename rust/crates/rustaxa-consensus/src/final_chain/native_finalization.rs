@@ -195,24 +195,23 @@ impl FinalChain {
             .map(OwnedRewardsStatsUpdate::as_storage_update);
         self.storage
             .final_chain()
-            .write_block_header_with_snapshots_execution_status_and_rewards_stats(
-                block_number.as_u64(),
-                full_header.hash()?,
-                stored_header_rlp.as_bytes(),
-                receipts_rlp.as_slice(),
-                Some(&dpos_snapshot_rlp),
-                Some(&account_snapshot_rlp),
-                Some(execution_status),
-                rewards_stats_storage_update,
-                Some(FinalChainLogBloomIndexUpdate {
+            .write_block(FinalChainBlockPublication {
+                dpos_snapshot_rlp: Some(&dpos_snapshot_rlp),
+                account_snapshot_rlp: Some(&account_snapshot_rlp),
+                execution_status: Some(execution_status),
+                rewards_stats_update: rewards_stats_storage_update,
+                log_bloom_index_update: Some(FinalChainLogBloomIndexUpdate {
                     block_number: block_number.as_u64(),
                     bloom: &indexed_log_bloom,
                 }),
-                &transaction_index_updates,
-                None,
-                None,
-                false,
-            )?;
+                transaction_index_updates: &transaction_index_updates,
+                ..FinalChainBlockPublication::new(
+                    block_number.as_u64(),
+                    full_header.hash()?,
+                    stored_header_rlp.as_bytes(),
+                    receipts_rlp.as_slice(),
+                )
+            })?;
         self.insert_account_snapshot(block_number, account_snapshot)?;
         self.insert_dpos_snapshot(block_number, dpos_snapshot)?;
         self.commit_rewards_stats_runtime(

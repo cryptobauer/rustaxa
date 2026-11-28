@@ -5,7 +5,8 @@ use rustaxa_types::concrete_state::{ConcreteRead, ConcreteStateRead};
 
 use super::super::codec::empty_trie_root;
 use super::*;
-use crate::{account_commitment_rlp, decode_physical_account};
+use crate::concrete_state::codec::account_commitment_rlp;
+use crate::decode_physical_account;
 
 struct TestDb {
     path: PathBuf,

@@ -55,7 +55,7 @@ pub fn decode_physical_account(bytes: &[u8]) -> Result<ConcreteAccountRecord, Co
 
 /// Reconstructs the four-field account bytes committed by the reference trie.
 /// The record's decoded fields must still match its preserved physical RLP.
-pub fn account_commitment_rlp(
+pub(super) fn account_commitment_rlp(
     record: &ConcreteAccountRecord,
 ) -> Result<Vec<u8>, ConcreteReadError> {
     if decode_physical_account(&record.physical_rlp)? != *record {

@@ -19,8 +19,7 @@ mod witness_rlp;
 mod writer;
 
 pub use codec::{
-    account_commitment_rlp, account_version_prefix, decode_physical_account,
-    storage_version_prefix, versioned_key,
+    account_version_prefix, decode_physical_account, storage_version_prefix, versioned_key,
 };
 pub use lifecycle::{
     CertifiedConcreteCommit, ConcreteCommitApproval, ConcreteLifecycleObservation,
