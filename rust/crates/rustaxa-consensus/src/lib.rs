@@ -19,22 +19,10 @@ pub mod gas_pricer;
 pub mod maybe_broadcast_votes;
 pub mod native_projection_context;
 pub mod network_api;
-pub mod pbft_application_finalization;
-pub mod pbft_chain;
-pub mod pbft_execution_guard;
+pub mod pbft;
 mod rlp_validation;
 pub use execution_configuration::{ConfigurationUnavailable, ExecutionConfiguration};
 
-mod pbft_execution_inputs;
-pub mod pbft_execution_validation;
-pub mod pbft_finalize;
-pub mod pbft_leader_selection;
-pub mod pbft_manager;
-pub(crate) mod pbft_period_cleanup;
-pub mod pbft_readiness;
-pub mod pbft_reward_votes;
-pub mod pbft_service;
-pub mod pbft_sync;
 pub mod pbft_thresholds;
 pub mod pbft_vote_admission;
 pub mod pbft_vote_event;
@@ -42,17 +30,14 @@ pub mod pbft_vote_generation;
 pub mod pbft_vote_ingress;
 pub use pbft_voting::payload as pbft_vote_payload;
 pub mod pbft_vote_pipeline;
-pub mod pbft_vote_progress;
 pub mod pbft_vote_runtime;
 pub mod pbft_vote_storage;
 pub mod pbft_vote_validation;
-pub use rustaxa_pbft_voting as pbft_voting;
-pub mod period_data_queue;
+pub use pbft::voting as pbft_voting;
 pub mod pillar_chain;
 pub mod pillar_chain_service;
 pub mod pillar_vote_service;
 pub mod pillar_votes;
-pub mod proposed_blocks;
 pub mod rewards_stats;
 pub mod slashing;
 pub mod sortition;
@@ -231,6 +216,15 @@ pub use network_api::{
     NetworkPillarVoteIngressContext, NetworkPillarVotePacketReport,
     NetworkStatusPacketBuildOutcome, NetworkStatusPacketBuildRequest, NetworkStatusPacketReport,
     NetworkStatusPacketRequest, NetworkTransactionPacketContext, NetworkTransactionPacketReport,
+};
+use pbft::execution_inputs as pbft_execution_inputs;
+pub use pbft::{
+    application_finalization as pbft_application_finalization, chain as pbft_chain,
+    execution_guard as pbft_execution_guard, execution_validation as pbft_execution_validation,
+    finalization as pbft_finalize, leader_selection as pbft_leader_selection,
+    manager as pbft_manager, period_data_queue, proposed_blocks, readiness as pbft_readiness,
+    reward_votes as pbft_reward_votes, service as pbft_service, sync as pbft_sync,
+    vote_progress as pbft_vote_progress,
 };
 mod pbft_exports;
 pub use pbft_exports::*;

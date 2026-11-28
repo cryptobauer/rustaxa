@@ -73,7 +73,7 @@ make rewrite-validate-consensus
 This runs the fast Rust gate and every suite in `REWRITE_CONSENSUS_TESTS`. The target requires
 `RUSTAXA_ENABLE=ON` and stops when a build or test fails. The `network_test` suite includes
 `NetworkTest.rust_mode_consensus_lifecycle_and_pbft_sync_via_query_client` for the application lifecycle and PBFT sync.
-Native Rust tests cover insufficient certificate weight in `pbft_sync::tests::cert_vote_bundle_rejects_bad_shape_and_threshold`.
+Native Rust tests cover insufficient certificate weight in `pbft::sync::tests::cert_vote_bundle_rejects_bad_shape_and_threshold`.
 The pure-C++ configuration retains the legacy PBFT manager, chain, vote, and rewards tests.
 
 For FinalChain, run the fast gate, `rust_consensus_tests`, `state_api_test`, `rpc_test`, the CLI check, and the
