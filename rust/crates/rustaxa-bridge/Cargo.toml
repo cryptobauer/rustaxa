@@ -15,6 +15,7 @@ rustaxa-storage = { path = "../rustaxa-storage" }
 rustaxa-types = { path = "../rustaxa-types" }
 anyhow = "1.0.100"
 ethereum-types = "0.16.0"
+serde_json = "1.0.145"
 
 [build-dependencies]
 cxx-build = "1.0"

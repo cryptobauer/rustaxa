@@ -3007,6 +3007,7 @@ dependencies = [
  "rustaxa-native-config",
  "rustaxa-storage",
  "rustaxa-types",
+ "serde_json",
 ]
 
 [[package]]

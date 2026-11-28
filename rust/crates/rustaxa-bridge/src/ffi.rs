@@ -187,31 +187,6 @@ pub mod declarations {
         threshold: u64,
     }
 
-    /// One signed validator vote-count change shared by pillar planning and query views.
-    struct PillarValidatorVoteCountChange {
-        address: [u8; 20],
-        vote_count_change: i32,
-    }
-
-    /// Public/query JSON view for one compact pillar-vote signature.
-    struct PillarBlockViewSignature {
-        r: [u8; 32],
-        vs: [u8; 32],
-    }
-
-    /// Public/query JSON view over stored pillar block data.
-    struct PillarBlockDataView {
-        found: bool,
-        pbft_period: u64,
-        state_root: [u8; 32],
-        previous_pillar_block_hash: [u8; 32],
-        bridge_root: [u8; 32],
-        epoch: [u8; 32],
-        validator_vote_count_changes: Vec<PillarValidatorVoteCountChange>,
-        block_hash: [u8; 32],
-        signatures: Vec<PillarBlockViewSignature>,
-    }
-
     /// Finalized block fields and canonical header bytes for public queries.
     struct FinalChainBlockView {
         found: bool,
@@ -458,10 +433,11 @@ pub mod declarations {
             self: &BridgeConsensusQueryApi,
             period: u64,
         ) -> Result<PbftPeriodCertVotesView>;
-        pub fn consensus_query_pillar_block_data_by_period(
+        pub fn consensus_query_pillar_block_json(
             self: &BridgeConsensusQueryApi,
             period: u64,
-        ) -> Result<PillarBlockDataView>;
+            include_signatures: bool,
+        ) -> Result<String>;
         pub fn consensus_query_dag_block_by_hash(
             self: &BridgeConsensusQueryApi,
             hash: &[u8; 32],

@@ -84,46 +84,38 @@ fn pbft_period_cert_votes_view_to_ffi(
     }
 }
 
-fn pillar_vote_count_change_to_ffi(
-    change: rustaxa_consensus::PillarBlockViewVoteCountChange,
-) -> rustaxa_ffi::PillarValidatorVoteCountChange {
-    rustaxa_ffi::PillarValidatorVoteCountChange {
-        address: change.address,
-        vote_count_change: change.vote_count_change,
-    }
-}
+fn pillar_block_json(data: rustaxa_types::PillarBlockData, include_signatures: bool) -> String {
+    use ethereum_types::U256;
+    use serde_json::json;
 
-fn pillar_signature_to_ffi(
-    signature: rustaxa_consensus::PillarBlockViewSignature,
-) -> rustaxa_ffi::PillarBlockViewSignature {
-    rustaxa_ffi::PillarBlockViewSignature {
-        r: signature.r,
-        vs: signature.vs,
+    let block = data.pillar_block;
+    let changes: Vec<_> = block
+        .validator_vote_count_changes
+        .iter()
+        .map(|change| json!({"address": change.address, "value": change.vote_count_change}))
+        .collect();
+    let mut result = json!({
+        "pillar_block": {
+            "pbft_period": format!("{:#x}", block.period),
+            "state_root": block.state_root,
+            "previous_pillar_block_hash": block.previous_pillar_block_hash,
+            "bridge_root": block.bridge_root,
+            "epoch": block.epoch,
+            "validators_vote_counts_changes": changes,
+            "hash": block.hash(),
+        }
+    });
+    if include_signatures {
+        result["signatures"] = data
+            .pillar_votes
+            .iter()
+            .map(|vote| {
+                let (r, vs) = vote.compact_signature_words();
+                json!({"r": U256::from_big_endian(&r), "vs": U256::from_big_endian(&vs)})
+            })
+            .collect();
     }
-}
-
-fn pillar_block_data_view_to_ffi(
-    view: rustaxa_consensus::PillarBlockDataView,
-) -> rustaxa_ffi::PillarBlockDataView {
-    rustaxa_ffi::PillarBlockDataView {
-        found: view.found,
-        pbft_period: view.pbft_period,
-        state_root: view.state_root,
-        previous_pillar_block_hash: view.previous_pillar_block_hash,
-        bridge_root: view.bridge_root,
-        epoch: view.epoch,
-        validator_vote_count_changes: view
-            .validator_vote_count_changes
-            .into_iter()
-            .map(pillar_vote_count_change_to_ffi)
-            .collect(),
-        block_hash: view.block_hash,
-        signatures: view
-            .signatures
-            .into_iter()
-            .map(pillar_signature_to_ffi)
-            .collect(),
-    }
+    result.to_string()
 }
 
 fn dag_block_view_to_ffi(view: rustaxa_consensus::DagBlockView) -> rustaxa_ffi::DagBlockPublicView {
@@ -218,14 +210,20 @@ impl BridgeConsensusQueryApi {
         })
     }
 
-    /// Returns a stable pillar block-data public view by finalized pillar period.
-    pub fn consensus_query_pillar_block_data_by_period(
+    /// Returns the Taraxa RPC object for a finalized pillar period, or JSON null
+    /// when the block or votes are missing. Signature order follows the stored
+    /// vote bundle. Storage and decoding errors propagate to the RPC handler.
+    pub fn consensus_query_pillar_block_json(
         &self,
         period: u64,
-    ) -> Result<rustaxa_ffi::PillarBlockDataView> {
-        crate::ffi::dispatch_client!(self, QueryBackend, api, {
+        include_signatures: bool,
+    ) -> Result<String> {
+        let data = crate::ffi::dispatch_client!(self, QueryBackend, api, {
             api.pillar_block_data_by_period(period)
-                .map(pillar_block_data_view_to_ffi)
+        })?;
+        Ok(match data {
+            Some(data) => pillar_block_json(data, include_signatures),
+            None => "null".into(),
         })
     }
 
@@ -331,5 +329,23 @@ impl BridgeConsensusQueryApi {
                 .map(transaction_receipt_view_to_ffi)
                 .collect())
         })
+    }
+}
+
+#[test]
+fn pillar_rpc_matches_cpp_with_and_without_signatures() {
+    use serde_json::Value;
+
+    let fixture: Value =
+        serde_json::from_str(include_str!("../../tests/fixtures/pillar-block-data.json")).unwrap();
+    let bytes: Vec<u8> = serde_json::from_value(fixture["rlp"].clone()).unwrap();
+    let data = rustaxa_types::PillarBlockData::decode_rlp(&bytes).unwrap();
+    let mut expected = fixture["with_signatures"].clone();
+    for include_signatures in [true, false] {
+        if !include_signatures {
+            expected.as_object_mut().unwrap().remove("signatures");
+        }
+        let response = pillar_block_json(data.clone(), include_signatures);
+        assert_eq!(serde_json::from_str::<Value>(&response).unwrap(), expected);
     }
 }

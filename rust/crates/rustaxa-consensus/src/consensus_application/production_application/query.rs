@@ -177,7 +177,10 @@ impl BoundConsensusApplication {
         self.query.final_chain_blocks_with_bloom(bloom, from, to)
     }
     #[doc(hidden)]
-    pub fn query_pillar_block_data_by_period(&self, period: u64) -> Result<PillarBlockDataView> {
+    pub fn query_pillar_block_data_by_period(
+        &self,
+        period: u64,
+    ) -> Result<Option<rustaxa_types::PillarBlockData>> {
         let _action = self.source.read()?;
         self.query.pillar_block_data_by_period(period)
     }

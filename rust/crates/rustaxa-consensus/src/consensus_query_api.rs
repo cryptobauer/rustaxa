@@ -370,39 +370,6 @@ pub struct PbftPeriodCertVotesView {
     pub votes: Vec<PbftCertVoteRlp>,
 }
 
-/// Public/query view for one pillar validator vote-count delta.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct PillarBlockViewVoteCountChange {
-    pub address: [u8; 20],
-    pub vote_count_change: i32,
-}
-
-/// Public/query view for one compact pillar-vote signature.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct PillarBlockViewSignature {
-    pub r: [u8; 32],
-    pub vs: [u8; 32],
-}
-
-/// Stable public view of stored pillar block data.
-///
-/// The view combines the finalized pillar block stored for `pbft_period` with
-/// the optimized pillar-vote bundle stored in the following period data row. It
-/// carries only the fields required by `taraxa_getPillarBlockData` and avoids
-/// exposing storage handles, raw period data, or C++ pillar objects.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct PillarBlockDataView {
-    pub found: bool,
-    pub pbft_period: u64,
-    pub state_root: [u8; 32],
-    pub previous_pillar_block_hash: [u8; 32],
-    pub bridge_root: [u8; 32],
-    pub epoch: [u8; 32],
-    pub validator_vote_count_changes: Vec<PillarBlockViewVoteCountChange>,
-    pub block_hash: [u8; 32],
-    pub signatures: Vec<PillarBlockViewSignature>,
-}
-
 /// Read-only public query facade over Rust consensus storage.
 ///
 /// The API owns only a cloned Rust storage handle. It does not own RPC/GraphQL

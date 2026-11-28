@@ -283,7 +283,10 @@ impl ProductionQueryClient {
             .application
             .query_final_chain_blocks_with_bloom(bloom, from, to)
     }
-    pub fn pillar_block_data_by_period(&self, period: u64) -> Result<PillarBlockDataView> {
+    pub fn pillar_block_data_by_period(
+        &self,
+        period: u64,
+    ) -> Result<Option<rustaxa_types::PillarBlockData>> {
         self.owner
             .inner
             .application

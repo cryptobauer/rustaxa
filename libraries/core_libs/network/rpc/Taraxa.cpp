@@ -18,6 +18,7 @@
 #include "pillar_chain/pillar_block.hpp"
 
 #ifdef RUSTAXA_ENABLE
+#include "common/jsoncpp.hpp"
 #include "consensus/consensus_application.hpp"
 #include "rustaxa-bridge/ffi.rs.h"
 #include "transaction/system_transaction.hpp"
@@ -622,10 +623,6 @@ dev::Address addressFromBridge(const std::array<uint8_t, 20>& address) {
   return dev::Address(address.data(), dev::Address::ConstructFromPointer);
 }
 
-dev::u256 u256FromBridge(const std::array<uint8_t, 32>& value) {
-  return dev::fromBigEndian<dev::u256>(dev::bytes(value.begin(), value.end()));
-}
-
 dev::bytes bytesFromBridge(const rust::Vec<uint8_t>& bytes) { return dev::bytes(bytes.begin(), bytes.end()); }
 
 std::shared_ptr<Transaction> materializeTransactionView(const rustaxa::TransactionPublicView& view) {
@@ -727,36 +724,6 @@ void appendDagBlockTransactionsFromQuery(Json::Value& block_json, const rust::Ve
   }
 }
 
-Json::Value pillarBlockDataViewToJson(const rustaxa::PillarBlockDataView& view, bool include_signatures) {
-  Json::Value res;
-  Json::Value pillar_block;
-  pillar_block["pbft_period"] = dev::toJS(view.pbft_period);
-  pillar_block["state_root"] = dev::toJS(hashFromBridge(view.state_root));
-  pillar_block["previous_pillar_block_hash"] = dev::toJS(hashFromBridge(view.previous_pillar_block_hash));
-  pillar_block["bridge_root"] = dev::toJS(hashFromBridge(view.bridge_root));
-  pillar_block["epoch"] = dev::toJS(u256FromBridge(view.epoch));
-  pillar_block["validators_vote_counts_changes"] = Json::Value(Json::arrayValue);
-  for (const auto& change : view.validator_vote_count_changes) {
-    Json::Value vote_count_change_json;
-    vote_count_change_json["address"] = dev::toJS(addressFromBridge(change.address));
-    vote_count_change_json["value"] = static_cast<Json::Value::Int64>(change.vote_count_change);
-    pillar_block["validators_vote_counts_changes"].append(std::move(vote_count_change_json));
-  }
-  pillar_block["hash"] = dev::toJS(hashFromBridge(view.block_hash));
-  res["pillar_block"] = std::move(pillar_block);
-
-  if (include_signatures) {
-    res["signatures"] = Json::Value(Json::arrayValue);
-    for (const auto& compact : view.signatures) {
-      Json::Value signature;
-      signature["r"] = dev::toJS(dev::u256(hashFromBridge(compact.r)));
-      signature["vs"] = dev::toJS(dev::u256(hashFromBridge(compact.vs)));
-      res["signatures"].append(std::move(signature));
-    }
-  }
-
-  return res;
-}
 }  // namespace
 #endif
 
@@ -790,11 +757,8 @@ TaraxaPillarBlockDataReader makeTaraxaPillarBlockDataReader(std::weak_ptr<taraxa
     if (!consensus_query_api) {
       throw std::runtime_error("TARAXA_PILLAR_QUERY_UNAVAILABLE");
     }
-    const auto pillar_block_data = (*consensus_query_api)->consensus_query_pillar_block_data_by_period(pbft_period);
-    if (!pillar_block_data.found) {
-      return std::nullopt;
-    }
-    return pillarBlockDataViewToJson(pillar_block_data, include_signatures);
+    const auto encoded = (*consensus_query_api)->consensus_query_pillar_block_json(pbft_period, include_signatures);
+    return util::parse_json(std::string_view(encoded.data(), encoded.size()));
 #else
 
     const auto pillar_block = node->getDB()->getPillarBlock(pbft_period);

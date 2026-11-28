@@ -80,8 +80,8 @@ fn query_api_reads_pbft_node_version_view_from_period_data() {
 }
 
 #[test]
-fn query_api_reads_pillar_block_data_view_from_storage() {
-    let (path, storage) = test_storage("pillar_block_data_view");
+fn query_api_reads_pillar_block_data_from_storage() {
+    let (path, storage) = test_storage("pillar_block_data");
     let api = ConsensusQueryApi::new(storage.clone());
     let block = PillarBlock {
         period: 10,
@@ -103,34 +103,23 @@ fn query_api_reads_pillar_block_data_view_from_storage() {
         encode_optimized_pillar_votes_bundle_rlp(std::slice::from_ref(&vote)).unwrap();
 
     storage.pillar().write(10, &block.encode_rlp()).unwrap();
+    assert!(api.pillar_block_data_by_period(10).unwrap().is_none());
+    storage
+        .period()
+        .write(11, &period_data_with_pillar_votes_rlp(&[0xc0]))
+        .unwrap();
+    assert!(api.pillar_block_data_by_period(10).unwrap().is_none());
     storage
         .period()
         .write(11, &period_data_with_pillar_votes_rlp(&votes_bundle_rlp))
         .unwrap();
 
-    let view = api.pillar_block_data_by_period(10).unwrap();
-    assert!(view.found);
-    assert_eq!(view.pbft_period, 10);
-    assert_eq!(view.state_root, H256::from_low_u64_be(0x10).0);
-    assert_eq!(
-        view.previous_pillar_block_hash,
-        H256::from_low_u64_be(0x11).0
-    );
-    assert_eq!(view.bridge_root, H256::from_low_u64_be(0x12).0);
-    assert_eq!(view.epoch, U256::from(13).to_big_endian());
-    assert_eq!(view.block_hash, <[u8; 32]>::from(block.hash()));
-    assert_eq!(view.validator_vote_count_changes.len(), 1);
-    assert_eq!(
-        view.validator_vote_count_changes[0].address,
-        H160::from([0x14; 20]).0
-    );
-    assert_eq!(view.validator_vote_count_changes[0].vote_count_change, -7);
-    assert_eq!(view.signatures.len(), 1);
-    let (r, vs) = vote.compact_signature_words();
-    assert_eq!(view.signatures[0].r, r);
-    assert_eq!(view.signatures[0].vs, vs);
-
-    assert!(!api.pillar_block_data_by_period(12).unwrap().found);
+    let data = api.pillar_block_data_by_period(10).unwrap().unwrap();
+    assert_eq!(data.pillar_block, block);
+    assert_eq!(data.pillar_votes, vec![vote]);
+    assert!(api.pillar_block_data_by_period(12).unwrap().is_none());
+    storage.pillar().write(10, &[0xc0]).unwrap();
+    assert!(api.pillar_block_data_by_period(10).is_err());
 
     drop(storage);
     let _ = std::fs::remove_dir_all(path);

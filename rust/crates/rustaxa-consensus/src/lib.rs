@@ -80,8 +80,7 @@ pub use consensus_network_api::ConsensusNetworkApi;
 pub use consensus_query_api::{
     ChainStatsView, ConsensusQueryApi, ConsensusStatusView, DagBlockView, FinalChainBlockView,
     PbftBlockExtraDataView, PbftCertVoteRlp, PbftNodeVersionView, PbftPeriodCertVotesView,
-    PbftProgressView, PbftScheduleBlockView, PillarBlockDataView, PillarBlockViewSignature,
-    PillarBlockViewVoteCountChange, QueryHashLookup, QueryNumberLookup, QueryPeriodLambda,
+    PbftProgressView, PbftScheduleBlockView, QueryHashLookup, QueryNumberLookup, QueryPeriodLambda,
     SortitionParamsChangeView, TransactionReceiptView, TransactionView,
 };
 pub use consensus_state_actions::{
