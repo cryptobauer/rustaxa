@@ -1,0 +1,369 @@
+//! Checks vote admission, replay, and slashing facts.
+
+use super::*;
+
+#[test]
+fn composed_vote_admission_accepts_preverified_weight() {
+    let (_path, storage) = temp_storage("pbft_service_vote_admission_preverified");
+    let service = PbftService::restore(storage.clone(), config(0)).unwrap();
+    let voter = voter_from_secret(&NODE_SECRET);
+    let final_chain = final_chain_with_vote_validator(
+        storage,
+        voter,
+        vrf::public_key_from_secret(&VRF_SECRET).unwrap(),
+        5_000,
+    );
+    let vote = generated_vote_at_period(H256::repeat_byte(0x73), 12);
+
+    let result = service
+        .admit_and_persist_verified_vote_with_final_chain(
+            &final_chain,
+            &vote.vote_rlp,
+            vote_validation_request(true, 40),
+            vote_event_flags(),
+            vote_progress_context(80),
+            &[],
+        )
+        .unwrap();
+
+    assert!(result.validation.accepted);
+    assert_eq!(result.validation.calculated_weight, 40);
+    assert!(result.transaction.transition_published);
+    assert!(!result.transaction.persistence_required);
+    assert_eq!(
+        result
+            .transaction
+            .outcome
+            .precheck
+            .progress_fact
+            .expect("accepted vote fact")
+            .weight,
+        40
+    );
+}
+
+#[test]
+fn ordinary_vote_admission_does_not_resolve_slashing_accounts() {
+    use std::cell::Cell;
+
+    let (_path, storage) = temp_storage("pbft_service_vote_admission_lazy_slashing");
+    let service = PbftService::restore(storage.clone(), config(0)).unwrap();
+    let voter = voter_from_secret(&NODE_SECRET);
+    let final_chain = final_chain_with_vote_validator(
+        storage,
+        voter,
+        vrf::public_key_from_secret(&VRF_SECRET).unwrap(),
+        5_000,
+    );
+    let vote = generated_vote_at_period(H256::repeat_byte(0x75), 12);
+    let request = vote_validation_request(true, 40);
+    let (validation, _) = service
+        .validate_verified_vote_with_final_chain_internal(
+            &final_chain,
+            &vote.vote_rlp,
+            request,
+            false,
+        )
+        .unwrap();
+    let resolver_called = Cell::new(false);
+
+    let result = service
+        .admit_validated_vote_with_slashing_resolver(
+            &vote.vote_rlp,
+            &validation,
+            vote_event_flags(),
+            vote_progress_context(80),
+            None,
+            || {
+                resolver_called.set(true);
+                anyhow::bail!("FINAL_CHAIN_ACCOUNT_SNAPSHOT_UNAVAILABLE")
+            },
+        )
+        .unwrap();
+
+    assert!(result.validation.accepted);
+    assert!(result.transaction.transition_published);
+    assert!(result.slashing_transaction_effect.is_none());
+    assert!(!resolver_called.get());
+}
+
+#[test]
+fn conflicting_vote_admission_resolves_slashing_accounts_exactly_once() {
+    use std::cell::Cell;
+
+    let (_path, storage) = temp_storage("pbft_service_vote_conflict_lazy_slashing");
+    let service = PbftService::restore(storage.clone(), config(0)).unwrap();
+    let voter = voter_from_secret(&NODE_SECRET);
+    let final_chain = final_chain_with_vote_validator(
+        storage,
+        voter,
+        vrf::public_key_from_secret(&VRF_SECRET).unwrap(),
+        5_000,
+    );
+    let first = generated_vote_at_period(H256::repeat_byte(0x76), 12);
+    let conflicting = generated_vote_at_period(H256::repeat_byte(0x77), 12);
+
+    let initial = service
+        .admit_and_persist_verified_vote_with_external_slashing_facts(
+            &final_chain,
+            &first.vote_rlp,
+            vote_validation_request(true, 40),
+            vote_event_flags(),
+            vote_progress_context(80),
+            &[],
+        )
+        .unwrap();
+    assert!(initial.validation.accepted);
+
+    let (validation, _) = service
+        .validate_verified_vote_with_final_chain_internal(
+            &final_chain,
+            &conflicting.vote_rlp,
+            vote_validation_request(true, 40),
+            false,
+        )
+        .unwrap();
+    let resolver_calls = Cell::new(0_u32);
+    let result = service
+        .admit_validated_vote_with_slashing_resolver(
+            &conflicting.vote_rlp,
+            &validation,
+            vote_event_flags(),
+            vote_progress_context(80),
+            None,
+            || {
+                resolver_calls.set(resolver_calls.get() + 1);
+                Ok(vec![SlashingSubmitterFact {
+                    wallet_index: 0,
+                    nonce: U256::zero(),
+                    balance: U256::from(1_000_000_u64),
+                }])
+            },
+        )
+        .unwrap();
+
+    assert_eq!(resolver_calls.get(), 1);
+    assert!(result.slashing_transaction_effect.is_some());
+}
+
+#[test]
+fn network_root_admits_an_ordinary_vote_without_slashing_account_facts() {
+    let (_path, storage) = temp_storage("pbft_service_network_vote_admission");
+    let service = PbftService::restore(storage.clone(), config(0)).unwrap();
+    let voter = voter_from_secret(&NODE_SECRET);
+    let final_chain = final_chain_with_vote_validator(
+        storage,
+        voter,
+        vrf::public_key_from_secret(&VRF_SECRET).unwrap(),
+        5_000,
+    );
+    let vote = generated_vote_at_period(H256::repeat_byte(0x76), 1);
+    let unavailable_submitter = SlashingSubmitterIdentity {
+        wallet_index: 0,
+        address: [0x99; 20],
+        nonce: U256::zero(),
+        balance: U256::zero(),
+    };
+
+    let result = service
+        .admit_network_verified_vote(&final_chain, &vote.vote_rlp, &[unavailable_submitter])
+        .unwrap();
+
+    assert!(result.validation.accepted);
+    assert!(result.transaction.transition_published);
+    assert!(result.slashing_transaction_effect.is_none());
+}
+
+#[test]
+fn composed_vote_admission_rejects_zero_stake() {
+    let (_path, storage) = temp_storage("pbft_service_vote_admission_zero_stake");
+    let service = PbftService::restore(storage.clone(), config(0)).unwrap();
+    let voter = voter_from_secret(&NODE_SECRET);
+    let final_chain = final_chain_with_vote_validator(
+        storage,
+        voter,
+        vrf::public_key_from_secret(&VRF_SECRET).unwrap(),
+        500,
+    );
+    let vote = generated_vote_at_period(H256::repeat_byte(0x74), 1);
+
+    let result = service
+        .admit_and_persist_verified_vote_with_final_chain(
+            &final_chain,
+            &vote.vote_rlp,
+            vote_validation_request(false, 0),
+            vote_event_flags(),
+            vote_progress_context(80),
+            &[],
+        )
+        .unwrap();
+
+    assert_eq!(
+        result.validation.status,
+        PbftVoteValidationStatus::ZeroStake
+    );
+    assert!(result.transaction.transition_published);
+    assert!(!result.transaction.persistence_required);
+    assert!(result.transaction.outcome.add_outcome.is_none());
+    assert!(
+        service
+            .verified_votes()
+            .lock()
+            .unwrap()
+            .replay_contains(vote.vote_hash)
+    );
+}
+
+#[test]
+fn composed_vote_validation_marks_replay_once() {
+    let (_path, storage) = temp_storage("pbft_service_vote_validation_replay");
+    let service = PbftService::restore(storage.clone(), config(0)).unwrap();
+    let voter = voter_from_secret(&NODE_SECRET);
+    let final_chain = final_chain_with_vote_validator(
+        storage,
+        voter,
+        vrf::public_key_from_secret(&VRF_SECRET).unwrap(),
+        5_000,
+    );
+    let vote = generated_vote_at_period(H256::repeat_byte(0x71), 1);
+
+    let (first, first_replay, weighted_vote_rlp) = service
+        .validate_verified_vote_with_final_chain(
+            &final_chain,
+            &vote.vote_rlp,
+            vote_validation_request(false, 0),
+        )
+        .unwrap();
+    assert_eq!(first.status, PbftVoteValidationStatus::Valid);
+    assert!(first.accepted && first.weight_calculated && first.calculated_weight > 0);
+    assert_eq!(
+        weighted_vote_rlp,
+        Some(
+            build_weighted_pbft_vote_payload(&vote.vote_rlp, first.calculated_weight)
+                .unwrap()
+                .vote_rlp
+        )
+    );
+    assert!(first_replay.should_mark);
+    assert!(first_replay.inserted);
+    assert!(!first_replay.already_present);
+
+    let (_, repeated_replay, _) = service
+        .validate_verified_vote_with_final_chain(
+            &final_chain,
+            &vote.vote_rlp,
+            vote_validation_request(false, 0),
+        )
+        .unwrap();
+    assert!(!repeated_replay.inserted);
+    assert!(repeated_replay.already_present);
+}
+
+#[test]
+fn composed_vote_validation_malformed_canonical_rlp_no_replay_mark() {
+    let (_path, storage) = temp_storage("pbft_service_vote_validation_malformed_no_replay");
+    let service = PbftService::restore(storage.clone(), config(0)).unwrap();
+    let voter = voter_from_secret(&NODE_SECRET);
+    let final_chain = final_chain_with_vote_validator(
+        storage,
+        voter,
+        vrf::public_key_from_secret(&VRF_SECRET).unwrap(),
+        5_000,
+    );
+
+    let malformed = vec![0x01, 0x02, 0x03];
+    let (first, first_replay, weighted_vote_rlp) = service
+        .validate_verified_vote_with_final_chain(
+            &final_chain,
+            &malformed,
+            vote_validation_request(false, 0),
+        )
+        .unwrap();
+    assert_eq!(first.status, PbftVoteValidationStatus::InvalidVoteType);
+    assert_eq!(first.error_code, "PBFT_CANONICAL_VOTE_MALFORMED_RLP");
+    assert!(!first.mark_validated_replay);
+    assert!(!first_replay.should_mark);
+    assert!(!first_replay.inserted);
+    assert!(!first_replay.already_present);
+    assert!(weighted_vote_rlp.is_none());
+
+    let (_, second_replay, _) = service
+        .validate_verified_vote_with_final_chain(
+            &final_chain,
+            &malformed,
+            vote_validation_request(false, 0),
+        )
+        .unwrap();
+    assert!(!second_replay.should_mark);
+    assert!(!second_replay.inserted);
+    assert!(!second_replay.already_present);
+}
+
+#[test]
+fn composed_vote_validation_invalid_signature_replay_marked_once() {
+    let (_path, storage) = temp_storage("pbft_service_vote_validation_invalid_signature_replay");
+    let service = PbftService::restore(storage.clone(), config(0)).unwrap();
+    let voter = voter_from_secret(&NODE_SECRET);
+    let final_chain = final_chain_with_vote_validator(
+        storage,
+        voter,
+        vrf::public_key_from_secret(&VRF_SECRET).unwrap(),
+        5_000,
+    );
+
+    let invalid_signature = invalid_signature_vote(H256::repeat_byte(0x73), 1);
+    let (first, first_replay, weighted_vote_rlp) = service
+        .validate_verified_vote_with_final_chain(
+            &final_chain,
+            &invalid_signature,
+            vote_validation_request(false, 0),
+        )
+        .unwrap();
+    assert_eq!(first.status, PbftVoteValidationStatus::InvalidSignature);
+    assert_eq!(first.error_code, "PBFT_VOTE_VALIDATION_INVALID_SIGNATURE");
+    assert!(first.mark_validated_replay);
+    assert!(first_replay.should_mark);
+    assert!(first_replay.inserted);
+    assert!(!first_replay.already_present);
+    assert!(weighted_vote_rlp.is_none());
+
+    let (_, second_replay, _) = service
+        .validate_verified_vote_with_final_chain(
+            &final_chain,
+            &invalid_signature,
+            vote_validation_request(false, 0),
+        )
+        .unwrap();
+    assert!(second_replay.should_mark);
+    assert!(!second_replay.inserted);
+    assert!(second_replay.already_present);
+}
+
+#[test]
+fn composed_vote_validation_stops_after_zero_voter_stake() {
+    let (_path, storage) = temp_storage("pbft_service_vote_validation_zero_stake");
+    let service = PbftService::restore(storage.clone(), config(0)).unwrap();
+    let voter = voter_from_secret(&NODE_SECRET);
+    let final_chain = final_chain_with_vote_validator(
+        storage,
+        voter,
+        vrf::public_key_from_secret(&VRF_SECRET).unwrap(),
+        500,
+    );
+    let vote = generated_vote_at_period(H256::repeat_byte(0x72), 1);
+
+    let (validation, replay, weighted_vote_rlp) = service
+        .validate_verified_vote_with_final_chain(
+            &final_chain,
+            &vote.vote_rlp,
+            vote_validation_request(false, 0),
+        )
+        .unwrap();
+
+    assert_eq!(validation.status, PbftVoteValidationStatus::ZeroStake);
+    assert!(validation.rejected);
+    assert!(!validation.vrf_valid);
+    assert!(!validation.weight_calculated);
+    assert!(weighted_vote_rlp.is_none());
+    assert!(replay.inserted);
+}
