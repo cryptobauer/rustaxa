@@ -39,7 +39,7 @@ pub(super) fn signed_period_one_sync_packet() -> (Vec<u8>, Vec<u8>) {
     (packet.out().to_vec(), period_data_rlp)
 }
 
-fn optimized_cert_bundle(votes: &[Vec<u8>]) -> Vec<u8> {
+pub(super) fn optimized_cert_bundle(votes: &[Vec<u8>]) -> Vec<u8> {
     let first = Rlp::new(&votes[0]);
     let block_hash: H256 = first.val_at(0).unwrap();
     let first_sortition_bytes: Vec<u8> = first.val_at(1).unwrap();

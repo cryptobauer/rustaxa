@@ -68,19 +68,6 @@ pub struct NetworkPbftVoteAdmissionOutcome {
     pub admission: Option<crate::PbftVoteAdmissionWithSlashingResult>,
 }
 
-/// Terminal result for one canonical PBFT vote-family packet.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct NetworkPbftVotePacketReport {
-    /// One terminal outcome for a single packet, or one per admitted bundle member.
-    pub outcomes: Vec<NetworkPbftVoteAdmissionOutcome>,
-    /// Whether a single-vote packet carried the optional proposed-block payload.
-    pub has_peer_pbft_chain_size: bool,
-    /// Peer chain size carried beside the optional proposed block.
-    pub peer_pbft_chain_size: u64,
-    /// Canonical inner bundle containing only members selected for rebroadcast.
-    pub egress_payload_bytes: Vec<u8>,
-}
-
 fn pbft_vote_ingress_fact(inspection: &crate::PbftCanonicalVoteInspection) -> PbftVoteIngressFact {
     PbftVoteIngressFact {
         period: inspection.period,
@@ -241,7 +228,7 @@ impl ConsensusNetworkService {
         final_chain: &FinalChain,
         request: NetworkConsensusPacketRequest,
         slashing_submitters: &[crate::SlashingSubmitterIdentity],
-    ) -> Result<NetworkPbftVotePacketReport> {
+    ) -> Result<NetworkVotePacketReport> {
         let decoded = decode_pbft_vote_packet(&request.packet_rlp)
             .context("NETWORK_PBFT_VOTE_PACKET_MALFORMED")?;
         let inspection = inspect_canonical_pbft_vote(&decoded.vote_rlp)
@@ -270,12 +257,11 @@ impl ConsensusNetworkService {
         }
         let outcome =
             self.ingest_and_admit_pbft_vote(pbft, final_chain, fact, context, slashing_submitters)?;
-        Ok(NetworkPbftVotePacketReport {
-            outcomes: vec![outcome],
-            has_peer_pbft_chain_size: decoded.peer_pbft_chain_size.is_some(),
-            peer_pbft_chain_size: decoded.peer_pbft_chain_size.unwrap_or_default(),
-            egress_payload_bytes: Vec::new(),
-        })
+        Ok(NetworkVotePacketReport::from_pbft(
+            [outcome],
+            decoded.peer_pbft_chain_size,
+            Vec::new(),
+        ))
     }
 
     /// Decodes, atomically preflights, and sequentially admits one complete
@@ -286,7 +272,7 @@ impl ConsensusNetworkService {
         final_chain: &FinalChain,
         request: NetworkConsensusPacketRequest,
         slashing_submitters: &[crate::SlashingSubmitterIdentity],
-    ) -> Result<NetworkPbftVotePacketReport> {
+    ) -> Result<NetworkVotePacketReport> {
         let vote_rlps = decode_pbft_votes_bundle_packet(&request.packet_rlp)
             .context("NETWORK_PBFT_VOTES_BUNDLE_PACKET_MALFORMED")?;
         let inspected = vote_rlps
@@ -354,12 +340,11 @@ impl ConsensusNetworkService {
             packet.append_raw(&bundle.bundle_rlp, 1);
             packet.out().to_vec()
         };
-        Ok(NetworkPbftVotePacketReport {
+        Ok(NetworkVotePacketReport::from_pbft(
             outcomes,
-            has_peer_pbft_chain_size: false,
-            peer_pbft_chain_size: 0,
+            None,
             egress_payload_bytes,
-        })
+        ))
     }
 
     /// Runs composed bundle routing with an injected authoritative admission task.

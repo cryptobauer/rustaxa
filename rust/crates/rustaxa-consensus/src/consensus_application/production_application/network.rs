@@ -107,7 +107,7 @@ impl BoundConsensusApplication {
         &self,
         request: NetworkConsensusPacketRequest,
         slashing_submitters: &[SlashingSubmitterIdentity],
-    ) -> Result<NetworkPbftVotePacketReport> {
+    ) -> Result<NetworkVotePacketReport> {
         let _action = self.source.mutation()?;
         self.core
             .network_api
@@ -118,7 +118,7 @@ impl BoundConsensusApplication {
         &self,
         request: NetworkConsensusPacketRequest,
         slashing_submitters: &[SlashingSubmitterIdentity],
-    ) -> Result<NetworkPbftVotePacketReport> {
+    ) -> Result<NetworkVotePacketReport> {
         let _action = self.source.mutation()?;
         self.core
             .network_api
@@ -128,7 +128,7 @@ impl BoundConsensusApplication {
     pub fn network_ingest_pillar_vote_packet(
         &self,
         request: NetworkConsensusPacketRequest,
-    ) -> Result<NetworkPillarVotePacketReport> {
+    ) -> Result<NetworkVotePacketReport> {
         let _action = self.source.mutation()?;
         self.core.network_api.ingest_pillar_vote_packet(request)
     }
@@ -136,7 +136,7 @@ impl BoundConsensusApplication {
     pub fn network_ingest_pillar_votes_bundle_packet(
         &self,
         request: NetworkConsensusPacketRequest,
-    ) -> Result<NetworkPillarVotePacketReport> {
+    ) -> Result<NetworkVotePacketReport> {
         let _action = self.source.mutation()?;
         self.core
             .network_api

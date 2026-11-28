@@ -81,7 +81,7 @@ impl ProductionNetworkClient {
         &self,
         request: NetworkConsensusPacketRequest,
         slashing_submitters: &[SlashingSubmitterIdentity],
-    ) -> Result<NetworkPbftVotePacketReport> {
+    ) -> Result<NetworkVotePacketReport> {
         self.owner
             .inner
             .application
@@ -91,7 +91,7 @@ impl ProductionNetworkClient {
         &self,
         request: NetworkConsensusPacketRequest,
         slashing_submitters: &[SlashingSubmitterIdentity],
-    ) -> Result<NetworkPbftVotePacketReport> {
+    ) -> Result<NetworkVotePacketReport> {
         self.owner
             .inner
             .application
@@ -100,7 +100,7 @@ impl ProductionNetworkClient {
     pub fn ingest_pillar_vote_packet(
         &self,
         request: NetworkConsensusPacketRequest,
-    ) -> Result<NetworkPillarVotePacketReport> {
+    ) -> Result<NetworkVotePacketReport> {
         self.owner
             .inner
             .application
@@ -109,7 +109,7 @@ impl ProductionNetworkClient {
     pub fn ingest_pillar_votes_bundle_packet(
         &self,
         request: NetworkConsensusPacketRequest,
-    ) -> Result<NetworkPillarVotePacketReport> {
+    ) -> Result<NetworkVotePacketReport> {
         self.owner
             .inner
             .application

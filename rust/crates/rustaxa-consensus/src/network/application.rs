@@ -25,10 +25,9 @@ use super::service::{
     NetworkGetPbftSyncRequest, NetworkGetPillarVotesBundlePacketRequest, NetworkIngressDecision,
     NetworkPbftNextVotesBundlePacketRequest, NetworkPbftSyncCommandOutcome,
     NetworkPbftSyncCommandRequest, NetworkPbftSyncStartOutcome, NetworkPbftSyncStartRequest,
-    NetworkPbftVotePacketReport, NetworkPendingDagBlocksRequestFacts,
-    NetworkPillarVotePacketReport, NetworkStatusPacketBuildOutcome,
+    NetworkPendingDagBlocksRequestFacts, NetworkStatusPacketBuildOutcome,
     NetworkStatusPacketBuildRequest, NetworkStatusPacketReport, NetworkStatusPacketRequest,
-    NetworkTransactionPacketContext, NetworkTransactionPacketReport,
+    NetworkTransactionPacketContext, NetworkTransactionPacketReport, NetworkVotePacketReport,
 };
 use crate::consensus_application::{
     ConsensusIngressService, DagBlockIngressRequest, DagSyncIngressRequest,
@@ -167,7 +166,7 @@ impl ConsensusNetworkApi {
         &self,
         request: NetworkConsensusPacketRequest,
         slashing_submitters: &[SlashingSubmitterIdentity],
-    ) -> Result<NetworkPbftVotePacketReport> {
+    ) -> Result<NetworkVotePacketReport> {
         self.network.ingest_pbft_vote_packet(
             self.pbft.as_ref(),
             self.final_chain.as_ref(),
@@ -181,7 +180,7 @@ impl ConsensusNetworkApi {
         &self,
         request: NetworkConsensusPacketRequest,
         slashing_submitters: &[SlashingSubmitterIdentity],
-    ) -> Result<NetworkPbftVotePacketReport> {
+    ) -> Result<NetworkVotePacketReport> {
         self.network.ingest_pbft_votes_bundle_packet(
             self.pbft.as_ref(),
             self.final_chain.as_ref(),
@@ -194,7 +193,7 @@ impl ConsensusNetworkApi {
     pub fn ingest_pillar_vote_packet(
         &self,
         request: NetworkConsensusPacketRequest,
-    ) -> Result<NetworkPillarVotePacketReport> {
+    ) -> Result<NetworkVotePacketReport> {
         self.network.ingest_pillar_vote_packet(
             self.pbft.as_ref(),
             self.final_chain.as_ref(),
@@ -206,7 +205,7 @@ impl ConsensusNetworkApi {
     pub fn ingest_pillar_votes_bundle_packet(
         &self,
         request: NetworkConsensusPacketRequest,
-    ) -> Result<NetworkPillarVotePacketReport> {
+    ) -> Result<NetworkVotePacketReport> {
         self.network.ingest_pillar_votes_bundle_packet(
             self.pbft.as_ref(),
             self.final_chain.as_ref(),

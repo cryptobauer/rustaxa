@@ -266,6 +266,97 @@ fn network_root_admits_an_ordinary_vote_without_slashing_account_facts() {
 }
 
 #[test]
+fn vote_packet_report_preserves_bundle_bytes_and_slashing_cancellation() {
+    use crate::NetworkConsensusPacketRequest;
+
+    let (_, storage) = temp_storage("pbft_service_vote_packet_report");
+    let mut configuration = config(0);
+    configuration.committee_size = 10;
+    let service = PbftService::restore(storage.clone(), configuration).unwrap();
+    let network = service.network_service();
+    let secrets = [NODE_SECRET, [0x39; 32]];
+    let vrf_key = vrf::public_key_from_secret(&VRF_SECRET).unwrap();
+    let validators = secrets.map(|secret| (voter_from_secret(&secret), vrf_key, 5_000));
+    let chain = final_chain_with_vote_validators_and_delay(storage, &validators, 0);
+    let vote = |secret, block_hash| {
+        generate_pbft_vote(PbftVoteGenerationInput {
+            block_hash,
+            ..vote_input(PbftVoteType::Cert, 3, secret, 1)
+        })
+        .unwrap()
+        .vote_rlp
+    };
+    let bundle = |votes: &[Vec<u8>]| {
+        let mut packet = RlpStream::new_list(1);
+        packet.append_raw(&super::sync_support::optimized_cert_bundle(votes), 1);
+        packet.out().to_vec()
+    };
+    let block = H256::repeat_byte(0x73);
+    let first = vote(secrets[0], block);
+    let second = vote(secrets[1], block);
+    let mut single = RlpStream::new_list(2);
+    single.append_raw(&first, 1);
+    single.append_empty_data();
+    let mut request = NetworkConsensusPacketRequest {
+        transport_lane: 6,
+        peer_id: [0x71; 64],
+        peer_pbft_chain_size: 0,
+        source_payload_id: 71,
+        packet_rlp: single.out().to_vec(),
+        current_period: 1,
+        current_round: 1,
+        current_step: 3,
+        max_future_period_delta: 2,
+        max_future_round_delta: 2,
+        max_future_step_delta: 2,
+        validate_max_round_step: true,
+        can_request_pbft_sync: false,
+        can_request_next_votes_sync: false,
+    };
+    let report = network
+        .ingest_pbft_vote_packet(&service, &chain, request.clone(), &[])
+        .unwrap();
+    assert_eq!(report.accepted_count, 1);
+    assert!(report.egress_payload_bytes.is_empty());
+    assert_eq!(report.peer_pbft_chain_size, None);
+
+    request.source_payload_id += 1;
+    request.packet_rlp = bundle(&[first, second.clone()]);
+    let report = network
+        .ingest_pbft_votes_bundle_packet(&service, &chain, request.clone(), &[])
+        .unwrap();
+    assert_eq!(report.status, 0);
+    assert_eq!(report.accepted_count, 1);
+    assert_eq!(report.duplicate_count, 1);
+    assert_eq!(report.rejected_count, 0);
+    assert_eq!(report.egress_payload_bytes, bundle(&[second]));
+
+    let conflict_block = H256::repeat_byte(0x74);
+    request.source_payload_id += 1;
+    let conflicts = secrets.map(|secret| vote(secret, conflict_block));
+    request.packet_rlp = bundle(&conflicts);
+    let report = network
+        .ingest_pbft_votes_bundle_packet(&service, &chain, request, &[])
+        .unwrap();
+    assert_eq!(report.accepted_count, 0);
+    assert_eq!(report.duplicate_count, 0);
+    assert_eq!(report.rejected_count, 2);
+    assert!(report.egress_payload_bytes.is_empty());
+    assert_eq!(report.slashing_transactions.len(), 1);
+    assert_eq!(
+        report.slashing_transactions[0].status,
+        crate::DoubleVotingProofPlanStatus::NoFundedSubmitter
+    );
+    let first_conflict = service
+        .admit_network_verified_vote(&chain, &conflicts[0], &[])
+        .unwrap();
+    assert_eq!(
+        report.slashing_transactions.first(),
+        first_conflict.slashing_transaction_effect.as_ref()
+    );
+}
+
+#[test]
 fn composed_vote_admission_rejects_zero_stake() {
     let (_path, storage) = temp_storage("pbft_service_vote_admission_zero_stake");
     let service = PbftService::restore(storage.clone(), config(0)).unwrap();

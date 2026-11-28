@@ -95,6 +95,48 @@ fn pillar_vote_bundle_marks_only_newly_accepted_members_and_never_gossips() {
 }
 
 #[test]
+fn pillar_packet_report_keeps_first_error_and_classifies_later_malformed_vote() {
+    let mut api = ConsensusNetworkApi::new();
+    let valid = signed_pillar_vote(0x42, 11, 91).encode_rlp();
+    let accepted = api.ingest_pillar_vote(pillar_vote_context(), valid.clone());
+    let malformed = api.ingest_pillar_vote(pillar_vote_context(), vec![0x7f]);
+    let invalid = api
+        .ingest_pillar_vote_bundle(pillar_vote_context(), vec![valid.clone(), valid.clone()])
+        .remove(0);
+    let report = NetworkVotePacketReport::from_pillar(vec![
+        NetworkPillarVoteAdmissionOutcome {
+            decision: invalid.clone(),
+            admission: None,
+        },
+        NetworkPillarVoteAdmissionOutcome {
+            decision: malformed,
+            admission: None,
+        },
+        NetworkPillarVoteAdmissionOutcome {
+            decision: accepted.clone(),
+            admission: Some(pillar_admission(&valid, true, false)),
+        },
+        NetworkPillarVoteAdmissionOutcome {
+            decision: accepted,
+            admission: Some(pillar_admission(&valid, false, true)),
+        },
+    ]);
+    assert_eq!(report.status, invalid.status);
+    assert_eq!(report.error_code, invalid.error_code);
+    assert!(report.malicious);
+    assert_eq!(report.queued_effect_count, 2);
+    assert_eq!(
+        (
+            report.accepted_count,
+            report.duplicate_count,
+            report.rejected_count
+        ),
+        (1, 1, 2)
+    );
+    assert!(report.slashing_transactions.is_empty());
+}
+
+#[test]
 fn composed_pillar_bundle_returns_terminal_member_admission_facts() {
     let api = Arc::new(Mutex::new(ConsensusNetworkApi::with_pillar_schedule(
         10, 10,

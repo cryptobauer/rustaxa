@@ -1,147 +1,51 @@
 //! Converts canonical PBFT and pillar vote packets and their admission reports.
 
 use super::{
-    consensus_packet_request_to_domain, empty_slashing_transaction_effect,
-    slashing_submitters_to_domain, slashing_transaction_effect_to_ffi,
-    to_bridge_network_ingress_decision,
+    consensus_packet_request_to_domain, slashing_submitters_to_domain,
+    slashing_transaction_effect_to_ffi, to_bridge_network_ingress_decision,
 };
 use crate::ffi::{rustaxa_ffi, BridgeConsensusNetworkApi};
 use ethereum_types::H256;
 
-fn to_bridge_pbft_vote_admission_outcome(
-    value: rustaxa_consensus::NetworkPbftVoteAdmissionOutcome,
-) -> rustaxa_ffi::NetworkPbftVoteAdmissionOutcome {
-    let decision = to_bridge_network_ingress_decision(value.decision);
-    let Some(admission) = value.admission else {
-        return rustaxa_ffi::NetworkPbftVoteAdmissionOutcome {
-            decision,
-            has_admission: false,
-            accepted: false,
-            already_present: false,
-            mark_vote_known: false,
-            gossip_vote: false,
-            report_slashing: false,
-            has_slashing_transaction_effect: false,
-            slashing_transaction_effect: empty_slashing_transaction_effect(),
-        };
-    };
-    let facts = admission.transport_facts();
-    rustaxa_ffi::NetworkPbftVoteAdmissionOutcome {
-        decision,
-        has_admission: true,
-        accepted: facts.accepted,
-        already_present: facts.already_present,
-        mark_vote_known: facts.mark_vote_known,
-        gossip_vote: facts.gossip_vote,
-        report_slashing: facts.report_slashing,
-        has_slashing_transaction_effect: facts.report_slashing,
-        slashing_transaction_effect: admission
-            .slashing_transaction_effect
-            .map(slashing_transaction_effect_to_ffi)
-            .unwrap_or_else(empty_slashing_transaction_effect),
-    }
-}
-
-fn to_bridge_pbft_vote_packet_report(
-    value: rustaxa_consensus::NetworkPbftVotePacketReport,
-) -> rustaxa_ffi::NetworkPbftVotePacketReport {
-    rustaxa_ffi::NetworkPbftVotePacketReport {
-        status: 0,
-        error_code: String::new(),
-        malicious: false,
-        outcomes: value
-            .outcomes
-            .into_iter()
-            .map(to_bridge_pbft_vote_admission_outcome)
-            .collect(),
-        has_peer_pbft_chain_size: value.has_peer_pbft_chain_size,
-        peer_pbft_chain_size: value.peer_pbft_chain_size,
-        egress_payload_bytes: value.egress_payload_bytes,
-    }
-}
-
-fn vote_packet_result<T, U>(
-    result: anyhow::Result<T>,
+fn vote_packet_result(
+    result: anyhow::Result<rustaxa_consensus::NetworkVotePacketReport>,
     prefix: &str,
-    success: impl FnOnce(T) -> U,
-    failure: impl FnOnce(String) -> U,
-) -> anyhow::Result<U> {
-    match result {
-        Ok(report) => Ok(success(report)),
+) -> anyhow::Result<rustaxa_ffi::NetworkVotePacketReport> {
+    let report = match result {
+        Ok(report) => report,
         Err(error) => {
-            let code = error
+            let Some(error_code) = error
                 .chain()
                 .map(ToString::to_string)
-                .find(|message| message.starts_with(prefix));
-            code.map(failure).ok_or(error)
+                .find(|code| code.starts_with(prefix))
+            else {
+                return Err(error);
+            };
+            rustaxa_consensus::NetworkVotePacketReport {
+                status: 1,
+                error_code,
+                malicious: true,
+                ..Default::default()
+            }
         }
-    }
-}
-
-fn pbft_peer_packet_error_report(error_code: String) -> rustaxa_ffi::NetworkPbftVotePacketReport {
-    rustaxa_ffi::NetworkPbftVotePacketReport {
-        status: 1,
-        error_code,
-        malicious: true,
-        outcomes: Vec::new(),
-        has_peer_pbft_chain_size: false,
-        peer_pbft_chain_size: 0,
-        egress_payload_bytes: Vec::new(),
-    }
-}
-
-fn to_bridge_pillar_vote_admission_outcome(
-    value: rustaxa_consensus::NetworkPillarVoteAdmissionOutcome,
-) -> rustaxa_ffi::NetworkPillarVoteAdmissionOutcome {
-    let decision = to_bridge_network_ingress_decision(value.decision);
-    let Some(admission) = value.admission else {
-        return rustaxa_ffi::NetworkPillarVoteAdmissionOutcome {
-            decision,
-            has_admission: false,
-            status: 0,
-            accepted: false,
-            duplicate: false,
-            conflict_found: false,
-            vote_hash: [0; 32],
-            conflicting_vote_hash: [0; 32],
-        };
     };
-    rustaxa_ffi::NetworkPillarVoteAdmissionOutcome {
-        decision,
-        has_admission: true,
-        status: admission.status,
-        accepted: admission.accepted,
-        duplicate: admission.duplicate,
-        conflict_found: admission.conflict_found,
-        vote_hash: admission.vote_hash,
-        conflicting_vote_hash: admission.conflicting_vote_hash,
-    }
-}
-
-fn to_bridge_pillar_vote_packet_report(
-    value: rustaxa_consensus::NetworkPillarVotePacketReport,
-) -> rustaxa_ffi::NetworkPillarVotePacketReport {
-    rustaxa_ffi::NetworkPillarVotePacketReport {
-        status: 0,
-        error_code: String::new(),
-        malicious: false,
-        outcomes: value
-            .outcomes
+    Ok(rustaxa_ffi::NetworkVotePacketReport {
+        status: report.status,
+        error_code: report.error_code,
+        malicious: report.malicious,
+        queued_effect_count: report.queued_effect_count,
+        accepted_count: report.accepted_count,
+        duplicate_count: report.duplicate_count,
+        rejected_count: report.rejected_count,
+        has_peer_pbft_chain_size: report.peer_pbft_chain_size.is_some(),
+        peer_pbft_chain_size: report.peer_pbft_chain_size.unwrap_or_default(),
+        egress_payload_bytes: report.egress_payload_bytes,
+        slashing_transactions: report
+            .slashing_transactions
             .into_iter()
-            .map(to_bridge_pillar_vote_admission_outcome)
+            .map(slashing_transaction_effect_to_ffi)
             .collect(),
-    }
-}
-
-fn pillar_peer_packet_error_report(
-    error_code: String,
-) -> rustaxa_ffi::NetworkPillarVotePacketReport {
-    rustaxa_ffi::NetworkPillarVotePacketReport {
-        status: 1,
-        error_code,
-        malicious: true,
-        outcomes: Vec::new(),
-    }
+    })
 }
 
 impl BridgeConsensusNetworkApi {
@@ -150,18 +54,13 @@ impl BridgeConsensusNetworkApi {
         &self,
         request: rustaxa_ffi::NetworkConsensusPacketRequest,
         slashing_submitters: Vec<rustaxa_ffi::SlashingSubmitterIdentity>,
-    ) -> anyhow::Result<rustaxa_ffi::NetworkPbftVotePacketReport> {
+    ) -> anyhow::Result<rustaxa_ffi::NetworkVotePacketReport> {
         crate::ffi::dispatch_client!(self, NetworkBackend, api, {
             let report = api.ingest_pbft_vote_packet(
                 consensus_packet_request_to_domain(request),
                 &slashing_submitters_to_domain(slashing_submitters),
             );
-            vote_packet_result(
-                report,
-                "NETWORK_PBFT_VOTE_PACKET_",
-                to_bridge_pbft_vote_packet_report,
-                pbft_peer_packet_error_report,
-            )
+            vote_packet_result(report, "NETWORK_PBFT_VOTE_PACKET_")
         })
     }
 
@@ -170,18 +69,13 @@ impl BridgeConsensusNetworkApi {
         &self,
         request: rustaxa_ffi::NetworkConsensusPacketRequest,
         slashing_submitters: Vec<rustaxa_ffi::SlashingSubmitterIdentity>,
-    ) -> anyhow::Result<rustaxa_ffi::NetworkPbftVotePacketReport> {
+    ) -> anyhow::Result<rustaxa_ffi::NetworkVotePacketReport> {
         crate::ffi::dispatch_client!(self, NetworkBackend, api, {
             let report = api.ingest_pbft_votes_bundle_packet(
                 consensus_packet_request_to_domain(request),
                 &slashing_submitters_to_domain(slashing_submitters),
             );
-            vote_packet_result(
-                report,
-                "NETWORK_PBFT_VOTES_BUNDLE_",
-                to_bridge_pbft_vote_packet_report,
-                pbft_peer_packet_error_report,
-            )
+            vote_packet_result(report, "NETWORK_PBFT_VOTES_BUNDLE_")
         })
     }
 
@@ -189,15 +83,10 @@ impl BridgeConsensusNetworkApi {
     pub fn consensus_network_ingest_pillar_vote_packet(
         &self,
         request: rustaxa_ffi::NetworkConsensusPacketRequest,
-    ) -> anyhow::Result<rustaxa_ffi::NetworkPillarVotePacketReport> {
+    ) -> anyhow::Result<rustaxa_ffi::NetworkVotePacketReport> {
         crate::ffi::dispatch_client!(self, NetworkBackend, api, {
             let report = api.ingest_pillar_vote_packet(consensus_packet_request_to_domain(request));
-            vote_packet_result(
-                report,
-                "NETWORK_PILLAR_VOTE_PACKET_",
-                to_bridge_pillar_vote_packet_report,
-                pillar_peer_packet_error_report,
-            )
+            vote_packet_result(report, "NETWORK_PILLAR_VOTE_PACKET_")
         })
     }
 
@@ -205,16 +94,11 @@ impl BridgeConsensusNetworkApi {
     pub fn consensus_network_ingest_pillar_votes_bundle_packet(
         &self,
         request: rustaxa_ffi::NetworkConsensusPacketRequest,
-    ) -> anyhow::Result<rustaxa_ffi::NetworkPillarVotePacketReport> {
+    ) -> anyhow::Result<rustaxa_ffi::NetworkVotePacketReport> {
         crate::ffi::dispatch_client!(self, NetworkBackend, api, {
             let report =
                 api.ingest_pillar_votes_bundle_packet(consensus_packet_request_to_domain(request));
-            vote_packet_result(
-                report,
-                "NETWORK_PILLAR_VOTES_BUNDLE_PACKET_",
-                to_bridge_pillar_vote_packet_report,
-                pillar_peer_packet_error_report,
-            )
+            vote_packet_result(report, "NETWORK_PILLAR_VOTES_BUNDLE_PACKET_")
         })
     }
 

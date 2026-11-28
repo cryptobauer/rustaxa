@@ -117,6 +117,29 @@ rust::Vec<rustaxa::SlashingSubmitterIdentity> makeSlashingSubmitters(const FullN
   return submitters;
 }
 
+ConsensusPacketOutcome toVotePacketOutcome(const rustaxa::NetworkVotePacketReport& report) {
+  return {report.status,
+          report.malicious,
+          report.queued_effect_count,
+          report.accepted_count,
+          report.duplicate_count,
+          report.rejected_count,
+          report.has_peer_pbft_chain_size,
+          report.peer_pbft_chain_size,
+          static_cast<std::string>(report.error_code),
+          {report.egress_payload_bytes.begin(), report.egress_payload_bytes.end()}};
+}
+
+void executeVoteSlashingTransactions(ConsensusNetworkApi& api, const rustaxa::NetworkVotePacketReport& report,
+                                     const FullNodeConfig& config) {
+  for (const auto& effect : report.slashing_transactions) {
+    (void)api.executePbftVoteSlashingTransaction(
+        {effect.status, effect.proof_hash, effect.wallet_index, effect.nonce, effect.contract_address, effect.value,
+         effect.gas_limit, {effect.call_data.begin(), effect.call_data.end()}},
+        config);
+  }
+}
+
 }  // namespace
 
 class ConsensusNetworkApi::Impl final {
@@ -425,37 +448,8 @@ ConsensusPacketOutcome ConsensusNetworkApi::ingestPbftVotePacket(const Consensus
   auto lane_lock = lockTransportLane(request.transport_lane);
   const auto report = impl_->api->consensus_network_ingest_pbft_vote_packet(toNativeConsensusPacketRequest(request),
                                                                             makeSlashingSubmitters(config));
-  ConsensusPacketOutcome outcome{};
-  outcome.status = report.status;
-  outcome.malicious = report.malicious;
-  outcome.error_code = static_cast<std::string>(report.error_code);
-  outcome.has_peer_pbft_chain_size = report.has_peer_pbft_chain_size;
-  outcome.peer_pbft_chain_size = report.peer_pbft_chain_size;
-  outcome.egress_payload_bytes.assign(report.egress_payload_bytes.begin(), report.egress_payload_bytes.end());
-  for (const auto& member : report.outcomes) {
-    outcome.queued_effect_count += member.decision.queued_effect_count;
-    if (outcome.status == 0 && member.decision.status != 0) {
-      outcome.status = member.decision.status;
-      outcome.error_code = static_cast<std::string>(member.decision.error_code);
-    }
-    if (!member.has_admission) {
-      ++outcome.rejected_count;
-    } else if (member.accepted) {
-      ++outcome.accepted_count;
-    } else if (member.already_present) {
-      ++outcome.duplicate_count;
-    } else {
-      ++outcome.rejected_count;
-    }
-    if (member.has_slashing_transaction_effect) {
-      const auto& effect = member.slashing_transaction_effect;
-      (void)executePbftVoteSlashingTransaction(
-          PbftVoteSlashingTransaction{effect.status, effect.proof_hash, effect.wallet_index, effect.nonce,
-                                      effect.contract_address, effect.value, effect.gas_limit,
-                                      std::vector<uint8_t>(effect.call_data.begin(), effect.call_data.end())},
-          config);
-    }
-  }
+  auto outcome = toVotePacketOutcome(report);
+  executeVoteSlashingTransactions(*this, report, config);
   drainAndExecuteTransportEffects(request.transport_lane, request.source_payload_id, true, executor);
   return outcome;
 }
@@ -466,37 +460,8 @@ ConsensusPacketOutcome ConsensusNetworkApi::ingestPbftVotesBundlePacket(const Co
   auto lane_lock = lockTransportLane(request.transport_lane);
   const auto report = impl_->api->consensus_network_ingest_pbft_votes_bundle_packet(
       toNativeConsensusPacketRequest(request), makeSlashingSubmitters(config));
-  ConsensusPacketOutcome outcome{};
-  outcome.status = report.status;
-  outcome.malicious = report.malicious;
-  outcome.error_code = static_cast<std::string>(report.error_code);
-  outcome.has_peer_pbft_chain_size = report.has_peer_pbft_chain_size;
-  outcome.peer_pbft_chain_size = report.peer_pbft_chain_size;
-  outcome.egress_payload_bytes.assign(report.egress_payload_bytes.begin(), report.egress_payload_bytes.end());
-  for (const auto& member : report.outcomes) {
-    outcome.queued_effect_count += member.decision.queued_effect_count;
-    if (outcome.status == 0 && member.decision.status != 0) {
-      outcome.status = member.decision.status;
-      outcome.error_code = static_cast<std::string>(member.decision.error_code);
-    }
-    if (!member.has_admission) {
-      ++outcome.rejected_count;
-    } else if (member.accepted) {
-      ++outcome.accepted_count;
-    } else if (member.already_present) {
-      ++outcome.duplicate_count;
-    } else {
-      ++outcome.rejected_count;
-    }
-    if (member.has_slashing_transaction_effect) {
-      const auto& effect = member.slashing_transaction_effect;
-      (void)executePbftVoteSlashingTransaction(
-          PbftVoteSlashingTransaction{effect.status, effect.proof_hash, effect.wallet_index, effect.nonce,
-                                      effect.contract_address, effect.value, effect.gas_limit,
-                                      std::vector<uint8_t>(effect.call_data.begin(), effect.call_data.end())},
-          config);
-    }
-  }
+  auto outcome = toVotePacketOutcome(report);
+  executeVoteSlashingTransactions(*this, report, config);
   drainAndExecuteTransportEffects(request.transport_lane, request.source_payload_id, true, executor);
   return outcome;
 }
@@ -505,27 +470,7 @@ ConsensusPacketOutcome ConsensusNetworkApi::ingestPillarVotePacket(const Consens
                                                                    const ConsensusTransportExecutor& executor) {
   auto lane_lock = lockTransportLane(request.transport_lane);
   const auto report = impl_->api->consensus_network_ingest_pillar_vote_packet(toNativeConsensusPacketRequest(request));
-  ConsensusPacketOutcome outcome{};
-  outcome.status = report.status;
-  outcome.malicious = report.malicious;
-  outcome.error_code = static_cast<std::string>(report.error_code);
-  for (const auto& member : report.outcomes) {
-    outcome.queued_effect_count += member.decision.queued_effect_count;
-    if (outcome.status == 0 && member.decision.status != 0) {
-      outcome.status = member.decision.status;
-      outcome.error_code = static_cast<std::string>(member.decision.error_code);
-    }
-    if (static_cast<std::string>(member.decision.error_code) == "PILLAR_VOTE_INGRESS_MALFORMED_RLP") {
-      outcome.malicious = true;
-    }
-    if (member.accepted) {
-      ++outcome.accepted_count;
-    } else if (member.duplicate) {
-      ++outcome.duplicate_count;
-    } else {
-      ++outcome.rejected_count;
-    }
-  }
+  auto outcome = toVotePacketOutcome(report);
   drainAndExecuteTransportEffects(request.transport_lane, request.source_payload_id, true, executor);
   return outcome;
 }
@@ -535,27 +480,7 @@ ConsensusPacketOutcome ConsensusNetworkApi::ingestPillarVotesBundlePacket(const 
   auto lane_lock = lockTransportLane(request.transport_lane);
   const auto report =
       impl_->api->consensus_network_ingest_pillar_votes_bundle_packet(toNativeConsensusPacketRequest(request));
-  ConsensusPacketOutcome outcome{};
-  outcome.status = report.status;
-  outcome.malicious = report.malicious;
-  outcome.error_code = static_cast<std::string>(report.error_code);
-  for (const auto& member : report.outcomes) {
-    outcome.queued_effect_count += member.decision.queued_effect_count;
-    if (outcome.status == 0 && member.decision.status != 0) {
-      outcome.status = member.decision.status;
-      outcome.error_code = static_cast<std::string>(member.decision.error_code);
-    }
-    if (static_cast<std::string>(member.decision.error_code) == "PILLAR_VOTE_INGRESS_MALFORMED_RLP") {
-      outcome.malicious = true;
-    }
-    if (member.accepted) {
-      ++outcome.accepted_count;
-    } else if (member.duplicate) {
-      ++outcome.duplicate_count;
-    } else {
-      ++outcome.rejected_count;
-    }
-  }
+  auto outcome = toVotePacketOutcome(report);
   drainAndExecuteTransportEffects(request.transport_lane, request.source_payload_id, true, executor);
   return outcome;
 }

@@ -203,12 +203,12 @@ pub use network_api::{
     NetworkPbftSyncSourceRequest, NetworkPbftSyncStartFacts, NetworkPbftSyncStartOutcome,
     NetworkPbftSyncStartPlan, NetworkPbftSyncStartRequest, NetworkPbftSyncStopOutcome,
     NetworkPbftSyncStopRequest, NetworkPbftSyncTickOutcome, NetworkPbftSyncTickRequest,
-    NetworkPbftVoteAdmissionOutcome, NetworkPbftVoteIngressContext, NetworkPbftVotePacketReport,
-    NetworkPeerSelectionFacts, NetworkPeerSelectionPlan, NetworkPendingDagBlocksRequestFacts,
+    NetworkPbftVoteAdmissionOutcome, NetworkPbftVoteIngressContext, NetworkPeerSelectionFacts,
+    NetworkPeerSelectionPlan, NetworkPendingDagBlocksRequestFacts,
     NetworkPendingDagBlocksRequestPlan, NetworkPillarVoteAdmissionOutcome,
-    NetworkPillarVoteIngressContext, NetworkPillarVotePacketReport,
-    NetworkStatusPacketBuildOutcome, NetworkStatusPacketBuildRequest, NetworkStatusPacketReport,
-    NetworkStatusPacketRequest, NetworkTransactionPacketContext, NetworkTransactionPacketReport,
+    NetworkPillarVoteIngressContext, NetworkStatusPacketBuildOutcome,
+    NetworkStatusPacketBuildRequest, NetworkStatusPacketReport, NetworkStatusPacketRequest,
+    NetworkTransactionPacketContext, NetworkTransactionPacketReport, NetworkVotePacketReport,
 };
 use pbft::execution_inputs as pbft_execution_inputs;
 pub use pbft::{

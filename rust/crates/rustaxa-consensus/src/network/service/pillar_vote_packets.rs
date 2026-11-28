@@ -39,13 +39,6 @@ pub struct NetworkPillarVoteAdmissionOutcome {
     pub admission: Option<PillarVoteSingleAdmissionWithFinalChainPlan>,
 }
 
-/// Terminal result for one canonical pillar-vote-family packet.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct NetworkPillarVotePacketReport {
-    /// One terminal outcome for a single packet, or one per bundle member.
-    pub outcomes: Vec<NetworkPillarVoteAdmissionOutcome>,
-}
-
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct PendingPillarVoteAdmissionContext {
     pub(super) transport_lane: u32,
@@ -131,7 +124,7 @@ impl ConsensusNetworkService {
         pbft: &crate::PbftService,
         final_chain: &FinalChain,
         request: NetworkConsensusPacketRequest,
-    ) -> Result<NetworkPillarVotePacketReport> {
+    ) -> Result<NetworkVotePacketReport> {
         let vote_rlp = decode_single_wrapped_packet(&request.packet_rlp)
             .context("NETWORK_PILLAR_VOTE_PACKET_MALFORMED")?;
         let outcomes = self.ingest_and_admit_pillar_vote_bundle(
@@ -140,7 +133,7 @@ impl ConsensusNetworkService {
             pillar_vote_packet_context(&request),
             vec![vote_rlp],
         )?;
-        Ok(NetworkPillarVotePacketReport { outcomes })
+        Ok(NetworkVotePacketReport::from_pillar(outcomes))
     }
 
     /// Decodes and admits one complete canonical optimized pillar-votes bundle packet.
@@ -149,7 +142,7 @@ impl ConsensusNetworkService {
         pbft: &crate::PbftService,
         final_chain: &FinalChain,
         request: NetworkConsensusPacketRequest,
-    ) -> Result<NetworkPillarVotePacketReport> {
+    ) -> Result<NetworkVotePacketReport> {
         let bundle_rlp = decode_single_wrapped_packet(&request.packet_rlp)
             .context("NETWORK_PILLAR_VOTES_BUNDLE_PACKET_MALFORMED")?;
         let votes = decode_optimized_pillar_votes_bundle_rlp(&bundle_rlp)
@@ -163,7 +156,7 @@ impl ConsensusNetworkService {
             pillar_vote_packet_context(&request),
             votes,
         )?;
-        Ok(NetworkPillarVotePacketReport { outcomes })
+        Ok(NetworkVotePacketReport::from_pillar(outcomes))
     }
 
     /// Runs pillar bundle routing with an injected authoritative admission task.

@@ -78,6 +78,8 @@ mod sync_commands;
 mod sync_lifecycle;
 mod sync_types;
 mod transaction_packets;
+mod vote_packet_report;
+pub use vote_packet_report::NetworkVotePacketReport;
 
 use dag_packets::{
     ERROR_DAG_BLOCK_DISCONNECT, ERROR_DAG_BLOCK_IGNORED, ERROR_DAG_BLOCK_MALICIOUS,
@@ -189,7 +191,6 @@ use pbft_vote_effects::{PendingVoteAdmissionContext, PendingVoteBundle};
 use pbft_vote_packets::pbft_vote_ingress_error_code;
 pub use pbft_vote_packets::{
     NetworkConsensusPacketRequest, NetworkPbftVoteAdmissionOutcome, NetworkPbftVoteIngressContext,
-    NetworkPbftVotePacketReport,
 };
 pub use peer_selection::{
     NetworkPbftSyncPeerCandidate, NetworkPbftSyncStartFacts, NetworkPbftSyncStartPlan,
@@ -206,10 +207,7 @@ use pillar_vote_packets::{
     NETWORK_INGRESS_STATUS_PILLAR_VOTE_INVALID_CONTEXT,
     NETWORK_INGRESS_STATUS_PILLAR_VOTE_INVALID_RLP,
 };
-pub use pillar_vote_packets::{
-    NetworkPillarVoteAdmissionOutcome, NetworkPillarVoteIngressContext,
-    NetworkPillarVotePacketReport,
-};
+pub use pillar_vote_packets::{NetworkPillarVoteAdmissionOutcome, NetworkPillarVoteIngressContext};
 #[cfg(test)]
 use pillar_votes_sync::{
     ERROR_PILLAR_VOTES_INVALID_NATIVE_RESULT, ERROR_PILLAR_VOTES_NO_DATA,

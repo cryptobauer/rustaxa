@@ -209,48 +209,20 @@ pub mod declarations {
         application_effect_id: u64,
     }
 
-    /// Routing rejection or cancellation clears `has_admission`. Transport effects are already queued.
-    struct NetworkPbftVoteAdmissionOutcome {
-        decision: NetworkIngressDecision,
-        has_admission: bool,
-        accepted: bool,
-        already_present: bool,
-        mark_vote_known: bool,
-        gossip_vote: bool,
-        report_slashing: bool,
-        has_slashing_transaction_effect: bool,
-        slashing_transaction_effect: SlashingTransactionEffect,
-    }
-
-    /// One pillar vote packet after native routing and root-owned admission.
-    struct NetworkPillarVoteAdmissionOutcome {
-        decision: NetworkIngressDecision,
-        has_admission: bool,
-        status: u8,
-        accepted: bool,
-        duplicate: bool,
-        conflict_found: bool,
-        vote_hash: [u8; 32],
-        conflicting_vote_hash: [u8; 32],
-    }
-
-    /// Terminal native result for one PBFT vote-family packet.
-    struct NetworkPbftVotePacketReport {
+    /// Terminal result for one PBFT or pillar vote packet. Slashing transactions
+    /// retain member order and run before the source-scoped transport drain.
+    struct NetworkVotePacketReport {
         status: u8,
         error_code: String,
         malicious: bool,
-        outcomes: Vec<NetworkPbftVoteAdmissionOutcome>,
+        queued_effect_count: u32,
+        accepted_count: usize,
+        duplicate_count: usize,
+        rejected_count: usize,
         has_peer_pbft_chain_size: bool,
         peer_pbft_chain_size: u64,
         egress_payload_bytes: Vec<u8>,
-    }
-
-    /// Terminal native result for one pillar-vote-family packet.
-    struct NetworkPillarVotePacketReport {
-        status: u8,
-        error_code: String,
-        malicious: bool,
-        outcomes: Vec<NetworkPillarVoteAdmissionOutcome>,
+        slashing_transactions: Vec<SlashingTransactionEffect>,
     }
 
     /// Complete canonical status ingress plus mutable local follow-up facts.
@@ -446,20 +418,20 @@ pub mod declarations {
             self: &BridgeConsensusNetworkApi,
             request: NetworkConsensusPacketRequest,
             slashing_submitters: Vec<SlashingSubmitterIdentity>,
-        ) -> Result<NetworkPbftVotePacketReport>;
+        ) -> Result<NetworkVotePacketReport>;
         pub fn consensus_network_ingest_pbft_votes_bundle_packet(
             self: &BridgeConsensusNetworkApi,
             request: NetworkConsensusPacketRequest,
             slashing_submitters: Vec<SlashingSubmitterIdentity>,
-        ) -> Result<NetworkPbftVotePacketReport>;
+        ) -> Result<NetworkVotePacketReport>;
         pub fn consensus_network_ingest_pillar_vote_packet(
             self: &BridgeConsensusNetworkApi,
             request: NetworkConsensusPacketRequest,
-        ) -> Result<NetworkPillarVotePacketReport>;
+        ) -> Result<NetworkVotePacketReport>;
         pub fn consensus_network_ingest_pillar_votes_bundle_packet(
             self: &BridgeConsensusNetworkApi,
             request: NetworkConsensusPacketRequest,
-        ) -> Result<NetworkPillarVotePacketReport>;
+        ) -> Result<NetworkVotePacketReport>;
         pub fn consensus_network_ingest_pbft_next_votes_bundle_request(
             self: &BridgeConsensusNetworkApi,
             request: NetworkCanonicalRequestPacket,
