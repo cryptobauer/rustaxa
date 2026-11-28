@@ -19,8 +19,6 @@ const PACKING_LOCK_POISONED: &str = "TM_RUNTIME_PACKING_LOCK_POISONED";
 /// Identity allowed to complete or abort a packing session.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TransactionPackingOwner {
-    /// Legacy public `TransactionManager::packTrxs` call.
-    Compatibility,
     /// DAG proposer cursor identified by its service session id.
     DagProposer(u64),
 }

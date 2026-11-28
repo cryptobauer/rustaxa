@@ -237,20 +237,4 @@ impl DagTransactionService {
         self.transaction
             .execute_admission(fact, final_chain_fact, entry)
     }
-
-    /// Executes public precheck, verification, and admission inside the native owner.
-    pub fn transaction_execute_public_admission(
-        &self,
-        verify_fact: TransactionManagerVerifyTransactionFact,
-        admission_fact: TransactionServiceValidatedAdmissionFact,
-        final_chain_fact: TransactionServiceFinalChainAdmissionFact,
-        entry: TransactionQueueEntry,
-    ) -> Result<TransactionServicePublicAdmissionReport> {
-        self.transaction.execute_public_admission(
-            verify_fact,
-            admission_fact,
-            final_chain_fact,
-            entry,
-        )
-    }
 }

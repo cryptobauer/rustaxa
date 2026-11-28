@@ -105,15 +105,6 @@ impl DagTransactionService {
         self.dag.runtime_non_finalized_sync_payload(known_hashes)
     }
 
-    /// Computes deterministic DAG order for one anchor.
-    ///
-    /// Unknown or non-orderable anchors return `None`; a known empty order is
-    /// `Some(Vec::new())`. The returned hashes are owned and the native lock is
-    /// released before return.
-    pub fn dag_order(&self, anchor: H256) -> Result<Option<Vec<H256>>> {
-        self.dag.runtime_compute_order(anchor)
-    }
-
     /// Loads one canonical DAG block for an exact FinalChain execution leaf.
     ///
     /// Startup replay uses this task only for the PBFT pivot anchor. Missing
@@ -168,14 +159,6 @@ impl DagTransactionService {
                 })
             })
             .collect()
-    }
-
-    /// Returns an owned pivot-and-tips frontier from one native lock epoch.
-    ///
-    /// Tip order is the canonical order maintained by `DagManagerState`.
-    /// Poisoned lock state returns the stable native DAG lock error.
-    pub fn dag_frontier(&self) -> Result<DagFrontier> {
-        self.dag.runtime_frontier()
     }
 
     /// Returns a GHOST path rooted at an explicit block or current anchor.
@@ -270,31 +253,11 @@ impl DagTransactionService {
         self.dag.runtime_load_block(hash)
     }
 
-    /// Selects proposer tips from storage-backed candidate metadata.
-    ///
-    /// The native planner owns sender recovery, proposer grouping, level order,
-    /// gas and maximum-tip limits, and missing-tip accounting. It returns owned
-    /// selected hashes; malformed payloads or storage failures are errors.
-    pub fn dag_select_proposer_tips(
-        &self,
-        input: DagProposerStorageTipSelectionInput,
-    ) -> Result<DagProposerTipSelection> {
-        self.dag.runtime_plan_proposer_tip_selection(input)
-    }
-
     /// Resolves the canonical PBFT block hash for one finalized period.
     ///
     /// Missing period data returns `found = false`; malformed period data,
     /// storage failures, and lock poison are errors.
     pub fn dag_period_block_hash(&self, period: u64) -> Result<DagHashStorageLookup> {
         self.dag.runtime_period_block_hash(period)
-    }
-
-    /// Reads persisted DAG block and edge counters from canonical storage.
-    ///
-    /// Both counters are returned from one storage read task. Lock or storage
-    /// failures return an error and no partial counters are exposed.
-    pub fn dag_persistence_counters(&self) -> Result<DagPersistenceCounters> {
-        self.dag.runtime_persistence_counters()
     }
 }

@@ -1,4 +1,4 @@
-//! Checks pack execution, cursor cleanup and compatibility ownership.
+//! Checks pack execution, cursor cleanup and another proposership.
 
 use super::*;
 
@@ -220,7 +220,7 @@ fn proposer_pack_terminal_and_failure_paths_clean_exact_cursors() -> Result<()> 
 }
 
 #[test]
-fn proposer_pack_preserves_compatibility_owner_and_rejects_malformed_queue_rlp() -> Result<()> {
+fn proposer_pack_preserves_other_proposer_owner_and_rejects_malformed_queue_rlp() -> Result<()> {
     let path = unique_temp_dir("rustaxa_consensus_dag_transaction_pack_owner");
     let storage = Arc::new(Storage::new(Config::new(path.clone()))?);
     let root = DagTransactionService::restore(storage.clone(), service_config())?;
@@ -233,7 +233,7 @@ fn proposer_pack_preserves_compatibility_owner_and_rejects_malformed_queue_rlp()
     {
         let params = root.lock_dag()?.proposer_pack_parameters(61)?;
         root.lock_transaction()?.prepare_proposer_pack(
-            TransactionPackingOwner::Compatibility,
+            TransactionPackingOwner::DagProposer(777),
             params,
             21_000,
             0,
@@ -248,7 +248,7 @@ fn proposer_pack_preserves_compatibility_owner_and_rejects_malformed_queue_rlp()
             estimate_gas_limit: 0,
             last_block_number: 0,
         })
-        .expect_err("compatibility owner must prevent DAG packing");
+        .expect_err("another proposer must prevent DAG packing");
     assert!(
         format!("{collision:#}").contains("TM_RUNTIME_PACK_SESSION_ALREADY_ACTIVE"),
         "unexpected collision error: {collision:#}"
@@ -256,7 +256,7 @@ fn proposer_pack_preserves_compatibility_owner_and_rejects_malformed_queue_rlp()
     {
         let mut transaction = root.lock_transaction()?;
         assert!(transaction.transaction_packing.is_active()?);
-        assert!(transaction.abort_proposer_pack(TransactionPackingOwner::Compatibility)?);
+        assert!(transaction.abort_proposer_pack(TransactionPackingOwner::DagProposer(777))?);
     }
     assert!(!root.abort_proposer_pack(61)?);
 

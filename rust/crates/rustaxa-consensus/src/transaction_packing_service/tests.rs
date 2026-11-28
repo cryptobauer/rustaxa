@@ -47,7 +47,7 @@ fn owner_mismatch_preserves_active_session_for_matching_abort() {
     );
     assert!(
         service
-            .finalize(TransactionPackingOwner::Compatibility, Vec::new())
+            .finalize(TransactionPackingOwner::DagProposer(777), Vec::new())
             .unwrap_err()
             .to_string()
             .contains("TM_RUNTIME_PACK_SESSION_OWNER_MISMATCH")
@@ -65,7 +65,7 @@ fn owner_mismatch_preserves_active_session_for_matching_abort() {
 #[test]
 fn exact_estimate_count_and_hash_are_enforced_in_order() {
     let service = TransactionPackingService::new();
-    let owner = TransactionPackingOwner::Compatibility;
+    let owner = TransactionPackingOwner::DagProposer(777);
     service.prepare(request(owner)).unwrap();
     assert!(
         service
@@ -95,7 +95,7 @@ fn exact_estimate_count_and_hash_are_enforced_in_order() {
 #[test]
 fn cached_and_declared_gas_avoid_external_estimation() {
     let service = TransactionPackingService::new();
-    let mut input = request(TransactionPackingOwner::Compatibility);
+    let mut input = request(TransactionPackingOwner::DagProposer(777));
     input.candidates = vec![
         TransactionPackingCandidate {
             entry: entry(1, H160::zero(), 21_000),
@@ -115,7 +115,7 @@ fn cached_and_declared_gas_avoid_external_estimation() {
 #[test]
 fn external_result_returns_cache_and_demotion_intents() {
     let service = TransactionPackingService::new();
-    let owner = TransactionPackingOwner::Compatibility;
+    let owner = TransactionPackingOwner::DagProposer(777);
     service.prepare(request(owner)).unwrap();
     let step = service
         .finalize(
@@ -139,9 +139,41 @@ fn external_result_returns_cache_and_demotion_intents() {
 }
 
 #[test]
+fn finalize_reports_prepare_demotions_applied_by_the_queue() {
+    let service = TransactionPackingService::new();
+    let owner = TransactionPackingOwner::DagProposer(7);
+    let mut input = request(owner);
+    let demoted = H256::from_low_u64_be(2);
+    input.candidates.insert(
+        0,
+        TransactionPackingCandidate {
+            entry: entry(2, H160::from_low_u64_be(8), 100_000),
+            cached_gas_used: Some(20_000),
+        },
+    );
+    let prepared = service.prepare(input).unwrap();
+    assert!(
+        matches!(prepared.effects.as_slice(), [TransactionPackingEffect::Demote(intent)] if intent.hash == demoted)
+    );
+    service.acknowledge_demotions(owner, vec![demoted]).unwrap();
+    let finalized = service
+        .finalize(
+            owner,
+            vec![TransactionPackingEstimate {
+                hash: H256::from_low_u64_be(1),
+                gas_used: 30_000,
+                last_block_number: 99,
+                result_rlp: vec![0xc0],
+            }],
+        )
+        .unwrap();
+    assert_eq!(finalized.acknowledged_demotions, vec![demoted]);
+}
+
+#[test]
 fn shard_selection_uses_legacy_five_byte_sender_prefix() {
     let service = TransactionPackingService::new();
-    let mut input = request(TransactionPackingOwner::Compatibility);
+    let mut input = request(TransactionPackingOwner::DagProposer(777));
     input.total_shards = 2;
     input.node_shard = 1;
     input.proposal_period = 0;
@@ -153,7 +185,7 @@ fn shard_selection_uses_legacy_five_byte_sender_prefix() {
 #[test]
 fn request_and_selected_order_follow_candidate_snapshot() {
     let service = TransactionPackingService::new();
-    let owner = TransactionPackingOwner::Compatibility;
+    let owner = TransactionPackingOwner::DagProposer(777);
     let mut input = request(owner);
     input.candidates = vec![
         TransactionPackingCandidate {
@@ -207,7 +239,7 @@ fn request_and_selected_order_follow_candidate_snapshot() {
 fn active_session_rejects_sibling_owner() {
     let service = TransactionPackingService::new();
     service
-        .prepare(request(TransactionPackingOwner::Compatibility))
+        .prepare(request(TransactionPackingOwner::DagProposer(777)))
         .unwrap();
     assert!(
         service

@@ -47,71 +47,6 @@ pub(crate) struct TransactionServiceProposerPackFinalized {
     pub selected_transactions: Vec<TransactionPackingSelection>,
 }
 
-/// Complete native output of compatibility pack preparation.
-///
-/// All payloads are owned and validated before the transaction lock is
-/// released. A non-empty estimate list means the native compatibility cursor
-/// remains active; otherwise preparation is terminal.
-#[derive(Clone, Debug)]
-pub struct TransactionServiceCompatibilityPackPrepared {
-    /// Compatibility-session candidates that still need estimator input.
-    pub request_estimates: Vec<TransactionServiceEstimateRequest>,
-    /// Deterministic selections already accepted without external estimation.
-    pub selected_transactions: Vec<TransactionPackingSelection>,
-    /// Hashes demoted by the runtime session outcome.
-    pub demoted_hashes: Vec<H256>,
-    /// Whether planner stop condition was triggered.
-    pub stopped: bool,
-}
-
-/// Complete native output of compatibility pack finalization.
-///
-/// Selections and demotions preserve planner order. Construction succeeds only
-/// after the exact owner, input count, and hash sequence are validated.
-#[derive(Clone, Debug)]
-pub struct TransactionServiceCompatibilityPackFinalized {
-    /// Deterministic selected proposals with canonical RLP payloads.
-    pub selected_transactions: Vec<TransactionPackingSelection>,
-    /// Hashes demoted by the runtime session outcome.
-    pub demoted_hashes: Vec<H256>,
-    /// Whether planner stop condition was triggered.
-    pub stopped: bool,
-}
-
-/// CXX-free inputs for one compatibility transaction-packing session.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct TransactionServiceCompatibilityPackRequest {
-    /// Maximum cumulative proposal gas weight.
-    pub weight_limit: u64,
-    /// Minimum gas charged when deriving the candidate snapshot bound.
-    pub min_transaction_gas: u64,
-    /// Proposal period used for cache and shard selection.
-    pub proposal_period: u64,
-    /// Declared-gas ceiling below which EVM execution is unnecessary.
-    pub estimate_gas_limit: u64,
-    /// FinalChain head recorded on queue demotions.
-    pub last_block_number: u64,
-    /// Number of configured transaction shards.
-    pub total_shards: u16,
-    /// Local transaction shard.
-    pub node_shard: u16,
-    /// Periods per transaction-shard rotation.
-    pub shard_period_interval: u64,
-}
-
-/// CXX-free external estimate for a pending compatibility pack.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct TransactionServicePackEstimate {
-    /// Candidate identity, validated against the pending cursor.
-    pub hash: H256,
-    /// Gas used by the retained external EVM executor.
-    pub gas_used: u64,
-    /// FinalChain head associated with any resulting demotion.
-    pub last_block_number: u64,
-    /// Opaque execution-result RLP retained by the native cache.
-    pub result_rlp: Vec<u8>,
-}
-
 /// CXX-free opaque gas-estimation cache insertion.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TransactionServiceGasEstimationResult {
@@ -140,54 +75,13 @@ impl TransactionServiceState {
         estimate_gas_limit: u64,
         last_block_number: u64,
     ) -> Result<TransactionServiceProposerPackPrepared> {
-        let outcome = self.prepare_proposer_pack_for_owner(
-            owner,
-            params.weight_limit,
-            min_transaction_gas,
-            params.proposal_period,
-            estimate_gas_limit,
-            last_block_number,
-            params.total_transaction_shards,
-            params.node_transaction_shard,
-            params.shard_period_interval,
-        )?;
-        Ok(TransactionServiceProposerPackPrepared {
-            request_estimates: outcome.request_estimates,
-            selected_transactions: outcome.selected_transactions,
-        })
-    }
-
-    /// Finalizes an exact owner-scoped estimate sequence and publishes its effects.
-    ///
-    /// Count, ordering, hash, or owner mismatches return without publishing
-    /// queue/cache state. Successful demotion and cache effects are precomputed
-    /// on clones and then installed together before selected canonical payloads
-    /// are returned to the application root.
-    pub(crate) fn finalize_proposer_pack(
-        &mut self,
-        owner: TransactionPackingOwner,
-        estimates: Vec<TransactionPackingEstimate>,
-    ) -> Result<TransactionServiceProposerPackFinalized> {
-        let outcome = self.finalize_proposer_pack_for_owner(owner, estimates)?;
-        Ok(TransactionServiceProposerPackFinalized {
-            selected_transactions: outcome.selected_transactions,
-        })
-    }
-
-    /// Prepares owner-scoped proposer packing with compatibility demotion metadata.
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn prepare_proposer_pack_for_owner(
-        &mut self,
-        owner: TransactionPackingOwner,
-        weight_limit: u64,
-        min_transaction_gas: u64,
-        proposal_period: u64,
-        estimate_gas_limit: u64,
-        last_block_number: u64,
-        total_shards: u16,
-        node_shard: u16,
-        shard_period_interval: u64,
-    ) -> Result<TransactionServiceCompatibilityPackPrepared> {
+        let crate::dag_service::DagProposerPackParameters {
+            weight_limit,
+            proposal_period,
+            total_transaction_shards: total_shards,
+            node_transaction_shard: node_shard,
+            shard_period_interval,
+        } = params;
         let candidate_limit = TransactionPackingService::candidate_limit(
             weight_limit,
             min_transaction_gas,
@@ -253,37 +147,33 @@ impl TransactionServiceState {
             };
         if !step.request_estimates.is_empty() {
             self.transaction_packing
-                .acknowledge_demotions(owner, demoted_hashes.to_vec())?;
+                .acknowledge_demotions(owner, demoted_hashes)?;
         }
-        let mut ordered_demoted_hashes = step.acknowledged_demotions.clone();
-        ordered_demoted_hashes.extend(demoted_hashes);
-
-        Ok(TransactionServiceCompatibilityPackPrepared {
+        Ok(TransactionServiceProposerPackPrepared {
             request_estimates,
             selected_transactions,
-            demoted_hashes: ordered_demoted_hashes,
-            stopped: step.stopped,
         })
     }
 
-    /// Finalizes an owner-scoped estimate sequence and returns compatibility metadata.
-    pub(crate) fn finalize_proposer_pack_for_owner(
+    /// Finalizes an exact owner-scoped estimate sequence and publishes its effects.
+    ///
+    /// Count, ordering, hash, or owner mismatches return without publishing
+    /// queue/cache state. Successful demotion and cache effects are precomputed
+    /// on clones and then installed together before selected canonical payloads
+    /// are returned to the application root.
+    pub(crate) fn finalize_proposer_pack(
         &mut self,
         owner: TransactionPackingOwner,
         estimates: Vec<TransactionPackingEstimate>,
-    ) -> Result<TransactionServiceCompatibilityPackFinalized> {
+    ) -> Result<TransactionServiceProposerPackFinalized> {
         let step = self
             .transaction_packing
             .finalize(owner, estimates)
             .context("TM_RUNTIME_PACK_FINALIZE")?;
-        let (selected_transactions, demoted_hashes) =
+        let (selected_transactions, _) =
             apply_packing_step_effects(self, &step, "TM_RUNTIME_PACK_FINALIZE")?;
-        let mut ordered_demoted_hashes = step.acknowledged_demotions;
-        ordered_demoted_hashes.extend(demoted_hashes);
-        Ok(TransactionServiceCompatibilityPackFinalized {
+        Ok(TransactionServiceProposerPackFinalized {
             selected_transactions,
-            demoted_hashes: ordered_demoted_hashes,
-            stopped: step.stopped,
         })
     }
 

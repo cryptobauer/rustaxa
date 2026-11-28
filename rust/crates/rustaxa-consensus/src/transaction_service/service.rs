@@ -187,56 +187,6 @@ impl TransactionService {
         Ok(())
     }
 
-    /// Starts the compatibility transaction pack under native lock ownership.
-    ///
-    /// Candidate selection, cache reads, payload validation, demotions, and
-    /// cursor publication are atomic with respect to transaction state. The
-    /// returned owned requests cross the unlocked external-EVM interval.
-    pub fn prepare_compatibility_pack(
-        &self,
-        request: TransactionServiceCompatibilityPackRequest,
-    ) -> Result<TransactionServiceCompatibilityPackPrepared> {
-        self.lock()?.prepare_proposer_pack_for_owner(
-            TransactionPackingOwner::Compatibility,
-            request.weight_limit,
-            request.min_transaction_gas,
-            request.proposal_period,
-            request.estimate_gas_limit,
-            request.last_block_number,
-            request.total_shards,
-            request.node_shard,
-            request.shard_period_interval,
-        )
-    }
-
-    /// Finalizes the active compatibility pack from ordered external estimates.
-    ///
-    /// Owner, count, and hash mismatches retain the matching cursor without
-    /// publishing queue or cache state.
-    pub fn finalize_compatibility_pack(
-        &self,
-        estimates: Vec<TransactionServicePackEstimate>,
-    ) -> Result<TransactionServiceCompatibilityPackFinalized> {
-        self.lock()?.finalize_proposer_pack_for_owner(
-            TransactionPackingOwner::Compatibility,
-            estimates
-                .into_iter()
-                .map(|estimate| TransactionPackingEstimate {
-                    hash: estimate.hash,
-                    gas_used: estimate.gas_used,
-                    last_block_number: estimate.last_block_number,
-                    result_rlp: estimate.result_rlp,
-                })
-                .collect(),
-        )
-    }
-
-    /// Aborts only an active compatibility-owned packing cursor.
-    pub fn abort_compatibility_pack(&self) -> Result<bool> {
-        self.lock()?
-            .abort_proposer_pack(TransactionPackingOwner::Compatibility)
-    }
-
     /// Stores one opaque external EVM result in the native estimation cache.
     pub fn store_gas_estimation(
         &self,

@@ -1,7 +1,17 @@
 use super::*;
 
+fn pack_parameters() -> crate::dag_service::DagProposerPackParameters {
+    crate::dag_service::DagProposerPackParameters {
+        weight_limit: 63_000,
+        proposal_period: 7,
+        total_transaction_shards: 1,
+        node_transaction_shard: 0,
+        shard_period_interval: 1,
+    }
+}
+
 #[test]
-fn native_direct_mutations_and_compatibility_pack_own_the_lock() -> Result<()> {
+fn native_direct_mutations_and_proposer_pack_own_the_lock() -> Result<()> {
     let (service, temp_dir) = build_service_with_defaults(
         None,
         16,
@@ -33,30 +43,33 @@ fn native_direct_mutations_and_compatibility_pack_own_the_lock() -> Result<()> {
         )?;
     }
 
-    let prepared =
-        service.prepare_compatibility_pack(TransactionServiceCompatibilityPackRequest {
-            weight_limit: 63_000,
-            min_transaction_gas: 21_000,
-            proposal_period: 7,
-            estimate_gas_limit: 0,
-            last_block_number: 10,
-            total_shards: 1,
-            node_shard: 0,
-            shard_period_interval: 1,
-        })?;
+    let prepared = service.lock()?.prepare_proposer_pack(
+        TransactionPackingOwner::DagProposer(1),
+        pack_parameters(),
+        21_000,
+        0,
+        10,
+    )?;
     assert_eq!(prepared.request_estimates.len(), 1);
     assert_eq!(prepared.request_estimates[0].hash, envelope.hash);
     assert!(prepared.selected_transactions.is_empty());
 
-    let finalized = service.finalize_compatibility_pack(vec![TransactionServicePackEstimate {
-        hash: envelope.hash,
-        gas_used: 21_000,
-        last_block_number: 10,
-        result_rlp: vec![0xC0],
-    }])?;
+    let finalized = service.lock()?.finalize_proposer_pack(
+        TransactionPackingOwner::DagProposer(1),
+        vec![TransactionPackingEstimate {
+            hash: envelope.hash,
+            gas_used: 21_000,
+            last_block_number: 10,
+            result_rlp: vec![0xC0],
+        }],
+    )?;
     assert_eq!(finalized.selected_transactions.len(), 1);
     assert_eq!(finalized.selected_transactions[0].hash, envelope.hash);
-    assert!(!service.abort_compatibility_pack()?);
+    assert!(
+        !service
+            .lock()?
+            .abort_proposer_pack(TransactionPackingOwner::DagProposer(1))?
+    );
 
     let cached_hash = H256::from_low_u64_be(9);
     assert!(
@@ -191,7 +204,7 @@ fn native_direct_mutations_and_compatibility_pack_own_the_lock() -> Result<()> {
 }
 
 #[test]
-fn compatibility_pack_acknowledges_prepare_demotions_on_finalize() -> Result<()> {
+fn proposer_pack_acknowledges_prepare_demotions_on_finalize() -> Result<()> {
     let (service, temp_dir) = build_service_with_defaults(
         None,
         16,
@@ -239,29 +252,28 @@ fn compatibility_pack_acknowledges_prepare_demotions_on_finalize() -> Result<()>
         result_rlp: vec![0xC0],
     })?;
 
-    let prepared =
-        service.prepare_compatibility_pack(TransactionServiceCompatibilityPackRequest {
-            weight_limit: 63_000,
-            min_transaction_gas: 21_000,
-            proposal_period: 7,
-            estimate_gas_limit: 0,
-            last_block_number: 44,
-            total_shards: 1,
-            node_shard: 0,
-            shard_period_interval: 1,
-        })?;
+    let prepared = service.lock()?.prepare_proposer_pack(
+        TransactionPackingOwner::DagProposer(1),
+        pack_parameters(),
+        21_000,
+        0,
+        44,
+    )?;
     assert_eq!(prepared.request_estimates.len(), 1);
     assert_eq!(prepared.request_estimates[0].hash, envelopes[1].hash);
-    assert_eq!(prepared.demoted_hashes, vec![envelopes[0].hash]);
+    assert!(!service.lock()?.queue.is_proposable(envelopes[0].hash));
     assert_eq!(service.queue_size()?, 1);
 
-    let finalized = service.finalize_compatibility_pack(vec![TransactionServicePackEstimate {
-        hash: envelopes[1].hash,
-        gas_used: 30_000,
-        last_block_number: 44,
-        result_rlp: vec![0xC1],
-    }])?;
-    assert_eq!(finalized.demoted_hashes, vec![envelopes[0].hash]);
+    let finalized = service.lock()?.finalize_proposer_pack(
+        TransactionPackingOwner::DagProposer(1),
+        vec![TransactionPackingEstimate {
+            hash: envelopes[1].hash,
+            gas_used: 30_000,
+            last_block_number: 44,
+            result_rlp: vec![0xC1],
+        }],
+    )?;
+    assert!(!service.lock()?.queue.is_proposable(envelopes[0].hash));
     assert_eq!(finalized.selected_transactions[0].hash, envelopes[1].hash);
 
     std::fs::remove_dir_all(temp_dir)?;
@@ -269,7 +281,7 @@ fn compatibility_pack_acknowledges_prepare_demotions_on_finalize() -> Result<()>
 }
 
 #[test]
-fn compatibility_pack_rejects_overflowing_envelope_cost_and_aborts() -> Result<()> {
+fn proposer_pack_rejects_overflowing_envelope_cost_and_aborts() -> Result<()> {
     let (service, temp_dir) = build_service_with_defaults(
         None,
         16,
@@ -304,23 +316,25 @@ fn compatibility_pack_rejects_overflowing_envelope_cost_and_aborts() -> Result<(
     )?;
 
     let error = service
-        .prepare_compatibility_pack(TransactionServiceCompatibilityPackRequest {
-            weight_limit: 63_000,
-            min_transaction_gas: 21_000,
-            proposal_period: 7,
-            estimate_gas_limit: 0,
-            last_block_number: 44,
-            total_shards: 1,
-            node_shard: 0,
-            shard_period_interval: 1,
-        })
+        .lock()?
+        .prepare_proposer_pack(
+            TransactionPackingOwner::DagProposer(1),
+            pack_parameters(),
+            21_000,
+            0,
+            44,
+        )
         .expect_err("overflowing envelope cost must fail packing");
     assert!(
         error
             .to_string()
             .contains("TM_RUNTIME_PACK_CANDIDATE_ENVELOPE_INSPECT_FAILED")
     );
-    assert!(!service.abort_compatibility_pack()?);
+    assert!(
+        !service
+            .lock()?
+            .abort_proposer_pack(TransactionPackingOwner::DagProposer(1))?
+    );
 
     std::fs::remove_dir_all(temp_dir)?;
     Ok(())

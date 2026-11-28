@@ -86,35 +86,41 @@ fn proposer_pack_dag_poison_cleans_only_the_matching_transaction_owner() -> Resu
     drop(abort_storage);
     std::fs::remove_dir_all(abort_path)?;
 
-    let compatibility_path = unique_temp_dir("rustaxa_consensus_pack_compatibility_dag_poison");
-    let compatibility_storage = Arc::new(Storage::new(Config::new(compatibility_path.clone()))?);
-    let compatibility_root =
-        DagTransactionService::restore(compatibility_storage.clone(), service_config())?;
-    install_pack_session(&compatibility_root, 73)?;
+    let other_proposer_path = unique_temp_dir("rustaxa_consensus_pack_other_proposer_dag_poison");
+    let other_proposer_storage = Arc::new(Storage::new(Config::new(other_proposer_path.clone()))?);
+    let other_proposer_root =
+        DagTransactionService::restore(other_proposer_storage.clone(), service_config())?;
+    install_pack_session(&other_proposer_root, 73)?;
     insert_pack_transaction(
-        &compatibility_root,
+        &other_proposer_root,
         &SigningKey::from_slice(&[0x73; 32]).expect("valid test signing key"),
     )?;
     {
-        let params = compatibility_root
+        let params = other_proposer_root
             .lock_dag()?
             .proposer_pack_parameters(73)?;
-        compatibility_root
+        other_proposer_root
             .lock_transaction()?
-            .prepare_proposer_pack(TransactionPackingOwner::Compatibility, params, 21_000, 0, 0)?;
+            .prepare_proposer_pack(
+                TransactionPackingOwner::DagProposer(777),
+                params,
+                21_000,
+                0,
+                0,
+            )?;
     }
-    poison_dag(&compatibility_root);
-    compatibility_root
+    poison_dag(&other_proposer_root);
+    other_proposer_root
         .abort_proposer_pack(73)
-        .expect_err("poisoned DAG must reject compatibility collision cleanup");
+        .expect_err("poisoned DAG must reject proposer collision cleanup");
     {
-        let mut transaction = compatibility_root.lock_transaction()?;
+        let mut transaction = other_proposer_root.lock_transaction()?;
         assert!(transaction.transaction_packing.is_active()?);
-        assert!(transaction.abort_proposer_pack(TransactionPackingOwner::Compatibility)?);
+        assert!(transaction.abort_proposer_pack(TransactionPackingOwner::DagProposer(777))?);
     }
-    drop(compatibility_root);
-    drop(compatibility_storage);
-    std::fs::remove_dir_all(compatibility_path)?;
+    drop(other_proposer_root);
+    drop(other_proposer_storage);
+    std::fs::remove_dir_all(other_proposer_path)?;
     Ok(())
 }
 

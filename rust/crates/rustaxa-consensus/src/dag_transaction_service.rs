@@ -9,11 +9,10 @@
 
 use crate::dag::{
     DAG_VERIFY_DPOS_STATUS_NOT_CHECKED, DagBlockStorageLookup, DagDposAuthorizationFacts,
-    DagFrontier, DagHashStorageLookup, DagNonFinalizedSyncStoragePayload, DagPersistenceCounters,
-    DagPivotTipsValidation, DagProposerStorageTipSelectionInput, DagProposerTipSelection,
-    DagSyncBlockRlp, DagTransactionStorageLookup, DagVdfSortitionBlockInput,
-    dag_block_transaction_hashes, dag_manager_block_from_rlp, plan_non_finalized_transaction_query,
-    verify_dag_vdf_sortition_from_block,
+    DagHashStorageLookup, DagNonFinalizedSyncStoragePayload, DagPersistenceCounters,
+    DagPivotTipsValidation, DagSyncBlockRlp, DagTransactionStorageLookup,
+    DagVdfSortitionBlockInput, dag_block_transaction_hashes, dag_manager_block_from_rlp,
+    plan_non_finalized_transaction_query, verify_dag_vdf_sortition_from_block,
 };
 use crate::dag_service::{
     DagAddBlockPreparedTransaction, DagAddBlockSession, DagAddBlockStoredPlan,
@@ -34,15 +33,10 @@ use crate::transaction_packing_service::{TransactionPackingEstimate, Transaction
 use crate::transaction_queue::TransactionQueueEntry;
 use crate::transaction_service::{
     DagTransactionSaveInput, TransactionService, TransactionServiceAccountNonceFact,
-    TransactionServiceAdmissionReport, TransactionServiceCompatibilityPackFinalized,
-    TransactionServiceCompatibilityPackPrepared, TransactionServiceCompatibilityPackRequest,
-    TransactionServiceConfig, TransactionServiceEstimateRequest,
+    TransactionServiceAdmissionReport, TransactionServiceConfig, TransactionServiceEstimateRequest,
     TransactionServiceFinalChainAdmissionFact, TransactionServiceFinalizedFilterRequest,
-    TransactionServiceFinalizedStatusFact, TransactionServiceFinalizedStatusReport,
-    TransactionServiceGasEstimationPlan, TransactionServiceGasEstimationRequest,
-    TransactionServiceGasEstimationResult, TransactionServiceGuard, TransactionServicePackEstimate,
-    TransactionServicePayload, TransactionServiceProposerPackFinalized,
-    TransactionServiceProposerPackPrepared, TransactionServicePublicAdmissionReport,
+    TransactionServiceFinalizedStatusReport, TransactionServiceGuard, TransactionServicePayload,
+    TransactionServiceProposerPackFinalized, TransactionServiceProposerPackPrepared,
     TransactionServiceTransactionView, TransactionServiceTransactionViewPlan,
     TransactionServiceTransactionViewRequest, TransactionServiceValidatedAdmissionFact,
     TransactionServiceVerifyNotFinalizedFact, TransactionServiceVerifyNotFinalizedOutcome,
