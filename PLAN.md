@@ -2,6 +2,8 @@
 
 This is the consolidated plan for progressively replacing C++ internals with Rust while keeping the node buildable, testable, and syncable with upstream.
 
+The [Rust crate contracts and refactoring record](doc/rust_crate_refactor.md) lists the supported entry points, dependency direction and Rust API migrations.
+
 ## Objectives
 
 - Keep upstream C++ sync practical through a pure-C++ validation gate.
