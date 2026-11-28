@@ -3,7 +3,7 @@
 use super::root_frame::{execute_admitted_call, execute_admitted_create};
 use super::{
     ExecutionDriverError, NativeAddressClassifier, NativeExecution, PeriodConsensusSequence,
-    TransactionStatelessSequence, validate_native_period, validate_profile,
+    validate_native_period, validate_profile,
 };
 use crate::contracts::{
     BlockHashRead, ExecutionBlockContext, ExecutionTransaction, ExecutionTransactionKind,
@@ -34,32 +34,15 @@ pub fn execute_top_level_call<
     envelope_rules: EnvelopeRules,
     profile: TaraxaProfile,
 ) -> Result<TransactionExecutionResult, ExecutionDriverError> {
-    validate_profile(journal, profile)?;
-    if transaction.kind != ExecutionTransactionKind::Call || transaction.receiver.is_none() {
-        return Err(ExecutionDriverError::UnsupportedTransactionKind(
-            transaction.kind,
-        ));
-    }
-    let admission = admit(
-        journal,
-        transaction,
-        envelope_rules,
-        IntrinsicGasSchedule::PINNED,
-    )?;
-    let EnvelopeAdmission::Admitted(admitted) = admission else {
-        let EnvelopeAdmission::Rejected(result) = admission else {
-            unreachable!()
-        };
-        return Ok(TransactionExecutionResult::ConsensusFailure(result));
-    };
-    execute_admitted_call(
+    execute_root(
         journal,
         block_hashes,
         native_addresses,
         block,
         transaction,
-        &admitted,
+        envelope_rules,
         profile,
+        RootKind::Call,
         None,
         None,
     )
@@ -90,32 +73,15 @@ pub fn execute_top_level_call_with_trace<
     profile: TaraxaProfile,
     observer: &mut dyn ExecutionTraceObserver,
 ) -> Result<TransactionExecutionResult, ExecutionDriverError> {
-    validate_profile(journal, profile)?;
-    if transaction.kind != ExecutionTransactionKind::Call || transaction.receiver.is_none() {
-        return Err(ExecutionDriverError::UnsupportedTransactionKind(
-            transaction.kind,
-        ));
-    }
-    let admission = admit(
-        journal,
-        transaction,
-        envelope_rules,
-        IntrinsicGasSchedule::PINNED,
-    )?;
-    let EnvelopeAdmission::Admitted(admitted) = admission else {
-        let EnvelopeAdmission::Rejected(result) = admission else {
-            unreachable!()
-        };
-        return Ok(TransactionExecutionResult::ConsensusFailure(result));
-    };
-    execute_admitted_call(
+    execute_root(
         journal,
         block_hashes,
         native_addresses,
         block,
         transaction,
-        &admitted,
+        envelope_rules,
         profile,
+        RootKind::Call,
         None,
         Some(observer),
     )
@@ -151,25 +117,21 @@ pub fn execute_top_level_call_with_native<
     envelope_rules: EnvelopeRules,
     profile: TaraxaProfile,
 ) -> Result<TransactionExecutionResult, ExecutionDriverError> {
-    validate_profile(journal, profile)?;
-    crate::native::validate_native_stage(journal, native_port)?;
-    validate_native_period(native_sequence, block.period)?;
-    if transaction.kind != ExecutionTransactionKind::Call || transaction.receiver.is_none() {
-        return Err(ExecutionDriverError::UnsupportedTransactionKind(
-            transaction.kind,
-        ));
-    }
-    execute_top_level_message_with_native(
+    execute_root(
         journal,
         block_hashes,
         all_native_addresses,
-        consensus_native_addresses,
-        native_port,
-        native_sequence,
         block,
         transaction,
         envelope_rules,
         profile,
+        RootKind::Call,
+        Some(NativeExecution::new(
+            consensus_native_addresses,
+            native_port,
+            native_sequence,
+        )),
+        None,
     )
 }
 
@@ -198,70 +160,20 @@ pub fn execute_top_level_system_call_with_native<
     profile: TaraxaProfile,
     authorized_rlp: &[u8],
 ) -> Result<TransactionExecutionResult, ExecutionDriverError> {
-    validate_profile(journal, profile)?;
-    crate::native::validate_native_stage(journal, native_port)?;
-    validate_native_period(native_sequence, block.period)?;
-    crate::input::validate_system_call_input(transaction, block.gas_limit, authorized_rlp)
-        .map_err(|error| ExecutionDriverError::InvalidSystemTransaction(format!("{error:#}")))?;
-    execute_top_level_message_with_native(
-        journal,
-        block_hashes,
-        all_native_addresses,
-        consensus_native_addresses,
-        native_port,
-        native_sequence,
-        block,
-        transaction,
-        envelope_rules,
-        profile,
-    )
-}
-
-#[allow(clippy::too_many_arguments)]
-fn execute_top_level_message_with_native<
-    R: ConcreteExecutionRead,
-    B: BlockHashRead,
-    A: NativeAddressClassifier,
-    C: NativeAddressClassifier,
-    P: NativeExecutionPort,
->(
-    journal: &mut ExecutionJournal<R>,
-    block_hashes: &B,
-    all_native_addresses: &A,
-    consensus_native_addresses: &C,
-    native_port: &mut P,
-    native_sequence: &mut PeriodConsensusSequence,
-    block: &ExecutionBlockContext,
-    transaction: &ExecutionTransaction,
-    envelope_rules: EnvelopeRules,
-    profile: TaraxaProfile,
-) -> Result<TransactionExecutionResult, ExecutionDriverError> {
-    let admission = admit(
-        journal,
-        transaction,
-        envelope_rules,
-        IntrinsicGasSchedule::PINNED,
-    )?;
-    let EnvelopeAdmission::Admitted(admitted) = admission else {
-        let EnvelopeAdmission::Rejected(result) = admission else {
-            unreachable!()
-        };
-        return Ok(TransactionExecutionResult::ConsensusFailure(result));
-    };
-    execute_admitted_call(
+    execute_root(
         journal,
         block_hashes,
         all_native_addresses,
         block,
         transaction,
-        &admitted,
+        envelope_rules,
         profile,
-        Some(NativeExecution {
-            consensus_addresses: consensus_native_addresses,
-            port: native_port,
-            sequence: native_sequence,
-            stateless_sequence: TransactionStatelessSequence::default(),
-        }),
+        RootKind::System(authorized_rlp),
+        Some(NativeExecution::new(
+            consensus_native_addresses,
+            native_port,
+            native_sequence,
+        )),
         None,
     )
 }
@@ -285,32 +197,15 @@ pub fn execute_top_level_create<
     envelope_rules: EnvelopeRules,
     profile: TaraxaProfile,
 ) -> Result<TransactionExecutionResult, ExecutionDriverError> {
-    validate_profile(journal, profile)?;
-    if transaction.kind != ExecutionTransactionKind::Create || transaction.receiver.is_some() {
-        return Err(ExecutionDriverError::UnsupportedTransactionKind(
-            transaction.kind,
-        ));
-    }
-    let admission = admit(
-        journal,
-        transaction,
-        envelope_rules,
-        IntrinsicGasSchedule::PINNED,
-    )?;
-    let EnvelopeAdmission::Admitted(admitted) = admission else {
-        let EnvelopeAdmission::Rejected(result) = admission else {
-            unreachable!()
-        };
-        return Ok(TransactionExecutionResult::ConsensusFailure(result));
-    };
-    execute_admitted_create(
+    execute_root(
         journal,
         block_hashes,
         native_addresses,
         block,
         transaction,
-        &admitted,
+        envelope_rules,
         profile,
+        RootKind::Create,
         None,
         None,
     )
@@ -337,32 +232,15 @@ pub fn execute_top_level_create_with_trace<
     profile: TaraxaProfile,
     observer: &mut dyn ExecutionTraceObserver,
 ) -> Result<TransactionExecutionResult, ExecutionDriverError> {
-    validate_profile(journal, profile)?;
-    if transaction.kind != ExecutionTransactionKind::Create || transaction.receiver.is_some() {
-        return Err(ExecutionDriverError::UnsupportedTransactionKind(
-            transaction.kind,
-        ));
-    }
-    let admission = admit(
-        journal,
-        transaction,
-        envelope_rules,
-        IntrinsicGasSchedule::PINNED,
-    )?;
-    let EnvelopeAdmission::Admitted(admitted) = admission else {
-        let EnvelopeAdmission::Rejected(result) = admission else {
-            unreachable!()
-        };
-        return Ok(TransactionExecutionResult::ConsensusFailure(result));
-    };
-    execute_admitted_create(
+    execute_root(
         journal,
         block_hashes,
         native_addresses,
         block,
         transaction,
-        &admitted,
+        envelope_rules,
         profile,
+        RootKind::Create,
         None,
         Some(observer),
     )
@@ -393,40 +271,93 @@ pub fn execute_top_level_create_with_native<
     envelope_rules: EnvelopeRules,
     profile: TaraxaProfile,
 ) -> Result<TransactionExecutionResult, ExecutionDriverError> {
-    validate_profile(journal, profile)?;
-    crate::native::validate_native_stage(journal, native_port)?;
-    validate_native_period(native_sequence, block.period)?;
-    if transaction.kind != ExecutionTransactionKind::Create || transaction.receiver.is_some() {
-        return Err(ExecutionDriverError::UnsupportedTransactionKind(
-            transaction.kind,
-        ));
-    }
-    let admission = admit(
-        journal,
-        transaction,
-        envelope_rules,
-        IntrinsicGasSchedule::PINNED,
-    )?;
-    let EnvelopeAdmission::Admitted(admitted) = admission else {
-        let EnvelopeAdmission::Rejected(result) = admission else {
-            unreachable!()
-        };
-        return Ok(TransactionExecutionResult::ConsensusFailure(result));
-    };
-    execute_admitted_create(
+    execute_root(
         journal,
         block_hashes,
         all_native_addresses,
         block,
         transaction,
-        &admitted,
+        envelope_rules,
         profile,
-        Some(NativeExecution {
-            consensus_addresses: consensus_native_addresses,
-            port: native_port,
-            sequence: native_sequence,
-            stateless_sequence: TransactionStatelessSequence::default(),
-        }),
+        RootKind::Create,
+        Some(NativeExecution::new(
+            consensus_native_addresses,
+            native_port,
+            native_sequence,
+        )),
         None,
     )
+}
+
+enum RootKind<'a> {
+    Call,
+    Create,
+    System(&'a [u8]),
+}
+
+#[allow(clippy::too_many_arguments)]
+fn execute_root<R: ConcreteExecutionRead, B: BlockHashRead, N: NativeAddressClassifier>(
+    journal: &mut ExecutionJournal<R>,
+    block_hashes: &B,
+    native_addresses: &N,
+    block: &ExecutionBlockContext,
+    transaction: &ExecutionTransaction,
+    envelope_rules: EnvelopeRules,
+    profile: TaraxaProfile,
+    kind: RootKind<'_>,
+    native: Option<NativeExecution<'_>>,
+    observer: Option<&mut dyn ExecutionTraceObserver>,
+) -> Result<TransactionExecutionResult, ExecutionDriverError> {
+    validate_profile(journal, profile)?;
+    if let Some(native) = &native {
+        crate::native::validate_native_stage(journal, native.port)?;
+        validate_native_period(native.sequence, block.period)?;
+    }
+    let execute = match kind {
+        RootKind::Call
+            if transaction.kind == ExecutionTransactionKind::Call
+                && transaction.receiver.is_some() =>
+        {
+            execute_admitted_call
+        }
+        RootKind::Create
+            if transaction.kind == ExecutionTransactionKind::Create
+                && transaction.receiver.is_none() =>
+        {
+            execute_admitted_create
+        }
+        RootKind::System(authorized_rlp) => {
+            crate::input::validate_system_call_input(transaction, block.gas_limit, authorized_rlp)
+                .map_err(|error| {
+                    ExecutionDriverError::InvalidSystemTransaction(format!("{error:#}"))
+                })?;
+            execute_admitted_call
+        }
+        RootKind::Call | RootKind::Create => {
+            return Err(ExecutionDriverError::UnsupportedTransactionKind(
+                transaction.kind,
+            ));
+        }
+    };
+    match admit(
+        journal,
+        transaction,
+        envelope_rules,
+        IntrinsicGasSchedule::PINNED,
+    )? {
+        EnvelopeAdmission::Rejected(result) => {
+            Ok(TransactionExecutionResult::ConsensusFailure(result))
+        }
+        EnvelopeAdmission::Admitted(admitted) => execute(
+            journal,
+            block_hashes,
+            native_addresses,
+            block,
+            transaction,
+            &admitted,
+            profile,
+            native,
+            observer,
+        ),
+    }
 }

@@ -218,7 +218,7 @@ pub(super) fn prepare_call_frame<R: ConcreteExecutionRead, N: NativeAddressClass
             };
             Some(invoke_native(journal, native.port, &invocation).map_err(Into::into))
         }
-        NativeRoute::Stateless => {
+        NativeRoute::Stateless(primitive) => {
             let id = match native
                 .as_mut()
                 .expect("stateless route has native execution")
@@ -232,6 +232,7 @@ pub(super) fn prepare_call_frame<R: ConcreteExecutionRead, N: NativeAddressClass
                 }
             };
             Some(invoke_stateless(
+                primitive,
                 StatelessInvocation {
                     id,
                     period: block.period,

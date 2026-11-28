@@ -10,7 +10,7 @@ use rustaxa_consensus::final_chain_execution::{
 use rustaxa_consensus::native_session::FinalChainPreparedNativeSession;
 use rustaxa_evm::{
     contracts::*,
-    driver::NativeAddressClassifier,
+    driver::{NativeAddressClassifier, is_active_stateless_precompile},
     input::LegacyInputKind,
     profile::{TaraxaPhase, TaraxaProfile},
 };
@@ -438,27 +438,7 @@ impl<F: Fn(FinalChainBlockNumber) -> Result<Option<Vec<u8>>>> BlockHashRead for 
 pub(crate) struct Natives<F>(pub(crate) F, pub(crate) TaraxaProfile, pub(crate) bool);
 impl<F: Fn(FinalChainBlockNumber, [u8; 20]) -> bool> NativeAddressClassifier for Natives<F> {
     fn is_native_address(&self, p: FinalChainBlockNumber, a: [u8; 20]) -> bool {
-        use rustaxa_evm::bls::{BlsPrecompile, BlsRegistry};
-        (self.0)(p, a)
-            || self.2
-                && ((a[..19] == [0; 19]
-                    && (matches!(a[19], 1..=8) || self.1.ficus() && a[19] == 9))
-                    || self.1.ficus()
-                        && BlsPrecompile::at_address(
-                            if self.1.cacti() {
-                                BlsRegistry::Cacti
-                            } else {
-                                BlsRegistry::Ficus
-                            },
-                            a,
-                        )
-                        .is_some()
-                    || self.1.cacti()
-                        && matches!(
-                            a,
-                            rustaxa_evm::p256::P256_VERIFY_ADDRESS
-                                | rustaxa_evm::falcon::FALCON_VERIFY_ADDRESS
-                        ))
+        (self.0)(p, a) || self.2 && is_active_stateless_precompile(a, self.1)
     }
 }
 

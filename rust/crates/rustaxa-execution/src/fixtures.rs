@@ -14,7 +14,7 @@ use rustaxa_consensus::{
 };
 use rustaxa_evm::{
     contracts::{BlockHashRead, BlockHashReadError, ExecutionBlockContext},
-    driver::NativeAddressClassifier,
+    driver::{NativeAddressClassifier, is_active_stateless_precompile},
     input::LegacyInputKind,
     profile::{TaraxaPhase, TaraxaProfile},
 };
@@ -443,25 +443,7 @@ impl NativeAddressClassifier for ConsensusNatives<'_> {
 struct AllNatives<'a>(TaraxaProfile, &'a FinalChain);
 impl NativeAddressClassifier for AllNatives<'_> {
     fn is_native_address(&self, period: FinalChainBlockNumber, address: [u8; 20]) -> bool {
-        use rustaxa_evm::bls::{BlsPrecompile, BlsRegistry};
         self.1.native_contract_kind(period, address).is_some()
-            || (address[..19] == [0; 19]
-                && (matches!(address[19], 1..=8) || self.0.ficus() && address[19] == 9))
-            || self.0.ficus()
-                && BlsPrecompile::at_address(
-                    if self.0.cacti() {
-                        BlsRegistry::Cacti
-                    } else {
-                        BlsRegistry::Ficus
-                    },
-                    address,
-                )
-                .is_some()
-            || self.0.cacti()
-                && matches!(
-                    address,
-                    rustaxa_evm::p256::P256_VERIFY_ADDRESS
-                        | rustaxa_evm::falcon::FALCON_VERIFY_ADDRESS
-                )
+            || is_active_stateless_precompile(address, self.0)
     }
 }

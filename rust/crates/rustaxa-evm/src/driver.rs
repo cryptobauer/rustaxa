@@ -28,7 +28,7 @@ use revm::interpreter::interpreter::EthInterpreter;
 use revm::interpreter::{InstructionResult, Interpreter};
 use revm::primitives::U256;
 use rustaxa_types::concrete_state::execution::ConcreteExecutionRead;
-use stateless_dispatch::is_reviewed_stateless_address;
+use stateless_dispatch::StatelessPrecompile;
 
 mod call_frame;
 mod create_frame;
@@ -47,6 +47,7 @@ pub use entrypoints::{
     execute_top_level_create_with_trace, execute_top_level_system_call_with_native,
 };
 pub(crate) use root_frame::{execute_admitted_call, execute_admitted_create};
+pub use stateless_dispatch::is_active_stateless_precompile;
 
 /// Kind of interpreter frame request not yet implemented by this bounded driver.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -186,7 +187,7 @@ impl<'a> NativeExecution<'a> {
 enum NativeRoute {
     Ordinary,
     Consensus,
-    Stateless,
+    Stateless(StatelessPrecompile),
     Unsupported,
 }
 
@@ -254,15 +255,18 @@ fn classify_native<N: NativeAddressClassifier>(
     if consensus_native && !all_native {
         return Err(ExecutionDriverError::NativeClassifierMismatch { address });
     }
-    let stateless =
-        native.is_some() && all_native && is_reviewed_stateless_address(address, profile);
-    if consensus_native && stateless {
+    let stateless = if native.is_some() && all_native {
+        StatelessPrecompile::at_address(address, profile)
+    } else {
+        None
+    };
+    if consensus_native && stateless.is_some() {
         return Err(ExecutionDriverError::NativeClassifierOverlap { address });
     }
     Ok(if consensus_native {
         NativeRoute::Consensus
-    } else if stateless {
-        NativeRoute::Stateless
+    } else if let Some(primitive) = stateless {
+        NativeRoute::Stateless(primitive)
     } else if all_native {
         NativeRoute::Unsupported
     } else {
