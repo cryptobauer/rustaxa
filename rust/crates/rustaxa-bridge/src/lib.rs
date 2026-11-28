@@ -1,3 +1,7 @@
+//! Native adapter for the C++ shims. CXX declarations define the handle,
+//! callback, error and payload contracts. Adapters translate those values and
+//! dispatch to the application, consensus and storage owners.
+
 mod application_ffi;
 #[path = "application_host_ffi.rs"]
 mod application_host_bridge;

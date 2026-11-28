@@ -29,7 +29,6 @@ use crate::dag_transaction_service::TransactionGossipAccount;
 use crate::final_chain::FinalChain;
 use crate::pbft_chain::PbftChainService;
 use crate::pbft_vote_payload::build_optimized_pbft_vote_bundle;
-use crate::pbft_vote_progress::PbftVoteProgressIntent;
 use crate::pbft_vote_runtime::{PbftNextVotesBundleEgressPayloads, PbftVerifiedVotesService};
 use crate::period_data_queue::{DecodedPbftSyncPacketPrecheck, decode_pbft_sync_packet_precheck};
 use crate::pillar_chain_service::PillarChainService;

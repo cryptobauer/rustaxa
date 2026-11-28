@@ -43,6 +43,91 @@ fn composed_vote_admission_accepts_preverified_weight() {
 }
 
 #[test]
+fn transport_facts_require_published_admission() {
+    use crate::pbft_service::PbftVoteAdmissionFacts;
+    use crate::pbft_vote_progress::PbftVoteProgressIntent;
+
+    let (_path, storage) = temp_storage("pbft_service_vote_transport_facts");
+    let service = PbftService::restore(storage.clone(), config(0)).unwrap();
+    let voter = voter_from_secret(&NODE_SECRET);
+    let final_chain = final_chain_with_vote_validator(
+        storage,
+        voter,
+        vrf::public_key_from_secret(&VRF_SECRET).unwrap(),
+        5_000,
+    );
+    let vote = generated_vote_at_period(H256::repeat_byte(0x75), 12);
+    let mut admission = service
+        .admit_and_persist_verified_vote_with_final_chain(
+            &final_chain,
+            &vote.vote_rlp,
+            vote_validation_request(true, 40),
+            vote_event_flags(),
+            vote_progress_context(80),
+            &[],
+        )
+        .unwrap();
+    let accepted = PbftVoteAdmissionFacts {
+        accepted: true,
+        mark_vote_known: true,
+        gossip_vote: true,
+        ..Default::default()
+    };
+    assert_eq!(admission.transport_facts(), accepted);
+
+    admission.transaction.transition_published = false;
+    assert_eq!(
+        admission.transport_facts(),
+        PbftVoteAdmissionFacts::default()
+    );
+
+    admission.transaction.transition_published = true;
+    admission.validation.accepted = false;
+    assert_eq!(
+        admission.transport_facts(),
+        PbftVoteAdmissionFacts {
+            accepted: false,
+            ..accepted
+        }
+    );
+
+    let outcome = &mut admission.transaction.outcome;
+    let add = outcome.add_outcome.as_mut().unwrap();
+    add.inserted = false;
+    add.duplicate_vote_hash = true;
+    let plan = &mut outcome
+        .execution
+        .as_mut()
+        .unwrap()
+        .pipeline_step
+        .progress_plan;
+    plan.intents
+        .retain(|intent| matches!(intent, PbftVoteProgressIntent::MarkKnown { .. }));
+
+    let duplicate = PbftVoteAdmissionFacts {
+        already_present: true,
+        mark_vote_known: true,
+        ..Default::default()
+    };
+    assert_eq!(admission.transport_facts(), duplicate);
+
+    admission.transaction.outcome.execution = None;
+    assert_eq!(
+        admission.transport_facts(),
+        PbftVoteAdmissionFacts {
+            mark_vote_known: false,
+            ..duplicate
+        }
+    );
+
+    admission.transaction.outcome.add_outcome = None;
+    assert_eq!(
+        admission.transport_facts(),
+        PbftVoteAdmissionFacts::default()
+    );
+}
+
+#[test]
 fn ordinary_vote_admission_does_not_resolve_slashing_accounts() {
     use std::cell::Cell;
 
@@ -144,6 +229,12 @@ fn conflicting_vote_admission_resolves_slashing_accounts_exactly_once() {
 
     assert_eq!(resolver_calls.get(), 1);
     assert!(result.slashing_transaction_effect.is_some());
+    let facts = result.transport_facts();
+    assert!(!facts.accepted);
+    assert!(!facts.already_present);
+    assert!(!facts.gossip_vote);
+    assert!(facts.mark_vote_known);
+    assert!(facts.report_slashing);
 }
 
 #[test]

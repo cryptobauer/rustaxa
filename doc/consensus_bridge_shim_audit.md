@@ -38,7 +38,7 @@ include a generated bridge header.
 
 | Metric | Exact budget |
 | --- | ---: |
-| `bridge_lines` | 4504 |
+| `bridge_lines` | 4490 |
 | `shim_lines` | 0 |
 | `cxx_functions` | 72 |
 | `cxx_carriers` | 120 |

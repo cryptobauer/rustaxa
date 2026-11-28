@@ -1,6 +1,7 @@
 //! Resolves slashing submitters and reports submission through the native service.
 
 use super::*;
+use crate::pbft_vote_progress::PbftVoteProgressIntent;
 
 pub(super) fn legacy_slashing_signature_v(chain_id: u64, recovery_id: u8) -> Result<u64> {
     ensure!(
@@ -82,6 +83,54 @@ pub struct PbftVoteAdmissionWithSlashingResult {
     pub transaction: PbftVoteAdmissionTransactionResult,
     /// Typed slashing transaction effect for a published conflict, when any.
     pub slashing_transaction_effect: Option<SlashingTransactionEffect>,
+}
+
+/// Transport facts for one PBFT vote admission.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct PbftVoteAdmissionFacts {
+    /// Validation accepted the vote and publication completed its insertion.
+    pub accepted: bool,
+    /// Publication confirmed that the vote hash was already present.
+    pub already_present: bool,
+    /// The published plan marked the vote as known to the source peer.
+    pub mark_vote_known: bool,
+    /// The published plan selected the vote for gossip.
+    pub gossip_vote: bool,
+    /// Admission returned a slashing transaction effect.
+    pub report_slashing: bool,
+}
+
+impl PbftVoteAdmissionWithSlashingResult {
+    /// Reads the transport facts from the completed admission.
+    ///
+    /// An unpublished transition supplies no acceptance, duplicate or
+    /// progress facts. Slashing reflects the presence of the separate effect.
+    #[must_use]
+    pub fn transport_facts(&self) -> PbftVoteAdmissionFacts {
+        let mut facts = PbftVoteAdmissionFacts {
+            report_slashing: self.slashing_transaction_effect.is_some(),
+            ..Default::default()
+        };
+        if !self.transaction.transition_published {
+            return facts;
+        }
+
+        let outcome = &self.transaction.outcome;
+        if let Some(add) = &outcome.add_outcome {
+            facts.accepted = self.validation.accepted && add.inserted;
+            facts.already_present = add.duplicate_vote_hash;
+        }
+        if let Some(execution) = &outcome.execution {
+            for intent in &execution.pipeline_step.progress_plan.intents {
+                match intent {
+                    PbftVoteProgressIntent::MarkKnown { .. } => facts.mark_vote_known = true,
+                    PbftVoteProgressIntent::GossipVote { .. } => facts.gossip_vote = true,
+                    _ => {}
+                }
+            }
+        }
+        facts
+    }
 }
 
 impl PbftService {

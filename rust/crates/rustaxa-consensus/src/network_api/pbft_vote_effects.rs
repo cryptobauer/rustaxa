@@ -245,14 +245,7 @@ impl ConsensusNetworkApi {
         context: PendingVoteAdmissionContext,
         admission: &crate::PbftVoteAdmissionWithSlashingResult,
     ) -> Vec<u64> {
-        let add = admission.transaction.outcome.add_outcome.as_ref();
-        let intents = admission
-            .transaction
-            .outcome
-            .execution
-            .as_ref()
-            .map(|execution| execution.pipeline_step.progress_plan.intents.as_slice())
-            .unwrap_or_default();
+        let facts = admission.transport_facts();
         let result = NetworkEffectResult {
             effect_id: 0,
             kind: NETWORK_EFFECT_KIND_RECORD_CONSENSUS_OBJECT,
@@ -262,20 +255,11 @@ impl ConsensusNetworkApi {
             object_hash: context.vote_hash,
             status: NETWORK_EFFECT_RESULT_STATUS_OK,
             diagnostic: String::new(),
-            admission_accepted: admission.transaction.transition_published
-                && admission.validation.accepted
-                && add.is_some_and(|outcome| outcome.inserted),
-            admission_already_present: admission.transaction.transition_published
-                && add.is_some_and(|outcome| outcome.duplicate_vote_hash),
-            admission_mark_vote_known: admission.transaction.transition_published
-                && intents
-                    .iter()
-                    .any(|intent| matches!(intent, PbftVoteProgressIntent::MarkKnown { .. })),
-            admission_gossip_vote: admission.transaction.transition_published
-                && intents
-                    .iter()
-                    .any(|intent| matches!(intent, PbftVoteProgressIntent::GossipVote { .. })),
-            admission_report_slashing: admission.slashing_transaction_effect.is_some(),
+            admission_accepted: facts.accepted,
+            admission_already_present: facts.already_present,
+            admission_mark_vote_known: facts.mark_vote_known,
+            admission_gossip_vote: facts.gossip_vote,
+            admission_report_slashing: facts.report_slashing,
         };
         self.enqueue_vote_admission_follow_ups(context, &result)
     }

@@ -195,9 +195,9 @@ pub use proposal_admission::{
 pub use proposal_selection::{
     PbftLocalProposalCandidate, PbftLocalProposalSelectionRequest, PbftLocalProposalSelectionResult,
 };
-pub use slashing::PbftVoteAdmissionWithSlashingResult;
 #[cfg(test)]
 use slashing::resolve_slashing_submitter_facts_with;
+pub use slashing::{PbftVoteAdmissionFacts, PbftVoteAdmissionWithSlashingResult};
 use slashing::{
     final_chain_nonce_as_u256, legacy_slashing_signature_v, resolve_slashing_submitter_facts,
 };

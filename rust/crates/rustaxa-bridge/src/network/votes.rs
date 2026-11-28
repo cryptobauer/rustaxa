@@ -7,7 +7,6 @@ use super::{
 };
 use crate::ffi::{rustaxa_ffi, BridgeConsensusNetworkApi};
 use ethereum_types::H256;
-use rustaxa_consensus::pbft_vote_progress::PbftVoteProgressIntent;
 
 fn to_bridge_pbft_vote_admission_outcome(
     value: rustaxa_consensus::NetworkPbftVoteAdmissionOutcome,
@@ -26,35 +25,18 @@ fn to_bridge_pbft_vote_admission_outcome(
             slashing_transaction_effect: empty_slashing_transaction_effect(),
         };
     };
-    let transition_published = admission.transaction.transition_published;
-    let add = admission.transaction.outcome.add_outcome.as_ref();
-    let intents = admission
-        .transaction
-        .outcome
-        .execution
-        .as_ref()
-        .map(|execution| execution.pipeline_step.progress_plan.intents.as_slice())
-        .unwrap_or_default();
-    let slashing_transaction_effect = admission.slashing_transaction_effect;
+    let facts = admission.transport_facts();
     rustaxa_ffi::NetworkPbftVoteAdmissionOutcome {
         decision,
         has_admission: true,
-        accepted: transition_published
-            && admission.validation.accepted
-            && add.is_some_and(|outcome| outcome.inserted),
-        already_present: transition_published
-            && add.is_some_and(|outcome| outcome.duplicate_vote_hash),
-        mark_vote_known: transition_published
-            && intents
-                .iter()
-                .any(|intent| matches!(intent, PbftVoteProgressIntent::MarkKnown { .. })),
-        gossip_vote: transition_published
-            && intents
-                .iter()
-                .any(|intent| matches!(intent, PbftVoteProgressIntent::GossipVote { .. })),
-        report_slashing: slashing_transaction_effect.is_some(),
-        has_slashing_transaction_effect: slashing_transaction_effect.is_some(),
-        slashing_transaction_effect: slashing_transaction_effect
+        accepted: facts.accepted,
+        already_present: facts.already_present,
+        mark_vote_known: facts.mark_vote_known,
+        gossip_vote: facts.gossip_vote,
+        report_slashing: facts.report_slashing,
+        has_slashing_transaction_effect: facts.report_slashing,
+        slashing_transaction_effect: admission
+            .slashing_transaction_effect
             .map(slashing_transaction_effect_to_ffi)
             .unwrap_or_else(empty_slashing_transaction_effect),
     }

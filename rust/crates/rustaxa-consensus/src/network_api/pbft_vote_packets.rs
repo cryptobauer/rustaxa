@@ -333,24 +333,7 @@ impl ConsensusNetworkService {
                 outcome
                     .admission
                     .as_ref()
-                    .filter(|admission| {
-                        admission.transaction.transition_published
-                            && admission
-                                .transaction
-                                .outcome
-                                .execution
-                                .as_ref()
-                                .is_some_and(|execution| {
-                                    execution.pipeline_step.progress_plan.intents.iter().any(
-                                        |intent| {
-                                            matches!(
-                                                intent,
-                                                PbftVoteProgressIntent::GossipVote { .. }
-                                            )
-                                        },
-                                    )
-                                })
-                    })
+                    .filter(|admission| admission.transport_facts().gossip_vote)
                     .map(|_| PbftVotePayloadRecord {
                         hash: inspection.vote_hash,
                         vote_rlp,
