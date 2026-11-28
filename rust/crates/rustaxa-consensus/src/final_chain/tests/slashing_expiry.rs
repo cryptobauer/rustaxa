@@ -3,7 +3,7 @@ use super::*;
 #[test]
 fn total_eligibility_uses_delayed_jailed_list_after_expiry() {
     let fixture: serde_json::Value = serde_json::from_slice(include_bytes!(
-        "../../../../rustaxa-evm/tests/support/actual-source108-aggregate-boundary.json"
+        "../../../tests/fixtures/actual-source108-aggregate-boundary.json"
     ))
     .unwrap();
     let decode = |s: &str| -> Vec<u8> {

@@ -83,17 +83,7 @@ impl FinalChainNativeSession<'_> {
         let result = self
             .synchronize_borrowed_vrf(state)
             .and_then(|()| self.finish_rewards_inner(plan, state));
-        #[cfg(feature = "synthetic-fixtures")]
-        if self.pending_period.as_u64() == 5 {
-            cleanup_diagnostic::record(format_args!(
-                "finish_before pending={:?} outcome={} aborted={} finished={}",
-                self.pending_period,
-                if result.is_ok() { "OK" } else { "ERROR" },
-                self.aborted,
-                self.finished_rewards
-            ));
-        }
-        let returned = match result {
+        match result {
             Ok(outcome) => {
                 self.finished_rewards = true;
                 self.dpos_state = outcome.dpos_snapshot.clone();
@@ -110,18 +100,7 @@ impl FinalChainNativeSession<'_> {
                 self.aborted = true;
                 Err(error)
             }
-        };
-        #[cfg(feature = "synthetic-fixtures")]
-        if self.pending_period.as_u64() == 5 {
-            cleanup_diagnostic::record(format_args!(
-                "finish_after pending={:?} outcome={} aborted={} finished={} publication=NOT_OBSERVED",
-                self.pending_period,
-                if returned.is_ok() { "OK" } else { "ERROR" },
-                self.aborted,
-                self.finished_rewards
-            ));
         }
-        returned
     }
 
     fn finish_rewards_inner(

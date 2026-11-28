@@ -1,7 +1,5 @@
 //! The native state port and the application of ordered native-account effects.
 
-#[cfg(feature = "synthetic-fixtures")]
-use super::cleanup_diagnostic_observer;
 use super::duration::duration_journal_event;
 use super::native_duration::duration_native_account_event;
 use super::{ExecutionJournal, JournalAddress, JournalError, NativeAccountField};
@@ -166,24 +164,7 @@ impl<R: ConcreteExecutionRead> ExecutionJournal<R> {
         address: JournalAddress,
         key: ConcreteStorageKey,
     ) -> Result<ConcreteRead<Vec<u8>>, JournalError> {
-        let account = self.current_account(address);
-        #[cfg(feature = "synthetic-fixtures")]
-        if cleanup_diagnostic_observer::target(address, key)
-            && let Err(error) = &account
-        {
-            cleanup_diagnostic_observer::error("account_error", error);
-        }
-        if !account?.exists {
-            #[cfg(feature = "synthetic-fixtures")]
-            if cleanup_diagnostic_observer::target(address, key) {
-                if cleanup_diagnostic_observer::active() {
-                    cleanup_diagnostic_observer::absent_account_raw(
-                        self.accounts.contains_key(&address),
-                        self.raw.get(&(address, key)),
-                    );
-                }
-                cleanup_diagnostic_observer::value("account_absent", &ConcreteRead::Absent);
-            }
+        if !self.current_account(address)?.exists {
             return Ok(ConcreteRead::Absent);
         }
         if let Some(operation) = self.raw.get(&(address, key)) {
@@ -191,25 +172,11 @@ impl<R: ConcreteExecutionRead> ExecutionJournal<R> {
                 NativeRawOperation::Put(value) => ConcreteRead::Present(value.as_bytes().to_vec()),
                 NativeRawOperation::Delete => ConcreteRead::Present(Vec::new()),
             };
-            #[cfg(feature = "synthetic-fixtures")]
-            if cleanup_diagnostic_observer::target(address, key) {
-                let branch = match operation {
-                    NativeRawOperation::Put(_) => "staged_put",
-                    NativeRawOperation::Delete => "staged_delete",
-                };
-                cleanup_diagnostic_observer::value(branch, &value);
-            }
             return Ok(value);
         }
-        let result = self.reader.storage(address, key);
-        #[cfg(feature = "synthetic-fixtures")]
-        if cleanup_diagnostic_observer::target(address, key) {
-            match &result {
-                Ok(value) => cleanup_diagnostic_observer::value("backing", value),
-                Err(error) => cleanup_diagnostic_observer::error("backing_error", error),
-            }
-        }
-        result.map_err(JournalError::from)
+        self.reader
+            .storage(address, key)
+            .map_err(JournalError::from)
     }
 
     /// Applies an irreversible native raw operation for an existing account.
@@ -220,17 +187,6 @@ impl<R: ConcreteExecutionRead> ExecutionJournal<R> {
         operation: NativeRawOperation,
     ) -> Result<(), JournalError> {
         self.ensure_account(address)?;
-        #[cfg(feature = "synthetic-fixtures")]
-        if cleanup_diagnostic_observer::target(address, key) {
-            cleanup_diagnostic_observer::origin(
-                "origin_set",
-                &(
-                    self.checkpoints.last().map(|c| c.id),
-                    self.checkpoints.len(),
-                    &operation,
-                ),
-            );
-        }
         match &operation {
             NativeRawOperation::Put(value) => {
                 duration_journal_event("raw_write", address, &key.0, value.as_bytes())

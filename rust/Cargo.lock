@@ -3002,14 +3002,11 @@ dependencies = [
  "cxx",
  "cxx-build",
  "ethereum-types",
- "k256",
- "rlp 0.6.1",
  "rustaxa-consensus",
  "rustaxa-execution",
  "rustaxa-native-config",
  "rustaxa-storage",
  "rustaxa-types",
- "tiny-keccak",
 ]
 
 [[package]]
@@ -3041,7 +3038,6 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "ethereum-types",
- "flate2",
  "fn-dsa-vrfy",
  "hex",
  "k256",

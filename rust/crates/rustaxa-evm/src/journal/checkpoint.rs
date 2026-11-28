@@ -1,14 +1,10 @@
 //! Frame checkpoint management and reversal of transaction-local effects.
 
-#[cfg(feature = "synthetic-fixtures")]
-use super::cleanup_diagnostic_observer;
 use super::duration::{duration_journal_event, duration_journal_log, duration_journal_signed};
 use super::lifecycle::JournalLifecycleEvent;
 use super::{CheckpointState, ExecutionJournal, JournalCheckpoint, JournalError, Undo};
 use crate::contracts::ConsensusNativeDisposition;
 use num_bigint::BigUint;
-#[cfg(feature = "synthetic-fixtures")]
-use rustaxa_types::concrete_state::ConcreteStorageKey;
 use rustaxa_types::concrete_state::execution::ConcreteExecutionRead;
 
 impl<R: ConcreteExecutionRead> ExecutionJournal<R> {
@@ -88,29 +84,6 @@ impl<R: ConcreteExecutionRead> ExecutionJournal<R> {
                     previous,
                     lifecycle_creation,
                 } => {
-                    #[cfg(feature = "synthetic-fixtures")]
-                    {
-                        let mut raw_key = [0_u8; 32];
-                        raw_key[31] = 2;
-                        let raw_key = ConcreteStorageKey(raw_key);
-                        if cleanup_diagnostic_observer::target(address, raw_key) {
-                            let before = self
-                                .accounts
-                                .get(&address)
-                                .map(|a| (a.exists, a.suicided, a.mod_count, a.times_touched));
-                            let saved = previous.as_ref().map(|a| a.exists);
-                            cleanup_diagnostic_observer::origin(
-                                "origin_undo_before",
-                                &(
-                                    checkpoint,
-                                    self.checkpoints.len() + 1,
-                                    saved,
-                                    before,
-                                    self.raw.get(&(address, raw_key)),
-                                ),
-                            );
-                        }
-                    }
                     duration_journal_event("restore_create", address, &[], &[]);
                     duration_journal_event("delete", address, &[], &[]);
                     match previous {
@@ -128,27 +101,6 @@ impl<R: ConcreteExecutionRead> ExecutionJournal<R> {
                             creation: lifecycle_creation,
                             rollback_frame: state.lifecycle_frame,
                         });
-                    #[cfg(feature = "synthetic-fixtures")]
-                    {
-                        let mut raw_key = [0_u8; 32];
-                        raw_key[31] = 2;
-                        let raw_key = ConcreteStorageKey(raw_key);
-                        if cleanup_diagnostic_observer::target(address, raw_key) {
-                            let after = self
-                                .accounts
-                                .get(&address)
-                                .map(|a| (a.exists, a.suicided, a.mod_count, a.times_touched));
-                            cleanup_diagnostic_observer::origin(
-                                "origin_undo_after",
-                                &(
-                                    checkpoint,
-                                    self.checkpoints.len() + 1,
-                                    after,
-                                    self.raw.get(&(address, raw_key)),
-                                ),
-                            );
-                        }
-                    }
                     self.ordinary.retain(|(owner, _), _| owner != &address);
                 }
                 Undo::Touch { address } => {

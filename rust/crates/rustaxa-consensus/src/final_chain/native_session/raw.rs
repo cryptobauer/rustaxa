@@ -88,48 +88,6 @@ pub(super) struct FinalChainNativeRawTrace<'a> {
     mutations: Vec<FinalChainNativeRawMutation>,
 }
 
-#[cfg(feature = "synthetic-fixtures")]
-fn cleanup_trace_target(address: [u8; 20], key: ConcreteStorageKey) -> bool {
-    address[..19] == [0_u8; 19]
-        && address[19] == 0xee
-        && key.0[..31] == [0_u8; 31]
-        && key.0[31] == 2
-}
-
-#[cfg(feature = "synthetic-fixtures")]
-fn cleanup_trace_value_bounded(value: &ConcreteRead<Vec<u8>>) -> bool {
-    !matches!(value, ConcreteRead::Present(bytes) if bytes.len() > 128)
-}
-
-#[cfg(feature = "synthetic-fixtures")]
-fn cleanup_trace_error_bounded(error: &FinalChainNativeStateReadError) -> bool {
-    match error {
-        FinalChainNativeStateReadError::Invariant(message) => message.len() <= 128,
-        FinalChainNativeStateReadError::State(
-            ConcreteReadError::Corrupt(message) | ConcreteReadError::Io(message),
-        ) => message.len() <= 128,
-        FinalChainNativeStateReadError::State(_) => true,
-    }
-}
-
-#[cfg(feature = "synthetic-fixtures")]
-fn cleanup_trace_record(
-    branch: &str,
-    result: &Result<ConcreteRead<Vec<u8>>, FinalChainNativeStateReadError>,
-) {
-    let bounded = match result {
-        Ok(value) => cleanup_trace_value_bounded(value),
-        Err(error) => cleanup_trace_error_bounded(error),
-    };
-    if !bounded {
-        cleanup_diagnostic::overflow();
-        return;
-    }
-    cleanup_diagnostic::record(format_args!(
-        "trace_current scope=active address=00000000000000000000000000000000000000ee key=0000000000000000000000000000000000000000000000000000000000000002 branch={branch} result={result:?}"
-    ));
-}
-
 impl<'a> FinalChainNativeRawTrace<'a> {
     /// Starts an empty trace against the authoritative current journal view.
     pub(super) fn new(state: &'a dyn FinalChainNativeStateRead) -> Self {
@@ -211,16 +169,6 @@ impl<'a> FinalChainNativeRawTrace<'a> {
         semantic: bool,
     ) -> Result<ConcreteRead<Vec<u8>>, FinalChainNativeSessionError> {
         if let Some(current) = self.current.get(&(address, key)) {
-            #[cfg(feature = "synthetic-fixtures")]
-            if cleanup_trace_target(address, key) && cleanup_diagnostic::is_active() {
-                if cleanup_trace_value_bounded(current) {
-                    cleanup_diagnostic::record(format_args!(
-                        "trace_current scope=active address=00000000000000000000000000000000000000ee key=0000000000000000000000000000000000000000000000000000000000000002 branch=cache result={current:?}"
-                    ));
-                } else {
-                    cleanup_diagnostic::overflow();
-                }
-            }
             self.state
                 .observe_stage(FinalChainNativeStageEvent::RawRead {
                     address,
@@ -230,12 +178,7 @@ impl<'a> FinalChainNativeRawTrace<'a> {
                 });
             return Ok(current.clone());
         }
-        let observed = self.state.raw_storage(address, &key);
-        #[cfg(feature = "synthetic-fixtures")]
-        if cleanup_trace_target(address, key) && cleanup_diagnostic::is_active() {
-            cleanup_trace_record("reader", &observed);
-        }
-        let current = observed?;
+        let current = self.state.raw_storage(address, &key)?;
         self.state
             .observe_stage(FinalChainNativeStageEvent::RawRead {
                 address,

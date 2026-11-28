@@ -1,10 +1,7 @@
-//! Taraxa concrete execution backend under implementation.
+//! Taraxa EVM execution backend.
 //!
-//! FinalChain owns ordered inputs, native business kernels and publication.
-//! This crate will own envelope, interpreter, frame and journal mechanics;
-//! storage implements the shared concrete read ports. No production crate
-//! depends on this crate. Integration is selectable only by isolated tests
-//! until a separately authorized and validated routing change.
+//! The execution crate uses the interpreter, journal and transaction rules for
+//! ordered period execution, gas estimation and simulation.
 
 pub mod bls;
 mod borrowed_memory;
@@ -24,7 +21,6 @@ pub mod native;
 mod openethereum_trace;
 pub mod p256;
 pub mod profile;
-pub mod query_policy;
 pub mod revert;
 pub mod simulation;
 pub mod stateless;

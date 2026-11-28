@@ -159,10 +159,6 @@ impl std::ops::Deref for NativeSessionOwner<'_> {
     }
 }
 
-/// Test-only bounded cleanup observations.
-#[cfg(feature = "synthetic-fixtures")]
-pub mod cleanup_diagnostic;
-
 /// A successful source selection used by a synthetic historical session.
 #[cfg(feature = "synthetic-fixtures")]
 #[derive(Clone, Debug, Eq, PartialEq)]

@@ -45,7 +45,7 @@ pub(crate) fn estimate(
             let gas_used = if state.is_direct_dpos(transaction.receiver) {
                 estimate_dpos(state, transaction)?
             } else {
-                crate::period_probe::gas_used(&simulate_evm(state, &transaction)?)
+                crate::result_codec::gas_used(&simulate_evm(state, &transaction)?)
             };
             Ok(OwnedDagGasEstimate {
                 hash: item.hash,

@@ -31,7 +31,7 @@ fn checkpoint_expiry_list_cleanup_reopens_with_scalar_and_proof() -> Result<()> 
         }
     };
     let fixture: serde_json::Value = serde_json::from_slice(include_bytes!(
-        "../../../../../../rustaxa-evm/tests/support/actual-source108-aggregate-boundary.json"
+        "../../../../../tests/fixtures/actual-source108-aggregate-boundary.json"
     ))?;
     let decode = |s: &str| -> Vec<u8> {
         (0..s.len())

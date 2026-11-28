@@ -13,10 +13,7 @@ use rustaxa_consensus::{
     pbft_execution_validation::*,
 };
 use rustaxa_evm::{
-    contracts::{
-        BlockHashRead, BlockHashReadError, ConsensusNativeObservation, ExecutionBlockContext,
-        ExecutionTransaction, TransactionExecutionResult,
-    },
+    contracts::{BlockHashRead, BlockHashReadError, ExecutionBlockContext},
     driver::NativeAddressClassifier,
     input::LegacyInputKind,
     profile::{TaraxaPhase, TaraxaProfile},
@@ -33,10 +30,7 @@ use rustaxa_types::{
 
 #[cfg(test)]
 mod fee_tests;
-mod result_codec;
-
-use result_codec::hash;
-pub(crate) use result_codec::{append_result, gas_used};
+use crate::result_codec::{append_result, hash};
 
 mod private {
     pub trait Sealed {}
@@ -48,7 +42,7 @@ mod private {
 /// Implementations cannot supply another backend or expose publication state.
 ///
 /// ```compile_fail
-/// use rustaxa_execution::period_probe::PbftConcreteExecutionProbe;
+/// use rustaxa_execution::fixtures::PbftConcreteExecutionProbe;
 /// use rustaxa_storage::{ConcreteExecutionProbeView, ConcreteObserverPhaseDelta};
 /// use rustaxa_types::concrete_state::{ConcreteReadError, ConcreteStateIdentity};
 /// struct Foreign;
@@ -159,23 +153,7 @@ pub trait PbftProbeOwnerBinding {
     fn validate(&self, context: &PbftExecutionContext) -> Result<Option<PbftExecutionUnavailable>>;
 }
 
-/// Passive diagnostic facts from the actual unpublished execution path.
-/// Events are provisional until the complete probe result is returned. The
-/// observer receives no journal, storage owner, port or publication authority.
-pub trait PbftExecutionObserver {
-    fn transaction_started(&mut self, _transaction: &ExecutionTransaction) {}
-    fn transaction_completed(
-        &mut self,
-        _transaction: &ExecutionTransaction,
-        _result: &TransactionExecutionResult,
-        _native: &[ConsensusNativeObservation],
-        _raw_writes: usize,
-        _state: ConcreteStateIdentity,
-    ) {
-    }
-}
-
-impl PbftExecutionObserver for () {}
+pub use crate::period_kernel::PbftExecutionObserver;
 
 /// Runs the complete transaction stream with no publication capability.
 /// An owned probe requires a closed writable owner. A borrowed probe and delayed

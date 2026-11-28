@@ -1,7 +1,5 @@
 //! Account metadata, balance, nonce and code reads and updates.
 
-#[cfg(feature = "synthetic-fixtures")]
-use super::cleanup_diagnostic_observer;
 use super::duration::{
     duration_journal_account_facts, duration_journal_event, duration_journal_is_armed,
     duration_journal_signed,
@@ -12,8 +10,6 @@ use super::{ExecutionJournal, JournalAccount, JournalAddress, JournalError, Undo
 use crate::contracts::{ExecutionBalance, NativeJournalAccount};
 use num_bigint::{BigInt, BigUint};
 use rustaxa_types::FinalChainNonce;
-#[cfg(feature = "synthetic-fixtures")]
-use rustaxa_types::concrete_state::ConcreteStorageKey;
 use rustaxa_types::concrete_state::execution::ConcreteExecutionRead;
 use rustaxa_types::concrete_state::{ConcreteRead, ConcreteReadError};
 
@@ -338,24 +334,6 @@ impl<R: ConcreteExecutionRead> ExecutionJournal<R> {
             return Ok(());
         }
         let previous = self.accounts.get(&address).cloned();
-        #[cfg(feature = "synthetic-fixtures")]
-        {
-            let mut raw_key = [0_u8; 32];
-            raw_key[31] = 2;
-            let raw_key = ConcreteStorageKey(raw_key);
-            if cleanup_diagnostic_observer::target(address, raw_key) {
-                cleanup_diagnostic_observer::origin(
-                    "origin_creation",
-                    &(
-                        self.checkpoints.last().map(|c| c.id),
-                        self.checkpoints.len(),
-                        self.undo.len(),
-                        previous.as_ref().map(|a| a.exists),
-                        self.raw.get(&(address, raw_key)),
-                    ),
-                );
-            }
-        }
         let lifecycle_creation = self.lifecycle_events.len();
         self.lifecycle_events
             .push(JournalLifecycleEvent::AccountCreated {

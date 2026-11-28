@@ -393,7 +393,7 @@ pub(crate) fn check_candidate_transactions(
         .append(&request_digest.as_slice())
         .begin_list(phase.transactions.len());
     for transaction in &phase.transactions {
-        crate::period_probe::append_result(
+        crate::result_codec::append_result(
             &mut results,
             &transaction.transaction,
             &transaction.result,

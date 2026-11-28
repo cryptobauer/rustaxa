@@ -26,9 +26,6 @@ mod native_state;
 mod settlement;
 mod storage;
 
-#[cfg(feature = "synthetic-fixtures")]
-pub mod cleanup_diagnostic_observer;
-
 pub use duration::{
     DurationJournalEvent, duration_journal_arm, duration_journal_is_armed,
     duration_journal_plan_event, duration_journal_prepared_account,

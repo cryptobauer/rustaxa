@@ -2,8 +2,13 @@
 //!
 //! Probe capabilities cannot commit or publish either state store.
 
+pub mod fixtures;
 pub mod native;
-pub mod period_probe;
+/// Compatibility path for the detached period execution fixtures.
+#[deprecated(note = "use rustaxa_execution::fixtures for detached period tests")]
+pub use fixtures as period_probe;
+
+mod result_codec;
 
 mod period_kernel;
 mod production_dag_gas;

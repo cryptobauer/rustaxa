@@ -22,7 +22,7 @@ use rustaxa_storage::{
 use rustaxa_types::concrete_state::ConcreteStateIdentity;
 
 use crate::period_kernel::{PeriodState, PeriodTransactionOutput, settlement_delta};
-use crate::period_probe::gas_used;
+use crate::result_codec::gas_used;
 
 use super::{TransactionPhase, run_transaction_phase};
 

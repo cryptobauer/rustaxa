@@ -39,74 +39,6 @@ impl FinalChainNativeSession<'_> {
                 &visible.slashing_jail_blocks,
             )
         });
-        #[cfg(feature = "synthetic-fixtures")]
-        if self.pending_period.as_u64() == 5 && cleanup_diagnostic::is_active() {
-            let states = [
-                ("snapshot", &*snapshot),
-                ("visible", visible),
-                ("eligibility", &self.eligibility_state),
-                ("session", &self.dpos_state),
-            ];
-            if states.iter().any(|(_, state)| {
-                state.slashing_jailed_validators.len() > 64 || state.slashing_jail_blocks.len() > 64
-            }) || scheduled
-                .as_ref()
-                .is_some_and(|plan| plan.retained_validators.len() > 64)
-            {
-                cleanup_diagnostic::overflow();
-            } else {
-                cleanup_diagnostic::record(format_args!(
-                    "decision pending={:?} parent={} request={:?} origin={:?} eligibility_period={:?} visible_batched={}",
-                    self.pending_period,
-                    parent,
-                    self.request_id,
-                    self.origin,
-                    self.eligibility_period,
-                    batched_parent.is_some()
-                ));
-                cleanup_diagnostic::record(format_args!(
-                    "scheduler basis={:?}",
-                    self.reward_scheduler_basis
-                ));
-                match &scheduled {
-                    Some(plan) => {
-                        cleanup_diagnostic::record(format_args!(
-                            "plan present=true ran={} retained_count={} successor={:?}",
-                            plan.ran,
-                            plan.retained_validators.len(),
-                            plan.successor
-                        ));
-                        for (index, address) in plan.retained_validators.iter().enumerate() {
-                            cleanup_diagnostic::record(format_args!(
-                                "retained index={} address={:?}",
-                                index, address
-                            ));
-                        }
-                    }
-                    None => cleanup_diagnostic::record(format_args!("plan present=false")),
-                }
-                for (role, state) in states {
-                    cleanup_diagnostic::record(format_args!(
-                        "state_counts role={} list={} blocks={}",
-                        role,
-                        state.slashing_jailed_validators.len(),
-                        state.slashing_jail_blocks.len()
-                    ));
-                    for (index, address) in state.slashing_jailed_validators.iter().enumerate() {
-                        cleanup_diagnostic::record(format_args!(
-                            "state_list role={} index={} address={:?}",
-                            role, index, address
-                        ));
-                    }
-                    for (address, block) in &state.slashing_jail_blocks {
-                        cleanup_diagnostic::record(format_args!(
-                            "state_block role={} address={:?} block={}",
-                            role, address, block
-                        ));
-                    }
-                }
-            }
-        }
         if let Some(plan) = &scheduled {
             if !plan.ran {
                 return Ok((false, Some(plan.successor)));
@@ -127,21 +59,7 @@ impl FinalChainNativeSession<'_> {
         }
         let key = ConcreteStorageKey(slashing_jailed_validators_key());
         let before = encode_slashing_jailed_list(snapshot);
-        let actual = trace.current(SLASHING_CONTRACT_ADDRESS, key);
-        #[cfg(feature = "synthetic-fixtures")]
-        if self.pending_period.as_u64() == 5 {
-            if before.len() > 1024
-                || matches!(&actual, Ok(ConcreteRead::Present(value)) if value.len() > 1024)
-            {
-                cleanup_diagnostic::overflow();
-            } else {
-                cleanup_diagnostic::record(format_args!(
-                    "compare pending={:?} address={:?} key={:?} expected={:?} actual={:?} trace_cache=UNKNOWN authority=UNKNOWN",
-                    self.pending_period, SLASHING_CONTRACT_ADDRESS, key, before, actual
-                ));
-            }
-        }
-        let actual = actual?;
+        let actual = trace.current(SLASHING_CONTRACT_ADDRESS, key)?;
         if batched_parent.is_none()
             && matches!(actual, ConcreteRead::Absent)
             && scheduled.is_some()
@@ -152,21 +70,9 @@ impl FinalChainNativeSession<'_> {
                 .expect("scheduled cleanup has a basis");
             let empty = basis.plan_cleanup(&[], &Default::default());
             debug_assert!(!empty.ran);
-            #[cfg(feature = "synthetic-fixtures")]
-            if cleanup_diagnostic::is_active() {
-                cleanup_diagnostic::record(format_args!(
-                    "cleanup_final ran=false authority=account_absent successor={:?}",
-                    empty.successor
-                ));
-            }
             return Ok((false, Some(empty.successor)));
         }
-        let validation = validate_raw_value(&actual, &before, "slashing jailed validators");
-        #[cfg(feature = "synthetic-fixtures")]
-        if self.pending_period.as_u64() == 5 {
-            cleanup_diagnostic::record(format_args!("validation result={:?}", validation));
-        }
-        validation?;
+        validate_raw_value(&actual, &before, "slashing jailed validators")?;
         let mut expires = false;
         for validator in &snapshot.slashing_jailed_validators {
             let jail_key = ConcreteStorageKey(concrete_storage_key(&[&[0], validator]));

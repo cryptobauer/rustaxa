@@ -1,7 +1,5 @@
 //! Journal write plans and transaction log and refund settlement.
 
-#[cfg(feature = "synthetic-fixtures")]
-use super::cleanup_diagnostic_observer;
 use super::duration::{
     duration_journal_account_facts, duration_journal_event, duration_journal_log,
 };
@@ -284,33 +282,6 @@ impl<R: ConcreteExecutionRead> ExecutionJournal<R> {
                     operation: operation.clone(),
                 });
             }
-        }
-
-        #[cfg(feature = "synthetic-fixtures")]
-        {
-            let mut address = [0_u8; 20];
-            address[19] = 0xee;
-            let mut key = [0_u8; 32];
-            key[31] = 2;
-            let key = ConcreteStorageKey(key);
-            let account = self.accounts.get(&address);
-            let facts = account.map(|a| {
-                (
-                    a.exists,
-                    a.suicided,
-                    a.empty(),
-                    a.mod_count,
-                    a.times_touched,
-                )
-            });
-            cleanup_diagnostic_observer::origin(
-                "origin_settlement",
-                &(
-                    facts,
-                    updated.contains(&address),
-                    self.raw.get(&(address, key)),
-                ),
-            );
         }
 
         self.lifecycle_events

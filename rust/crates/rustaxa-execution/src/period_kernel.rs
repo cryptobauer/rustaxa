@@ -1,5 +1,5 @@
 //! Shared ordered transaction computation. This module grants no publication authority.
-use crate::period_probe::{PbftExecutionObserver, gas_used};
+use crate::result_codec::gas_used;
 use anyhow::Result;
 use num_bigint::BigUint;
 use rlp::RlpStream;
@@ -25,6 +25,24 @@ use rustaxa_types::{
     },
 };
 use tiny_keccak::{Hasher, Keccak};
+
+/// Passive diagnostic facts from the actual unpublished execution path.
+/// Events are provisional until the complete probe result is returned. The
+/// observer receives no journal, storage owner, port or publication authority.
+pub trait PbftExecutionObserver {
+    fn transaction_started(&mut self, _transaction: &ExecutionTransaction) {}
+    fn transaction_completed(
+        &mut self,
+        _transaction: &ExecutionTransaction,
+        _result: &TransactionExecutionResult,
+        _native: &[ConsensusNativeObservation],
+        _raw_writes: usize,
+        _state: ConcreteStateIdentity,
+    ) {
+    }
+}
+
+impl PbftExecutionObserver for () {}
 
 pub(super) trait PeriodState {
     type View<'a>: ConcreteExecutionRead
