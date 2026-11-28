@@ -4,9 +4,9 @@ Remove obsolete rewrite work, reduce the maintained C++ interface, and bring eve
 
 ## Execution status
 
-The source-size backlog fell from 117 to zero across 1,124 tracked source files. The largest source under `rust/` is 19,997 bytes. All 38 tracked JSON fixtures and the workspace lockfile retain their original bytes. No source path needs a size exemption. Run `make audit-rust-file-size` to repeat the measurement on the Git index.
+The source-size backlog fell from 117 to zero across 1,127 tracked source files. The largest source under `rust/` is 19,997 bytes. All 38 tracked JSON fixtures and the workspace lockfile retain their original bytes. No source path needs a size exemption. Run `make audit-rust-file-size` to repeat the measurement on the Git index.
 
-The cleanup removed the separate Rust TODO list and consolidated the active rewrite roadmap. The inventory identified consumers for the tracked fixtures and validation scripts. No old project captures were found on the accessible artifact mount. After baseline comparison, seven temporary validation worktrees and their disposable outputs were retired (11.38 GiB gross). Verified patches and failure logs remain under the evidence root. The production light-history route now uses the existing Rust storage admin client. The scheduler now accepts the production owner directly. Its historical EVM adapter, C++ worker field, and unused Rust facade have been retired. The separate concrete-state pruning operation still needs an implementation and parity proof.
+The cleanup removed the separate Rust TODO list and consolidated the active rewrite roadmap. The inventory identified consumers for the tracked fixtures and validation scripts. No old project captures were found on the accessible artifact mount. After baseline comparison, seven temporary validation worktrees and their disposable outputs were retired (11.38 GiB gross). Verified patches and failure logs remain under the evidence root. The production light-history route now uses the existing Rust storage admin client. The scheduler now accepts the production owner directly. Its historical EVM adapter, C++ worker field, and unused Rust facade have been retired. Rust light nodes retain concrete state and continue startup when concrete-state pruning is requested. The task owner deferred deletion.
 
 ## Starting point
 
@@ -50,13 +50,14 @@ The largest Rust source, `final_chain.rs`, was 1,557,680 bytes.
 
 **Exit when** each candidate has been removed, retained for a named use, or assigned a specific unresolved dependency. Documentation links and retained replay commands work.
 
-## Milestone 4 — Retire rewrite-only fallbacks and shims
+## Milestone 4 — Retire rewrite-only fallbacks and shims (complete)
 
 - [x] Trace production startup, sync, consensus, finalization, and RPC from entry point to implementation. Start with the bridge inventory, libraries/app, and libraries/core_libs/consensus/src/application. Include factories, config projections, test scaffolds, build flags, and indirect calls. Locate actual adapters from build inputs. Historical shim directory names can be obsolete.
-- [ ] For each legacy call, identify its Rust equivalent, remaining callers, reference-mode use, and parity proof. Remove unreachable adapters first. When Rust already owns the behavior, route the caller to its existing Rust handle. Remove obsolete bridge payloads, wrappers, targets, and switches in the same slice.
-- [ ] For live fallback behavior without a Rust equivalent, track the missing operation and its callers. Port it and prove parity before retiring the production path. Keep required external transport and execution effects explicit. Give each remaining parity scaffold a deletion condition.
-- [x] Run the inventory guard and affected Rust, C++, and node checks. Review the cleanup delta against `upstream-main`. All three changed C++ paths belong to the rewrite. The scheduler, history pruning, and storage checks passed. The eight baseline failures are recorded below.
-- [ ] Verify the pure C++ reference build and obtain approval for the two remaining original-file removals.
+- [x] Retire the unreachable transaction order helper, direct FinalChain facade, two CXX payloads, and test fixture. Preserve the registered pure C++ test bodies and assertions.
+- [x] Keep historical StateAPI and conformance adapters with named consumers and removal conditions in the [bridge inventory](consensus_bridge_shim_audit.md). The production scheduler and consensus-history admin operation use Rust owners.
+- [x] Verify current-height block, balance, and receipt RPC through an unsafe cleanup request, a safe consensus-history cut, light startup, and reopen. Defer concrete-state deletion.
+- [x] Review the approved original-file edits against `upstream-main`. The affected paths are `libraries/core_libs/CMakeLists.txt`, `tests/final_chain_test.cpp`, `tests/transaction_test.cpp`, and `libraries/plugin/light/src/light.cpp`. The original C++ ordering implementation is unchanged.
+- [x] Build the daemon and both affected suites on `origin/cpp-reference` at `52dc668de` with Rust disabled. All 33 cases passed.
 
 **Exit when** every remaining rewrite adapter has a named consumer and purpose, every temporary path has an owner and removal condition, and no silent production fallback remains.
 
@@ -73,7 +74,7 @@ The largest Rust source, `final_chain.rs`, was 1,557,680 bytes.
 ## Milestone 6 — Verify and close
 
 - [x] Run `make rewrite-validate-fast`, the full index audit, the hook regression cases, and both inventory guards. Build the seven selected C++ targets and compare failed tests against the baseline.
-- [ ] Run the full storage differential and pre-merge C++ static and reference-mode gates with the required approval.
+- [ ] Run the full storage differential and the pre-merge C++ static gate with the required approval. The affected reference suites passed during M4.
 - [x] Review the final upstream-owned diff, active documentation links, generated exceptions, retained fixtures, and unresolved gaps. Record before/after oversized-file counts, retired adapters, deleted artifacts, and test evidence. Mark blocked items explicitly and leave their milestone open.
 
 ## Session ownership and handoff
@@ -95,15 +96,25 @@ The lead selects one unchecked slice, checks branch state and prior evidence, as
 | --- | --- | --- | --- |
 | Baseline / 8d75b3bfd | Inventory complete | `upstream-main` at a0e85fe31 and `origin/cpp-reference` at 52dc668de. The inventory covers 214 tracked documentation, script, data, CI, and build paths. | Consult the ownership decisions before removing any retained item. |
 | 3436df8f0 through 7b1908ac8 | Crate splits and cleanup tooling | Nine size-gate regression cases passed. An independent audit found the same 2,253 Rust test function names and multiplicities across the eight crates. The integrated consensus suite passed 1,717 unit tests and six doctests with all features enabled. | Keep the full-tree CI gate active. |
-| 96c309822, e5a9fe56a, and 21d96592d | Production history pruning and scheduler cleanup | Production history pruning uses the Rust admin owner. The CXX scheduler lost one EVM parameter and the historical-only Rust facade. Unused internal constructors and test helpers were removed. The hook guards verify 74 CXX functions and seven handles. | Keep the separate concrete-state and finalization tasks below open. |
+| 96c309822, e5a9fe56a, and 21d96592d | Production history pruning and scheduler cleanup | Production history pruning uses the Rust admin owner. The CXX scheduler lost one EVM parameter and the historical-only Rust facade. Unused internal constructors and test helpers were removed. The hook guards verify 74 CXX functions and seven handles. | See the M4 closeout for the retired finalization facade and deferred concrete pruning. |
 | Rust-enabled C++ validation | All seven selected targets built | Storage passed 4/4. The offline App passed nine scenarios including repeated history pruning. All three enabled StateAPI tests and the daemon version check passed. | Track the fixture failures below. |
+
+### Milestone 4 closeout
+
+Rust light startup logs when concrete-state pruning is unavailable and keeps serving requests. Consensus-history cleanup can remove expired periods and reverse indexes. It skips a request that would delete the current head, the required PBFT replay window, recovery anchors, live DAG levels, or adaptive sortition samples. A successful cut retains the sparse timing checkpoint required by the next certificate.
+
+The offline App finalized four periods, retained period 2 when an unsafe cut requested its deletion, and removed period 1 with a safe cut. The Ethereum RPC handlers returned the expected block hash, funded account balance, and transaction receipt at the head. The test checked block and balance by both `latest` and `0x4`, then repeated the reads after cleanup, light startup, and reopen. The integrated build included the ordering fix. All nine offline App scenarios, all four Rust storage bridge tests, and 1,725 all-feature consensus unit tests passed. A separate run without the ordering changes also passed the App and bridge checks. After reopening its RocksDB store, period 1 had no period data and still held the timing checkpoint of 1,500.
+
+The finalization adapter deletion reduced the bridge inventory to 73 CXX functions, 120 carrier types, and seven handles. Both boundary guards passed. The committed tests retain the pure C++ assertions and keep historical StateAPI operations with live fixture callers.
 
 ### Open work and evidence
 
-- **M4, C++ helper.** The only caller of `reorderTransactionsForExecution` sits in a Rust-only test branch inside a pure C++ target. Removing the helper also requires edits to upstream-owned CMake and test sources. The historical FinalChain finalization facade also has callers only in tests excluded from Rust builds. Its fixture and the original test references must be retired together. The repository requires explicit task-owner approval for those original-file edits.
-- **M4, transaction ordering.** Rust applies the C++ sender and nonce rule to included transactions before execution, period encoding, and sync validation. For DAG input `[A2, B1, A1]`, both implementations published `[B1, A1, A2]` with identical period bytes, receipts, and transaction, receipt, and state roots. A fresh Rust owner ingested and published the C++ period. The signed inputs and C++ period are in `rust/crates/rustaxa-consensus/tests/fixtures/finalization_order/`.
-- **M4, concrete state.** The light plugin can request concrete-state pruning. The production owner reports that the operation is unavailable. The historical StateAPI serves fixture and conformance callers. At light-node startup this path becomes reachable above head 1,651. Decide whether to match the C++ reference (delete old header and block indexes) or the historical adapter (retain them). Implement concrete-node and version retention in the qualified owner. Preserve the newest version before the retention floor, all later versions, retained roots, and the delayed DPoS predecessor. Test idempotence, crashes between stores, reopen, historical reads, and the next publication.
+- **Transaction ordering, completed separately in `980025e73`.** Rust applies the C++ sender and nonce rule to included transactions before execution, period encoding, and sync validation. For DAG input `[A2, B1, A1]`, both implementations published `[B1, A1, A2]` with identical period bytes, receipts, and transaction, receipt, and state roots. A fresh Rust owner ingested and published the C++ period. The signed inputs and C++ period are in `rust/crates/rustaxa-consensus/tests/fixtures/finalization_order/`.
+- **Deferred product work, concrete-state pruning.** The task owner permits changes to historical retention. A future state-pruning implementation must preserve current-height RPC through restart. Historical StateAPI prune remains for fixture coverage of staged execution and poisoned owners.
+- **Pure C++ cleanup-branch check.** Both affected targets built after a Rust-only include was moved under its build guard. Transaction passed all 17 tests. FinalChain passed 54 and skipped two. Its malformed-slashing-proof death test expected termination and the child finalized normally. Compiling the original test from `8d75b3bfd` against the same pure C++ libraries reproduced the failure. The reference branch has a different suite and passed its gate.
 - **M6, C++ tests.** At both the cleanup baseline and the integrated revision, the same eight cases stop before reaching Rust because the RPC fixture supplies neither an HTTP port nor a WebSocket port. The Rust-enabled consensus suite passed 14/15, focused network cases passed 1/4, and focused RPC cases passed 43/47. The rebuild fixture also expects fresh startup and paired-store rebuild. The current production entry requires an existing qualified store pair. Preserve the assertions until the task owner resolves this contract.
-- **M6, remaining gates.** The full storage differential, pure C++ reference gate, and pre-merge static checks require a decision on the expensive gates. Hosted CI will exercise the full size audit when the branch is submitted.
+- **M6, remaining gates.** The full storage differential and pre-merge static checks still require approval. Hosted CI will exercise the full size audit when the branch is submitted.
 
 The persistent evidence root is `/home/devbox/artifacts/rustaxa-cleanup/`. The ownership decisions and fixture map are in `ownership-and-docs/`. Runtime routes and retained adapters are in `routing-m4/routing-audit.md`. Tier 2 commands and exits are in `m5-native-session/tier2-results.txt`. Scheduler validation after adapter removal is in `routing-m4/scheduler-arm/`. The isolated baseline comparison is in `baseline-cpp-triage-8d75b3bfd/comparison.txt`. Per-batch hook logs and the integrated consensus results are in `cleanup-validation/`.
+
+M4 reference and cleanup-branch C++ results are in `pure-cpp-reference/ctest.log` and `pure-cpp-cleanup/ctest.log`. The legacy death-test baseline is in `pure-cpp-cleanup/death-test-baseline/run.log`. The integrated App and bridge logs are in `m4-closeout/`. Focused storage and consensus checks are in `light-history-retention/`.
