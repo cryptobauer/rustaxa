@@ -22,6 +22,7 @@
 #include "common/jsoncpp.hpp"
 #include "consensus/consensus_application.hpp"
 #include "consensus/native_config_projection.hpp"
+#include "libdevcore/RLP.h"
 #include "libdevcrypto/Common.h"
 #include "network/consensus_network_api.hpp"
 #include "network/rpc/Debug.h"
@@ -81,13 +82,27 @@ rust::String check_common_clients(const rustaxa::BridgeConsensusApplication& app
   if (rustaxa::consensus_network_transaction_gas_price_bid(*network) !=
       query->consensus_query_live_transaction_status().gas_price_bid)
     throw std::runtime_error("COMMON_CLIENT_GAS_BID_MISMATCH");
-  // The packet entry must link without the application host unit.
-  auto volatile packet_entry = &rustaxa::consensus_network_ingest_transaction_packet;
-  if (!packet_entry) throw std::runtime_error("COMMON_CLIENT_PACKET_ENTRY_MISSING");
   network->consensus_network_drain_work(0, 0, false, 1);
   if (query->consensus_query_live_transaction_status().queue_size != 1 ||
       query->consensus_query_final_chain_last_block_number() != 0)
     throw std::runtime_error("COMMON_CLIENT_DUPLICATE_OR_HEAD_MISMATCH");
+  const taraxa::Transaction next(1, 1, price, 21000, {}, config.getFirstWallet().node_secret,
+                                 config.getFirstWallet().node_addr, config.genesis.chain_id);
+  dev::RLPStream packet(2);
+  packet.appendList(2).appendRaw(transaction.rlp()).appendRaw(next.rlp());
+  packet.appendList(0);
+  rustaxa::NetworkTransactionPacketRequest incoming{};
+  incoming.source_payload_id = 1;
+  incoming.peer_id.back() = 2;
+  for (const auto byte : packet.out()) incoming.packet_rlp.push_back(byte);
+  const auto received = rustaxa::consensus_network_ingest_transaction_packet(*network, std::move(incoming));
+  if (!received.decision.payload_accepted || received.decision.queued_effect_count != 2 ||
+      received.transactions.size() != 2 || received.transactions[0].submission.accepted ||
+      received.transactions[0].observe_transaction || !received.transactions[1].submission.accepted ||
+      !received.transactions[1].observe_transaction ||
+      received.transactions[1].submission.transaction_hash != next.getHash().asArray() ||
+      query->consensus_query_live_transaction_status().queue_size != 2)
+    throw std::runtime_error("COMMON_CLIENT_PACKET_ADMISSION_MISMATCH");
   const auto prune = rustaxa::consensus_application_prune_light_history(application, {10, 0, true, 5});
   if (prune.changed || prune.rebuilt_secondary_indexes || prune.end_period_exclusive != 10 ||
       prune.first_retained_dag_level != 0)
