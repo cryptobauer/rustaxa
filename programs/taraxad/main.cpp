@@ -10,7 +10,7 @@
 
 using namespace taraxa;
 
-int main(int argc, const char* argv[]) {
+int main(int argc, char* argv[]) {
   static_init();
 
   if (!checkDiskSpace(cli::tools::getTaraxaDataDefaultDir(), 512)) {
@@ -26,7 +26,7 @@ int main(int argc, const char* argv[]) {
         app->registerPlugin<plugin::Rpc>(cli_conf);
         app->registerPlugin<plugin::Light>(cli_conf);
 
-        cli_conf.parseCommandLine(argc, argv, app->registeredPlugins());
+        cli_conf.parseProcessCommandLine(argc, argv, app->registeredPlugins());
 
         if (cli_conf.nodeConfigured()) {
           for (const auto& plugin : cli_conf.getEnabledPlugins()) {

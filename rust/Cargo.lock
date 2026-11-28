@@ -3146,6 +3146,7 @@ dependencies = [
  "rayon",
  "rlp 0.6.1",
  "rug",
+ "zeroize",
 ]
 
 [[package]]

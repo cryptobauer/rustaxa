@@ -46,6 +46,9 @@ static constexpr const char* MIGRATE_RECEIPTS_BY_PERIOD = "migrate-receipts-by-p
 class Config {
  public:
   Config();
+  // Parses writable process arguments. Rust-mode startup erases the VRF override
+  // before the daemon starts or passes the resulting options to plugins.
+  void parseProcessCommandLine(int argc, char* argv[], const std::string& available_plugins = {});
   void parseCommandLine(int argc, const char* argv[], const std::string& available_plugins = {});
 
   // Returns true if node configuration is loaded successfully and command is node

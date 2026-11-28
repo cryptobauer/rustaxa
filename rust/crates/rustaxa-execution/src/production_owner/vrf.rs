@@ -32,7 +32,7 @@ impl ProductionVrfKeys {
                 identity.wallet_index == index as u64,
                 "VRF_WALLET_INDEX_MISMATCH"
             );
-            let public = vrf::public_key_from_secret(bytes)?;
+            let public = vrf::validated_public_key_from_secret(bytes)?;
             ensure!(
                 public == identity.vrf_public_key,
                 "VRF_WALLET_PUBLIC_KEY_MISMATCH"
@@ -167,16 +167,23 @@ mod tests {
         assert!(bind(&secrets[..1]).is_err());
         secrets.swap(0, 1);
         assert!(bind(&secrets).is_err());
+    }
 
-        // The legacy public key derivation reads the embedded public half.
-        // Strict verification detects a secret seed that does not match it.
-        secrets.swap(0, 1);
-        secrets[1][0] ^= 1;
-        request.wallet_index = 1;
-        let invalid = bind(&secrets).unwrap().prove(&request);
-        assert!(!invalid.succeeded);
-        assert_eq!(invalid.effect_id, request.effect_id);
-        assert_eq!(invalid.error_code, "VRF_OUTPUT_FAILED");
-        assert!(invalid.proof.is_empty() && invalid.output.is_empty());
+    #[test]
+    fn bind_rejects_corrupt_seed_with_matching_embedded_and_configured_public_keys() {
+        let public: [u8; 32] = hex::decode(CPP_VECTORS[0].0).unwrap().try_into().unwrap();
+        let identity = SigningIdentity {
+            wallet_index: 0,
+            address: [0; 20],
+            node_public_key: [0; 64],
+            vrf_public_key: public,
+        };
+        let mut secret = [1; VRF_SECRET_KEY_BYTES];
+        secret[32..].copy_from_slice(&public);
+        secret[0] ^= 1;
+        let error = ProductionVrfKeys::bind(&[identity], std::iter::once(secret.as_slice()))
+            .err()
+            .expect("corrupt seed must fail during startup");
+        assert_eq!(error.to_string(), "VRF_WALLET_SEED_MISMATCH");
     }
 }

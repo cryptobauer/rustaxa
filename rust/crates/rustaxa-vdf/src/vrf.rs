@@ -8,6 +8,7 @@
 use anyhow::{Context, Result, bail, ensure};
 use std::os::raw::{c_int, c_uchar, c_ulonglong};
 use std::sync::Once;
+use zeroize::Zeroizing;
 
 /// Size in bytes of a Taraxa VRF public key.
 pub const VRF_PUBLIC_KEY_BYTES: usize = 32;
@@ -23,6 +24,11 @@ static INIT: Once = Once::new();
 #[link(name = "sodium", kind = "static")]
 unsafe extern "C" {
     fn sodium_init() -> c_int;
+    fn crypto_vrf_keypair_from_seed(
+        pk: *mut c_uchar,
+        sk: *mut c_uchar,
+        seed: *const c_uchar,
+    ) -> c_int;
     fn crypto_vrf_sk_to_pk(pk: *mut c_uchar, sk: *const c_uchar);
     fn crypto_vrf_is_valid_key(pk: *const c_uchar) -> c_int;
     fn crypto_vrf_prove(
@@ -78,6 +84,31 @@ pub fn public_key_from_secret(secret_key: &[u8]) -> Result<[u8; VRF_PUBLIC_KEY_B
         crypto_vrf_sk_to_pk(public_key.as_mut_ptr(), secret_key.as_ptr());
     }
     Ok(public_key)
+}
+
+/// Returns the public key derived from the seed in a 64-byte Taraxa secret key.
+/// Rejects an invalid length, derivation failure, or a stored public key that
+/// differs from the derived key. Clears the temporary secret on return.
+pub fn validated_public_key_from_secret(secret_key: &[u8]) -> Result<[u8; VRF_PUBLIC_KEY_BYTES]> {
+    initialize_vrf()?;
+    let secret_key = secret_key_array(secret_key)?;
+    let mut public = [0; VRF_PUBLIC_KEY_BYTES];
+    let mut derived = Zeroizing::new([0; VRF_SECRET_KEY_BYTES]);
+    // SAFETY: The first 32 bytes contain the seed. The ABI writes a 32-byte
+    // public key and a 64-byte secret key to separate output buffers.
+    let code = unsafe {
+        crypto_vrf_keypair_from_seed(
+            public.as_mut_ptr(),
+            derived.as_mut_ptr(),
+            secret_key.as_ptr(),
+        )
+    };
+    ensure!(code == 0, "VRF key derivation failed");
+    ensure!(
+        public == secret_key[VRF_SECRET_KEY_BYTES - VRF_PUBLIC_KEY_BYTES..],
+        "VRF_WALLET_SEED_MISMATCH"
+    );
+    Ok(public)
 }
 
 /// Returns whether a 32-byte VRF public key is accepted by the Taraxa VRF ABI.
