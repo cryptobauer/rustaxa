@@ -222,42 +222,6 @@ impl<D: DbReader + DbWriter> DagRepository<D> {
             .batch_delete(batch, Column::DagBlocks, hash.as_bytes())
     }
 
-    /// Updates level index and DAG counters for an already-saved block.
-    /// C++ mapping: `DbStorage::updateDagBlockCounters(std::vector<std::shared_ptr<DagBlock>>)`.
-    pub fn update_counter(&self, hash: H256, level: u64, tips_count: u64) -> Result<()> {
-        let mut write_batch = self.db.create_batch();
-
-        let level_bytes = self.encode_level_hashes(level, hash)?;
-        self.db.batch_put(
-            &mut write_batch,
-            Column::DagBlocksLevel,
-            &level.to_le_bytes(),
-            &level_bytes,
-        )?;
-
-        let dag_blocks_count = self
-            .status_field(StatusField::DagBlkCount as u8)?
-            .wrapping_add(1);
-        let dag_edge_count = self
-            .status_field(StatusField::DagEdgeCount as u8)?
-            .wrapping_add(tips_count.wrapping_add(1));
-
-        self.db.batch_put(
-            &mut write_batch,
-            Column::Status,
-            &[StatusField::DagBlkCount as u8],
-            &dag_blocks_count.to_le_bytes(),
-        )?;
-        self.db.batch_put(
-            &mut write_batch,
-            Column::Status,
-            &[StatusField::DagEdgeCount as u8],
-            &dag_edge_count.to_le_bytes(),
-        )?;
-
-        self.db.commit_batch(write_batch)
-    }
-
     /// Removes a non-finalized DAG block payload by hash.
     /// C++ mapping: `DbStorage::removeDagBlock(blk_hash_t const&)`.
     pub fn remove(&self, hash: H256) -> Result<()> {

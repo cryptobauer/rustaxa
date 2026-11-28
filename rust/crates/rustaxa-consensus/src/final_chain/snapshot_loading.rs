@@ -9,8 +9,10 @@ impl FinalChain {
     /// not silently answer historical DPoS queries from genesis state. Corrupt
     /// persisted snapshot payloads are hard errors because they would make
     /// PBFT/pillar DPoS reads nondeterministic.
-    pub(super) fn load_persisted_dpos_snapshots(&self) -> Result<(), anyhow::Error> {
-        let last_block = self.last_block_number_typed()?;
+    pub(super) fn load_persisted_dpos_snapshots(
+        &self,
+        rows: Vec<(u64, Vec<u8>)>,
+    ) -> Result<(), anyhow::Error> {
         if let Some(raw) = self.storage.final_chain().dpos_snapshot_raw(0)? {
             let snapshot = decode_dpos_snapshot_rlp(&raw)?;
             self.validate_aspen_supply_state(
@@ -46,17 +48,10 @@ impl FinalChain {
             }
             snapshots.insert(FinalChainBlockNumber::GENESIS, snapshot);
         }
-        if last_block.is_genesis() {
-            return Ok(());
-        }
 
         let mut loaded = Vec::new();
         let mut previous_supply_state: Option<AspenSupplyState> = None;
-        for (block_number, raw_snapshot) in self
-            .storage
-            .final_chain()
-            .retained_dpos_snapshots_through(last_block.as_u64())?
-        {
+        for (block_number, raw_snapshot) in rows {
             let block_number = FinalChainBlockNumber::new(block_number);
             let snapshot = decode_dpos_snapshot_rlp(&raw_snapshot)?;
             self.validate_aspen_supply_state(block_number, &snapshot.aspen_supply_state)?;
@@ -106,45 +101,22 @@ impl FinalChain {
     /// explicitly until the finalized head has a Rust account snapshot. Corrupt
     /// payloads are hard errors because account facts drive transaction purge,
     /// proposal filtering, and read-only call validation.
-    pub(super) fn load_persisted_account_snapshots(&self) -> Result<(), anyhow::Error> {
-        let last_block = self.last_block_number_typed()?;
-        if last_block.is_genesis() {
-            return Ok(());
-        }
-
-        let mut loaded_latest = FinalChainBlockNumber::GENESIS;
-        let mut loaded_accounts = None;
+    pub(super) fn load_persisted_account_snapshots(
+        &self,
+        rows: Vec<(u64, Vec<u8>)>,
+    ) -> Result<(), anyhow::Error> {
         let mut snapshots = self
             .account_snapshots
             .lock()
             .map_err(|_| anyhow::anyhow!("final-chain account snapshot lock poisoned"))?;
-        for (block_number, raw_snapshot) in self
-            .storage
-            .final_chain()
-            .retained_account_snapshots_through(last_block.as_u64())?
-        {
+        for (block_number, raw_snapshot) in rows {
             let snapshot = decode_account_snapshot_rlp(&raw_snapshot).map_err(|err| {
                 anyhow::anyhow!(
                     "failed to decode persisted account snapshot for block {block_number}: {err}"
                 )
             })?;
             let block_number = FinalChainBlockNumber::new(block_number);
-            if block_number > loaded_latest {
-                loaded_latest = block_number;
-                loaded_accounts = Some(snapshot.clone());
-            }
             snapshots.insert(block_number, snapshot);
-        }
-        drop(snapshots);
-
-        if let Some(accounts) = loaded_accounts {
-            *self
-                .accounts
-                .lock()
-                .map_err(|_| anyhow::anyhow!("final-chain account lock poisoned"))? = accounts;
-            *self.latest_account_snapshot_block.lock().map_err(|_| {
-                anyhow::anyhow!("final-chain latest account snapshot lock poisoned")
-            })? = loaded_latest;
         }
         Ok(())
     }

@@ -233,7 +233,6 @@ impl FinalChain {
             genesis_timestamp,
             genesis_state_root,
             enforce_genesis_state_root,
-            accounts: Mutex::new(genesis_accounts.clone()),
             genesis_vrf_keys: genesis_vrf_keys.clone(),
             dpos_eligibility_balance_threshold: genesis_dpos_config.eligibility_balance_threshold,
             dpos_vote_eligibility_balance_step: genesis_dpos_config.vote_eligibility_balance_step,
@@ -265,11 +264,10 @@ impl FinalChain {
             reward_scheduler_runtime: Mutex::new(FinalChainRewardSchedulerRuntime::new(
                 rewards_stats_runtime_head,
             )),
-            account_snapshots: Mutex::new(HashMap::from([(
+            account_snapshots: Mutex::new(BTreeMap::from([(
                 FinalChainBlockNumber::GENESIS,
-                genesis_accounts.clone(),
+                genesis_accounts,
             )])),
-            latest_account_snapshot_block: Mutex::new(FinalChainBlockNumber::GENESIS),
             dpos_snapshots: Mutex::new(HashMap::from([(
                 FinalChainBlockNumber::GENESIS,
                 genesis_dpos_snapshot,
@@ -290,8 +288,17 @@ impl FinalChain {
             };
         }
         final_chain.ensure_genesis_header()?;
-        final_chain.load_persisted_account_snapshots()?;
-        final_chain.load_persisted_dpos_snapshots()?;
+        let head = final_chain.last_block_number_typed()?;
+        let [accounts, dpos] = if head.is_genesis() {
+            Default::default()
+        } else {
+            final_chain
+                .storage
+                .final_chain()
+                .retained_snapshot_rows_through(head.as_u64())?
+        };
+        final_chain.load_persisted_account_snapshots(accounts)?;
+        final_chain.load_persisted_dpos_snapshots(dpos)?;
         Ok(final_chain)
     }
 

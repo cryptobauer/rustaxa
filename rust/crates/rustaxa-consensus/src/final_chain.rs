@@ -84,17 +84,11 @@ use self::native_session::account::{
 mod concrete_genesis;
 #[cfg(any(test, feature = "production_integration_test"))]
 mod genesis_inputs_for_test;
-#[allow(dead_code)]
 mod native_predecessor;
 mod owner_publication;
-pub(crate) use native_predecessor::{
-    NativePredecessorCapture, NativePredecessorLimits, NativePredecessorUnavailable,
-    PreparedNativePredecessor,
-};
-#[cfg(feature = "synthetic-fixtures")]
-mod synthetic_fixture;
-#[cfg(feature = "synthetic-fixtures")]
-pub use synthetic_fixture::FinalChainSyntheticDonor;
+pub(crate) use native_predecessor::{NativePredecessorCapture, NativePredecessorLimits};
+#[cfg(test)]
+pub(crate) use native_predecessor::{NativePredecessorUnavailable, PreparedNativePredecessor};
 
 /// Effective genesis allocation supplied to the Ficus-aware constructor.
 /// Account balances already exclude genesis delegation debits. This container
@@ -149,7 +143,6 @@ pub struct FinalChain {
     genesis_state_root: ethereum_types::H256,
     /// Whether bootstrap must enforce the configured concrete genesis root.
     enforce_genesis_state_root: bool,
-    accounts: Mutex<HashMap<[u8; 20], Account>>,
     genesis_vrf_keys: HashMap<[u8; 20], [u8; 32]>,
     dpos_eligibility_balance_threshold: DposTokenAmount,
     dpos_vote_eligibility_balance_step: DposTokenAmount,
@@ -197,11 +190,7 @@ pub struct FinalChain {
     reward_scheduler_runtime: Mutex<FinalChainRewardSchedulerRuntime>,
     /// Account snapshots keyed by finalized block number for proposal-period
     /// account reads. Missing accounts remain absent from each snapshot.
-    account_snapshots: Mutex<HashMap<FinalChainBlockNumber, HashMap<[u8; 20], Account>>>,
-    /// Highest finalized block whose account snapshot has been loaded into the
-    /// latest account map. Latest account reads fail when this lags
-    /// LAST_NUMBER, preventing restart paths from silently using genesis state.
-    latest_account_snapshot_block: Mutex<FinalChainBlockNumber>,
+    account_snapshots: Mutex<BTreeMap<FinalChainBlockNumber, HashMap<[u8; 20], Account>>>,
     dpos_snapshots: Mutex<HashMap<FinalChainBlockNumber, DposSnapshot>>,
 }
 

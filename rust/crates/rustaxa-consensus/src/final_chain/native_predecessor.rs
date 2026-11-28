@@ -1,9 +1,9 @@
 //! Native source inputs from one application database sequence.
 //! A capture retains its owner lifetime without reserving mutable state.
 
-use super::native_session::{
-    FinalChainNativeExecutionProbe, FinalChainNativeSessionError, FinalChainPreparedNativeSession,
-};
+#[cfg(test)]
+use super::native_session::FinalChainNativeExecutionProbe;
+use super::native_session::{FinalChainNativeSessionError, FinalChainPreparedNativeSession};
 use super::{DposSnapshot, FinalChain, ValidatorRowAuthority, decode_dpos_snapshot_rlp};
 use anyhow::{Context, Result, ensure};
 use rlp::{Rlp, RlpStream};
@@ -88,10 +88,12 @@ impl<'a> PreparedNativePredecessor<'a> {
         std::ptr::eq(self.owner, owner)
     }
 
+    #[cfg(test)]
     pub(crate) fn retained_source_bytes(&self) -> usize {
         self.retained_source_bytes
     }
 
+    #[cfg(test)]
     pub(crate) fn same_sources(&self, other: &Self) -> bool {
         std::ptr::eq(self.owner, other.owner)
             && self.pending_period == other.pending_period
@@ -192,6 +194,7 @@ impl<'a> PreparedNativePredecessor<'a> {
 
     /// Uses captured native states in a detached probe. The caller must still
     /// qualify the concrete reader and the ordinary account read source.
+    #[cfg(test)]
     pub(crate) fn into_execution_probe(
         self,
         request_id: [u8; 32],

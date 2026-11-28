@@ -126,6 +126,7 @@ impl CapturedNativeContext {
     }
 }
 
+#[cfg(test)]
 impl<'a> FinalChainNativeExecutionProbe<'a> {
     pub(in crate::final_chain) fn from_captured_session(
         mut session: FinalChainNativeSession<'a>,

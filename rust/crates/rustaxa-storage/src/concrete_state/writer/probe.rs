@@ -12,9 +12,9 @@ use super::*;
 /// No prepared rows, writer, lifecycle token or publication capability escapes.
 ///
 /// ```compile_fail
-/// use rustaxa_storage::ConcreteExecutionProbe;
-/// fn cannot_persist(probe: &ConcreteExecutionProbe) {
-///     probe.persist_contents();
+/// use rustaxa_storage::{ConcreteExecutionProbe, PreparedConcreteState};
+/// fn cannot_persist(probe: &ConcreteExecutionProbe, prepared: &PreparedConcreteState) {
+///     probe.persist_contents(prepared);
 /// }
 /// ```
 /// ```compile_fail
@@ -217,10 +217,9 @@ impl ConcreteExecutionProbe {
             .period
             .checked_next()
             .ok_or_else(|| corrupt("execution probe prior period overflow"))?;
-        let historical =
-            HistoricalConcretePreparation::open_read_only(path, committed, historical)?;
+        let writer = ConcreteStateWriter::open_historical_read_only(path, committed, historical)?;
         Ok(Self {
-            writer: historical.writer,
+            writer,
             prepared: None,
             next_period,
         })

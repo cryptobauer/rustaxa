@@ -55,32 +55,17 @@ impl FinalChain {
         );
 
         let head = self.last_block_number_typed()?;
-        let latest_snapshot = *self
-            .latest_account_snapshot_block
-            .get_mut()
-            .map_err(|_| anyhow::anyhow!("final-chain latest account snapshot lock poisoned"))?;
-        anyhow::ensure!(
-            latest_snapshot == head,
-            "FINAL_CHAIN_CONCRETE_GENESIS_LATEST_SNAPSHOT_HEAD_MISMATCH"
-        );
-        let configured = self
+        let snapshots = self
             .account_snapshots
             .get_mut()
-            .map_err(|_| anyhow::anyhow!("final-chain account snapshot lock poisoned"))?
+            .map_err(|_| anyhow::anyhow!("final-chain account snapshot lock poisoned"))?;
+        anyhow::ensure!(
+            snapshots.last_key_value().map(|(period, _)| *period) == Some(head),
+            "FINAL_CHAIN_CONCRETE_GENESIS_LATEST_SNAPSHOT_HEAD_MISMATCH"
+        );
+        let configured = snapshots
             .get(&FinalChainBlockNumber::GENESIS)
-            .cloned()
             .ok_or_else(|| anyhow::anyhow!("FINAL_CHAIN_CONCRETE_GENESIS_SNAPSHOT_MISSING"))?;
-        if head.is_genesis() {
-            anyhow::ensure!(
-                *self
-                    .accounts
-                    .get_mut()
-                    .map_err(|_| anyhow::anyhow!("final-chain account lock poisoned"))?
-                    == configured,
-                "FINAL_CHAIN_CONCRETE_GENESIS_LIVE_SNAPSHOT_MISMATCH"
-            );
-        }
-
         let mut addresses = configured.keys().copied().collect::<Vec<_>>();
         addresses.sort_unstable();
         let mut hydrated = HashMap::with_capacity(configured.len());
@@ -101,17 +86,6 @@ impl FinalChain {
             );
         }
 
-        let accounts = self
-            .accounts
-            .get_mut()
-            .map_err(|_| anyhow::anyhow!("final-chain account lock poisoned"))?;
-        let snapshots = self
-            .account_snapshots
-            .get_mut()
-            .map_err(|_| anyhow::anyhow!("final-chain account snapshot lock poisoned"))?;
-        if head.is_genesis() {
-            *accounts = hydrated.clone();
-        }
         snapshots.insert(FinalChainBlockNumber::GENESIS, hydrated);
         Ok(())
     }

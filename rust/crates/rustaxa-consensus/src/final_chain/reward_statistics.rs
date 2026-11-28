@@ -3,6 +3,45 @@
 use super::*;
 
 impl FinalChain {
+    /// Binds an exact independently captured pre-Aspen C++ scheduling vector to
+    /// one fixture distribution. Runtime processing checks complete membership
+    /// and preserves every supplied period occurrence without normalization.
+    #[cfg(feature = "synthetic-fixtures")]
+    pub fn configure_synthetic_legacy_distribution_order(
+        &self,
+        period: u64,
+        order: Vec<u64>,
+    ) -> Result<(), anyhow::Error> {
+        let frequency = rewards_distribution_frequency(
+            &self.rewards_config.rewards_distribution_frequency,
+            period.into(),
+        );
+        anyhow::ensure!(
+            period < self.rewards_config.aspen_part_one_period.as_u64(),
+            "SYNTHETIC_LEGACY_ORDER_SCOPE"
+        );
+        // Frequency one already has the deterministic current-period singleton.
+        // Authenticate that input without installing a fixture order override.
+        if frequency == 1 {
+            anyhow::ensure!(order == [period], "SYNTHETIC_LEGACY_ORDER_MEMBERSHIP");
+            return Ok(());
+        }
+        anyhow::ensure!(
+            frequency > 1 && period.is_multiple_of(u64::from(frequency)),
+            "SYNTHETIC_LEGACY_ORDER_SCOPE"
+        );
+        let unique = order.iter().copied().collect::<BTreeSet<_>>();
+        anyhow::ensure!(
+            !order.is_empty() && unique.len() == order.len() && unique.last() == Some(&period),
+            "SYNTHETIC_LEGACY_ORDER_MEMBERSHIP"
+        );
+        self.synthetic_legacy_distribution_orders
+            .lock()
+            .map_err(|_| anyhow::anyhow!("synthetic distribution order lock"))?
+            .insert(period, order);
+        Ok(())
+    }
+
     /// Plans the rewards-stat mutation for one validated external-EVM report.
     ///
     /// The live runtime is cloned while its mutex is held briefly. DPoS and

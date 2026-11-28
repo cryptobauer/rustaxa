@@ -140,11 +140,9 @@ pub(super) fn encode_persisted_validator_row(
     Ok(row.out().to_vec())
 }
 
-/// Pure staging step for the private root/catalog-authenticated ingress. This
-/// function cannot publish authority; synthetic_fixture obtains all rows from
-/// one verified root and checks complete catalog/metadata before storing its
-/// returned snapshot. Normal execution has no external Complete-map setter.
-#[cfg(any(test, feature = "synthetic-fixtures"))]
+/// Reconstructs validator row authority from an authenticated catalog for parity tests.
+/// Conflicting metadata, missing rows, or noncanonical values return an error.
+#[cfg(test)]
 pub(super) fn stage_validator_rows_from_authenticated_catalog(
     snapshot: &DposSnapshot,
     raw: &AuthenticatedNativeRawCatalog,

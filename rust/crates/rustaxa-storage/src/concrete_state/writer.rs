@@ -180,10 +180,6 @@ mod probe;
 mod retention;
 mod transition;
 
-pub use historical::{
-    HistoricalConcreteAccountChange, HistoricalConcretePreparation,
-    HistoricalConcretePreparationSummary,
-};
 pub use probe::{
     BorrowedConcreteExecutionProbe, ConcreteExecutionProbe, ConcreteExecutionProbeView,
 };

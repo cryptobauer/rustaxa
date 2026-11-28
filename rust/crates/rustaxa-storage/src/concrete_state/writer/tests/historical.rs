@@ -7,9 +7,9 @@ fn historical_read_only_preparation_reproduces_retained_next_root() {
     let (first, second, second_account) = seed_two_periods(&database, address);
 
     let historical =
-        HistoricalConcretePreparation::open_read_only(&database.path, second, first).unwrap();
-    assert_eq!(historical.committed_identity(), second);
-    assert_eq!(historical.historical_identity(), first);
+        ConcreteStateWriter::open_historical_read_only(&database.path, second, first).unwrap();
+    assert_eq!(historical.durable_prior, second);
+    assert_eq!(historical.prior, first);
     let summary = historical
         .prepare(
             second.period,
@@ -25,21 +25,15 @@ fn historical_read_only_preparation_reproduces_retained_next_root() {
     assert_eq!(summary.next_identity(), second);
     assert!(summary.row_count() > 0);
     assert_eq!(summary.changed_accounts().len(), 1);
-    assert_eq!(summary.changed_accounts()[0].address(), address);
+    assert_eq!(summary.changed_accounts()[0].0, address);
     assert_eq!(
-        summary.changed_accounts()[0].value(),
+        &summary.changed_accounts()[0].1,
         &ConcreteRead::Present(second_account)
     );
     let inaccessible_prepared = historical
-        .writer
         .prepare(second.period, ConcreteStateMutationBatch::default())
         .unwrap();
-    assert!(
-        historical
-            .writer
-            .persist_contents(&inaccessible_prepared)
-            .is_err()
-    );
+    assert!(historical.persist_contents(&inaccessible_prepared).is_err());
     drop(historical);
 
     let reader = ConcreteStateReader::open_read_only(&database.path, second).unwrap();
@@ -56,7 +50,7 @@ fn historical_open_rejects_identity_mismatch_and_future_base() {
         state_root: [0x77; 32],
     };
     assert!(matches!(
-        HistoricalConcretePreparation::open_read_only(&database.path, wrong_current, first),
+        ConcreteStateWriter::open_historical_read_only(&database.path, wrong_current, first),
         Err(ConcreteReadError::IdentityMismatch { .. })
     ));
     let wrong_same_period_base = ConcreteStateIdentity {
@@ -64,7 +58,7 @@ fn historical_open_rejects_identity_mismatch_and_future_base() {
         state_root: [0x88; 32],
     };
     assert!(matches!(
-        HistoricalConcretePreparation::open_read_only(
+        ConcreteStateWriter::open_historical_read_only(
             &database.path,
             second,
             wrong_same_period_base
@@ -76,7 +70,7 @@ fn historical_open_rejects_identity_mismatch_and_future_base() {
         state_root: [0x99; 32],
     };
     assert!(matches!(
-        HistoricalConcretePreparation::open_read_only(&database.path, second, future),
+        ConcreteStateWriter::open_historical_read_only(&database.path, second, future),
         Err(ConcreteReadError::FuturePeriod { .. })
     ));
 }
@@ -93,7 +87,7 @@ fn historical_open_rejects_missing_and_corrupt_root_even_for_noop() {
         state_root: [0x55; 32],
     };
     assert!(matches!(
-        HistoricalConcretePreparation::open_read_only(&database.path, genesis, missing),
+        ConcreteStateWriter::open_historical_read_only(&database.path, genesis, missing),
         Err(ConcreteReadError::IdentityMismatch { .. })
     ));
 
@@ -104,7 +98,7 @@ fn historical_open_rejects_missing_and_corrupt_root_even_for_noop() {
         state_root: [0x55; 32],
     };
     assert!(matches!(
-        HistoricalConcretePreparation::open_read_only(&database.path, second, missing),
+        ConcreteStateWriter::open_historical_read_only(&database.path, second, missing),
         Err(ConcreteReadError::HistoryUnavailable(identity)) if identity == missing
     ));
 
@@ -124,7 +118,7 @@ fn historical_open_rejects_missing_and_corrupt_root_even_for_noop() {
     db.put_cf(&nodes, corrupt.state_root, [1, 2, 3]).unwrap();
     drop(db);
     assert!(matches!(
-        HistoricalConcretePreparation::open_read_only(&database.path, second, corrupt),
+        ConcreteStateWriter::open_historical_read_only(&database.path, second, corrupt),
         Err(ConcreteReadError::Corrupt(_))
     ));
 }

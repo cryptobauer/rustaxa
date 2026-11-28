@@ -246,9 +246,12 @@ fn finalize_block_low_nonce_consumes_full_gas_limit() {
         vec![],
     );
     final_chain
-        .accounts
+        .account_snapshots
         .lock()
         .unwrap()
+        .last_entry()
+        .unwrap()
+        .get_mut()
         .get_mut(&sender)
         .unwrap()
         .nonce = 3.into();
@@ -356,9 +359,12 @@ fn finalize_block_underfunded_gas_cap_preserves_cornus_nonce_rules() {
     )
     .unwrap();
     final_chain
-        .accounts
+        .account_snapshots
         .lock()
         .unwrap()
+        .last_entry()
+        .unwrap()
+        .get_mut()
         .get_mut(&low_sender)
         .unwrap()
         .nonce = 1.into();
@@ -465,9 +471,12 @@ fn finalize_block_advances_max_u256_nonce_without_overflow_and_restarts() {
     )
     .unwrap();
     final_chain
-        .accounts
+        .account_snapshots
         .lock()
         .unwrap()
+        .last_entry()
+        .unwrap()
+        .get_mut()
         .get_mut(&sender)
         .unwrap()
         .nonce = max_u256_nonce;

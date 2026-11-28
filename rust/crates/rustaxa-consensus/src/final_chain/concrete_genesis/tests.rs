@@ -264,7 +264,7 @@ fn snapshot_maps(
     chain: &mut FinalChain,
 ) -> (HashMap<[u8; 20], Account>, HashMap<[u8; 20], Account>) {
     (
-        chain.accounts.get_mut().unwrap().clone(),
+        chain.current_account_snapshot().unwrap(),
         chain.account_snapshots.get_mut().unwrap()[&FinalChainBlockNumber::GENESIS].clone(),
     )
 }
@@ -281,11 +281,11 @@ fn hydrates_exact_genesis_metadata_fresh_and_after_nonzero_head_reopen() {
     chain.hydrate_concrete_genesis_accounts(&reader).unwrap();
     assert_genesis_metadata(&mut chain, &reader);
     assert_eq!(
-        *chain.accounts.get_mut().unwrap(),
+        chain.current_account_snapshot().unwrap(),
         chain.account_snapshots.get_mut().unwrap()[&FinalChainBlockNumber::GENESIS]
     );
 
-    let mut head_accounts = chain.accounts.get_mut().unwrap().clone();
+    let mut head_accounts = chain.current_account_snapshot().unwrap();
     let sender: [u8; 20] = fixed_hex(&oracle["inputs"], "sender");
     head_accounts.get_mut(&sender).unwrap().balance =
         rustaxa_types::FinalChainAccountBalance::new_account(U256::from(999_999u64));
@@ -306,16 +306,22 @@ fn hydrates_exact_genesis_metadata_fresh_and_after_nonzero_head_reopen() {
     let storage = Arc::new(Storage::new(Config::new(path.clone())).unwrap());
     let mut reopened = configured_chain(storage.clone(), &oracle);
     assert_eq!(reopened.last_block_number().unwrap(), 1);
-    let live_before = reopened.accounts.get_mut().unwrap().clone();
+    let live_before = reopened.current_account_snapshot().unwrap();
     assert_eq!(
         *live_before[&sender].balance.as_u256(),
         U256::from(999_999u64)
     );
     reopened.hydrate_concrete_genesis_accounts(&reader).unwrap();
     assert_genesis_metadata(&mut reopened, &reader);
-    assert_eq!(*reopened.accounts.get_mut().unwrap(), live_before);
+    assert_eq!(reopened.current_account_snapshot().unwrap(), live_before);
     assert_eq!(
-        *reopened.latest_account_snapshot_block.get_mut().unwrap(),
+        *reopened
+            .account_snapshots
+            .get_mut()
+            .unwrap()
+            .last_key_value()
+            .unwrap()
+            .0,
         FinalChainBlockNumber::new(1)
     );
 

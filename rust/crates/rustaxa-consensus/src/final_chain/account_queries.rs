@@ -6,22 +6,17 @@ impl FinalChain {
     /// Returns the latest in-memory account view tracked by Rust finalization.
     pub fn account(&self, address: [u8; 20]) -> Result<Option<Account>, anyhow::Error> {
         let last_block = self.last_block_number_typed()?;
-        let latest_snapshot_block = *self
-            .latest_account_snapshot_block
+        let snapshots = self
+            .account_snapshots
             .lock()
-            .map_err(|_| anyhow::anyhow!("final-chain latest account snapshot lock poisoned"))?;
-        if latest_snapshot_block != last_block {
-            anyhow::bail!(
+            .map_err(|_| anyhow::anyhow!("final-chain account snapshot lock poisoned"))?;
+        let accounts = snapshots.get(&last_block).ok_or_else(|| {
+            anyhow::anyhow!(
                 "final-chain account snapshot unavailable for latest block {}",
                 last_block.as_u64()
-            );
-        }
-        Ok(self
-            .accounts
-            .lock()
-            .map_err(|_| anyhow::anyhow!("final-chain account lock poisoned"))?
-            .get(&address)
-            .cloned())
+            )
+        })?;
+        Ok(accounts.get(&address).cloned())
     }
 
     /// Returns an account exactly as it existed at a finalized block number.
@@ -144,10 +139,12 @@ impl FinalChain {
     pub(super) fn current_account_snapshot(
         &self,
     ) -> Result<HashMap<[u8; 20], Account>, anyhow::Error> {
-        self.accounts
+        self.account_snapshots
             .lock()
-            .map_err(|_| anyhow::anyhow!("final-chain account lock poisoned"))
-            .map(|accounts| accounts.clone())
+            .map_err(|_| anyhow::anyhow!("final-chain account snapshot lock poisoned"))?
+            .last_key_value()
+            .map(|(_, accounts)| accounts.clone())
+            .ok_or_else(|| anyhow::anyhow!("final-chain account snapshot unavailable"))
     }
 
     pub(super) fn insert_account_snapshot(
@@ -155,22 +152,10 @@ impl FinalChain {
         block_number: FinalChainBlockNumber,
         accounts: HashMap<[u8; 20], Account>,
     ) -> Result<(), anyhow::Error> {
-        let mut live_accounts = self
-            .accounts
+        self.account_snapshots
             .lock()
-            .map_err(|_| anyhow::anyhow!("final-chain account lock poisoned"))?;
-        let mut snapshots = self
-            .account_snapshots
-            .lock()
-            .map_err(|_| anyhow::anyhow!("final-chain account snapshot lock poisoned"))?;
-        let mut latest_snapshot_block = self
-            .latest_account_snapshot_block
-            .lock()
-            .map_err(|_| anyhow::anyhow!("final-chain latest account snapshot lock poisoned"))?;
-
-        *live_accounts = accounts.clone();
-        snapshots.insert(block_number, accounts);
-        *latest_snapshot_block = block_number;
+            .map_err(|_| anyhow::anyhow!("final-chain account snapshot lock poisoned"))?
+            .insert(block_number, accounts);
         Ok(())
     }
 }

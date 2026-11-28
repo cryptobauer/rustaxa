@@ -113,56 +113,6 @@ impl ConcreteStateLifecycle {
         ))
     }
 
-    /// Commits final trie nodes and returns the successful physical batch receipt.
-    #[cfg(feature = "synthetic-fixtures")]
-    pub fn commit_observer_final_trie_nodes_with_receipt(
-        mut self,
-        output: ConcreteObserverPhaseOutput,
-        approval: ConcreteCommitApproval,
-        limits: super::super::reader::ConcreteStorageInventoryLimits,
-    ) -> Result<
-        (ConcreteLifecycleObservation, ConcreteCommittedReceipt),
-        super::super::reader::ConcreteStorageInventoryError,
-    > {
-        use super::super::reader::ConcreteStorageInventoryError as Error;
-        self.ensure_usable().map_err(Error::Read)?;
-        let mut prepared = self
-            .observer_prepared
-            .take()
-            .ok_or_else(|| Error::Read(corrupt("no ordered observer phase is prepared")))?;
-        let (writer_id, sequence) = self.writer.prepared_token(&prepared).map_err(Error::Read)?;
-        if output.writer_id != writer_id
-            || output.sequence != sequence
-            || output.identity != prepared.next_identity()
-        {
-            return Err(Error::Read(corrupt(
-                "ordered observer phase output is stale or foreign",
-            )));
-        }
-        self.writer.retain_final_trie_nodes(&mut prepared, limits)?;
-        let mut receipt = None;
-        let observation = self
-            .commit_prepared_inner(
-                prepared,
-                approval,
-                |identity, prior, next, generation, intermediate, rows| {
-                    receipt = Some(concrete_committed_receipt(
-                        identity,
-                        prior,
-                        next,
-                        generation,
-                        intermediate,
-                        rows,
-                    ));
-                },
-            )
-            .map_err(Error::Read)?;
-        Ok((
-            observation,
-            receipt.expect("commit callback follows successful write"),
-        ))
-    }
-
     fn commit_prepared(
         mut self,
         prepared: PreparedConcreteState,

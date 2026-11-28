@@ -14,5 +14,5 @@ pub(super) struct ConcreteNativeReplayState<'a> {
 }
 
 pub(super) type ConcreteRawStorageMap = BTreeMap<([u8; 20], [u8; 32]), Vec<Vec<u8>>>;
-#[cfg(any(test, feature = "synthetic-fixtures"))]
+#[cfg(test)]
 pub(super) type AuthenticatedNativeRawCatalog = BTreeMap<([u8; 20], [u8; 32]), Option<Vec<u8>>>;

@@ -87,7 +87,7 @@ fn slashing_hard_error_discards_memory_prefix_and_persisted_attempt_then_reopens
             &[prefix.rlp.clone(), middle.rlp.clone(), suffix.rlp.clone()],
         );
         let before_rows = slashing_database_rows(&storage);
-        let before_accounts = chain.accounts.lock().unwrap().clone();
+        let before_accounts = chain.current_account_snapshot().unwrap();
         let before_account_snapshots = chain.account_snapshots.lock().unwrap().clone();
         let before_dpos = chain.dpos_snapshots.lock().unwrap().clone();
         let prefix_only = chain
@@ -133,7 +133,7 @@ fn slashing_hard_error_discards_memory_prefix_and_persisted_attempt_then_reopens
                 .to_string()
                 .contains("malformed nested slashing proof RLP")
         );
-        assert_eq!(*chain.accounts.lock().unwrap(), before_accounts);
+        assert_eq!(chain.current_account_snapshot().unwrap(), before_accounts);
         assert_eq!(
             *chain.account_snapshots.lock().unwrap(),
             before_account_snapshots
@@ -151,7 +151,7 @@ fn slashing_hard_error_discards_memory_prefix_and_persisted_attempt_then_reopens
         let chain = slashing_gate_chain(storage.clone());
         assert_eq!(slashing_database_rows(&storage), before_rows);
         assert_eq!(chain.last_block_number().unwrap(), 0);
-        assert_eq!(*chain.accounts.lock().unwrap(), before_accounts);
+        assert_eq!(chain.current_account_snapshot().unwrap(), before_accounts);
         assert_eq!(*chain.dpos_snapshots.lock().unwrap(), before_dpos);
         let valid_middle = slashing_gate_tx(0xb2, 1, [0x62; 20], vec![], 30_000);
         write_period_data(
@@ -203,7 +203,7 @@ fn slashing_hard_error_direct_admission_and_readonly_precedence() {
     let chain = slashing_gate_chain(storage.clone());
     let malformed = commit_double_voting_proof_input(&[0xf8], &[0xf8]);
     let intrinsic = intrinsic_gas(&malformed, false).unwrap();
-    let initial_accounts = chain.accounts.lock().unwrap().clone();
+    let initial_accounts = chain.current_account_snapshot().unwrap();
     let initial_dpos = chain.dpos_snapshot(0.into()).unwrap();
     for (name, nonce, balance, gas, expected_gas, expected_nonce) in [
         ("stale", 0, 1_000_000, 100_000, 100_000, 1),
@@ -316,7 +316,7 @@ fn slashing_hard_error_outer_and_signature_failures_keep_normal_settlement() {
         invalid_signature,
         identical,
     ] {
-        let accounts = chain.accounts.lock().unwrap().clone();
+        let accounts = chain.current_account_snapshot().unwrap();
         let dpos = chain.dpos_snapshot(0.into()).unwrap();
         let expected_gas = intrinsic_gas(&input, false).unwrap() + 20_000;
         let tx = slashing_gate_tx(0xd1, 0, SLASHING_CONTRACT_ADDRESS, input.clone(), 100_000);

@@ -418,13 +418,6 @@ impl<D: DbReader + DbWriter> PbftRepository<D> {
             .put(Column::ProposedPbftBlocks, block_hash.as_bytes(), block_rlp)
     }
 
-    /// Removes the cached cert-voted block for the latest round.
-    /// C++ mapping: `DbStorage::removeCertVotedBlockInRound(Batch&)`.
-    pub fn remove_cert_voted_block_in_round(&self) -> Result<()> {
-        self.db
-            .delete(Column::CertVotedBlockInRound, &SINGLE_VALUE_KEY)
-    }
-
     /// Appends removal of the cached cert-voted block to a caller-owned batch.
     ///
     /// Inputs:
@@ -466,13 +459,6 @@ impl<D: DbReader + DbWriter> PbftRepository<D> {
             .batch_delete(batch, Column::ProposedPbftBlocks, block_hash.as_bytes())
     }
 
-    /// Removes one cached own verified vote by vote hash.
-    /// C++ mapping: `DbStorage::clearOwnVerifiedVotes(Batch&, const std::vector<std::shared_ptr<PbftVote>>&)`.
-    pub fn remove_own_verified_vote(&self, vote_hash: H256) -> Result<()> {
-        self.db
-            .delete(Column::LatestRoundOwnVotes, vote_hash.as_bytes())
-    }
-
     /// Appends removal of one cached own verified vote to a caller-owned storage batch.
     ///
     /// Inputs:
@@ -492,13 +478,6 @@ impl<D: DbReader + DbWriter> PbftRepository<D> {
     ) -> Result<()> {
         self.db
             .batch_delete(batch, Column::LatestRoundOwnVotes, vote_hash.as_bytes())
-    }
-
-    /// Removes one cached extra reward vote by vote hash.
-    /// C++ mapping: `DbStorage::removeExtraRewardVotes(const std::vector<vote_hash_t>&, Batch&)`.
-    pub fn remove_extra_reward_vote(&self, vote_hash: H256) -> Result<()> {
-        self.db
-            .delete(Column::ExtraRewardVotes, vote_hash.as_bytes())
     }
 
     /// Appends removal of one cached extra reward vote to a caller-owned storage batch.

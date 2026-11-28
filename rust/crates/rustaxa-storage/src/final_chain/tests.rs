@@ -200,12 +200,22 @@ fn retained_snapshot_scan_preserves_sparse_numeric_history_and_rejects_corrupt_k
             .collect::<Vec<_>>(),
         expected
     );
+    let [accounts, dpos] = repo.retained_snapshot_rows_through(25_706_894).unwrap();
+    assert_eq!(
+        accounts,
+        repo.retained_account_snapshots_through(25_706_894).unwrap()
+    );
+    assert_eq!(
+        dpos,
+        repo.retained_dpos_snapshots_through(25_706_894).unwrap()
+    );
     let malformed = [
         FinalChainRepository::<MockFinalChainStore>::DPOS_SNAPSHOT_KEY_PREFIX,
         &[1, 2],
     ]
     .concat();
     db.put(Column::FinalChainMeta, &malformed, b"corrupt");
+    assert!(repo.retained_snapshot_rows_through(25_706_894).is_err());
     assert!(repo.retained_dpos_snapshots_through(25_706_894).is_err());
     assert!(repo.retained_account_snapshots_through(25_706_894).is_ok());
 }

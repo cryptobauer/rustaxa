@@ -71,28 +71,6 @@ impl ApplicationConcreteState {
         })
     }
 
-    /// Commits exact prepared state under the same gate. The application must
-    /// first consume its private certificate authority and retire old clients.
-    pub fn publish_certified_state(
-        &self,
-        scope: ApplicationReadScope<'_>,
-        prepared: PreparedCertifiedState,
-    ) -> Result<ConcreteStateIdentity> {
-        self.publish_certified_state_retaining_scope(scope, prepared, 0)
-            .map(|(identity, _, _)| identity)
-    }
-
-    #[cfg(feature = "production_integration_test")]
-    pub fn integration_publish_certified_state_at(
-        &self,
-        scope: ApplicationReadScope<'_>,
-        prepared: PreparedCertifiedState,
-        stop: u8,
-    ) -> Result<ConcreteStateIdentity> {
-        self.publish_certified_state_retaining_scope(scope, prepared, stop)
-            .map(|(identity, _, _)| identity)
-    }
-
     /// Holds the same coordinator gate across success-only native state installation.
     #[doc(hidden)]
     pub fn publish_certified_state_retaining_scope<'owner>(

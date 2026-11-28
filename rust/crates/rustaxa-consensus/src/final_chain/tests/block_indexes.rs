@@ -171,6 +171,73 @@ fn pbft_final_chain_hash_preserves_delay_and_missing_header_semantics() {
 }
 
 #[test]
+fn head_read_rejects_missing_snapshot_during_publication() {
+    let path = temp_db_path("account-snapshot-publication");
+    let storage = Arc::new(Storage::new(Config::new(path.clone())).unwrap());
+    let address = [0x71; 20];
+    let chain = new_final_chain(
+        storage.clone(),
+        1_000_000,
+        0,
+        vec![genesis_account(address, U256::from(10))],
+        vec![],
+    );
+    let mut next = chain.current_account_snapshot().unwrap();
+    next.get_mut(&address).unwrap().nonce = 1.into();
+    std::thread::scope(|scope| {
+        let (committed, head) = std::sync::mpsc::channel();
+        let (checked, resume) = std::sync::mpsc::channel();
+        let chain = &chain;
+        let storage = &storage;
+        scope.spawn(move || {
+            storage
+                .final_chain()
+                .write_block_header_with_snapshots(
+                    1,
+                    H256::from_low_u64_be(1),
+                    &[0xc0],
+                    &[0xc0],
+                    None,
+                    Some(&encode_account_snapshot_rlp(&next)),
+                )
+                .unwrap();
+            committed.send(()).unwrap();
+            resume.recv().unwrap();
+            chain.insert_account_snapshot(1.into(), next).unwrap();
+        });
+        head.recv().unwrap();
+        assert!(
+            chain
+                .account(address)
+                .unwrap_err()
+                .to_string()
+                .contains("account snapshot unavailable for latest block 1")
+        );
+        assert_eq!(
+            chain
+                .account_at_block(0.into(), address)
+                .unwrap()
+                .unwrap()
+                .nonce,
+            0
+        );
+        checked.send(()).unwrap();
+    });
+    assert_eq!(chain.account(address).unwrap().unwrap().nonce, 1);
+    assert_eq!(
+        chain
+            .account_at_block(0.into(), address)
+            .unwrap()
+            .unwrap()
+            .nonce,
+        0
+    );
+    drop(chain);
+    drop(storage);
+    std::fs::remove_dir_all(path).unwrap();
+}
+
+#[test]
 fn finalize_block_applies_native_transfer_and_persists_indexes() {
     let path = temp_db_path("finalize-native-transfer");
     let storage = Arc::new(Storage::new(Config::new(path.clone())).unwrap());

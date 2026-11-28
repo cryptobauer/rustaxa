@@ -118,8 +118,6 @@ pub use dag_transaction_service::{
     PublicTransactionSubmissionReport, PublicTransactionSubmissionRequest,
     TransactionGossipAccount, TransactionGossipEntry, TransactionPoolStatus,
 };
-#[cfg(feature = "synthetic-fixtures")]
-pub use final_chain::FinalChainSyntheticDonor;
 pub use final_chain::native_session;
 pub use final_chain::{FinalChain, FinalChainGenesisAllocation};
 pub use final_chain_execution::{

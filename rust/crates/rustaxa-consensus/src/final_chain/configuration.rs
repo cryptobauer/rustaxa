@@ -3,6 +3,14 @@
 use super::*;
 
 impl FinalChain {
+    /// Selects the pinned public Go batched transaction lifecycle in a fixture.
+    /// Concrete StateAPI execution remains the default. This is a construction
+    /// input, retained separately from durable state and the cleanup timer.
+    #[cfg(feature = "synthetic-fixtures")]
+    pub fn configure_synthetic_batched_lifecycle(&mut self) {
+        self.synthetic_batched_lifecycle = true;
+    }
+
     /// Selects isolated rules before this owner is shared. No network activation
     /// or persistent rule selection is implied; reopen must select the same stage.
     #[must_use]

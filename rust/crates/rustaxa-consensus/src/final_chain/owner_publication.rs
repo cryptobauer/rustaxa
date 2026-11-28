@@ -267,50 +267,13 @@ impl FinalChainFinishedNativeTransition {
         plan.rewards_stats_update = owner.validate_external_evm_rewards_stats_plan(&self.plan)?;
         plan.proposal_period_dag_level_update = proposal_period_update;
         plan.plan_id = final_chain_external_evm_publication_plan_id(&plan);
-        let indexes = plan
-            .transaction_publications
-            .iter()
-            .map(|tx| FinalChainTransactionIndexUpdate {
-                transaction_hash: H256(tx.transaction_hash),
-                position: tx.position.as_u32(),
-                is_system: tx.is_system,
-                system_transaction_rlp: tx.is_system.then_some(tx.transaction_rlp.as_slice()),
-                receipt_rlp: &tx.receipt_rlp,
-            })
-            .collect::<Vec<_>>();
-        let update = plan.proposal_period_dag_level_update.has_update.then_some(
-            rustaxa_storage::FinalChainProposalPeriodDagLevelUpdate {
-                level: plan.proposal_period_dag_level_update.level,
-                period: facts.period.as_u64(),
-            },
-        );
-        let batch = owner
-            .storage
-            .final_chain()
-            .prepare_block_header_with_snapshots_execution_status_and_rewards_stats(
-                facts.period.as_u64(),
-                H256(plan.block_hash),
-                &plan.stored_header_rlp,
-                &plan.receipts_rlp,
-                Some(&plan.dpos_snapshot_rlp),
-                Some(&plan.account_snapshot_rlp),
-                Some(owner.finalization_execution_status(
-                    plan.executed_dag_blocks,
-                    plan.executed_transactions,
-                )?),
-                external_evm_rewards_stats_storage_update(&plan.rewards_stats_update)?,
-                Some(FinalChainLogBloomIndexUpdate {
-                    block_number: facts.period.as_u64(),
-                    bloom: &plan.indexed_log_bloom,
-                }),
-                &indexes,
-                Some(FinalChainPeriodSystemTransactionsUpdate {
-                    period: facts.period.as_u64(),
-                    hashes_rlp: &plan.system_transaction_hashes_rlp,
-                }),
-                update,
-                false,
-            )?;
+        let status = owner
+            .finalization_execution_status(plan.executed_dag_blocks, plan.executed_transactions)?;
+        let batch = owner.prepare_publication_batch(
+            &plan,
+            status,
+            external_evm_rewards_stats_storage_update(&plan.rewards_stats_update)?,
+        )?;
         Ok((plan, batch, scheduler))
     }
 }

@@ -186,7 +186,6 @@ impl FinalChain {
             "FINAL_CHAIN_EVM_PUBLICATION_DPOS_PROJECTION_MISSING"
         );
         let dpos_snapshot = decode_dpos_snapshot_rlp(&plan.dpos_snapshot_rlp)?;
-        let dpos_snapshot_rlp = plan.dpos_snapshot_rlp.clone();
         anyhow::ensure!(
             !plan.account_snapshot_rlp.is_empty(),
             "FINAL_CHAIN_EVM_PUBLICATION_ACCOUNT_PROJECTION_MISSING"
@@ -211,52 +210,11 @@ impl FinalChain {
             }
         }
 
-        let transaction_index_updates = plan
-            .transaction_publications
-            .iter()
-            .map(|publication| FinalChainTransactionIndexUpdate {
-                transaction_hash: H256::from(publication.transaction_hash),
-                position: publication.position.as_u32(),
-                is_system: publication.is_system,
-                system_transaction_rlp: publication
-                    .is_system
-                    .then_some(publication.transaction_rlp.as_slice()),
-                receipt_rlp: publication.receipt_rlp.as_slice(),
-            })
-            .collect::<Vec<_>>();
         let execution_status = self
             .finalization_execution_status(plan.executed_dag_blocks, plan.executed_transactions)?;
-        let proposal_period_dag_level_update = plan
-            .proposal_period_dag_level_update
-            .has_update
-            .then_some(FinalChainProposalPeriodDagLevelUpdate {
-                level: plan.proposal_period_dag_level_update.level,
-                period: plan.period.as_u64(),
-            });
-
-        self.storage
-            .final_chain()
-            .write_block_header_with_snapshots_execution_status_and_rewards_stats(
-                plan.period.as_u64(),
-                plan_hash,
-                plan.stored_header_rlp.as_slice(),
-                plan.receipts_rlp.as_slice(),
-                Some(&dpos_snapshot_rlp),
-                Some(&plan.account_snapshot_rlp),
-                Some(execution_status),
-                rewards_stats_update,
-                Some(FinalChainLogBloomIndexUpdate {
-                    block_number: plan.period.as_u64(),
-                    bloom: &plan.indexed_log_bloom,
-                }),
-                &transaction_index_updates,
-                Some(FinalChainPeriodSystemTransactionsUpdate {
-                    period: plan.period.as_u64(),
-                    hashes_rlp: plan.system_transaction_hashes_rlp.as_slice(),
-                }),
-                proposal_period_dag_level_update,
-                false,
-            )?;
+        let batch =
+            self.prepare_publication_batch(&plan, execution_status, rewards_stats_update)?;
+        self.storage.commit_write_batch_with_sync(batch, false)?;
         self.insert_dpos_snapshot(plan.period, dpos_snapshot)?;
         self.insert_account_snapshot(plan.period, account_snapshot)?;
         self.reload_rewards_stats_runtime_after_publication()?;
@@ -279,5 +237,54 @@ impl FinalChain {
             error_code: String::new(),
             ..Default::default()
         })
+    }
+
+    /// Maps the validated plan to one atomic storage batch without committing it.
+    pub(super) fn prepare_publication_batch(
+        &self,
+        plan: &FinalChainExternalEvmPublicationPlan,
+        status: FinalChainExecutionStatus,
+        rewards: Option<FinalChainRewardsStatsUpdate<'_>>,
+    ) -> anyhow::Result<rustaxa_storage::StorageWriteBatch> {
+        let indexes = plan
+            .transaction_publications
+            .iter()
+            .map(|tx| FinalChainTransactionIndexUpdate {
+                transaction_hash: H256(tx.transaction_hash),
+                position: tx.position.as_u32(),
+                is_system: tx.is_system,
+                system_transaction_rlp: tx.is_system.then_some(tx.transaction_rlp.as_slice()),
+                receipt_rlp: &tx.receipt_rlp,
+            })
+            .collect::<Vec<_>>();
+        let update = plan.proposal_period_dag_level_update.has_update.then_some(
+            FinalChainProposalPeriodDagLevelUpdate {
+                level: plan.proposal_period_dag_level_update.level,
+                period: plan.period.as_u64(),
+            },
+        );
+        self.storage
+            .final_chain()
+            .prepare_block_header_with_snapshots_execution_status_and_rewards_stats(
+                plan.period.as_u64(),
+                H256(plan.block_hash),
+                &plan.stored_header_rlp,
+                &plan.receipts_rlp,
+                Some(&plan.dpos_snapshot_rlp),
+                Some(&plan.account_snapshot_rlp),
+                Some(status),
+                rewards,
+                Some(FinalChainLogBloomIndexUpdate {
+                    block_number: plan.period.as_u64(),
+                    bloom: &plan.indexed_log_bloom,
+                }),
+                &indexes,
+                Some(FinalChainPeriodSystemTransactionsUpdate {
+                    period: plan.period.as_u64(),
+                    hashes_rlp: &plan.system_transaction_hashes_rlp,
+                }),
+                update,
+                false,
+            )
     }
 }

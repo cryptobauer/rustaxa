@@ -3,13 +3,6 @@
 use super::*;
 
 impl FinalChain {
-    pub fn estimate_call_gas(
-        &self,
-        gas_limit: FinalChainGas,
-    ) -> Result<FinalChainGas, anyhow::Error> {
-        Ok(gas_limit)
-    }
-
     /// Executes the Rust-backed transient call subset for FinalChain.
     ///
     /// DPoS mutations run against caller-owned clones of the requested

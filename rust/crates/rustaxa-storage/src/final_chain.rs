@@ -252,25 +252,49 @@ impl<D: DbReader> FinalChainRepository<D> {
     }
 }
 
+type SnapshotRows = Vec<(u64, Vec<u8>)>;
+
 impl<D: DbReader> FinalChainRepository<D> {
     /// Enumerates existing non-genesis DPoS sidecars through the committed head.
     /// Missing periods stay missing. Numeric ordering is independent of the
     /// little-endian physical key order; malformed matching keys are errors.
     pub fn retained_dpos_snapshots_through(&self, head: u64) -> Result<Vec<(u64, Vec<u8>)>> {
-        self.retained_snapshots_through(Self::DPOS_SNAPSHOT_KEY_PREFIX, head)
+        let [rows] = self.scan_snapshot_rows([Self::DPOS_SNAPSHOT_KEY_PREFIX], head)?;
+        Ok(rows)
     }
 
     /// Enumerates existing non-genesis account sidecars through the committed
     /// head, with the same strict key decoding as the DPoS enumeration.
     pub fn retained_account_snapshots_through(&self, head: u64) -> Result<Vec<(u64, Vec<u8>)>> {
-        self.retained_snapshots_through(Self::ACCOUNT_SNAPSHOT_KEY_PREFIX, head)
+        let [rows] = self.scan_snapshot_rows([Self::ACCOUNT_SNAPSHOT_KEY_PREFIX], head)?;
+        Ok(rows)
     }
 
-    fn retained_snapshots_through(&self, prefix: &[u8], head: u64) -> Result<Vec<(u64, Vec<u8>)>> {
-        let mut rows = Vec::new();
+    /// Returns account and DPoS sidecars in numeric period order from one metadata scan.
+    /// Genesis and periods above the head are excluded. Malformed matching keys fail.
+    pub fn retained_snapshot_rows_through(&self, head: u64) -> Result<[SnapshotRows; 2]> {
+        self.scan_snapshot_rows(
+            [
+                Self::ACCOUNT_SNAPSHOT_KEY_PREFIX,
+                Self::DPOS_SNAPSHOT_KEY_PREFIX,
+            ],
+            head,
+        )
+    }
+
+    fn scan_snapshot_rows<const N: usize>(
+        &self,
+        prefixes: [&[u8]; N],
+        head: u64,
+    ) -> Result<[SnapshotRows; N]> {
+        let mut rows = std::array::from_fn(|_| Vec::new());
         for item in self.db.iter(Column::FinalChainMeta) {
             let (key, value) = item?;
-            let Some(period) = key.strip_prefix(prefix) else {
+            let Some((index, period)) = prefixes
+                .iter()
+                .enumerate()
+                .find_map(|(i, prefix)| key.strip_prefix(*prefix).map(|period| (i, period)))
+            else {
                 continue;
             };
             let period: [u8; 8] = period
@@ -278,10 +302,12 @@ impl<D: DbReader> FinalChainRepository<D> {
                 .map_err(|_| anyhow::anyhow!("invalid final-chain snapshot period key"))?;
             let period = u64::from_le_bytes(period);
             if period != 0 && period <= head {
-                rows.push((period, value.into_vec()));
+                rows[index].push((period, value.into_vec()));
             }
         }
-        rows.sort_unstable_by_key(|(period, _)| *period);
+        for group in &mut rows {
+            group.sort_unstable_by_key(|(period, _)| *period);
+        }
         Ok(rows)
     }
 }
@@ -373,17 +399,6 @@ impl<D: DbReader + DbWriter> FinalChainRepository<D> {
             Column::FinalChainReceiptByTrxHash,
             update.transaction_hash.as_bytes(),
             update.receipt_rlp,
-        )
-    }
-
-    /// Persists one finalized transaction receipt by transaction hash.
-    ///
-    /// C++ mapping: `DbStorage::insert(..., Columns::final_chain_receipt_by_trx_hash)`.
-    pub fn write_receipt_by_trx_hash(&self, trx_hash: H256, receipt_rlp: &[u8]) -> Result<()> {
-        self.db.put(
-            Column::FinalChainReceiptByTrxHash,
-            trx_hash.as_bytes(),
-            receipt_rlp,
         )
     }
 

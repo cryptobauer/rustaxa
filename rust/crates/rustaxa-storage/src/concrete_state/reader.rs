@@ -180,29 +180,6 @@ impl std::fmt::Display for ConcreteStorageInventoryError {
 impl std::error::Error for ConcreteStorageInventoryError {}
 
 impl ConcreteStateReader {
-    /// Complete retained physical storage-prefix inventory for a bounded
-    /// synthetic fixture. This does not infer logical absence or relax reads.
-    #[cfg(feature = "synthetic-fixtures")]
-    pub fn synthetic_storage_history_prefixes(
-        &self,
-    ) -> Result<BTreeSet<[u8; 32]>, ConcreteReadError> {
-        let mut prefixes = BTreeSet::new();
-        for (count, entry) in self.db.iterator_cf("5", IteratorMode::Start)?.enumerate() {
-            if count >= 1_000_000 {
-                return Err(ConcreteReadError::Corrupt("synthetic history bound".into()));
-            }
-            let (key, _) = entry.map_err(|error| ConcreteReadError::Io(error.to_string()))?;
-            if key.len() != 40 {
-                return Err(ConcreteReadError::Corrupt(
-                    "synthetic storage version width".into(),
-                ));
-            }
-            if u64::from_be_bytes(key[32..].try_into().unwrap()) <= self.identity.period.as_u64() {
-                prefixes.insert(key[..32].try_into().unwrap());
-            }
-        }
-        Ok(prefixes)
-    }
     /// Opens `state_db` read-only and pins `expected`.
     /// No writable owner may be open for this path while this reader exists.
     /// Every reference concrete-state column must exist.

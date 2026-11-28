@@ -195,15 +195,6 @@ impl ConcreteStateLifecycle {
         })
     }
 
-    /// Commits only the exact import validated before the durable intent.
-    pub fn commit_certified(
-        self,
-        commit: CertifiedConcreteCommit,
-    ) -> Result<ConcreteLifecycleObservation, ConcreteReadError> {
-        self.commit_certified_retaining(commit)
-            .map(|(_, observation)| observation)
-    }
-
     pub(crate) fn commit_certified_retaining(
         mut self,
         commit: CertifiedConcreteCommit,

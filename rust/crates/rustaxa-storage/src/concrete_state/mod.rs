@@ -38,6 +38,5 @@ pub use writer::{
     BorrowedConcreteExecutionProbe, ConcreteAccountMutation, ConcreteCodeInsertion,
     ConcreteExecutionProbe, ConcreteExecutionProbeView, ConcreteObserverPhaseDelta,
     ConcreteStateMutationBatch, ConcreteStateWriter, ConcreteStorageMutation,
-    HistoricalConcreteAccountChange, HistoricalConcretePreparation,
-    HistoricalConcretePreparationSummary, PreparedConcreteState, PreparedConcreteView,
+    PreparedConcreteState, PreparedConcreteView,
 };
