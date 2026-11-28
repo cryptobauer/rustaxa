@@ -1,4 +1,4 @@
-use crate::native::ProbeNativeExecutionPort;
+use crate::native::{CorrectedNativeSimulationPort, ProbeNativeExecutionPort};
 use crate::production_transition::{Hashes, Natives, historical_profile};
 use anyhow::{Context, Result, ensure};
 use ethereum_types::{H160, H256};
@@ -128,6 +128,9 @@ fn simulate_evm(
     })
 }
 
+/// Simulates a transaction against the authenticated state in `binding`.
+/// The caller supplies checkpoint readers and a fresh native session selected
+/// by the same owner. The result has no publication authority.
 pub(crate) fn simulate_at_checkpoint(
     readers: &ConcreteCheckpointReaders,
     binding: SimulationBinding,
@@ -163,10 +166,7 @@ pub(crate) fn simulate_at_checkpoint(
                 &block_hashes,
                 &all_native,
                 &consensus_native,
-                |_| {
-                    Ok(ProbeNativeExecutionPort::historical(native)
-                        .bind_finalized_simulation(binding))
-                },
+                |_| Ok(CorrectedNativeSimulationPort::new(native, binding)),
                 transaction,
             )
         })

@@ -23,8 +23,33 @@ pub(crate) fn gas_used(result: &TransactionExecutionResult) -> u64 {
         TransactionExecutionResult::ConsensusFailure(r) => r.gas_used.as_u64(),
     }
 }
-/// Appends a canonical RLP entry for a transaction result and its resulting state.
-pub(crate) fn append_result(
+/// Hashes the version-1 result table for an exact proposal request.
+pub(super) fn result_digest<'a>(
+    request_digest: [u8; 32],
+    results: impl ExactSizeIterator<
+        Item = (
+            &'a ExecutionTransaction,
+            &'a TransactionExecutionResult,
+            ConcreteStateIdentity,
+        ),
+    >,
+) -> [u8; 32] {
+    let mut encoded = RlpStream::new_list(4);
+    encoded
+        .append(&b"rustaxa-pbft-probe-results".as_slice())
+        .append(&1_u8)
+        .append(&request_digest.as_slice())
+        .begin_list(results.len());
+    for (transaction, result, state) in results {
+        append_result(&mut encoded, transaction, result, state);
+    }
+    hash(&encoded.out())
+}
+
+#[cfg(test)]
+mod tests;
+
+fn append_result(
     out: &mut RlpStream,
     transaction: &ExecutionTransaction,
     result: &TransactionExecutionResult,

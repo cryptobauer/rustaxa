@@ -32,7 +32,7 @@ use rustaxa_types::{
 mod fee_tests;
 #[cfg(test)]
 mod tests;
-use crate::result_codec::{append_result, hash};
+use crate::result_codec::{hash, result_digest};
 
 mod private {
     pub trait Sealed {}
@@ -323,20 +323,6 @@ fn probe_period_inner(
             });
         }
     };
-    let mut results = RlpStream::new_list(4);
-    results
-        .append(&b"rustaxa-pbft-probe-results".as_slice())
-        .append(&1_u8)
-        .append(&request.digest().as_slice());
-    results.begin_list(completed.len());
-    for transaction in &completed {
-        append_result(
-            &mut results,
-            &transaction.transaction,
-            &transaction.result,
-            transaction.state,
-        );
-    }
     native.validate_context()?;
     if let Some(reason) = binding.validate(request.context())? {
         return Ok(unavailable(reason));
@@ -350,7 +336,12 @@ fn probe_period_inner(
         request_digest: request.digest(),
         executed_transactions: (request.snapshot().transactions().len() + system.len()) as u64,
         system_transactions: system,
-        results_digest: hash(&results.out()),
+        results_digest: result_digest(
+            request.digest(),
+            completed
+                .iter()
+                .map(|tx| (&tx.transaction, &tx.result, tx.state)),
+        ),
     })
 }
 

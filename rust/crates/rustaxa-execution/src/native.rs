@@ -14,6 +14,8 @@ use rustaxa_evm::contracts::{
     NativeInvocationResult, NativeJournalRead, NativePortError,
 };
 
+use rustaxa_evm::simulation::{CorrectedSimulationNative, SimulationBinding};
+
 mod conversion;
 mod read_recording;
 #[cfg(test)]
@@ -100,9 +102,19 @@ impl<B: NativeBackend> NativePortCore<B> {
 
 /// Native port with private pending-period state and no publication authority.
 /// The caller must drop the complete candidate on a driver hard error.
+///
+/// Corrected simulation requires a port bound to an authenticated checkpoint.
+/// A plain probe cannot supply that binding.
+///
+/// ```compile_fail,E0277
+/// use rustaxa_evm::simulation::CorrectedSimulationNative;
+/// use rustaxa_execution::native::ProbeNativeExecutionPort;
+///
+/// fn require_binding<P: CorrectedSimulationNative>() {}
+/// require_binding::<ProbeNativeExecutionPort<'_>>();
+/// ```
 pub struct ProbeNativeExecutionPort<'a> {
     core: NativePortCore<ProbeBackend<'a>>,
-    simulation_binding: Option<rustaxa_evm::simulation::SimulationBinding>,
 }
 
 impl<'a> ProbeNativeExecutionPort<'a> {
@@ -110,7 +122,6 @@ impl<'a> ProbeNativeExecutionPort<'a> {
     pub fn new(probe: FinalChainNativeExecutionProbe<'a>) -> Self {
         Self {
             core: NativePortCore::new(ProbeBackend::Pending(probe)),
-            simulation_binding: None,
         }
     }
 
@@ -120,16 +131,7 @@ impl<'a> ProbeNativeExecutionPort<'a> {
     pub fn historical(probe: FinalChainNativeSimulation<'a>) -> Self {
         Self {
             core: NativePortCore::new(ProbeBackend::Historical(probe)),
-            simulation_binding: None,
         }
-    }
-
-    pub(crate) fn bind_finalized_simulation(
-        mut self,
-        binding: rustaxa_evm::simulation::SimulationBinding,
-    ) -> Self {
-        self.simulation_binding = Some(binding);
-        self
     }
 
     /// Rechecks the detached owner's descriptor and scheduler before use.
@@ -138,11 +140,60 @@ impl<'a> ProbeNativeExecutionPort<'a> {
     }
 }
 
-impl rustaxa_evm::simulation::CorrectedSimulationNative for ProbeNativeExecutionPort<'_> {
-    fn simulation_binding(&self) -> &rustaxa_evm::simulation::SimulationBinding {
-        self.simulation_binding
-            .as_ref()
-            .expect("finalized simulation must carry a binding")
+/// A disposable native port with a required corrected simulation binding.
+pub(crate) struct CorrectedNativeSimulationPort<'a> {
+    port: ProbeNativeExecutionPort<'a>,
+    binding: SimulationBinding,
+}
+
+impl<'a> CorrectedNativeSimulationPort<'a> {
+    /// Takes a fresh native simulation from the same finalized checkpoint as
+    /// the binding. The owner must authenticate the checkpoint and the native
+    /// session before it calls this constructor.
+    pub(crate) fn new(session: FinalChainNativeSimulation<'a>, binding: SimulationBinding) -> Self {
+        Self {
+            port: ProbeNativeExecutionPort::historical(session),
+            binding,
+        }
+    }
+}
+
+impl CorrectedSimulationNative for CorrectedNativeSimulationPort<'_> {
+    fn simulation_binding(&self) -> &SimulationBinding {
+        &self.binding
+    }
+}
+
+impl NativeExecutionPort for CorrectedNativeSimulationPort<'_> {
+    fn correction_stage(&self) -> Option<rustaxa_evm::profile::CorrectionStage> {
+        self.port.correction_stage()
+    }
+    fn input_aliases(
+        &mut self,
+        id: NativeInvocationId,
+    ) -> Result<Vec<rustaxa_evm::contracts::NativeInputAlias>, NativePortError> {
+        self.port.input_aliases(id)
+    }
+    fn input_mutations(
+        &mut self,
+        id: NativeInvocationId,
+    ) -> Result<Vec<rustaxa_evm::contracts::NativeInputMutation>, NativePortError> {
+        self.port.input_mutations(id)
+    }
+    fn prepare(
+        &mut self,
+        invocation: &NativeInvocation,
+        journal: &dyn NativeJournalRead,
+    ) -> Result<NativeGasQuote, NativePortError> {
+        self.port.prepare(invocation, journal)
+    }
+    fn invoke(
+        &mut self,
+        invocation: &NativeInvocation,
+        quote: NativeGasQuote,
+        journal: &dyn NativeJournalRead,
+    ) -> Result<NativeInvocationResult, NativePortError> {
+        self.port.invoke(invocation, quote, journal)
     }
 }
 

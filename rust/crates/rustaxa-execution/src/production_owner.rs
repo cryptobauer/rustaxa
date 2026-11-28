@@ -209,6 +209,7 @@ impl ProductionApplication {
     /// Executes an exact candidate's ordered transactions under one current
     /// owner read scope. The result has no effect or publication authority.
     /// Only a reached malformed proof produces a deterministic invalid result.
+    #[cfg(feature = "production_integration_test")]
     pub fn check_candidate_transactions(
         &self,
         block_rlp: &[u8],
@@ -220,6 +221,7 @@ impl ProductionApplication {
     }
 
     /// Computes a private transition. This entry cannot publish or authorize a vote.
+    #[cfg(feature = "production_integration_test")]
     pub fn prepare_transition(
         &self,
         block_rlp: &[u8],
@@ -232,6 +234,7 @@ impl ProductionApplication {
         )
     }
     /// Computes with an admitted current certificate. The result cannot publish.
+    #[cfg(feature = "production_integration_test")]
     pub fn prepare_certified_transition(
         &self,
         block_rlp: &[u8],
@@ -249,6 +252,7 @@ impl ProductionApplication {
     }
 
     /// Computes complete checked evidence. The result cannot publish.
+    #[cfg(feature = "production_integration_test")]
     pub fn prepare_verified_certified_transition(
         &self,
         block_rlp: &[u8],

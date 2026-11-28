@@ -367,6 +367,7 @@ pub(crate) fn check_candidate_transactions(
     concrete: ConcreteTransitionBuilder<'_>,
     session: FinalChainPreparedNativeSession,
 ) -> Result<rustaxa_consensus::pbft_execution_validation::PbftExecutionValidation> {
+    use crate::result_codec::result_digest;
     use rustaxa_consensus::pbft_execution_validation::{
         PbftExecutionHardError, PbftExecutionValidation,
     };
@@ -386,31 +387,18 @@ pub(crate) fn check_candidate_transactions(
             });
         }
     };
-    let mut results = rlp::RlpStream::new_list(4);
-    results
-        .append(&b"rustaxa-pbft-probe-results".as_slice())
-        .append(&1_u8)
-        .append(&request_digest.as_slice())
-        .begin_list(phase.transactions.len());
-    for transaction in &phase.transactions {
-        crate::result_codec::append_result(
-            &mut results,
-            &transaction.transaction,
-            &transaction.result,
-            transaction.state,
-        );
-    }
     let executed_transactions = u64::try_from(phase.transactions.len())?;
-    use tiny_keccak::{Hasher, Keccak};
-    let mut hash = Keccak::v256();
-    let mut results_digest = [0; 32];
-    hash.update(&results.out());
-    hash.finalize(&mut results_digest);
     Ok(PbftExecutionValidation::Valid {
         request_digest,
         executed_transactions,
         system_transactions: phase.system_transactions,
-        results_digest,
+        results_digest: result_digest(
+            request_digest,
+            phase
+                .transactions
+                .iter()
+                .map(|tx| (&tx.transaction, &tx.result, tx.state)),
+        ),
     })
 }
 
