@@ -1,4 +1,5 @@
 use crate::codec::rlp::pbft::SignedPbftBlockRlp;
+use crate::crypto::keccak256;
 use crate::final_chain::{
     BlockHeaderContext, DposTokenAmount, FinalChainBlockHeader, FinalChainBlockNumber,
     FinalChainLogBloom, StoredFinalChainBlockHeader,
@@ -7,7 +8,6 @@ use crate::pbft::PbftBlockMetadata;
 use anyhow::Result;
 use ethereum_types::{H160, H256, U256};
 use rlp::{Rlp, RlpStream};
-use tiny_keccak::{Hasher, Keccak};
 
 const STORED_HEADER_PARENT_HASH_POS: usize = 0;
 const STORED_HEADER_STATE_ROOT_POS: usize = 1;
@@ -249,14 +249,6 @@ fn encode_ethereum_header_hash_input(
     stream.append(&zero_hash);
     stream.append(&zero_nonce.as_slice());
     stream.out().to_vec()
-}
-
-fn keccak256(data: &[u8]) -> H256 {
-    let mut hasher = Keccak::v256();
-    hasher.update(data);
-    let mut output = [0u8; 32];
-    hasher.finalize(&mut output);
-    H256::from(output)
 }
 
 #[cfg(test)]

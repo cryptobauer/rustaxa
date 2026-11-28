@@ -1,3 +1,7 @@
+//! Taraxa protocol decisions, consensus services and native FinalChain state.
+//! Application ports carry signing, transport and execution effects to their
+//! owners. Storage-backed services coordinate publication and recovery.
+
 pub mod concrete_state_projection;
 pub mod consensus_application;
 pub mod consensus_application_runtime;

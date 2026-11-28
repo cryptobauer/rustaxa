@@ -1,6 +1,7 @@
 //! Pillar blocks, validator vote-count changes, and their canonical encodings.
 
-use super::{WORD_SIZE, keccak256, u64_word, u256_word};
+use super::{WORD_SIZE, u64_word, u256_word};
+use crate::crypto::keccak256;
 use anyhow::{Context, Result, bail, ensure};
 use ethereum_types::{H160, H256, U256};
 use rlp::{Rlp, RlpStream};

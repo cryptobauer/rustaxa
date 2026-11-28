@@ -7,10 +7,10 @@
 //! Typed/EIP-2718 transactions are intentionally unsupported because the C++
 //! transaction class also rejects them in this code path.
 
+use crate::crypto::{keccak256, recover_address};
 use anyhow::{Context, Result, ensure};
 use ethereum_types::{H160, H256, U256};
 use rlp::{Rlp, RlpStream};
-use tiny_keccak::{Hasher, Keccak};
 
 const LEGACY_TRANSACTION_FIELDS: usize = 9;
 const TX_GAS: u64 = 21_000;
@@ -168,6 +168,7 @@ fn decode_legacy_transaction(
         SenderMode::Recover => recover_sender(&rlp, v, r, s)?,
     };
 
+    let intrinsic_gas_covered = intrinsic_gas_covered(&data, receiver.is_none(), gas);
     Ok(LegacyTransactionEnvelope {
         rlp: rlp_bytes.to_vec(),
         hash: keccak256(rlp_bytes),
@@ -176,11 +177,11 @@ fn decode_legacy_transaction(
         gas,
         receiver,
         value,
-        data: data.clone(),
+        data,
         chain_id,
         sender,
         signature_valid,
-        intrinsic_gas_covered: intrinsic_gas_covered(&data, receiver.is_none(), gas),
+        intrinsic_gas_covered,
     })
 }
 
@@ -296,19 +297,6 @@ fn signature_hash(rlp: &Rlp<'_>, chain_id: Option<U256>) -> Result<H256> {
     Ok(keccak256(&stream.out()))
 }
 
-fn recover_address(signature: &[u8; 65], message_hash: &H256) -> Option<H160> {
-    use k256::ecdsa::{RecoveryId, Signature, VerifyingKey};
-
-    let recovery_id = RecoveryId::try_from(signature[64]).ok()?;
-    let signature = Signature::try_from(&signature[..64]).ok()?;
-    let recovered_key =
-        VerifyingKey::recover_from_prehash(message_hash.as_bytes(), &signature, recovery_id)
-            .ok()?;
-    let uncompressed = recovered_key.to_encoded_point(false);
-    let pubkey_hash = keccak256(&uncompressed.as_bytes()[1..]);
-    Some(H160::from_slice(&pubkey_hash.as_bytes()[12..]))
-}
-
 fn intrinsic_gas_covered(data: &[u8], is_contract_creation: bool, gas_limit: u64) -> bool {
     intrinsic_gas(data, is_contract_creation)
         .map(|required| required <= gas_limit)
@@ -342,14 +330,6 @@ pub fn intrinsic_gas(data: &[u8], is_contract_creation: bool) -> Result<u64> {
         )
         .ok_or_else(|| anyhow::anyhow!("legacy transaction zero intrinsic gas overflow"))?;
     Ok(gas)
-}
-
-fn keccak256(data: &[u8]) -> H256 {
-    let mut output = [0u8; 32];
-    let mut hasher = Keccak::v256();
-    hasher.update(data);
-    hasher.finalize(&mut output);
-    H256::from(output)
 }
 
 #[cfg(test)]

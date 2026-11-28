@@ -1,8 +1,10 @@
+//! Signed PBFT block linkage and proposer metadata from canonical RLP.
+
+use crate::crypto::{keccak256, recover_address};
 use crate::pbft::{PbftBlockLink, PbftBlockMetadata};
 use anyhow::{Result, anyhow};
-use ethereum_types::{H160, H256};
+use ethereum_types::H160;
 use rlp::{Rlp, RlpStream};
-use tiny_keccak::{Hasher, Keccak};
 
 const PBFT_PERIOD_POS: usize = 4;
 const PBFT_TIMESTAMP_POS: usize = 5;
@@ -10,10 +12,12 @@ const PBFT_EXTRA_DATA_POS: usize = 7;
 const PBFT_PREV_HASH_POS: usize = 0;
 const PBFT_PIVOT_DAG_HASH_POS: usize = 1;
 
+/// Borrowed signed PBFT block bytes for linkage or proposer metadata decoding.
 #[derive(Debug, Clone, Copy)]
 pub struct SignedPbftBlockRlp<'a>(&'a [u8]);
 
 impl<'a> SignedPbftBlockRlp<'a> {
+    /// Wraps block bytes for validation by the selected decoder.
     pub fn new(bytes: &'a [u8]) -> Self {
         Self(bytes)
     }
@@ -53,7 +57,7 @@ fn decode_signed_block_link_rlp(rlp: &Rlp<'_>) -> Result<PbftBlockLink> {
 
 fn decode_signed_block_metadata_rlp(rlp: &Rlp<'_>) -> Result<PbftBlockMetadata> {
     let item_count = rlp.item_count()?;
-    let author = recover_signed_block_author(rlp.as_raw())
+    let author = recover_signed_block_author(rlp, item_count)
         .ok_or_else(|| anyhow!("could not recover PBFT block proposer"))?;
     let extra_data = if item_count == 9 {
         rlp.at(PBFT_EXTRA_DATA_POS)?.data()?.to_vec()
@@ -69,52 +73,26 @@ fn decode_signed_block_metadata_rlp(rlp: &Rlp<'_>) -> Result<PbftBlockMetadata> 
     })
 }
 
-fn recover_signed_block_author(block_rlp: &[u8]) -> Option<H160> {
-    let rlp = Rlp::new(block_rlp);
-    let item_count = rlp.item_count().ok()?;
+fn recover_signed_block_author(rlp: &Rlp<'_>, item_count: usize) -> Option<H160> {
     if item_count < 8 {
         return None;
     }
 
     let signature: Vec<u8> = rlp.val_at(item_count - 1).ok()?;
+    let signature = signature.as_slice().try_into().ok()?;
     let mut unsigned_stream = RlpStream::new_list(item_count - 1);
     for i in 0..item_count - 1 {
         unsigned_stream.append_raw(rlp.at(i).ok()?.as_raw(), 1);
     }
     let message_hash = keccak256(&unsigned_stream.out());
 
-    recover_address(&signature, &message_hash)
-}
-
-fn recover_address(signature: &[u8], message_hash: &H256) -> Option<H160> {
-    use k256::ecdsa::{RecoveryId, Signature, VerifyingKey};
-
-    if signature.len() != 65 {
-        return None;
-    }
-
-    let recovery_id = RecoveryId::try_from(signature[64]).ok()?;
-    let signature = Signature::try_from(&signature[..64]).ok()?;
-    let recovered_key =
-        VerifyingKey::recover_from_prehash(message_hash.as_bytes(), &signature, recovery_id)
-            .ok()?;
-    let uncompressed = recovered_key.to_encoded_point(false);
-    let pubkey_hash = keccak256(&uncompressed.as_bytes()[1..]);
-
-    Some(H160::from_slice(&pubkey_hash.as_bytes()[12..]))
-}
-
-fn keccak256(data: &[u8]) -> H256 {
-    let mut hasher = Keccak::v256();
-    hasher.update(data);
-    let mut output = [0u8; 32];
-    hasher.finalize(&mut output);
-    H256::from(output)
+    recover_address(signature, &message_hash)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ethereum_types::H256;
     use k256::ecdsa::SigningKey;
 
     fn append_pbft_fields_without_extra(stream: &mut RlpStream, period: u64, timestamp: u64) {

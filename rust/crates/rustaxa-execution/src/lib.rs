@@ -1,6 +1,7 @@
-//! Rust execution computation and consensus validation adapters.
-//!
-//! Probe capabilities cannot commit or publish either state store.
+//! Ordered period execution and application services for the native node.
+//! The production owner binds consensus, EVM execution and paired storage,
+//! then provides admission, queries, publication and recovery. Test probes can
+//! compute candidate results without publishing them.
 
 #[cfg(any(test, feature = "production_integration_test"))]
 pub mod fixtures;

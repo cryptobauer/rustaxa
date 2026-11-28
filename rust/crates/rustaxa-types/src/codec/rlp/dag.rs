@@ -1,6 +1,24 @@
+//! Standalone DAG block and finalized DAG bundle RLP.
+
 use crate::dag::DagBlock;
 use anyhow::{Result, bail};
-use rlp::{DecoderError, Rlp};
+use rlp::{DecoderError, Rlp, RlpStream};
+
+/// Encodes the unsigned DAG block with its ordered transaction hashes.
+///
+/// The sequence includes the gas estimate and matches the signing layout
+/// used by C++ `DagBlock::sha3(false)`.
+pub(crate) fn encode_dag_block_signing_payload(block: &DagBlock) -> Vec<u8> {
+    let mut stream = RlpStream::new_list(7);
+    stream.append(&block.pivot);
+    stream.append(&block.level);
+    stream.append(&block.timestamp);
+    stream.append(&block.vdf);
+    stream.append_list(&block.tips);
+    stream.append_list(&block.transactions);
+    stream.append(&block.gas_estimation);
+    stream.out().to_vec()
+}
 
 /// Canonical eight-field DAG block RLP bytes.
 #[derive(Debug, Clone, Copy)]

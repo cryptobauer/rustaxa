@@ -4,7 +4,7 @@ Baseline `fb47bcde8` contains eight workspace crates. Preserve canonical encodin
 
 ## Milestones
 
-- [ ] **M1 — Architecture and API review.** Map normal and development dependencies, exported items, CXX entry points, features, and callers. Review crate ownership before selecting internal changes. Record exceptions and compatibility checks.
+- [x] **M1 — Architecture and API review.** Map normal and development dependencies, exported items, CXX entry points, features, and callers. Review crate ownership before selecting internal changes. Record exceptions and compatibility checks.
 - [ ] **M2 — Foundations.** Review types and codecs, VDF/VRF primitives and native configuration separately. Consolidate repeated rules at the lowest existing owner. Exercise canonical vectors and invalid inputs.
 - [ ] **M3 — Persistence and protocol.** Review storage and consensus one at a time. Trace publication, restart, historical reads, validation and state ownership. Keep persistent bytes and rejection behavior stable.
 - [ ] **M4 — EVM and application execution.** Review EVM rules and the production execution owner separately. Trace journal effects, ordered transitions, host services and fixture-only APIs. Verify gas, execution results and restart.
@@ -27,3 +27,17 @@ Baseline `fb47bcde8` contains eight workspace crates. Preserve canonical encodin
 ## Work method
 
 Use the API reviewer for cross-crate contracts, Rust engineers for module inventories and implementation, and an independent reviewer for integration. Review all eight crates first. For each crate, record the chosen change, retained boundaries, callers and validation. Stage and commit distinct batches with the repository hook. Detailed inventories and test logs are under `/home/devbox/artifacts/rustaxa-cleanup/crate-contracts/`.
+
+## Dependency and public API review
+
+The production graph is acyclic. Types, VDF and native-config have no workspace dependencies. Storage and EVM each depend on types. Consensus depends on types, storage, VDF and native-config. Execution composes consensus, EVM, types, storage and native-config. Bridge depends on execution, consensus, storage, types and native-config. EVM tests additionally open storage and use consensus fixtures. Execution tests enable the synthetic fixtures on its consensus and storage dependencies.
+
+| Interface reviewed | Decision |
+| --- | --- |
+| Domain models and codecs | Keep domain-specific signing preimages, RLP shapes and errors with their owners. Centralize the identical Keccak-256 primitive and reuse it in producers. |
+| Proofs and configuration | Keep VRF/VDF encoding, verification order and the native selected-config capability. Share proof mechanics and transfer the already-owned bootstrap data into startup. |
+| Storage and consensus | Keep raw storage access for repository and diagnostic consumers. Give FinalChain publication one input shape and distinguish preparation from commit. Use typed repository operations for PBFT finalization. Preserve public consensus import paths used by applications and replay tools. |
+| EVM and execution | Keep transaction, system-call and trace semantics distinct. Centralize common admission and stateless dispatch. Require the corrected simulation binding at construction. Separate fixture preparation from production clients. |
+| Native boundary | C++ consumes generated headers from two archive roles. Keep the CXX signatures, opaque handles and selected-config validation. Make consensus compute published vote admission facts for both native and bridge consumers. |
+
+The baseline API inventory covers public declarations, inherent methods, trait implementations, reexports, feature gates and generated CXX signatures. Visibility alone does not establish reachability. The review also traced production imports, development consumers, replay tools and native call sites. The detailed records are in `api-inspection/`, `foundations.md`, `state.md`, `machine.md` and `interop.md` under the evidence directory.

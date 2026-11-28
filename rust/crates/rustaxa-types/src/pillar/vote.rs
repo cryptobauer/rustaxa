@@ -1,6 +1,7 @@
 //! Pillar votes, signature recovery, and the shared-fields RLP bundle.
 
-use super::{WORD_SIZE, keccak256, u64_word, u256_word};
+use super::{WORD_SIZE, u64_word, u256_word};
+use crate::crypto::{keccak256, recover_address};
 use anyhow::{Result, bail, ensure};
 use ethereum_types::{H160, H256, U256};
 use rlp::{Rlp, RlpStream};
@@ -230,20 +231,4 @@ fn expand_compact_signature(compact_signature: &[u8]) -> Result<[u8; SIGNATURE_S
     signature[64] = signature[WORD_SIZE] >> 7;
     signature[WORD_SIZE] &= 0x7f;
     Ok(signature)
-}
-
-fn recover_address(signature: &[u8; SIGNATURE_SIZE], message_hash: &H256) -> Option<H160> {
-    use k256::ecdsa::{RecoveryId, Signature, VerifyingKey};
-
-    if signature[64] > 3 {
-        return None;
-    }
-    let recovery_id = RecoveryId::try_from(signature[64]).ok()?;
-    let signature = Signature::try_from(&signature[..64]).ok()?;
-    let recovered_key =
-        VerifyingKey::recover_from_prehash(message_hash.as_bytes(), &signature, recovery_id)
-            .ok()?;
-    let uncompressed = recovered_key.to_encoded_point(false);
-    let public_key_hash = keccak256(&uncompressed.as_bytes()[1..]);
-    Some(H160::from_slice(&public_key_hash.as_bytes()[12..]))
 }

@@ -1,4 +1,5 @@
-use super::{PillarBlock, PillarVote, ValidatorVoteCountChange, WORD_SIZE, keccak256};
+use super::{PillarBlock, PillarVote, ValidatorVoteCountChange, WORD_SIZE};
+use crate::crypto::keccak256;
 use ethereum_types::{H160, H256};
 
 mod block;

@@ -1,7 +1,6 @@
-//! Taraxa EVM execution backend.
-//!
-//! The execution crate uses the interpreter, journal and transaction rules for
-//! ordered period execution, gas estimation and simulation.
+//! Taraxa EVM execution, transaction admission rules and journaled state changes.
+//! Callers supply the state view and execution profile for a transaction,
+//! simulation or trace. They own durable publication of the resulting state.
 
 pub mod bls;
 mod borrowed_memory;

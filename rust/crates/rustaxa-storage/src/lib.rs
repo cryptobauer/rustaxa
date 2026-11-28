@@ -1,3 +1,7 @@
+//! RocksDB repositories, concrete-state views and durable publication for Taraxa.
+//! Repository and transition APIs own key encoding, write batches and recovery
+//! metadata. Their readers expose stored values at the requested scope or height.
+
 pub mod application_control;
 mod concrete_state;
 mod config;

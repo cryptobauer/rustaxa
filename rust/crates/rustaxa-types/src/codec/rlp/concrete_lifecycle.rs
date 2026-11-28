@@ -5,18 +5,14 @@
 //! or noncanonical bytes; it does not authorize bootstrap, execution or publication.
 
 use crate::concrete_lifecycle::*;
+use crate::crypto::keccak256;
 use anyhow::ensure;
 use rlp::{Rlp, RlpStream};
-use tiny_keccak::{Hasher, Keccak};
 
 /// Computes Keccak-256 over the supplied projection, provenance, or marker bytes.
 /// Empty input is permitted; this does not validate the input's encoding.
 pub fn concrete_state_bytes_digest(bytes: &[u8]) -> [u8; 32] {
-    let mut hasher = Keccak::v256();
-    hasher.update(bytes);
-    let mut digest = [0; 32];
-    hasher.finalize(&mut digest);
-    digest
+    keccak256(bytes).0
 }
 
 /// Encodes slot identities in the existing catalog's RLP list-of-pairs shape.

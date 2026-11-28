@@ -1,8 +1,6 @@
-//! Rust implementations of Taraxa VDF, VRF, and VDF/VRF sortition primitives.
-//!
-//! The crate keeps compatibility-oriented modules separate from low-level
-//! puzzle/prover/verifier code so native consensus can own proof execution
-//! without depending on storage or unrelated orchestration.
+//! Taraxa VDF and VRF proof generation, verification and sortition.
+//! The public adapters preserve protocol proof encodings and difficulty
+//! calculations. Consensus supplies the input bytes and selected parameters.
 
 pub mod config;
 pub mod hash;

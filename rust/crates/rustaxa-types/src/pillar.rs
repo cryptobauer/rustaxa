@@ -1,8 +1,7 @@
 //! Pillar blocks, votes, and compatibility records used across the node.
 
 use anyhow::{Result, ensure};
-use ethereum_types::{H256, U256};
-use tiny_keccak::{Hasher, Keccak};
+use ethereum_types::U256;
 
 mod block;
 mod data;
@@ -32,12 +31,4 @@ fn u64_word(word: &[u8]) -> Result<u64> {
     let mut low = [0u8; 8];
     low.copy_from_slice(&word[WORD_SIZE - 8..]);
     Ok(u64::from_be_bytes(low))
-}
-
-fn keccak256(data: &[u8]) -> H256 {
-    let mut out = [0u8; WORD_SIZE];
-    let mut hasher = Keccak::v256();
-    hasher.update(data);
-    hasher.finalize(&mut out);
-    H256(out)
 }

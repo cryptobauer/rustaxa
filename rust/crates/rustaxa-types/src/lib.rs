@@ -1,6 +1,11 @@
+//! Domain values shared by the Taraxa protocol, execution and persistence crates.
+//! Codecs define the canonical bytes used for hashing, signing and storage.
+//! Decoders and checked constructors report invalid representations to callers.
+
 pub mod codec;
 pub mod concrete_lifecycle;
 pub mod concrete_state;
+mod crypto;
 pub mod dag;
 pub mod final_chain;
 pub mod native_code;
@@ -8,6 +13,7 @@ pub mod pbft;
 pub mod pillar;
 pub mod transaction;
 
+pub use crypto::keccak256;
 pub use dag::DagBlock;
 pub use final_chain::{
     Account, BlockHeaderContext, DposTokenAmount, DposTokenAmountLengthError,

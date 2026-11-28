@@ -1,4 +1,7 @@
-//! Immutable selected native configuration. This source is not network approval.
+//! Immutable configuration selected by the native application.
+//! Binding a native configuration checks its source and schema and returns a
+//! snapshot for Rust startup. Network selection belongs to the caller.
+
 use anyhow::{Result, ensure};
 
 pub use ffi::{

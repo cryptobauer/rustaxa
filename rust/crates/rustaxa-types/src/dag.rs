@@ -1,7 +1,8 @@
+use crate::codec::rlp::dag::encode_dag_block_signing_payload;
+use crate::crypto::{keccak256, recover_address};
 use ethereum_types::{H160, H256};
-use rlp::RlpStream;
-use tiny_keccak::{Hasher, Keccak};
 
+/// The canonical DAG block fields used for validation and sender recovery.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DagBlock {
     pub pivot: H256,
@@ -21,7 +22,7 @@ impl DagBlock {
     /// included, matching C++ `DagBlock::sha3(false)`. This is the message signed by DAG block proposers and the message
     /// used to recover the proposer address from `signature`.
     pub fn signing_hash(&self) -> H256 {
-        keccak256(&self.rlp_without_signature())
+        keccak256(&encode_dag_block_signing_payload(self))
     }
 
     /// Recovers the DAG block proposer address from the stored recoverable ECDSA signature.
@@ -32,39 +33,6 @@ impl DagBlock {
     pub fn recover_sender(&self) -> Option<H160> {
         recover_address(&self.signature, &self.signing_hash())
     }
-
-    fn rlp_without_signature(&self) -> Vec<u8> {
-        let mut stream = RlpStream::new_list(7);
-        stream.append(&self.pivot);
-        stream.append(&self.level);
-        stream.append(&self.timestamp);
-        stream.append(&self.vdf);
-        stream.append_list(&self.tips);
-        stream.append_list(&self.transactions);
-        stream.append(&self.gas_estimation);
-        stream.out().to_vec()
-    }
-}
-
-fn keccak256(data: &[u8]) -> H256 {
-    let mut out = [0u8; 32];
-    let mut hasher = Keccak::v256();
-    hasher.update(data);
-    hasher.finalize(&mut out);
-    H256(out)
-}
-
-fn recover_address(signature: &[u8; 65], message_hash: &H256) -> Option<H160> {
-    use k256::ecdsa::{RecoveryId, Signature, VerifyingKey};
-
-    let recovery_id = RecoveryId::try_from(signature[64]).ok()?;
-    let signature = Signature::try_from(&signature[..64]).ok()?;
-    let recovered_key =
-        VerifyingKey::recover_from_prehash(message_hash.as_bytes(), &signature, recovery_id)
-            .ok()?;
-    let uncompressed = recovered_key.to_encoded_point(false);
-    let public_key_hash = keccak256(&uncompressed.as_bytes()[1..]);
-    Some(H160::from_slice(&public_key_hash.as_bytes()[12..]))
 }
 
 #[cfg(test)]
