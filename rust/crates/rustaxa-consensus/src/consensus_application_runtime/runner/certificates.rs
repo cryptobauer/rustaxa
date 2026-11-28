@@ -1,0 +1,348 @@
+//! Dispatches scheduled certificate publication and synced PBFT period processing.
+
+use super::*;
+
+impl ConsensusApplicationRuntime {
+    pub(super) fn run_certified_block<S, T, E, O>(
+        &self,
+        generation: u64,
+        session: &RuntimeSessionGuard<'_>,
+        action_scope: &mut Option<ApplicationOperationScope<'_>>,
+        rejected_certificate: &mut Option<(u64, u64, ethereum_types::H256)>,
+        services: &ConsensusRuntimeServices<'_>,
+        ports: &FinalizationPorts<'_, S, T, E, O>,
+    ) -> Result<RuntimeActionFlow>
+    where
+        S: ConsensusSigningPort,
+        T: ConsensusTransportPort,
+        E: ConsensusExecutionPort,
+        O: ConsensusObserverPort,
+    {
+        let &ConsensusRuntimeServices {
+            pbft,
+            dag: dag_transaction,
+            final_chain,
+        } = services;
+        let &FinalizationPorts {
+            signer,
+            transport,
+            evm,
+            observer,
+        } = ports;
+        let live = { pbft.manager_snapshot() };
+        let result = match {
+            let __scope_arg_0_2 = TwoTPlusOneVotedBlockType::CertVotedBlock;
+            let __scope_arg_0_1 = live.round;
+            let __scope_arg_0_0 = live.period;
+            let _operation = self.composition.mutation()?;
+            pbft.verified_votes_get_two_t_plus_one_voted_block_payloads(
+                __scope_arg_0_0,
+                __scope_arg_0_1,
+                __scope_arg_0_2,
+            )
+        }? {
+            None => PbftManagerRuntimeActionResultCode::NoProgressContinue,
+            Some(certified)
+                if *rejected_certificate
+                    == Some((live.period, live.round, certified.block_hash)) =>
+            {
+                PbftManagerRuntimeActionResultCode::NoProgressContinue
+            }
+            Some(certified) => {
+                match {
+                    let __scope_arg_0_1 = certified.block_hash;
+                    let __scope_arg_0_0 = live.period;
+                    let _operation = self.composition.mutation()?;
+                    pbft.proposed_block(__scope_arg_0_0, __scope_arg_0_1)
+                } {
+                    None => PbftManagerRuntimeActionResultCode::NoProgressContinue,
+                    Some(proposed) if action_scope.is_some() => {
+                        let owner_generation = action_scope
+                            .as_ref()
+                            .and_then(|scope| scope.generation())
+                            .context("PRODUCTION_CERTIFICATE_SCOPE_REQUIRED")?;
+                        session.discard()?;
+                        drop(action_scope.take());
+                        let result = evm.publish_scheduled_certificate(ScheduledCertificate {
+                            period: live.period,
+                            round: live.round,
+                            block_rlp: &proposed.block_rlp,
+                            votes: &certified.votes,
+                            owner_generation,
+                        });
+                        let published = match result {
+                            Ok(value) => value,
+                            Err(error) if error.is::<ScheduledCertificateRejected>() => {
+                                *rejected_certificate =
+                                    Some((live.period, live.round, certified.block_hash));
+                                return Ok(RuntimeActionFlow::Restart);
+                            }
+                            Err(error) => return Err(error),
+                        };
+                        if published {
+                            self.observe_production_publication(
+                                generation,
+                                live.period,
+                                pbft,
+                                final_chain,
+                                observer,
+                            );
+                        }
+                        if !published || self.composition.has_live_production_successor() {
+                            return Ok(RuntimeActionFlow::Restart);
+                        }
+                        return Ok(RuntimeActionFlow::Exit(ConsensusRunExit {
+                            generation,
+                            reason: ConsensusRunReason::Completed,
+                        }));
+                    }
+                    Some(proposed) if !proposed.is_valid => {
+                        PbftManagerRuntimeActionResultCode::NoProgressContinue
+                    }
+                    Some(proposed) => {
+                        self.composition
+                            .require_execution_plan("certified preparation before writes")?;
+                        let (request, prepared) = prepare_certified_pbft_application_finalization(
+                            pbft,
+                            dag_transaction,
+                            final_chain,
+                            proposed.block_rlp,
+                            certified
+                                .votes
+                                .into_iter()
+                                .map(|vote| vote.vote_rlp)
+                                .collect(),
+                            // The application root advances the PBFT period as
+                            // soon as this exact leaf reports success. Waiting
+                            // here preserves the legacy finalization barrier
+                            // without reintroducing a manager-shaped wait port.
+                            true,
+                        )?;
+                        self.observe_finalized_pillar(
+                            generation,
+                            prepared.pillar_observation.as_ref(),
+                            observer,
+                        );
+                        if self.drive_application_finalization(
+                            generation,
+                            &request,
+                            prepared.step,
+                            ConsensusRuntimeServices {
+                                pbft,
+                                dag: dag_transaction,
+                                final_chain,
+                            },
+                            FinalizationPorts {
+                                signer,
+                                transport,
+                                evm,
+                                observer,
+                            },
+                        )? {
+                            PbftManagerRuntimeActionResultCode::ProgressRestartLoop
+                        } else {
+                            PbftManagerRuntimeActionResultCode::NoProgressContinue
+                        }
+                    }
+                }
+            }
+        };
+        Ok(RuntimeActionFlow::Report(result))
+    }
+
+    pub(super) fn run_synced_blocks<P, S, T, E, O>(
+        &self,
+        generation: u64,
+        session: &RuntimeSessionGuard<'_>,
+        action_scope: &mut Option<ApplicationOperationScope<'_>>,
+        services: &ConsensusRuntimeServices<'_>,
+        process: &P,
+        ports: &FinalizationPorts<'_, S, T, E, O>,
+    ) -> Result<RuntimeActionFlow>
+    where
+        P: ConsensusProcessPort,
+        S: ConsensusSigningPort,
+        T: ConsensusTransportPort,
+        E: ConsensusExecutionPort,
+        O: ConsensusObserverPort,
+    {
+        let &ConsensusRuntimeServices {
+            pbft,
+            dag: dag_transaction,
+            final_chain,
+        } = services;
+        let &FinalizationPorts {
+            signer,
+            transport,
+            evm,
+            observer,
+        } = ports;
+        let result = if matches!(self.composition, ApplicationComposition::Production(_)) {
+            let queue = pbft.certified_sync_front();
+            if let Some(queue) = queue {
+                session.discard()?;
+                drop(action_scope.take());
+                let leaves = RuntimeSyncedLeaves {
+                    runtime: self,
+                    generation,
+                    pbft,
+                    final_chain,
+                    process,
+                    signer,
+                    transport,
+                };
+                let mutation = || {
+                    let operation = self.composition.mutation()?;
+                    if !pbft.sync_front_matches(&queue) {
+                        return Err(crate::ScheduledCertificateStale.into());
+                    }
+                    Ok(operation)
+                };
+                let accepted = match pbft.admit_synced_period(
+                    queue.clone(),
+                    dag_transaction,
+                    final_chain,
+                    &mut || self.slashing_submitters(final_chain),
+                    &leaves,
+                    mutation,
+                ) {
+                    Ok(accepted) => accepted,
+                    Err(error) if error.is::<crate::ScheduledCertificateStale>() => {
+                        return Ok(RuntimeActionFlow::Restart);
+                    }
+                    Err(error) => return Err(error),
+                };
+                let Some(accepted) = accepted else {
+                    let _operation = self.composition.mutation()?;
+                    if pbft.sync_front_matches(&queue) {
+                        pbft.acknowledge_synced_period(&queue)?;
+                    }
+                    return Ok(RuntimeActionFlow::Restart);
+                };
+                let first = accepted
+                    .current_cert_vote_rlps
+                    .first()
+                    .context("PRODUCTION_SYNC_CERTIFICATE_MISSING")?;
+                let first = inspect_canonical_pbft_vote(first)?;
+                let votes = accepted
+                    .current_cert_vote_rlps
+                    .into_iter()
+                    .map(|vote_rlp| {
+                        let vote = inspect_canonical_pbft_vote(&vote_rlp)?;
+                        Ok(crate::pbft_vote_payload::PbftVotePayloadRecord {
+                            hash: vote.vote_hash,
+                            vote_rlp,
+                        })
+                    })
+                    .collect::<Result<Vec<_>>>()?;
+                let owner_generation = {
+                    let scope = self.composition.callback()?;
+                    if !pbft.sync_front_matches(&queue) {
+                        return Ok(RuntimeActionFlow::Restart);
+                    }
+                    scope
+                        .generation()
+                        .context("PRODUCTION_SYNC_GENERATION_MISSING")?
+                };
+                let selected = ScheduledSyncedCertificate {
+                    queue,
+                    round: first.round,
+                    step: first.step,
+                    votes,
+                    owner_generation,
+                };
+                match evm.publish_synced_certificate(&selected) {
+                    Err(error)
+                        if error.is::<SyncedCertificateRejected>()
+                            || error.is::<crate::ProductionCertificateProofError>() =>
+                    {
+                        let operation = self.composition.mutation()?;
+                        if pbft.sync_front_matches(&selected.queue) {
+                            pbft.clear_period_data_queue();
+                            drop(operation);
+                            leaves.report_malicious_peer(selected.queue.source_peer_id)?;
+                        }
+                    }
+                    Ok(true) => self.observe_production_publication(
+                        generation,
+                        selected.queue.entry_period,
+                        pbft,
+                        final_chain,
+                        observer,
+                    ),
+                    Ok(false) => {}
+                    Err(error) => return Err(error),
+                }
+                return Ok(RuntimeActionFlow::Restart);
+            }
+            PbftManagerRuntimeActionResultCode::StateActionDone
+        } else {
+            let leaves = RuntimeSyncedLeaves {
+                runtime: self,
+                generation,
+                pbft,
+                final_chain,
+                process,
+                signer,
+                transport,
+            };
+            let outcome = match {
+                self.composition
+                    .require_execution_plan("process_synced_pbft_blocks")?;
+                let __scope_arg_0_3 = &leaves;
+                let __scope_arg_0_1 = final_chain;
+                let __scope_arg_0_0 = dag_transaction;
+                let _operation = self.composition.mutation()?;
+                pbft.process_synced_pbft_blocks(
+                    __scope_arg_0_0,
+                    __scope_arg_0_1,
+                    || self.slashing_submitters(final_chain),
+                    __scope_arg_0_3,
+                    |accepted| {
+                        let request = PbftApplicationFinalizationRequest {
+                            period_data_rlp: accepted.period_data_rlp,
+                            current_cert_vote_rlps: accepted.current_cert_vote_rlps,
+                            synchronous: true,
+                        };
+                        let prepared = prepare_pbft_application_finalization(
+                            pbft,
+                            dag_transaction,
+                            final_chain,
+                            request.clone(),
+                        )?;
+                        self.observe_finalized_pillar(
+                            generation,
+                            prepared.pillar_observation.as_ref(),
+                            observer,
+                        );
+                        self.drive_application_finalization(
+                            generation,
+                            &request,
+                            prepared.step,
+                            ConsensusRuntimeServices {
+                                pbft,
+                                dag: dag_transaction,
+                                final_chain,
+                            },
+                            FinalizationPorts {
+                                signer,
+                                transport,
+                                evm,
+                                observer,
+                            },
+                        )
+                    },
+                )
+            } {
+                Ok(outcome) => outcome,
+                Err(error) => return Err(error),
+            };
+            if outcome.finalized_entries > 0 {
+                PbftManagerRuntimeActionResultCode::ProgressRestartLoop
+            } else {
+                PbftManagerRuntimeActionResultCode::StateActionDone
+            }
+        };
+        Ok(RuntimeActionFlow::Report(result))
+    }
+}

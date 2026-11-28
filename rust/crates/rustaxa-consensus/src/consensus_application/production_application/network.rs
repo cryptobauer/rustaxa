@@ -1,0 +1,385 @@
+//! Routes network operations through the production application owner.
+
+use super::*;
+
+impl BoundConsensusApplication {
+    #[doc(hidden)]
+    pub fn network_drain_work(
+        &self,
+        transport_lane: u32,
+        source_payload_id: u64,
+        source_scoped: bool,
+        budget: u32,
+    ) -> Result<NetworkEffectBatch> {
+        let action = self.source.mutation()?;
+        let batch = match self.source.authorize_proposal_egress_drain(
+            action.generation(),
+            transport_lane,
+            source_payload_id,
+            source_scoped,
+        ) {
+            Some(true) => self.core.pbft.network_service().drain_proposal_egress(
+                transport_lane,
+                source_payload_id,
+                budget,
+            )?,
+            Some(false) => {
+                self.core
+                    .pbft
+                    .network_service()
+                    .cancel_proposal_egress_effects(transport_lane, source_payload_id)?;
+                bail!("PRODUCTION_PROPOSAL_EGRESS_DRAIN_STALE");
+            }
+            None => self.core.network_api.drain_work(
+                transport_lane,
+                source_payload_id,
+                source_scoped,
+                budget,
+            )?,
+        };
+        self.source.note_proposal_egress_drain(
+            action.generation(),
+            transport_lane,
+            source_payload_id,
+            source_scoped,
+            &batch,
+        );
+        Ok(batch)
+    }
+    #[doc(hidden)]
+    pub fn network_report_effect_results(
+        &self,
+        results: Vec<NetworkEffectResult>,
+    ) -> Result<NetworkEffectAck> {
+        let action = self.source.mutation()?;
+        let ids: Vec<_> = results.iter().map(|result| result.effect_id).collect();
+        let ack = self.core.network_api.report_effect_results(results)?;
+        self.source
+            .note_proposal_egress_acknowledgement(action.generation(), &ids, &ack);
+        Ok(ack)
+    }
+    #[doc(hidden)]
+    pub fn network_begin_pbft_sync(
+        &self,
+        request: NetworkPbftSyncStartRequest,
+    ) -> Result<NetworkPbftSyncStartOutcome> {
+        let _action = self.source.mutation()?;
+        self.core.network_api.begin_pbft_sync(request)
+    }
+    #[doc(hidden)]
+    pub fn network_ingest_status_packet(
+        &self,
+        request: NetworkStatusPacketRequest,
+    ) -> Result<NetworkStatusPacketReport> {
+        let _action = self.source.mutation()?;
+        self.core.network_api.ingest_status_packet(request)
+    }
+    #[doc(hidden)]
+    pub fn network_build_status_packet(
+        &self,
+        request: NetworkStatusPacketBuildRequest,
+    ) -> Result<NetworkStatusPacketBuildOutcome> {
+        let _action = self.source.mutation()?;
+        self.core.network_api.build_status_packet(request)
+    }
+    #[doc(hidden)]
+    pub fn network_apply_pbft_sync_command(
+        &self,
+        request: NetworkPbftSyncCommandRequest,
+    ) -> Result<NetworkPbftSyncCommandOutcome> {
+        let _action = self.source.mutation()?;
+        self.core.network_api.apply_pbft_sync_command(request)
+    }
+    #[doc(hidden)]
+    pub fn network_request_pending_dag_blocks(
+        &self,
+        transport_lane: u32,
+        source_payload_id: u64,
+        facts: NetworkPendingDagBlocksRequestFacts,
+    ) -> Result<NetworkIngressDecision> {
+        let _action = self.source.mutation()?;
+        self.core
+            .network_api
+            .request_pending_dag_blocks(transport_lane, source_payload_id, facts)
+    }
+    #[doc(hidden)]
+    pub fn network_ingest_pbft_vote_packet(
+        &self,
+        request: NetworkConsensusPacketRequest,
+        slashing_submitters: &[SlashingSubmitterIdentity],
+    ) -> Result<NetworkPbftVotePacketReport> {
+        let _action = self.source.mutation()?;
+        self.core
+            .network_api
+            .ingest_pbft_vote_packet(request, slashing_submitters)
+    }
+    #[doc(hidden)]
+    pub fn network_ingest_pbft_votes_bundle_packet(
+        &self,
+        request: NetworkConsensusPacketRequest,
+        slashing_submitters: &[SlashingSubmitterIdentity],
+    ) -> Result<NetworkPbftVotePacketReport> {
+        let _action = self.source.mutation()?;
+        self.core
+            .network_api
+            .ingest_pbft_votes_bundle_packet(request, slashing_submitters)
+    }
+    #[doc(hidden)]
+    pub fn network_ingest_pillar_vote_packet(
+        &self,
+        request: NetworkConsensusPacketRequest,
+    ) -> Result<NetworkPillarVotePacketReport> {
+        let _action = self.source.mutation()?;
+        self.core.network_api.ingest_pillar_vote_packet(request)
+    }
+    #[doc(hidden)]
+    pub fn network_ingest_pillar_votes_bundle_packet(
+        &self,
+        request: NetworkConsensusPacketRequest,
+    ) -> Result<NetworkPillarVotePacketReport> {
+        let _action = self.source.mutation()?;
+        self.core
+            .network_api
+            .ingest_pillar_votes_bundle_packet(request)
+    }
+    #[doc(hidden)]
+    pub fn network_ingest_pbft_next_votes_bundle_request(
+        &self,
+        request: NetworkPbftNextVotesBundlePacketRequest,
+    ) -> Result<NetworkIngressDecision> {
+        let _action = self.source.mutation()?;
+        self.core
+            .network_api
+            .ingest_pbft_next_votes_bundle_request(request)
+    }
+    #[doc(hidden)]
+    pub fn network_ingest_pillar_votes_bundle_request(
+        &self,
+        request: NetworkGetPillarVotesBundlePacketRequest,
+    ) -> Result<NetworkIngressDecision> {
+        let _action = self.source.mutation()?;
+        self.core
+            .network_api
+            .ingest_pillar_votes_bundle_request(request)
+    }
+    #[doc(hidden)]
+    pub fn network_ingest_get_pbft_sync_request(
+        &self,
+        request: NetworkGetPbftSyncRequest,
+    ) -> Result<NetworkIngressDecision> {
+        let _action = self.source.mutation()?;
+        self.core.network_api.ingest_get_pbft_sync_request(request)
+    }
+    #[doc(hidden)]
+    pub fn network_ingest_pbft_blocks_bundle(
+        &self,
+        packet_rlp: &[u8],
+        source_payload_id: u64,
+    ) -> Result<NetworkIngressDecision> {
+        let _action = self.source.mutation()?;
+        self.core
+            .network_api
+            .ingest_pbft_blocks_bundle(packet_rlp, source_payload_id)
+    }
+    #[doc(hidden)]
+    pub fn network_ingest_get_dag_sync_request(
+        &self,
+        context: NetworkGetDagSyncContext,
+        request_rlp: &[u8],
+    ) -> Result<NetworkIngressDecision> {
+        let _action = self.source.mutation()?;
+        self.core
+            .network_api
+            .ingest_get_dag_sync_request(context, request_rlp)
+    }
+    #[doc(hidden)]
+    pub fn network_ingest_transaction_packet(
+        &self,
+        context: NetworkTransactionPacketContext,
+        packet_rlp: &[u8],
+        policy: PublicTransactionSubmissionRequest,
+    ) -> Result<NetworkTransactionPacketReport> {
+        let _action = self.source.mutation()?;
+        self.core
+            .network_api
+            .ingest_transaction_packet(context, packet_rlp, policy)
+    }
+    #[doc(hidden)]
+    pub fn network_ingest_dag_block_packet<E: ConsensusExecutionPort>(
+        &self,
+        context: NetworkDagBlockIngressContext,
+        packet_rlp: &[u8],
+        execution: &E,
+    ) -> Result<NetworkDagBlockIngressReport> {
+        let _action = self.source.mutation()?;
+        self.core
+            .network_api
+            .ingest_dag_block_packet(context, packet_rlp, execution)
+    }
+    #[doc(hidden)]
+    pub fn network_ingest_dag_sync_packet<E: ConsensusExecutionPort>(
+        &self,
+        context: NetworkDagBlockIngressContext,
+        packet_rlp: &[u8],
+        _policy: PublicTransactionSubmissionRequest,
+        execution: &E,
+    ) -> Result<NetworkDagSyncIngressReport> {
+        let _action = self.source.mutation()?;
+        let period = self.core.final_chain.last_block_number()?;
+        let policy = PublicTransactionSubmissionRequest {
+            transaction_rlp: Vec::new(),
+            expected_chain_id: self.source.schedule.chain_id(),
+            last_block_number: period,
+            maximum_gas_limit: self.source.admission.transaction_max_gas.as_u64(),
+            minimum_gas_price: self.source.admission.transaction_min_gas_price,
+            cornus_active: period >= self.source.cornus_period,
+        };
+        self.core.network_api.ingest_dag_sync_packet(
+            context,
+            packet_rlp,
+            policy,
+            execution,
+            Some(period),
+        )
+    }
+    #[doc(hidden)]
+    pub fn network_transaction_gas_price_bid(&self) -> Result<[u8; 32]> {
+        let _action = self.source.mutation()?;
+        self.core.network_api.transaction_gas_price_bid()
+    }
+    #[doc(hidden)]
+    pub fn network_submit_transaction_from_native_state(
+        &self,
+        request: PublicTransactionSubmissionRequest,
+    ) -> Result<PublicTransactionSubmissionReport> {
+        let _action = self.source.mutation()?;
+        self.core
+            .network_api
+            .submit_transaction_from_native_state(request)
+    }
+    #[doc(hidden)]
+    pub fn network_prepare_egress(
+        &self,
+        request: NetworkEgressPrepareRequest,
+    ) -> Result<NetworkEgressPreparation> {
+        let action = self.source.mutation()?;
+        if !proposal_egress::requires_proposal_egress_lease(&request) {
+            return self.core.network_api.prepare_egress(request);
+        }
+        self.source
+            .authorize_proposal_egress_preparation(action.generation(), &request)?;
+        let lane = request.transport_lane;
+        self.core
+            .pbft
+            .network_service()
+            .check_proposal_egress_slot(lane, request.source_payload_id)?;
+        let prepared = self.core.network_api.prepare_egress(request)?;
+        self.source
+            .note_proposal_egress_preparation(action.generation(), prepared.token, lane)?;
+        Ok(prepared)
+    }
+    #[doc(hidden)]
+    pub fn network_plan_egress(
+        &self,
+        request: NetworkEgressPlanRequest,
+    ) -> Result<NetworkIngressDecision> {
+        let action = self.source.mutation()?;
+        if !self
+            .core
+            .pbft
+            .network_service()
+            .proposal_egress_token(request.token)?
+        {
+            return self.core.network_api.plan_egress(request);
+        }
+        self.source
+            .authorize_proposal_egress_plan(action.generation(), request.token)?;
+        let result = self
+            .core
+            .pbft
+            .network_service()
+            .plan_proposal_egress(request)?;
+        self.source.note_proposal_egress_plan(action.generation())?;
+        Ok(result)
+    }
+    #[doc(hidden)]
+    pub fn network_cancel_egress(&self, token: u64) -> Result<bool> {
+        let _action = self.source.mutation()?;
+        self.core.network_api.cancel_egress(token)
+    }
+    #[doc(hidden)]
+    pub fn network_begin_pbft_sync_ingress(
+        &self,
+        packet_rlp: &[u8],
+        source_payload_id: u64,
+        source_peer_id: [u8; 64],
+        sync_generation: u64,
+        _slashing_submitters: Vec<SlashingSubmitterIdentity>,
+    ) -> Result<PbftSyncIngressStep> {
+        let _action = self.source.mutation()?;
+        let correlation = self.core.pbft.network_service().admit_pbft_sync_source(
+            crate::network_api::NetworkPbftSyncSourceRequest {
+                peer_id: source_peer_id,
+                source: crate::network_api::NETWORK_PBFT_SYNC_SOURCE_ACTIVE,
+            },
+        )?;
+        if !correlation.accepted || correlation.generation != sync_generation {
+            return Ok(PbftService::dropped_sync_ingress(
+                source_payload_id,
+                if correlation.accepted {
+                    "PRODUCTION_PBFT_SYNC_GENERATION_CHANGED".into()
+                } else {
+                    correlation.error_code
+                },
+            ));
+        }
+        let submitters = self
+            .core
+            .runtime
+            .slashing_submitters(&self.core.final_chain)?;
+        self.core.network_api.begin_pbft_sync_ingress(
+            packet_rlp,
+            source_payload_id,
+            source_peer_id,
+            sync_generation,
+            submitters,
+        )
+    }
+    #[doc(hidden)]
+    pub fn network_report_pbft_sync_ingress_slashing(
+        &self,
+        proof_hash: H256,
+        transaction_inserted: bool,
+        source: crate::pbft_service::PbftSyncIngressSource,
+    ) -> Result<PbftSyncIngressStep> {
+        let _action = self.source.mutation()?;
+        let correlation = self.core.pbft.network_service().admit_pbft_sync_source(
+            crate::network_api::NetworkPbftSyncSourceRequest {
+                peer_id: source.peer_id,
+                source: crate::network_api::NETWORK_PBFT_SYNC_SOURCE_ACTIVE,
+            },
+        )?;
+        if !correlation.accepted || correlation.generation != source.generation {
+            return Ok(PbftService::dropped_sync_ingress(
+                source.payload_id,
+                "PRODUCTION_PBFT_SYNC_GENERATION_CHANGED",
+            ));
+        }
+        self.core.network_api.report_pbft_sync_ingress_slashing(
+            proof_hash,
+            transaction_inserted,
+            source,
+        )
+    }
+    #[doc(hidden)]
+    pub fn network_report_verified_vote_slashing_transaction_submission(
+        &self,
+        proof_hash: H256,
+        transaction_inserted: bool,
+    ) -> Result<bool> {
+        let _action = self.source.mutation()?;
+        self.core
+            .network_api
+            .report_verified_vote_slashing_transaction_submission(proof_hash, transaction_inserted)
+    }
+}
