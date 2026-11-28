@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 #include <libdevcore/RLP.h>
 
+#include "logger/logger.hpp"
 #include "test_util/test_util.hpp"
 
 namespace taraxa::core_tests {
