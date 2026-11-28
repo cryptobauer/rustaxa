@@ -241,33 +241,3 @@ fn decode_extra_data_presence(block: &Rlp<'_>, field_count: usize) -> Result<(bo
     let pillar_present = pillar_hash.len() == 32;
     Ok((true, pillar_present))
 }
-
-pub(super) fn ensure_single_rlp_value(rlp: &Rlp<'_>, encoded: &[u8], field: &str) -> Result<()> {
-    let payload = rlp.payload_info()?;
-    let encoded_len = payload
-        .header_len
-        .checked_add(payload.value_len)
-        .ok_or_else(|| anyhow!("{field} RLP length overflows"))?;
-    ensure!(
-        encoded_len == encoded.len(),
-        "{field} RLP has trailing bytes or incomplete payload"
-    );
-    Ok(())
-}
-
-pub(super) fn ensure_exact_list_items(rlp: &Rlp<'_>, expected: usize, field: &str) -> Result<()> {
-    ensure!(rlp.is_list(), "{field} must be an RLP list");
-    let payload = rlp.payload_info()?;
-    let mut decoded_len = 0usize;
-    for index in 0..expected {
-        let child = rlp.at(index)?;
-        decoded_len = decoded_len
-            .checked_add(child.as_raw().len())
-            .ok_or_else(|| anyhow!("{field} child length overflows"))?;
-    }
-    ensure!(
-        decoded_len == payload.value_len,
-        "{field} must contain exactly {expected} complete items"
-    );
-    Ok(())
-}

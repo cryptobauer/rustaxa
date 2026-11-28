@@ -1,14 +1,17 @@
-//! Provides deterministic application configuration for downstream boundary tests.
+//! Provides deterministic application configuration for consensus unit tests.
 
 use super::*;
+use crate::dag_service::DagServiceConfig;
+use crate::gas_pricer::GasPricerConfig;
+use crate::sortition::{SortitionConfig, SortitionParams, VdfParams, VrfParams};
+use crate::transaction_service::TransactionServiceConfig;
 
-/// Returns the deterministic native bootstrap shared by downstream boundary tests.
+/// Returns the deterministic native bootstrap shared by consensus unit tests.
 ///
 /// The fixture uses one storage owner and the production bootstrap path. Callers
 /// may vary validators and the DPoS delegation delay; all other consensus inputs
 /// are fixed. This helper does not open storage or publish a partial application.
-#[doc(hidden)]
-pub fn consensus_application_test_bootstrap(
+pub(crate) fn consensus_application_test_bootstrap(
     storage_path: PathBuf,
     genesis_validators: Vec<GenesisValidator>,
     delegation_delay: u64,

@@ -128,8 +128,6 @@ pub struct TransactionPackingStep {
     pub selected: Vec<TransactionPackingSelection>,
     /// Queue/cache effects in original per-estimate application order.
     pub effects: Vec<TransactionPackingEffect>,
-    /// Demotions acknowledged by the bridge during earlier steps of this session.
-    pub acknowledged_demotions: Vec<H256>,
     /// Whether planner policy stopped before exhausting the candidate snapshot.
     pub stopped: bool,
 }
@@ -150,7 +148,6 @@ struct TransactionPackingSession {
     pending_index: usize,
     selected: Vec<TransactionPackingSelection>,
     effects: Vec<TransactionPackingEffect>,
-    acknowledged_demotions: Vec<H256>,
     pending_demotion_acknowledgements: Vec<H256>,
     stopped: bool,
 }
@@ -234,7 +231,6 @@ impl TransactionPackingService {
             pending_index: 0,
             selected: Vec::new(),
             effects: Vec::new(),
-            acknowledged_demotions: Vec::new(),
             pending_demotion_acknowledgements: Vec::new(),
             stopped: false,
         };
@@ -371,10 +367,10 @@ impl TransactionPackingService {
         }
     }
 
-    /// Records which requested prepare-step demotions the live queue applied.
+    /// Validates which prepare-step demotions the live queue applied.
     ///
     /// Applied hashes must be an ordered subset of the pending intent hashes.
-    /// This retains only the observable summary needed by a later finalize step.
+    /// A valid acknowledgement permits finalization. A mismatch leaves the session pending.
     pub fn acknowledge_demotions(
         &self,
         owner: TransactionPackingOwner,
@@ -398,7 +394,6 @@ impl TransactionPackingService {
             applied_index == applied_hashes.len(),
             "TM_RUNTIME_PACK_DEMOTION_ACK_MISMATCH"
         );
-        session.acknowledged_demotions.extend(applied_hashes);
         session.pending_demotion_acknowledgements.clear();
         Ok(())
     }
@@ -527,7 +522,6 @@ fn session_step(session: &TransactionPackingSession) -> TransactionPackingStep {
         request_estimates: Vec::new(),
         selected: session.selected.clone(),
         effects: session.effects.clone(),
-        acknowledged_demotions: session.acknowledged_demotions.clone(),
         stopped: session.stopped,
     }
 }

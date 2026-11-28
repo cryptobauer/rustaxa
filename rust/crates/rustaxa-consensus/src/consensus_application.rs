@@ -5,7 +5,7 @@
 //! may invoke task-family operations through this root, but CXX never receives
 //! a separately constructible service or a service accessor.
 
-#[allow(dead_code)]
+#[cfg(test)]
 mod execution_predecessor;
 pub(crate) mod production_application;
 
@@ -13,12 +13,14 @@ mod bootstrap;
 mod dag_ingress;
 mod dag_sync_ingress;
 mod storage_conformance;
+#[cfg(test)]
 mod test_bootstrap;
 mod transaction_ingress;
 
 pub use bootstrap::ConsensusApplicationBootstrap;
 use bootstrap::concrete_chain_config_identity;
-pub use test_bootstrap::consensus_application_test_bootstrap;
+#[cfg(test)]
+pub(crate) use test_bootstrap::consensus_application_test_bootstrap;
 
 #[cfg(test)]
 use test_bootstrap::deterministic_test_config;
@@ -28,7 +30,7 @@ use crate::consensus_application_runtime::{
     ConsensusSigningPort, ConsensusTransportPort, OwnedDagGasOrigin, OwnedDagGasRequest,
     SigningIdentity,
 };
-use crate::dag_service::{DagServiceConfig, DagVerifyBlockGasReport, DagVerifyBlockSessionInput};
+use crate::dag_service::{DagVerifyBlockGasReport, DagVerifyBlockSessionInput};
 use crate::dag_transaction_service::{
     DagAddBlockAccountNonceFact, DagAddBlockCompletion, DagAddBlockPrepareRequest,
     DagAddBlockTransactionPayload, DagTransactionService, DagTransactionServiceConfig,
@@ -37,15 +39,12 @@ use crate::dag_transaction_service::{
     PublicTransactionSubmissionRequest,
 };
 use crate::final_chain::FinalChain;
-use crate::gas_pricer::GasPricerConfig;
 use crate::pbft_service::{PbftService, PbftServiceConfig};
-use crate::sortition::{SortitionConfig, SortitionParams, VdfParams, VrfParams};
 use crate::transaction_manager::{
     TransactionManagerVerifyTransactionFact, TransactionManagerVerifyTransactionStatus,
     plan_verify_transaction,
 };
 use crate::transaction_queue::TransactionQueueInsertStatus;
-use crate::transaction_service::TransactionServiceConfig;
 use anyhow::{Context, Result, bail, ensure};
 use ethereum_types::{H256, U256};
 use rlp::{Rlp, RlpStream};

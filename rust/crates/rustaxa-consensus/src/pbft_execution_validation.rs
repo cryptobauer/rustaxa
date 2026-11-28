@@ -3,6 +3,8 @@
 //! Input construction checks structure and identity. It grants no execution,
 //! vote, storage or publication authority.
 
+#[cfg(test)]
+pub(crate) mod fixtures;
 mod ordering;
 mod snapshot;
 

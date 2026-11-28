@@ -3,7 +3,6 @@ pub mod consensus_application;
 pub mod consensus_application_runtime;
 pub mod consensus_application_startup;
 pub mod consensus_network_api;
-pub mod consensus_pipeline;
 pub mod consensus_query_api;
 pub mod consensus_state_actions;
 pub mod consensus_value_proposal;
@@ -19,6 +18,7 @@ pub mod network_api;
 pub mod pbft_application_finalization;
 pub mod pbft_chain;
 pub mod pbft_execution_guard;
+mod rlp_validation;
 pub use execution_configuration::{ConfigurationUnavailable, ExecutionConfiguration};
 
 mod pbft_execution_inputs;
@@ -82,7 +82,6 @@ pub use consensus_application::{
     ConsensusFinalChainConfig, ConsensusLiveStatus, ConsensusVoteStatus, DagBlockIngressReport,
     DagBlockIngressRequest, DagProposerConfig, DagSyncIngressReport, DagSyncIngressRequest,
     StorageConformanceObservation, TransactionPacketIngressReport, TransactionPacketIngressRequest,
-    consensus_application_test_bootstrap,
 };
 pub use consensus_application_runtime::{
     ConsensusApplicationRuntime, ConsensusEffectId, ConsensusExecutionPort,
@@ -97,11 +96,6 @@ pub use consensus_application_runtime::{
     ReportMaliciousPeerRequest, SigningIdentity,
 };
 pub use consensus_network_api::ConsensusNetworkApi;
-pub use consensus_pipeline::{
-    Address20, ConsensusEffect, ConsensusEvent, ConsensusPlan, DagBlockEvent, DagSyncEvent,
-    EventOrigin, Hash32, IngressPayloadRef, PbftSyncEvent, PbftVoteEvent, PbftVoteFacts,
-    PeerStatusEvent, PillarVoteEvent, PipelineKind, TransactionEvent,
-};
 pub use consensus_query_api::{
     ChainStatsView, ConsensusQueryApi, ConsensusStatusView, DagBlockView, FinalChainBlockView,
     PbftBlockExtraDataView, PbftCertVoteRlp, PbftNodeVersionView, PbftPeriodCertVotesView,
@@ -329,8 +323,7 @@ pub use dag::{
 mod test_paths;
 
 pub use consensus_application::production_application::{
-    ApplicationExecutionView, BoundConsensusApplication, ProductionAdmissionPolicy,
-    ProductionConfiguration,
+    BoundConsensusApplication, ProductionAdmissionPolicy, ProductionConfiguration,
 };
 
 pub mod production_bootstrap;

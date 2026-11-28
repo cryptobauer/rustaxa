@@ -26,14 +26,12 @@ mod period_payload;
 mod sync_packet;
 mod transaction_payload;
 
+use crate::rlp_validation::{ensure_exact_list_items, ensure_single_rlp_value};
 use certificate::{validate_cert_vote_rlps, validate_previous_cert_bundle};
 pub use period_payload::EncodedPeriodDataQueuePushRequest;
+use period_payload::decode_encoded_period_data_queue_push_with_vote_validation;
 pub(crate) use period_payload::{
     DecodedPeriodDataQueuePush, decode_encoded_period_data_queue_push,
-};
-use period_payload::{
-    decode_encoded_period_data_queue_push_with_vote_validation, ensure_exact_list_items,
-    ensure_single_rlp_value,
 };
 pub(crate) use sync_packet::{DecodedPbftSyncPacketPrecheck, decode_pbft_sync_packet_precheck};
 use transaction_payload::{decode_dag_transaction_hashes, decode_period_transactions};

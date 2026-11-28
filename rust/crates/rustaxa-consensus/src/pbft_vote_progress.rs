@@ -19,7 +19,6 @@
 
 use ethereum_types::{H160, H256};
 
-use crate::consensus_pipeline::{ConsensusEffect, ConsensusPlan, EventOrigin, PipelineKind};
 use crate::verified_votes::{
     AddVerifiedVoteOutcome, PbftVoteType, ThresholdDecisionOutcome, VerifiedVote,
 };
@@ -223,37 +222,6 @@ impl PbftVoteProgressPlan {
             threshold_decision: None,
             conflicting_vote_hash: None,
         }
-    }
-
-    /// Projects this domain-specific plan into the provisional generic
-    /// consensus pipeline envelope.
-    ///
-    /// The generic [`ConsensusPlan`] intentionally carries broad effects
-    /// without PBFT payloads. Boundary executors should use `intents` for
-    /// authoritative payloads and this projection only for pipeline-level
-    /// scheduling/tests until production routing proves the final shape.
-    #[must_use]
-    pub fn to_consensus_plan(&self, origin: EventOrigin) -> ConsensusPlan {
-        let effects = self
-            .intents
-            .iter()
-            .map(|intent| match intent {
-                PbftVoteProgressIntent::MarkKnown { .. } => ConsensusEffect::MarkKnown,
-                PbftVoteProgressIntent::InsertVerifiedVote { .. } => ConsensusEffect::Admit,
-                PbftVoteProgressIntent::RequestProposedBlockSidecar { .. } => {
-                    ConsensusEffect::RequestSync
-                }
-                PbftVoteProgressIntent::PersistExtraRewardVote { .. } => ConsensusEffect::Admit,
-                PbftVoteProgressIntent::ReportSlashing { .. } => ConsensusEffect::ReportMalicious,
-                PbftVoteProgressIntent::GossipVote { .. } => ConsensusEffect::Gossip,
-                PbftVoteProgressIntent::PersistTwoTPlusOneVotes { .. } => ConsensusEffect::Admit,
-                PbftVoteProgressIntent::DrivePbftProgress { .. } => {
-                    ConsensusEffect::DrivePbftProgress
-                }
-            })
-            .collect();
-
-        ConsensusPlan::new(PipelineKind::PbftVoteProgress, origin, effects)
     }
 
     /// Returns whether this plan contains an intent matching `predicate`.

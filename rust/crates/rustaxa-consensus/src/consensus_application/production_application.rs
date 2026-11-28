@@ -145,12 +145,6 @@ pub struct BoundConsensusApplication {
     transition_policy: transition_preparation::TransitionPolicy,
 }
 
-/// A borrowed read action. It cannot publish state or authorize a vote.
-pub struct ApplicationExecutionView<'a> {
-    application: &'a BoundConsensusApplication,
-    action: &'a BoundApplicationAction<'a>,
-}
-
 impl BoundApplicationAction<'_> {
     fn validate(&self, application: &BoundConsensusApplication) -> Result<()> {
         ensure!(
@@ -160,26 +154,6 @@ impl BoundApplicationAction<'_> {
             "PRODUCTION_APPLICATION_READ_BINDING_CHANGED"
         );
         Ok(())
-    }
-}
-
-impl ApplicationExecutionView<'_> {
-    pub fn production_configuration(&self) -> &ProductionConfiguration {
-        &self.application.production_configuration
-    }
-
-    pub fn execution_configuration(&self) -> &crate::ExecutionConfiguration {
-        // Qualification requires this value before the bound core is published.
-        self.application
-            .core
-            .execution_configuration
-            .as_ref()
-            .expect("qualified configuration")
-    }
-
-    pub fn committed_identity(&self) -> Result<ConcreteStateIdentity> {
-        self.action.validate(self.application)?;
-        read_committed_identity(&self.application.core.storage)
     }
 }
 
@@ -203,36 +177,6 @@ impl BoundConsensusApplication {
     #[doc(hidden)]
     pub fn is_bound_to(&self, owner: &ApplicationOwner) -> bool {
         std::ptr::eq(self.source.owner.as_ref(), owner) && owner.is_for(&self.core.storage)
-    }
-
-    #[doc(hidden)]
-    pub fn with_execution_view<R>(
-        &self,
-        operation: impl for<'scope> FnOnce(ApplicationExecutionView<'scope>) -> Result<R>,
-    ) -> Result<R> {
-        let action = self.source.read()?;
-        action.validate(self)?;
-        operation(ApplicationExecutionView {
-            application: self,
-            action: &action,
-        })
-    }
-
-    #[doc(hidden)]
-    pub fn check_concrete_observation(
-        &self,
-        observation: &ConcreteLifecycleObservation,
-    ) -> Result<()> {
-        let _action = self.source.read()?;
-        ensure!(
-            self.is_current_concrete_observation(observation)?,
-            "PRODUCTION_CONCRETE_OBSERVATION_CHANGED"
-        );
-        ensure!(
-            read_committed_identity(&self.core.storage)? == observation.committed,
-            "PRODUCTION_PRIMARY_COMMITTED_IDENTITY_CHANGED"
-        );
-        Ok(())
     }
 
     #[doc(hidden)]

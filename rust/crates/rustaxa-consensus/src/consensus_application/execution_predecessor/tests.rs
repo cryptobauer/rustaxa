@@ -340,7 +340,8 @@ fn rejects_head_and_root_mismatch() {
             .unwrap(),
         ExecutionPredecessorCapture::Unavailable(ExecutionPredecessorUnavailable::StateMismatch)
     ));
-    let fixture = Fixture::new("wrong-period", 1, 0, true, false, false);
+    let mut fixture = Fixture::new("wrong-period", 1, 0, true, false, false);
+    let before = fixture.contents(true);
     assert!(matches!(
         fixture
             .app()
@@ -350,6 +351,33 @@ fn rejects_head_and_root_mismatch() {
             NativePredecessorUnavailable::HeadMismatch { .. }
         ))
     ));
+    assert_eq!(before, fixture.contents(false));
+}
+
+#[test]
+fn concrete_head_behind_native_head_preserves_both_stores() {
+    let mut fixture = Fixture::new("lagging-concrete", 1, 0, true, false, false);
+    let reference = include_bytes!("../../../tests/fixtures/finalization_order/cpp-period.rlp");
+    let block = rlp::Rlp::new(reference).at(0).unwrap().as_raw().to_vec();
+    fixture
+        .app()
+        .final_chain
+        .finalize_block(block, vec![], vec![])
+        .unwrap();
+    assert_eq!(fixture.app().final_chain.last_block_number().unwrap(), 1);
+    assert_eq!(
+        fixture.owner().observation().unwrap().committed.period,
+        FinalChainBlockNumber::GENESIS
+    );
+    let before = fixture.contents(true);
+    assert!(matches!(
+        fixture
+            .app()
+            .capture_execution_predecessor(fixture.owner(), 2.into(), LIMITS)
+            .unwrap(),
+        ExecutionPredecessorCapture::Unavailable(ExecutionPredecessorUnavailable::StateMismatch)
+    ));
+    assert_eq!(before, fixture.contents(false));
 }
 
 #[test]
@@ -396,7 +424,8 @@ fn rejects_pending_or_prepared_concrete_owner() {
             .app()
             .capture_execution_predecessor(fixture.owner(), 1.into(), LIMITS)
             .unwrap(),
-        ExecutionPredecessorCapture::Unavailable(ExecutionPredecessorUnavailable::Concrete(_))
+        ExecutionPredecessorCapture::Unavailable(ExecutionPredecessorUnavailable::Concrete(reason))
+            if Some(&reason) == fixture.owner().borrow_execution_probe().err().as_ref()
     ));
     fixture
         .concrete
@@ -409,7 +438,8 @@ fn rejects_pending_or_prepared_concrete_owner() {
             .app()
             .capture_execution_predecessor(fixture.owner(), 1.into(), LIMITS)
             .unwrap(),
-        ExecutionPredecessorCapture::Unavailable(ExecutionPredecessorUnavailable::Concrete(_))
+        ExecutionPredecessorCapture::Unavailable(ExecutionPredecessorUnavailable::Concrete(reason))
+            if Some(&reason) == fixture.owner().borrow_execution_probe().err().as_ref()
     ));
     assert_eq!(before, fixture.contents(false));
 }
@@ -423,7 +453,8 @@ fn rejects_configuration_conflict() {
             .app()
             .capture_execution_predecessor(fixture.owner(), 1.into(), LIMITS)
             .unwrap(),
-        ExecutionPredecessorCapture::Unavailable(ExecutionPredecessorUnavailable::Configuration(_))
+        ExecutionPredecessorCapture::Unavailable(ExecutionPredecessorUnavailable::Configuration(reason))
+            if Some(&reason) == fixture.app().execution_configuration().err()
     ));
 }
 

@@ -1,5 +1,4 @@
 use super::*;
-use crate::consensus_pipeline::{ConsensusEffect, EventOrigin, IngressPayloadRef};
 use crate::verified_votes::{TwoTPlusOneInsertOutcome, TwoTPlusOneVotedBlockType};
 
 fn h256(v: u64) -> H256 {
@@ -343,20 +342,5 @@ fn threshold_progress_creates_drive_progress_intent() {
         plan.threshold_decision
             .expect("threshold decision")
             .two_t_plus_one_reached
-    );
-}
-
-#[test]
-fn domain_plan_projects_to_generic_consensus_plan_in_intent_order() {
-    let facts = fact(identity(19, 20, 10, 2, 5, 11), PbftVoteType::Cert, 1);
-    let report = add_outcome(true, false, None, None);
-    let plan = plan_pbft_vote_progress(facts, context(), Some(report));
-
-    let consensus_plan = plan.to_consensus_plan(EventOrigin::IngressPayload(IngressPayloadRef(77)));
-
-    assert_eq!(consensus_plan.pipeline, PipelineKind::PbftVoteProgress);
-    assert_eq!(
-        consensus_plan.effects,
-        vec![ConsensusEffect::MarkKnown, ConsensusEffect::Gossip]
     );
 }

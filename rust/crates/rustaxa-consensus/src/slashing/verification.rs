@@ -1,6 +1,7 @@
 //! Decode and verify legacy double-voting proofs.
 
 use super::*;
+use crate::rlp_validation::{ensure_exact_list_items, ensure_single_rlp_value};
 
 /// Decoded legacy PBFT sortition fields required for double-vote slot checks.
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
@@ -293,41 +294,6 @@ fn decode_legacy_vrf_sortition(vrf_sortition: &[u8]) -> Result<LegacyVrfPbftSort
         step,
         proof: proof_bytes,
     })
-}
-
-fn ensure_single_rlp_value(rlp: &Rlp<'_>, encoded: &[u8], field: &str) -> Result<()> {
-    let payload = rlp.payload_info()?;
-    let encoded_len = payload
-        .header_len
-        .checked_add(payload.value_len)
-        .ok_or_else(|| anyhow!("{field} RLP length overflows"))?;
-    ensure!(
-        encoded_len == encoded.len(),
-        "{field} RLP has trailing bytes or incomplete payload"
-    );
-    Ok(())
-}
-
-/// Requires a list to contain exactly `expected` fully framed RLP values.
-///
-/// `Rlp::item_count` stops at the first malformed child. Summing the raw
-/// framing of every expected child and comparing it with the declared list
-/// payload also rejects an incomplete child prefix hidden after those values.
-fn ensure_exact_list_items(rlp: &Rlp<'_>, expected: usize, field: &str) -> Result<()> {
-    ensure!(rlp.is_list(), "{field} must be an RLP list");
-    let payload = rlp.payload_info()?;
-    let mut decoded_len = 0usize;
-    for index in 0..expected {
-        let child = rlp.at(index)?;
-        decoded_len = decoded_len
-            .checked_add(child.as_raw().len())
-            .ok_or_else(|| anyhow!("{field} child length overflows"))?;
-    }
-    ensure!(
-        decoded_len == payload.value_len,
-        "{field} must contain exactly {expected} complete items"
-    );
-    Ok(())
 }
 
 pub(super) fn recover_validator_address(

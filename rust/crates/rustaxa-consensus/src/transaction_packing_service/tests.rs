@@ -139,35 +139,44 @@ fn external_result_returns_cache_and_demotion_intents() {
 }
 
 #[test]
-fn finalize_reports_prepare_demotions_applied_by_the_queue() {
+fn finalize_requires_an_ordered_subset_of_prepare_demotions() {
     let service = TransactionPackingService::new();
     let owner = TransactionPackingOwner::DagProposer(7);
     let mut input = request(owner);
-    let demoted = H256::from_low_u64_be(2);
-    input.candidates.insert(
-        0,
-        TransactionPackingCandidate {
-            entry: entry(2, H160::from_low_u64_be(8), 100_000),
+    for id in [2, 3, 4] {
+        input.candidates.push(TransactionPackingCandidate {
+            entry: entry(id, H160::from_low_u64_be(id), 100_000),
             cached_gas_used: Some(20_000),
-        },
-    );
+        });
+    }
     let prepared = service.prepare(input).unwrap();
-    assert!(
-        matches!(prepared.effects.as_slice(), [TransactionPackingEffect::Demote(intent)] if intent.hash == demoted)
-    );
-    service.acknowledge_demotions(owner, vec![demoted]).unwrap();
-    let finalized = service
-        .finalize(
-            owner,
-            vec![TransactionPackingEstimate {
-                hash: H256::from_low_u64_be(1),
-                gas_used: 30_000,
-                last_block_number: 99,
-                result_rlp: vec![0xc0],
-            }],
-        )
+    let hashes = [2, 3, 4].map(H256::from_low_u64_be);
+    let expected = hashes.map(|hash| {
+        TransactionPackingEffect::Demote(TransactionPackingDemotionIntent {
+            hash,
+            last_block_number: 99,
+        })
+    });
+    assert_eq!(prepared.effects, expected);
+    let error = service
+        .acknowledge_demotions(owner, vec![hashes[2], hashes[0]])
+        .unwrap_err();
+    assert_eq!(error.to_string(), "TM_RUNTIME_PACK_DEMOTION_ACK_MISMATCH");
+    let estimate = TransactionPackingEstimate {
+        hash: H256::from_low_u64_be(1),
+        gas_used: 30_000,
+        last_block_number: 99,
+        result_rlp: vec![0xc0],
+    };
+    let error = service.finalize(owner, vec![estimate.clone()]).unwrap_err();
+    assert_eq!(error.to_string(), "TM_RUNTIME_PACK_DEMOTION_ACK_PENDING");
+    service
+        .acknowledge_demotions(owner, vec![hashes[0], hashes[2]])
         .unwrap();
-    assert_eq!(finalized.acknowledged_demotions, vec![demoted]);
+    let finalized = service.finalize(owner, vec![estimate.clone()]).unwrap();
+    assert_eq!(finalized.selected.len(), 1);
+    assert_eq!(finalized.selected[0].hash, estimate.hash);
+    assert!(!service.is_active().unwrap());
 }
 
 #[test]
