@@ -173,7 +173,7 @@ using SharedConsensusApplication = std::shared_ptr<ConsensusApplication>;
 
 /** Builds the sole native application root from immutable node configuration. */
 rust::Box<rustaxa::BridgeConsensusApplication> openProductionConsensusApplication(
-    std::unique_ptr<rustaxa::NativeSelectedProductionConfig> selected, const std::filesystem::path& concrete_path);
+    std::unique_ptr<rustaxa::NativeSelectedProductionConfig> selected, const FullNodeConfig& config);
 [[maybe_unused]] SharedConsensusApplication createConsensusApplication(const FullNodeConfig& config);
 
 }  // namespace taraxa

@@ -21,18 +21,20 @@ int main(int argc, const char* argv[]) {
     {
       auto app = std::make_shared<App>();
 
-      cli::Config cli_conf;
-      app->registerPlugin<plugin::Rpc>(cli_conf);
-      app->registerPlugin<plugin::Light>(cli_conf);
+      {
+        cli::Config cli_conf;
+        app->registerPlugin<plugin::Rpc>(cli_conf);
+        app->registerPlugin<plugin::Light>(cli_conf);
 
-      cli_conf.parseCommandLine(argc, argv, app->registeredPlugins());
+        cli_conf.parseCommandLine(argc, argv, app->registeredPlugins());
 
-      if (cli_conf.nodeConfigured()) {
-        for (const auto& plugin : cli_conf.getEnabledPlugins()) {
-          app->enablePlugin(plugin);
+        if (cli_conf.nodeConfigured()) {
+          for (const auto& plugin : cli_conf.getEnabledPlugins()) {
+            app->enablePlugin(plugin);
+          }
+          app->init(cli_conf);
+          app->start();
         }
-        app->init(cli_conf);
-        app->start();
       }
 
       if (app->isStarted()) {

@@ -6,14 +6,14 @@ pub mod publication_tests;
 
 mod network;
 mod query;
+mod vrf;
 use anyhow::{Result, bail, ensure};
 use rustaxa_consensus::consensus_application_runtime::{OwnedDagGasReport, OwnedDagGasRequest};
 use rustaxa_consensus::*;
 use rustaxa_consensus::{
     BoundConsensusApplication, ConsensusExecutionPort, ConsensusObserverPort, ConsensusProcessPort,
-    ConsensusRunExit, ConsensusSigningPort, ConsensusTransportPort, PillarAnchorStateReport,
-    PillarAnchorStateRequest, PublicTransactionSubmissionReport,
-    PublicTransactionSubmissionRequest,
+    ConsensusRunExit, ConsensusTransportPort, PillarAnchorStateReport, PillarAnchorStateRequest,
+    PublicTransactionSubmissionReport, PublicTransactionSubmissionRequest,
 };
 use rustaxa_storage::{
     ConcreteStateLifecycle, Config, Storage, application_control::ApplicationConcreteState,
@@ -35,6 +35,7 @@ pub struct ProductionApplication {
 struct ProductionOwnerInner {
     application: Arc<BoundConsensusApplication>,
     publication: ProductionOwnerPublicationAuthority,
+    vrf: vrf::ProductionVrfKeys,
 }
 
 enum ProductionExecutionState<'a> {
@@ -270,7 +271,15 @@ impl ProductionApplication {
             )
     }
 
-    pub fn open_existing(config: ProductionBootstrapConfig) -> Result<Self> {
+    /// Restores an existing chain and takes custody of its ordered VRF keys.
+    /// Each borrowed key must match the selected wallet identity. A mismatch
+    /// fails startup before the owner opens storage.
+    pub fn open_existing<'a>(
+        config: ProductionBootstrapConfig,
+        keys: impl ExactSizeIterator<Item = &'a [u8]>,
+    ) -> Result<Self> {
+        let vrf =
+            vrf::ProductionVrfKeys::bind(&config.selected.bootstrap().signing_identities, keys)?;
         let bootstrap =
             rustaxa_consensus::production_bootstrap::application_bootstrap_from_selected(
                 &config.selected,
@@ -335,6 +344,7 @@ impl ProductionApplication {
             inner: Arc::new(ProductionOwnerInner {
                 application,
                 publication,
+                vrf,
             }),
         })
     }
@@ -364,22 +374,27 @@ impl ProductionApplication {
             .submit_public_transaction_from_native_state(request)
     }
 
+    /// Runs one scheduler generation. The host signs digests and this owner
+    /// generates VRF proofs. Process, transport and callback errors propagate.
     pub fn run<P, S, T, O>(
         &self,
         process: &P,
-        signer: &S,
+        sign_digest: S,
         transport: &T,
         observer: &O,
     ) -> Result<ConsensusRunExit>
     where
         P: ConsensusProcessPort,
-        S: ConsensusSigningPort,
+        S: Fn(&ConsensusSignRequest) -> Result<ConsensusSignReport>,
         T: ConsensusTransportPort,
         O: ConsensusObserverPort,
     {
         self.inner.application.run(
             process,
-            signer,
+            &vrf::ProductionSigner {
+                sign_digest,
+                keys: &self.inner.vrf,
+            },
             transport,
             &ProductionExecutionState::Scheduler(self),
             observer,

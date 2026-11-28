@@ -31,8 +31,6 @@ struct HostSignReport;
 struct HostSignRequest;
 struct HostTransportReport;
 struct HostTransportStatus;
-struct HostVrfReport;
-struct HostVrfRequest;
 struct HostWaitReport;
 struct HostWaitRequest;
 }  // namespace rustaxa
@@ -79,11 +77,8 @@ class ConsensusProcessPort final {
 };
 
 /**
- * Exact key-custody leaf for native consensus signing requests.
- *
- * Wallet secrets remain in the C++ configuration. Requests select a stable
- * wallet index and supply only the digest or VRF message; reports return the
- * signature/proof and the exact effect identity or an explicit error.
+ * Signs a digest with the configured node key at the requested wallet index.
+ * The report identifies the effect and contains the signature or an error.
  */
 class ConsensusSignerPort final {
  public:
@@ -96,7 +91,6 @@ class ConsensusSignerPort final {
   ConsensusSignerPort& operator=(ConsensusSignerPort&&) = delete;
 
   rustaxa::HostSignReport consensusSignDigest(const rustaxa::HostSignRequest& request) const;
-  rustaxa::HostVrfReport consensusProveVrf(const rustaxa::HostVrfRequest& request) const;
 
  private:
   class Impl;

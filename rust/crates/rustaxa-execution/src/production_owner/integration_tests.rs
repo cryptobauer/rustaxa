@@ -145,14 +145,6 @@ impl ConsensusProcessPort for TestProcess<'_> {
 }
 
 struct TestPorts;
-impl ConsensusSigningPort for TestPorts {
-    fn sign_digest(&self, _: &ConsensusSignRequest) -> Result<ConsensusSignReport> {
-        bail!("PRODUCTION_TEST_UNEXPECTED_SIGNING")
-    }
-    fn prove_vrf(&self, _: &ConsensusVrfRequest) -> Result<ConsensusVrfReport> {
-        bail!("PRODUCTION_TEST_UNEXPECTED_VRF")
-    }
-}
 impl ConsensusTransportPort for TestPorts {
     fn transport_status(&self) -> ConsensusTransportStatus {
         ConsensusTransportStatus {
@@ -237,7 +229,12 @@ pub fn run_native_fixture_checks(
             durable_transaction_count,
         };
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            application.run(&process, &TestPorts, &TestPorts, &TestPorts)
+            application.run(
+                &process,
+                |_| bail!("PRODUCTION_TEST_UNEXPECTED_SIGNING"),
+                &TestPorts,
+                &TestPorts,
+            )
         }));
         match behavior {
             Behavior::Panic => ensure!(result.is_err(), "PRODUCTION_TEST_CALLBACK_DID_NOT_UNWIND"),

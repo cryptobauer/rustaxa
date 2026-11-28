@@ -22,13 +22,13 @@ class NativeSelectedProductionConfigBuilder final {
 }  // namespace rustaxa
 
 namespace taraxa {
-std::unique_ptr<rustaxa::NativeSelectedProductionConfig> loadSelectedProductionConfig(const cli::Config& cli_config) {
+namespace {
+FullNodeConfig validatedNodeConfig(const cli::Config& cli_config) {
   if (!cli_config.nodeConfigured()) {
     throw std::runtime_error("PRODUCTION_SELECTED_NODE_CONFIG_REQUIRED");
   }
-  auto effective_config = cli_config.getNodeConfiguration();
-  effective_config.validate();
-  const auto config = std::move(effective_config);
+  auto config = cli_config.getNodeConfiguration();
+  config.validate();
   if (config.db_config.rebuild_db || config.db_config.migrate_only || config.db_config.migrate_receipts_by_period ||
       config.db_config.db_revert_to_period != 0 || config.db_config.rebuild_db_period != 0) {
     throw std::runtime_error("PRODUCTION_EXISTING_STATE_REQUIRED");
@@ -36,13 +36,18 @@ std::unique_ptr<rustaxa::NativeSelectedProductionConfig> loadSelectedProductionC
   if (!config.genesis.dag_genesis_block.verifySig()) {
     throw std::runtime_error("PRODUCTION_SELECTED_GENESIS_SIGNATURE_INVALID");
   }
-  return rustaxa::NativeSelectedProductionConfigBuilder::capture(config);
+  return config;
+}
+}  // namespace
+
+std::unique_ptr<rustaxa::NativeSelectedProductionConfig> loadSelectedProductionConfig(const cli::Config& cli_config) {
+  return rustaxa::NativeSelectedProductionConfigBuilder::capture(validatedNodeConfig(cli_config));
 }
 
 rust::Box<rustaxa::BridgeConsensusApplication> createQualifiedProductionApplication(const cli::Config& cli_config) {
-  auto selected = loadSelectedProductionConfig(cli_config);
-  const auto config = cli_config.getNodeConfiguration();
-  return openProductionConsensusApplication(std::move(selected), config.db_path / "state_db");
+  const auto config = validatedNodeConfig(cli_config);
+  auto selected = rustaxa::NativeSelectedProductionConfigBuilder::capture(config);
+  return openProductionConsensusApplication(std::move(selected), config);
 }
 }  // namespace taraxa
 #endif

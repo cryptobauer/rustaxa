@@ -17,8 +17,7 @@ use crate::ffi::rustaxa_ffi::HostConsensusLiveStatus;
 use anyhow::{bail, Result};
 use rustaxa_consensus::{
     ConsensusEffectId, ConsensusProcessPort as NativeProcessPort, ConsensusRunReason,
-    ConsensusSignReport, ConsensusSignRequest, ConsensusSigningPort as NativeSigningPort,
-    ConsensusTransportReport, ConsensusVrfReport, ConsensusVrfRequest, ConsensusWaitOutcome,
+    ConsensusSignReport, ConsensusSignRequest, ConsensusTransportReport, ConsensusWaitOutcome,
     ConsensusWaitReport, ConsensusWaitRequest, GossipDagBlockRequest, GossipPillarVoteRequest,
     GossipVoteBundleRequest, GossipVoteRequest, ReportMaliciousPeerRequest,
 };
@@ -97,37 +96,21 @@ impl NativeProcessPort for ProcessPortAdapter<'_> {
     }
 }
 
-struct SigningPortAdapter<'a>(&'a ConsensusSignerPort);
-
-impl NativeSigningPort for SigningPortAdapter<'_> {
-    fn sign_digest(&self, request: &ConsensusSignRequest) -> Result<ConsensusSignReport> {
-        let report = self.0.consensus_sign_digest(&HostSignRequest {
-            effect_id: to_ffi_effect_id(request.effect_id),
-            wallet_index: request.wallet_index,
-            digest: request.digest,
-        })?;
-        Ok(ConsensusSignReport {
-            effect_id: to_native_effect_id(report.effect_id),
-            succeeded: report.succeeded,
-            signature: report.signature,
-            error_code: report.error_code,
-        })
-    }
-
-    fn prove_vrf(&self, request: &ConsensusVrfRequest) -> Result<ConsensusVrfReport> {
-        let report = self.0.consensus_prove_vrf(&HostVrfRequest {
-            effect_id: to_ffi_effect_id(request.effect_id),
-            wallet_index: request.wallet_index,
-            message: request.message.clone(),
-        })?;
-        Ok(ConsensusVrfReport {
-            effect_id: to_native_effect_id(report.effect_id),
-            succeeded: report.succeeded,
-            proof: report.proof,
-            output: report.output,
-            error_code: report.error_code,
-        })
-    }
+fn sign_digest(
+    signer: &ConsensusSignerPort,
+    request: &ConsensusSignRequest,
+) -> Result<ConsensusSignReport> {
+    let report = signer.consensus_sign_digest(&HostSignRequest {
+        effect_id: to_ffi_effect_id(request.effect_id),
+        wallet_index: request.wallet_index,
+        digest: request.digest,
+    })?;
+    Ok(ConsensusSignReport {
+        effect_id: to_native_effect_id(report.effect_id),
+        succeeded: report.succeeded,
+        signature: report.signature,
+        error_code: report.error_code,
+    })
 }
 
 struct TransportPortAdapter<'a>(&'a ConsensusTransportPort);
@@ -219,12 +202,13 @@ pub fn consensus_application_run(
     transport: &ConsensusTransportPort,
 ) -> Result<ConsensusRunExit> {
     let process = ProcessPortAdapter(process);
-    let signer = SigningPortAdapter(signer);
     let transport = TransportPortAdapter(transport);
-    let exit = application
-        .0
-        .production()?
-        .run(&process, &signer, &transport, &process)?;
+    let exit = application.0.production()?.run(
+        &process,
+        |request| sign_digest(signer, request),
+        &transport,
+        &process,
+    )?;
     let reason = match exit.reason {
         ConsensusRunReason::Stopped => 0,
         ConsensusRunReason::Completed => 1,

@@ -123,6 +123,7 @@ fn production_fixture_live_step(
 fn create_production_application(
     source: cxx::UniquePtr<rustaxa_native_config::NativeSelectedProductionConfig>,
     concrete_path: String,
+    keys: &[ffi::BorrowedVrfKey],
 ) -> Result<Box<BridgeConsensusApplication>> {
     let selected = rustaxa_native_config::bind_selected_production_config(source)?;
     Ok(Box::new(BridgeConsensusApplication(
@@ -131,12 +132,17 @@ fn create_production_application(
                 selected: std::sync::Arc::from(selected),
                 concrete_path: concrete_path.into(),
             },
+            keys.iter().map(|key| key.bytes),
         )?),
     )))
 }
 
 #[cxx::bridge(namespace = "rustaxa")]
 mod ffi {
+    /// Borrows one wallet key for the duration of qualified application startup.
+    struct BorrowedVrfKey<'a> {
+        bytes: &'a [u8],
+    }
     #[cfg(feature = "production_integration_test")]
     struct AppFixtureTransaction {
         rlp: Vec<u8>,
@@ -204,6 +210,7 @@ mod ffi {
         fn create_production_application(
             source: UniquePtr<NativeSelectedProductionConfig>,
             concrete_path: String,
+            keys: &[BorrowedVrfKey],
         ) -> Result<Box<BridgeConsensusApplication>>;
     }
 }
@@ -212,9 +219,10 @@ mod ffi {
 mod tests {
     #[test]
     fn production_factory_rejects_missing_native_source() {
-        let error = super::create_production_application(cxx::UniquePtr::null(), String::new())
-            .err()
-            .expect("missing native source must fail before storage access");
+        let error =
+            super::create_production_application(cxx::UniquePtr::null(), String::new(), &[])
+                .err()
+                .expect("missing native source must fail before storage access");
         assert!(error
             .to_string()
             .contains("PRODUCTION_SELECTED_CONFIG_SOURCE_UNAVAILABLE"));

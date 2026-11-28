@@ -287,6 +287,9 @@ rust::String check_app_interrupted_recovery(const taraxa::cli::Config& cli, cons
   for (const bool second_open : {false, true}) {
     auto app = std::make_shared<taraxa::App>();
     app->init(cli);
+    for (const auto& wallet : app->getConfig().wallets) {
+      if (wallet.vrf_secret || !wallet.vrf_pk) throw std::runtime_error("APP_TEST_VRF_CUSTODY");
+    }
     const auto owner = app->getConsensusApplication();
     const auto query = owner->queryClient();
     if (!owner->usesRustExecution() ||

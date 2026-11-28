@@ -55,20 +55,6 @@ pub mod application_host_ffi {
         signature: Vec<u8>,
         error_code: String,
     }
-    /// VRF proof request whose secret key remains in the C++ host.
-    struct HostVrfRequest {
-        effect_id: HostEffectId,
-        wallet_index: u64,
-        message: Vec<u8>,
-    }
-    /// Public VRF proof/output produced by the selected host wallet.
-    struct HostVrfReport {
-        effect_id: HostEffectId,
-        succeeded: bool,
-        proof: Vec<u8>,
-        output: Vec<u8>,
-        error_code: String,
-    }
     /// Gossips one canonical vote and its optional proposed PBFT block.
     struct HostGossipVoteRequest {
         effect_id: HostEffectId,
@@ -323,12 +309,6 @@ pub mod application_host_ffi {
             self: &ConsensusSignerPort,
             request: &HostSignRequest,
         ) -> Result<HostSignReport>;
-        #[cxx_name = "consensusProveVrf"]
-        fn consensus_prove_vrf(
-            self: &ConsensusSignerPort,
-            request: &HostVrfRequest,
-        ) -> Result<HostVrfReport>;
-
         #[cxx_name = "consensusGossipVote"]
         fn consensus_gossip_vote(
             self: &ConsensusTransportPort,

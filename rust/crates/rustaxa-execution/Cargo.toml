@@ -5,6 +5,8 @@ edition = "2024"
 publish = false
 
 [dependencies]
+zeroize = "1"
+rustaxa-vdf = { path = "../rustaxa-vdf" }
 rustaxa-native-config = { path = "../rustaxa-native-config" }
 ethereum-types = { version = "0.16.0", features = ["rlp"] }
 anyhow = "1.0.100"

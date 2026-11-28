@@ -199,7 +199,7 @@ pub(crate) fn public_key_array(public_key: &[u8]) -> Result<[u8; VRF_PUBLIC_KEY_
         .map_err(|_| anyhow::anyhow!("VRF public key must be {VRF_PUBLIC_KEY_BYTES} bytes"))
 }
 
-pub(crate) fn secret_key_array(secret_key: &[u8]) -> Result<[u8; VRF_SECRET_KEY_BYTES]> {
+fn secret_key_array(secret_key: &[u8]) -> Result<&[u8; VRF_SECRET_KEY_BYTES]> {
     secret_key
         .try_into()
         .map_err(|_| anyhow::anyhow!("VRF secret key must be {VRF_SECRET_KEY_BYTES} bytes"))

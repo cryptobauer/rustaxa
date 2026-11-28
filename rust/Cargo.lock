@@ -3070,9 +3070,11 @@ dependencies = [
  "rustaxa-native-config",
  "rustaxa-storage",
  "rustaxa-types",
+ "rustaxa-vdf",
  "serde_json",
  "tempfile",
  "tiny-keccak",
+ "zeroize",
 ]
 
 [[package]]

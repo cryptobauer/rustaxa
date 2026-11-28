@@ -98,6 +98,7 @@ void App::init(const cli::Config &cli_conf) {
   conf_ = cli_conf.getNodeConfiguration();
 
 #ifdef RUSTAXA_ENABLE
+  for (auto &wallet : conf_.wallets) wallet.vrf_secret.ref().cleanse();
   consensus_application_ = std::make_shared<ConsensusApplication>(createQualifiedProductionApplication(cli_conf));
 #else
   fs::create_directories(conf_.db_path);

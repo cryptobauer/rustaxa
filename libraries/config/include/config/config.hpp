@@ -33,7 +33,13 @@ struct WalletConfig {
   const dev::Public node_pk;
   const addr_t node_addr;
 
+#ifdef RUSTAXA_ENABLE
+  // The CLI owns this bootstrap copy until Rust takes custody. Erase temporary config copies on destruction.
+  vrf_wrapper::vrf_sk_t vrf_secret;
+  ~WalletConfig() { vrf_secret.ref().cleanse(); }
+#else
   const vrf_wrapper::vrf_sk_t vrf_secret;
+#endif
   const vrf_wrapper::vrf_pk_t vrf_pk;
 };
 

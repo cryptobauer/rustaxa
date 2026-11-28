@@ -29,13 +29,17 @@ const SECOND_VRF: [u8; 64] = [
 
 fn open(
     selected: &Arc<rustaxa_native_config::SelectedProductionConfig>,
+    vrf: &[u8; 64],
 ) -> Result<ProductionApplication> {
     let config =
         rustaxa_consensus::production_bootstrap::application_bootstrap_from_selected(selected)?;
-    ProductionApplication::open_existing(ProductionBootstrapConfig {
-        selected: Arc::clone(selected),
-        concrete_path: config.storage_path.join("state_db"),
-    })
+    ProductionApplication::open_existing(
+        ProductionBootstrapConfig {
+            selected: Arc::clone(selected),
+            concrete_path: config.storage_path.join("state_db"),
+        },
+        std::iter::once(vrf.as_slice()),
+    )
 }
 
 fn corrupt_recovery_record(
@@ -289,7 +293,7 @@ pub fn run_publication_fixture_checks(
         rustaxa_consensus::production_bootstrap::application_bootstrap_from_selected(&selected)?;
     let evidence = config.storage_path.join("publication-evidence");
     std::fs::create_dir(&evidence)?;
-    let application = open(&selected)?;
+    let application = open(&selected, &vrf)?;
     let (block, transactions, bad) = candidate(&application, &selected, secret, 0, vrf, false)?;
     let before = images(&application)?;
     save_image(&before.0, &evidence.join("before-primary.rlp"))?;
@@ -318,7 +322,7 @@ pub fn run_publication_fixture_checks(
     );
     if let Some(foreign) = foreign {
         let foreign = Arc::new(foreign);
-        let other = open(&foreign)?;
+        let other = open(&foreign, &vrf)?;
         let (other_block, _, _) = candidate(&other, &foreign, secret, 0, vrf, false)?;
         let other_before = images(&other)?;
         let misplaced = application.prepare_verified_certified_transition(&block, 1)?;
@@ -333,7 +337,7 @@ pub fn run_publication_fixture_checks(
         let valid = other.prepare_verified_certified_transition(&other_block, 1)?;
         other.publish_verified_transition(valid)?;
         drop(other);
-        let other = open(&foreign)?;
+        let other = open(&foreign, &vrf)?;
         ensure!(
             other.query_client().final_chain_last_block_number()? == 1,
             "PUBLICATION_TEST_FOREIGN_CAP_CONSUMED_ON_REFUSAL"
@@ -368,7 +372,7 @@ pub fn run_publication_fixture_checks(
         let before = raw_images(&config)?;
         save_image(&before.0, &evidence.join("conflict-before-primary.rlp"))?;
         save_image(&before.1, &evidence.join("conflict-before-concrete.rlp"))?;
-        let error = open(&selected)
+        let error = open(&selected, &vrf)
             .err()
             .context("PUBLICATION_TEST_CONFLICT_ACCEPTED")?;
         let expected = match stop {
@@ -410,7 +414,7 @@ pub fn run_publication_fixture_checks(
     } else {
         None
     };
-    let application = open(&selected)?;
+    let application = open(&selected, &vrf)?;
     let recovered = images(&application)?;
     if let Some((primary, concrete)) = expected_rollforward {
         ensure!(
@@ -438,11 +442,11 @@ pub fn run_publication_fixture_checks(
         check_committed(&application, &transactions, 1)?;
         drop(application);
     }
-    let application = open(&selected)?;
+    let application = open(&selected, &vrf)?;
     check_committed(&application, &transactions, 1)?;
     let stable = images(&application)?;
     drop(application);
-    let application = open(&selected)?;
+    let application = open(&selected, &vrf)?;
     let reopened = images(&application)?;
     ensure!(
         reopened.0.columns == stable.0.columns && reopened.1.columns == stable.1.columns,
@@ -457,7 +461,7 @@ pub fn run_publication_fixture_checks(
     );
     application.publish_verified_transition(prepared)?;
     drop(application);
-    let application = open(&selected)?;
+    let application = open(&selected, &vrf)?;
     check_committed(&application, &next_transactions, 2)?;
     ensure!(
         application.query_client().final_chain_block_by_number(1)? == history,

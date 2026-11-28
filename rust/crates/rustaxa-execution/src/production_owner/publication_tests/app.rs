@@ -10,7 +10,7 @@ pub fn seed_app_predecessor(
     deploy_bridge: bool,
 ) -> Result<()> {
     let selected = Arc::new(selected);
-    let application = open(&selected)?;
+    let application = open(&selected, &vrf)?;
     let (block, _, _) = candidate(&application, &selected, secret, 0, vrf, deploy_bridge)?;
     let prepared = application.prepare_verified_certified_transition(&block, 1)?;
     ensure!(
@@ -180,7 +180,7 @@ pub fn interrupt_app_publication(
         rustaxa_consensus::production_bootstrap::application_bootstrap_from_selected(&selected)?;
     let evidence = config.storage_path.join("app-interruption-evidence");
     std::fs::create_dir(&evidence)?;
-    let application = open(&selected)?;
+    let application = open(&selected, &vrf)?;
     ensure!(application.query_client().final_chain_last_block_number()? == 1);
     let (block, transactions, _) = candidate(&application, &selected, secret, 3, vrf, false)?;
     let before = images(&application)?;

@@ -30,8 +30,14 @@
 namespace taraxa {
 
 rust::Box<rustaxa::BridgeConsensusApplication> openProductionConsensusApplication(
-    std::unique_ptr<rustaxa::NativeSelectedProductionConfig> selected, const fs::path& concrete_path) {
-  return rustaxa::create_production_application(std::move(selected), rust::String(concrete_path.string()));
+    std::unique_ptr<rustaxa::NativeSelectedProductionConfig> selected, const FullNodeConfig& config) {
+  std::vector<rustaxa::BorrowedVrfKey> keys;
+  keys.reserve(config.wallets.size());
+  for (const auto& wallet : config.wallets) {
+    keys.push_back({{wallet.vrf_secret.data(), wallet.vrf_secret.size}});
+  }
+  return rustaxa::create_production_application(std::move(selected), rust::String((config.db_path / "state_db").string()),
+                                                {keys.data(), keys.size()});
 }
 
 void ConsensusApplication::recoverExternalEvmPendingPublication(const std::shared_ptr<ConsensusApplication>& self) {
@@ -135,48 +141,27 @@ uint64_t ConsensusProcessPort::consensusUnixTimeSeconds() const {
 
 class ConsensusSignerPort::Impl final {
  public:
-  explicit Impl(const FullNodeConfig& config) : wallets(config.wallets) {}
+  explicit Impl(const FullNodeConfig& config) {
+    keys.reserve(config.wallets.size());
+    for (const auto& wallet : config.wallets) keys.push_back(wallet.node_secret);
+  }
 
-  std::vector<WalletConfig> wallets;
+  std::vector<dev::Secret> keys;
 };
 
 ConsensusSignerPort::ConsensusSignerPort(const FullNodeConfig& config) : impl_(std::make_unique<Impl>(config)) {}
 ConsensusSignerPort::~ConsensusSignerPort() = default;
 
 rustaxa::HostSignReport ConsensusSignerPort::consensusSignDigest(const rustaxa::HostSignRequest& request) const {
-  if (request.wallet_index >= impl_->wallets.size()) {
+  if (request.wallet_index >= impl_->keys.size()) {
     return failedReport<rustaxa::HostSignReport>(request.effect_id, "SIGNER_WALLET_INDEX_OUT_OF_RANGE");
   }
 
   rustaxa::HostSignReport report{};
   report.effect_id = request.effect_id;
   const auto digest = dev::h256(request.digest.data(), dev::h256::ConstructFromPointer);
-  report.signature = toRustBytes(dev::sign(impl_->wallets[request.wallet_index].node_secret, digest).asBytes());
+  report.signature = toRustBytes(dev::sign(impl_->keys[request.wallet_index], digest).asBytes());
   report.succeeded = true;
-  return report;
-}
-
-rustaxa::HostVrfReport ConsensusSignerPort::consensusProveVrf(const rustaxa::HostVrfRequest& request) const {
-  if (request.wallet_index >= impl_->wallets.size()) {
-    return failedReport<rustaxa::HostVrfReport>(request.effect_id, "VRF_WALLET_INDEX_OUT_OF_RANGE");
-  }
-
-  const auto& wallet = impl_->wallets[request.wallet_index];
-  const auto message = fromRustBytes(request.message);
-  const auto proof = vrf_wrapper::getVrfProof(wallet.vrf_secret, message);
-  if (!proof) {
-    return failedReport<rustaxa::HostVrfReport>(request.effect_id, "VRF_PROOF_FAILED");
-  }
-  const auto output = vrf_wrapper::getVrfOutput(wallet.vrf_pk, *proof, message);
-  if (!output) {
-    return failedReport<rustaxa::HostVrfReport>(request.effect_id, "VRF_OUTPUT_FAILED");
-  }
-
-  rustaxa::HostVrfReport report{};
-  report.effect_id = request.effect_id;
-  report.succeeded = true;
-  report.proof = toRustBytes(proof->asBytes());
-  report.output = toRustBytes(output->asBytes());
   return report;
 }
 
