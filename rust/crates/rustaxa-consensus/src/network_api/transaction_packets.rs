@@ -1,0 +1,338 @@
+//! Decodes transaction packets and queues send and admission outcomes.
+
+use super::*;
+
+/// A transaction packet does not have the canonical two-list shape.
+pub const NETWORK_INGRESS_STATUS_TRANSACTION_PACKET_MALFORMED: u8 = 24;
+
+/// A transaction packet exceeds a protocol member limit.
+pub const NETWORK_INGRESS_STATUS_TRANSACTION_PACKET_TOO_LARGE: u8 = 25;
+
+/// A transaction packet contains a deterministically rejected transaction.
+pub const NETWORK_INGRESS_STATUS_TRANSACTION_REJECTED: u8 = 26;
+
+const ERROR_TRANSACTION_PACKET_MALFORMED: &str = "NETWORK_TRANSACTION_PACKET_MALFORMED";
+
+const ERROR_TRANSACTION_PACKET_TOO_LARGE: &str = "NETWORK_TRANSACTION_PACKET_TOO_LARGE";
+
+const ERROR_TRANSACTION_PACKET_REJECTED: &str = "NETWORK_TRANSACTION_PACKET_REJECTED";
+
+const MAX_TRANSACTIONS_PER_PACKET: usize = 500;
+
+const MAX_TRANSACTION_HASHES_PER_PACKET: usize = 5000;
+
+/// Transport and peer facts for one canonical transaction packet.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct NetworkTransactionPacketContext {
+    pub transport_lane: u32,
+    pub peer_id: [u8; 64],
+    pub source_payload_id: u64,
+}
+
+/// Terminal native transaction-packet admission report.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct NetworkTransactionPacketReport {
+    pub decision: NetworkIngressDecision,
+    pub transactions: Vec<TransactionPacketIngressReport>,
+    pub extra_transaction_hashes: Vec<[u8; 32]>,
+}
+
+/// Returns whether one native transaction packet member may continue ingress.
+///
+/// A transaction already known to the local queue is the legacy fast-path: the
+/// sending peer is marked as knowing it, but is neither blamed nor regossiped.
+pub(super) fn transaction_packet_member_is_benign(report: &TransactionPacketIngressReport) -> bool {
+    report.submission.accepted
+        || report.submission.queue_status == Some(TransactionQueueInsertStatus::Known)
+}
+
+#[derive(Debug)]
+pub(super) enum TransactionPacketDecodeError {
+    Malformed,
+    TooLarge,
+}
+
+type DecodedTransactionPacket = (Vec<Vec<u8>>, Vec<[u8; 32]>);
+
+pub(super) fn decode_transaction_packet(
+    packet_rlp: &[u8],
+) -> std::result::Result<DecodedTransactionPacket, TransactionPacketDecodeError> {
+    let packet = Rlp::new(packet_rlp);
+    if packet.item_count().ok() != Some(2) {
+        return Err(TransactionPacketDecodeError::Malformed);
+    }
+    let transactions = packet
+        .at(0)
+        .ok()
+        .filter(Rlp::is_list)
+        .ok_or(TransactionPacketDecodeError::Malformed)?;
+    let hashes = packet
+        .at(1)
+        .ok()
+        .filter(Rlp::is_list)
+        .ok_or(TransactionPacketDecodeError::Malformed)?;
+    let transaction_count = transactions
+        .item_count()
+        .map_err(|_| TransactionPacketDecodeError::Malformed)?;
+    let hash_count = hashes
+        .item_count()
+        .map_err(|_| TransactionPacketDecodeError::Malformed)?;
+    if transaction_count > MAX_TRANSACTIONS_PER_PACKET
+        || hash_count > MAX_TRANSACTION_HASHES_PER_PACKET
+    {
+        return Err(TransactionPacketDecodeError::TooLarge);
+    }
+    let transactions = (0..transaction_count)
+        .map(|index| {
+            transactions
+                .at(index)
+                .map(|value| value.as_raw().to_vec())
+                .map_err(|_| TransactionPacketDecodeError::Malformed)
+        })
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    let hashes = (0..hash_count)
+        .map(|index| {
+            hashes
+                .val_at::<H256>(index)
+                .map(Into::into)
+                .map_err(|_| TransactionPacketDecodeError::Malformed)
+        })
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    Ok((transactions, hashes))
+}
+
+impl ConsensusNetworkService {
+    /// Decodes and admits one canonical transaction packet sequentially.
+    ///
+    /// The network owner enforces the legacy packet limits and preserves member
+    /// order. `admit` is the application-root operation that owns transaction
+    /// verification, external account facts, and queue mutation. Accepted new
+    /// transactions queue known/gossip effects; deterministic rejection stops
+    /// the packet and returns typed peer-fault data without a bridge exception.
+    pub fn ingest_transaction_packet<F>(
+        &self,
+        context: NetworkTransactionPacketContext,
+        packet_rlp: &[u8],
+        mut admit: F,
+    ) -> Result<NetworkTransactionPacketReport>
+    where
+        F: FnMut(Vec<u8>) -> Result<TransactionPacketIngressReport>,
+    {
+        let (transactions, extra_transaction_hashes) = match decode_transaction_packet(packet_rlp) {
+            Ok(value) => value,
+            Err(TransactionPacketDecodeError::Malformed) => {
+                return Ok(NetworkTransactionPacketReport {
+                    decision: local_network_decision(
+                        context.source_payload_id,
+                        NETWORK_INGRESS_STATUS_TRANSACTION_PACKET_MALFORMED,
+                        ERROR_TRANSACTION_PACKET_MALFORMED,
+                    ),
+                    transactions: Vec::new(),
+                    extra_transaction_hashes: Vec::new(),
+                });
+            }
+            Err(TransactionPacketDecodeError::TooLarge) => {
+                return Ok(NetworkTransactionPacketReport {
+                    decision: local_network_decision(
+                        context.source_payload_id,
+                        NETWORK_INGRESS_STATUS_TRANSACTION_PACKET_TOO_LARGE,
+                        ERROR_TRANSACTION_PACKET_TOO_LARGE,
+                    ),
+                    transactions: Vec::new(),
+                    extra_transaction_hashes: Vec::new(),
+                });
+            }
+        };
+        let mut reports = Vec::with_capacity(transactions.len());
+        for transaction_rlp in transactions {
+            let report = admit(transaction_rlp)?;
+            let accepted = transaction_packet_member_is_benign(&report);
+            reports.push(report);
+            if !accepted {
+                return Ok(NetworkTransactionPacketReport {
+                    decision: local_network_decision(
+                        context.source_payload_id,
+                        NETWORK_INGRESS_STATUS_TRANSACTION_REJECTED,
+                        ERROR_TRANSACTION_PACKET_REJECTED,
+                    ),
+                    transactions: reports,
+                    extra_transaction_hashes,
+                });
+            }
+        }
+        let decision = self.lock_api()?.enqueue_transaction_packet_effects(
+            &context,
+            &reports,
+            &extra_transaction_hashes,
+        );
+        Ok(NetworkTransactionPacketReport {
+            decision,
+            transactions: reports,
+            extra_transaction_hashes,
+        })
+    }
+}
+
+impl ConsensusNetworkApi {
+    fn enqueue_transaction_packet_effects(
+        &mut self,
+        context: &NetworkTransactionPacketContext,
+        reports: &[TransactionPacketIngressReport],
+        extra_hashes: &[[u8; 32]],
+    ) -> NetworkIngressDecision {
+        let before = self.pending_effects.len();
+        for report in reports {
+            let hash: [u8; 32] = report.submission.transaction_hash.into();
+            self.enqueue_effect(NetworkEffect {
+                effect_id: 0,
+                source_payload_id: context.source_payload_id,
+                transport_lane: context.transport_lane,
+                kind: NETWORK_EFFECT_KIND_MARK_PEER_KNOWN,
+                peer_id: context.peer_id,
+                packet_kind: 0,
+                payload_bytes: Vec::new(),
+                object_kind: NETWORK_OBJECT_KIND_TRANSACTION,
+                object_hash: hash,
+                sync_kind: 0,
+                sync_start: 0,
+                reason_code: 0,
+                dependency_id: 0,
+                period: 0,
+                round: 0,
+            });
+        }
+        for hash in extra_hashes {
+            self.enqueue_effect(NetworkEffect {
+                effect_id: 0,
+                source_payload_id: context.source_payload_id,
+                transport_lane: context.transport_lane,
+                kind: NETWORK_EFFECT_KIND_MARK_PEER_KNOWN,
+                peer_id: context.peer_id,
+                packet_kind: 0,
+                payload_bytes: Vec::new(),
+                object_kind: NETWORK_OBJECT_KIND_TRANSACTION,
+                object_hash: *hash,
+                sync_kind: 0,
+                sync_start: 0,
+                reason_code: 0,
+                dependency_id: 0,
+                period: 0,
+                round: 0,
+            });
+        }
+        NetworkIngressDecision {
+            payload_id: context.source_payload_id,
+            payload_accepted: true,
+            routed: true,
+            status: NETWORK_INGRESS_STATUS_ACCEPTED,
+            error_code: String::new(),
+            queued_effect_count: u32::try_from(self.pending_effects.len() - before)
+                .unwrap_or(u32::MAX),
+            application_effect_id: 0,
+        }
+    }
+
+    pub(super) fn enqueue_transaction_gossip(
+        &mut self,
+        transport_lane: u32,
+        source_payload_id: u64,
+        peers: Vec<([u8; 64], Vec<[u8; 32]>)>,
+        accounts: Vec<TransactionGossipAccount>,
+    ) -> NetworkIngressDecision {
+        if accounts.is_empty() || peers.is_empty() {
+            return local_network_decision(
+                source_payload_id,
+                NETWORK_INGRESS_STATUS_ACCEPTED,
+                ERROR_NONE,
+            );
+        }
+        let before = self.pending_effects.len();
+        let mut account_start = self.next_transaction_gossip_account % accounts.len();
+        for (peer_id, known_hashes) in peers {
+            let known = known_hashes.into_iter().collect::<HashSet<_>>();
+            let mut full = Vec::new();
+            let mut hashes = Vec::new();
+            let mut next_start = (account_start + 1) % accounts.len();
+            for offset in 0..accounts.len() {
+                let index = (account_start + offset) % accounts.len();
+                for transaction in &accounts[index].transactions {
+                    let hash: [u8; 32] = transaction.hash.into();
+                    if known.contains(&hash) {
+                        continue;
+                    }
+                    if full.len() < MAX_TRANSACTIONS_PER_PACKET {
+                        full.push((hash, transaction.transaction_rlp.clone()));
+                        if full.len() == MAX_TRANSACTIONS_PER_PACKET {
+                            next_start = (index + 1) % accounts.len();
+                        }
+                    } else if hashes.len() < MAX_TRANSACTION_HASHES_PER_PACKET {
+                        hashes.push(hash);
+                    }
+                }
+                if hashes.len() == MAX_TRANSACTION_HASHES_PER_PACKET {
+                    break;
+                }
+            }
+            account_start = next_start;
+            if full.is_empty() && hashes.is_empty() {
+                continue;
+            }
+            let mut packet = RlpStream::new_list(2);
+            packet.begin_list(full.len());
+            for (_, transaction_rlp) in &full {
+                packet.append_raw(transaction_rlp, 1);
+            }
+            packet.begin_list(hashes.len());
+            for hash in &hashes {
+                packet.append(&H256::from(*hash));
+            }
+            let send_id = self.enqueue_effect(NetworkEffect {
+                effect_id: 0,
+                source_payload_id,
+                transport_lane,
+                kind: NETWORK_EFFECT_KIND_SEND_PACKET,
+                peer_id,
+                packet_kind: NETWORK_PACKET_KIND_TRANSACTION,
+                payload_bytes: packet.out().to_vec(),
+                object_kind: NETWORK_OBJECT_KIND_TRANSACTION,
+                object_hash: [0; 32],
+                sync_kind: 0,
+                sync_start: 0,
+                reason_code: 0,
+                dependency_id: 0,
+                period: 0,
+                round: 0,
+            });
+            for (hash, _) in full {
+                self.enqueue_effect(NetworkEffect {
+                    effect_id: 0,
+                    source_payload_id,
+                    transport_lane,
+                    kind: NETWORK_EFFECT_KIND_MARK_PEER_KNOWN,
+                    peer_id,
+                    packet_kind: 0,
+                    payload_bytes: Vec::new(),
+                    object_kind: NETWORK_OBJECT_KIND_TRANSACTION,
+                    object_hash: hash,
+                    sync_kind: 0,
+                    sync_start: 0,
+                    reason_code: 0,
+                    dependency_id: send_id,
+                    period: 0,
+                    round: 0,
+                });
+            }
+        }
+        self.next_transaction_gossip_account = account_start;
+        NetworkIngressDecision {
+            payload_id: source_payload_id,
+            payload_accepted: true,
+            routed: true,
+            status: NETWORK_INGRESS_STATUS_ACCEPTED,
+            error_code: String::new(),
+            queued_effect_count: u32::try_from(self.pending_effects.len() - before)
+                .unwrap_or(u32::MAX),
+            application_effect_id: 0,
+        }
+    }
+}
