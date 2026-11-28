@@ -63,8 +63,9 @@ pub fn check_app_restart_images(
     Ok(())
 }
 
-/// Provides persisted DAG fixture input and admits a signed certificate.
-/// The App scheduler must qualify the retained proposal and publish it.
+/// Prepares three submitted transactions for the next App scheduler period.
+/// Requires a published predecessor and a known transaction for each input.
+/// Returns an error on invalid inputs, premature publication, or stale state changes.
 pub fn retain_app_certificate(
     application: &ProductionApplication,
     selected: &rustaxa_native_config::SelectedProductionConfig,
@@ -74,7 +75,9 @@ pub fn retain_app_certificate(
     expect_system: bool,
 ) -> Result<()> {
     let query = application.query_client();
-    ensure!(query.final_chain_last_block_number()? == 1 && transactions.len() == 3);
+    let predecessor = query.final_chain_last_block_number()?;
+    ensure!(predecessor > 0 && transactions.len() == 3);
+    let next_period = predecessor.checked_add(1).context("test period")?;
     for transaction in transactions {
         let mut hash = Keccak::v256();
         let mut bytes = [0; 32];
@@ -96,7 +99,7 @@ pub fn retain_app_certificate(
             config
                 .final_chain
                 .genesis_timestamp
-                .checked_add(2)
+                .checked_add(next_period)
                 .context("test timestamp")?,
         )?;
     application
@@ -147,8 +150,8 @@ pub fn retain_app_certificate(
             expected_chain_id: config.consensus.pbft.network_identity.chain_id,
             maximum_gas_limit: selected.transaction_max_gas(),
             minimum_gas_price: ethereum_types::U256::from(selected.transaction_min_gas_price()),
-            last_block_number: 1,
-            cornus_active: 1 >= config.consensus.pbft.cornus_activation_period,
+            last_block_number: predecessor,
+            cornus_active: predecessor >= config.consensus.pbft.cornus_activation_period,
         },
     )?;
     let error = application

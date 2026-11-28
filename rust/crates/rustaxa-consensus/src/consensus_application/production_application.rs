@@ -37,6 +37,7 @@ pub use transition_preparation::{
 const READ_WAIT: Duration = Duration::from_secs(1);
 const NATIVE_SOURCE_LIMIT: usize = 64 * 1024 * 1024;
 
+mod light_history;
 mod network;
 mod query;
 mod restore;
@@ -277,15 +278,6 @@ impl BoundConsensusApplication {
         let _action = self.source.mutation()?;
         self.core
             .submit_public_transaction_from_native_state(request)
-    }
-
-    #[doc(hidden)]
-    pub fn prune_light_history(
-        &self,
-        request: rustaxa_storage::LightHistoryPruneRequest,
-    ) -> Result<rustaxa_storage::LightHistoryPruneReport> {
-        let _action = self.source.mutation()?;
-        self.core.prune_light_history(request)
     }
 
     #[doc(hidden)]

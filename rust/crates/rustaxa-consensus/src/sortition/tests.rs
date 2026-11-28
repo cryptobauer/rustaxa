@@ -430,6 +430,40 @@ fn storage_runtime_replays_period_data_from_rust_storage() {
 }
 
 #[test]
+fn adaptive_restart_floor_moves_with_the_durable_checkpoint() -> Result<()> {
+    let path = unique_temp_dir("sortition_restart_floor");
+    let storage = storage_at(path.clone());
+    let mut manager = SortitionParamsManager::from_storage(runtime_cfg(), storage.clone())?;
+    assert_eq!(manager.restart_replay_floor(4)?, Some(1));
+    manager
+        .record_finalized_period_and_persist(2, Some(5_000), 1)?
+        .expect("period 2 records a sortition change");
+    assert_eq!(manager.restart_replay_floor(2)?, None);
+    assert_eq!(manager.restart_replay_floor(4)?, Some(3));
+
+    storage.period().write(
+        3,
+        &period_data_rlp(3, H256::from_low_u64_be(42), 2, &[2, 2]),
+    )?;
+    let restored = SortitionParamsManager::from_storage(runtime_cfg(), storage.clone())?;
+    assert_eq!(restored.restart_replay_floor(4)?, Some(3));
+    assert_eq!(restored.average_dag_efficiency()?, 5_000);
+
+    let mut fixed = runtime_cfg();
+    fixed.changing_interval = 0;
+    let fixed = SortitionParamsManager::from_storage(fixed, storage.clone())?;
+    assert_eq!(fixed.restart_replay_floor(4)?, None);
+
+    storage
+        .metadata()
+        .write_sortition_params_change(2, &[0xc0])?;
+    assert!(restored.restart_replay_floor(4).is_err());
+    drop((fixed, restored, manager, storage));
+    std::fs::remove_dir_all(path)?;
+    Ok(())
+}
+
+#[test]
 fn storage_runtime_persists_emitted_change_before_live_commit() {
     let temp_dir = unique_temp_dir("rustaxa_consensus_sortition_persist");
     {

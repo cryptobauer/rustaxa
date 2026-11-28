@@ -22,11 +22,14 @@
 
 #ifdef RUSTAXA_ACTUAL_APP_TEST
 #include <chrono>
+#include <optional>
 #include <thread>
 
 #include "app/app.hpp"
 #include "consensus/consensus_application.hpp"
 #include "network/rpc/Debug.h"
+#include "network/rpc/eth/Eth.h"
+#include "plugin/light.hpp"
 #endif
 
 namespace {
@@ -116,22 +119,148 @@ rustaxa::AppFixtureDiskReport fixture_disk_step(
 }
 
 #ifdef RUSTAXA_ACTUAL_APP_TEST
-void check_app_light_history_pruning(const taraxa::cli::Config& cli) {
-  auto app = std::make_shared<taraxa::App>();
-  app->init(cli);
+const taraxa::addr_t kHeadRpcRecipient("0x1111111111111111111111111111111111111111");
+constexpr auto kHeadRpcGenesisBalance = 10;
+constexpr std::uint64_t kHeadRpcPeriod = 4;
+constexpr auto kHeadRpcTransactionsPerBlock = 3;
+constexpr auto kHeadRpcTransferCount = 2 * kHeadRpcTransactionsPerBlock;
+
+std::string publish_head_rpc_fixture_block(const std::shared_ptr<taraxa::App>& app, const taraxa::cli::Config& cli,
+                                           const std::array<std::uint8_t, 64>& vrf, std::uint64_t period) {
   const auto owner = app->getConsensusApplication();
   const auto query = owner->queryClient();
-  const auto retained = (*query)->consensus_query_pbft_block_hash_by_period(2);
-  if (!(*query)->consensus_query_pbft_block_hash_by_period(1).found || !retained.found)
-    throw std::runtime_error("APP_TEST_LIGHT_HISTORY_FIXTURE_MISSING");
-  owner->pruneLightHistory(2, 1, true, 5);
-  const auto after = (*query)->consensus_query_pbft_block_hash_by_period(2);
-  if ((*query)->consensus_query_pbft_block_hash_by_period(1).found || !after.found || after.hash != retained.hash ||
-      (*query)->consensus_query_final_chain_last_block_number() != 2)
-    throw std::runtime_error("APP_TEST_LIGHT_HISTORY_CUTOFF_MISMATCH");
-  if (rustaxa::consensus_application_prune_light_history(owner->service(), {2, 0, true, 5}).changed)
-    throw std::runtime_error("APP_TEST_LIGHT_HISTORY_PRUNE_NOT_IDEMPOTENT");
+  const auto& config = app->getConfig();
+  const auto& wallet = config.getFirstWallet();
+  const taraxa::val_t price = taraxa::val_t(config.genesis.state.hardforks.soleirolia_hf.trx_min_gas_price) + 1;
+  const auto first_nonce = (period - 1) * kHeadRpcTransactionsPerBlock;
+  std::string first_hash;
+  rust::Vec<rustaxa::AppFixtureTransaction> inputs;
+  for (std::uint64_t nonce = first_nonce; nonce < first_nonce + kHeadRpcTransactionsPerBlock; ++nonce) {
+    const auto transaction = std::make_shared<taraxa::Transaction>(
+        nonce, 1, price, 21000, taraxa::bytes{}, wallet.node_secret, kHeadRpcRecipient, config.genesis.chain_id);
+    const auto report = owner->submitTransaction(transaction, config);
+    if (!report.accepted || !report.transaction_observed || report.transaction_hash != transaction->getHash())
+      throw std::runtime_error("APP_TEST_HEAD_RPC_SUBMISSION");
+    if (nonce == first_nonce) first_hash = dev::toJS(report.transaction_hash);
+    rustaxa::AppFixtureTransaction input;
+    for (const auto byte : transaction->rlp()) input.rlp.push_back(byte);
+    inputs.push_back(std::move(input));
+  }
+  rustaxa::production_fixture_live_step(owner->service(), taraxa::loadSelectedProductionConfig(cli),
+                                        {AppFixtureLiveStep::RetainCertificate, {}, vrf, false, std::move(inputs)});
+  app->startConsensus();
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+  while ((*query)->consensus_query_final_chain_last_block_number() < period &&
+         std::chrono::steady_clock::now() < deadline) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+  }
+  app->stopConsensus();
+  if ((*query)->consensus_query_final_chain_last_block_number() != period)
+    throw std::runtime_error("APP_TEST_HEAD_RPC_PUBLICATION");
+  return first_hash;
+}
+
+void check_app_head_rpc(const std::shared_ptr<taraxa::App>& app, const std::string& expected_hash,
+                        const std::string& transaction_hash) {
+  const auto owner = app->getConsensusApplication();
+  const auto query = owner->queryClient();
+  taraxa::net::rpc::eth::EthParams params;
+  params.query_final_chain_last_block_number = [query] {
+    return (*query)->consensus_query_final_chain_last_block_number();
+  };
+  params.query_final_chain_block_by_number = [query](auto number) {
+    return (*query)->consensus_query_final_chain_block_by_number(number);
+  };
+  params.query_transaction_count_by_block_number = [query](auto number) {
+    return (*query)->consensus_query_transaction_count_by_block({false, number, {}});
+  };
+  params.query_transaction_by_block_number_and_index = [query](auto number, auto index) {
+    return (*query)->consensus_query_transaction_by_block_and_index({false, number, {}}, index);
+  };
+  params.query_transaction_receipt = [query](const auto& hash) {
+    return (*query)->consensus_query_transaction_receipt_by_hash(hash.asArray());
+  };
+  params.query_account = [owner](const auto& address, auto number) { return owner->getAccount(address, number); };
+  const auto rpc = taraxa::net::rpc::eth::NewEth(std::move(params));
+  const auto recipient = dev::toJS(kHeadRpcRecipient);
+  const auto expected_balance = dev::toJS(taraxa::val_t{kHeadRpcGenesisBalance + kHeadRpcTransferCount});
+  const auto height = dev::toJS(kHeadRpcPeriod);
+  for (const auto& tag : {std::string("latest"), height}) {
+    const auto block = rpc->eth_getBlockByNumber(tag, false);
+    if (!block.isObject() || block["number"].asString() != height || block["hash"].asString() != expected_hash ||
+        !block["transactions"].isArray() || block["transactions"].size() != kHeadRpcTransactionsPerBlock ||
+        block["transactions"][0u].asString() != transaction_hash)
+      throw std::runtime_error(std::string("APP_TEST_HEAD_RPC_BLOCK: ") + tag);
+    if (rpc->eth_getBalance(recipient, Json::Value(tag)) != expected_balance)
+      throw std::runtime_error(std::string("APP_TEST_HEAD_RPC_BALANCE: ") + tag);
+  }
+  const auto receipt = rpc->eth_getTransactionReceipt(transaction_hash);
+  if (!receipt.isObject() || receipt["transactionHash"].asString() != transaction_hash ||
+      receipt["blockHash"].asString() != expected_hash || receipt["blockNumber"].asString() != height)
+    throw std::runtime_error("APP_TEST_HEAD_RPC_RECEIPT");
+}
+
+void check_app_light_history_pruning(const taraxa::cli::Config& cli, const std::array<std::uint8_t, 64>& vrf) {
+  std::string expected_hash;
+  std::string transaction_hash;
+  {
+    auto app = std::make_shared<taraxa::App>();
+    app->init(cli);
+    publish_head_rpc_fixture_block(app, cli, vrf, kHeadRpcPeriod - 1);
+    transaction_hash = publish_head_rpc_fixture_block(app, cli, vrf, kHeadRpcPeriod);
+    const auto owner = app->getConsensusApplication();
+    const auto query = owner->queryClient();
+    const auto retained = (*query)->consensus_query_pbft_block_hash_by_period(kHeadRpcPeriod);
+    const auto head = (*query)->consensus_query_final_chain_block_by_number(kHeadRpcPeriod);
+    if (!(*query)->consensus_query_pbft_block_hash_by_period(1).found ||
+        !(*query)->consensus_query_pbft_block_hash_by_period(2).found || !retained.found || !head.found)
+      throw std::runtime_error("APP_TEST_LIGHT_HISTORY_FIXTURE_MISSING");
+    expected_hash = dev::toJS(taraxa::h256(head.hash.data(), taraxa::h256::ConstructFromPointer));
+    check_app_head_rpc(app, expected_hash, transaction_hash);
+
+    const auto overlap = rustaxa::consensus_application_prune_light_history(owner->service(), {3, 0, true, 5});
+    if (overlap.changed || overlap.rebuilt_secondary_indexes || overlap.end_period_exclusive != 3 ||
+        overlap.first_retained_dag_level != 0 || !(*query)->consensus_query_pbft_block_hash_by_period(1).found ||
+        !(*query)->consensus_query_pbft_block_hash_by_period(2).found)
+      throw std::runtime_error("APP_TEST_LIGHT_HISTORY_PRUNE_RECOVERY_OVERLAP");
+
+    const auto active_levels = rustaxa::consensus_application_prune_light_history(owner->service(), {2, 100, true, 5});
+    if (active_levels.changed || !(*query)->consensus_query_pbft_block_hash_by_period(1).found)
+      throw std::runtime_error("APP_TEST_LIGHT_HISTORY_ACTIVE_DAG_OVERLAP");
+
+    owner->pruneLightHistory(2, 1, true, 5);
+    const auto after = (*query)->consensus_query_pbft_block_hash_by_period(kHeadRpcPeriod);
+    if ((*query)->consensus_query_pbft_block_hash_by_period(1).found || !after.found || after.hash != retained.hash ||
+        (*query)->consensus_query_final_chain_last_block_number() != kHeadRpcPeriod)
+      throw std::runtime_error("APP_TEST_LIGHT_HISTORY_CUTOFF_MISMATCH");
+    if (rustaxa::consensus_application_prune_light_history(owner->service(), {2, 0, true, 5}).changed)
+      throw std::runtime_error("APP_TEST_LIGHT_HISTORY_PRUNE_NOT_IDEMPOTENT");
+    check_app_head_rpc(app, expected_hash, transaction_hash);
+
+    // The fixture needs a fixed cutoff to request concrete pruning at startup.
+    taraxa::plugin::LightHistoryApi history;
+    history.state_prune_block_number = [] { return std::optional<uint64_t>{1}; };
+    taraxa::plugin::Light light(app, std::move(history));
+    boost::program_options::options_description light_options;
+    light.addOptions(light_options);
+    boost::program_options::variables_map options;
+    const std::vector<std::string> arguments;
+    boost::program_options::store(boost::program_options::command_line_parser(arguments).options(light_options).run(),
+                                  options);
+    light.init(options);
+    light.start();
+    light.shutdown();
+    check_app_head_rpc(app, expected_hash, transaction_hash);
+  }
+
+  auto reopened = std::make_shared<taraxa::App>();
+  reopened->init(cli);
+  const auto query = reopened->getConsensusApplication()->queryClient();
+  if ((*query)->consensus_query_pbft_block_hash_by_period(1).found)
+    throw std::runtime_error("APP_TEST_LIGHT_HISTORY_PRUNE_REOPEN");
+  check_app_head_rpc(reopened, expected_hash, transaction_hash);
   std::cout << "ACTUAL_APP_LIGHT_HISTORY_PRUNE_PASSED\n";
+  std::cout << "ACTUAL_APP_LIGHT_HEAD_RPC_PASSED\n";
 }
 
 rust::String check_app_interrupted_recovery(const taraxa::cli::Config& cli, const std::array<std::uint8_t, 32>& secret,
@@ -447,13 +576,22 @@ int main() {
       }
       if (scenario == 18) node.genesis.state.initial_balances[dev::ZeroAddress] = dev::u256("1000000000000000000");
       node.genesis.state.initial_balances[address] = dev::u256("1000000000000000000");
+#ifdef RUSTAXA_ACTUAL_APP_TEST
+      if (scenario == 11) {
+        // This delay leaves period 1 outside the recovery window at head 4.
+        node.genesis.state.dpos.delegation_delay = 1;
+        // Fixed sortition requires no replay of the deleted period.
+        node.genesis.sortition.changing_interval = 0;
+        node.genesis.state.initial_balances[kHeadRpcRecipient] = kHeadRpcGenesisBalance;
+      }
+#endif
       taraxa::util::writeJsonToFile(genesis_path.string(), enc_json(node.genesis));
 #ifdef RUSTAXA_ACTUAL_APP_TEST
       auto offline_config = taraxa::util::readJsonFromFile(config_path.string());
       auto& network = offline_config["network"];
       network["boot_nodes"] = Json::Value(Json::arrayValue);
       network["priority_nodes"] = Json::Value(Json::arrayValue);
-      if (scenario >= 17) network["ddos_protection"]["vote_accepting_periods"] = 1;
+      if (scenario == 11 || scenario >= 17) network["ddos_protection"]["vote_accepting_periods"] = 1;
       network["listen_ip"] = "127.0.0.1";
       network["public_ip"] = "";
       taraxa::util::writeJsonToFile(config_path.string(), offline_config);
@@ -482,9 +620,10 @@ int main() {
         if (scenario == 15) return check_actual_app(selected_cli, secret, vrf_secret, false, true);
         if (scenario >= 13)
           return check_app_interrupted_recovery(selected_cli, secret, vrf_secret, scenario == 13 ? 1 : 3);
-        if (scenario >= 11) {
-          auto result = check_actual_app(selected_cli, secret, vrf_secret, scenario == 12);
-          if (scenario == 11) check_app_light_history_pruning(selected_cli);
+        if (scenario == 12) return check_actual_app(selected_cli, secret, vrf_secret, true);
+        if (scenario == 11) {
+          auto result = check_actual_app(selected_cli, secret, vrf_secret, false);
+          check_app_light_history_pruning(selected_cli, vrf_secret);
           return result;
         }
 #endif

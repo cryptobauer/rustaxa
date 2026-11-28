@@ -91,12 +91,7 @@ impl SortitionParamsManager {
                 .context("SORTITION_STORAGE_WRITE_DEFAULT_CHANGE")?;
         }
 
-        let replay_start = manager
-            .params_changes()
-            .back()
-            .map(|change| change.period + 1)
-            .unwrap_or(1);
-        let mut period = replay_start;
+        let mut period = manager.replay_start_period()?;
         loop {
             let period_data = storage
                 .period()
@@ -121,6 +116,41 @@ impl SortitionParamsManager {
 
         manager.storage = Some(storage);
         Ok(manager)
+    }
+
+    /// Returns the first finalized period needed to restore adaptive sampling.
+    ///
+    /// The latest durable change must match the live change. Returns `None`
+    /// when tuning is disabled or the durable change already covers the head.
+    pub(crate) fn restart_replay_floor(&self, finalized_head: u64) -> Result<Option<u64>> {
+        if self.config.changing_interval == 0 {
+            return Ok(None);
+        }
+        let storage = self
+            .storage
+            .as_ref()
+            .context("SORTITION_STORAGE_NOT_ATTACHED")?;
+        let latest = storage
+            .metadata()
+            .last_sortition_params_changes_rlp(1)?
+            .pop()
+            .context("SORTITION_STORAGE_LATEST_CHANGE_MISSING")?;
+        let durable = SortitionParamsChange::from_rlp_bytes(&latest)?;
+        ensure!(
+            self.params_changes.back() == Some(&durable) && durable.period <= finalized_head,
+            "SORTITION_STORAGE_LATEST_CHANGE_MISMATCH"
+        );
+        let first = self.replay_start_period()?;
+        Ok((first <= finalized_head).then_some(first))
+    }
+
+    fn replay_start_period(&self) -> Result<u64> {
+        self.params_changes
+            .back()
+            .context("SORTITION_STORAGE_LATEST_CHANGE_MISSING")?
+            .period
+            .checked_add(1)
+            .context("SORTITION_STORAGE_REPLAY_PERIOD_OVERFLOW")
     }
 
     /// Returns current config-backed sortition parameters.
