@@ -19,9 +19,8 @@
 
 use ethereum_types::{H160, H256};
 
-use crate::verified_votes::{
-    AddVerifiedVoteOutcome, PbftVoteType, ThresholdDecisionOutcome, VerifiedVote,
-};
+use crate::verified_votes::{AddVerifiedVoteOutcome, ThresholdDecisionOutcome, VerifiedVote};
+use rustaxa_pbft_voting::PbftVoteType;
 
 /// Stable identity for one PBFT vote.
 ///

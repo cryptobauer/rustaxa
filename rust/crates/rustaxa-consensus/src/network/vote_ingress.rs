@@ -7,7 +7,7 @@
 //! maintain peer timing, send sync requests, disconnect peers, admit votes, and
 //! execute gossip or proposed-block effects at the boundary.
 
-use crate::verified_votes::PbftVoteType;
+use rustaxa_pbft_voting::PbftVoteType;
 
 /// Compact PBFT vote facts required for ingress relevance checks.
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]

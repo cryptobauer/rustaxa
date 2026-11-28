@@ -12,13 +12,13 @@ use crate::final_chain::{NativePredecessorCapture, NativePredecessorLimits};
 use crate::network_api::*;
 use crate::pbft_chain::{load_persisted_pbft_chain_head_identity, restore_pbft_chain_from_storage};
 use crate::pbft_execution_validation::PbftExecutionSchedule;
-use crate::verified_votes::PbftVoteType;
 use crate::{
     DagNonFinalizedIndex, DagRuntimeStatus, PbftSyncIngressStep, SlashingSubmitterIdentity,
     TransactionPoolStatus,
 };
 pub use certified_publication::ProductionOwnerPublicationAuthority;
 pub(crate) use proposal_egress::ProposalEgressPacket;
+use rustaxa_pbft_voting::PbftVoteType;
 use rustaxa_storage::application_control::{
     ApplicationConcreteState, ApplicationMutationScope, ApplicationOwner, ApplicationReadScope,
     PBFT_CERTIFIED_INTENT_KEY,

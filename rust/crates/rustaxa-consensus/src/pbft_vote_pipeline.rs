@@ -186,8 +186,9 @@ pub fn create_pbft_vote_pipeline_session(
 mod tests {
     use super::*;
     use crate::pbft_vote_progress::{PbftVoteIdentity, PbftVoteProgressIntent};
-    use crate::verified_votes::{PbftVoteType, ThresholdDecisionOutcome};
+    use crate::verified_votes::ThresholdDecisionOutcome;
     use ethereum_types::{H160, H256};
+    use rustaxa_pbft_voting::PbftVoteType;
 
     fn h256(v: u64) -> H256 {
         H256::from_low_u64_be(v)

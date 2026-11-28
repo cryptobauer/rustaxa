@@ -20,7 +20,7 @@ mod admission;
 mod queries;
 mod thresholds;
 
-pub use crate::pbft_voting::PbftVoteType;
+pub use crate::pbft::voting::PbftVoteType;
 
 /// 2t+1 voted-block category.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]

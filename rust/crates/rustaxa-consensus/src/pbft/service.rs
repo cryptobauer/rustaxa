@@ -132,11 +132,12 @@ use crate::transaction_queue::TransactionQueueEntry;
 use crate::transaction_service::{
     TransactionServiceFinalChainAdmissionFact, TransactionServiceValidatedAdmissionFact,
 };
-use crate::verified_votes::{DetermineNewRoundOutcome, PbftVoteType, TwoTPlusOneVotedBlockType};
+use crate::verified_votes::{DetermineNewRoundOutcome, TwoTPlusOneVotedBlockType};
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use ethereum_types::{H160, H256, U256};
 use rand::Rng;
 use rlp::{Rlp, RlpStream};
+use rustaxa_pbft_voting::PbftVoteType;
 use rustaxa_storage::{Storage, StorageWriteBatch};
 use rustaxa_types::LegacyTransactionEnvelope;
 use rustaxa_types::codec::rlp::pbft::SignedPbftBlockRlp;

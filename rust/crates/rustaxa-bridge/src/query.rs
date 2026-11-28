@@ -180,7 +180,7 @@ impl BridgeConsensusQueryApi {
         crate::ffi::dispatch_client!(self, QueryBackend, api, {
             let plan = api.pbft_vote_threshold(
                 period,
-                rustaxa_consensus::verified_votes::PbftVoteType::try_from(vote_type)?,
+                rustaxa_consensus::pbft::voting::PbftVoteType::try_from(vote_type)?,
             )?;
             Ok(rustaxa_ffi::PbftTwoTPlusOneThresholdPlan {
                 status: plan.status.as_u8(),

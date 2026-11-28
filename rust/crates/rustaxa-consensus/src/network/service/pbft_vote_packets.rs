@@ -307,7 +307,7 @@ impl ConsensusNetworkService {
             .ok_or_else(|| anyhow!("NETWORK_PBFT_VOTES_BUNDLE_EMPTY"))?;
         let validate_max_round_step = !matches!(
             reference.vote_type,
-            crate::verified_votes::PbftVoteType::Cert | crate::verified_votes::PbftVoteType::Next
+            rustaxa_pbft_voting::PbftVoteType::Cert | rustaxa_pbft_voting::PbftVoteType::Next
         );
         let contexts = inspected
             .iter()

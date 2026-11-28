@@ -317,7 +317,7 @@ impl PbftVoteAdmissionRuntime {
         context: PbftVoteProgressContext,
     ) -> Result<PbftVoteRuntimeAdmissionOutcome> {
         flags.valid_stale_reward_vote = validation.period < context.current_period
-            && validation.vote_type == crate::verified_votes::PbftVoteType::Cert
+            && validation.vote_type == rustaxa_pbft_voting::PbftVoteType::Cert
             && self.reward_vote_cursor.is_some_and(|cursor| {
                 validation.period == cursor.period
                     && validation.block_hash == cursor.block_hash

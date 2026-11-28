@@ -2,6 +2,6 @@
 
 mod replay_cache;
 
-pub use crate::pbft_voting::validation::*;
+pub use crate::pbft::voting::validation::*;
 pub use replay_cache::PbftVoteReplayCache;
 pub(crate) use replay_cache::PbftVoteReplayCheckpoint;

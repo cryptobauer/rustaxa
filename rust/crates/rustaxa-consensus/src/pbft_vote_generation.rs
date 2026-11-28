@@ -1,6 +1,6 @@
 //! Vote generation API and the wallet facts supplied by FinalChain.
 
-pub use crate::pbft_voting::generation::*;
+pub use crate::pbft::voting::generation::*;
 mod wallet_facts;
 pub use wallet_facts::{
     PbftFinalChainDposAddressVoteFact, PbftFinalChainDposTotalVoteCountFacts,

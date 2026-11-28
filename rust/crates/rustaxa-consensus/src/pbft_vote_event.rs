@@ -234,10 +234,10 @@ mod tests {
     use super::*;
     use crate::pbft_vote_generation::{PbftVoteGenerationInput, generate_pbft_vote};
     use crate::pbft_vote_validation::PbftVoteValidationStatus;
-    use crate::verified_votes::PbftVoteType;
     use ethereum_types::H160;
     use ethereum_types::H256;
     use k256::ecdsa::SigningKey;
+    use rustaxa_pbft_voting::PbftVoteType;
     use rustaxa_vdf::vrf;
     use tiny_keccak::{Hasher, Keccak};
 

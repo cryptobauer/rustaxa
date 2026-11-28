@@ -10,7 +10,8 @@ pub(in super::super) fn retained_certificate_context(
     use crate::pbft_vote_validation::{
         PbftCanonicalVoteInspectionStatus, inspect_canonical_pbft_vote,
     };
-    use crate::verified_votes::{PbftVoteType, TwoTPlusOneVotedBlockType};
+    use crate::verified_votes::TwoTPlusOneVotedBlockType;
+    use rustaxa_pbft_voting::PbftVoteType;
     let round = selection.round();
     let link = rustaxa_types::pbft::PbftBlockLink::try_from(SignedPbftBlockRlp::new(block))?;
     if application.core.pbft.verified_votes_size()? > 65_536 {
@@ -159,7 +160,7 @@ pub(in super::super) fn qualify_certificate_from_chain(
     use crate::pbft_vote_validation::{
         PbftVoteValidationExternalFacts, inspect_canonical_pbft_vote, validate_canonical_pbft_vote,
     };
-    use crate::verified_votes::PbftVoteType;
+    use rustaxa_pbft_voting::PbftVoteType;
     let native_period = period
         .checked_sub(1)
         .ok_or_else(|| unavailable("certificate period zero"))?;

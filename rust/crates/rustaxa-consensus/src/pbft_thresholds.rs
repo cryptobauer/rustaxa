@@ -8,7 +8,7 @@
 use std::collections::BTreeMap;
 
 use crate::pbft_vote_validation::pbft_vote_sortition_threshold;
-use crate::verified_votes::PbftVoteType;
+use rustaxa_pbft_voting::PbftVoteType;
 
 /// Outcome status for one PBFT `2t+1` threshold planning pass.
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]

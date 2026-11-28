@@ -19,7 +19,8 @@ use crate::pbft_service::{
     PbftProposedBlockAdmissionRequest, PbftProposedBlockAdmissionStatus, PbftService,
 };
 use crate::pbft_vote_validation::inspect_canonical_pbft_vote;
-use crate::verified_votes::{PbftVoteType, TwoTPlusOneVotedBlockType};
+use crate::verified_votes::TwoTPlusOneVotedBlockType;
+use rustaxa_pbft_voting::PbftVoteType;
 
 /// One application-root state-action request.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

@@ -28,17 +28,16 @@ fn validate_restored_bundle_kind(
 ) -> Result<()> {
     let valid = match kind {
         TwoTPlusOneVotedBlockType::SoftVotedBlock => {
-            vote.vote_type == crate::verified_votes::PbftVoteType::Soft
+            vote.vote_type == rustaxa_pbft_voting::PbftVoteType::Soft
         }
         TwoTPlusOneVotedBlockType::CertVotedBlock => {
-            vote.vote_type == crate::verified_votes::PbftVoteType::Cert
+            vote.vote_type == rustaxa_pbft_voting::PbftVoteType::Cert
         }
         TwoTPlusOneVotedBlockType::NextVotedBlock => {
-            vote.vote_type == crate::verified_votes::PbftVoteType::Next
-                && !vote.block_hash.is_zero()
+            vote.vote_type == rustaxa_pbft_voting::PbftVoteType::Next && !vote.block_hash.is_zero()
         }
         TwoTPlusOneVotedBlockType::NextVotedNullBlock => {
-            vote.vote_type == crate::verified_votes::PbftVoteType::Next && vote.block_hash.is_zero()
+            vote.vote_type == rustaxa_pbft_voting::PbftVoteType::Next && vote.block_hash.is_zero()
         }
     };
     ensure!(

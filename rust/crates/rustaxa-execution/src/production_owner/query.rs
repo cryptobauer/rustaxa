@@ -1,7 +1,7 @@
 //! Reads consensus status, finalized state, and chain history through the production owner.
 
 use anyhow::{Result, bail, ensure};
-use rustaxa_consensus::verified_votes::PbftVoteType;
+use rustaxa_consensus::pbft::voting::PbftVoteType;
 use rustaxa_consensus::*;
 use rustaxa_types::DposValidatorStake;
 

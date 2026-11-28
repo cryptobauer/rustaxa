@@ -135,10 +135,10 @@ use crate::pbft_vote_validation::{
 };
 use crate::transaction_packing_service::TransactionPackingEstimate;
 use crate::vdf_executor::{NativeVdfExecutor, NativeVdfPollResult, NativeVdfRequest};
-use crate::verified_votes::PbftVoteType;
 use crate::verified_votes::TwoTPlusOneVotedBlockType;
 use anyhow::{Context, Result, bail, ensure};
 use rlp::Rlp;
+use rustaxa_pbft_voting::PbftVoteType;
 use std::cell::{Cell, RefCell};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 

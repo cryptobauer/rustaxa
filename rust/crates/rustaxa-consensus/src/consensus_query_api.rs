@@ -35,7 +35,7 @@ use crate::final_chain::FinalChain;
 use crate::network_api::NetworkPbftSyncSnapshot;
 use crate::pbft_service::PbftService;
 use crate::sortition::{SortitionParamsChange, THRESHOLD_UPPER_MIN_VALUE};
-use crate::verified_votes::PbftVoteType;
+use rustaxa_pbft_voting::PbftVoteType;
 
 const PBFT_BLOCK_POS_IN_PERIOD_DATA: usize = 0;
 const DAG_BLOCKS_POS_IN_PERIOD_DATA: usize = 2;

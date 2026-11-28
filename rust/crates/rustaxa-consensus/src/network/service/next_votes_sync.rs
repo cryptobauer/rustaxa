@@ -161,7 +161,7 @@ fn validate_and_chunk_next_votes_bundle(
             || inspection.period != period
             || inspection.round != round
             || inspection.step != step
-            || inspection.vote_type != crate::verified_votes::PbftVoteType::Next
+            || inspection.vote_type != rustaxa_pbft_voting::PbftVoteType::Next
         {
             return None;
         }
