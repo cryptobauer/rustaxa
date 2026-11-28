@@ -11,7 +11,10 @@ pub use ffi::{
     RewardsFrequencyRule, SigningIdentity, SortitionRuntimeConfig,
 };
 
-/// A snapshot from the native selected configuration.
+/// An owned snapshot of the configuration selected by the native application.
+///
+/// Only [`bind_selected_production_config`] can create a snapshot. Store
+/// qualification and the choice of network remain with startup.
 ///
 /// ```compile_fail
 /// use rustaxa_native_config::{ConsensusApplicationBootstrapConfig, SelectedProductionConfig};
@@ -26,32 +29,40 @@ pub struct SelectedProductionConfig {
 }
 
 impl SelectedProductionConfig {
+    /// Borrows the settings for storage, consensus, and FinalChain startup.
     pub fn bootstrap(&self) -> &ConsensusApplicationBootstrapConfig {
         &self.bootstrap
     }
+    /// Returns the configured maximum gas per admitted transaction.
     pub fn transaction_max_gas(&self) -> u64 {
         self.transaction_max_gas
     }
+    /// Returns the configured minimum gas price per admitted transaction.
     pub fn transaction_min_gas_price(&self) -> u64 {
         self.transaction_min_gas_price
     }
 }
 
+/// Consumes the native source and transfers its startup data to Rust.
+///
+/// A null source or a zero schema major version returns an error. On success,
+/// the snapshot owns the same configuration and transaction policy as the source.
 pub fn bind_selected_production_config(
     source: cxx::UniquePtr<ffi::NativeSelectedProductionConfig>,
 ) -> Result<Box<SelectedProductionConfig>> {
-    let source = source
+    let config = source
         .as_ref()
         .ok_or_else(|| anyhow::anyhow!("PRODUCTION_SELECTED_CONFIG_SOURCE_UNAVAILABLE"))?;
-    let bootstrap = source.native_bootstrap().clone();
     ensure!(
-        bootstrap.schema_major != 0,
+        config.native_bootstrap().schema_major != 0,
         "PRODUCTION_SELECTED_SCHEMA_MAJOR_ZERO"
     );
+    let transaction_max_gas = config.native_transaction_max_gas();
+    let transaction_min_gas_price = config.native_transaction_min_gas_price();
     Ok(Box::new(SelectedProductionConfig {
-        bootstrap,
-        transaction_max_gas: source.native_transaction_max_gas(),
-        transaction_min_gas_price: source.native_transaction_min_gas_price(),
+        bootstrap: ffi::take_native_bootstrap(source),
+        transaction_max_gas,
+        transaction_min_gas_price,
     }))
 }
 
@@ -248,6 +259,9 @@ mod ffi {
         ) -> &ConsensusApplicationBootstrapConfig;
         fn native_transaction_max_gas(self: &NativeSelectedProductionConfig) -> u64;
         fn native_transaction_min_gas_price(self: &NativeSelectedProductionConfig) -> u64;
+        fn take_native_bootstrap(
+            source: UniquePtr<NativeSelectedProductionConfig>,
+        ) -> ConsensusApplicationBootstrapConfig;
     }
     extern "Rust" {
         type SelectedProductionConfig;
