@@ -1,10 +1,15 @@
 fn main() {
-    cxx_build::bridges(["src/ffi.rs", "src/production_ffi.rs"])
-        .include("../../../libraries/core_libs/consensus/include")
-        .include("../rustaxa-native-config/include")
-        .std("c++20")
-        .flag("-fvisibility=hidden")
-        .compile("rustaxa-bridge");
+    cxx_build::bridges([
+        "src/ffi.rs",
+        "src/application_ffi.rs",
+        "src/network_ffi.rs",
+        "src/production_ffi.rs",
+    ])
+    .include("../../../libraries/core_libs/consensus/include")
+    .include("../rustaxa-native-config/include")
+    .std("c++20")
+    .flag("-fvisibility=hidden")
+    .compile("rustaxa-bridge");
 
     // Keep concrete application-host callbacks in a separate native archive.
     // Leaf users of the Rust staticlib must not select this CXX object merely
@@ -39,14 +44,6 @@ fn main() {
     println!(
         "cargo:rerun-if-changed=../../../libraries/core_libs/consensus/include/consensus/consensus_host_ports.hpp"
     );
-    println!("cargo:rerun-if-changed=src/dag.rs");
-    println!("cargo:rerun-if-changed=src/dag_transaction_service.rs");
-    println!("cargo:rerun-if-changed=src/consensus_host_ports.rs");
-    println!("cargo:rerun-if-changed=src/consensus_bootstrap.rs");
-    println!("cargo:rerun-if-changed=src/final_chain.rs");
-    println!("cargo:rerun-if-changed=src/lib.rs");
-    println!("cargo:rerun-if-changed=src/network.rs");
-    println!("cargo:rerun-if-changed=src/transaction_manager.rs");
-    println!("cargo:rerun-if-changed=src/vdf.rs");
-    println!("cargo:rerun-if-changed=src/storage.rs");
+    println!("cargo:rerun-if-changed=src/application_ffi.rs");
+    println!("cargo:rerun-if-changed=src/network_ffi.rs");
 }

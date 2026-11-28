@@ -38,7 +38,7 @@ include a generated bridge header.
 
 | Metric | Exact budget |
 | --- | ---: |
-| `bridge_lines` | 4607 |
+| `bridge_lines` | 4606 |
 | `shim_lines` | 0 |
 | `cxx_functions` | 74 |
 | `cxx_carriers` | 122 |
@@ -48,12 +48,6 @@ include a generated bridge header.
 | `partial_service_factories` | 0 |
 | `compatibility_constructor_calls` | 0 |
 | `non_test_cpp_consumers` | 16 |
-
-Consensus bootstrap facts cross CXX in one owned configuration. Queue capacity
-uses a scalar instead of a separate one-field carrier, so the carrier count stays
-at 124. Direct field conversion preserves native validation order and reduces
-the Rust bridge footprint from 4,618 to 4,612 lines. All three C++ bootstrap
-callers use the same configuration carrier.
 
 The production App opens `ProductionApplication` and uses its Rust execution owner for state queries, tracing,
 finalization, and recovery. Historical fixtures still create `ExternalEvmStateOwner` and bind a host port for StateAPI
@@ -99,10 +93,12 @@ transport failure only.
 
 | Module | Surface | Named consumers | Classification | Removal or narrowing condition |
 | --- | --- | --- | --- | --- |
+| `rust/crates/rustaxa-bridge/src/application_ffi.rs` | Application handle, historical factory, and admin and transaction types | App, historical fixtures, admin and transaction clients | Bootstrap/application boundary | Remove each declaration after its last C++ consumer migrates. |
 | `rust/crates/rustaxa-bridge/src/application_host_ffi.rs` | Application-only process, signing, transport, concrete EVM/gas, and observer declarations | App-owned consensus process | External boundary | Delete each declaration with its physical host leaf. |
 | `rust/crates/rustaxa-bridge/src/consensus_host_ports.rs` | Plain conversion for exact application host requests/reports | App process, transport, executor, and public-event adapters | External boundary | Keep conversion/error mapping only. |
 | `rust/crates/rustaxa-bridge/src/dag_transaction_service.rs` | Application bootstrap and public transaction submission | App, RPC, GraphQL, fixtures | Bootstrap/application boundary | Delete when bootstrap/submission no longer crosses CXX. |
-| `rust/crates/rustaxa-bridge/src/ffi.rs` | CXX declarations and plain carriers | All C++ bridge clients | External boundary | Delete each declaration with its exact last caller. |
+| `rust/crates/rustaxa-bridge/src/ffi.rs` | Query declarations and shared generated header | All C++ bridge clients | External boundary | Delete each declaration with its exact last caller. |
+| `rust/crates/rustaxa-bridge/src/network_ffi.rs` | Network handle, packets and transport effects | Network/tarcap and host ingress | External boundary | Remove when transport no longer uses the CXX client. |
 | `rust/crates/rustaxa-bridge/src/network.rs` | Canonical packet operations and typed transport effects/reports | Network/tarcap | External boundary | Keep canonical payloads, immutable peer facts, exact effects, and reports only. |
 | `rust/crates/rustaxa-bridge/src/production_ffi.rs` | Closed qualified application construction | Qualified native factory and offline runtime fixtures | Bootstrap/application boundary | Merge with the application root after complete node adoption; retain no service locator or caller-supplied state facts. |
 | `rust/crates/rustaxa-bridge/src/query.rs` | Bounded consensus query DTOs | Public-read clients | Public-client boundary | Delete a DTO with its last formatter; never expose private runtime state. |
@@ -155,8 +151,8 @@ transport failure only.
 - The upstream-owned StateAPI declaration/implementation contains exact concrete-root marker, projection, commit,
   discard, descriptor, query, trace, and prune operations guarded by `RUSTAXA_ENABLE`. They are physical leaves and may
   not grow into a CXX handle, facade, session, or publication authority.
-- The upstream-owned App startup implementation has one guarded timestamped paired-database backup/full-resync hook. It
-  must not become in-place replay, synthetic-root rewriting, or C++ publication authority.
+- The upstream-owned App startup selects the production Rust factory under `RUSTAXA_ENABLE`. That factory requires an
+  existing qualified database pair and rejects rebuild options before it opens the database.
 - Upstream-owned AppBase, RPC, GraphQL, network/tarcap, light-plugin, and test-util sites may contain only master-
   `RUSTAXA_ENABLE` routing to application/query clients or source-selected Rust handlers. Their legacy branches remain
   the pure-C++ implementation.

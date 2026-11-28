@@ -177,7 +177,7 @@ check_conformance_fixture_helper_scope() {
     awk -F: '
       $1 != "tests/storage_conformance/storage_conformance_runner.cpp" &&
       $1 != "tests/rust/storage/test_storage.cpp" &&
-      $1 != "rust/crates/rustaxa-bridge/src/ffi.rs" &&
+      $1 != "rust/crates/rustaxa-bridge/src/application_ffi.rs" &&
       $1 != "rust/crates/rustaxa-bridge/src/storage_admin.rs" &&
       $1 != "scripts/rewrite_storage_boundary_guard.sh" {
         print
@@ -371,7 +371,7 @@ EOF
   echo 'pub fn consensus_application_run_storage_conformance_v1() {}' \
     >"$fixture_scope_root/rust/crates/rustaxa-bridge/src/storage_admin.rs"
   echo 'pub fn consensus_application_run_storage_conformance_v1();' \
-    >"$fixture_scope_root/rust/crates/rustaxa-bridge/src/ffi.rs"
+    >"$fixture_scope_root/rust/crates/rustaxa-bridge/src/application_ffi.rs"
   if ! check_conformance_fixture_helper_scope "$fixture_scope_root"; then
     echo "storage-boundary guard self-test failed: allowed conformance fixture scope was rejected" >&2
     exit 1
