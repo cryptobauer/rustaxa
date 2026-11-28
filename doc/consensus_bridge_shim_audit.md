@@ -23,7 +23,7 @@ flags, and shim directories are not supported classifications.
 | --- | --- | --- | --- |
 | Application bootstrap/process host | `App`, Rust-mode fixtures, and `ConsensusApplication` host ports | Root construction, clocks, interruptible wait/stop, worker joining, and best-effort public event dispatch | Delete a leaf when native infrastructure owns that physical operation; never add manager orchestration or a service locator. |
 | Tarcap transport | `Network`, latest/v5 packet handlers, and `TaraxaCapability` | Immutable peer/socket facts, packet sealing, physical send/disconnect, known-cache mutation, and lane scheduling | Retain only operation-shaped canonical ingress/egress and exact transport reports. |
-| Concrete EVM/StateAPI | Application-owned `ExternalEvmStateOwner`; RPC/GraphQL state, debug trace, and light-prune callers | One bootstrap-created `StateAPI`, serialized concrete EVM/`state_db` execution, tracing, pruning, and descriptor access | Delete each exact operation when concrete EVM/`state_db` moves native; never expose StateAPI through CXX or recreate FinalChain/session/publication authority. |
+| Concrete EVM/StateAPI fixture | Historical application fixtures in `rust_consensus_tests` and `network_test` | `ExternalEvmStateOwner` holds one `StateAPI` and serializes execution, queries, pruning, and descriptor access for fixture coverage | Move these assertions to the production execution owner or pure-C++ reference tests before removing the fixture and its host port. |
 | Signing | App-owned node-wallet adapter | Secret-key custody, digest signing, and VRF proof execution | Retain only exact requests/reports; Rust owns selection and sequencing. |
 | Public submission | RPC and GraphQL mutation adapters | Protocol formatting, error-text mapping, and best-effort event delivery | Keep one operation-shaped application-root submission; no caller-supplied consensus/account facts. |
 | Public reads | RPC, GraphQL, debug/Test RPC, stats, and light plugin | Client formatting and bounded response assembly | Keep bounded DTO reads; never expose private services, locks, queues, cursors, or mutable objects. |
@@ -55,11 +55,10 @@ at 124. Direct field conversion preserves native validation order and reduces
 the Rust bridge footprint from 4,618 to 4,612 lines. All three C++ bootstrap
 callers use the same configuration carrier.
 
-The final concrete-state lifetime cut deleted the complete Rust-mode `FinalChain` overlay and the last shim directory.
-One private `ExternalEvmStateOwner` holds StateAPI behind exact operations. Rust retains request identity, ordered native
-and EVM execution validation, rewards planning, commit approval, crash recovery, and publication. Public transaction
-submission derives account and finalized-location facts from one native head. No CXX StateAPI handle, execution session,
-action loop, range executor, service locator, general storage handle, or C++ publication authority remains.
+The production App opens `ProductionApplication` and uses its Rust execution owner for state queries, tracing,
+finalization, and recovery. Historical fixtures still create `ExternalEvmStateOwner` and bind a host port for StateAPI
+coverage. The light plugin uses the production Rust storage owner for consensus history pruning. The separate
+concrete-state pruning call requires a fixture StateAPI owner and reports an unavailable operation in production.
 
 StateAPI epochs cross the existing leaf operations as plain scalars; discard
 borrows marker bytes without a new carrier or owned clone. Native execution
@@ -119,7 +118,7 @@ transport failure only.
 | `ConsensusProcessPort` | `application_host_ffi.rs` | App-owned consensus process shell | Physical executor | Delete when clocks/wait/stop/join/public observation move native. |
 | `ConsensusSignerPort` | `application_host_ffi.rs` | App-owned wallet adapter | Physical executor | Delete when key custody/signing moves native. |
 | `ConsensusTransportPort` | `application_host_ffi.rs` | App/tarcap transport adapter | Physical executor | Delete when packet transport moves native. |
-| `ExternalEvmPort` | `application_host_ffi.rs` | Application-owned `ExternalEvmStateOwner` | Physical executor | Delete when concrete EVM/StateAPI moves native. |
+| `ExternalEvmPort` | `application_host_ffi.rs` | Historical application and network fixtures backed by `ExternalEvmStateOwner` | Physical executor | Delete with the historical fixture composition after its parity coverage moves. |
 
 
 ## Non-Test C++ Bridge Consumers

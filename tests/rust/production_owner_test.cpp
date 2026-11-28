@@ -85,13 +85,10 @@ rust::String check_common_clients(const rustaxa::BridgeConsensusApplication& app
   if (query->consensus_query_live_transaction_status().queue_size != 1 ||
       query->consensus_query_final_chain_last_block_number() != 0)
     throw std::runtime_error("COMMON_CLIENT_DUPLICATE_OR_HEAD_MISMATCH");
-  bool legacy_rejected = false;
-  try {
-    rustaxa::consensus_application_prune_light_history(application, {});
-  } catch (const rust::Error& error) {
-    legacy_rejected = std::string(error.what()).find("PRODUCTION_LEGACY_OPERATION_UNAVAILABLE") != std::string::npos;
-  }
-  if (!legacy_rejected) throw std::runtime_error("COMMON_CLIENT_LEGACY_ROUTE_AVAILABLE");
+  const auto prune = rustaxa::consensus_application_prune_light_history(application, {10, 0, true, 5});
+  if (prune.changed || prune.rebuilt_secondary_indexes || prune.end_period_exclusive != 10 ||
+      prune.first_retained_dag_level != 0)
+    throw std::runtime_error("COMMON_CLIENT_EMPTY_HISTORY_PRUNE_REPORT");
   return rust::String("COMMON_PRODUCTION_CLIENTS_PASSED");
 }
 
@@ -119,6 +116,24 @@ rustaxa::AppFixtureDiskReport fixture_disk_step(
 }
 
 #ifdef RUSTAXA_ACTUAL_APP_TEST
+void check_app_light_history_pruning(const taraxa::cli::Config& cli) {
+  auto app = std::make_shared<taraxa::App>();
+  app->init(cli);
+  const auto owner = app->getConsensusApplication();
+  const auto query = owner->queryClient();
+  const auto retained = (*query)->consensus_query_pbft_block_hash_by_period(2);
+  if (!(*query)->consensus_query_pbft_block_hash_by_period(1).found || !retained.found)
+    throw std::runtime_error("APP_TEST_LIGHT_HISTORY_FIXTURE_MISSING");
+  owner->pruneLightHistory(2, 1, true, 5);
+  const auto after = (*query)->consensus_query_pbft_block_hash_by_period(2);
+  if ((*query)->consensus_query_pbft_block_hash_by_period(1).found || !after.found || after.hash != retained.hash ||
+      (*query)->consensus_query_final_chain_last_block_number() != 2)
+    throw std::runtime_error("APP_TEST_LIGHT_HISTORY_CUTOFF_MISMATCH");
+  if (rustaxa::consensus_application_prune_light_history(owner->service(), {2, 0, true, 5}).changed)
+    throw std::runtime_error("APP_TEST_LIGHT_HISTORY_PRUNE_NOT_IDEMPOTENT");
+  std::cout << "ACTUAL_APP_LIGHT_HISTORY_PRUNE_PASSED\n";
+}
+
 rust::String check_app_interrupted_recovery(const taraxa::cli::Config& cli, const std::array<std::uint8_t, 32>& secret,
                                             const std::array<std::uint8_t, 64>& vrf, std::uint8_t stop,
                                             bool pillar = false) {
@@ -467,7 +482,11 @@ int main() {
         if (scenario == 15) return check_actual_app(selected_cli, secret, vrf_secret, false, true);
         if (scenario >= 13)
           return check_app_interrupted_recovery(selected_cli, secret, vrf_secret, scenario == 13 ? 1 : 3);
-        if (scenario >= 11) return check_actual_app(selected_cli, secret, vrf_secret, scenario == 12);
+        if (scenario >= 11) {
+          auto result = check_actual_app(selected_cli, secret, vrf_secret, scenario == 12);
+          if (scenario == 11) check_app_light_history_pruning(selected_cli);
+          return result;
+        }
 #endif
         if (scenario == 10) {
           auto application = taraxa::createQualifiedProductionApplication(selected_cli);
