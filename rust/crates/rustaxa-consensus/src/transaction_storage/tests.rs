@@ -1,6 +1,6 @@
 use super::*;
 use rlp::RlpStream;
-use rustaxa_storage::{Config, Storage};
+use rustaxa_storage::{Column, Config, Storage};
 
 fn temp_storage(name: &str) -> Storage {
     let dir = crate::test_paths::new_path(name);

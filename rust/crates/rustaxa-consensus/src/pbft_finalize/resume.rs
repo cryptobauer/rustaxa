@@ -270,53 +270,36 @@ pub fn inspect_pbft_finalization_resume_fact(
 ) -> Result<PbftFinalizationResumeFact> {
     let pbft_block_hash = write_set.pbft_block_hash;
     let period_key = write_set.block_period.to_le_bytes();
-    let period_value = write_set.block_period.to_le_bytes();
-
-    let pbft_period_value = storage.get_raw(Column::PbftBlockPeriod, pbft_block_hash.as_bytes())?;
-    let block_in_chain = pbft_period_value.is_some();
-    let pbft_period_mapping_matches = pbft_period_value.as_deref() == Some(period_value.as_slice());
-    let mut missing_primary_facts = pbft_period_value.is_none();
-    let mut conflicting_primary_facts = pbft_period_value.is_some() && !pbft_period_mapping_matches;
-
-    let period_data_value = storage.get_raw(Column::PeriodData, &period_key)?;
-    let period_data_matches =
-        period_data_value.as_deref() == Some(write_set.period_data_rlp.as_slice());
-    missing_primary_facts |= period_data_value.is_none();
-    conflicting_primary_facts |= period_data_value.is_some() && !period_data_matches;
-
-    let mut dag_positions_match = true;
-    for write in &write_set.dag_block_period_writes {
-        let hash = write.hash;
-        let expected = block_position_rlp(write_set.block_period, write.position);
-        match storage.get_raw(Column::DagBlockPeriod, hash.as_bytes())? {
-            Some(actual) if actual == expected => {}
-            Some(_) => {
-                dag_positions_match = false;
-                conflicting_primary_facts = true;
-            }
-            None => {
-                dag_positions_match = false;
-                missing_primary_facts = true;
-            }
+    let mapping = StoredRow::compare(
+        storage,
+        Column::PbftBlockPeriod,
+        pbft_block_hash.as_bytes(),
+        &period_key,
+    )?;
+    let payload = StoredRow::compare(
+        storage,
+        Column::PeriodData,
+        &period_key,
+        &write_set.period_data_rlp,
+    )?;
+    let mut missing_primary_facts = mapping == StoredRow::Missing || payload == StoredRow::Missing;
+    let mut conflicting_primary_facts =
+        mapping == StoredRow::Conflicting || payload == StoredRow::Conflicting;
+    let mut positions_match = |column, writes: &[PbftFinalizationPositionedHash]| -> Result<bool> {
+        let mut all_match = true;
+        for write in writes {
+            let expected = block_position_rlp(write_set.block_period, write.position);
+            let row = StoredRow::compare(storage, column, write.hash.as_bytes(), &expected)?;
+            missing_primary_facts |= row == StoredRow::Missing;
+            conflicting_primary_facts |= row == StoredRow::Conflicting;
+            all_match &= row == StoredRow::Matching;
         }
-    }
-
-    let mut transaction_positions_match = true;
-    for write in &write_set.transaction_location_writes {
-        let hash = write.hash;
-        let expected = block_position_rlp(write_set.block_period, write.position);
-        match storage.get_raw(Column::TrxPeriod, hash.as_bytes())? {
-            Some(actual) if actual == expected => {}
-            Some(_) => {
-                transaction_positions_match = false;
-                conflicting_primary_facts = true;
-            }
-            None => {
-                transaction_positions_match = false;
-                missing_primary_facts = true;
-            }
-        }
-    }
+        Ok(all_match)
+    };
+    let dag_positions_match =
+        positions_match(Column::DagBlockPeriod, &write_set.dag_block_period_writes)?;
+    let transaction_positions_match =
+        positions_match(Column::TrxPeriod, &write_set.transaction_location_writes)?;
 
     let dynamic_lambda_persisted = if write_set.apply_dynamic_lambda_update {
         if write_set.persist_period_lambda {
@@ -341,11 +324,11 @@ pub fn inspect_pbft_finalization_resume_fact(
     };
 
     Ok(PbftFinalizationResumeFact {
-        block_in_chain,
+        block_in_chain: mapping != StoredRow::Missing,
         block_period: write_set.block_period,
         final_chain_last_block,
-        pbft_period_mapping_matches,
-        period_data_matches,
+        pbft_period_mapping_matches: mapping == StoredRow::Matching,
+        period_data_matches: payload == StoredRow::Matching,
         dag_positions_match,
         transaction_positions_match,
         missing_primary_facts,

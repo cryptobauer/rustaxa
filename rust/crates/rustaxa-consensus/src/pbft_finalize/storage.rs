@@ -309,20 +309,27 @@ fn merge_apply_results(
     }
 }
 
-pub(super) fn check_existing_value(
-    storage: &Storage,
-    column: Column,
-    key: &[u8],
-    expected: &[u8],
-    error_code: &str,
-) -> Result<bool> {
-    let _ = error_code;
-    if let Some(existing) = storage.get_raw(column, key)?
-        && existing != expected
-    {
-        return Ok(true);
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum StoredRow {
+    Missing,
+    Matching,
+    Conflicting,
+}
+
+impl StoredRow {
+    /// Reads the row once so conflict and replay checks use the same value.
+    pub(super) fn compare(
+        storage: &Storage,
+        column: Column,
+        key: &[u8],
+        expected: &[u8],
+    ) -> Result<Self> {
+        Ok(match storage.get_raw(column, key)? {
+            None => Self::Missing,
+            Some(bytes) if bytes == expected => Self::Matching,
+            Some(_) => Self::Conflicting,
+        })
     }
-    Ok(false)
 }
 
 pub(super) fn unique_positioned_hash_count(writes: &[PbftFinalizationPositionedHash]) -> u64 {

@@ -261,6 +261,42 @@ fn resume_inspector_classifies_storage_backed_duplicate_restart_windows() {
 }
 
 #[test]
+fn empty_transaction_location_conflicts_while_dag_locations_are_missing() {
+    let path = tempfile::tempdir().unwrap();
+    let storage = Storage::new(Config::new(path.path().to_path_buf())).unwrap();
+    let write_set = storage_write_intent();
+    let mut seed = storage.create_write_batch();
+    storage
+        .batch_put_raw(
+            &mut seed,
+            Column::TrxPeriod,
+            write_set.transaction_location_writes[0].hash.as_bytes(),
+            &[],
+        )
+        .unwrap();
+    storage.commit_write_batch_with_sync(seed, false).unwrap();
+
+    let facts = inspect_pbft_finalization_resume_fact(&storage, &write_set, 0).unwrap();
+    assert!(facts.missing_primary_facts);
+    assert!(facts.conflicting_primary_facts);
+    assert!(!facts.dag_positions_match);
+    assert!(!facts.transaction_positions_match);
+
+    let mut batch = storage.create_write_batch();
+    let result =
+        append_pbft_finalized_period_storage_writes(&storage, &mut batch, &write_set).unwrap();
+    assert_eq!(
+        result.status,
+        PbftFinalizedPeriodApplyStatus::ConflictingExistingWrite
+    );
+    assert_eq!(
+        result.error_code,
+        "PBFT_FINALIZE_CONFLICTING_TRANSACTION_LOCATION"
+    );
+    assert!(batch.is_empty());
+}
+
+#[test]
 fn resume_runtime_session_uses_only_replay_actions() {
     let resume = PbftFinalizationResumePlan {
         status: PbftFinalizationResumeStatus::NeedsFinalChainReplay,

@@ -7,7 +7,7 @@
 
 use anyhow::{Context, Result};
 use ethereum_types::H256;
-use rustaxa_storage::{Column, StatusField, Storage, StorageWriteBatch};
+use rustaxa_storage::{StatusField, Storage, StorageWriteBatch};
 
 /// Stored transaction lookup missed every storage source.
 pub const STORED_TRANSACTION_SOURCE_MISSING: u8 = 0;
@@ -111,22 +111,14 @@ pub fn append_non_finalized_transactions_to_batch(
 ) -> Result<()> {
     for transaction in transactions {
         storage
-            .batch_put_raw(
-                batch,
-                Column::Transactions,
-                transaction.hash.as_bytes(),
-                &transaction.trx_rlp,
-            )
+            .transaction()
+            .write_in_batch(batch, transaction.hash, &transaction.trx_rlp)
             .context("NON_FINALIZED_TRANSACTION_BATCH_PUT")?;
     }
 
     storage
-        .batch_put_raw(
-            batch,
-            Column::Status,
-            &[StatusField::TrxCount as u8],
-            &transaction_count.to_le_bytes(),
-        )
+        .metadata()
+        .write_status_field_in_batch(batch, StatusField::TrxCount as u8, transaction_count)
         .context("NON_FINALIZED_TRANSACTION_COUNT_WRITE")
 }
 
@@ -173,7 +165,8 @@ pub fn remove_non_finalized_transactions(storage: &Storage, hashes: Vec<H256>) -
     let mut batch = storage.create_write_batch();
     for hash in hashes {
         storage
-            .batch_delete_raw(&mut batch, Column::Transactions, hash.as_bytes())
+            .transaction()
+            .remove_in_batch(&mut batch, hash)
             .context("NON_FINALIZED_TRANSACTION_BATCH_DELETE")?;
     }
     storage
@@ -344,7 +337,8 @@ fn non_finalized_recovery_entries(
         let mut batch = storage.create_write_batch();
         for hash in stale_hashes {
             storage
-                .batch_delete_raw(&mut batch, Column::Transactions, hash.as_bytes())
+                .transaction()
+                .remove_in_batch(&mut batch, hash)
                 .context("TRANSACTION_MANAGER_NON_FINALIZED_RECOVERY_STALE_DELETE")?;
         }
         storage

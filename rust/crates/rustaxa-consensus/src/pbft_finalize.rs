@@ -108,6 +108,7 @@ use sidecar_writes::{
 };
 #[cfg(test)]
 use storage::append_pbft_finalization_storage_write;
+use storage::{StoredRow, apply_result, sidecar_apply_result, unique_positioned_hash_count};
 #[cfg(test)]
 pub use storage::{
     append_pbft_finalization_dynamic_lambda_storage_writes,
@@ -117,9 +118,6 @@ pub use storage::{
 pub use storage::{apply_pbft_finalization_storage_writes, apply_pbft_reward_votes_reset_storage};
 pub(crate) use storage::{
     apply_pbft_finalization_storage_writes_to_batch, apply_pbft_reward_votes_reset_storage_locked,
-};
-use storage::{
-    apply_result, check_existing_value, sidecar_apply_result, unique_positioned_hash_count,
 };
 pub use write_intent::{
     PbftFinalizationPositionedHash, PbftFinalizationStorageWriteIntent,

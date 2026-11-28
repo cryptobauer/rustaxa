@@ -23,13 +23,8 @@ pub(super) fn append_pbft_finalization_dynamic_lambda_storage_writes_impl(
     if write_set.persist_period_lambda {
         let period_key = write_set.block_period.to_le_bytes();
         let period_lambda = write_set.period_lambda.to_le_bytes();
-        if check_existing_value(
-            storage,
-            Column::PeriodLambda,
-            &period_key,
-            &period_lambda,
-            "PBFT_FINALIZE_CONFLICTING_PERIOD_LAMBDA",
-        )? {
+        let row = StoredRow::compare(storage, Column::PeriodLambda, &period_key, &period_lambda)?;
+        if row == StoredRow::Conflicting {
             return Ok(apply_result(
                 PbftFinalizedPeriodApplyStatus::ConflictingExistingWrite,
                 write_set,
@@ -38,9 +33,7 @@ pub(super) fn append_pbft_finalization_dynamic_lambda_storage_writes_impl(
                 "PBFT_FINALIZE_CONFLICTING_PERIOD_LAMBDA",
             ));
         }
-        already_applied &= storage
-            .get_raw(Column::PeriodLambda, &period_key)?
-            .is_some();
+        already_applied &= row == StoredRow::Matching;
     }
 
     already_applied &= storage
@@ -54,29 +47,17 @@ pub(super) fn append_pbft_finalization_dynamic_lambda_storage_writes_impl(
 
     if write_set.persist_period_lambda {
         storage
-            .batch_put_raw(
-                batch,
-                Column::PeriodLambda,
-                &write_set.block_period.to_le_bytes(),
-                &write_set.period_lambda.to_le_bytes(),
-            )
+            .metadata()
+            .write_period_lambda_in_batch(batch, write_set.block_period, write_set.period_lambda)
             .context("PBFT_FINALIZE_BATCH_PERIOD_LAMBDA")?;
     }
     storage
-        .batch_put_raw(
-            batch,
-            Column::RoundsCountDynamicLambda,
-            &SINGLE_VALUE_KEY,
-            &rounds_count_dynamic_lambda.to_le_bytes(),
-        )
+        .metadata()
+        .write_rounds_count_dynamic_lambda_in_batch(batch, rounds_count_dynamic_lambda)
         .context("PBFT_FINALIZE_BATCH_DYNAMIC_LAMBDA_ROUNDS")?;
     storage
-        .batch_put_raw(
-            batch,
-            Column::PbftMgrRoundStep,
-            &[PBFT_MGR_FIELD_LAMBDA],
-            &dynamic_lambda.to_le_bytes(),
-        )
+        .pbft()
+        .write_manager_field_in_batch(batch, PBFT_MGR_FIELD_LAMBDA, dynamic_lambda)
         .context("PBFT_FINALIZE_BATCH_DYNAMIC_LAMBDA_FIELD")?;
 
     let status = if already_applied {
@@ -109,11 +90,11 @@ pub(super) fn append_pbft_finalization_executed_status_storage_write_impl(
         == Some(&[u8::from(write_set.executed_pbft_status)]);
 
     storage
-        .batch_put_raw(
+        .pbft()
+        .write_manager_status_in_batch(
             batch,
-            Column::PbftMgrStatus,
-            &status_key,
-            &[u8::from(write_set.executed_pbft_status)],
+            PBFT_MGR_STATUS_EXECUTED_BLOCK,
+            write_set.executed_pbft_status,
         )
         .context("PBFT_FINALIZE_BATCH_EXECUTED_STATUS")?;
 
@@ -157,13 +138,13 @@ pub(super) fn append_pbft_finalization_sortition_storage_write_impl(
         threshold_upper: stage.sortition_params_change_threshold_upper,
     };
     let change_rlp = change.to_rlp_bytes();
-    if check_existing_value(
+    let row = StoredRow::compare(
         storage,
         Column::SortitionParamsChange,
         &change.period.to_le_bytes(),
         &change_rlp,
-        "PBFT_FINALIZE_CONFLICTING_SORTITION_PARAMS_CHANGE",
-    )? {
+    )?;
+    if row == StoredRow::Conflicting {
         return Ok(apply_result(
             PbftFinalizedPeriodApplyStatus::ConflictingExistingWrite,
             write_set,
@@ -173,18 +154,11 @@ pub(super) fn append_pbft_finalization_sortition_storage_write_impl(
         ));
     }
 
-    let already_applied = storage
-        .get_raw(Column::SortitionParamsChange, &change.period.to_le_bytes())?
-        .as_deref()
-        == Some(change_rlp.as_slice());
+    let already_applied = row == StoredRow::Matching;
 
     storage
-        .batch_put_raw(
-            batch,
-            Column::SortitionParamsChange,
-            &change.period.to_le_bytes(),
-            &change_rlp,
-        )
+        .metadata()
+        .write_sortition_params_change_in_batch(batch, change.period, &change_rlp)
         .context("PBFT_FINALIZE_BATCH_SORTITION_CHANGE")?;
 
     let status = if already_applied {

@@ -52,14 +52,13 @@ pub(super) fn append_pbft_finalized_period_storage_writes_impl(
 
     if write_set.persist_period_data {
         let period_key = write_set.block_period.to_le_bytes();
-        let period_value = write_set.block_period.to_le_bytes();
-        if check_existing_value(
+        let row = StoredRow::compare(
             storage,
             Column::PbftBlockPeriod,
             pbft_block_hash.as_bytes(),
-            &period_value,
-            "PBFT_FINALIZE_CONFLICTING_PBFT_PERIOD",
-        )? {
+            &period_key,
+        )?;
+        if row == StoredRow::Conflicting {
             return Ok(apply_result(
                 PbftFinalizedPeriodApplyStatus::ConflictingExistingWrite,
                 write_set,
@@ -68,17 +67,15 @@ pub(super) fn append_pbft_finalized_period_storage_writes_impl(
                 "PBFT_FINALIZE_CONFLICTING_PBFT_PERIOD",
             ));
         }
-        already_applied &= storage
-            .get_raw(Column::PbftBlockPeriod, pbft_block_hash.as_bytes())?
-            .is_some();
+        already_applied &= row == StoredRow::Matching;
 
-        if check_existing_value(
+        let row = StoredRow::compare(
             storage,
             Column::PeriodData,
             &period_key,
             &write_set.period_data_rlp,
-            "PBFT_FINALIZE_CONFLICTING_PERIOD_DATA",
-        )? {
+        )?;
+        if row == StoredRow::Conflicting {
             return Ok(apply_result(
                 PbftFinalizedPeriodApplyStatus::ConflictingExistingWrite,
                 write_set,
@@ -87,18 +84,13 @@ pub(super) fn append_pbft_finalized_period_storage_writes_impl(
                 "PBFT_FINALIZE_CONFLICTING_PERIOD_DATA",
             ));
         }
-        already_applied &= storage.get_raw(Column::PeriodData, &period_key)?.is_some();
+        already_applied &= row == StoredRow::Matching;
 
         for write in &write_set.dag_block_period_writes {
             let hash = write.hash;
             let value = block_position_rlp(write_set.block_period, write.position);
-            if check_existing_value(
-                storage,
-                Column::DagBlockPeriod,
-                hash.as_bytes(),
-                &value,
-                "PBFT_FINALIZE_CONFLICTING_DAG_PERIOD",
-            )? {
+            let row = StoredRow::compare(storage, Column::DagBlockPeriod, hash.as_bytes(), &value)?;
+            if row == StoredRow::Conflicting {
                 return Ok(apply_result(
                     PbftFinalizedPeriodApplyStatus::ConflictingExistingWrite,
                     write_set,
@@ -107,9 +99,7 @@ pub(super) fn append_pbft_finalized_period_storage_writes_impl(
                     "PBFT_FINALIZE_CONFLICTING_DAG_PERIOD",
                 ));
             }
-            already_applied &= storage
-                .get_raw(Column::DagBlockPeriod, hash.as_bytes())?
-                .is_some();
+            already_applied &= row == StoredRow::Matching;
             pending_deletes_absent &= storage
                 .get_raw(Column::DagBlocks, hash.as_bytes())?
                 .is_none();
@@ -118,13 +108,8 @@ pub(super) fn append_pbft_finalized_period_storage_writes_impl(
         for write in &write_set.transaction_location_writes {
             let hash = write.hash;
             let value = block_position_rlp(write_set.block_period, write.position);
-            if check_existing_value(
-                storage,
-                Column::TrxPeriod,
-                hash.as_bytes(),
-                &value,
-                "PBFT_FINALIZE_CONFLICTING_TRANSACTION_LOCATION",
-            )? {
+            let row = StoredRow::compare(storage, Column::TrxPeriod, hash.as_bytes(), &value)?;
+            if row == StoredRow::Conflicting {
                 return Ok(apply_result(
                     PbftFinalizedPeriodApplyStatus::ConflictingExistingWrite,
                     write_set,
@@ -133,9 +118,7 @@ pub(super) fn append_pbft_finalized_period_storage_writes_impl(
                     "PBFT_FINALIZE_CONFLICTING_TRANSACTION_LOCATION",
                 ));
             }
-            already_applied &= storage
-                .get_raw(Column::TrxPeriod, hash.as_bytes())?
-                .is_some();
+            already_applied &= row == StoredRow::Matching;
             pending_deletes_absent &= storage
                 .get_raw(Column::Transactions, hash.as_bytes())?
                 .is_none();
@@ -185,13 +168,13 @@ pub(super) fn append_pbft_finalized_period_storage_writes_impl(
             }
 
             let pillar_block_key = stage.prepared_pillar_block_period.to_le_bytes();
-            if check_existing_value(
+            let row = StoredRow::compare(
                 storage,
                 Column::PillarBlock,
                 &pillar_block_key,
                 &stage.prepared_pillar_block_rlp,
-                "PBFT_FINALIZE_CONFLICTING_PILLAR_BLOCK",
-            )? {
+            )?;
+            if row == StoredRow::Conflicting {
                 return Ok(apply_result(
                     PbftFinalizedPeriodApplyStatus::ConflictingExistingWrite,
                     write_set,
@@ -201,68 +184,48 @@ pub(super) fn append_pbft_finalized_period_storage_writes_impl(
                 ));
             }
 
-            already_applied &= storage
-                .get_raw(Column::PillarBlock, &pillar_block_key)?
-                .is_some();
+            already_applied &= row == StoredRow::Matching;
         }
     }
 
     if write_set.persist_pbft_head {
         storage
-            .batch_put_raw(
-                batch,
-                Column::PbftHead,
-                pbft_head_hash.as_bytes(),
-                &write_set.pbft_head_payload,
-            )
+            .pbft()
+            .write_head_in_batch(batch, pbft_head_hash, &write_set.pbft_head_payload)
             .context("PBFT_FINALIZE_BATCH_PBFT_HEAD")?;
     }
 
     if write_set.persist_period_data {
         storage
-            .batch_put_raw(
-                batch,
-                Column::PbftBlockPeriod,
-                pbft_block_hash.as_bytes(),
-                &write_set.block_period.to_le_bytes(),
-            )
+            .period()
+            .write_pbft_period_in_batch(batch, pbft_block_hash, write_set.block_period)
             .context("PBFT_FINALIZE_BATCH_PBFT_PERIOD")?;
         storage
-            .batch_put_raw(
-                batch,
-                Column::PeriodData,
-                &write_set.block_period.to_le_bytes(),
-                &write_set.period_data_rlp,
-            )
+            .period()
+            .write_in_batch(batch, write_set.block_period, &write_set.period_data_rlp)
             .context("PBFT_FINALIZE_BATCH_PERIOD_DATA")?;
 
         for write in &write_set.dag_block_period_writes {
             let hash = write.hash;
             storage
-                .batch_delete_raw(batch, Column::DagBlocks, hash.as_bytes())
+                .dag()
+                .remove_in_batch(batch, hash)
                 .context("PBFT_FINALIZE_BATCH_DELETE_PENDING_DAG")?;
             storage
-                .batch_put_raw(
-                    batch,
-                    Column::DagBlockPeriod,
-                    hash.as_bytes(),
-                    &block_position_rlp(write_set.block_period, write.position),
-                )
+                .dag()
+                .write_period_in_batch(batch, hash, write_set.block_period, write.position)
                 .context("PBFT_FINALIZE_BATCH_DAG_PERIOD")?;
         }
 
         for write in &write_set.transaction_location_writes {
             let hash = write.hash;
             storage
-                .batch_delete_raw(batch, Column::Transactions, hash.as_bytes())
+                .transaction()
+                .remove_in_batch(batch, hash)
                 .context("PBFT_FINALIZE_BATCH_DELETE_PENDING_TRANSACTION")?;
             storage
-                .batch_put_raw(
-                    batch,
-                    Column::TrxPeriod,
-                    hash.as_bytes(),
-                    &block_position_rlp(write_set.block_period, write.position),
-                )
+                .transaction()
+                .write_location_in_batch(batch, hash, write_set.block_period, write.position, false)
                 .context("PBFT_FINALIZE_BATCH_TRANSACTION_LOCATION")?;
         }
 
