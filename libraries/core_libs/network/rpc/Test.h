@@ -7,8 +7,9 @@
 
 #include "TestFace.h"
 #include "common/app_base.hpp"
+#ifdef RUSTAXA_ENABLE
 #include "network/consensus_query.hpp"
-#include "network/live_status.hpp"
+#endif
 #include "transaction/transaction.hpp"
 
 namespace dev::eth {
@@ -76,6 +77,14 @@ struct TestSortitionChangeView {
 struct TestSortitionReader {
   std::function<TestSortitionChangeView(uint64_t)> sortition_change_by_period;
 };
+
+/** Reads live node status for one RPC response. The optional Rust query selects the finalized chain reader. */
+LiveStatusSnapshot collectLiveStatusSnapshot(const std::shared_ptr<taraxa::AppBase>& node
+#ifdef RUSTAXA_ENABLE
+                                             ,
+                                             const ConsensusQueryApiPtr& consensus_query_api = {}
+#endif
+);
 
 class Test : public TestFace {
  public:

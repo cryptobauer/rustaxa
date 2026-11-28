@@ -47,23 +47,10 @@ pub(crate) fn public_transaction_request_to_native(
 pub(crate) fn public_transaction_report_to_ffi(
     report: rustaxa_consensus::PublicTransactionSubmissionReport,
 ) -> PublicTransactionSubmissionReport {
-    let (queue_status_found, queue_status) = report.queue_status.map_or((false, 0), |status| {
-        use rustaxa_consensus::transaction_queue::TransactionQueueInsertStatus;
-        let code = match status {
-            TransactionQueueInsertStatus::Inserted => 0,
-            TransactionQueueInsertStatus::InsertedNonProposable => 1,
-            TransactionQueueInsertStatus::Known => 2,
-            TransactionQueueInsertStatus::Overflow => 3,
-        };
-        (true, code)
-    });
     PublicTransactionSubmissionReport {
         transaction_hash: report.transaction_hash.into(),
         accepted: report.accepted,
         message: report.message,
-        verification_status: report.verification_status.as_u8(),
-        queue_status_found,
-        queue_status,
         transaction_observed: report.transaction_observed,
     }
 }

@@ -5,7 +5,11 @@
 #include "common/types.hpp"
 #include "config/config.hpp"
 #include "logger/logger.hpp"
+#ifdef RUSTAXA_ENABLE
 #include "network/consensus_query.hpp"
+#else
+#include "pbft/pbft_chain.hpp"
+#endif
 #ifdef RUSTAXA_ENABLE
 #include "network/consensus_network_api.hpp"
 #endif

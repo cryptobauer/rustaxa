@@ -255,7 +255,8 @@ void App::init(const cli::Config &cli_conf) {
         if (!root) {
           throw std::runtime_error("CONSENSUS_APPLICATION_EXPIRED");
         }
-        return network::ConsensusVoteStatus{root->currentDposTotalVotesCount(), root->currentNodeVotesCount()};
+        const auto status = root->runtimeStatus();
+        return network::ConsensusVoteStatus{status.total_eligible_votes, status.current_node_votes};
       },
 #endif
 #ifdef RUSTAXA_ENABLE

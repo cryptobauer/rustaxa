@@ -9,7 +9,6 @@
 #include <utility>
 
 #include "network/rpc/eth/LogFilter.hpp"
-#include "network/rpc/eth/LiveLogSubscription.hpp"
 
 enum class SubscriptionType {
   HEADS,

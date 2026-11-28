@@ -37,7 +37,6 @@ using namespace taraxa;
 
 namespace taraxa::net {
 
-namespace {
 LiveStatusSnapshot collectLiveStatusSnapshot(const std::shared_ptr<taraxa::AppBase> &node
 #ifdef RUSTAXA_ENABLE
                                              ,
@@ -49,8 +48,8 @@ LiveStatusSnapshot collectLiveStatusSnapshot(const std::shared_ptr<taraxa::AppBa
   const auto consensus_application = node->getConsensusApplication();
   const auto runtime_status = consensus_application->runtimeStatus();
   const auto chain_size = runtime_status.finalized_chain_size;
-  const auto dpos_total_votes = consensus_application->currentDposTotalVotesCount();
-  const auto dpos_node_votes = consensus_application->currentNodeVotesCount();
+  const auto dpos_total_votes = runtime_status.total_eligible_votes;
+  const auto dpos_node_votes = runtime_status.current_node_votes;
 #else
   const auto chain_size = node->getPbftProgress().finalized_period;
   const auto dpos_total_votes = node->getPbftManager()->getCurrentDposTotalVotesCount();
@@ -109,6 +108,7 @@ LiveStatusSnapshot collectLiveStatusSnapshot(const std::shared_ptr<taraxa::AppBa
   return snapshot;
 }
 
+namespace {
 TestTransactionApi makeTestTransactionApi(std::weak_ptr<taraxa::AppBase> app) {
   TestTransactionApi api;
   api.next_account_nonce = [app](const addr_t &address) {

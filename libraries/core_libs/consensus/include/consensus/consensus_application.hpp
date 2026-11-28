@@ -47,7 +47,7 @@ struct FinalizedBlockObservation {
 /** Shared lifetime handle for the root-bound, read-only native public query API. */
 using ConsensusQueryClient = std::shared_ptr<rust::Box<rustaxa::BridgeConsensusQueryApi>>;
 
-/** Coherent live protocol counters exposed to application scheduling and diagnostics. */
+/** Live protocol counters and optional DPoS vote counts for scheduling and diagnostics. */
 struct ConsensusRuntimeStatus {
   PbftPeriod period{0};
   PbftRound round{0};
@@ -55,6 +55,8 @@ struct ConsensusRuntimeStatus {
   PbftPeriod finalized_chain_size{0};
   PbftPeriod syncing_period{0};
   size_t sync_queue_size{0};
+  std::optional<uint64_t> current_node_votes;
+  std::optional<uint64_t> total_eligible_votes;
   bool syncQueueEmpty() const noexcept { return sync_queue_size == 0; }
 };
 
@@ -135,7 +137,7 @@ class ConsensusApplication final {
   /** Prunes concrete state in historical StateAPI fixtures. A production owner rejects this operation. */
   void pruneFinalChain(EthBlockNumber block_number) const;
 
-  /** Returns one coherent application-root runtime status snapshot. */
+  /** Reads protocol progress and vote counts from the application root. */
   ConsensusRuntimeStatus runtimeStatus() const;
   /** Resolves the current node's DPoS votes for diagnostic metrics only. */
   std::optional<uint64_t> currentNodeVotesCount() const;

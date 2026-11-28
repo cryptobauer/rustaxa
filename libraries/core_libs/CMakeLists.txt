@@ -133,55 +133,8 @@ if(RUSTAXA_ENABLE)
     list(FILTER NETWORK_SOURCES EXCLUDE REGEX
          "/network/src/tarcap/packets_handlers/latest/status_packet_handler\\.cpp$")
 else()
-    list(FILTER NETWORK_HEADERS EXCLUDE REGEX
-         "/network/include/network/tarcap/packets_handlers/rust/consensus_transport_packet_handler\\.hpp$")
-    list(FILTER NETWORK_SOURCES EXCLUDE REGEX
-         "/network/src/tarcap/packets_handlers/rust/consensus_transport_packet_handler\\.cpp$")
-    list(FILTER NETWORK_HEADERS EXCLUDE REGEX
-         "/network/include/network/tarcap/packets_handlers/rust/(vote|votes_bundle|pillar_vote|pillar_votes_bundle)_packet_handler\\.hpp$")
-    list(FILTER NETWORK_SOURCES EXCLUDE REGEX
-         "/network/src/tarcap/packets_handlers/rust/(vote|votes_bundle|pillar_vote|pillar_votes_bundle)_packet_handler\\.cpp$")
-    list(FILTER NETWORK_HEADERS EXCLUDE REGEX
-         "/network/include/network/tarcap/packets_handlers/rust/transaction_packet_handler\\.hpp$")
-    list(FILTER NETWORK_SOURCES EXCLUDE REGEX
-         "/network/src/tarcap/packets_handlers/rust/transaction_packet_handler\\.cpp$")
-    list(FILTER NETWORK_HEADERS EXCLUDE REGEX
-         "/network/include/network/tarcap/packets_handlers/rust/get_dag_sync_packet_handler\\.hpp$")
-    list(FILTER NETWORK_SOURCES EXCLUDE REGEX
-         "/network/src/tarcap/packets_handlers/rust/get_dag_sync_packet_handler\\.cpp$")
-    list(FILTER NETWORK_HEADERS EXCLUDE REGEX
-         "/network/include/network/tarcap/packets_handlers/rust/dag_block_packet_handler\\.hpp$")
-    list(FILTER NETWORK_SOURCES EXCLUDE REGEX
-         "/network/src/tarcap/packets_handlers/rust/dag_block_packet_handler\\.cpp$")
-    list(FILTER NETWORK_HEADERS EXCLUDE REGEX
-         "/network/include/network/tarcap/packets_handlers/rust/dag_sync_packet_handler\\.hpp$")
-    list(FILTER NETWORK_SOURCES EXCLUDE REGEX
-         "/network/src/tarcap/packets_handlers/rust/dag_sync_packet_handler\\.cpp$")
-    # The Rust transport adapter depends on the main-only consensus network API.
-    list(FILTER NETWORK_HEADERS EXCLUDE REGEX
-         "/network/include/network/tarcap/packets_handlers/rust/get_pbft_sync_packet_handler\\.hpp$")
-    list(FILTER NETWORK_SOURCES EXCLUDE REGEX
-         "/network/src/tarcap/packets_handlers/rust/get_pbft_sync_packet_handler\\.cpp$")
-    list(FILTER NETWORK_HEADERS EXCLUDE REGEX
-         "/network/include/network/tarcap/packets_handlers/rust/pbft_sync_packet_handler\\.hpp$")
-    list(FILTER NETWORK_SOURCES EXCLUDE REGEX
-         "/network/src/tarcap/packets_handlers/rust/pbft_sync_packet_handler\\.cpp$")
-    list(FILTER NETWORK_HEADERS EXCLUDE REGEX
-         "/network/include/network/tarcap/packets_handlers/rust/pbft_blocks_bundle_packet_handler\\.hpp$")
-    list(FILTER NETWORK_SOURCES EXCLUDE REGEX
-         "/network/src/tarcap/packets_handlers/rust/pbft_blocks_bundle_packet_handler\\.cpp$")
-    list(FILTER NETWORK_HEADERS EXCLUDE REGEX
-         "/network/include/network/tarcap/packets_handlers/rust/get_next_votes_bundle_packet_handler\\.hpp$")
-    list(FILTER NETWORK_SOURCES EXCLUDE REGEX
-         "/network/src/tarcap/packets_handlers/rust/get_next_votes_bundle_packet_handler\\.cpp$")
-    list(FILTER NETWORK_HEADERS EXCLUDE REGEX
-         "/network/include/network/tarcap/packets_handlers/rust/get_pillar_votes_bundle_packet_handler\\.hpp$")
-    list(FILTER NETWORK_SOURCES EXCLUDE REGEX
-         "/network/src/tarcap/packets_handlers/rust/get_pillar_votes_bundle_packet_handler\\.cpp$")
-    list(FILTER NETWORK_HEADERS EXCLUDE REGEX
-         "/network/include/network/tarcap/packets_handlers/rust/status_packet_handler\\.hpp$")
-    list(FILTER NETWORK_SOURCES EXCLUDE REGEX
-         "/network/src/tarcap/packets_handlers/rust/status_packet_handler\\.cpp$")
+    list(FILTER NETWORK_HEADERS EXCLUDE REGEX "/network/include/network/tarcap/packets_handlers/rust/")
+    list(FILTER NETWORK_SOURCES EXCLUDE REGEX "/network/src/tarcap/packets_handlers/rust/")
 endif()
 
 # GraphQL

@@ -70,15 +70,12 @@ PublicTransactionSubmissionResult ConsensusApplication::submitTransaction(const 
     throw std::invalid_argument("PUBLIC_TRANSACTION_MISSING");
   }
 
-  const auto query = queryClient();
-  const auto last_block_number = (*query)->consensus_query_final_chain_last_block_number();
-  rustaxa::PublicTransactionSubmissionRequest request;
+  rustaxa::PublicTransactionSubmissionRequest request{};
   request.transaction_rlp = toBridgeBytes(transaction->rlp());
-  request.expected_chain_id = config.genesis.chain_id;
-  request.maximum_gas_limit = config.genesis.state.hardforks.soleirolia_hf.trx_max_gas_limit;
-  request.minimum_gas_price = toBridgeU256(val_t(config.genesis.state.hardforks.soleirolia_hf.trx_min_gas_price));
-  request.last_block_number = last_block_number;
-  request.cornus_active = config.genesis.state.hardforks.isOnCornusHardfork(last_block_number);
+  if (!usesRustExecution()) {
+    production_config_detail::setHistoricalAdmissionPolicy(
+        request, config, (*query_client_)->consensus_query_final_chain_last_block_number());
+  }
 
   auto report = rustaxa::consensus_application_submit_transaction(service(), std::move(request));
   auto result =
@@ -182,28 +179,22 @@ void ConsensusApplication::pruneFinalChain(EthBlockNumber block_number) const {
 
 ConsensusRuntimeStatus ConsensusApplication::runtimeStatus() const {
   const auto status = rustaxa::consensus_application_live_status(service());
-  return ConsensusRuntimeStatus{status.period,
-                                static_cast<PbftRound>(status.round),
-                                static_cast<PbftStep>(status.step),
-                                status.finalized_chain_size,
-                                status.syncing_period,
-                                static_cast<size_t>(status.sync_queue_size)};
+  return {status.period,
+          static_cast<PbftRound>(status.round),
+          static_cast<PbftStep>(status.step),
+          status.finalized_chain_size,
+          status.syncing_period,
+          static_cast<size_t>(status.sync_queue_size),
+          status.has_current_node_votes ? std::optional{status.current_node_votes} : std::nullopt,
+          status.has_total_eligible_votes ? std::optional{status.total_eligible_votes} : std::nullopt};
 }
 
 std::optional<uint64_t> ConsensusApplication::currentNodeVotesCount() const {
-  const auto status = rustaxa::consensus_application_live_status(service());
-  if (!status.has_current_node_votes) {
-    return std::nullopt;
-  }
-  return status.current_node_votes;
+  return runtimeStatus().current_node_votes;
 }
 
 std::optional<uint64_t> ConsensusApplication::currentDposTotalVotesCount() const {
-  const auto status = rustaxa::consensus_application_live_status(service());
-  if (!status.has_total_eligible_votes) {
-    return std::nullopt;
-  }
-  return status.total_eligible_votes;
+  return runtimeStatus().total_eligible_votes;
 }
 
 void ConsensusApplication::pruneLightHistory(PbftPeriod end_period_exclusive, uint64_t dag_level_to_keep,

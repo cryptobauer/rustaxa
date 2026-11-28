@@ -1,12 +1,13 @@
 #include "plugin/rpc.hpp"
 
 #include <boost/program_options.hpp>
-#include <chrono>
 
 #include "graphql/http_processor.hpp"
 #include "graphql/ws_server.hpp"
 #include "metrics/metrics_service.hpp"
+#ifdef RUSTAXA_ENABLE
 #include "network/consensus_query.hpp"
+#endif
 #include "network/rpc/Debug.h"
 #include "network/rpc/Net.h"
 #include "network/rpc/Taraxa.h"
@@ -100,71 +101,7 @@ void Rpc::start() {
   }
   std::shared_ptr<metrics::JsonRpcMetrics> jsonrpc_metrics;
   if (app()->getMetrics()) jsonrpc_metrics = app()->getMetrics()->getMetrics<metrics::JsonRpcMetrics>();
-  net::LiveStatusReader live_status_reader = [app = app()] {
-    net::LiveStatusSnapshot snapshot;
-#ifdef RUSTAXA_ENABLE
-    const auto consensus_application = app->getConsensusApplication();
-    const auto runtime_status = consensus_application->runtimeStatus();
-    const auto chain_size = runtime_status.finalized_chain_size;
-    const auto dpos_total_votes = consensus_application->currentDposTotalVotesCount();
-    const auto dpos_node_votes = consensus_application->currentNodeVotesCount();
-#else
-    const auto chain_size = app->getPbftProgress().finalized_period;
-    const auto dpos_total_votes = app->getPbftManager()->getCurrentDposTotalVotesCount();
-    const auto dpos_node_votes = app->getPbftManager()->getCurrentNodeVotesCount();
-#endif
-#ifdef RUSTAXA_ENABLE
-    const auto query_api = consensus_application->queryClient();
-    const auto threshold =
-        (*query_api)->consensus_query_pbft_vote_threshold(chain_size, static_cast<uint8_t>(PbftVoteTypes::cert_vote));
-    const auto dpos_quorum = threshold.has_threshold ? std::optional<uint64_t>{threshold.threshold} : std::nullopt;
-#else
-    const auto dpos_quorum = app->getVoteManager()->getPbftTwoTPlusOne(chain_size, PbftVoteTypes::cert_vote);
-#endif
-
-#ifdef RUSTAXA_ENABLE
-    const auto sync_now =
-        std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
-            .count();
-    const auto sync_status = (*query_api)->consensus_query_pbft_sync_status(sync_now);
-    snapshot.pbft_syncing = sync_status.active;
-    snapshot.syncing_seconds = sync_status.elapsed_ms / 1000;
-#else
-    snapshot.pbft_syncing = app->getNetwork()->pbft_syncing();
-    snapshot.syncing_seconds = app->getNetwork()->syncTimeSeconds();
-#endif
-    snapshot.peer_count = app->getNetwork()->getPeerCount();
-    snapshot.node_count = app->getNetwork()->getNodeCount();
-    snapshot.pbft_chain_size = chain_size;
-#ifdef RUSTAXA_ENABLE
-    snapshot.pbft_sync_period = runtime_status.syncing_period;
-    snapshot.pbft_round = runtime_status.round;
-#else
-    snapshot.pbft_sync_period = app->getPbftManager()->pbftSyncingPeriod();
-    snapshot.pbft_round = app->getPbftManager()->getPbftRound();
-#endif
-    snapshot.dpos_total_votes = dpos_total_votes.value_or(0);
-    snapshot.dpos_node_votes = dpos_node_votes.value_or(0);
-    snapshot.dpos_quorum = dpos_quorum.value_or(0);
-#ifdef RUSTAXA_ENABLE
-    snapshot.pbft_sync_queue_size = runtime_status.sync_queue_size;
-#else
-    snapshot.pbft_sync_queue_size = app->getPbftManager()->periodDataQueueSize();
-#endif
-#ifdef RUSTAXA_ENABLE
-    const auto transaction_status = (*query_api)->consensus_query_live_transaction_status();
-    snapshot.transaction_pool_size = transaction_status.queue_size;
-    snapshot.nonfinalized_transaction_size = transaction_status.non_finalized_size;
-#else
-    snapshot.transaction_pool_size = app->getTransactionManager()->getTransactionPoolSize();
-    snapshot.nonfinalized_transaction_size = app->getTransactionManager()->getNonfinalizedTrxSize();
-#endif
-    if (const auto peer = app->getNetwork()->getMaxChainPeer()) {
-      snapshot.max_peer_pbft_chain_size = peer->pbft_chain_size_.load();
-    }
-    snapshot.compatibility_network_status = app->getNetwork()->getStatus();
-    return snapshot;
-  };
+  net::LiveStatusReader live_status_reader = [app = app()] { return net::collectLiveStatusSnapshot(app); };
 
 #ifdef RUSTAXA_ENABLE
   auto consensus_query_api = app()->getConsensusApplication()->queryClient();

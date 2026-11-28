@@ -225,21 +225,14 @@ impl BoundConsensusApplication {
         execution: &E,
     ) -> Result<NetworkDagSyncIngressReport> {
         let _action = self.source.mutation()?;
-        let period = self.core.final_chain.last_block_number()?;
-        let policy = PublicTransactionSubmissionRequest {
-            transaction_rlp: Vec::new(),
-            expected_chain_id: self.source.schedule.chain_id(),
-            last_block_number: period,
-            maximum_gas_limit: self.source.admission.transaction_max_gas.as_u64(),
-            minimum_gas_price: self.source.admission.transaction_min_gas_price,
-            cornus_active: period >= self.source.cornus_period,
-        };
+        let period = self.core.final_chain.last_block_number_typed()?;
+        let policy = self.source.admission_request(Vec::new(), period);
         self.core.network_api.ingest_dag_sync_packet(
             context,
             packet_rlp,
             policy,
             execution,
-            Some(period),
+            Some(period.as_u64()),
         )
     }
     #[doc(hidden)]

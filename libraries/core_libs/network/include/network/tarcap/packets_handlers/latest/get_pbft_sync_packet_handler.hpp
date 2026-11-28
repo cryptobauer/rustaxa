@@ -1,7 +1,11 @@
 #pragma once
 
 #include "common/packet_handler.hpp"
+#ifdef RUSTAXA_ENABLE
 #include "network/consensus_query.hpp"
+#else
+#include "pbft/pbft_chain.hpp"
+#endif
 #include "network/tarcap/packets/latest/get_pbft_sync_packet.hpp"
 
 namespace taraxa {

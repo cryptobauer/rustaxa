@@ -9,7 +9,11 @@
 
 #include "common/thread_pool.hpp"
 #include "config/config.hpp"
+#ifdef RUSTAXA_ENABLE
 #include "network/consensus_query.hpp"
+#else
+#include "pbft/pbft_chain.hpp"
+#endif
 #include "network/tarcap/packets_handler.hpp"
 #include "network/tarcap/shared_states/peers_state.hpp"
 #include "network/tarcap/tarcap_version.hpp"

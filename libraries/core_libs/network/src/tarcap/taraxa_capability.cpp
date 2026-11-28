@@ -69,7 +69,9 @@
 #ifndef RUSTAXA_ENABLE
 #include "network/tarcap/packets_handlers/v4/get_pbft_sync_packet_handler.hpp"
 #endif
+#ifdef RUSTAXA_ENABLE
 #include "network/consensus_query.hpp"
+#endif
 #ifndef RUSTAXA_ENABLE
 #include "network/tarcap/shared_states/pbft_syncing_state.hpp"
 #endif

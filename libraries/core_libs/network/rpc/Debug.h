@@ -11,7 +11,9 @@
 #include "DebugFace.h"
 #include "common/app_base.hpp"
 #include "final_chain/state_api_data.hpp"
+#ifdef RUSTAXA_ENABLE
 #include "network/consensus_query.hpp"
+#endif
 
 namespace taraxa {
 class PbftVote;

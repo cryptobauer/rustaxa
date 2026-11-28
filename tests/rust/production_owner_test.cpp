@@ -1,36 +1,36 @@
 #include <algorithm>
 #include <array>
+#include <barrier>
+#include <chrono>
 #include <cstdint>
 #include <cstdlib>
 #include <filesystem>
+#include <future>
 #include <iostream>
 #include <iterator>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <string>
+#include <string_view>
+#include <thread>
 #include <vector>
 
+#include "app/app.hpp"
 #include "app/production_consensus_application.hpp"
 #include "cli/config.hpp"
 #include "common/jsoncpp.hpp"
+#include "consensus/consensus_application.hpp"
 #include "consensus/native_config_projection.hpp"
 #include "libdevcrypto/Common.h"
+#include "network/consensus_network_api.hpp"
+#include "network/rpc/Debug.h"
+#include "network/rpc/eth/Eth.h"
+#include "plugin/light.hpp"
 #include "rustaxa-bridge/src/ffi.rs.h"
 #include "rustaxa-bridge/src/production_ffi.rs.h"
 #include "rustaxa-native-config/src/lib.rs.h"
 #include "transaction/transaction.hpp"
-
-#ifdef RUSTAXA_ACTUAL_APP_TEST
-#include <chrono>
-#include <optional>
-#include <thread>
-
-#include "app/app.hpp"
-#include "consensus/consensus_application.hpp"
-#include "network/rpc/Debug.h"
-#include "network/rpc/eth/Eth.h"
-#include "plugin/light.hpp"
-#endif
 
 namespace {
 void require_task_path(const std::filesystem::path& root, const std::filesystem::path& path) {
@@ -53,31 +53,31 @@ rust::String check_common_clients(const rustaxa::BridgeConsensusApplication& app
   const taraxa::val_t price = taraxa::val_t(policy.trx_min_gas_price) + 1;
   const taraxa::Transaction transaction(0, 1, price, 21000, {}, config.getFirstWallet().node_secret,
                                         config.getFirstWallet().node_addr, config.genesis.chain_id);
-  const auto request = [&]() {
-    rustaxa::PublicTransactionSubmissionRequest value;
-    for (const auto byte : transaction.rlp()) value.transaction_rlp.push_back(byte);
-    value.expected_chain_id = config.genesis.chain_id;
-    value.maximum_gas_limit = policy.trx_max_gas_limit;
-    value.minimum_gas_price = taraxa::production_config_detail::toBridgeU256(taraxa::val_t(policy.trx_min_gas_price));
-    value.last_block_number = 0;
-    value.cornus_active = config.genesis.state.hardforks.isOnCornusHardfork(0);
+  const auto request = [](const taraxa::Transaction& signed_transaction) {
+    rustaxa::PublicTransactionSubmissionRequest value{};
+    for (const auto byte : signed_transaction.rlp()) value.transaction_rlp.push_back(byte);
     return value;
   };
-  bool rejected = false;
-  try {
-    auto wrong = request();
-    ++wrong.maximum_gas_limit;
-    rustaxa::consensus_application_submit_transaction(application, std::move(wrong));
-  } catch (const rust::Error&) {
-    rejected = true;
-  }
-  if (!rejected || query->consensus_query_live_transaction_status().queue_size != 0)
-    throw std::runtime_error("COMMON_CLIENT_CONFIG_MISMATCH_NOT_REJECTED");
-  const auto admitted = rustaxa::consensus_application_submit_transaction(application, request());
+  const taraxa::Transaction wrong_chain(0, 1, price, 21000, {}, config.getFirstWallet().node_secret,
+                                        config.getFirstWallet().node_addr, config.genesis.chain_id + 1);
+  const auto rejected = rustaxa::consensus_application_submit_transaction(application, request(wrong_chain));
+  const auto mismatch = "chain_id mismatch " + std::to_string(config.genesis.chain_id + 1) + " " +
+                        std::to_string(config.genesis.chain_id);
+  if (rejected.accepted || rejected.transaction_observed || std::string(rejected.message) != mismatch ||
+      query->consensus_query_live_transaction_status().queue_size != 0)
+    throw std::runtime_error("COMMON_CLIENT_WRONG_CHAIN_NOT_REJECTED");
+  const taraxa::Transaction excess_gas(0, 1, price, policy.trx_max_gas_limit + 1, {},
+                                       config.getFirstWallet().node_secret, config.getFirstWallet().node_addr,
+                                       config.genesis.chain_id);
+  const auto invalid = rustaxa::consensus_network_submit_transaction(*network, request(excess_gas));
+  if (invalid.accepted || invalid.transaction_observed || std::string(invalid.message) != "invalid gas" ||
+      query->consensus_query_live_transaction_status().queue_size != 0)
+    throw std::runtime_error("COMMON_CLIENT_EXCESS_GAS_NOT_REJECTED");
+  const auto admitted = rustaxa::consensus_application_submit_transaction(application, request(transaction));
   if (!admitted.accepted || !admitted.transaction_observed ||
       query->consensus_query_live_transaction_status().queue_size != 1)
     throw std::runtime_error("COMMON_CLIENT_TRANSACTION_NOT_ADMITTED");
-  rustaxa::consensus_network_submit_transaction(*network, request());
+  rustaxa::consensus_network_submit_transaction(*network, request(transaction));
   if (rustaxa::consensus_network_transaction_gas_price_bid(*network) !=
       query->consensus_query_live_transaction_status().gas_price_bid)
     throw std::runtime_error("COMMON_CLIENT_GAS_BID_MISMATCH");
@@ -118,7 +118,6 @@ rustaxa::AppFixtureDiskReport fixture_disk_step(
                                                std::move(request));
 }
 
-#ifdef RUSTAXA_ACTUAL_APP_TEST
 const taraxa::addr_t kHeadRpcRecipient("0x1111111111111111111111111111111111111111");
 constexpr auto kHeadRpcGenesisBalance = 10;
 constexpr std::uint64_t kHeadRpcPeriod = 4;
@@ -370,6 +369,11 @@ rust::String check_actual_app(const taraxa::cli::Config& cli, const std::array<s
     const auto& config = app->getConfig();
     const auto& wallet = config.getFirstWallet();
     const taraxa::val_t price = taraxa::val_t(config.genesis.state.hardforks.soleirolia_hf.trx_min_gas_price) + 1;
+    const taraxa::Transaction next_transaction(6, 1, price, 21000, {}, wallet.node_secret, wallet.node_addr,
+                                               config.genesis.chain_id);
+    rustaxa::PublicTransactionSubmissionRequest pending{};
+    for (const auto byte : next_transaction.rlp()) pending.transaction_rlp.push_back(byte);
+    pending.last_block_number = (*query)->consensus_query_final_chain_last_block_number();
     rust::Vec<rustaxa::AppFixtureTransaction> inputs;
     for (std::uint64_t nonce = 3; nonce < 6; ++nonce) {
       const bool native = native_call && nonce == 3;
@@ -422,6 +426,29 @@ rust::String check_actual_app(const taraxa::cli::Config& cli, const std::array<s
       app->stopConsensus();
       if ((*query)->consensus_query_final_chain_last_block_number() != 2)
         throw std::runtime_error("APP_TEST_SCHEDULER_DID_NOT_PUBLISH");
+      const auto admitted = rustaxa::consensus_application_submit_transaction(owner->service(), std::move(pending));
+      if (!admitted.accepted || !admitted.transaction_observed ||
+          admitted.transaction_hash != next_transaction.getHash().asArray())
+        throw std::runtime_error("APP_TEST_SUBMISSION_ACROSS_PUBLICATION_REJECTED");
+      taraxa::network::ConsensusNetworkApi network(owner);
+      taraxa::network::PbftSyncSlashingTransaction effect;
+      effect.nonce.back() = 7;
+      effect.contract_address.back() = 0xee;
+      effect.gas_limit = 80'000;
+      effect.call_data = {1, 2, 3, 4};
+      const auto pool = (*query)->consensus_query_live_transaction_status();
+      const auto bid =
+          dev::fromBigEndian<taraxa::val_t>(taraxa::bytes(pool.gas_price_bid.begin(), pool.gas_price_bid.end()));
+      const taraxa::addr_t contract(effect.contract_address.data(), taraxa::addr_t::ConstructFromPointer);
+      const auto expected = std::make_shared<taraxa::Transaction>(
+          7, 0, bid, effect.gas_limit, effect.call_data, wallet.node_secret, contract, config.genesis.chain_id);
+      if (!network.executePbftSyncSlashingTransaction(effect, config))
+        throw std::runtime_error("APP_TEST_SLASHING_SUBMISSION_REJECTED");
+      const auto duplicate = owner->submitTransaction(expected, config);
+      if (duplicate.accepted || duplicate.transaction_observed || duplicate.transaction_hash != expected->getHash() ||
+          duplicate.message.find("already in transactions pool") == std::string::npos ||
+          (*query)->consensus_query_live_transaction_status().queue_size != pool.queue_size + 1)
+        throw std::runtime_error("APP_TEST_SLASHING_SIGNED_TRANSACTION_MISMATCH");
       if (pillar && !has_pillar_vote(owner)) throw std::runtime_error("APP_TEST_PILLAR_VOTE_MISSING");
       for (std::size_t index = 0; index < hashes.size(); ++index) {
         const auto receipt = (*query)->consensus_query_transaction_receipt_by_hash(hashes[index].asArray());
@@ -503,18 +530,42 @@ rust::String check_actual_app(const taraxa::cli::Config& cli, const std::array<s
                       : native_call  ? "ACTUAL_APP_NATIVE_SCHEDULER_RESTART_PASSED"
                                      : "ACTUAL_APP_SCHEDULER_RESTART_PASSED");
 }
-#endif
+
+void check_concurrent_lifecycle(const taraxa::cli::Config& cli) {
+  auto app = std::make_shared<taraxa::App>();
+  app->init(cli);
+  const auto start = [&] { app->startConsensus(); };
+  const auto stop = [&] { app->stopConsensus(); };
+  const auto run_pair = [&](const auto& second) {
+    std::barrier ready(2);
+    auto first = std::async(std::launch::async, [&] {
+      ready.arrive_and_wait();
+      start();
+    });
+    ready.arrive_and_wait();
+    second();
+    first.get();
+  };
+
+  for (unsigned iteration = 0; iteration < 16; ++iteration) {
+    run_pair(start);
+    stop();
+    run_pair(stop);
+    stop();
+  }
+}
 }  // namespace
 
-int main() {
+int main(int argc, char** argv) {
   try {
     const auto scratch = std::getenv("RUSTAXA_OWNER_TEST_SCRATCH_ROOT");
     if (!scratch) throw std::runtime_error("PRODUCTION_TEST_SCRATCH_ROOT_REQUIRED");
-#ifdef RUSTAXA_ACTUAL_APP_TEST
-    for (int scenario = 11; scenario < 20; ++scenario) {
-#else
-    for (int scenario = 0; scenario < 11; ++scenario) {
-#endif
+    const std::string_view mode = argc == 2 ? argv[1] : "";
+    if (argc > 2 || (argc == 2 && mode != "--owner" && mode != "--startup-head" && mode != "--lifecycle"))
+      throw std::runtime_error("Expected --owner, --startup-head, --lifecycle, or no argument");
+    const int first = mode == "--owner" ? 0 : 11;
+    const int end = mode == "--owner" ? 11 : 20;
+    for (int scenario = first; scenario < end; ++scenario) {
       const bool certified = scenario != 0;
       const auto name = scenario == 10  ? "native-common-clients"
                         : scenario >= 2 ? "native-publication-" + std::to_string(scenario - 2)
@@ -576,7 +627,6 @@ int main() {
       }
       if (scenario == 18) node.genesis.state.initial_balances[dev::ZeroAddress] = dev::u256("1000000000000000000");
       node.genesis.state.initial_balances[address] = dev::u256("1000000000000000000");
-#ifdef RUSTAXA_ACTUAL_APP_TEST
       if (scenario == 11) {
         // This delay leaves period 1 outside the recovery window at head 4.
         node.genesis.state.dpos.delegation_delay = 1;
@@ -584,9 +634,7 @@ int main() {
         node.genesis.sortition.changing_interval = 0;
         node.genesis.state.initial_balances[kHeadRpcRecipient] = kHeadRpcGenesisBalance;
       }
-#endif
       taraxa::util::writeJsonToFile(genesis_path.string(), enc_json(node.genesis));
-#ifdef RUSTAXA_ACTUAL_APP_TEST
       auto offline_config = taraxa::util::readJsonFromFile(config_path.string());
       auto& network = offline_config["network"];
       network["boot_nodes"] = Json::Value(Json::arrayValue);
@@ -595,24 +643,36 @@ int main() {
       network["listen_ip"] = "127.0.0.1";
       network["public_ip"] = "";
       taraxa::util::writeJsonToFile(config_path.string(), offline_config);
-#endif
       FixtureConfig selected_cli;
       selected_cli.parseCommandLine(static_cast<int>(argv.size()), argv.data());
       if (scenario >= 17) selected_cli.schedulePillarTest(scenario == 18);
       const auto selected_node = selected_cli.getNodeConfiguration();
       require_task_path(root, selected_node.db_path);
-#ifdef RUSTAXA_ACTUAL_APP_TEST
       if (!selected_node.network.boot_nodes.empty() || !selected_node.network.trusted_nodes.empty() ||
           selected_node.network.listen_ip != "127.0.0.1" || !selected_node.network.public_ip.empty())
         throw std::runtime_error("APP_TEST_NETWORK_MUST_BE_LOCAL");
-#endif
       std::cout << fixture_disk_step(selected_cli, {AppFixtureDiskStep::Prepare, {}, {}, 0, false}).message << '\n';
+      if (mode == "--startup-head") {
+        auto app = std::make_shared<taraxa::App>();
+        app->init(selected_cli);
+        const auto owner = app->getConsensusApplication();
+        const auto query = owner->queryClient();
+        const auto head = (*query)->consensus_query_final_chain_last_block_number();
+        const auto block = (*query)->consensus_query_final_chain_block_by_number(head);
+        if (!owner->usesRustExecution() || head != 0 || !block.found || block.number != head ||
+            block.header_rlp.empty())
+          throw std::runtime_error("APP_TEST_STARTUP_HEAD");
+        return 0;
+      }
+      if (mode == "--lifecycle") {
+        check_concurrent_lifecycle(selected_cli);
+        return 0;
+      }
       std::array<std::uint8_t, 32> secret{};
       std::copy_n(selected_node.getFirstWallet().node_secret.data(), secret.size(), secret.begin());
       std::array<std::uint8_t, 64> vrf_secret{};
       std::copy_n(selected_node.getFirstWallet().vrf_secret.data(), vrf_secret.size(), vrf_secret.begin());
       const auto report = [&]() {
-#ifdef RUSTAXA_ACTUAL_APP_TEST
         if (scenario == 19) return check_app_interrupted_recovery(selected_cli, secret, vrf_secret, 3, true);
         if (scenario == 18) return check_actual_app(selected_cli, secret, vrf_secret, false, false, false, false, true);
         if (scenario == 17) return check_actual_app(selected_cli, secret, vrf_secret, false, false, false, true);
@@ -626,7 +686,6 @@ int main() {
           check_app_light_history_pruning(selected_cli, vrf_secret);
           return result;
         }
-#endif
         if (scenario == 10) {
           auto application = taraxa::createQualifiedProductionApplication(selected_cli);
           return check_common_clients(*application, selected_node);

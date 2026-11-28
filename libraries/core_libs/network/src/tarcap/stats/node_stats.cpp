@@ -5,7 +5,9 @@
 #include "dag/dag_manager.hpp"
 #endif
 #include "libp2p/Common.h"
+#ifdef RUSTAXA_ENABLE
 #include "network/consensus_query.hpp"
+#endif
 #ifndef RUSTAXA_ENABLE
 #include "network/tarcap/shared_states/pbft_syncing_state.hpp"
 #endif
@@ -124,12 +126,14 @@ void NodeStats::logNodeStats(const std::vector<std::shared_ptr<network::tarcap::
   const auto live_status = consensus_status_();
   const auto local_pbft_round = live_status.round;
   const auto local_pbft_period = live_status.period;
+  const auto progress = net::consensusPbftProgress(pbft_chain_);
+  const auto local_chain_size = progress.finalized_period;
+  const auto local_chain_size_without_empty_blocks = progress.non_empty_finalized_periods;
 #else
   const auto [local_pbft_round, local_pbft_period] = pbft_mgr_->getPbftRoundAndPeriod();
+  const auto local_chain_size = pbft_chain_->getPbftChainSize();
+  const auto local_chain_size_without_empty_blocks = pbft_chain_->getPbftChainSizeExcludingEmptyPbftBlocks();
 #endif
-  const auto local_chain_size = net::consensusPbftProgress(pbft_chain_).finalized_period;
-  const auto local_chain_size_without_empty_blocks =
-      net::consensusPbftProgress(pbft_chain_).non_empty_finalized_periods;
 
 #ifdef RUSTAXA_ENABLE
   const auto vote_status = consensus_vote_status_();

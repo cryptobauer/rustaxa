@@ -31,7 +31,7 @@ pub mod declarations {
         value: String,
     }
 
-    /// Canonical signed transaction and the chain policy at `last_block_number`.
+    /// Canonical signed transaction. Only historical fixtures supply policy and height.
     struct PublicTransactionSubmissionRequest {
         transaction_rlp: Vec<u8>,
         expected_chain_id: u64,
@@ -46,13 +46,10 @@ pub mod declarations {
         transaction_hash: [u8; 32],
         accepted: bool,
         message: String,
-        verification_status: u8,
-        queue_status_found: bool,
-        queue_status: u8,
         transaction_observed: bool,
     }
 
-    /// Canonical transaction-packet ingress plus immutable chain policy.
+    /// Canonical transaction packet with transport identity. Only historical fixtures supply policy.
     struct NetworkTransactionPacketRequest {
         transport_lane: u32,
         peer_id: [u8; 64],

@@ -8,7 +8,7 @@
 #ifndef RUSTAXA_ENABLE
 #include "final_chain/final_chain.hpp"
 #endif
-#include "network/live_status.hpp"
+#include "common/app_base.hpp"
 #include "network/network.hpp"
 
 namespace graphql::taraxa {

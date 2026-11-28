@@ -465,20 +465,20 @@ impl ProductionConfiguration {
 }
 
 impl ApplicationScopeSource {
-    pub(crate) fn check_admission_request(
+    /// Selects the transaction policy for the head held by the mutation scope.
+    pub(crate) fn admission_request(
         &self,
-        request: &PublicTransactionSubmissionRequest,
+        transaction_rlp: Vec<u8>,
         committed: FinalChainBlockNumber,
-    ) -> Result<()> {
-        ensure!(
-            request.expected_chain_id == self.schedule.chain_id()
-                && request.last_block_number == committed.as_u64()
-                && request.maximum_gas_limit == self.admission.transaction_max_gas.as_u64()
-                && request.minimum_gas_price == self.admission.transaction_min_gas_price
-                && request.cornus_active == (committed.as_u64() >= self.cornus_period),
-            "PRODUCTION_TRANSACTION_ADMISSION_POLICY_MISMATCH"
-        );
-        Ok(())
+    ) -> PublicTransactionSubmissionRequest {
+        PublicTransactionSubmissionRequest {
+            transaction_rlp,
+            expected_chain_id: self.schedule.chain_id(),
+            maximum_gas_limit: self.admission.transaction_max_gas.as_u64(),
+            minimum_gas_price: self.admission.transaction_min_gas_price,
+            last_block_number: committed.as_u64(),
+            cornus_active: committed.as_u64() >= self.cornus_period,
+        }
     }
 }
 

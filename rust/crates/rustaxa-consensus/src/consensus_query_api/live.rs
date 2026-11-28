@@ -103,11 +103,6 @@ impl ConsensusQueryApi {
         })
     }
 
-    /// Returns whether a finalized PBFT block hash has a durable period index.
-    pub fn pbft_sync_block_exists(&self, block_hash: [u8; 32]) -> Result<bool> {
-        crate::pbft_chain::pbft_block_exists_in_storage(&self.storage, H256::from(block_hash))
-    }
-
     /// Returns the exact persisted dynamic lambda for a finalized period.
     ///
     /// This is the public-query route for `taraxa_getPeriodLambda`. It

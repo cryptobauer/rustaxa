@@ -115,4 +115,10 @@ std::ostream& operator<<(std::ostream& strm, PbftChain const& pbft_chain);
 
 /** @}*/
 
+#ifndef RUSTAXA_ENABLE
+namespace net {
+using ConsensusQueryClient = std::shared_ptr<PbftChain>;
+}  // namespace net
+#endif
+
 }  // namespace taraxa

@@ -12,6 +12,7 @@
 #ifdef RUSTAXA_ENABLE
 #include "consensus/consensus_application.hpp"
 #include "consensus/consensus_host_ports.hpp"
+#include "consensus/native_config_projection.hpp"
 #include "network/consensus_query.hpp"
 #include "rustaxa-bridge/application_host_ffi.rs.h"
 #include "rustaxa-bridge/ffi.rs.h"
@@ -65,17 +66,6 @@ rust::Vec<uint8_t> toRustBytes(const dev::bytes& value) {
   rust::Vec<uint8_t> out;
   out.reserve(value.size());
   std::copy(value.begin(), value.end(), std::back_inserter(out));
-  return out;
-}
-
-template <typename Value>
-std::array<uint8_t, 32> toBridgeU256(const Value& value) {
-  std::array<uint8_t, 32> out{};
-  const auto bytes = dev::toBigEndian(value);
-  if (bytes.size() > out.size()) {
-    throw std::runtime_error("u256 value exceeds 32 bytes");
-  }
-  std::copy(bytes.begin(), bytes.end(), out.begin() + static_cast<std::ptrdiff_t>(out.size() - bytes.size()));
   return out;
 }
 
@@ -704,7 +694,6 @@ TransactionPacketOutcome ConsensusNetworkApi::ingestTransactionPacket(
     uint32_t transport_lane, const std::array<uint8_t, 64>& peer_id, uint64_t source_payload_id,
     const std::vector<uint8_t>& packet_rlp, const FullNodeConfig& config, const ConsensusTransportExecutor& executor) {
   auto lane_lock = lockTransportLane(transport_lane);
-  const auto last_block_number = (*impl_->query)->consensus_query_final_chain_last_block_number();
   rustaxa::NetworkTransactionPacketRequest request{};
   request.transport_lane = transport_lane;
   request.peer_id = peer_id;
@@ -713,11 +702,10 @@ TransactionPacketOutcome ConsensusNetworkApi::ingestTransactionPacket(
   for (const auto byte : packet_rlp) {
     request.packet_rlp.push_back(byte);
   }
-  request.expected_chain_id = config.genesis.chain_id;
-  request.maximum_gas_limit = config.genesis.state.hardforks.soleirolia_hf.trx_max_gas_limit;
-  request.minimum_gas_price = toBridgeU256(val_t(config.genesis.state.hardforks.soleirolia_hf.trx_min_gas_price));
-  request.last_block_number = last_block_number;
-  request.cornus_active = config.genesis.state.hardforks.isOnCornusHardfork(last_block_number);
+  if (impl_->external_evm) {
+    production_config_detail::setHistoricalAdmissionPolicy(
+        request, config, (*impl_->query)->consensus_query_final_chain_last_block_number());
+  }
   const auto report = rustaxa::consensus_network_ingest_transaction_packet(*impl_->api, std::move(request));
 
   for (const auto& member : report.transactions) {
@@ -772,9 +760,8 @@ GetDagSyncOutcome ConsensusNetworkApi::serveGetDagSyncRequest(uint32_t transport
 DagBlockPacketOutcome ConsensusNetworkApi::ingestDagBlockPacket(
     uint32_t transport_lane, const std::array<uint8_t, 64>& peer_id, uint64_t source_payload_id,
     const std::vector<uint8_t>& packet_rlp, bool rebroadcast, const DagBlockPeerFacts& peer_facts,
-    const FullNodeConfig& config, const DagPacketExecutor& executor) {
+    const FullNodeConfig&, const DagPacketExecutor& executor) {
   auto lane_lock = lockTransportLane(transport_lane);
-  const auto last_block_number = (*impl_->query)->consensus_query_final_chain_last_block_number();
   rustaxa::NetworkDagPacketRequest request{};
   request.transport_lane = transport_lane;
   request.peer_id = peer_id;
@@ -783,11 +770,6 @@ DagBlockPacketOutcome ConsensusNetworkApi::ingestDagBlockPacket(
   for (const auto byte : packet_rlp) {
     request.packet_rlp.push_back(byte);
   }
-  request.expected_chain_id = config.genesis.chain_id;
-  request.maximum_gas_limit = config.genesis.state.hardforks.soleirolia_hf.trx_max_gas_limit;
-  request.minimum_gas_price = toBridgeU256(val_t(config.genesis.state.hardforks.soleirolia_hf.trx_min_gas_price));
-  request.last_block_number = last_block_number;
-  request.cornus_active = config.genesis.state.hardforks.isOnCornusHardfork(last_block_number);
   request.rebroadcast = rebroadcast;
   request.peer_dag_synced = peer_facts.peer_dag_synced;
   request.dag_sync_allowed = peer_facts.dag_sync_allowed;
@@ -852,7 +834,6 @@ DagSyncPacketOutcome ConsensusNetworkApi::ingestDagSyncPacket(
     uint32_t transport_lane, const std::array<uint8_t, 64>& peer_id, uint64_t source_payload_id,
     const std::vector<uint8_t>& packet_rlp, const FullNodeConfig& config, const DagPacketExecutor& executor) {
   auto lane_lock = lockTransportLane(transport_lane);
-  const auto last_block_number = (*impl_->query)->consensus_query_final_chain_last_block_number();
   rustaxa::NetworkDagPacketRequest request{};
   request.transport_lane = transport_lane;
   request.peer_id = peer_id;
@@ -861,11 +842,10 @@ DagSyncPacketOutcome ConsensusNetworkApi::ingestDagSyncPacket(
   for (const auto byte : packet_rlp) {
     request.packet_rlp.push_back(byte);
   }
-  request.expected_chain_id = config.genesis.chain_id;
-  request.maximum_gas_limit = config.genesis.state.hardforks.soleirolia_hf.trx_max_gas_limit;
-  request.minimum_gas_price = toBridgeU256(val_t(config.genesis.state.hardforks.soleirolia_hf.trx_min_gas_price));
-  request.last_block_number = last_block_number;
-  request.cornus_active = config.genesis.state.hardforks.isOnCornusHardfork(last_block_number);
+  if (impl_->external_evm) {
+    production_config_detail::setHistoricalAdmissionPolicy(
+        request, config, (*impl_->query)->consensus_query_final_chain_last_block_number());
+  }
   request.rebroadcast = false;
   request.local_pbft_syncing = false;
   const auto report =
@@ -969,14 +949,12 @@ bool ConsensusNetworkApi::submitSlashingTransaction(size_t wallet_index, const s
   const auto gas_price = dev::fromBigEndian<u256>(dev::bytes(gas_price_bytes.begin(), gas_price_bytes.end()));
   const auto transaction = std::make_shared<Transaction>(nonce, value, gas_price, gas_limit, call_data,
                                                          wallet.node_secret, contract, config.genesis.chain_id);
-  const auto last_block_number = (*impl_->query)->consensus_query_final_chain_last_block_number();
   rustaxa::PublicTransactionSubmissionRequest request{};
   request.transaction_rlp = toRustBytes(transaction->rlp());
-  request.expected_chain_id = config.genesis.chain_id;
-  request.maximum_gas_limit = config.genesis.state.hardforks.soleirolia_hf.trx_max_gas_limit;
-  request.minimum_gas_price = toBridgeU256(val_t(config.genesis.state.hardforks.soleirolia_hf.trx_min_gas_price));
-  request.last_block_number = last_block_number;
-  request.cornus_active = config.genesis.state.hardforks.isOnCornusHardfork(last_block_number);
+  if (impl_->external_evm) {
+    production_config_detail::setHistoricalAdmissionPolicy(
+        request, config, (*impl_->query)->consensus_query_final_chain_last_block_number());
+  }
   const auto submission = rustaxa::consensus_network_submit_transaction(*impl_->api, std::move(request));
   return submission.accepted;
 }

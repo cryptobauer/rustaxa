@@ -191,13 +191,6 @@ impl BridgeConsensusQueryApi {
         })
     }
 
-    /// Returns durable finalized PBFT membership for transport readers.
-    pub fn consensus_query_pbft_sync_block_exists(&self, block_hash: &[u8; 32]) -> Result<bool> {
-        crate::ffi::dispatch_client!(self, QueryBackend, api, {
-            api.pbft_sync_block_exists(*block_hash)
-        })
-    }
-
     /// Returns the canonical PBFT block hash for a finalized period.
     pub fn consensus_query_pbft_block_hash_by_period(
         &self,

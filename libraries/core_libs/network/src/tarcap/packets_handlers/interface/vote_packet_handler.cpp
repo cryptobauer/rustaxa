@@ -92,7 +92,7 @@ void IVotePacketHandler::sendPbftVote(const std::shared_ptr<TaraxaPeer> &peer, c
 
   std::optional<VotePacket::OptionalData> optional_packet_data;
   if (block) {
-    optional_packet_data = VotePacket::OptionalData{block, net::consensusPbftProgress(pbft_chain_).finalized_period};
+    optional_packet_data = VotePacket::OptionalData{block, pbft_chain_->getPbftChainSize()};
   }
 
   if (sealAndSend(peer->getId(), SubprotocolPacketType::kVotePacket,

@@ -2,11 +2,11 @@
 
 #include <cassert>
 
-#include "network/consensus_query.hpp"
 #include "network/tarcap/packets/latest/pbft_blocks_bundle_packet.hpp"
 #include "network/tarcap/packets/latest/pbft_sync_packet.hpp"
 #include "network/tarcap/packets_handlers/latest/pbft_blocks_bundle_packet_handler.hpp"
 #include "network/tarcap/shared_states/pbft_syncing_state.hpp"
+#include "pbft/pbft_chain.hpp"
 #include "pbft/pbft_manager.hpp"
 #ifndef RUSTAXA_ENABLE
 #include "storage/storage.hpp"
@@ -49,7 +49,7 @@ void GetPbftSyncPacketHandler::process(const threadpool::PacketData &packet_data
   LOG(log_tr_) << "Received GetPbftSyncPacket Block";
 
   // Here need PBFT chain size, not synced period since synced blocks has not verified yet.
-  const size_t my_chain_size = net::consensusPbftProgress(pbft_chain_).finalized_period;
+  const size_t my_chain_size = pbft_chain_->getPbftChainSize();
   if (packet.height_to_sync > my_chain_size) {
     // Node update peers PBFT chain size in status packet. Should not request syncing period start bigger than pbft
     // chain size

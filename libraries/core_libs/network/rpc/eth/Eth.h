@@ -5,11 +5,11 @@
 #include <memory>
 #include <optional>
 
+#include "common/app_base.hpp"
 #include "data.hpp"
 #include "final_chain/final_chain.hpp"
-#include "network/live_status.hpp"
 #include "network/rpc/EthFace.h"
-#include "network/rpc/eth/LiveLogSubscription.hpp"
+#include "network/rpc/eth/LogFilter.hpp"
 #include "watches.hpp"
 
 #ifdef RUSTAXA_ENABLE

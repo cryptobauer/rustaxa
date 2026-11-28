@@ -22,7 +22,7 @@
 #include "network/rpc/Taraxa.h"
 #include "network/rpc/Test.h"
 #include "network/rpc/eth/Eth.h"
-#include "network/rpc/eth/LiveLogSubscription.hpp"
+#include "network/rpc/eth/LogFilter.hpp"
 #include "network/subscriptions.hpp"
 #include "test_util/samples.hpp"
 
@@ -937,6 +937,17 @@ TEST_F(RPCTest, test_node_status_uses_status_reader) {
   EXPECT_EQ("reader", status["network"]["mode"].asString());
   ASSERT_TRUE(*live_status_called);
   ASSERT_TRUE(*node_status_called);
+}
+
+TEST_F(RPCTest, test_node_status_defaults_missing_vote_counts_to_zero) {
+  net::TestNodeStatusReader persisted;
+  persisted.status = [] { return net::TestNodeStatusView{}; };
+  net::Test rpc(nullptr, {}, {}, 1, {}, std::move(persisted));
+  const auto status = rpc.get_node_status();
+  ASSERT_TRUE(status.isMember("dpos_total_votes"));
+  ASSERT_TRUE(status.isMember("dpos_node_votes"));
+  EXPECT_EQ(Json::UInt64(0), status["dpos_total_votes"].asUInt64());
+  EXPECT_EQ(Json::UInt64(0), status["dpos_node_votes"].asUInt64());
 }
 
 TEST_F(RPCTest, test_sortition_change_uses_sortition_reader) {

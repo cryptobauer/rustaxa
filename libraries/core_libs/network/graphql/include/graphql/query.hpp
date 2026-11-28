@@ -8,8 +8,10 @@
 #include "graphql/transaction.hpp"
 #include "graphql/types/current_state.hpp"
 #include "graphql/types/dag_block.hpp"
+#ifdef RUSTAXA_ENABLE
 #include "network/consensus_query.hpp"
-#include "network/live_status.hpp"
+#endif
+#include "common/app_base.hpp"
 #include "network/network.hpp"
 #ifndef RUSTAXA_ENABLE
 #include "dag/dag_manager.hpp"

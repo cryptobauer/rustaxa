@@ -1,10 +1,10 @@
 #pragma once
 
+#include "common/app_base.hpp"
 #include "dag/dag.hpp"
 #include "final_chain/final_chain.hpp"
 #include "mutation.hpp"
 #include "network/http_server.hpp"
-#include "network/live_status.hpp"
 #include "network/network.hpp"
 #include "query.hpp"
 #include "subscription.hpp"

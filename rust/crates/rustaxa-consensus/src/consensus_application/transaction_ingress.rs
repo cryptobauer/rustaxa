@@ -37,7 +37,9 @@ impl ConsensusIngressService {
             .submit_public_transaction(request, final_chain_facts)
     }
 
-    /// Submits canonical transaction bytes using the native FinalChain snapshot.
+    /// Admits signed bytes at the head held by the application mutation guard.
+    /// Production derives policy from configuration at that head. Historical
+    /// fixtures supply policy and receive an error if their head has changed.
     pub fn submit_public_transaction_from_native_state(
         &self,
         request: PublicTransactionSubmissionRequest,
@@ -49,14 +51,10 @@ impl ConsensusIngressService {
             .sender
             .context("PUBLIC_TRANSACTION_SENDER_MISSING")?;
         let observed_block = self.final_chain.last_block_number_typed()?;
-        ensure!(
-            observed_block.as_u64() == request.last_block_number,
-            "PUBLIC_TRANSACTION_ACCOUNT_FACTS_HEAD_MISMATCH"
-        );
         if let production_application::ApplicationComposition::Production(source) =
             &self.composition
         {
-            source.check_admission_request(&request, observed_block)?;
+            let request = source.admission_request(request.transaction_rlp, observed_block);
             let records = source.account_records(observed_block, &[sender.0])?;
             let account = records.into_iter().next().flatten();
             let finalized_period = self
@@ -83,6 +81,10 @@ impl ConsensusIngressService {
                 },
             );
         }
+        ensure!(
+            observed_block.as_u64() == request.last_block_number,
+            "PUBLIC_TRANSACTION_ACCOUNT_FACTS_HEAD_MISMATCH"
+        );
         let account = self
             .final_chain
             .account_at_block(observed_block, sender.0)?;

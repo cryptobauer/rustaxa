@@ -134,12 +134,6 @@ impl ProductionQueryClient {
     pub fn pbft_progress(&self) -> Result<PbftProgressView> {
         self.owner.inner.application.query_pbft_progress()
     }
-    pub fn pbft_sync_block_exists(&self, block_hash: [u8; 32]) -> Result<bool> {
-        self.owner
-            .inner
-            .application
-            .query_pbft_sync_block_exists(block_hash)
-    }
     pub fn pbft_block_hash_by_period(&self, period: u64) -> Result<QueryHashLookup> {
         self.owner
             .inner

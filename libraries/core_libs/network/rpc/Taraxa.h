@@ -13,7 +13,9 @@
 #include "TaraxaFace.h"
 #include "common/app_base.hpp"
 #include "libweb3jsonrpc/ModularServer.h"
+#ifdef RUSTAXA_ENABLE
 #include "network/consensus_query.hpp"
+#endif
 
 namespace taraxa {
 class DagBlock;

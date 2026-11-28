@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <functional>
 
 #include "data.hpp"
@@ -49,6 +50,40 @@ struct LogReplayReader {
   std::function<std::vector<std::pair<ExtendedTransactionLocation, TransactionReceipt>>(EthBlockNumber)>
       block_receipts_by_number;
 };
+
+/** Finalized block identity, bloom, and receipts for live log filtering. */
+struct LiveLogBlock {
+  EthBlockNumber block_number = 0;
+  blk_hash_t block_hash;
+  LogBloom log_bloom;
+  TransactionHashes transaction_hashes;
+  TransactionReceipts transaction_receipts;
+};
+
+/** Matches a filter against finalized logs. An empty callback disables matching. */
+struct LiveLogSubscriptionApi {
+  std::function<std::vector<LocalisedLogEntry>(const LogFilter&, const LiveLogBlock&)> matching_logs;
+};
+
+/** Returns the default matcher for receipts with corresponding transaction hashes. */
+inline LiveLogSubscriptionApi makeLiveLogSubscriptionApi() {
+  LiveLogSubscriptionApi api;
+  api.matching_logs = [](const LogFilter& filter, const LiveLogBlock& block) {
+    std::vector<LocalisedLogEntry> logs;
+    if (!filter.matches(block.log_bloom)) {
+      return logs;
+    }
+
+    const auto receipt_count = std::min(block.transaction_receipts.size(), block.transaction_hashes.size());
+    for (uint32_t idx = 0; idx < receipt_count; ++idx) {
+      ExtendedTransactionLocation loc{{{block.block_number, idx}, block.block_hash}, block.transaction_hashes[idx]};
+      filter.match_one(loc, block.transaction_receipts[idx],
+                       [&](const LocalisedLogEntry& entry) { logs.push_back(entry); });
+    }
+    return logs;
+  };
+  return api;
+}
 
 AddressSet parse_addresses(const Json::Value& json);
 LogFilter::Topics parse_topics(const Json::Value& json);

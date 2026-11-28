@@ -88,6 +88,24 @@ fn fixture() -> Result<Fixture> {
     })
 }
 
+#[test]
+fn production_admission_uses_selected_limits_and_the_committed_cornus_boundary() -> Result<()> {
+    let fixture = fixture()?;
+    let source = &fixture.application.source;
+    let boundary = source.cornus_period;
+    for (head, active) in [(boundary - 1, false), (boundary, true)] {
+        let bytes = vec![0xf8, 0x42];
+        let request = source.admission_request(bytes.clone(), head.into());
+        assert_eq!(request.transaction_rlp, bytes);
+        assert_eq!(request.expected_chain_id, source.schedule.chain_id());
+        assert_eq!(request.maximum_gas_limit, 1_000_000);
+        assert_eq!(request.minimum_gas_price, U256::one());
+        assert_eq!(request.last_block_number, head);
+        assert_eq!(request.cornus_active, active);
+    }
+    Ok(())
+}
+
 fn write_status(storage: &Storage, key: &[u8], value: &[u8]) -> Result<()> {
     let mut batch = storage.create_write_batch();
     storage.batch_put_raw(&mut batch, Column::Status, key, value)?;

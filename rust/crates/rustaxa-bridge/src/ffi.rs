@@ -364,10 +364,6 @@ pub mod declarations {
             self: &BridgeConsensusQueryApi,
             period: u64,
         ) -> Result<HashLookup>;
-        pub fn consensus_query_pbft_sync_block_exists(
-            self: &BridgeConsensusQueryApi,
-            block_hash: &[u8; 32],
-        ) -> Result<bool>;
         pub fn consensus_query_verified_vote_count(self: &BridgeConsensusQueryApi) -> Result<u64>;
         pub fn consensus_query_pbft_vote_threshold(
             self: &BridgeConsensusQueryApi,

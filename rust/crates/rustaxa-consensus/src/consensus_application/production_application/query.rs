@@ -48,11 +48,6 @@ impl BoundConsensusApplication {
         self.query.pbft_progress()
     }
     #[doc(hidden)]
-    pub fn query_pbft_sync_block_exists(&self, block_hash: [u8; 32]) -> Result<bool> {
-        let _action = self.source.read()?;
-        self.query.pbft_sync_block_exists(block_hash)
-    }
-    #[doc(hidden)]
     pub fn query_pbft_block_hash_by_period(&self, period: u64) -> Result<QueryHashLookup> {
         let _action = self.source.read()?;
         self.query.pbft_block_hash_by_period(period)
