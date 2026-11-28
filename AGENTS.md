@@ -33,20 +33,12 @@ This repository is the Rust rewrite track for Taraxa. Keep day-to-day work align
   EVM/FinalChain execution outside the manager migration for now. Rust should return typed effects for those boundaries
   instead of owning peer transport, packet wrapping, gossip fanout, gas/state execution, receipts, or contract execution.
 - In C++ files, use the master `#ifdef RUSTAXA_ENABLE` guard for shim-overlay integration over deleting legacy logic. Rust production has one supported composition; subsystem-specific Rustaxa feature guards are retired.
-- For upstream-owned C++ classes, use the storage/final-chain overlay shim strategy instead of editing legacy files inline:
-  add a shim include overlay, compile legacy implementation as `*Old`, and provide a shim class in shim-owned files. The
-  shim class is the Rust-mode surface. Each method should call into Rust when the Rust implementation exists; otherwise,
-  prefer an explicit shim-local exception/stub so missing rewrite work is visible. Forward to the `*Old` class only when
-  throwing would prevent parity testing or proving correctness, and add a TODO comment at every `*Old` call site stating
-  what must move to Rust. This is the default to minimize upstream merge conflicts while keeping temporary legacy use
-  auditable.
-- Hard rule: treat the full overlay shim as the first design step, not a later cleanup. Before adding Rust-mode behavior
-  to an upstream-owned C++ class, create or extend the class overlay (`shims/<class>_shim/include/.../<class>.hpp`),
-  compile the legacy implementation as `<Class>Old`, and put Rust routing, temporary stubs, and shim-only helper methods
-  in shim-owned files. Do not add new Rust-only methods, `ForRust` hooks, bridge includes, or scattered `#ifdef`
-  branches to original upstream headers/sources unless the task owner explicitly approves a temporary guarded hook.
-  Before closeout, run `git diff upstream-main -- <original C++ paths>` for any upstream-owned files you touched; the
-  expected result is empty or an explicitly documented temporary exception.
+- Trace internal C++ callers to the native Rust application first. A new shim requires a named external C++ client
+  that cannot use an existing adapter. Record its owner and deletion condition as described in `PLAN.md`.
+- For an approved class boundary, use a header overlay and keep Rust routing in shim-owned files. Retain the original
+  implementation for the pure C++ build. Document every temporary parity call to `*Old` with its removal condition.
+  Get task-owner approval before editing original headers or sources. Review those paths with
+  `git diff upstream-main -- <original C++ paths>` before closeout.
 - Accepted temporary hook pattern: when a full shim copy would duplicate too much legacy implementation, the task owner
   may approve changing an upstream-owned class's implementation-state section from `private` to `protected` with a TODO
   that names the Rust overlay migration debt. The shim may then inherit from `<Class>Old`, let inherited methods delegate
@@ -170,6 +162,6 @@ Use `make cpp-intersection-list` before applying a carry-back patch and verify i
 - Allowed types: `feat`, `fix`, `refactor`, `test`, `docs`, `chore`, `build`, `perf`, `style`, `ci`.
 - Mark breaking changes with `!` in the header or a `BREAKING CHANGE:` footer.
 - Keep subjects imperative, lowercase-first, and without a trailing period.
-- Standard work branches from `develop`; reserve `hotfix/*` and `release/*` for release workflow.
-- PRs should fill template sections: `Purpose`, `How does the solution address the problem`, and `Changes made`.
+- Branch rewrite work from `main`. Use a type prefix and a short description for the branch name.
+- Write rewrite PR descriptions with `## What` and `## Why` sections.
 - Link related issues when possible and ensure required CI/review gates pass before merge.

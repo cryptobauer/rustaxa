@@ -231,8 +231,7 @@ Execution and consensus routing changes require deterministic parity and a Rust-
 Startup, synchronization, finalization, and public RPC changes also need the applicable full-node or integration
 evidence. Record missing evidence when a gate cannot run. [Rewrite validation strategy](doc/rewrite_validation_strategy.md)
 
-Track new consensus work by the affected behavior, named client, or approved ownership change. The cleanup plan
-tracks the source-size backlog, documentation inventory, and adapter audit. [Rewrite cleanup plan](doc/rewrite_cleanup_plan.md)
+Track new consensus work by the affected behavior, named client, or approved ownership change. Follow the [second-pass cleanup backlog](doc/rewrite_cleanup_backlog.md) for active cleanup work and the [first cleanup closeout](doc/rewrite_cleanup_plan.md) for baseline results.
 
 Two Rust build proposals remain open from the storage work. Evaluate link-time optimization and the RocksDB
 `bindgen-static` feature against the supported toolchain and build profiles before enabling either.
