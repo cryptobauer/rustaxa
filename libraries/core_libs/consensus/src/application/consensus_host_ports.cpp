@@ -1,6 +1,6 @@
-#include "consensus/consensus_host_ports.hpp"
-
 #ifdef RUSTAXA_ENABLE
+
+#include "consensus/consensus_host_ports.hpp"
 
 #include <libdevcrypto/Common.h>
 
@@ -23,10 +23,9 @@
 #include "network/network.hpp"
 #include "pbft/period_data.hpp"
 #include "rustaxa-bridge/application_host_ffi.rs.h"
+#include "rustaxa-bridge/src/production_ffi.rs.h"
 #include "storage/storage.hpp"
 #include "transaction/transaction.hpp"
-
-#include "rustaxa-bridge/src/production_ffi.rs.h"
 
 namespace taraxa {
 
