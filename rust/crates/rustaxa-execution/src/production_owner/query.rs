@@ -1,0 +1,367 @@
+//! Reads consensus status, finalized state, and chain history through the production owner.
+
+use anyhow::{Result, bail, ensure};
+use rustaxa_consensus::verified_votes::PbftVoteType;
+use rustaxa_consensus::*;
+use rustaxa_types::DposValidatorStake;
+
+use super::ProductionQueryClient;
+
+impl ProductionQueryClient {
+    pub fn consensus_vote_status(&self) -> Result<rustaxa_consensus::ConsensusVoteStatus> {
+        self.owner.inner.application.consensus_vote_status()
+    }
+
+    pub fn consensus_live_status(&self) -> Result<rustaxa_consensus::ConsensusLiveStatus> {
+        self.owner.inner.application.consensus_live_status()
+    }
+}
+
+impl ProductionQueryClient {
+    /// Returns the authenticated account at the requested finalized period.
+    pub fn finalized_account(
+        &self,
+        period: Option<u64>,
+        address: [u8; 20],
+    ) -> Result<Option<rustaxa_types::concrete_state::ConcreteAccount>> {
+        use rustaxa_types::concrete_state::ConcreteRead;
+        Ok(self
+            .owner
+            .inner
+            .application
+            .with_finalized_state(period, |state, identity| {
+                Ok(match state.account_at(identity, address)? {
+                    ConcreteRead::Present(record) => Some(record.account),
+                    ConcreteRead::Absent | ConcreteRead::Tombstone => None,
+                })
+            })?
+            .flatten())
+    }
+
+    /// Returns the authenticated storage word. A missing path is zero.
+    pub fn finalized_storage(
+        &self,
+        period: Option<u64>,
+        address: [u8; 20],
+        key: [u8; 32],
+    ) -> Result<[u8; 32]> {
+        use rustaxa_storage::ConcreteStoragePath;
+        use rustaxa_types::concrete_state::ConcreteStorageKey;
+        Ok(self
+            .owner
+            .inner
+            .application
+            .with_finalized_state(period, |state, identity| {
+                let mut word = [0; 32];
+                if let ConcreteStoragePath::Member(bytes) =
+                    state.verify_storage_path_at(identity, address, ConcreteStorageKey(key))?
+                {
+                    ensure!(
+                        bytes.len() <= word.len(),
+                        "PRODUCTION_QUERY_STORAGE_EXCEEDS_WORD"
+                    );
+                    word[32 - bytes.len()..].copy_from_slice(&bytes);
+                }
+                Ok(word)
+            })?
+            .unwrap_or_default())
+    }
+
+    /// Returns the code reached through the account at the same retained root.
+    pub fn finalized_code(&self, period: Option<u64>, address: [u8; 20]) -> Result<Vec<u8>> {
+        use rustaxa_types::concrete_state::ConcreteRead;
+        Ok(self
+            .owner
+            .inner
+            .application
+            .with_finalized_state(period, |state, identity| {
+                let ConcreteRead::Present(record) = state.account_at(identity, address)? else {
+                    return Ok(Vec::new());
+                };
+                if record.account.code_size == 0 {
+                    return Ok(Vec::new());
+                }
+                let hash = record
+                    .account
+                    .code_hash
+                    .ok_or_else(|| anyhow::anyhow!("PRODUCTION_QUERY_CODE_HASH_MISSING"))?;
+                let ConcreteRead::Present(bytes) = state.code_at(identity, hash)? else {
+                    bail!("PRODUCTION_QUERY_CODE_MISSING");
+                };
+                ensure!(
+                    u64::try_from(bytes.len())? == record.account.code_size,
+                    "PRODUCTION_QUERY_CODE_SIZE_MISMATCH"
+                );
+                Ok(bytes)
+            })?
+            .unwrap_or_default())
+    }
+
+    pub fn dag_live_status(&self) -> Result<DagRuntimeStatus> {
+        self.owner.inner.application.query_dag_live_status()
+    }
+    pub fn dag_live_non_finalized_index(&self) -> Result<DagNonFinalizedIndex> {
+        self.owner
+            .inner
+            .application
+            .query_dag_live_non_finalized_index()
+    }
+    pub fn transaction_pool_status(&self) -> Result<TransactionPoolStatus> {
+        self.owner.inner.application.query_transaction_pool_status()
+    }
+    pub fn pbft_sync_status(&self, now_ms: u64) -> Result<NetworkPbftSyncSnapshot> {
+        self.owner.inner.application.query_pbft_sync_status(now_ms)
+    }
+    pub fn live_transaction_is_known(&self, hash: [u8; 32]) -> Result<bool> {
+        self.owner
+            .inner
+            .application
+            .query_live_transaction_is_known(hash)
+    }
+    pub fn verified_vote_count(&self) -> Result<u64> {
+        self.owner.inner.application.query_verified_vote_count()
+    }
+    pub fn pbft_vote_threshold(
+        &self,
+        period: u64,
+        vote_type: PbftVoteType,
+    ) -> Result<rustaxa_consensus::pbft_thresholds::PbftTwoTPlusOneThresholdPlan> {
+        self.owner
+            .inner
+            .application
+            .query_pbft_vote_threshold(period, vote_type)
+    }
+    pub fn pbft_progress(&self) -> Result<PbftProgressView> {
+        self.owner.inner.application.query_pbft_progress()
+    }
+    pub fn pbft_sync_block_exists(&self, block_hash: [u8; 32]) -> Result<bool> {
+        self.owner
+            .inner
+            .application
+            .query_pbft_sync_block_exists(block_hash)
+    }
+    pub fn pbft_block_hash_by_period(&self, period: u64) -> Result<QueryHashLookup> {
+        self.owner
+            .inner
+            .application
+            .query_pbft_block_hash_by_period(period)
+    }
+    pub fn pbft_schedule_block_by_period(&self, period: u64) -> Result<PbftScheduleBlockView> {
+        self.owner
+            .inner
+            .application
+            .query_pbft_schedule_block_by_period(period)
+    }
+    pub fn pbft_node_version_by_period(&self, period: u64) -> Result<PbftNodeVersionView> {
+        self.owner
+            .inner
+            .application
+            .query_pbft_node_version_by_period(period)
+    }
+    pub fn pbft_previous_block_cert_votes_by_period(
+        &self,
+        period: u64,
+    ) -> Result<PbftPeriodCertVotesView> {
+        self.owner
+            .inner
+            .application
+            .query_pbft_previous_block_cert_votes_by_period(period)
+    }
+    pub fn final_chain_block_by_number(&self, number: u64) -> Result<FinalChainBlockView> {
+        self.owner
+            .inner
+            .application
+            .query_final_chain_block_by_number(number)
+    }
+    pub fn final_chain_block_number_by_hash(
+        &self,
+        block_hash: [u8; 32],
+    ) -> Result<QueryNumberLookup> {
+        self.owner
+            .inner
+            .application
+            .query_final_chain_block_number_by_hash(block_hash)
+    }
+    pub fn final_chain_last_block_number(&self) -> Result<u64> {
+        self.owner
+            .inner
+            .application
+            .query_final_chain_last_block_number()
+    }
+    pub fn final_chain_dpos_eligible_vote_count(
+        &self,
+        block_number: u64,
+        address: [u8; 20],
+    ) -> Result<u64> {
+        self.owner
+            .inner
+            .application
+            .query_final_chain_dpos_eligible_vote_count(block_number, address)
+    }
+    pub fn final_chain_dpos_eligible_total_vote_count(&self, block_number: u64) -> Result<u64> {
+        self.owner
+            .inner
+            .application
+            .query_final_chain_dpos_eligible_total_vote_count(block_number)
+    }
+    pub fn final_chain_dpos_validators_total_stakes(
+        &self,
+        block_number: u64,
+    ) -> Result<Vec<DposValidatorStake>> {
+        self.owner
+            .inner
+            .application
+            .query_final_chain_dpos_validators_total_stakes(block_number)
+    }
+    pub fn final_chain_dpos_total_amount_delegated(&self, block_number: u64) -> Result<Vec<u8>> {
+        self.owner
+            .inner
+            .application
+            .query_final_chain_dpos_total_amount_delegated(block_number)
+    }
+    pub fn final_chain_dpos_yield(&self, block_number: u64) -> Result<u64> {
+        self.owner
+            .inner
+            .application
+            .query_final_chain_dpos_yield(block_number)
+    }
+    pub fn final_chain_dpos_total_supply(&self, block_number: u64) -> Result<Vec<u8>> {
+        self.owner
+            .inner
+            .application
+            .query_final_chain_dpos_total_supply(block_number)
+    }
+    pub fn final_chain_native_call(
+        &self,
+        request: rustaxa_consensus::FinalChainCallRequest,
+    ) -> Result<rustaxa_types::FinalChainCallOutcome> {
+        self.owner
+            .inner
+            .application
+            .with_finalized_execution_state(request.block_number, |state| {
+                crate::production_dag_gas::call(state, request)
+            })
+    }
+    pub fn final_chain_structured_trace(&self, period: u64, request_rlp: &[u8]) -> Result<Vec<u8>> {
+        self.owner
+            .inner
+            .application
+            .with_finalized_execution_state(period.into(), |state| {
+                crate::production_dag_gas::trace(state, request_rlp)
+            })
+    }
+
+    pub fn period_lambda_by_period(&self, period: u64) -> Result<QueryPeriodLambda> {
+        self.owner
+            .inner
+            .application
+            .query_period_lambda_by_period(period)
+    }
+    pub fn proposal_period_for_dag_level(&self, level: u64) -> Result<QueryNumberLookup> {
+        self.owner
+            .inner
+            .application
+            .query_proposal_period_for_dag_level(level)
+    }
+    pub fn chain_stats(&self) -> Result<ChainStatsView> {
+        self.owner.inner.application.query_chain_stats()
+    }
+    pub fn consensus_status(&self) -> Result<ConsensusStatusView> {
+        self.owner.inner.application.query_consensus_status()
+    }
+    pub fn sortition_params_change_by_period(
+        &self,
+        period: u64,
+    ) -> Result<SortitionParamsChangeView> {
+        self.owner
+            .inner
+            .application
+            .query_sortition_params_change_by_period(period)
+    }
+    pub fn final_chain_blocks_with_bloom(
+        &self,
+        bloom: [u8; 256],
+        from: u64,
+        to: u64,
+    ) -> Result<Vec<u64>> {
+        self.owner
+            .inner
+            .application
+            .query_final_chain_blocks_with_bloom(bloom, from, to)
+    }
+    pub fn pillar_block_data_by_period(&self, period: u64) -> Result<PillarBlockDataView> {
+        self.owner
+            .inner
+            .application
+            .query_pillar_block_data_by_period(period)
+    }
+    pub fn dag_block_by_hash(&self, hash: [u8; 32]) -> Result<DagBlockView> {
+        self.owner.inner.application.query_dag_block_by_hash(hash)
+    }
+    pub fn dag_blocks_by_level(
+        &self,
+        level: u64,
+        number_of_levels: u32,
+    ) -> Result<Vec<DagBlockView>> {
+        self.owner
+            .inner
+            .application
+            .query_dag_blocks_by_level(level, number_of_levels)
+    }
+    pub fn finalized_dag_blocks_by_period(&self, period: u64) -> Result<Vec<DagBlockView>> {
+        self.owner
+            .inner
+            .application
+            .query_finalized_dag_blocks_by_period(period)
+    }
+    pub fn transaction_by_hash(&self, hash: [u8; 32]) -> Result<TransactionView> {
+        self.owner.inner.application.query_transaction_by_hash(hash)
+    }
+    pub fn transaction_by_block_number_and_index(
+        &self,
+        block_number: u64,
+        transaction_index: u64,
+    ) -> Result<TransactionView> {
+        self.owner
+            .inner
+            .application
+            .query_transaction_by_block_number_and_index(block_number, transaction_index)
+    }
+    pub fn transaction_by_block_hash_and_index(
+        &self,
+        block_hash: [u8; 32],
+        transaction_index: u64,
+    ) -> Result<TransactionView> {
+        self.owner
+            .inner
+            .application
+            .query_transaction_by_block_hash_and_index(block_hash, transaction_index)
+    }
+    pub fn transaction_count_by_block_number(&self, block_number: u64) -> Result<u64> {
+        self.owner
+            .inner
+            .application
+            .query_transaction_count_by_block_number(block_number)
+    }
+    pub fn transaction_count_by_block_hash(&self, block_hash: [u8; 32]) -> Result<u64> {
+        self.owner
+            .inner
+            .application
+            .query_transaction_count_by_block_hash(block_hash)
+    }
+    pub fn transaction_receipt_by_hash(&self, hash: [u8; 32]) -> Result<TransactionReceiptView> {
+        self.owner
+            .inner
+            .application
+            .query_transaction_receipt_by_hash(hash)
+    }
+    pub fn transaction_receipts_by_block_number(
+        &self,
+        block_number: u64,
+    ) -> Result<Vec<TransactionReceiptView>> {
+        self.owner
+            .inner
+            .application
+            .query_transaction_receipts_by_block_number(block_number)
+    }
+}

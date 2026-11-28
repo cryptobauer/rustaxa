@@ -1,6 +1,7 @@
 //! Ordered, detached execution over a closed or immutably borrowed concrete owner.
 use std::sync::Arc;
 
+use crate::native::ProbeNativeExecutionPort;
 use anyhow::{Result, ensure};
 use num_bigint::BigUint;
 use rlp::RlpStream;
@@ -12,9 +13,11 @@ use rustaxa_consensus::{
     pbft_execution_validation::*,
 };
 use rustaxa_evm::{
-    contracts::*,
+    contracts::{
+        BlockHashRead, BlockHashReadError, ConsensusNativeObservation, ExecutionBlockContext,
+        ExecutionTransaction, TransactionExecutionResult,
+    },
     driver::NativeAddressClassifier,
-    envelope::EnvelopeRules,
     input::LegacyInputKind,
     profile::{TaraxaPhase, TaraxaProfile},
 };
@@ -27,9 +30,13 @@ use rustaxa_types::{
     concrete_state::execution::ConcreteExecutionRead,
     concrete_state::{ConcreteRead, ConcreteReadError, ConcreteStateIdentity},
 };
-use tiny_keccak::{Hasher, Keccak};
 
-use crate::native::ProbeNativeExecutionPort;
+#[cfg(test)]
+mod fee_tests;
+mod result_codec;
+
+use result_codec::hash;
+pub(crate) use result_codec::{append_result, gas_used};
 
 mod private {
     pub trait Sealed {}
@@ -436,104 +443,6 @@ fn profile(phase: PbftInstructionPhase) -> TaraxaProfile {
         PbftInstructionPhase::Cacti => TaraxaPhase::Cacti,
     })
 }
-fn hash(bytes: &[u8]) -> [u8; 32] {
-    let mut result = [0; 32];
-    let mut h = Keccak::v256();
-    h.update(bytes);
-    h.finalize(&mut result);
-    result
-}
-pub(super) fn gas_used(result: &TransactionExecutionResult) -> u64 {
-    match result {
-        TransactionExecutionResult::Executed(r) => r.gas_used.as_u64(),
-        TransactionExecutionResult::ConsensusFailure(r) => r.gas_used.as_u64(),
-    }
-}
-pub(crate) fn append_result(
-    out: &mut RlpStream,
-    transaction: &ExecutionTransaction,
-    result: &TransactionExecutionResult,
-    identity: ConcreteStateIdentity,
-) {
-    out.begin_list(9)
-        .append(&transaction.hash.as_slice())
-        .append(&gas_used(result))
-        .append(&identity.state_root.as_slice());
-    let (category, status, detail, output, refund, created, logs) = match result {
-        TransactionExecutionResult::Executed(r) => {
-            let (status, detail) = match &r.status {
-                CodeExecutionStatus::Success => (0_u8, vec![]),
-                CodeExecutionStatus::Failure(error) => code_status(error),
-            };
-            (
-                0_u8,
-                status,
-                detail,
-                &r.output,
-                r.refund_applied.as_u64(),
-                r.attempted_contract_address,
-                r.logs.as_slice(),
-            )
-        }
-        TransactionExecutionResult::ConsensusFailure(r) => {
-            let status = match r.error {
-                ConsensusFailure::InsufficientBalanceForGas => 0_u8,
-                ConsensusFailure::NonceTooLow => 1,
-                ConsensusFailure::IntrinsicGasOverflow => 2,
-                ConsensusFailure::IntrinsicGas => 3,
-                ConsensusFailure::InsufficientBalanceForTransfer => 4,
-            };
-            (
-                1_u8,
-                status,
-                vec![],
-                &r.output,
-                0,
-                r.attempted_contract_address,
-                &[] as &[ExecutionLog],
-            )
-        }
-    };
-    out.begin_list(3)
-        .append(&category)
-        .append(&status)
-        .append(&detail);
-    out.append(output).append(&refund);
-    out.begin_list(usize::from(created.is_some()));
-    if let Some(created) = created {
-        out.append(&created.as_slice());
-    }
-    out.begin_list(logs.len());
-    for log in logs {
-        out.begin_list(3)
-            .append(&log.address.as_slice())
-            .begin_list(log.topics.len());
-        for topic in &log.topics {
-            out.append(&topic.as_slice());
-        }
-        out.append(&log.data);
-    }
-    out.append(&transaction.position.as_u32());
-}
-fn code_status(error: &CodeExecutionError) -> (u8, Vec<u8>) {
-    use CodeExecutionError::*;
-    match error {
-        Revert => (1, vec![]),
-        OutOfGas => (2, vec![]),
-        InvalidOpcode(opcode) => (3, vec![*opcode]),
-        StackUnderflow => (4, vec![]),
-        StackOverflow => (5, vec![]),
-        StaticViolation => (6, vec![]),
-        Depth => (7, vec![]),
-        CreateCollision => (8, vec![]),
-        ContractSize => (9, vec![]),
-        CodeDepositOutOfGas => (10, vec![]),
-        InvalidJump => (11, vec![]),
-        ReturnDataOutOfBounds => (12, vec![]),
-        GasUintOverflow => (13, vec![]),
-        Native(error) => (14, error.error.as_bytes().to_vec()),
-    }
-}
 struct ChainHashes<'a>(&'a FinalChain);
 impl BlockHashRead for ChainHashes<'_> {
     fn block_hash(&self, number: FinalChainBlockNumber) -> Result<[u8; 32], BlockHashReadError> {
@@ -574,141 +483,5 @@ impl NativeAddressClassifier for AllNatives<'_> {
                     rustaxa_evm::p256::P256_VERIFY_ADDRESS
                         | rustaxa_evm::falcon::FALCON_VERIFY_ADDRESS
                 )
-    }
-}
-
-#[cfg(test)]
-#[allow(dead_code)]
-#[path = "../../rustaxa-evm/tests/support/mixed_genesis.rs"]
-mod mixed_genesis;
-#[cfg(test)]
-#[path = "../../rustaxa-storage/src/test_paths.rs"]
-mod test_paths;
-#[cfg(test)]
-mod fee_tests {
-    use super::*;
-    use crate::period_kernel::settlement_delta;
-    use rustaxa_evm::{contracts::ExecutionBalance, journal::ExecutionJournal};
-    use rustaxa_types::concrete_state::ConcreteStorageKey;
-
-    fn with_probe(test: impl FnOnce(&mut ConcreteExecutionProbe, [u8; 20])) {
-        let fixture: serde_json::Value = serde_json::from_str(include_str!(
-            "../tests/fixtures/mixed_workload_local_observer.json"
-        ))
-        .unwrap();
-        let directory = super::test_paths::new_path("probe-fee");
-        std::fs::create_dir_all(&directory).unwrap();
-        let (application, chain) =
-            mixed_genesis::open_chain(&directory.join("application"), &fixture).unwrap();
-        let owner =
-            mixed_genesis::fresh_concrete(&directory.join("concrete"), &chain, &fixture).unwrap();
-        let prior = owner.observation().unwrap().committed;
-        let author: [u8; 20] = hex::decode(fixture["inputs"]["sender"].as_str().unwrap())
-            .unwrap()
-            .try_into()
-            .unwrap();
-        drop(owner);
-        drop(chain);
-        drop(application);
-        let mut probe =
-            ConcreteExecutionProbe::open_read_only(directory.join("concrete"), prior, prior)
-                .unwrap();
-        test(&mut probe, author);
-        drop(probe);
-        std::fs::remove_dir_all(directory).unwrap();
-    }
-
-    #[test]
-    fn deleted_code_author_is_recreated_after_checkpoint_before_fee() {
-        with_probe(|probe, author| {
-            let key = ConcreteStorageKey([1; 32]);
-            let mut journal = ExecutionJournal::new(probe.current_view().unwrap());
-            journal.set_code(author, vec![0x60, 0, 0x50, 0]).unwrap();
-            journal
-                .set_ordinary_storage(author, key, BigUint::from(7_u8))
-                .unwrap();
-            let settled = journal.settle_transaction().unwrap();
-            drop(journal);
-            probe
-                .prepare_observer_phase(settlement_delta(settled.writes))
-                .unwrap();
-            let mut journal = ExecutionJournal::new(probe.current_view().unwrap());
-            journal.selfdestruct(author, [0x45; 20]).unwrap();
-            let settled = journal.settle_transaction().unwrap();
-            drop(journal);
-            probe
-                .prepare_observer_phase(settlement_delta(settled.writes))
-                .unwrap();
-            assert!(matches!(
-                probe.current_view().unwrap().account(author).unwrap(),
-                ConcreteRead::Tombstone | ConcreteRead::Absent
-            ));
-            apply_probe_transaction_fee(
-                probe,
-                author,
-                &BigUint::from(3_u8),
-                7,
-                rustaxa_evm::profile::CorrectionStage::Historical,
-            )
-            .unwrap();
-            let ConcreteRead::Present(account) =
-                probe.current_view().unwrap().account(author).unwrap()
-            else {
-                panic!("fee must recreate author")
-            };
-            assert_eq!(account.account.balance.value(), &BigUint::from(21_u8));
-            assert_eq!(account.account.nonce, FinalChainNonce::zero());
-            assert_eq!(account.account.code_hash, None);
-            assert_eq!(account.account.code_size, 0);
-            assert_eq!(account.account.storage_root, None);
-            let journal = ExecutionJournal::new(probe.current_view().unwrap());
-            assert_eq!(
-                journal.ordinary_storage(author, key).unwrap(),
-                (BigUint::default(), BigUint::default())
-            );
-            drop(journal);
-            apply_probe_transaction_fee(
-                probe,
-                author,
-                &BigUint::from(3_u8),
-                7,
-                rustaxa_evm::profile::CorrectionStage::Historical,
-            )
-            .unwrap();
-            let ConcreteRead::Present(account) =
-                probe.current_view().unwrap().account(author).unwrap()
-            else {
-                panic!("second fee must retain author")
-            };
-            assert_eq!(account.account.balance.value(), &BigUint::from(42_u8));
-        });
-    }
-
-    #[test]
-    fn empty_author_zero_fee_is_pruned_after_both_checkpoints() {
-        with_probe(|probe, author| {
-            let mut journal = ExecutionJournal::new(probe.current_view().unwrap());
-            journal
-                .set_balance(author, ExecutionBalance::default())
-                .unwrap();
-            journal.set_nonce(author, FinalChainNonce::zero()).unwrap();
-            let settled = journal.settle_transaction().unwrap();
-            drop(journal);
-            probe
-                .prepare_observer_phase(settlement_delta(settled.writes))
-                .unwrap();
-            apply_probe_transaction_fee(
-                probe,
-                author,
-                &BigUint::default(),
-                21_000,
-                rustaxa_evm::profile::CorrectionStage::Historical,
-            )
-            .unwrap();
-            assert!(matches!(
-                probe.current_view().unwrap().account(author).unwrap(),
-                ConcreteRead::Absent | ConcreteRead::Tombstone
-            ));
-        });
     }
 }
