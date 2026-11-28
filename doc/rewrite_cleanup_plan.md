@@ -2,6 +2,12 @@
 
 Remove obsolete rewrite work, reduce the maintained C++ interface, and bring every authored source file under `rust/` to at most **20,000 bytes**. Keep consensus, wire, storage, RPC, and startup behavior verifiable throughout. Use [the rewrite roadmap](../PLAN.md) for product scope and [the validation strategy](rewrite_validation_strategy.md) to select tests. This plan tracks cleanup across sessions.
 
+## Execution status
+
+The source-size backlog fell from 117 to zero across 1,124 tracked source files. The largest source under `rust/` is 19,997 bytes. All 38 tracked JSON fixtures and the workspace lockfile retain their original bytes. No source path needs a size exemption. Run `make audit-rust-file-size` to repeat the measurement on the Git index.
+
+The cleanup removed the separate Rust TODO list and consolidated the active rewrite roadmap. The inventory identified consumers for the tracked fixtures and validation scripts. No old project captures were found on the accessible artifact mount. After baseline comparison, seven temporary validation worktrees and their disposable outputs were retired (11.38 GiB gross). Verified patches and failure logs remain under the evidence root. The production light-history route now uses the existing Rust storage admin client. The scheduler now accepts the production owner directly. Its historical EVM adapter, C++ worker field, and unused Rust facade have been retired. The separate concrete-state pruning operation still needs an implementation and parity proof.
+
 ## Starting point
 
 At commit `8d75b3bfd`, 117 tracked source files under `rust/` exceeded the limit. All 117 were Rust files. The 26 oversized JSON files are test data under crate test directories and can keep their original sizes. Cargo.lock, manifests, documentation, and other data are also outside the size rule. Recount at the start of each wave using Git blob sizes.
@@ -19,54 +25,56 @@ The largest Rust source, `final_chain.rs`, was 1,557,680 bytes.
 
 ## Milestone 1 — Establish ownership and a deletion queue
 
-- [ ] Record the starting commit and available upstream and reference revisions. Use `git diff --name-status --find-renames upstream-main HEAD` and file history to identify rewrite additions inside mixed directories. Inspect submodule ownership separately. Limit removal to our additions.
-- [ ] Inventory tracked documents, scripts, fixtures, CI jobs, build targets, ignored outputs, untracked files, and project-specific persistent artifact directories. Check which mounts are available. Record inaccessible locations as pending.
-- [ ] For each candidate or reproducible group, record its path, producer, build/runtime/test consumers, unique evidence, proposed action, and verification command. Search CMake, Cargo, hooks, scripts, CI, documentation links, dynamic path construction, and fixture loaders.
-- [ ] Run the narrow existing checks for the first slice and record existing failures. Save detailed inventories and logs under `/home/devbox/artifacts/rustaxa-cleanup/<task>/`. Put the active queue and evidence pointers in the session record below.
+- [x] Record the starting commit and available upstream and reference revisions. Use `git diff --name-status --find-renames upstream-main HEAD` and file history to identify rewrite additions inside mixed directories. Inspect submodule ownership separately. Limit removal to our additions.
+- [x] Inventory tracked documents, scripts, fixtures, CI jobs, build targets, ignored outputs, untracked files, and project-specific persistent artifact directories. Check which mounts are available. Record inaccessible locations as pending.
+- [x] For each candidate or reproducible group, record its path, producer, build/runtime/test consumers, unique evidence, proposed action, and verification command. Search CMake, Cargo, hooks, scripts, CI, documentation links, dynamic path construction, and fixture loaders.
+- [x] Run the narrow existing checks for the first slice and record existing failures. Save detailed inventories and logs under `/home/devbox/artifacts/rustaxa-cleanup/<task>/`. Put the active queue and evidence pointers in the session record below.
 
 **Exit when** each workstream has a bounded first slice with a known owner, consumer check, and validation target.
 
 ## Milestone 2 — Enforce the staged size rule
 
-- [ ] Add `scripts/check-staged-file-size` and a Make target. Call the target from the existing pre-commit hook before the Rust checks. Filter staged paths below `rust/` to source code, including test code. Cover the tracked source extensions `.rs`, `.cpp`, and `.hpp`. Measure Git index blobs in bytes. The reference estimates tokens at four bytes per token for display only. [Reference implementation](https://github.com/chrizpower/rustward/blob/main/scripts/check-staged-file-size)
-- [ ] Handle added, copied, modified, renamed, and type-changed paths with NUL-safe iteration. Skip deleted paths and gitlinks. Read attributes from the index. Permit exact-path `-token-limit` entries only for verified machine output. Record the generator and consumer. Check the provenance of embedded bytecode before exempting generated source.
-- [ ] Test 20,000 and 20,001 bytes, partial staging, spaces in paths, renames across the scope boundary, deletions, gitlinks, staged attribute changes, and untouched oversized files. Stage an oversized JSON fixture and lockfile to verify both pass without attributes. Report all failures with the path and staged size.
-- [ ] Provide an all-tracked-files audit using the same scope, attributes, and threshold. For CI, check changed blobs from the proposed commit while the backlog exists. A clean CI checkout has an empty staged diff. Enable full-tree enforcement after the backlog reaches zero.
+- [x] Add `scripts/check-staged-file-size` and a Make target. Call the target from the existing pre-commit hook before the Rust checks. Filter staged paths below `rust/` to source code, including test code. Cover the tracked source extensions `.rs`, `.cpp`, and `.hpp`. Measure Git index blobs in bytes. The reference estimates tokens at four bytes per token for display only. [Reference implementation](https://github.com/chrizpower/rustward/blob/main/scripts/check-staged-file-size)
+- [x] Handle added, copied, modified, renamed, and type-changed paths with NUL-safe iteration. Skip deleted paths and gitlinks. Read attributes from the index. Permit exact-path `-token-limit` entries only for verified machine output. Record the generator and consumer. Check the provenance of embedded bytecode before exempting generated source.
+- [x] Test 20,000 and 20,001 bytes, partial staging, spaces in paths, renames across the scope boundary, deletions, gitlinks, staged attribute changes, and untouched oversized files. Stage an oversized JSON fixture and lockfile to verify both pass without attributes. Report all failures with the path and staged size.
+- [x] Provide an all-tracked-files audit using the same scope, attributes, and threshold. For CI, check changed blobs from the proposed commit while the backlog exists. A clean CI checkout has an empty staged diff. Enable full-tree enforcement after the backlog reaches zero.
 
 **Exit when** the hook rejects an oversized staged edit, unrelated changes can still land, and CI catches the same violation.
 
 ## Milestone 3 — Remove stale information and artifacts
 
-- [ ] Reconcile PLAN.md, rust/TODO.md, doc/pbft, doc/evm_research, cutover notes, and developer instructions with current targets and callers. Keep one maintained source for each decision, open gap, validation command, and compatibility constraint. Remove completed session narratives and repair inbound links.
-- [ ] Keep the mechanically checked [bridge inventory](consensus_bridge_shim_audit.md) synchronized with its guard. Identify documents consumed as test input before editing them.
-- [ ] Delete superseded tracked captures, temporary runners, unused fixtures, and the scripts or CI steps that recreate them. Keep active parity fixtures at their original size. Re-run their consumers from a clean output directory.
-- [ ] Clear disposable external outputs by named batch after checking active runs, shared users, and recoverability. Obtain approval before irreversible removal of unique data. Record paths and reclaimed bytes. Preserve open failure evidence on persistent storage.
+- [x] Reconcile PLAN.md, rust/TODO.md, doc/pbft, doc/evm_research, cutover notes, and developer instructions with current targets and callers. Keep one maintained source for each decision, open gap, validation command, and compatibility constraint. Remove completed session narratives and repair inbound links.
+- [x] Keep the mechanically checked [bridge inventory](consensus_bridge_shim_audit.md) synchronized with its guard. Identify documents consumed as test input before editing them.
+- [x] Delete superseded tracked captures, temporary runners, unused fixtures, and the scripts or CI steps that recreate them. Keep active parity fixtures at their original size. Re-run their consumers from a clean output directory.
+- [x] Clear disposable external outputs by named batch after checking active runs, shared users, and recoverability. Obtain approval before irreversible removal of unique data. Record paths and reclaimed bytes. Preserve open failure evidence on persistent storage.
 
 **Exit when** each candidate has been removed, retained for a named use, or assigned a specific unresolved dependency. Documentation links and retained replay commands work.
 
 ## Milestone 4 — Retire rewrite-only fallbacks and shims
 
-- [ ] Trace production startup, sync, consensus, finalization, and RPC from entry point to implementation. Start with the bridge inventory, libraries/app, and libraries/core_libs/consensus/src/application. Include factories, config projections, test scaffolds, build flags, and indirect calls. Locate actual adapters from build inputs. Historical shim directory names can be obsolete.
+- [x] Trace production startup, sync, consensus, finalization, and RPC from entry point to implementation. Start with the bridge inventory, libraries/app, and libraries/core_libs/consensus/src/application. Include factories, config projections, test scaffolds, build flags, and indirect calls. Locate actual adapters from build inputs. Historical shim directory names can be obsolete.
 - [ ] For each legacy call, identify its Rust equivalent, remaining callers, reference-mode use, and parity proof. Remove unreachable adapters first. When Rust already owns the behavior, route the caller to its existing Rust handle. Remove obsolete bridge payloads, wrappers, targets, and switches in the same slice.
 - [ ] For live fallback behavior without a Rust equivalent, track the missing operation and its callers. Port it and prove parity before retiring the production path. Keep required external transport and execution effects explicit. Give each remaining parity scaffold a deletion condition.
-- [ ] Run the inventory guard and affected Rust, C++, and node checks. Review original C++ path diffs against upstream-main. Preserve the pure C++ reference build and get task-owner approval for original-file exceptions.
+- [x] Run the inventory guard and affected Rust, C++, and node checks. Review the cleanup delta against `upstream-main`. All three changed C++ paths belong to the rewrite. The scheduler, history pruning, and storage checks passed. The eight baseline failures are recorded below.
+- [ ] Verify the pure C++ reference build and obtain approval for the two remaining original-file removals.
 
 **Exit when** every remaining rewrite adapter has a named consumer and purpose, every temporary path has an owner and removal condition, and no silent production fallback remains.
 
 ## Milestone 5 — Split the Rust backlog by responsibility
 
-- [ ] Schedule independent crate waves from the table. First pilot the size rule on one small over-limit module. For each large source, inventory public items, internal dependencies, tests, and consumers. Remove proven dead code before moving live items. Keep mechanical moves and behavioral changes in separate review units.
-- [ ] Start FinalChain with a dedicated design and extraction slice. Identify cohesive units such as reads, finalization, execution, persistence, and behavior-specific tests from actual dependencies. Preserve public import paths through small module roots. Apply the same process independently to PBFT and networking.
-- [ ] For files too large for a single session, prepare independently checked extractions on a persistent worktree. Record the intermediate commit or working state and remaining bytes. Integrate the complete split once every touched file passes the staged rule. Leave the hook enabled.
-- [ ] Split tests by behavior and share setup where duplication obscures the cases. Keep independent expected outputs, canonical bytes, public APIs, CXX symbol ownership, and serialization order stable. Avoid new public visibility, include-file chains, and arbitrary numbered modules just to meet the limit.
-- [ ] Recount each crate after its wave. Check package formatting, lint, and tests plus affected bridge builds. For storage changes build and run rust_storage_tests. Use 12 jobs for direct CMake builds. For production routing changes require C++/Rust parity and a Rust-enabled subsystem or smoke test. Obtain approval before expensive differential or repo-wide gates.
+- [x] Schedule independent crate waves from the table. First pilot the size rule on one small over-limit module. For each large source, inventory public items, internal dependencies, tests, and consumers. Remove proven dead code before moving live items. Keep mechanical moves and behavioral changes in separate review units.
+- [x] Start FinalChain with a dedicated design and extraction slice. Identify cohesive units such as reads, finalization, execution, persistence, and behavior-specific tests from actual dependencies. Preserve public import paths through small module roots. Apply the same process independently to PBFT and networking.
+- [x] For files too large for a single session, prepare independently checked extractions on a persistent worktree. Record the intermediate commit or working state and remaining bytes. Integrate the complete split once every touched file passes the staged rule. Leave the hook enabled.
+- [x] Split tests by behavior and share setup where duplication obscures the cases. Keep independent expected outputs, canonical bytes, public APIs, CXX symbol ownership, and serialization order stable. Avoid new public visibility, include-file chains, and arbitrary numbered modules just to meet the limit.
+- [x] Recount each crate after its wave. Check package formatting, lint, and tests plus affected bridge builds. For storage changes build and run rust_storage_tests. Use 12 jobs for direct CMake builds. For production routing changes require C++/Rust parity and a Rust-enabled subsystem or smoke test. Obtain approval before expensive differential or repo-wide gates.
 
 **Exit when** the full index audit reports zero oversized authored source files and each generated exception has an exact path and verified origin.
 
 ## Milestone 6 — Verify and close
 
-- [ ] Run make rewrite-validate-fast, the size audit, the hook regression cases, and affected inventory guards. Confirm builds and tests through normal entry points. Run the applicable pre-merge C++ static and reference-mode gates with the required approval.
-- [ ] Review the final upstream-owned diff, active documentation links, generated exceptions, retained fixtures, and unresolved gaps. Record before/after oversized-file counts, retired adapters, deleted artifacts, and test evidence. Mark blocked items explicitly and leave their milestone open.
+- [x] Run `make rewrite-validate-fast`, the full index audit, the hook regression cases, and both inventory guards. Build the seven selected C++ targets and compare failed tests against the baseline.
+- [ ] Run the full storage differential and pre-merge C++ static and reference-mode gates with the required approval.
+- [x] Review the final upstream-owned diff, active documentation links, generated exceptions, retained fixtures, and unresolved gaps. Record before/after oversized-file counts, retired adapters, deleted artifacts, and test evidence. Mark blocked items explicitly and leave their milestone open.
 
 ## Session ownership and handoff
 
@@ -85,4 +93,17 @@ The lead selects one unchecked slice, checks branch state and prior evidence, as
 
 | Session / revision | Slice and state | Evidence / remaining work | Next action |
 | --- | --- | --- | --- |
-| Planning / 8d75b3bfd | Initial size count complete | Git tree baseline above. Artifact provenance and fallback reachability still need inspection. | M1 inventory and M2 staged-check pilot can start independently. |
+| Baseline / 8d75b3bfd | Inventory complete | `upstream-main` at a0e85fe31 and `origin/cpp-reference` at 52dc668de. The inventory covers 214 tracked documentation, script, data, CI, and build paths. | Consult the ownership decisions before removing any retained item. |
+| 3436df8f0 through 7b1908ac8 | Crate splits and cleanup tooling | Nine size-gate regression cases passed. An independent audit found the same 2,253 Rust test function names and multiplicities across the eight crates. The integrated consensus suite passed 1,717 unit tests and six doctests with all features enabled. | Keep the full-tree CI gate active. |
+| 96c309822, e5a9fe56a, and 21d96592d | Production history pruning and scheduler cleanup | Production history pruning uses the Rust admin owner. The CXX scheduler lost one EVM parameter and the historical-only Rust facade. Unused internal constructors and test helpers were removed. The hook guards verify 74 CXX functions and seven handles. | Keep the separate concrete-state and finalization tasks below open. |
+| Rust-enabled C++ validation | All seven selected targets built | Storage passed 4/4. The offline App passed nine scenarios including repeated history pruning. All three enabled StateAPI tests and the daemon version check passed. | Track the fixture failures below. |
+
+### Open work and evidence
+
+- **M4, C++ helper.** The only caller of `reorderTransactionsForExecution` sits in a Rust-only test branch inside a pure C++ target. Removing the helper also requires edits to upstream-owned CMake and test sources. The historical FinalChain finalization facade also has callers only in tests excluded from Rust builds. Its fixture and the original test references must be retired together. The repository requires explicit task-owner approval for those original-file edits.
+- **M4, transaction ordering.** For DAG input `[A2, B1, A1]` (letter is sender, number is nonce), the C++ reference publishes `[B1, A1, A2]`. The Rust snapshot uses first-seen DAG order and its sync check rejects the C++ order. Focused probes of the original C++ reorder function and Rust snapshot constructor reproduced both orders at the cleanup baseline. Replay inputs, source adapters, and results are in `routing-m4/ordering/`. Add a cross-language fixture for published period bytes, receipts, state root, and Rust ingestion before claiming ordering parity. Track this separately from removing the unused C++ helper.
+- **M4, concrete state.** The light plugin can request concrete-state pruning. The production owner reports that the operation is unavailable. The historical StateAPI serves fixture and conformance callers. At light-node startup this path becomes reachable above head 1,651. Decide whether to match the C++ reference (delete old header and block indexes) or the historical adapter (retain them). Implement concrete-node and version retention in the qualified owner. Preserve the newest version before the retention floor, all later versions, retained roots, and the delayed DPoS predecessor. Test idempotence, crashes between stores, reopen, historical reads, and the next publication.
+- **M6, C++ tests.** At both the cleanup baseline and the integrated revision, the same eight cases stop before reaching Rust because the RPC fixture supplies neither an HTTP port nor a WebSocket port. The Rust-enabled consensus suite passed 14/15, focused network cases passed 1/4, and focused RPC cases passed 43/47. The rebuild fixture also expects fresh startup and paired-store rebuild. The current production entry requires an existing qualified store pair. Preserve the assertions until the task owner resolves this contract.
+- **M6, remaining gates.** The full storage differential, pure C++ reference gate, and pre-merge static checks require a decision on the expensive gates. Hosted CI will exercise the full size audit when the branch is submitted.
+
+The persistent evidence root is `/home/devbox/artifacts/rustaxa-cleanup/`. The ownership decisions and fixture map are in `ownership-and-docs/`. Runtime routes and retained adapters are in `routing-m4/routing-audit.md`. Tier 2 commands and exits are in `m5-native-session/tier2-results.txt`. Scheduler validation after adapter removal is in `routing-m4/scheduler-arm/`. The isolated baseline comparison is in `baseline-cpp-triage-8d75b3bfd/comparison.txt`. Per-batch hook logs and the integrated consensus results are in `cleanup-validation/`.
