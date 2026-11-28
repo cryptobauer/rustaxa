@@ -36,7 +36,6 @@ use rustaxa_types::codec::rlp::dag::FinalizedDagBlockBundleRlp;
 use std::collections::{BTreeMap, VecDeque};
 use std::ops::{Deref, DerefMut};
 use std::sync::{Arc, Mutex, MutexGuard};
-use tiny_keccak::{Hasher, Keccak};
 
 const PBFT_MGR_FIELD_ROUND: u8 = 0;
 const PBFT_MGR_FIELD_STEP: u8 = 1;
@@ -101,7 +100,6 @@ pub(crate) use finalization_boundary::{
 use finalization_boundary::{
     owned_finalization_drain_outcome, prepare_pbft_finalization_reward_votes,
 };
-use leader::keccak256;
 pub use leader::{
     pbft_manager_proposal_rank_hash, pbft_manager_voter_index_hash,
     plan_pbft_manager_leader_candidates, plan_pbft_manager_leader_selection,
@@ -140,6 +138,7 @@ pub use runtime_types::{
     PbftManagerRuntimeAction, PbftManagerRuntimeActionResultCode, PbftManagerRuntimeStateCode,
     PbftManagerRuntimeStatus, PbftManagerRuntimeTickFact,
 };
+use rustaxa_types::keccak256;
 pub(crate) use startup::prepare_pbft_manager_runtime_from_storage;
 use startup::{PbftManagerLifecyclePolicy, PbftManagerStartupStep};
 pub use startup::{

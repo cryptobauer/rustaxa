@@ -32,7 +32,7 @@ use rustaxa_types::{
 mod fee_tests;
 #[cfg(test)]
 mod tests;
-use crate::result_codec::{hash, result_digest};
+use crate::result_codec::result_digest;
 
 mod private {
     pub trait Sealed {}
@@ -134,7 +134,7 @@ impl PbftSystemExecutionPolicy {
             .append(&self.interval)
             .append(&self.delay)
             .append(&10_000_000_u64);
-        hash(&out.out())
+        rustaxa_types::keccak256(&out.out()).0
     }
     fn pillar(&self, period: u64) -> Result<bool> {
         let selected = period

@@ -32,7 +32,6 @@ use rustaxa_types::{
     ValidatorVoteCount, ValidatorVoteCountChange, encode_optimized_pillar_votes_bundle_rlp,
 };
 use std::collections::HashMap;
-use tiny_keccak::{Hasher, Keccak};
 
 mod period_data;
 mod pillar;

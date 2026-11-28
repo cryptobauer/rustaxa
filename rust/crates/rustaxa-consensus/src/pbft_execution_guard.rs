@@ -1,6 +1,7 @@
 //! Bounded admission for exact PBFT candidates. Production owner enrollment,
 //! full route coverage and protected finalization consumption remain separate.
 
+use rustaxa_types::keccak256;
 use std::sync::Arc;
 
 use anyhow::{Result, ensure};
@@ -199,7 +200,7 @@ impl PbftExecutionGuard {
             "PBFT_EXECUTION_ADMISSION_SCHEDULE_MISMATCH"
         );
         ensure!(
-            candidate_hash(&admission.block_rlp) == block_hash,
+            keccak256(&admission.block_rlp) == block_hash,
             "PBFT_EXECUTION_ADMISSION_BLOCK_MISMATCH"
         );
         match &admission.inner {
@@ -220,15 +221,6 @@ impl PbftExecutionGuard {
         }
         Ok(Ok(()))
     }
-}
-
-fn candidate_hash(bytes: &[u8]) -> H256 {
-    use tiny_keccak::{Hasher, Keccak};
-    let mut hash = [0; 32];
-    let mut hasher = Keccak::v256();
-    hasher.update(bytes);
-    hasher.finalize(&mut hash);
-    H256(hash)
 }
 
 /// Transaction admission cannot authorize certificate-dependent rewards or

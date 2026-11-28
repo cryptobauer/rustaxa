@@ -10,17 +10,16 @@ use crate::dag::{
     DAG_PROPOSER_ACTION_CONTINUE, DAG_VERIFY_DPOS_STATUS_NOT_CHECKED,
     DAG_VERIFY_DPOS_STATUS_SNAPSHOT_UNAVAILABLE, DAG_VERIFY_VDF_STATUS_NOT_CHECKED,
     DAG_VERIFY_VDF_STATUS_VALID, DagAddBlockEffectInput, DagAddBlockEffectPlan,
-    DagBlockStorageLookup, DagDposAuthorizationFacts, DagFrontier, DagHashStorageLookup,
-    DagManagerBlock, DagManagerFinalizationPlan, DagManagerSnapshot, DagManagerState,
+    DagBlockStorageLookup, DagDposAuthorizationFacts, DagHashStorageLookup, DagManagerBlock,
+    DagManagerFinalizationPlan, DagManagerSnapshot, DagManagerState,
     DagNonFinalizedSyncStoragePayload, DagPeriodStorageLookup, DagPersistenceCounters,
     DagPivotTipsValidation, DagProposerAttemptPlan, DagProposerAttemptPreparationInput,
     DagProposerAttemptVrfCompletionInput, DagProposerBlockIntentInput, DagProposerFrontierFacts,
     DagProposerPostPackInput, DagProposerRetryResetInput, DagProposerSignedBlockIntent,
     DagProposerSignedBlockIntentInput, DagProposerStaleProofInput,
-    DagProposerStorageBlockConstructionInput, DagProposerStorageTipSelectionInput,
-    DagProposerTipSelection, DagProposerUnsignedBlockIntent, DagProposerVdfWaitInput,
-    DagReferenceMetadata, DagTipGas, DagVerifyGasInput, DagVerifyPrecheckStorageInput,
-    DagVerifyTransactionAvailabilityInput, DagVerifyVdfDposFacts,
+    DagProposerStorageBlockConstructionInput, DagProposerUnsignedBlockIntent,
+    DagProposerVdfWaitInput, DagReferenceMetadata, DagTipGas, DagVerifyGasInput,
+    DagVerifyPrecheckStorageInput, DagVerifyTransactionAvailabilityInput, DagVerifyVdfDposFacts,
     apply_finalization_cleanup_from_storage, collect_non_finalized_sync_payload_from_storage,
     complete_dag_proposer_attempt_vrf, construct_dag_vdf_message, dag_block_exists_in_storage,
     dag_manager_block_from_rlp, dag_persistence_counters_from_storage,
@@ -29,8 +28,7 @@ use crate::dag::{
     period_block_hash_from_storage, plan_dag_add_block_effects,
     plan_dag_proposer_block_construction_from_storage, plan_dag_proposer_block_intent,
     plan_dag_proposer_post_pack, plan_dag_proposer_retry_reset, plan_dag_proposer_stale_proof,
-    plan_dag_proposer_tip_selection_from_storage, plan_dag_proposer_vdf_wait,
-    plan_dag_verify_transaction_query, prepare_dag_proposer_attempt,
+    plan_dag_proposer_vdf_wait, plan_dag_verify_transaction_query, prepare_dag_proposer_attempt,
     proposal_period_for_level_from_storage, validate_dag_verify_gas,
     validate_dag_verify_transaction_availability, validate_pivot_tips_metadata,
     verify_precheck_from_storage,
@@ -247,16 +245,6 @@ impl DagService {
         self.lock()?.non_finalized_sync_payload(&known_hashes)
     }
 
-    /// Computes the deterministic DAG order for one anchor from runtime state.
-    pub fn runtime_compute_order(&self, anchor: H256) -> Result<Option<Vec<H256>>> {
-        Ok(self.lock()?.state.compute_order(anchor))
-    }
-
-    /// Returns one runtime frontier snapshot.
-    pub fn runtime_frontier(&self) -> Result<DagFrontier> {
-        Ok(self.lock()?.state.frontier().clone())
-    }
-
     /// Returns ghost path from an explicit DAG source.
     pub fn runtime_ghost_path(&self, source: H256) -> Result<Vec<H256>> {
         Ok(self.lock()?.state.ghost_path(source))
@@ -282,14 +270,6 @@ impl DagService {
         self.lock()?.load_block(hash)
     }
 
-    /// Loads storage-backed proposer tip plan for legacy block construction.
-    pub fn runtime_plan_proposer_tip_selection(
-        &self,
-        input: DagProposerStorageTipSelectionInput,
-    ) -> Result<DagProposerTipSelection> {
-        self.lock()?.plan_proposer_tip_selection(input)
-    }
-
     /// Loads proposal-period hash and found flag from storage.
     pub fn runtime_period_block_hash(&self, period: u64) -> Result<DagHashStorageLookup> {
         let lookup = period_block_hash_from_storage(self.lock()?.storage.as_ref(), period)?;
@@ -303,11 +283,6 @@ impl DagService {
             });
         }
         Ok(lookup)
-    }
-
-    /// Reads persisted DAG counters from storage.
-    pub fn runtime_persistence_counters(&self) -> Result<DagPersistenceCounters> {
-        self.lock()?.persistence_counters()
     }
 
     /// Locks the complete DAG serialization domain.

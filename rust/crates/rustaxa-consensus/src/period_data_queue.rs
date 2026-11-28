@@ -17,7 +17,6 @@ use rustaxa_types::{
 };
 use rustaxa_vdf::vdf_sortition::decode_vdf_sortition_payload;
 use std::collections::{HashSet, VecDeque};
-use tiny_keccak::{Hasher, Keccak};
 
 use crate::pbft_vote_validation::inspect_canonical_pbft_vote;
 

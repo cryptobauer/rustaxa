@@ -6,7 +6,7 @@ use std::sync::{Arc, Weak};
 use std::time::Duration;
 
 mod application;
-pub(crate) use application::{ApplicationEffectReceipt, ApplicationOwnerKey};
+pub(crate) use application::ApplicationOwnerKey;
 pub use application::{ApplicationReadScope, ApplicationWaitCallbackScope, OwnedEffectScope};
 
 use parking_lot::{ReentrantMutex, ReentrantMutexGuard};

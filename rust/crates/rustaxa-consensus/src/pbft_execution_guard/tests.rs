@@ -182,7 +182,7 @@ fn admission_retains_snapshot_and_refuses_changed_context_at_use() {
             .check_vote(
                 &admission,
                 10.into(),
-                candidate_hash(owner.request.snapshot().block_rlp())
+                keccak256(owner.request.snapshot().block_rlp())
             )
             .unwrap(),
         Err(PbftExecutionRefusal::Unavailable(
@@ -197,14 +197,14 @@ fn historical_schedule_does_not_call_executor() {
     let guard = owner.guard();
     let admission = guard.require(9.into(), &[0xc0]).unwrap().unwrap();
     guard
-        .check_vote(&admission, 9.into(), candidate_hash(&[0xc0]))
+        .check_vote(&admission, 9.into(), keccak256(&[0xc0]))
         .unwrap()
         .unwrap();
     assert_eq!(owner.executions.load(Ordering::SeqCst), 0);
     assert!(admission.request().is_none());
     assert!(
         guard
-            .check_vote(&admission, 10.into(), candidate_hash(&[0xc0]))
+            .check_vote(&admission, 10.into(), keccak256(&[0xc0]))
             .is_err()
     );
 }
@@ -218,19 +218,19 @@ fn same_schedule_foreign_guard_cannot_supply_admission() {
     let admission = issuer.require(10.into(), bytes).unwrap().unwrap();
     assert!(
         consumer
-            .check_vote(&admission, 10.into(), candidate_hash(bytes))
+            .check_vote(&admission, 10.into(), keccak256(bytes))
             .unwrap_err()
             .to_string()
             .contains("PBFT_EXECUTION_ADMISSION_ISSUER_MISMATCH")
     );
     issuer
-        .check_vote(&admission, 10.into(), candidate_hash(bytes))
+        .check_vote(&admission, 10.into(), keccak256(bytes))
         .unwrap()
         .unwrap();
     let historical = issuer.require(9.into(), &[0xc0]).unwrap().unwrap();
     assert!(
         consumer
-            .check_vote(&historical, 9.into(), candidate_hash(&[0xc0]))
+            .check_vote(&historical, 9.into(), keccak256(&[0xc0]))
             .is_err()
     );
 }

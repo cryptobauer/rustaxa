@@ -1,6 +1,7 @@
 //! Decodes the wire packet and reconstructs optimized certificate and DAG order facts.
 
 use super::*;
+use rustaxa_types::keccak256;
 
 /// Side-effect-free native view of one raw PBFT-sync packet.
 ///
@@ -193,12 +194,4 @@ fn calculate_period_data_order_hash(period_data: &Rlp<'_>) -> Result<H256> {
         order.append(&hash);
     }
     Ok(keccak256(&order.out()))
-}
-
-fn keccak256(bytes: &[u8]) -> H256 {
-    let mut hasher = Keccak::v256();
-    let mut output = [0_u8; 32];
-    hasher.update(bytes);
-    hasher.finalize(&mut output);
-    output.into()
 }

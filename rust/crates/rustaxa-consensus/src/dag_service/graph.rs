@@ -200,14 +200,6 @@ impl DagServiceState {
         load_dag_block_from_storage(self.storage.as_ref(), hash)
     }
 
-    /// Selects proposer tips from storage-backed frontier hashes and gas policy.
-    pub(crate) fn plan_proposer_tip_selection(
-        &self,
-        input: DagProposerStorageTipSelectionInput,
-    ) -> Result<DagProposerTipSelection> {
-        plan_dag_proposer_tip_selection_from_storage(self.storage.as_ref(), input)
-    }
-
     /// Applies a finalized order through candidate state and one Rust storage batch.
     ///
     /// The candidate DAG state is published only after all cleanup facts are

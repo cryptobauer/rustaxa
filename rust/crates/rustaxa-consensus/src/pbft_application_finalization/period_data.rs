@@ -1,14 +1,7 @@
 //! Canonical PeriodData decoding and assembly for PBFT finalization.
 
 use super::*;
-
-fn keccak(bytes: &[u8]) -> H256 {
-    let mut output = [0; 32];
-    let mut hasher = Keccak::v256();
-    hasher.update(bytes);
-    hasher.finalize(&mut output);
-    output.into()
-}
+use rustaxa_types::keccak256 as keccak;
 
 pub(super) fn decode_finalization(
     request: &PbftApplicationFinalizationRequest,

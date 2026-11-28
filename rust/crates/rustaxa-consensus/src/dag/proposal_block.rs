@@ -418,14 +418,6 @@ fn encode_dag_block_rlp(block: &DagBlock) -> Vec<u8> {
     stream.out().to_vec()
 }
 
-pub(super) fn keccak256(data: &[u8]) -> H256 {
-    let mut out = [0u8; 32];
-    let mut hasher = Keccak::v256();
-    hasher.update(data);
-    hasher.finalize(&mut out);
-    H256(out)
-}
-
 pub(super) fn exceeds_pbft_dag_count(
     tips_count: u64,
     dag_gas_limit: u64,

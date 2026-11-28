@@ -16,6 +16,7 @@ use anyhow::{Context, Result, ensure};
 use ethereum_types::H256;
 use rlp::{Rlp, RlpStream};
 use rustaxa_storage::{Column, StorageReadSnapshot};
+use rustaxa_types::keccak256;
 use rustaxa_types::{
     StoredFinalChainBlockHeader,
     codec::rlp::{
@@ -26,7 +27,6 @@ use rustaxa_types::{
     pbft::PbftBlockLink,
 };
 use std::sync::Arc;
-use tiny_keccak::{Hasher, Keccak};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum PbftInputUnavailable {
@@ -131,14 +131,6 @@ impl PbftInputBudget {
         self.used = next;
         true
     }
-}
-
-pub(crate) fn input_hash(bytes: &[u8]) -> H256 {
-    let mut out = [0; 32];
-    let mut hasher = Keccak::v256();
-    hasher.update(bytes);
-    hasher.finalize(&mut out);
-    H256(out)
 }
 
 pub(crate) fn exact_input_rlp(bytes: &[u8]) -> Result<Rlp<'_>> {
@@ -282,7 +274,7 @@ impl DagTransactionService {
                 .map(|position| {
                     let block_rlp = bundle.canonical_block_rlp(position)?;
                     Ok(DagSyncBlockRlp {
-                        hash: input_hash(&block_rlp),
+                        hash: keccak256(&block_rlp),
                         block_rlp,
                     })
                 })
@@ -291,7 +283,7 @@ impl DagTransactionService {
             let mut by_hash = std::collections::HashMap::with_capacity(ordered.capacity());
             for tx in transactions.iter() {
                 let bytes = tx.as_raw();
-                let hash = input_hash(bytes);
+                let hash = keccak256(bytes);
                 ordered.push(hash);
                 by_hash.insert(hash, bytes);
             }
@@ -343,7 +335,7 @@ impl DagTransactionService {
         encoded_order.begin_list(blocks.len());
         for block in &blocks {
             ensure!(
-                input_hash(&block.block_rlp) == block.hash,
+                keccak256(&block.block_rlp) == block.hash,
                 "PBFT_INPUT_DAG_HASH_MISMATCH"
             );
             if period_data.is_some() && !budget.charge(block.block_rlp.len()) {
@@ -355,7 +347,7 @@ impl DagTransactionService {
         let actual_order = if blocks.is_empty() {
             H256::zero()
         } else {
-            input_hash(&encoded_order.out())
+            keccak256(&encoded_order.out())
         };
         ensure!(
             block.val_at::<H256>(2)? == actual_order,

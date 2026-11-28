@@ -16,7 +16,6 @@ use rustaxa_vdf::{vdf_sortition, vrf};
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt::Write;
-use tiny_keccak::{Hasher, Keccak};
 
 mod block_admission;
 mod block_storage;
@@ -56,6 +55,7 @@ pub use finalization_storage::{
     plan_expired_transaction_cleanup,
 };
 pub use graph::DagGraph;
+use proposal_block::exceeds_pbft_dag_count;
 pub use proposal_block::{
     DagProposerBlockConstructionInput, DagProposerBlockConstructionPlan,
     DagProposerBlockIntentInput, DagProposerSignedBlockIntent, DagProposerSignedBlockIntentInput,
@@ -65,7 +65,6 @@ pub use proposal_block::{
     plan_dag_proposer_block_construction_from_storage, plan_dag_proposer_block_intent,
     plan_dag_proposer_tip_selection, plan_dag_proposer_tip_selection_from_storage,
 };
-use proposal_block::{exceeds_pbft_dag_count, keccak256};
 #[cfg(test)]
 use proposer_attempt::DagProposerAttemptInput;
 pub use proposer_attempt::{
@@ -123,6 +122,7 @@ pub use references::{
     validate_dag_verify_transaction_availability, validate_pivot_tips_metadata,
     verify_precheck_from_storage,
 };
+use rustaxa_types::keccak256;
 use rustaxa_vdf::vdf_sortition::decode_vdf_sortition_payload;
 pub use sortition_proof::{
     DagVdfSortitionBlockInput, DagVdfSortitionInput, DagVdfSortitionPayload,

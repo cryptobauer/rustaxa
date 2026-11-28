@@ -7,10 +7,10 @@
 use anyhow::{Result, anyhow, bail, ensure};
 use ethereum_types::{H160, H256};
 use rlp::{Rlp, RlpStream};
+use rustaxa_types::keccak256;
 use rustaxa_vdf::vrf::{
     self, VRF_OUTPUT_BYTES, VRF_PROOF_BYTES, VRF_PUBLIC_KEY_BYTES, VRF_SECRET_KEY_BYTES,
 };
-use tiny_keccak::{Hasher, Keccak};
 
 use crate::verified_votes::PbftVoteType;
 
@@ -346,15 +346,6 @@ impl PbftVoteValidationPlan {
             sortition_threshold: threshold.unwrap_or_default(),
         }
     }
-}
-
-/// Computes Keccak-256 for legacy Taraxa consensus payloads.
-pub(crate) fn keccak256(data: &[u8]) -> H256 {
-    let mut output = [0u8; 32];
-    let mut hasher = Keccak::v256();
-    hasher.update(data);
-    hasher.finalize(&mut output);
-    H256::from(output)
 }
 
 /// Plans validation for one received PBFT vote from explicit caller facts.

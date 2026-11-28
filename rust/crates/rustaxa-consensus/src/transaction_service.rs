@@ -35,6 +35,7 @@ use rlp::Rlp;
 use rustaxa_storage::StorageWriteBatch;
 use rustaxa_storage::{StatusField, Storage};
 use rustaxa_types::LegacyTransactionEnvelope;
+use rustaxa_types::keccak256;
 use std::collections::HashMap;
 use std::ops::{Deref, DerefMut};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -234,16 +235,6 @@ impl DerefMut for TransactionServiceGuard<'_> {
     fn deref_mut(&mut self) -> &mut Self::Target {
         &mut self.0
     }
-}
-
-fn keccak256(data: &[u8]) -> H256 {
-    use tiny_keccak::{Hasher, Keccak};
-
-    let mut output = [0u8; 32];
-    let mut hasher = Keccak::v256();
-    hasher.update(data);
-    hasher.finalize(&mut output);
-    H256::from(output)
 }
 
 /// Removes live non-finalized sidecars after native DAG cleanup committed storage.

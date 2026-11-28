@@ -11,9 +11,9 @@
 use anyhow::{Result, anyhow, ensure};
 use ethereum_types::{H160, H256, U256};
 use rlp::{Rlp, RlpStream};
+use rustaxa_types::keccak256;
 use std::collections::{HashSet, VecDeque};
 use std::sync::{Arc, Mutex};
-use tiny_keccak::{Hasher, Keccak};
 
 const DOUBLE_VOTING_PROOF_FUNCTION: &str = "commitDoubleVotingProof(bytes,bytes)";
 const DOUBLE_VOTING_GAS_LIMIT: u64 = 100_000;
@@ -406,14 +406,6 @@ fn function_selector(function: &str) -> [u8; 4] {
 
 fn u256_word(value: usize) -> [u8; WORD_SIZE] {
     U256::from(value).to_big_endian()
-}
-
-fn keccak256(data: &[u8]) -> H256 {
-    let mut out = [0u8; 32];
-    let mut hasher = Keccak::v256();
-    hasher.update(data);
-    hasher.finalize(&mut out);
-    H256(out)
 }
 
 #[cfg(test)]

@@ -24,7 +24,6 @@ use rustaxa_types::{
         ConcreteStateIdentity,
     },
 };
-use tiny_keccak::{Hasher, Keccak};
 
 /// Passive diagnostic facts from the actual unpublished execution path.
 /// Events are provisional until the complete probe result is returned. The
@@ -109,7 +108,7 @@ pub(super) fn prepare_native_code(
                 ConcreteAccountBalance::new(BigUint::default()),
             ),
         };
-        let code_hash = hash(&update.code);
+        let code_hash = rustaxa_types::keccak256(&update.code).0;
         concrete.apply_phase(ConcreteObserverPhaseDelta {
             accounts: vec![ConcreteAccountMutation::Upsert {
                 address: update.address,
@@ -282,13 +281,6 @@ pub(super) fn apply_transaction_fee(
     drop(journal);
     concrete.apply_phase(settlement_delta(settled.writes))?;
     Ok(())
-}
-fn hash(bytes: &[u8]) -> [u8; 32] {
-    let mut result = [0; 32];
-    let mut h = Keccak::v256();
-    h.update(bytes);
-    h.finalize(&mut result);
-    result
 }
 fn record(
     nonce: FinalChainNonce,

@@ -92,7 +92,6 @@ fn recover_signed_block_author(rlp: &Rlp<'_>, item_count: usize) -> Option<H160>
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ethereum_types::H256;
     use k256::ecdsa::SigningKey;
 
     fn append_pbft_fields_without_extra(stream: &mut RlpStream, period: u64, timestamp: u64) {

@@ -22,11 +22,11 @@ use rustaxa_types::codec::rlp::final_chain::StoredBlockHeaderRlp;
 use rustaxa_types::codec::rlp::pbft::SignedPbftBlockRlp;
 use rustaxa_types::dag::DagBlock;
 use rustaxa_types::final_chain::StoredFinalChainBlockHeader;
+use rustaxa_types::keccak256;
 use rustaxa_types::pillar::{PillarBlockData, RawPillarBlockData};
 use rustaxa_types::{DposValidatorStake, PbftBlockMetadata};
 use rustaxa_vdf::vdf_sortition::decode_vdf_sortition_payload;
 use std::sync::Arc;
-use tiny_keccak::{Hasher, Keccak};
 
 use crate::dag_transaction_service::{
     DagNonFinalizedIndex, DagRuntimeStatus, DagTransactionService, TransactionPoolStatus,
@@ -468,14 +468,6 @@ fn decode_u64_le(bytes: &[u8], context: &'static str) -> Result<u64> {
         .try_into()
         .with_context(|| format!("{context}: expected 8 bytes, got {}", bytes.len()))?;
     Ok(u64::from_le_bytes(array))
-}
-
-fn keccak256(data: &[u8]) -> H256 {
-    let mut hasher = Keccak::v256();
-    hasher.update(data);
-    let mut out = [0u8; 32];
-    hasher.finalize(&mut out);
-    H256::from(out)
 }
 
 #[cfg(test)]

@@ -233,11 +233,3 @@ fn pbft_manager_leader_no_selection(
         error_code,
     }
 }
-
-pub(super) fn keccak256(data: &[u8]) -> H256 {
-    let mut output = [0_u8; 32];
-    let mut hasher = Keccak::v256();
-    hasher.update(data);
-    hasher.finalize(&mut output);
-    H256::from(output)
-}

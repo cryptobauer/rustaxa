@@ -2,6 +2,7 @@ use anyhow::{Context, Result};
 use ethereum_types::H256;
 use rlp::Rlp;
 use rustaxa_storage::{Column, Config, StatusField, Storage};
+use rustaxa_types::keccak256;
 use std::collections::HashMap;
 use std::path::PathBuf;
 
@@ -288,15 +289,6 @@ fn read_period_summary(storage: &Storage, p: u64) -> Result<Option<PeriodSummary
         dag_count,
         txn_count,
     }))
-}
-
-fn keccak256(data: &[u8]) -> H256 {
-    use tiny_keccak::{Hasher, Keccak};
-    let mut hasher = Keccak::v256();
-    hasher.update(data);
-    let mut output = [0u8; 32];
-    hasher.finalize(&mut output);
-    H256::from(output)
 }
 
 /// Recover the Ethereum address from a 65-byte signature over a message hash.

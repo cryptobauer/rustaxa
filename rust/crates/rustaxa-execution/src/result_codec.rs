@@ -6,16 +6,7 @@ use rustaxa_evm::contracts::{
     TransactionExecutionResult,
 };
 use rustaxa_types::concrete_state::ConcreteStateIdentity;
-use tiny_keccak::{Hasher, Keccak};
 
-/// Returns the Keccak-256 digest of the encoded bytes.
-pub(super) fn hash(bytes: &[u8]) -> [u8; 32] {
-    let mut result = [0; 32];
-    let mut h = Keccak::v256();
-    h.update(bytes);
-    h.finalize(&mut result);
-    result
-}
 /// Returns the gas used for an executed transaction or a consensus failure.
 pub(crate) fn gas_used(result: &TransactionExecutionResult) -> u64 {
     match result {
@@ -43,7 +34,7 @@ pub(super) fn result_digest<'a>(
     for (transaction, result, state) in results {
         append_result(&mut encoded, transaction, result, state);
     }
-    hash(&encoded.out())
+    rustaxa_types::keccak256(&encoded.out()).0
 }
 
 #[cfg(test)]

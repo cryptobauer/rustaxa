@@ -264,7 +264,7 @@ impl TransactionServiceState {
         >,
     > {
         use crate::pbft_execution_inputs::{
-            PbftInputCapture, PbftInputUnavailable, exact_input_rlp, input_hash,
+            PbftInputCapture, PbftInputUnavailable, exact_input_rlp,
         };
         use crate::pbft_execution_validation::PbftExecutionTransactionLookup;
         use rustaxa_storage::Column;
@@ -341,7 +341,7 @@ impl TransactionServiceState {
                     transactions.at(position as usize)?.as_raw().to_vec()
                 };
                 ensure!(
-                    input_hash(&payload) == hash,
+                    keccak256(&payload) == hash,
                     "PBFT_INPUT_DURABLE_TRANSACTION_HASH_MISMATCH"
                 );
                 if !budget.charge(payload.len()) {
@@ -389,7 +389,7 @@ impl TransactionServiceState {
                     ));
                 }
                 ensure!(
-                    input_hash(&view.tx_rlp) == hash,
+                    keccak256(&view.tx_rlp) == hash,
                     "PBFT_INPUT_SIDECAR_TRANSACTION_HASH_MISMATCH"
                 );
                 if !budget.charge(view.tx_rlp.len()) {
