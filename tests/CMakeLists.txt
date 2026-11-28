@@ -66,6 +66,9 @@ endif()
 
 add_executable(network_test network_test.cpp)
 target_link_libraries(network_test test_util)
+if(RUSTAXA_ENABLE)
+    rustaxa_use_fixture(network_test)
+endif()
 add_test(network_test ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/network_test)
 
 add_executable(p2p_test p2p_test.cpp)

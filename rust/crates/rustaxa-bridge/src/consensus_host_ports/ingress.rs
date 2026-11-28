@@ -1,7 +1,5 @@
 //! Adapts transaction and DAG packets to the network client bound to the application.
 
-use super::external_evm::ExternalEvmPortAdapter;
-use crate::application_host_bridge::application_host_ffi::*;
 use crate::dag_transaction_service::public_transaction_report_to_ffi;
 use crate::ffi::{rustaxa_ffi, BridgeConsensusNetworkApi};
 use crate::network::to_bridge_network_ingress_decision;
@@ -102,19 +100,11 @@ fn dag_ingress_context(
 pub fn consensus_network_ingest_dag_block_packet(
     network: &BridgeConsensusNetworkApi,
     request: rustaxa_ffi::NetworkDagPacketRequest,
-    external_evm: &cxx::UniquePtr<ExternalEvmPort>,
 ) -> Result<rustaxa_ffi::NetworkDagBlockIngressReport> {
-    use crate::ffi::NetworkBackend;
     let context = dag_ingress_context(&request, request.rebroadcast);
-    let report = match &network.0 {
-        NetworkBackend::Historical(network) => {
-            let external_evm = ExternalEvmPortAdapter::required(external_evm)?;
-            network.ingest_dag_block_packet(context, &request.packet_rlp, &external_evm)?
-        }
-        NetworkBackend::Production(client) => {
-            client.ingest_dag_block_packet(context, &request.packet_rlp)?
-        }
-    };
+    let report = network
+        .0
+        .ingest_dag_block_packet(context, &request.packet_rlp)?;
     Ok(dag_block_packet_to_ffi(report))
 }
 
@@ -137,19 +127,11 @@ fn dag_block_packet_to_ffi(
 pub fn consensus_network_ingest_dag_sync_packet(
     network: &BridgeConsensusNetworkApi,
     request: rustaxa_ffi::NetworkDagPacketRequest,
-    external_evm: &cxx::UniquePtr<ExternalEvmPort>,
 ) -> Result<rustaxa_ffi::NetworkDagSyncIngressReport> {
-    use crate::ffi::NetworkBackend;
     let context = dag_ingress_context(&request, false);
-    let report = match &network.0 {
-        NetworkBackend::Historical(network) => {
-            let external_evm = ExternalEvmPortAdapter::required(external_evm)?;
-            network.ingest_dag_sync_packet(context, &request.packet_rlp, &external_evm, None)?
-        }
-        NetworkBackend::Production(client) => {
-            client.ingest_dag_sync_packet(context, &request.packet_rlp)?
-        }
-    };
+    let report = network
+        .0
+        .ingest_dag_sync_packet(context, &request.packet_rlp)?;
     Ok(dag_sync_packet_to_ffi(report))
 }
 

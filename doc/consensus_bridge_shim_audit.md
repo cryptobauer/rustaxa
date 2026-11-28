@@ -23,8 +23,8 @@ flags, and shim directories are not supported classifications.
 | --- | --- | --- | --- |
 | Application bootstrap/process host | `App`, Rust-mode fixtures, and `ConsensusApplication` host ports | Root construction, clocks, interruptible wait/stop, worker joining, and best-effort public event dispatch | Delete a leaf when native infrastructure owns that physical operation; never add manager orchestration or a service locator. |
 | Tarcap transport | `Network`, latest/v5 packet handlers, and `TaraxaCapability` | Immutable peer/socket facts, packet sealing, physical send/disconnect, known-cache mutation, and lane scheduling | Retain only operation-shaped canonical ingress/egress and exact transport reports. |
-| Concrete EVM/StateAPI fixture | Historical application fixtures in `rust_consensus_tests` and `network_test` | `ExternalEvmStateOwner` holds one `StateAPI` and serializes execution, queries, pruning, and descriptor access for fixture coverage | Move these assertions to the production execution owner or pure-C++ reference tests before removing the fixture and its host port. |
-| Signing | App-owned node-wallet adapter | Secret-key custody, digest signing, and VRF proof execution | Retain only exact requests/reports; Rust owns selection and sequencing. |
+| Concrete EVM/StateAPI fixture | Historical StateAPI tests in `rust_consensus_tests` | `ExternalEvmStateOwner` holds one `StateAPI` and serializes execution, queries, pruning, and descriptor access for fixture coverage | Move these assertions to the production execution owner or pure-C++ reference tests before removing the fixture and its host port. |
+| Signing | App-owned node-wallet adapter | Node digest-key custody and digest signing | Retain only exact requests/reports; Rust owns selection and sequencing. |
 | Public submission | RPC and GraphQL mutation adapters | Protocol formatting, error-text mapping, and best-effort event delivery | Keep one operation-shaped application-root submission; no caller-supplied consensus/account facts. |
 | Public reads | RPC, GraphQL, debug/Test RPC, stats, and light plugin | Client formatting and bounded response assembly | Keep bounded DTO reads; never expose private services, locks, queues, cursors, or mutable objects. |
 | Admin/conformance | Light-history pruning and storage differential fixtures | Named root operation invocation and transcript formatting | Keep only exact admin tasks and the versioned historical-fixture transcript; never expose storage handles/batches. |
@@ -38,36 +38,28 @@ include a generated bridge header.
 
 | Metric | Exact budget |
 | --- | ---: |
-| `bridge_lines` | 4242 |
+| `bridge_lines` | 3793 |
 | `shim_lines` | 0 |
 | `cxx_functions` | 72 |
-| `cxx_callbacks` | 20 |
-| `cxx_carriers` | 112 |
+| `cxx_callbacks` | 14 |
+| `cxx_carriers` | 94 |
 | `cxx_handles` | 7 |
 | `shim_directories` | 0 |
 | `granular_flags` | 0 |
 | `partial_service_factories` | 0 |
 | `compatibility_constructor_calls` | 0 |
-| `non_test_cpp_consumers` | 16 |
+| `non_test_cpp_consumers` | 15 |
 
-The production App opens `ProductionApplication` and uses its Rust execution owner for state queries, tracing,
-finalization, and recovery. The App scheduler borrows the process, signing, and transport ports. Historical
-fixtures create `ExternalEvmStateOwner` and bind a host port for StateAPI coverage. The light plugin uses the
-production Rust storage owner for consensus history pruning. Rust light nodes retain concrete state. When
-concrete-state pruning is requested, the plugin reports that it is unavailable and continues startup. The
-historical StateAPI prune call remains for the staged-execution and poisoned-owner tests in
-`tests/rust/consensus/test_external_evm_port.cpp`.
+The release daemon links the production bridge. The Rust execution owner holds the VRF keys and verifies each
+proof against the selected public identity. The host signs ordinary digests. It also runs the clock, transport,
+and public event callbacks. Public transaction callers supply signed bytes. Rust derives admission policy at the
+observed head. Tarcap consumes terminal vote-packet results and executes ordered slashing and transport work.
 
-StateAPI epochs cross the existing leaf operations as plain scalars; discard
-borrows marker bytes without a new carrier or owned clone. Native execution
-acceptance owns epoch and committed-descriptor validation, while the bridge keeps
-the result-count check required before its positional conversion. Finalized-period
-RLP assembly belongs to the native types codec, and certificate bytes/weights are
-moved together without cloning. This keeps the epoch integration below the prior
-bridge-line budget with unchanged carrier/function/handle counts. System-fact
-request identity is validated by the native owner before planning, which also
-binds pillar/address/gas policy; the bridge carries StateAPI observations and
-transport failure only.
+Named fixture targets use a separate Cargo build and generated headers. Native network and public account tests
+open seeded production pairs. The historical fixture still exercises the storage transcript and StateAPI recovery,
+including an ambiguous discard and an epoch mismatch. Two reverse calls read the committed descriptor and discard
+staged state. StateAPI execution and prune assertions run against the fixture owner. The light plugin continues to
+retain concrete state and prune consensus history through the production Rust storage owner.
 
 ## CXX Box Factory Inventory
 
@@ -88,23 +80,26 @@ transport failure only.
 | Export | Named test client | Removal condition |
 | --- | --- | --- |
 | `consensus_application_run_storage_conformance_v1` | `tests/storage_conformance/storage_conformance_runner.cpp`, `tests/rust/storage/test_storage.cpp` | Delete when the differential no longer requires the historical-fixture transcript. |
-| `production_fixture_disk_step` | `tests/rust/production_owner_test.cpp` | Delete with the offline fixture and restart test. |
+| `create_consensus_application` | `tests/rust/consensus/historical_application.cpp`, `tests/storage_conformance/storage_conformance_runner.cpp` | Delete when StateAPI and storage fixtures retire. |
+| `recover_historical_state` | `tests/rust/consensus/historical_application.cpp` | Delete when historical paired recovery coverage moves. |
+| `production_fixture_disk_step` | `tests/rust/production_owner_test.cpp`, `tests/rust/consensus/seeded_application.hpp` | Delete with the offline fixture and restart test. |
 | `production_fixture_live_step` | `tests/rust/production_owner_test.cpp` | Delete with the offline App and scheduler test. |
 
 ## Rust Bridge Modules
 
 | Module | Surface | Named consumers | Classification | Removal or narrowing condition |
 | --- | --- | --- | --- | --- |
-| `rust/crates/rustaxa-bridge/src/application_ffi.rs` | Application handle, historical factory, and admin and transaction types | App, historical fixtures, admin and transaction clients | Bootstrap/application boundary | Remove each declaration after its last C++ consumer migrates. |
-| `rust/crates/rustaxa-bridge/src/application_host_ffi.rs` | Production scheduler, physical host operations, and historical StateAPI operations | App-owned consensus process, network adapters, and historical fixtures | External boundary | Delete each declaration with its physical host operation or fixture. |
+| `rust/crates/rustaxa-bridge/src/application_ffi.rs` | Application handle, admin and transaction types | App, historical fixtures, admin and transaction clients | Bootstrap/application boundary | Remove each declaration after its last C++ consumer migrates. |
+| `rust/crates/rustaxa-bridge/src/application_host_ffi.rs` | Production scheduler and physical host operations | App-owned consensus process, network adapters, and historical fixtures | External boundary | Delete each declaration with its physical host operation or fixture. |
 | `rust/crates/rustaxa-bridge/src/consensus_host_ports.rs` | Plain conversion for exact application host requests/reports | App process, transport, executor, and public-event adapters | External boundary | Keep conversion/error mapping only. |
 | `rust/crates/rustaxa-bridge/src/dag_transaction_service.rs` | Application bootstrap and public transaction submission | App, RPC, GraphQL, fixtures | Bootstrap/application boundary | Delete when bootstrap/submission no longer crosses CXX. |
 | `rust/crates/rustaxa-bridge/src/ffi.rs` | Query declarations and shared generated header | All C++ bridge clients | External boundary | Delete each declaration with its exact last caller. |
+| `rust/crates/rustaxa-bridge/src/historical_fixture.rs` | Historical factory, storage transcript and two StateAPI recovery calls | Storage and StateAPI fixtures | External boundary | Delete as replacement parity tests take over. |
 | `rust/crates/rustaxa-bridge/src/network_ffi.rs` | Network handle, packets and transport effects | Network/tarcap and host ingress | External boundary | Remove when transport no longer uses the CXX client. |
 | `rust/crates/rustaxa-bridge/src/network.rs` | Canonical packet operations and typed transport effects/reports | Network/tarcap | External boundary | Keep canonical payloads, immutable peer facts, exact effects, and reports only. |
 | `rust/crates/rustaxa-bridge/src/production_ffi.rs` | Closed qualified application construction | Qualified native factory and offline runtime fixtures | Bootstrap/application boundary | Merge with the application root after complete node adoption; retain no service locator or caller-supplied state facts. |
 | `rust/crates/rustaxa-bridge/src/query.rs` | Bounded consensus query DTOs | Public-read clients | Public-client boundary | Delete a DTO with its last formatter; never expose private runtime state. |
-| `rust/crates/rustaxa-bridge/src/storage_admin.rs` | Light prune and conformance root tasks | Light plugin and conformance fixtures | External boundary | Keep exact tasks only; never expose storage authority. |
+| `rust/crates/rustaxa-bridge/src/storage_admin.rs` | Light history pruning | Light plugin and storage tests | External boundary | Keep exact tasks only; never expose storage authority. |
 
 ## Exported CXX Opaque Handles
 
@@ -116,7 +111,7 @@ transport failure only.
 | `ConsensusProcessPort` | `application_host_ffi.rs` | App-owned consensus process shell | Physical executor | Delete when clocks/wait/stop/join/public observation move native. |
 | `ConsensusSignerPort` | `application_host_ffi.rs` | App-owned wallet adapter | Physical executor | Delete when key custody/signing moves native. |
 | `ConsensusTransportPort` | `application_host_ffi.rs` | App/tarcap transport adapter | Physical executor | Delete when packet transport moves native. |
-| `ExternalEvmPort` | `application_host_ffi.rs` | Historical application and network fixtures backed by `ExternalEvmStateOwner` | Physical executor | Delete with the historical fixture composition after its parity coverage moves. |
+| `HistoricalState` | `historical_fixture.rs` | Historical StateAPI recovery fixture | Physical executor | Delete with the descriptor and discard parity fixture. |
 
 
 ## Non-Test C++ Bridge Consumers
@@ -124,7 +119,6 @@ transport failure only.
 | Consumer path | Named client family | Removal condition |
 | --- | --- | --- |
 | `libraries/core_libs/consensus/include/consensus/consensus_application.hpp` | Application bootstrap/process host | Delete include when no application-root/host handle crosses CXX. |
-| `libraries/core_libs/consensus/include/consensus/external_evm_state_owner.hpp` | Concrete EVM/StateAPI | Delete include when concrete state execution moves native. |
 | `libraries/core_libs/consensus/src/application/consensus_host_ports.cpp` | Application host, signing, transport, EVM, observer | Delete declarations with their exact physical leaves. |
 | `libraries/core_libs/network/graphql/include/graphql/block.hpp` | Public reads | Delete include when GraphQL block formatting moves native. |
 | `libraries/core_libs/network/graphql/include/graphql/query.hpp` | Public reads | Delete include when GraphQL query formatting moves native. |

@@ -20,8 +20,6 @@ namespace taraxa {
 
 struct FullNodeConfig;
 class DagBlock;
-class ExternalEvmPort;
-class ExternalEvmStateOwner;
 
 /**
  * Stable public result for one native transaction-submission operation.
@@ -71,8 +69,6 @@ class ConsensusApplication final {
  public:
   /** Takes exclusive ownership of a fully restored native application root. */
   explicit ConsensusApplication(rust::Box<rustaxa::BridgeConsensusApplication> service);
-  ConsensusApplication(rust::Box<rustaxa::BridgeConsensusApplication> service,
-                       std::shared_ptr<ExternalEvmStateOwner> external_evm_state);
   ~ConsensusApplication();
 
   ConsensusApplication(const ConsensusApplication&) = delete;
@@ -82,7 +78,7 @@ class ConsensusApplication final {
 
   /** Returns the opaque task receiver while this holder remains alive. */
   const rustaxa::BridgeConsensusApplication& service() const noexcept { return *service_; }
-  bool usesRustExecution() const noexcept { return !external_evm_state_; }
+
 
   /** Returns the root-bound public query client without exposing native services. */
   ConsensusQueryClient queryClient() const noexcept { return query_client_; }
@@ -134,9 +130,6 @@ class ConsensusApplication final {
   std::string trace(std::vector<state_api::EVMTransaction> state_transactions,
                     std::vector<state_api::EVMTransaction> transactions, EthBlockNumber block_number,
                     std::optional<state_api::Tracing> params = {}) const;
-  /** Prunes concrete state in historical StateAPI fixtures. A production owner rejects this operation. */
-  void pruneFinalChain(EthBlockNumber block_number) const;
-
   /** Reads protocol progress and vote counts from the application root. */
   ConsensusRuntimeStatus runtimeStatus() const;
   /** Resolves the current node's DPoS votes for diagnostic metrics only. */
@@ -149,20 +142,11 @@ class ConsensusApplication final {
                          uint64_t non_block_periods_to_keep) const;
 
  private:
-  friend class ExternalEvmPort;
-  friend class ExternalEvmStateOwner;
-  friend std::shared_ptr<ConsensusApplication> createConsensusApplication(const FullNodeConfig& config);
-
-  /** Completes a crash-interrupted concrete-EVM publication before the application escapes bootstrap. */
-  void recoverExternalEvmPendingPublication(const std::shared_ptr<ConsensusApplication>& self);
-  std::shared_ptr<ExternalEvmStateOwner> externalEvmStateOwner() const noexcept { return external_evm_state_; }
   state_api::ExecutionResult queryFinalizedCall(const state_api::EVMTransaction& transaction,
                                                  EthBlockNumber block_number) const;
-  ExternalEvmStateOwner& legacyExecution() const;
 
   rust::Box<rustaxa::BridgeConsensusApplication> service_;
   ConsensusQueryClient query_client_;
-  std::shared_ptr<ExternalEvmStateOwner> external_evm_state_;
   util::event::Event<ConsensusApplication, trx_hash_t> transaction_observed_;
   util::event::Event<ConsensusApplication, std::shared_ptr<DagBlock>> dag_block_observed_;
   util::event::Event<ConsensusApplication, pillar_chain::PillarBlockData> pillar_block_observed_;
@@ -174,6 +158,5 @@ using SharedConsensusApplication = std::shared_ptr<ConsensusApplication>;
 /** Builds the sole native application root from immutable node configuration. */
 rust::Box<rustaxa::BridgeConsensusApplication> openProductionConsensusApplication(
     std::unique_ptr<rustaxa::NativeSelectedProductionConfig> selected, const FullNodeConfig& config);
-[[maybe_unused]] SharedConsensusApplication createConsensusApplication(const FullNodeConfig& config);
 
 }  // namespace taraxa

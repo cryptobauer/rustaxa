@@ -77,8 +77,12 @@ impl BridgeConsensusQueryApi {
         storage_key: &[u8; 32],
     ) -> Result<rustaxa_ffi::FinalizedAccountView> {
         use rustaxa_ffi::FinalizedAccountField;
-        let crate::ffi::QueryBackend::Production(api) = &self.0 else {
-            anyhow::bail!("PRODUCTION_QUERY_CLIENT_REQUIRED");
+        let api = match &self.0 {
+            crate::ffi::QueryBackend::Production(api) => api,
+            #[cfg(feature = "production_integration_test")]
+            crate::ffi::QueryBackend::Historical(_) => {
+                anyhow::bail!("PRODUCTION_QUERY_CLIENT_REQUIRED")
+            }
         };
         let period = (!latest).then_some(period);
         let mut view = rustaxa_ffi::FinalizedAccountView {
@@ -218,8 +222,12 @@ impl BridgeConsensusQueryApi {
         trace_request_rlp: &[u8],
     ) -> Result<rustaxa_ffi::FinalChainNativeCallOutcome> {
         if !trace_request_rlp.is_empty() {
-            let crate::ffi::QueryBackend::Production(api) = &self.0 else {
-                anyhow::bail!("PRODUCTION_TRACE_OWNER_REQUIRED");
+            let api = match &self.0 {
+                crate::ffi::QueryBackend::Production(api) => api,
+                #[cfg(feature = "production_integration_test")]
+                crate::ffi::QueryBackend::Historical(_) => {
+                    anyhow::bail!("PRODUCTION_TRACE_OWNER_REQUIRED")
+                }
             };
             return Ok(native_call_outcome_to_ffi(
                 rustaxa_types::FinalChainCallOutcome {

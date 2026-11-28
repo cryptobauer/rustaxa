@@ -3,6 +3,7 @@ add_subdirectory(storage)
 
 if(RUSTAXA_APP_OFFLINE_TEST)
     add_executable(rustaxa_offline_app_test production_owner_test.cpp)
+    rustaxa_use_fixture(rustaxa_offline_app_test)
     target_link_libraries(rustaxa_offline_app_test PRIVATE app)
     target_include_directories(rustaxa_offline_app_test PRIVATE
         "${PROJECT_SOURCE_DIR}/rust/crates/rustaxa-native-config/include")

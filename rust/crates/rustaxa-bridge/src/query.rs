@@ -123,6 +123,7 @@ pub fn create_consensus_query_api(
     runtime: &BridgeConsensusApplication,
 ) -> Box<BridgeConsensusQueryApi> {
     Box::new(BridgeConsensusQueryApi(match &runtime.0 {
+        #[cfg(feature = "production_integration_test")]
         crate::dag_transaction_service::ApplicationBackend::Historical(owner) => {
             crate::ffi::QueryBackend::Historical(owner.consensus_query_api_for_bridge())
         }

@@ -22,11 +22,18 @@ fn production_fixture_disk_step(
         transactions: Vec::new(),
     };
     match request.step {
-        AppFixtureDiskStep::Prepare => {
+        AppFixtureDiskStep::Prepare | AppFixtureDiskStep::PrepareUnreadablePillarVotes => {
             report.message =
                 rustaxa_consensus::production_bootstrap::prepare_disposable_native_fixture(
                     &selected,
                 )?;
+            if request.step == AppFixtureDiskStep::PrepareUnreadablePillarVotes {
+                let path = std::path::PathBuf::from(&selected.bootstrap().storage_path);
+                let storage = rustaxa_storage::Storage::new(rustaxa_storage::Config::new(path))?;
+                // A period record must be an RLP list. Preserve the local-read error case
+                // independently from the valid request for a period with no stored votes.
+                storage.period().write(11, &[0x80])?;
+            }
         }
         AppFixtureDiskStep::SeedPredecessor => seed_app_predecessor(
             *selected,
@@ -155,6 +162,7 @@ mod ffi {
         InterruptPublication,
         CheckRestartImages,
         CheckPublication,
+        PrepareUnreadablePillarVotes,
     }
     #[cfg(feature = "production_integration_test")]
     struct AppFixtureDiskRequest {

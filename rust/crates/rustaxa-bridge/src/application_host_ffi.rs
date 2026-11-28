@@ -4,8 +4,8 @@
 //! retaining callbacks implemented only by the C++ application shell.
 
 use crate::consensus_host_ports::{
-    consensus_application_recover_final_chain, consensus_application_run,
-    consensus_network_ingest_dag_block_packet, consensus_network_ingest_dag_sync_packet,
+    consensus_application_run, consensus_network_ingest_dag_block_packet,
+    consensus_network_ingest_dag_sync_packet,
 };
 use crate::dag_transaction_service::BridgeConsensusApplication;
 use crate::ffi::BridgeConsensusNetworkApi;
@@ -22,11 +22,6 @@ unsafe impl cxx::ExternType for BridgeConsensusNetworkApi {
 
 #[cxx::bridge(namespace = "rustaxa")]
 pub mod application_host_ffi {
-    /// Canonical encoded bytes used only by application host-port list payloads.
-    struct CanonicalBytes {
-        data: Vec<u8>,
-    }
-
     /// Stable identity for one native-consensus request executed by the host.
     struct HostEffectId {
         generation: u64,
@@ -97,151 +92,6 @@ pub mod application_host_ffi {
         available: bool,
         packet_queue_over_limit: bool,
     }
-    /// Exact FinalChain lookup needed to restore a persisted pillar anchor.
-    struct HostPillarAnchorStateRequest {
-        effect_id: HostEffectId,
-        period: u64,
-    }
-    /// Exact bridge-contract facts returned by the concrete EVM leaf.
-    struct HostPillarAnchorStateReport {
-        effect_id: HostEffectId,
-        succeeded: bool,
-        bridge_root: [u8; 32],
-        bridge_epoch: [u8; 32],
-        error_code: String,
-    }
-    /// Exact StateAPI facts needed by native system-transaction planning.
-    struct HostFinalChainSystemFactsRequest {
-        request_id: [u8; 32],
-        period: u64,
-        is_pillar_block_period: bool,
-        bridge_contract_address: [u8; 20],
-        block_gas_limit: u64,
-    }
-    /// Read-only state-db descriptor preflight before pending execution begins.
-    struct HostFinalChainPreflightRequest {
-        request_id: [u8; 32],
-        next_period: u64,
-        expected_prior_period: u64,
-        expected_prior_state_root: [u8; 32],
-        concrete_chain_identity: [u8; 32],
-    }
-    struct HostFinalChainPreflightReport {
-        request_id: [u8; 32],
-        state_api_epoch: u64,
-        committed_period: u64,
-        committed_state_root: [u8; 32],
-        concrete_provenance_rlp: Vec<u8>,
-        pending_concrete_marker_rlp: Vec<u8>,
-        succeeded: bool,
-        error_code: String,
-    }
-    struct HostFinalChainSystemFactsReport {
-        request_id: [u8; 32],
-        period: u64,
-        bridge_contract_found: bool,
-        bridge_contract_has_code: bool,
-        should_finalize_epoch: bool,
-        system_account_nonce: Vec<u8>,
-        succeeded: bool,
-        error_code: String,
-    }
-    struct HostFinalChainTransactionInput {
-        sender: [u8; 20],
-        receiver_found: bool,
-        receiver: [u8; 20],
-        nonce: Vec<u8>,
-        value: Vec<u8>,
-        gas_price: Vec<u8>,
-        gas_limit: u64,
-        data: Vec<u8>,
-    }
-    struct HostFinalChainExecutionRequest {
-        expected_state_api_epoch: u64,
-        concrete_marker_rlp: Vec<u8>,
-        block_author: [u8; 20],
-        timestamp: u64,
-        block_gas_limit: u64,
-        transactions: Vec<HostFinalChainTransactionInput>,
-    }
-    struct HostFinalChainLogTopic {
-        topic: [u8; 32],
-    }
-    struct HostFinalChainLog {
-        address: [u8; 20],
-        topics: Vec<HostFinalChainLogTopic>,
-        data: Vec<u8>,
-    }
-    struct HostFinalChainTransactionResult {
-        status: u8,
-        gas_used: u64,
-        cumulative_gas_used: u64,
-        receipt_rlp: Vec<u8>,
-        logs: Vec<HostFinalChainLog>,
-        new_contract_address_found: bool,
-        new_contract_address: [u8; 20],
-        output: Vec<u8>,
-        code_error: String,
-        consensus_error: String,
-    }
-    struct HostFinalChainExecutionReport {
-        state_api_epoch: u64,
-        post_transaction_state_root: [u8; 32],
-        cumulative_gas_used: u64,
-        results: Vec<HostFinalChainTransactionResult>,
-    }
-    struct HostFinalChainRewardsRequest {
-        expected_state_api_epoch: u64,
-        concrete_marker_rlp: Vec<u8>,
-        distribution_stats: Vec<HostRewardsStatsPeriod>,
-    }
-    struct HostRewardsStatsPeriod {
-        period: u64,
-        data: Vec<u8>,
-    }
-    struct HostFinalChainRewardsReport {
-        state_api_epoch: u64,
-        post_rewards_state_root: [u8; 32],
-        concrete_projection_rlp: Vec<u8>,
-        concrete_projection_hash: [u8; 32],
-        total_reward: Vec<u8>,
-    }
-    struct HostFinalChainStateCommitRequest {
-        expected_state_api_epoch: u64,
-        concrete_marker_rlp: Vec<u8>,
-        concrete_projection_rlp: Vec<u8>,
-        concrete_projection_hash: [u8; 32],
-        concrete_provenance_rlp: Vec<u8>,
-    }
-    struct HostFinalChainStateCommitReport {
-        state_api_epoch: u64,
-        concrete_provenance_rlp: Vec<u8>,
-        committed_state_found: bool,
-        status: u8,
-        committed_period: u64,
-        committed_state_root: [u8; 32],
-        error_code: String,
-    }
-    struct HostFinalChainFinalizeReport {
-        period: u64,
-        block_hash: [u8; 32],
-        executed_dag_blocks: u64,
-        executed_transactions: u64,
-        status: u8,
-        error_code: String,
-    }
-    /// Bidirectional gas batch with echoed identity/order and all-or-none results.
-    struct HostDagGasBatch {
-        effect_id: HostEffectId,
-        proposal_period: u64,
-        transaction_hashes: Vec<DagHash>,
-        transaction_rlps: Vec<CanonicalBytes>,
-        succeeded: bool,
-        observed_block: u64,
-        gas_used: Vec<u64>,
-        result_rlps: Vec<CanonicalBytes>,
-        error_code: String,
-    }
     /// Post-commit public observation emitted by native consensus.
     struct HostConsensusObservationRequest {
         effect_id: HostEffectId,
@@ -287,8 +137,6 @@ pub mod application_host_ffi {
         type ConsensusSignerPort;
         #[namespace = "taraxa"]
         type ConsensusTransportPort;
-        #[namespace = "taraxa"]
-        type ExternalEvmPort;
 
         #[cxx_name = "consensusNowMillis"]
         fn consensus_now_millis(self: &ConsensusProcessPort) -> u64;
@@ -340,47 +188,6 @@ pub mod application_host_ffi {
             request: &HostConsensusObservationRequest,
         ) -> Result<HostConsensusObservationReport>;
 
-        #[cxx_name = "consensusLoadFinalChainSystemFacts"]
-        fn consensus_load_final_chain_system_facts(
-            self: &ExternalEvmPort,
-            request: &HostFinalChainSystemFactsRequest,
-        ) -> Result<HostFinalChainSystemFactsReport>;
-        #[cxx_name = "consensusLoadFinalChainCommittedState"]
-        fn consensus_load_final_chain_committed_state(
-            self: &ExternalEvmPort,
-            request: &HostFinalChainPreflightRequest,
-        ) -> Result<HostFinalChainPreflightReport>;
-        #[cxx_name = "consensusExecuteFinalChainTransactions"]
-        fn consensus_execute_final_chain_transactions(
-            self: &ExternalEvmPort,
-            request: &HostFinalChainExecutionRequest,
-        ) -> Result<HostFinalChainExecutionReport>;
-        #[cxx_name = "consensusDistributeFinalChainRewards"]
-        fn consensus_distribute_final_chain_rewards(
-            self: &ExternalEvmPort,
-            request: &HostFinalChainRewardsRequest,
-        ) -> Result<HostFinalChainRewardsReport>;
-        #[cxx_name = "consensusCommitFinalChainState"]
-        fn consensus_commit_final_chain_state(
-            self: &ExternalEvmPort,
-            request: &HostFinalChainStateCommitRequest,
-        ) -> Result<HostFinalChainStateCommitReport>;
-        #[cxx_name = "consensusDiscardFinalChainState"]
-        fn consensus_discard_final_chain_state(
-            self: &ExternalEvmPort,
-            concrete_marker_rlp: &[u8],
-            expected_state_api_epoch: u64,
-        ) -> Result<HostFinalChainPreflightReport>;
-        #[cxx_name = "consensusLoadPillarAnchorState"]
-        fn consensus_load_pillar_anchor_state(
-            self: &ExternalEvmPort,
-            request: &HostPillarAnchorStateRequest,
-        ) -> Result<HostPillarAnchorStateReport>;
-        #[cxx_name = "consensusEstimateDagTransactionGas"]
-        fn consensus_estimate_dag_transaction_gas(
-            self: &ExternalEvmPort,
-            request: &HostDagGasBatch,
-        ) -> Result<HostDagGasBatch>;
     }
 
     extern "Rust" {
@@ -394,22 +201,13 @@ pub mod application_host_ffi {
             signer: &ConsensusSignerPort,
             transport: &ConsensusTransportPort,
         ) -> Result<ConsensusRunExit>;
-        /// Recovers concrete state and pending FinalChain publication as one
-        /// native application-root operation over the exact StateAPI leaf.
-        pub fn consensus_application_recover_final_chain(
-            application: &BridgeConsensusApplication,
-            external_evm: &ExternalEvmPort,
-        ) -> Result<HostFinalChainFinalizeReport>;
-
         pub fn consensus_network_ingest_dag_block_packet(
             network: &BridgeConsensusNetworkApi,
             request: NetworkDagPacketRequest,
-            external_evm: &UniquePtr<ExternalEvmPort>,
         ) -> Result<NetworkDagBlockIngressReport>;
         pub fn consensus_network_ingest_dag_sync_packet(
             network: &BridgeConsensusNetworkApi,
             request: NetworkDagPacketRequest,
-            external_evm: &UniquePtr<ExternalEvmPort>,
         ) -> Result<NetworkDagSyncIngressReport>;
 
     }

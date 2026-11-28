@@ -34,6 +34,11 @@
 #include "transaction/transaction.hpp"
 
 namespace {
+// Only a qualified production owner can create the network client.
+void check_production_owner(const taraxa::ConsensusApplication& owner) {
+  static_cast<void>(rustaxa::create_consensus_network_api(owner.service()));
+}
+
 void require_task_path(const std::filesystem::path& root, const std::filesystem::path& path) {
   const auto expected = std::filesystem::weakly_canonical(root);
   const auto actual = std::filesystem::weakly_canonical(path);
@@ -292,8 +297,8 @@ rust::String check_app_interrupted_recovery(const taraxa::cli::Config& cli, cons
     }
     const auto owner = app->getConsensusApplication();
     const auto query = owner->queryClient();
-    if (!owner->usesRustExecution() ||
-        (*query)->consensus_query_final_chain_last_block_number() != (stop == 1 ? 1 : 2) ||
+    check_production_owner(*owner);
+    if ((*query)->consensus_query_final_chain_last_block_number() != (stop == 1 ? 1 : 2) ||
         !(*query)->consensus_query_final_chain_block_by_number(1).found)
       throw std::runtime_error("APP_INTERRUPT_RECOVERY_HEAD");
     for (const auto& input : transactions) {
@@ -380,7 +385,8 @@ rust::String check_actual_app(const taraxa::cli::Config& cli, const std::array<s
     app->init(cli);
     const auto owner = app->getConsensusApplication();
     const auto query = owner->queryClient();
-    if (!owner->usesRustExecution() || (*query)->consensus_query_final_chain_last_block_number() != 1)
+    check_production_owner(*owner);
+    if ((*query)->consensus_query_final_chain_last_block_number() != 1)
       throw std::runtime_error("APP_TEST_WRONG_OWNER_OR_PREDECESSOR");
     predecessor = (*query)->consensus_query_final_chain_block_by_number(1);
     if (!predecessor.found) throw std::runtime_error("APP_TEST_PREDECESSOR_HEADER_MISSING");
@@ -489,7 +495,8 @@ rust::String check_actual_app(const taraxa::cli::Config& cli, const std::array<s
     const auto previous = (*query)->consensus_query_final_chain_block_by_number(1);
     const auto committed = (*query)->consensus_query_final_chain_block_by_number(2);
     const std::array<std::uint8_t, 32> zero{};
-    if (!owner->usesRustExecution() || (*query)->consensus_query_final_chain_last_block_number() != 2 ||
+    check_production_owner(*owner);
+    if ((*query)->consensus_query_final_chain_last_block_number() != 2 ||
         !previous.found || previous.hash != predecessor.hash || !committed.found ||
         committed.parent_hash != predecessor.hash || !committed.has_pbft_hash ||
         ((native_call || system) ? committed.gas_used <= 63000 : committed.gas_used != 63000) ||
@@ -676,7 +683,8 @@ int main(int argc, char** argv) {
         const auto query = owner->queryClient();
         const auto head = (*query)->consensus_query_final_chain_last_block_number();
         const auto block = (*query)->consensus_query_final_chain_block_by_number(head);
-        if (!owner->usesRustExecution() || head != 0 || !block.found || block.number != head ||
+        check_production_owner(*owner);
+        if (head != 0 || !block.found || block.number != head ||
             block.header_rlp.empty())
           throw std::runtime_error("APP_TEST_STARTUP_HEAD");
         return 0;

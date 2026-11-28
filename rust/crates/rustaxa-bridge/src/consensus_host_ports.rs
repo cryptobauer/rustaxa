@@ -1,10 +1,8 @@
 //! Thin CXX adapters for the blocking native consensus application runner.
 //! This sole host caller converts exact carriers without retaining CXX references or secret keys.
 
-mod external_evm;
 mod ingress;
 
-use external_evm::ExternalEvmPortAdapter;
 pub(crate) use ingress::{
     consensus_network_ingest_dag_block_packet, consensus_network_ingest_dag_sync_packet,
     consensus_network_ingest_transaction_packet, consensus_network_submit_transaction,
@@ -220,34 +218,13 @@ pub fn consensus_application_run(
     })
 }
 
-/// Recovers pending FinalChain publication before exposing the historical application.
-pub fn consensus_application_recover_final_chain(
-    application: &BridgeConsensusApplication,
-    external_evm: &ExternalEvmPort,
-) -> Result<HostFinalChainFinalizeReport> {
-    let application = application.0.historical()?;
-    let external_evm = ExternalEvmPortAdapter(external_evm);
-    let report =
-        rustaxa_consensus::initialize_and_recover_final_chain_application_state_at_joint_startup(
-            application.final_chain_for_bridge(),
-            &external_evm,
-        )?;
-    Ok(HostFinalChainFinalizeReport {
-        period: report.period.as_u64(),
-        block_hash: report.block_hash,
-        executed_dag_blocks: report.executed_dag_block_count,
-        executed_transactions: report.executed_transaction_count,
-        status: report.status,
-        error_code: report.error_code,
-    })
-}
-
 /// Returns the application-root hot PBFT status without an executor snapshot.
 pub fn consensus_application_live_status(
     application: &BridgeConsensusApplication,
 ) -> Result<HostConsensusLiveStatus> {
     use crate::dag_transaction_service::ApplicationBackend;
     let (status, vote_status) = match &application.0 {
+        #[cfg(feature = "production_integration_test")]
         ApplicationBackend::Historical(owner) => (
             owner.consensus_live_status()?,
             owner.consensus_vote_status()?,

@@ -18,6 +18,7 @@
 
 #if defined(RUSTAXA_ENABLE)
 #include "rustaxa-bridge/ffi.rs.h"
+#include "rustaxa-bridge/historical_fixture.rs.h"
 #else
 #include <libdevcrypto/Common.h>
 

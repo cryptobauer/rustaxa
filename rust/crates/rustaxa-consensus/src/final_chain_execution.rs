@@ -242,7 +242,7 @@ pub use publication_plan::{
 #[cfg(test)]
 use recovery::recovery_report_completed;
 pub use recovery::{
-    initialize_and_recover_final_chain_application_state_at_joint_startup,
+    FinalChainRecoveryLeaf, initialize_and_recover_final_chain_application_state_at_joint_startup,
     recover_final_chain_application_state,
 };
 pub use recovery_decision::{

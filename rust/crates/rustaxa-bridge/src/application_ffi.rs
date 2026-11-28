@@ -26,11 +26,6 @@ pub mod declarations {
         rebuilt_secondary_indexes: bool,
     }
 
-    struct StorageConformanceObservation {
-        key: String,
-        value: String,
-    }
-
     /// A rejected transaction clears `accepted`. Malformed input and backend failures return bridge errors.
     struct PublicTransactionSubmissionReport {
         transaction_hash: [u8; 32],
@@ -47,6 +42,7 @@ pub mod declarations {
         packet_rlp: Vec<u8>,
     }
 
+    impl Box<BridgeConsensusApplication> {}
     impl Vec<DagHash> {}
 
     struct DagHash {
@@ -80,13 +76,6 @@ pub mod declarations {
             runtime: &BridgeConsensusApplication,
             request: LightHistoryPruneRequest,
         ) -> Result<LightHistoryPruneReport>;
-        pub fn consensus_application_run_storage_conformance_v1(
-            runtime: &BridgeConsensusApplication,
-        ) -> Result<Vec<StorageConformanceObservation>>;
-        pub fn create_consensus_application(
-            config: ConsensusApplicationBootstrapConfig,
-            maximum_transaction_gas: u64,
-        ) -> Result<Box<BridgeConsensusApplication>>;
         pub fn consensus_application_live_status(
             application: &BridgeConsensusApplication,
         ) -> Result<HostConsensusLiveStatus>;

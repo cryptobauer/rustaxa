@@ -8,6 +8,8 @@ mod application_host_bridge;
 mod consensus_host_ports;
 mod dag_transaction_service;
 mod ffi;
+#[cfg(feature = "production_integration_test")]
+mod historical_fixture;
 mod network;
 mod network_ffi;
 mod query;

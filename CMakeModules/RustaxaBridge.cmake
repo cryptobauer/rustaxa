@@ -48,49 +48,63 @@ else()
     set(RUST_LIB_DIR "${RUST_TARGET_DIR}/release")
 endif()
 
-if(RUSTAXA_APP_OFFLINE_TEST)
-    list(APPEND CARGO_MODE_ARGS --features production_integration_test)
-endif()
-
-set(RUST_LIB "${RUST_LIB_DIR}/${CMAKE_STATIC_LIBRARY_PREFIX}rustaxa_bridge${CMAKE_STATIC_LIBRARY_SUFFIX}")
-set(RUST_APPLICATION_HOST_LIB
-    "${RUST_LIB_DIR}/${CMAKE_STATIC_LIBRARY_PREFIX}rustaxa_application_host_bridge${CMAKE_STATIC_LIBRARY_SUFFIX}")
-
-# --- Build Target ---
+# CXX headers depend on Cargo features. Keep the two generated trees isolated
+# so a cached Cargo build cannot leave headers from the other composition.
+set(RUST_LIB_NAME "${CMAKE_STATIC_LIBRARY_PREFIX}rustaxa_bridge${CMAKE_STATIC_LIBRARY_SUFFIX}")
+set(RUST_FIXTURE_TARGET_DIR "${PROJECT_BINARY_DIR}/rust/fixture-target")
+get_filename_component(RUST_PROFILE "${RUST_LIB_DIR}" NAME)
+set(RUST_LIB "${RUST_LIB_DIR}/${RUST_LIB_NAME}")
+set(RUST_FIXTURE_LIB "${RUST_FIXTURE_TARGET_DIR}/${RUST_PROFILE}/${RUST_LIB_NAME}")
+set(RUST_APPLICATION_HOST_LIB "${RUST_LIB_DIR}/${CMAKE_STATIC_LIBRARY_PREFIX}rustaxa_application_host_bridge${CMAKE_STATIC_LIBRARY_SUFFIX}")
+set(FIXTURE_INCLUDE_DIR "${PROJECT_BINARY_DIR}/rust_fixture_include")
+file(MAKE_DIRECTORY "${FIXTURE_INCLUDE_DIR}")
+set(cargo_environment
+    "CC=${CMAKE_C_COMPILER}"
+    "CXX=${CMAKE_CXX_COMPILER}"
+    "ROCKSDB_INCLUDE_DIR=${RUSTAXA_ROCKSDB_INCLUDE_DIRS}"
+    "ROCKSDB_LIB_DIR=${RUSTAXA_ROCKSDB_LIB_DIRS}"
+    "ROCKSDB_STATIC=1"
+    "TARAXA_VRF_LIB_DIR=${PROJECT_BINARY_DIR}/deps/taraxa-vrf/lib")
+set(cargo_build "${CARGO_EXE}" build --locked ${CARGO_MODE_ARGS} -p rustaxa-bridge)
 
 add_custom_target(rust-workspace-build ALL
-    COMMENT "Building Rust workspace"
-
-    # 1. Run Cargo
-    COMMAND ${CMAKE_COMMAND} -E env
-        "CC=${CMAKE_C_COMPILER}"
-        "CXX=${CMAKE_CXX_COMPILER}"
-        "ROCKSDB_INCLUDE_DIR=${RUSTAXA_ROCKSDB_INCLUDE_DIRS}"
-        "ROCKSDB_LIB_DIR=${RUSTAXA_ROCKSDB_LIB_DIRS}"
-        "ROCKSDB_STATIC=1"
-        "TARAXA_VRF_LIB_DIR=${PROJECT_BINARY_DIR}/deps/taraxa-vrf/lib"
-        "RUSTAXA_APPLICATION_HOST_BRIDGE_OUT=${RUST_APPLICATION_HOST_LIB}"
-        "${CARGO_EXE}" build --locked ${CARGO_MODE_ARGS} --target-dir "${RUST_TARGET_DIR}" -p rustaxa-bridge
-
-    # 2. Sync Headers
-    COMMAND ${CMAKE_COMMAND}
-        -DTARGET_DIR=${RUST_TARGET_DIR}
-        -DINCLUDE_DIR=${BRIDGE_INCLUDE_DIR}
+    COMMAND ${CMAKE_COMMAND} -E env ${cargo_environment}
+        "RUSTAXA_APPLICATION_HOST_BRIDGE_OUT=${RUST_APPLICATION_HOST_LIB}" ${cargo_build} --target-dir "${RUST_TARGET_DIR}"
+    COMMAND ${CMAKE_COMMAND} -DTARGET_DIR=${RUST_TARGET_DIR} -DINCLUDE_DIR=${BRIDGE_INCLUDE_DIR}
         -P "${PROJECT_SOURCE_DIR}/CMakeModules/SyncRustaxaBridgeHeaders.cmake"
-
     WORKING_DIRECTORY "${RUST_ROOT}"
     BYPRODUCTS "${RUST_LIB}" "${RUST_APPLICATION_HOST_LIB}"
-    VERBATIM
-)
-
+    VERBATIM)
 if(TARGET vrf_lib_submodule)
     add_dependencies(rust-workspace-build vrf_lib_submodule)
 endif()
 
-# --- Imported Library ---
+add_custom_target(rust-fixture-build
+    COMMAND ${CMAKE_COMMAND} -E env ${cargo_environment} ${cargo_build} --features production_integration_test --target-dir "${RUST_FIXTURE_TARGET_DIR}"
+    COMMAND ${CMAKE_COMMAND} -DTARGET_DIR=${RUST_FIXTURE_TARGET_DIR} -DINCLUDE_DIR=${FIXTURE_INCLUDE_DIR}
+        -DFIXTURE=ON -P "${PROJECT_SOURCE_DIR}/CMakeModules/SyncRustaxaBridgeHeaders.cmake"
+    WORKING_DIRECTORY "${RUST_ROOT}"
+    BYPRODUCTS "${RUST_FIXTURE_LIB}"
+    VERBATIM)
+add_dependencies(rust-fixture-build rust-workspace-build)
 
-add_library(rustaxa-bridge STATIC IMPORTED GLOBAL)
+add_library(rustaxa-node-archive STATIC IMPORTED GLOBAL)
+set_target_properties(rustaxa-node-archive PROPERTIES IMPORTED_LOCATION "${RUST_LIB}")
+add_library(rustaxa-fixture-archive STATIC IMPORTED GLOBAL)
+set_target_properties(rustaxa-fixture-archive PROPERTIES IMPORTED_LOCATION "${RUST_FIXTURE_LIB}")
+
+# Both archives have the same public production ABI. The final executable selects
+# one archive for its entire dependency graph, including static C++ libraries.
+add_library(rustaxa-bridge INTERFACE)
 add_dependencies(rustaxa-bridge rust-workspace-build)
+target_link_libraries(rustaxa-bridge INTERFACE
+    "$<IF:$<BOOL:$<TARGET_PROPERTY:RUSTAXA_FIXTURE>>,rustaxa-fixture-archive,rustaxa-node-archive>")
+
+function(rustaxa_use_fixture target)
+    add_dependencies(${target} rust-fixture-build)
+    set_property(TARGET ${target} PROPERTY RUSTAXA_FIXTURE ON)
+    target_include_directories(${target} BEFORE PRIVATE "${FIXTURE_INCLUDE_DIR}" "${PROJECT_SOURCE_DIR}/tests/rust/consensus")
+endfunction()
 
 add_library(rustaxa-application-host-bridge STATIC IMPORTED GLOBAL)
 add_dependencies(rustaxa-application-host-bridge rust-workspace-build)
@@ -106,12 +120,10 @@ elseif(APPLE)
     list(APPEND RUSTAXA_BRIDGE_LINK_LIBRARIES pthread)
 endif()
 
-set_target_properties(rustaxa-bridge PROPERTIES
-    IMPORTED_LOCATION "${RUST_LIB}"
-    INTERFACE_INCLUDE_DIRECTORIES
-        "${BRIDGE_INCLUDE_DIR};${PROJECT_SOURCE_DIR}/libraries/core_libs/consensus/include;${RUST_ROOT}/crates/rustaxa-native-config/include"
-    INTERFACE_LINK_LIBRARIES "${RUSTAXA_BRIDGE_LINK_LIBRARIES}"
-)
+target_include_directories(rustaxa-bridge INTERFACE
+    "${BRIDGE_INCLUDE_DIR}" "${PROJECT_SOURCE_DIR}/libraries/core_libs/consensus/include"
+    "${RUST_ROOT}/crates/rustaxa-native-config/include")
+target_link_libraries(rustaxa-bridge INTERFACE ${RUSTAXA_BRIDGE_LINK_LIBRARIES})
 
 set_target_properties(rustaxa-application-host-bridge PROPERTIES
     IMPORTED_LOCATION "${RUST_APPLICATION_HOST_LIB}"

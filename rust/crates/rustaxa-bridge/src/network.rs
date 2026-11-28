@@ -34,15 +34,10 @@ fn consensus_packet_request_to_domain(
 /// Creates a network client for the existing application owner.
 pub fn create_consensus_network_api(
     service: &crate::ffi::BridgeConsensusApplication,
-) -> Box<BridgeConsensusNetworkApi> {
-    Box::new(BridgeConsensusNetworkApi(match &service.0 {
-        crate::dag_transaction_service::ApplicationBackend::Historical(owner) => {
-            crate::ffi::NetworkBackend::Historical(owner.consensus_network_api_for_bridge())
-        }
-        crate::dag_transaction_service::ApplicationBackend::Production(owner) => {
-            crate::ffi::NetworkBackend::Production(owner.network_client())
-        }
-    }))
+) -> anyhow::Result<Box<BridgeConsensusNetworkApi>> {
+    Ok(Box::new(BridgeConsensusNetworkApi(
+        service.0.production()?.network_client(),
+    )))
 }
 
 impl BridgeConsensusNetworkApi {

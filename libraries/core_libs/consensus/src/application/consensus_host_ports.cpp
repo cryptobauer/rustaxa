@@ -19,7 +19,6 @@
 
 #include "config/config.hpp"
 #include "consensus/consensus_application.hpp"
-#include "consensus/external_evm_state_owner.hpp"
 #include "network/network.hpp"
 #include "pbft/period_data.hpp"
 #include "rustaxa-bridge/application_host_ffi.rs.h"
@@ -38,17 +37,6 @@ rust::Box<rustaxa::BridgeConsensusApplication> openProductionConsensusApplicatio
   }
   return rustaxa::create_production_application(std::move(selected), rust::String((config.db_path / "state_db").string()),
                                                 {keys.data(), keys.size()});
-}
-
-void ConsensusApplication::recoverExternalEvmPendingPublication(const std::shared_ptr<ConsensusApplication>& self) {
-  constexpr uint8_t kPublicationApplied = 0;
-  constexpr uint8_t kPublicationAlreadyApplied = 2;
-  ExternalEvmPort external_evm(self);
-  const auto report = rustaxa::consensus_application_recover_final_chain(service(), external_evm);
-  if (report.status != kPublicationApplied && report.status != kPublicationAlreadyApplied) {
-    throw DbException("ConsensusApplication startup rejected native external EVM publication recovery: " +
-                      std::string(report.error_code));
-  }
 }
 
 }  // namespace taraxa
@@ -348,82 +336,6 @@ rustaxa::HostConsensusObservationReport ConsensusProcessPort::consensusObserve(
     return failedReport<rustaxa::HostConsensusObservationReport>(request.effect_id, "OBSERVER_EXECUTOR_UNAVAILABLE");
   }
   return impl_->observer->observe(request);
-}
-
-class ExternalEvmPort::Impl final {
- public:
-  explicit Impl(std::shared_ptr<ConsensusApplication> application)
-      : application(std::move(application)),
-        state(this->application ? this->application->externalEvmStateOwner() : nullptr) {
-    if (!this->application || !state) throw std::invalid_argument("ExternalEvmPort requires ConsensusApplication");
-  }
-
-  std::shared_ptr<ConsensusApplication> application;
-  std::shared_ptr<ExternalEvmStateOwner> state;
-};
-
-ExternalEvmPort::ExternalEvmPort(std::shared_ptr<ConsensusApplication> application)
-    : impl_(std::make_unique<Impl>(std::move(application))) {}
-ExternalEvmPort::~ExternalEvmPort() = default;
-
-rustaxa::HostPillarAnchorStateReport ExternalEvmPort::consensusLoadPillarAnchorState(
-    const rustaxa::HostPillarAnchorStateRequest& request) const {
-  try {
-    return impl_->state->loadPillarAnchorState(request);
-  } catch (const std::exception& error) {
-    const auto error_code = std::string("PILLAR_ANCHOR_STATE_READ_FAILED: ") + error.what();
-    return failedReport<rustaxa::HostPillarAnchorStateReport>(request.effect_id, error_code.c_str());
-  }
-}
-
-rustaxa::HostDagGasBatch ExternalEvmPort::consensusEstimateDagTransactionGas(
-    const rustaxa::HostDagGasBatch& request) const {
-  return impl_->state->estimateDagTransactionGas(request);
-}
-
-rustaxa::HostFinalChainSystemFactsReport ExternalEvmPort::consensusLoadFinalChainSystemFacts(
-    const rustaxa::HostFinalChainSystemFactsRequest& request) const {
-  try {
-    return impl_->state->loadSystemTransactionFacts(request);
-  } catch (const std::exception& error) {
-    rustaxa::HostFinalChainSystemFactsReport report{};
-    report.request_id = request.request_id;
-    report.period = request.period;
-    report.error_code = rust::String(std::string("FINAL_CHAIN_SYSTEM_FACTS_FAILED: ") + error.what());
-    return report;
-  }
-}
-
-rustaxa::HostFinalChainPreflightReport ExternalEvmPort::consensusLoadFinalChainCommittedState(
-    const rustaxa::HostFinalChainPreflightRequest& request) const {
-  try {
-    return impl_->state->loadCommittedState(request);
-  } catch (const std::exception& error) {
-    rustaxa::HostFinalChainPreflightReport report{};
-    report.request_id = request.request_id;
-    report.error_code = rust::String(std::string("FINAL_CHAIN_PREFLIGHT_FAILED: ") + error.what());
-    return report;
-  }
-}
-
-rustaxa::HostFinalChainExecutionReport ExternalEvmPort::consensusExecuteFinalChainTransactions(
-    const rustaxa::HostFinalChainExecutionRequest& request) const {
-  return impl_->state->executeTransactions(request);
-}
-
-rustaxa::HostFinalChainRewardsReport ExternalEvmPort::consensusDistributeFinalChainRewards(
-    const rustaxa::HostFinalChainRewardsRequest& request) const {
-  return impl_->state->distributeRewards(request);
-}
-
-rustaxa::HostFinalChainStateCommitReport ExternalEvmPort::consensusCommitFinalChainState(
-    const rustaxa::HostFinalChainStateCommitRequest& request) const {
-  return impl_->state->commitState(request);
-}
-
-rustaxa::HostFinalChainPreflightReport ExternalEvmPort::consensusDiscardFinalChainState(
-    rust::Slice<const uint8_t> concrete_marker_rlp, uint64_t expected_state_api_epoch) const {
-  return impl_->state->discardState(concrete_marker_rlp, expected_state_api_epoch);
 }
 
 class ConsensusProcess::Impl final {

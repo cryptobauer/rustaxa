@@ -6,18 +6,6 @@
 #include "rust/cxx.h"
 
 namespace rustaxa {
-struct CanonicalBytes;
-struct HostFinalChainExecutionReport;
-struct HostFinalChainExecutionRequest;
-struct HostFinalChainPreflightReport;
-struct HostFinalChainPreflightRequest;
-struct HostFinalChainRewardsReport;
-struct HostFinalChainRewardsRequest;
-struct HostFinalChainStateCommitReport;
-struct HostFinalChainStateCommitRequest;
-struct HostFinalChainSystemFactsReport;
-struct HostFinalChainSystemFactsRequest;
-struct HostDagGasBatch;
 struct HostGossipPillarVoteRequest;
 struct HostGossipDagBlockRequest;
 struct HostGossipVoteBundleRequest;
@@ -25,8 +13,6 @@ struct HostGossipVoteRequest;
 struct HostConsensusObservationReport;
 struct HostConsensusObservationRequest;
 struct HostMaliciousPeerRequest;
-struct HostPillarAnchorStateReport;
-struct HostPillarAnchorStateRequest;
 struct HostSignReport;
 struct HostSignRequest;
 struct HostTransportReport;
@@ -38,7 +24,7 @@ struct HostWaitRequest;
 namespace taraxa {
 
 class ConsensusApplication;
-class FullNodeConfig;
+struct FullNodeConfig;
 class Network;
 
 /**
@@ -124,53 +110,6 @@ class ConsensusTransportPort final {
 
  private:
   friend class ConsensusProcess;
-  class Impl;
-  std::unique_ptr<Impl> impl_;
-};
-
-/**
- * Concrete FinalChain/StateAPI execution leaf retained outside native consensus.
- *
- * Rust supplies one canonical, effect-identified finalization request. The port
- * performs only the existing concrete execution call and returns its exact
- * result; planning, ordering, retries, and cursor advancement remain native.
- */
-class ExternalEvmPort final {
- public:
-  explicit ExternalEvmPort(std::shared_ptr<ConsensusApplication> application);
-  ~ExternalEvmPort();
-
-  ExternalEvmPort(const ExternalEvmPort&) = delete;
-  ExternalEvmPort(ExternalEvmPort&&) = delete;
-  ExternalEvmPort& operator=(const ExternalEvmPort&) = delete;
-  ExternalEvmPort& operator=(ExternalEvmPort&&) = delete;
-
-  rustaxa::HostFinalChainSystemFactsReport consensusLoadFinalChainSystemFacts(
-      const rustaxa::HostFinalChainSystemFactsRequest& request) const;
-  rustaxa::HostFinalChainPreflightReport consensusLoadFinalChainCommittedState(
-      const rustaxa::HostFinalChainPreflightRequest& request) const;
-  rustaxa::HostFinalChainExecutionReport consensusExecuteFinalChainTransactions(
-      const rustaxa::HostFinalChainExecutionRequest& request) const;
-  rustaxa::HostFinalChainRewardsReport consensusDistributeFinalChainRewards(
-      const rustaxa::HostFinalChainRewardsRequest& request) const;
-  rustaxa::HostFinalChainStateCommitReport consensusCommitFinalChainState(
-      const rustaxa::HostFinalChainStateCommitRequest& request) const;
-  /** Discards one exact staged StateAPI marker and reports the lock-coherent concrete state after reopening. */
-  rustaxa::HostFinalChainPreflightReport consensusDiscardFinalChainState(rust::Slice<const uint8_t> concrete_marker_rlp,
-                                                                         uint64_t expected_state_api_epoch) const;
-  /** Loads the exact finalized header/bridge facts needed for pillar restart recovery. */
-  rustaxa::HostPillarAnchorStateReport consensusLoadPillarAnchorState(
-      const rustaxa::HostPillarAnchorStateRequest& request) const;
-  /**
-   * Estimates one ordered canonical transaction batch against concrete FinalChain state.
-   *
-   * The report echoes the exact effect identity and sampled FinalChain block, preserves input hash order, and carries
-   * each complete ExecutionResult as canonical RLP. Malformed payloads, hash mismatches, unavailable periods, and EVM
-   * failures produce a failed report without partial estimates.
-   */
-  rustaxa::HostDagGasBatch consensusEstimateDagTransactionGas(const rustaxa::HostDagGasBatch& request) const;
-
- private:
   class Impl;
   std::unique_ptr<Impl> impl_;
 };

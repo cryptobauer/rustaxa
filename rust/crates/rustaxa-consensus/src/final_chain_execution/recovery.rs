@@ -2,6 +2,36 @@
 
 use super::*;
 
+/// Reads the concrete state descriptor and discards the exact staged transition during recovery.
+pub trait FinalChainRecoveryLeaf {
+    /// Returns committed state and pending marker from a single StateAPI epoch.
+    fn read_committed(
+        &self,
+        request: &FinalChainExternalEvmPreflightRequest,
+    ) -> anyhow::Result<FinalChainExternalEvmPreflightReport>;
+    /// Reopens the prior state for the requested marker and epoch. Ambiguous failure invalidates the epoch.
+    fn discard_transition(
+        &self,
+        request: &FinalChainExternalEvmDiscardRequest,
+    ) -> anyhow::Result<FinalChainExternalEvmDiscardReport>;
+}
+
+impl<T: FinalChainExecutionLeaf> FinalChainRecoveryLeaf for T {
+    fn read_committed(
+        &self,
+        request: &FinalChainExternalEvmPreflightRequest,
+    ) -> anyhow::Result<FinalChainExternalEvmPreflightReport> {
+        self.load_committed_state_descriptor(request)
+    }
+
+    fn discard_transition(
+        &self,
+        request: &FinalChainExternalEvmDiscardRequest,
+    ) -> anyhow::Result<FinalChainExternalEvmDiscardReport> {
+        self.discard_staged_state(request)
+    }
+}
+
 /// Initializes and recovers the paired concrete-state and native FinalChain
 /// lifecycle through the sole joint-startup application composition.
 ///
@@ -11,7 +41,7 @@ use super::*;
 /// one-shot and tied to the first validated nonzero StateAPI epoch. A generic
 /// recovery call cannot manufacture the timer-zero restart fact.
 pub fn initialize_and_recover_final_chain_application_state_at_joint_startup<
-    E: FinalChainExecutionLeaf,
+    E: FinalChainRecoveryLeaf,
 >(
     final_chain: &FinalChain,
     leaf: &E,
@@ -28,7 +58,7 @@ pub fn initialize_and_recover_final_chain_application_state_at_joint_startup<
 /// StateAPI reopen.
 ///
 /// This operation never grants startup authority to an unbound FinalChain.
-pub fn recover_final_chain_application_state<E: FinalChainExecutionLeaf>(
+pub fn recover_final_chain_application_state<E: FinalChainRecoveryLeaf>(
     final_chain: &FinalChain,
     leaf: &E,
 ) -> Result<FinalChainExternalEvmPublicationReport, anyhow::Error> {
@@ -50,7 +80,7 @@ pub(super) fn recovery_report_completed(report: &FinalChainExternalEvmPublicatio
         )
 }
 
-fn recover_final_chain_application_state_inner<E: FinalChainExecutionLeaf>(
+fn recover_final_chain_application_state_inner<E: FinalChainRecoveryLeaf>(
     final_chain: &FinalChain,
     leaf: &E,
     authorize_joint_startup: bool,
@@ -59,7 +89,7 @@ fn recover_final_chain_application_state_inner<E: FinalChainExecutionLeaf>(
     let concrete_chain_identity = final_chain.concrete_chain_identity()?;
     let request_id = [0; 32];
     let load = || {
-        leaf.load_committed_state_descriptor(&FinalChainExternalEvmPreflightRequest {
+        leaf.read_committed(&FinalChainExternalEvmPreflightRequest {
             request_id,
             next_period: expected_prior
                 .period
@@ -107,7 +137,7 @@ fn recover_final_chain_application_state_inner<E: FinalChainExecutionLeaf>(
                 &observed.pending_concrete_marker_rlp,
                 observed.state_api_epoch,
             )?;
-            let discarded = leaf.discard_staged_state(&discard)?;
+            let discarded = leaf.discard_transition(&discard)?;
             validate_discard_epoch_transition(&discard, &discarded)?;
             ensure!(
                 discarded.succeeded
@@ -176,7 +206,7 @@ fn recover_final_chain_application_state_inner<E: FinalChainExecutionLeaf>(
         marker_hash: report.recovery_marker_hash,
         prior_state: report.recovery_prior_state,
     };
-    let discarded = leaf.discard_staged_state(&discard)?;
+    let discarded = leaf.discard_transition(&discard)?;
     validate_discard_epoch_transition(&discard, &discarded)?;
     ensure!(
         discarded.succeeded

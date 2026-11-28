@@ -4,6 +4,7 @@ add_executable(rust_storage_tests
     test_storage.cpp
 )
 
+rustaxa_use_fixture(rust_storage_tests)
 target_link_libraries(rust_storage_tests
     PRIVATE
     Rustaxa::bridge

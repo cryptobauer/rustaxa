@@ -2,6 +2,7 @@ add_executable(storage_conformance_runner
     storage_conformance_runner.cpp
 )
 if(RUSTAXA_ENABLE)
+    rustaxa_use_fixture(storage_conformance_runner)
     target_link_libraries(storage_conformance_runner
         PRIVATE
         rustaxa-bridge

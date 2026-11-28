@@ -11,7 +11,7 @@
 #include <vector>
 
 #include "config/config.hpp"
-#include "consensus/consensus_application.hpp"
+#include "seeded_application.hpp"
 #include "consensus_application_test.hpp"
 #include "final_chain/state_api.hpp"
 #include "rustaxa-bridge/ffi.rs.h"
@@ -339,7 +339,8 @@ class RustFinalChainTest : public ::testing::Test {
     config.genesis.state.hardforks.aspen_hf.block_num_part_one = std::numeric_limits<uint64_t>::max();
     config.genesis.state.hardforks.aspen_hf.block_num_part_two = std::numeric_limits<uint64_t>::max();
     config.genesis.state.dpos.initial_validators = std::move(validators);
-    return taraxa::createConsensusApplication(config);
+    config.network.ddos_protection.vote_accepting_periods = 0;
+    return taraxa::openSeededApplication(config);
   }
 
   std::filesystem::path test_dir;

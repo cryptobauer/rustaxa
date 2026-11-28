@@ -1,6 +1,9 @@
 # Publish only the modules compiled by rustaxa-bridge/build.rs. Old Cargo build
 # directories can still contain headers for retired modules or feature sets.
 set(modules ffi application_ffi application_host_ffi network_ffi production_ffi)
+if(FIXTURE)
+    list(APPEND modules historical_fixture)
+endif()
 set(generated "${TARGET_DIR}/cxxbridge")
 foreach(destination "${INCLUDE_DIR}/rustaxa-bridge" "${INCLUDE_DIR}/rustaxa-bridge/src")
     file(MAKE_DIRECTORY "${destination}")

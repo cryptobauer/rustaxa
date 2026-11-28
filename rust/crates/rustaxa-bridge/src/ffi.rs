@@ -2,11 +2,17 @@
 
 pub use crate::dag_transaction_service::BridgeConsensusApplication;
 use crate::query::create_consensus_query_api;
+#[cfg(feature = "production_integration_test")]
 use rustaxa_consensus::ConsensusQueryApi;
 
 macro_rules! dispatch_client {
+    ($client:expr, NetworkBackend, $api:ident, $body:block) => {{
+        let $api = &$client.0;
+        $body
+    }};
     ($client:expr, $backend:ident, $api:ident, $body:block) => {
         match &($client).0 {
+            #[cfg(feature = "production_integration_test")]
             crate::ffi::$backend::Historical($api) => $body,
             crate::ffi::$backend::Production($api) => $body,
         }
@@ -17,16 +23,14 @@ pub(crate) use dispatch_client;
 pub struct BridgeConsensusQueryApi(pub(crate) QueryBackend);
 
 pub(crate) enum QueryBackend {
+    #[cfg(feature = "production_integration_test")]
     Historical(ConsensusQueryApi),
     Production(rustaxa_execution::production_owner::ProductionQueryClient),
 }
 
-pub struct BridgeConsensusNetworkApi(pub(crate) NetworkBackend);
-
-pub(crate) enum NetworkBackend {
-    Historical(std::sync::Arc<rustaxa_consensus::ConsensusNetworkApi>),
-    Production(rustaxa_execution::production_owner::ProductionNetworkClient),
-}
+pub struct BridgeConsensusNetworkApi(
+    pub(crate) rustaxa_execution::production_owner::ProductionNetworkClient,
+);
 
 pub mod rustaxa_ffi {
     pub use super::declarations::*;

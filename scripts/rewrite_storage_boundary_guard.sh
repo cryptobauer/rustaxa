@@ -177,8 +177,7 @@ check_conformance_fixture_helper_scope() {
     awk -F: '
       $1 != "tests/storage_conformance/storage_conformance_runner.cpp" &&
       $1 != "tests/rust/storage/test_storage.cpp" &&
-      $1 != "rust/crates/rustaxa-bridge/src/application_ffi.rs" &&
-      $1 != "rust/crates/rustaxa-bridge/src/storage_admin.rs" &&
+      $1 != "rust/crates/rustaxa-bridge/src/historical_fixture.rs" &&
       $1 != "scripts/rewrite_storage_boundary_guard.sh" {
         print
       }
@@ -188,7 +187,7 @@ check_conformance_fixture_helper_scope() {
     cat >&2 <<'EOF'
 Rust storage-boundary guard failed.
 
-The versioned production-root conformance transcript is intentionally limited
+The versioned historical-fixture conformance transcript is intentionally limited
 to the storage conformance runner, its focused bridge test, and the Rust bridge
 adapter. Add a dedicated operation-shaped API instead of creating new callers.
 
@@ -368,10 +367,8 @@ EOF
            "$fixture_scope_root/libraries/core_libs/consensus/shims/vote_manager_shim/src"
   echo 'rustaxa::consensus_application_run_storage_conformance_v1(*application);' \
     >"$fixture_scope_root/tests/storage_conformance/storage_conformance_runner.cpp"
-  echo 'pub fn consensus_application_run_storage_conformance_v1() {}' \
-    >"$fixture_scope_root/rust/crates/rustaxa-bridge/src/storage_admin.rs"
-  echo 'pub fn consensus_application_run_storage_conformance_v1();' \
-    >"$fixture_scope_root/rust/crates/rustaxa-bridge/src/application_ffi.rs"
+  echo 'fn consensus_application_run_storage_conformance_v1() {}' \
+    >"$fixture_scope_root/rust/crates/rustaxa-bridge/src/historical_fixture.rs"
   if ! check_conformance_fixture_helper_scope "$fixture_scope_root"; then
     echo "storage-boundary guard self-test failed: allowed conformance fixture scope was rejected" >&2
     exit 1

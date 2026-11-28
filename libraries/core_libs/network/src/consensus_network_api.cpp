@@ -150,13 +150,11 @@ class ConsensusNetworkApi::Impl final {
   struct BoundRoot {};
 
   Impl(SharedConsensusApplication consensus_application, ConsensusNetworkObservers observers, BoundRoot)
-      : external_evm(consensus_application->usesRustExecution() ? nullptr : std::make_unique<ExternalEvmPort>(consensus_application)),
-        api(rustaxa::create_consensus_network_api(consensus_application->service())),
+      : api(rustaxa::create_consensus_network_api(consensus_application->service())),
         query(consensus_application->queryClient()),
         observers(std::move(observers)) {}
 
  public:
-  std::unique_ptr<ExternalEvmPort> external_evm;
   rust::Box<rustaxa::BridgeConsensusNetworkApi> api;
   taraxa::net::ConsensusQueryClient query;
   ConsensusNetworkObservers observers;
@@ -697,7 +695,7 @@ DagBlockPacketOutcome ConsensusNetworkApi::ingestDagBlockPacket(
   request.pending_dag_request = peer_facts.pending_dag_request;
   request.local_pbft_syncing = peer_facts.local_pbft_syncing;
   const auto report =
-      rustaxa::consensus_network_ingest_dag_block_packet(*impl_->api, std::move(request), impl_->external_evm);
+      rustaxa::consensus_network_ingest_dag_block_packet(*impl_->api, std::move(request));
 
   if (report.admission_found && report.admission.observe_block && impl_->observers.dag_block_observed) {
     try {
@@ -765,7 +763,7 @@ DagSyncPacketOutcome ConsensusNetworkApi::ingestDagSyncPacket(
   request.rebroadcast = false;
   request.local_pbft_syncing = false;
   const auto report =
-      rustaxa::consensus_network_ingest_dag_sync_packet(*impl_->api, std::move(request), impl_->external_evm);
+      rustaxa::consensus_network_ingest_dag_sync_packet(*impl_->api, std::move(request));
 
   for (const auto& transaction : report.transactions) {
     if (transaction.observe_transaction && impl_->observers.transaction_observed) {

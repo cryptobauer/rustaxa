@@ -12,9 +12,8 @@
 #include <vector>
 
 #include "config/config.hpp"
-#include "consensus/consensus_application.hpp"
+#include "seeded_application.hpp"
 #include "consensus/consensus_host_ports.hpp"
-#include "consensus_application_test.hpp"
 #include "network/tarcap/packets_handlers/rust/consensus_transport_packet_handler.hpp"
 #include "pillar_chain/pillar_block.hpp"
 #include "rustaxa-bridge/application_host_ffi.rs.h"
@@ -22,29 +21,6 @@
 #include "vote/pillar_vote.hpp"
 
 namespace {
-
-rustaxa::PbftServiceConfig serviceConfig() {
-  rustaxa::PbftServiceConfig config{};
-  config.genesis_lambda_ms = 100;
-  config.cacti_lambda_max_ms = 100;
-  config.cacti_lambda_default_ms = 100;
-  config.cacti_block = 100;
-  config.max_exponential_lambda_ms = 60'000;
-  config.max_steps = 13;
-  config.deadline_ms = 400;
-  config.polling_interval_ms = 100;
-  config.report_malicious_behaviour = true;
-  config.magnolia_activation_period = 0;
-  config.ficus_activation_period = 10;
-  config.pillar_blocks_interval = 10;
-  config.sync_level_size = 10;
-  config.deep_syncing_threshold = 100;
-  config.is_light_node = false;
-  config.light_node_history = 0;
-  config.committee_size = 5;
-  config.number_of_proposers = 20;
-  return config;
-}
 
 struct TemporaryStorageDirectory {
   TemporaryStorageDirectory() {
@@ -63,15 +39,26 @@ struct TemporaryStorageDirectory {
   std::filesystem::path path;
 };
 
+taraxa::FullNodeConfig networkConfig(const std::filesystem::path& path) {
+  taraxa::FullNodeConfig config;
+  config.db_path = path;
+  config.genesis.state.dpos.yield_percentage = 0;
+  config.genesis.state.hardforks.ficus_hf.block_num = 10;
+  config.genesis.state.hardforks.ficus_hf.pillar_blocks_interval = 10;
+  config.network.sync_level_size = 10;
+  config.network.deep_syncing_threshold = 100;
+  return config;
+}
+
 struct NetworkApiFixture {
-  NetworkApiFixture()
-      : service(rustaxa::test::createConsensusApplication(directory.path, serviceConfig())),
-        network_api(rustaxa::create_consensus_network_api(*service)) {}
+  explicit NetworkApiFixture(rustaxa::AppFixtureDiskStep preparation = rustaxa::AppFixtureDiskStep::Prepare)
+      : service(taraxa::openSeededApplication(networkConfig(directory.path), preparation)),
+        network_api(rustaxa::create_consensus_network_api(service->service())) {}
 
   rustaxa::BridgeConsensusNetworkApi* operator->() { return &*network_api; }
 
   TemporaryStorageDirectory directory;
-  rust::Box<rustaxa::BridgeConsensusApplication> service;
+  taraxa::SharedConsensusApplication service;
   rust::Box<rustaxa::BridgeConsensusNetworkApi> network_api;
 };
 
@@ -94,9 +81,7 @@ rust::Vec<uint8_t> bridgeBytes(const dev::bytes& bytes) {
 
 TEST(ConsensusObserverBridgeTest, canonicalPillarDataPublishesThroughHostPort) {
   TemporaryStorageDirectory directory;
-  taraxa::FullNodeConfig config{};
-  config.db_path = directory.path;
-  auto application = taraxa::createConsensusApplication(config);
+  auto application = taraxa::openSeededApplication(networkConfig(directory.path));
   taraxa::ConsensusProcessPort process(application);
   auto block = std::make_shared<taraxa::pillar_chain::PillarBlock>(
       21, dev::h256(1), taraxa::blk_hash_t(2), dev::h256(3), 4,
@@ -128,9 +113,7 @@ TEST(ConsensusObserverBridgeTest, canonicalPillarDataPublishesThroughHostPort) {
 
 TEST(ConsensusObserverBridgeTest, rejectsMismatchedAndMalformedPillarData) {
   TemporaryStorageDirectory directory;
-  taraxa::FullNodeConfig config{};
-  config.db_path = directory.path;
-  auto application = taraxa::createConsensusApplication(config);
+  auto application = taraxa::openSeededApplication(networkConfig(directory.path));
   taraxa::ConsensusProcessPort process(application);
   auto block = std::make_shared<taraxa::pillar_chain::PillarBlock>(
       21, dev::h256(1), taraxa::blk_hash_t(2), dev::h256(3), 4,
@@ -184,8 +167,13 @@ TEST(ConsensusNetworkApiBridgeTest, pillarBundleRouteAcceptsCanonicalBytesAndRej
   packet << uint64_t{11} << dev::h256(0x55);
   request.packet_rlp = bridgeBytes(packet.out());
 
+  auto unreadable = NetworkApiFixture{rustaxa::AppFixtureDiskStep::PrepareUnreadablePillarVotes};
+  const auto lookup_failed = unreadable->consensus_network_ingest_pillar_votes_bundle_request(request);
+  EXPECT_EQ(lookup_failed.status, 9);
+  EXPECT_EQ(lookup_failed.queued_effect_count, 0);
+
   const auto no_data = network_api->consensus_network_ingest_pillar_votes_bundle_request(std::move(request));
-  EXPECT_EQ(no_data.status, 9);
+  EXPECT_EQ(no_data.status, 8);
   EXPECT_EQ(no_data.queued_effect_count, 0);
 
   rustaxa::NetworkCanonicalRequestPacket malformed{};
@@ -242,7 +230,7 @@ TEST(ConsensusNetworkApiBridgeTest, statusAndLifecycleCommandsShareApplicationOw
 
 TEST(ConsensusNetworkApiBridgeTest, failedFutureVotePbftSyncSendRollsBackNativeGeneration) {
   auto network_api = NetworkApiFixture{};
-  auto query = rustaxa::create_consensus_query_api(*network_api.service);
+  auto query = network_api.service->queryClient();
 
   rustaxa::NetworkPbftSyncStartRequest native_start{};
   native_start.start = true;
@@ -299,7 +287,7 @@ TEST(ConsensusNetworkApiBridgeTest, failedFutureVotePbftSyncSendRollsBackNativeG
       }}});
 
   EXPECT_FALSE(execution.success);
-  auto status = query->consensus_query_pbft_sync_status(101);
+  auto status = (*query)->consensus_query_pbft_sync_status(101);
   EXPECT_FALSE(status.active);
   EXPECT_EQ(status.last_stop_reason, 4);
 
@@ -347,7 +335,7 @@ TEST(ConsensusNetworkApiBridgeTest, failedFutureVotePbftSyncSendRollsBackNativeG
       }}});
   EXPECT_FALSE(malformed.success);
   EXPECT_FALSE(malformed_sent);
-  status = query->consensus_query_pbft_sync_status(201);
+  status = (*query)->consensus_query_pbft_sync_status(201);
   EXPECT_FALSE(status.active);
   EXPECT_EQ(status.last_stop_reason, 4);
 }

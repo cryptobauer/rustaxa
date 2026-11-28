@@ -9,7 +9,8 @@
 #include "common/encoding_rlp.hpp"
 #include "common/encoding_solidity.hpp"
 #include "config/config.hpp"
-#include "consensus/consensus_application.hpp"
+#include "historical_application.hpp"
+#include "seeded_application.hpp"
 #include "consensus/consensus_host_ports.hpp"
 #include "final_chain/state_api.hpp"
 #include "rustaxa-bridge/application_host_ffi.rs.h"
@@ -82,12 +83,12 @@ class ExternalEvmPortTest : public ::testing::Test {
   void initialize() {
     config.genesis.state.dpos.yield_percentage = 0;
     config.db_path = test_dir / "db";
-    application = createConsensusApplication(config);
+    fixture = createHistoricalApplication(config);
   }
 
   std::filesystem::path test_dir;
   FullNodeConfig config;
-  SharedConsensusApplication application;
+  HistoricalApplication fixture;
 };
 
 TEST_F(ExternalEvmPortTest, MixedOrphanedConcreteStageIsDiscardedOnApplicationRestart) {
@@ -97,13 +98,12 @@ TEST_F(ExternalEvmPortTest, MixedOrphanedConcreteStageIsDiscardedOnApplicationRe
   constexpr uint64_t kGenesisBalance = 1'000'000'000;
   config.genesis.state.initial_balances[sender.address()] = kGenesisBalance;
   ASSERT_NO_THROW(initialize());
-  ASSERT_NE(application, nullptr);
+  ASSERT_NE(fixture.application, nullptr);
 
-  auto port = std::make_unique<ExternalEvmPort>(application);
   rustaxa::HostFinalChainPreflightRequest preflight_request{};
   preflight_request.request_id[0] = 1;
   preflight_request.concrete_chain_identity = concreteChainIdentity(config);
-  const auto before = port->consensusLoadFinalChainCommittedState(preflight_request);
+  const auto before = fixture.state->loadCommittedState(preflight_request);
   ASSERT_TRUE(before.succeeded) << std::string(before.error_code);
   ASSERT_NE(before.state_api_epoch, 0);
   TestConcreteStateProvenance before_provenance;
@@ -120,63 +120,33 @@ TEST_F(ExternalEvmPortTest, MixedOrphanedConcreteStageIsDiscardedOnApplicationRe
       .transactions_hash = h256::random(),
       .rewards_hash = h256::random(),
   });
-  rustaxa::HostFinalChainExecutionRequest execution_request{};
-  execution_request.expected_state_api_epoch = before.state_api_epoch;
-  execution_request.concrete_marker_rlp.reserve(marker_rlp.size());
-  for (const auto byte : marker_rlp) execution_request.concrete_marker_rlp.push_back(byte);
-  execution_request.block_author = sender.address().asArray();
-  execution_request.block_gas_limit = config.genesis.pbft.gas_limit;
-  execution_request.timestamp = 1;
-
-  rustaxa::HostFinalChainTransactionInput transfer{};
-  transfer.sender = sender.address().asArray();
-  transfer.receiver_found = true;
-  transfer.receiver = transfer_receiver.asArray();
-  transfer.value.push_back(100);
-  transfer.gas_limit = 100'000;
-  execution_request.transactions.push_back(std::move(transfer));
-
-  rustaxa::HostFinalChainTransactionInput dpos_read{};
-  dpos_read.sender = sender.address().asArray();
-  dpos_read.receiver_found = true;
-  dpos_read.receiver = addr_t("0x00000000000000000000000000000000000000FE").asArray();
-  dpos_read.nonce.push_back(1);
-  dpos_read.gas_limit = 1'000'000;
-  const auto dpos_input = util::EncodingSolidity::packFunctionCall("getTotalEligibleVotesCount()");
-  for (const auto byte : dpos_input) dpos_read.data.push_back(byte);
-  execution_request.transactions.push_back(std::move(dpos_read));
-
-  rustaxa::HostFinalChainTransactionInput arbitrary_evm{};
-  arbitrary_evm.sender = sender.address().asArray();
-  arbitrary_evm.receiver_found = true;
-  arbitrary_evm.receiver = arbitrary_evm_receiver.asArray();
-  arbitrary_evm.nonce.push_back(2);
-  arbitrary_evm.gas_limit = 100'000;
-  arbitrary_evm.data.push_back(1);
-  execution_request.transactions.push_back(std::move(arbitrary_evm));
-
-  const auto staged = port->consensusExecuteFinalChainTransactions(execution_request);
+  const auto dpos = addr_t("0x00000000000000000000000000000000000000FE");
+  const auto input = util::EncodingSolidity::packFunctionCall("getTotalEligibleVotesCount()");
+  const auto staged = fixture.state->executeTransactions(
+      before.state_api_epoch, marker_rlp, {sender.address(), config.genesis.pbft.gas_limit, 1, BlockHeader::difficulty()},
+      {{sender.address(), 0, transfer_receiver, 0, 100, 100'000, {}},
+       {sender.address(), 0, dpos, 1, 0, 1'000'000, input},
+       {sender.address(), 0, arbitrary_evm_receiver, 2, 0, 100'000, {1}}});
   EXPECT_EQ(staged.state_api_epoch, before.state_api_epoch);
   ASSERT_EQ(staged.results.size(), 3);
-  EXPECT_EQ(staged.results[0].status, 1);
-  EXPECT_EQ(staged.results[1].status, 1);
-  EXPECT_EQ(staged.results[2].status, 1);
+  for (const auto& result : staged.results) {
+    EXPECT_TRUE(result.code_err.empty()) << result.code_err;
+    EXPECT_TRUE(result.consensus_err.empty()) << result.consensus_err;
+  }
   preflight_request.request_id[0] = 2;
-  const auto pending = port->consensusLoadFinalChainCommittedState(preflight_request);
+  const auto pending = fixture.state->loadCommittedState(preflight_request);
   ASSERT_TRUE(pending.succeeded) << std::string(pending.error_code);
   EXPECT_EQ(dev::bytes(pending.pending_concrete_marker_rlp.begin(), pending.pending_concrete_marker_rlp.end()),
             marker_rlp);
 
   // Simulate a process crash after concrete execution but before Rust writes
   // its pending-publication marker. Startup must discard this orphaned stage.
-  port.reset();
-  application.reset();
-  ASSERT_NO_THROW(application = createConsensusApplication(config));
-  ASSERT_NE(application, nullptr);
+  fixture = {};
+  ASSERT_NO_THROW(fixture = createHistoricalApplication(config));
+  ASSERT_NE(fixture.application, nullptr);
 
-  ExternalEvmPort reopened_port(application);
   preflight_request.request_id[0] = 3;
-  const auto reopened = reopened_port.consensusLoadFinalChainCommittedState(preflight_request);
+  const auto reopened = fixture.state->loadCommittedState(preflight_request);
   ASSERT_TRUE(reopened.succeeded) << std::string(reopened.error_code);
   EXPECT_NE(reopened.state_api_epoch, 0);
   EXPECT_NE(reopened.state_api_epoch, before.state_api_epoch);
@@ -191,22 +161,21 @@ TEST_F(ExternalEvmPortTest, MixedOrphanedConcreteStageIsDiscardedOnApplicationRe
   EXPECT_EQ(reopened_provenance.identity.chain_identity, before_provenance.identity.chain_identity);
   EXPECT_EQ(reopened_provenance.catalog_hash, before_provenance.catalog_hash);
 
-  const auto sender_account = application->getAccount(sender.address());
+  const auto sender_account = fixture.state->account(sender.address());
   ASSERT_TRUE(sender_account);
   EXPECT_EQ(sender_account->nonce, 0);
   EXPECT_EQ(sender_account->balance, kGenesisBalance);
-  EXPECT_FALSE(application->getAccount(transfer_receiver));
-  EXPECT_FALSE(application->getAccount(arbitrary_evm_receiver));
+  EXPECT_FALSE(fixture.state->account(transfer_receiver));
+  EXPECT_FALSE(fixture.state->account(arbitrary_evm_receiver));
 }
 
 TEST_F(ExternalEvmPortTest, PruneFailsClosedWhileConcreteExecutionIsStaged) {
   initialize();
 
-  ExternalEvmPort port(application);
   rustaxa::HostFinalChainPreflightRequest preflight_request{};
   preflight_request.request_id[0] = 1;
   preflight_request.concrete_chain_identity = concreteChainIdentity(config);
-  const auto preflight = port.consensusLoadFinalChainCommittedState(preflight_request);
+  const auto preflight = fixture.state->loadCommittedState(preflight_request);
   ASSERT_TRUE(preflight.succeeded) << std::string(preflight.error_code);
   ASSERT_NE(preflight.state_api_epoch, 0);
 
@@ -225,35 +194,30 @@ TEST_F(ExternalEvmPortTest, PruneFailsClosedWhileConcreteExecutionIsStaged) {
       .rewards_hash = h256::random(),
   });
 
-  rustaxa::HostFinalChainExecutionRequest execution_request{};
-  execution_request.expected_state_api_epoch = preflight.state_api_epoch;
-  execution_request.concrete_marker_rlp.reserve(marker_rlp.size());
-  for (const auto byte : marker_rlp) execution_request.concrete_marker_rlp.push_back(byte);
-  execution_request.block_gas_limit = config.genesis.pbft.gas_limit;
-  execution_request.timestamp = 1;
-  const auto execution = port.consensusExecuteFinalChainTransactions(execution_request);
+  const auto execution = fixture.state->executeTransactions(
+      preflight.state_api_epoch, marker_rlp, {{}, config.genesis.pbft.gas_limit, 1, BlockHeader::difficulty()}, {});
   EXPECT_TRUE(execution.results.empty());
   EXPECT_EQ(execution.state_api_epoch, preflight.state_api_epoch);
 
   try {
-    application->pruneFinalChain(0);
+    fixture.state->prune(0);
     FAIL() << "pruning must reject a durable staged concrete execution";
   } catch (const std::exception& error) {
     EXPECT_STREQ(error.what(), "FINAL_CHAIN_CONCRETE_STATE_STAGED");
   }
 
   preflight_request.request_id[0] = 2;
-  const auto staged = port.consensusLoadFinalChainCommittedState(preflight_request);
+  const auto staged = fixture.state->loadCommittedState(preflight_request);
   ASSERT_TRUE(staged.succeeded) << std::string(staged.error_code);
   EXPECT_EQ(dev::bytes(staged.pending_concrete_marker_rlp.begin(), staged.pending_concrete_marker_rlp.end()),
             marker_rlp);
 
-  const auto discarded = port.consensusDiscardFinalChainState(
+  const auto discarded = fixture.state->discardState(
       rust::Slice<const uint8_t>(marker_rlp.data(), marker_rlp.size()), preflight.state_api_epoch);
   ASSERT_TRUE(discarded.succeeded) << std::string(discarded.error_code);
   EXPECT_NE(discarded.state_api_epoch, 0);
   EXPECT_NE(discarded.state_api_epoch, preflight.state_api_epoch);
-  EXPECT_NO_THROW(application->pruneFinalChain(0));
+  EXPECT_NO_THROW(fixture.state->prune(0));
 }
 
 TEST_F(ExternalEvmPortTest, ExecutionReportPreservesExactStateApiCodeRetval) {
@@ -261,11 +225,10 @@ TEST_F(ExternalEvmPortTest, ExecutionReportPreservesExactStateApiCodeRetval) {
   config.genesis.state.initial_balances[sender.address()] = 1'000'000'000;
   initialize();
 
-  ExternalEvmPort port(application);
   rustaxa::HostFinalChainPreflightRequest preflight_request{};
   preflight_request.request_id[0] = 1;
   preflight_request.concrete_chain_identity = concreteChainIdentity(config);
-  const auto preflight = port.consensusLoadFinalChainCommittedState(preflight_request);
+  const auto preflight = fixture.state->loadCommittedState(preflight_request);
   ASSERT_TRUE(preflight.succeeded) << std::string(preflight.error_code);
   ASSERT_NE(preflight.state_api_epoch, 0);
 
@@ -284,32 +247,19 @@ TEST_F(ExternalEvmPortTest, ExecutionReportPreservesExactStateApiCodeRetval) {
       .rewards_hash = h256::random(),
   });
 
-  rustaxa::HostFinalChainExecutionRequest request{};
-  request.expected_state_api_epoch = preflight.state_api_epoch;
-  request.concrete_marker_rlp.reserve(marker_rlp.size());
-  for (const auto byte : marker_rlp) request.concrete_marker_rlp.push_back(byte);
-  request.block_author = sender.address().asArray();
-  request.block_gas_limit = config.genesis.pbft.gas_limit;
-  request.timestamp = 1;
-  rustaxa::HostFinalChainTransactionInput transaction{};
-  transaction.sender = sender.address().asArray();
-  transaction.receiver_found = true;
-  transaction.receiver = addr_t("0x00000000000000000000000000000000000000FE").asArray();
-  transaction.gas_price.push_back(1);
-  transaction.gas_limit = 1'000'000;
+  const auto dpos = addr_t("0x00000000000000000000000000000000000000FE");
   const auto input = util::EncodingSolidity::packFunctionCall("getTotalEligibleVotesCount()");
-  transaction.data.reserve(input.size());
-  for (const auto byte : input) transaction.data.push_back(byte);
-  request.transactions.push_back(std::move(transaction));
-
-  const auto execution = port.consensusExecuteFinalChainTransactions(request);
+  const auto execution = fixture.state->executeTransactions(
+      preflight.state_api_epoch, marker_rlp, {sender.address(), config.genesis.pbft.gas_limit, 1, BlockHeader::difficulty()},
+      {{sender.address(), 1, dpos, 0, 0, 1'000'000, input}});
   EXPECT_EQ(execution.state_api_epoch, preflight.state_api_epoch);
   ASSERT_EQ(execution.results.size(), 1);
-  ASSERT_EQ(execution.results[0].status, 1);
+  ASSERT_TRUE(execution.results[0].code_err.empty()) << execution.results[0].code_err;
+  ASSERT_TRUE(execution.results[0].consensus_err.empty()) << execution.results[0].consensus_err;
   const auto expected_output = util::EncodingSolidity::pack(uint64_t{0});
-  EXPECT_EQ(dev::bytes(execution.results[0].output.begin(), execution.results[0].output.end()), expected_output);
+  EXPECT_EQ(execution.results[0].code_retval, expected_output);
 
-  const auto discarded = port.consensusDiscardFinalChainState(
+  const auto discarded = fixture.state->discardState(
       rust::Slice<const uint8_t>(marker_rlp.data(), marker_rlp.size()), preflight.state_api_epoch);
   ASSERT_TRUE(discarded.succeeded) << std::string(discarded.error_code);
   EXPECT_NE(discarded.state_api_epoch, 0);
@@ -320,7 +270,8 @@ TEST_F(ExternalEvmPortTest, ApplicationAccountQueriesPreservePresentAndMissingRo
   const auto present = addr_t::random();
   const auto missing = addr_t::random();
   config.genesis.state.initial_balances = {{present, 123}};
-  initialize();
+  config.db_path = test_dir / "db";
+  const auto application = openSeededApplication(config);
 
   const auto present_account = application->getAccount(present);
   ASSERT_TRUE(present_account);
@@ -336,57 +287,51 @@ TEST_F(ExternalEvmPortTest, DagGasEstimatePreservesIdentityAndCanonicalResult) {
 
   const auto transaction = std::make_shared<Transaction>(0, 1, 1, 100000, dev::bytes{}, sender.secret(),
                                                          addr_t::random(), config.genesis.chain_id);
-  ExternalEvmPort port(application);
-  rustaxa::HostDagGasBatch request{};
+  HistoricalGasBatch request{};
   request.effect_id = {.generation = 11, .sequence = 13};
   request.proposal_period = 0;
-  request.transaction_hashes.push_back({.hash = transaction->getHash().asArray()});
-  rustaxa::CanonicalBytes input_rlp{};
-  const auto rlp = transaction->rlp();
-  input_rlp.data.reserve(rlp.size());
-  for (const auto byte : rlp) input_rlp.data.push_back(byte);
-  request.transaction_rlps.push_back(std::move(input_rlp));
+  request.hashes.push_back(transaction->getHash());
+  request.transactions.push_back(transaction->rlp());
 
-  const auto report = port.consensusEstimateDagTransactionGas(request);
+  const auto report = fixture.state->estimateDagTransactionGas(request);
 
   ASSERT_TRUE(report.succeeded) << std::string(report.error_code);
   EXPECT_EQ(report.effect_id.generation, 11);
   EXPECT_EQ(report.effect_id.sequence, 13);
   EXPECT_EQ(report.observed_block, 0);
   EXPECT_EQ(report.proposal_period, request.proposal_period);
-  ASSERT_EQ(report.transaction_hashes.size(), 1);
+  ASSERT_EQ(report.hashes.size(), 1);
   ASSERT_EQ(report.gas_used.size(), 1);
   ASSERT_EQ(report.result_rlps.size(), 1);
-  EXPECT_EQ(report.transaction_hashes[0].hash, transaction->getHash().asArray());
+  EXPECT_EQ(report.hashes[0], transaction->getHash());
   EXPECT_GT(report.gas_used[0], 0);
-  EXPECT_FALSE(report.result_rlps[0].data.empty());
+  EXPECT_FALSE(report.result_rlps[0].empty());
 }
 
 // A rejected stale request cannot poison the owner; a failure after entering
 // fallible Go discard must prevent reads/mutations until owner reconstruction.
 TEST_F(ExternalEvmPortTest, EpochMismatchAndAmbiguousDiscardHaveDistinctLifetimes) {
   initialize();
-  ExternalEvmPort port(application);
   rustaxa::HostFinalChainPreflightRequest preflight_request{};
   preflight_request.request_id[0] = 1;
   preflight_request.concrete_chain_identity = concreteChainIdentity(config);
-  const auto before = port.consensusLoadFinalChainCommittedState(preflight_request);
+  const auto before = fixture.state->loadCommittedState(preflight_request);
   ASSERT_TRUE(before.succeeded);
   ASSERT_NE(before.state_api_epoch, 0);
 
   const std::array<uint8_t, 1> marker{0xc0};  // Not a valid execution marker.
   const auto marker_view = rust::Slice<const uint8_t>(marker.data(), marker.size());
-  const auto stale = port.consensusDiscardFinalChainState(marker_view, 0);
+  const auto stale = fixture.state->discardState(marker_view, 0);
   EXPECT_FALSE(stale.succeeded);
   EXPECT_NE(std::string(stale.error_code).find("FINAL_CHAIN_STATE_API_EPOCH_MISMATCH"), std::string::npos);
-  const auto still_live = port.consensusLoadFinalChainCommittedState(preflight_request);
+  const auto still_live = fixture.state->loadCommittedState(preflight_request);
   ASSERT_TRUE(still_live.succeeded);
   EXPECT_EQ(still_live.state_api_epoch, before.state_api_epoch);
 
-  const auto failed = port.consensusDiscardFinalChainState(marker_view, before.state_api_epoch);
+  const auto failed = fixture.state->discardState(marker_view, before.state_api_epoch);
   EXPECT_FALSE(failed.succeeded);
   EXPECT_EQ(failed.state_api_epoch, 0);
-  const auto poisoned = port.consensusLoadFinalChainCommittedState(preflight_request);
+  const auto poisoned = fixture.state->loadCommittedState(preflight_request);
   EXPECT_FALSE(poisoned.succeeded);
   EXPECT_NE(std::string(poisoned.error_code).find("FINAL_CHAIN_STATE_API_LIFECYCLE_POISONED"), std::string::npos);
   const auto expect_poisoned = [](auto operation) {
@@ -397,8 +342,8 @@ TEST_F(ExternalEvmPortTest, EpochMismatchAndAmbiguousDiscardHaveDistinctLifetime
       EXPECT_STREQ(error.what(), "FINAL_CHAIN_STATE_API_LIFECYCLE_POISONED");
     }
   };
-  expect_poisoned([&] { application->getAccount(addr_t::random()); });
-  expect_poisoned([&] { application->pruneFinalChain(0); });
+  expect_poisoned([&] { fixture.state->account(addr_t::random()); });
+  expect_poisoned([&] { fixture.state->prune(0); });
 }
 
 }  // namespace

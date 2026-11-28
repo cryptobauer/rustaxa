@@ -395,7 +395,7 @@ pub mod declarations {
 
         pub fn create_consensus_network_api(
             service: &BridgeConsensusApplication,
-        ) -> Box<BridgeConsensusNetworkApi>;
+        ) -> Result<Box<BridgeConsensusNetworkApi>>;
         pub fn consensus_network_drain_work(
             self: &BridgeConsensusNetworkApi,
             transport_lane: u32,

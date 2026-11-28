@@ -2,6 +2,7 @@
 
 use crate::ffi::rustaxa_ffi::*;
 use anyhow::Result;
+#[cfg(feature = "production_integration_test")]
 use rustaxa_consensus::ConsensusApplication;
 
 /// Opaque CXX lifetime receiver for one fully restored native application.
@@ -9,11 +10,13 @@ use rustaxa_consensus::ConsensusApplication;
 pub struct BridgeConsensusApplication(pub(crate) ApplicationBackend);
 
 pub(crate) enum ApplicationBackend {
+    #[cfg(feature = "production_integration_test")]
     Historical(ConsensusApplication),
     Production(rustaxa_execution::ProductionApplication),
 }
 
 impl ApplicationBackend {
+    #[cfg(feature = "production_integration_test")]
     pub(crate) fn historical(&self) -> Result<&ConsensusApplication> {
         match self {
             Self::Historical(application) => Ok(application),
@@ -25,6 +28,7 @@ impl ApplicationBackend {
     pub(crate) fn production(&self) -> Result<&rustaxa_execution::ProductionApplication> {
         match self {
             Self::Production(application) => Ok(application),
+            #[cfg(feature = "production_integration_test")]
             Self::Historical(_) => anyhow::bail!("PRODUCTION_APPLICATION_REQUIRED"),
         }
     }
@@ -47,6 +51,7 @@ pub fn consensus_application_submit_transaction(
     transaction_rlp: Vec<u8>,
 ) -> Result<PublicTransactionSubmissionReport> {
     let report = match &application.0 {
+        #[cfg(feature = "production_integration_test")]
         ApplicationBackend::Historical(owner) => {
             owner.submit_public_transaction_from_native_state(transaction_rlp)?
         }
@@ -57,6 +62,7 @@ pub fn consensus_application_submit_transaction(
     Ok(public_transaction_report_to_ffi(report))
 }
 
+#[cfg(feature = "production_integration_test")]
 pub fn create_consensus_application(
     config: ConsensusApplicationBootstrapConfig,
     maximum_transaction_gas: u64,
