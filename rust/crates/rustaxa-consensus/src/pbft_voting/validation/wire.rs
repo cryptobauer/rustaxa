@@ -128,7 +128,7 @@ fn decode_legacy_vrf_sortition(vrf_sortition_rlp: &[u8]) -> Result<LegacyVrfSort
         period,
         round,
         step,
-        vote_type: pbft_vote_type_from_step(step),
+        vote_type: PbftVoteType::from_step(step),
         proof: proof
             .try_into()
             .map_err(|_| anyhow!("PBFT VRF proof length checked above"))?,
@@ -192,14 +192,4 @@ fn recover_vote_public_key_and_address(
     let public_key_hash = keccak256(public_key_bytes);
     let recovered_voter = H160::from_slice(&public_key_hash.as_bytes()[12..]);
     Some((recovered_public_key, recovered_voter))
-}
-
-const fn pbft_vote_type_from_step(step: u64) -> PbftVoteType {
-    match step {
-        0 => PbftVoteType::Invalid,
-        1 => PbftVoteType::Propose,
-        2 => PbftVoteType::Soft,
-        3 => PbftVoteType::Cert,
-        _ => PbftVoteType::Next,
-    }
 }

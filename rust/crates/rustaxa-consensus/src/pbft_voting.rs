@@ -2,6 +2,10 @@
 
 use anyhow::{Result, anyhow};
 
+pub mod generation;
+pub mod payload;
+pub mod validation;
+
 /// The vote kind stored in legacy PBFT data and exposed by native query APIs.
 ///
 /// Values 0 through 4 have fixed wire meanings. Zero denotes an invalid vote.
@@ -14,6 +18,19 @@ pub enum PbftVoteType {
     Soft = 2,
     Cert = 3,
     Next = 4,
+}
+
+impl PbftVoteType {
+    /// Returns the kind for a PBFT step. Every step after certification is a next vote.
+    const fn from_step(step: u64) -> Self {
+        match step {
+            0 => Self::Invalid,
+            1 => Self::Propose,
+            2 => Self::Soft,
+            3 => Self::Cert,
+            _ => Self::Next,
+        }
+    }
 }
 
 impl TryFrom<u8> for PbftVoteType {

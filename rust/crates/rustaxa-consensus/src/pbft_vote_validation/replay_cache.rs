@@ -116,3 +116,6 @@ impl PbftVoteReplayCache {
         self.hashes.is_empty()
     }
 }
+
+#[cfg(test)]
+mod tests;

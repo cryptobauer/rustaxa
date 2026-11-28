@@ -10,7 +10,6 @@ const VRF_SECRET_KEY: [u8; 64] = [
 
 mod canonical;
 mod planning;
-mod replay_cache;
 mod sortition;
 
 fn signer_address(signing_key: &SigningKey) -> H160 {

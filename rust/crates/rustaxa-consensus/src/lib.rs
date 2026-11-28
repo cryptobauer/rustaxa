@@ -40,7 +40,7 @@ pub mod pbft_vote_admission;
 pub mod pbft_vote_event;
 pub mod pbft_vote_generation;
 pub mod pbft_vote_ingress;
-pub mod pbft_vote_payload;
+pub use pbft_voting::payload as pbft_vote_payload;
 pub mod pbft_vote_pipeline;
 pub mod pbft_vote_progress;
 pub mod pbft_vote_runtime;

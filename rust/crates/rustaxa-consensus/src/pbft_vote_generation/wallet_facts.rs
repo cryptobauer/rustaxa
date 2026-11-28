@@ -1,6 +1,7 @@
 //! Record FinalChain eligibility and vote counts for configured wallets.
 
-use super::*;
+use ethereum_types::H160;
+use rustaxa_types::FinalChainBlockNumber;
 
 /// Status for a PBFT FinalChain fact query.
 #[derive(Debug, Clone, Eq, PartialEq)]

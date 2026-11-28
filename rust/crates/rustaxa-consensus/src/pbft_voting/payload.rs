@@ -11,7 +11,7 @@ use anyhow::{Result, anyhow, ensure};
 use ethereum_types::H256;
 use rlp::{Rlp, RlpStream};
 
-use crate::pbft_vote_validation::inspect_canonical_pbft_vote;
+use super::validation::inspect_canonical_pbft_vote;
 
 const SIGNATURE_BYTES: usize = 65;
 
@@ -287,10 +287,10 @@ fn ensure_weighted_vote_payload(record: &PbftVotePayloadRecord) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::pbft_vote_generation::{
+    use crate::pbft_voting::PbftVoteType;
+    use crate::pbft_voting::generation::{
         PbftVoteGenerationInput, PbftVoteGenerationStatus, generate_pbft_vote,
     };
-    use crate::verified_votes::PbftVoteType;
     use k256::ecdsa::SigningKey;
     use rustaxa_vdf::vrf;
     use tiny_keccak::{Hasher, Keccak};
