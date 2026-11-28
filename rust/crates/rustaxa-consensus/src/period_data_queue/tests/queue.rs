@@ -34,7 +34,7 @@ fn push(
                 dag_transaction_hashes: vec![H256::from_low_u64_be(id + 3000)],
                 period_data_transaction_hashes: vec![H256::from_low_u64_be(id + 4000)],
                 period_data_transaction_identities: vec![PeriodDataQueueTransactionIdentity {
-                    input_index: 0,
+                    input_index: 3,
                     hash: H256::from_low_u64_be(id + 4000),
                     transaction_nonce: [id as u8; 32],
                     sender: [id as u8; 20],
@@ -112,6 +112,10 @@ fn accepted_push_clears_existing_entries_when_chain_advances() {
 
     assert!(outcome.accepted);
     assert!(outcome.clear_existing);
+    assert_eq!(outcome.expected_next_period, 4);
+    assert_eq!(outcome.actual_period, 4);
+    assert_eq!(outcome.current_period, 4);
+    assert_eq!(outcome.effective_size, 1);
     assert_eq!(queue.period(), 4);
     assert_eq!(queue.syncing_period(3), 4);
     assert_eq!(
@@ -214,6 +218,7 @@ fn pop_selects_next_entry_cert_votes_before_last_cert_votes() {
     assert_eq!(first.prev_block_hash, H256::from_low_u64_be(1011));
     assert_eq!(first.pivot_hash, H256::from_low_u64_be(2011));
     assert_eq!(first.final_chain_hash, H256::from_low_u64_be(2511));
+    assert_eq!(first.reward_vote_hashes, vec![H256::from_low_u64_be(2611)]);
     assert_eq!(first.pillar_vote_rlps, vec![vec![11, 0xa0]]);
     assert_eq!(first.transaction_rlps, vec![vec![11, 0xb0]]);
     assert_eq!(first.cert_vote_rlps, vec![vec![22, 0xc0]]);
@@ -228,8 +233,13 @@ fn pop_selects_next_entry_cert_votes_before_last_cert_votes() {
     );
     assert_eq!(first.period_data_transaction_identities.len(), 1);
     assert_eq!(
-        first.period_data_transaction_identities[0].hash,
-        H256::from_low_u64_be(4011)
+        first.period_data_transaction_identities[0],
+        PeriodDataQueueTransactionIdentity {
+            input_index: 3,
+            hash: H256::from_low_u64_be(4011),
+            transaction_nonce: [11; 32],
+            sender: [11; 20],
+        }
     );
     assert!(!first.previous_cert_votes_present);
     assert!(!first.previous_cert_first_vote_has_weight);
