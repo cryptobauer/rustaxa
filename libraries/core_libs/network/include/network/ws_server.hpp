@@ -8,9 +8,6 @@
 #include "network/ws_session.hpp"
 #include "pillar_chain/pillar_block.hpp"
 #include "transaction/transaction.hpp"
-#ifdef RUSTAXA_ENABLE
-#include "rustaxa-bridge/ffi.rs.h"
-#endif
 
 namespace taraxa::net {
 class WsServer : public std::enable_shared_from_this<WsServer>, public jsonrpc::AbstractServerConnector {
@@ -30,11 +27,15 @@ class WsServer : public std::enable_shared_from_this<WsServer>, public jsonrpc::
   void newLogs(const ::taraxa::final_chain::BlockHeader& payload, TransactionHashes trx_hashes,
                const TransactionReceipts& receipts);
   void newDagBlock(const std::shared_ptr<DagBlock>& blk);
+#ifdef RUSTAXA_ENABLE
+  void newDagBlockFinalized(const Json::Value& payload);
+#else
   void newDagBlockFinalized(const blk_hash_t& blk, uint64_t period);
+#endif
   void newPbftBlockExecuted(const PbftBlock& blk, const std::vector<blk_hash_t>& finalized_dag_blk_hashes);
 #ifdef RUSTAXA_ENABLE
-  /** Publishes the PBFT execution notification from the stable public consensus-query DTO. */
-  void newPbftBlockExecuted(const rustaxa::PbftScheduleBlockView& block);
+  /** Publishes the PBFT execution notification with the public schedule payload. */
+  void newPbftBlockExecuted(const Json::Value& payload);
 #endif
   void newPendingTransaction(const trx_hash_t& trx_hash);
   void newPillarBlockData(const pillar_chain::PillarBlockData& pillar_block_data);

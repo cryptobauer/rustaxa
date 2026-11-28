@@ -11,7 +11,7 @@ use crate::consensus_application::production_application::{
     ApplicationComposition, ApplicationScopeSource,
 };
 use anyhow::{Context, Result};
-use ethereum_types::{H160, H256};
+use ethereum_types::{H160, H256, H520};
 use rlp::{Rlp, RlpStream};
 use rustaxa_storage::{
     FINAL_CHAIN_BLOOM_INDEX_LEVELS, FINAL_CHAIN_BLOOM_INDEX_SIZE, FinalChainLogBloom, StatusField,
@@ -311,19 +311,19 @@ pub struct PbftBlockExtraDataView {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PbftScheduleBlockView {
     pub found: bool,
-    pub prev_block_hash: [u8; 32],
-    pub dag_block_hash_as_pivot: [u8; 32],
-    pub order_hash: [u8; 32],
-    pub final_chain_hash: [u8; 32],
+    pub prev_block_hash: H256,
+    pub dag_block_hash_as_pivot: H256,
+    pub order_hash: H256,
+    pub final_chain_hash: H256,
     pub period: u64,
     pub timestamp: u64,
-    pub block_hash: [u8; 32],
-    pub signature: Vec<u8>,
-    pub beneficiary: [u8; 20],
-    pub reward_votes: Vec<[u8; 32]>,
+    pub block_hash: H256,
+    pub signature: H520,
+    pub beneficiary: H160,
+    pub reward_votes: Vec<H256>,
     pub has_extra_data: bool,
     pub extra_data: PbftBlockExtraDataView,
-    pub dag_blocks_order: Vec<[u8; 32]>,
+    pub dag_blocks_order: Vec<H256>,
 }
 
 /// Stable public view of PBFT node-version facts.

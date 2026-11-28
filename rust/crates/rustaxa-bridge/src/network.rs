@@ -49,18 +49,18 @@ impl BridgeConsensusNetworkApi {
         source_scoped: bool,
         budget: u32,
     ) -> anyhow::Result<rustaxa_ffi::NetworkEffectBatch> {
-        crate::ffi::dispatch_client!(self, NetworkBackend, api, {
-            let batch = api.drain_work(transport_lane, source_payload_id, source_scoped, budget)?;
-            Ok(rustaxa_ffi::NetworkEffectBatch {
-                status: batch.status,
-                effects: batch
-                    .effects
-                    .into_iter()
-                    .map(to_bridge_network_effect)
-                    .collect(),
-                more_available: batch.more_available,
-                error_code: batch.error_code,
-            })
+        let batch = self
+            .0
+            .drain_work(transport_lane, source_payload_id, source_scoped, budget)?;
+        Ok(rustaxa_ffi::NetworkEffectBatch {
+            status: batch.status,
+            effects: batch
+                .effects
+                .into_iter()
+                .map(to_bridge_network_effect)
+                .collect(),
+            more_available: batch.more_available,
+            error_code: batch.error_code,
         })
     }
 
@@ -71,16 +71,14 @@ impl BridgeConsensusNetworkApi {
         &self,
         results: Vec<rustaxa_ffi::NetworkEffectResult>,
     ) -> anyhow::Result<rustaxa_ffi::NetworkEffectAck> {
-        crate::ffi::dispatch_client!(self, NetworkBackend, api, {
-            let ack = api.report_effect_results(
-                results.into_iter().map(from_bridge_effect_result).collect(),
-            )?;
-            Ok(rustaxa_ffi::NetworkEffectAck {
-                status: ack.status,
-                accepted_results: ack.accepted_results,
-                failed_results: ack.failed_results,
-                error_code: ack.error_code,
-            })
+        let ack = self
+            .0
+            .report_effect_results(results.into_iter().map(from_bridge_effect_result).collect())?;
+        Ok(rustaxa_ffi::NetworkEffectAck {
+            status: ack.status,
+            accepted_results: ack.accepted_results,
+            failed_results: ack.failed_results,
+            error_code: ack.error_code,
         })
     }
 
@@ -92,10 +90,10 @@ impl BridgeConsensusNetworkApi {
         &self,
         request: rustaxa_ffi::NetworkEgressPrepareRequest,
     ) -> anyhow::Result<rustaxa_ffi::NetworkEgressPreparation> {
-        crate::ffi::dispatch_client!(self, NetworkBackend, api, {
-            let payload_bytes = request.payload_bytes;
-            let preparation =
-                api.prepare_egress(rustaxa_consensus::NetworkEgressPrepareRequest {
+        let payload_bytes = request.payload_bytes;
+        let preparation =
+            self.0
+                .prepare_egress(rustaxa_consensus::NetworkEgressPrepareRequest {
                     family: request.family,
                     transport_lane: request.transport_lane,
                     source_payload_id: request.source_payload_id,
@@ -105,18 +103,17 @@ impl BridgeConsensusNetworkApi {
                     payload_bytes,
                     related_payload_bytes: request.related_payload_bytes,
                 })?;
-            Ok(rustaxa_ffi::NetworkEgressPreparation {
-                token: preparation.token,
-                probes: preparation
-                    .probes
-                    .into_iter()
-                    .map(|probe| rustaxa_ffi::NetworkEgressProbe {
-                        probe_id: probe.probe_id,
-                        object_kind: probe.object_kind,
-                        object_hash: probe.object_hash,
-                    })
-                    .collect(),
-            })
+        Ok(rustaxa_ffi::NetworkEgressPreparation {
+            token: preparation.token,
+            probes: preparation
+                .probes
+                .into_iter()
+                .map(|probe| rustaxa_ffi::NetworkEgressProbe {
+                    probe_id: probe.probe_id,
+                    object_kind: probe.object_kind,
+                    object_hash: probe.object_hash,
+                })
+                .collect(),
         })
     }
 
@@ -126,9 +123,9 @@ impl BridgeConsensusNetworkApi {
         token: u64,
         peers: Vec<rustaxa_ffi::NetworkEgressPeerSnapshot>,
     ) -> anyhow::Result<rustaxa_ffi::NetworkIngressDecision> {
-        crate::ffi::dispatch_client!(self, NetworkBackend, api, {
-            Ok(to_bridge_network_ingress_decision(
-                api.plan_egress(rustaxa_consensus::NetworkEgressPlanRequest {
+        Ok(to_bridge_network_ingress_decision(
+            self.0
+                .plan_egress(rustaxa_consensus::NetworkEgressPlanRequest {
                     token,
                     peers: peers
                         .into_iter()
@@ -144,13 +141,12 @@ impl BridgeConsensusNetworkApi {
                         })
                         .collect(),
                 })?,
-            ))
-        })
+        ))
     }
 
     /// Cancels one preparation during C++ lane-operation unwinding.
     pub fn consensus_network_cancel_egress(&self, token: u64) -> anyhow::Result<bool> {
-        crate::ffi::dispatch_client!(self, NetworkBackend, api, { api.cancel_egress(token) })
+        self.0.cancel_egress(token)
     }
 }
 

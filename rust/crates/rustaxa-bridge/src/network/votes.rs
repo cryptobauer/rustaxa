@@ -55,13 +55,11 @@ impl BridgeConsensusNetworkApi {
         request: rustaxa_ffi::NetworkConsensusPacketRequest,
         slashing_submitters: Vec<rustaxa_ffi::SlashingSubmitterIdentity>,
     ) -> anyhow::Result<rustaxa_ffi::NetworkVotePacketReport> {
-        crate::ffi::dispatch_client!(self, NetworkBackend, api, {
-            let report = api.ingest_pbft_vote_packet(
-                consensus_packet_request_to_domain(request),
-                &slashing_submitters_to_domain(slashing_submitters),
-            );
-            vote_packet_result(report, "NETWORK_PBFT_VOTE_PACKET_")
-        })
+        let report = self.0.ingest_pbft_vote_packet(
+            consensus_packet_request_to_domain(request),
+            &slashing_submitters_to_domain(slashing_submitters),
+        );
+        vote_packet_result(report, "NETWORK_PBFT_VOTE_PACKET_")
     }
 
     /// Decodes and admits a complete optimized PBFT votes-bundle packet in native code.
@@ -70,13 +68,11 @@ impl BridgeConsensusNetworkApi {
         request: rustaxa_ffi::NetworkConsensusPacketRequest,
         slashing_submitters: Vec<rustaxa_ffi::SlashingSubmitterIdentity>,
     ) -> anyhow::Result<rustaxa_ffi::NetworkVotePacketReport> {
-        crate::ffi::dispatch_client!(self, NetworkBackend, api, {
-            let report = api.ingest_pbft_votes_bundle_packet(
-                consensus_packet_request_to_domain(request),
-                &slashing_submitters_to_domain(slashing_submitters),
-            );
-            vote_packet_result(report, "NETWORK_PBFT_VOTES_BUNDLE_")
-        })
+        let report = self.0.ingest_pbft_votes_bundle_packet(
+            consensus_packet_request_to_domain(request),
+            &slashing_submitters_to_domain(slashing_submitters),
+        );
+        vote_packet_result(report, "NETWORK_PBFT_VOTES_BUNDLE_")
     }
 
     /// Decodes and admits a complete canonical pillar-vote packet in native code.
@@ -84,10 +80,10 @@ impl BridgeConsensusNetworkApi {
         &self,
         request: rustaxa_ffi::NetworkConsensusPacketRequest,
     ) -> anyhow::Result<rustaxa_ffi::NetworkVotePacketReport> {
-        crate::ffi::dispatch_client!(self, NetworkBackend, api, {
-            let report = api.ingest_pillar_vote_packet(consensus_packet_request_to_domain(request));
-            vote_packet_result(report, "NETWORK_PILLAR_VOTE_PACKET_")
-        })
+        let report = self
+            .0
+            .ingest_pillar_vote_packet(consensus_packet_request_to_domain(request));
+        vote_packet_result(report, "NETWORK_PILLAR_VOTE_PACKET_")
     }
 
     /// Decodes and admits a complete optimized pillar-votes-bundle packet in native code.
@@ -95,11 +91,10 @@ impl BridgeConsensusNetworkApi {
         &self,
         request: rustaxa_ffi::NetworkConsensusPacketRequest,
     ) -> anyhow::Result<rustaxa_ffi::NetworkVotePacketReport> {
-        crate::ffi::dispatch_client!(self, NetworkBackend, api, {
-            let report =
-                api.ingest_pillar_votes_bundle_packet(consensus_packet_request_to_domain(request));
-            vote_packet_result(report, "NETWORK_PILLAR_VOTES_BUNDLE_PACKET_")
-        })
+        let report = self
+            .0
+            .ingest_pillar_votes_bundle_packet(consensus_packet_request_to_domain(request));
+        vote_packet_result(report, "NETWORK_PILLAR_VOTES_BUNDLE_PACKET_")
     }
 
     /// Routes one get-next-votes request and queues its native egress leaf.
@@ -107,18 +102,16 @@ impl BridgeConsensusNetworkApi {
         &self,
         request: rustaxa_ffi::NetworkCanonicalRequestPacket,
     ) -> anyhow::Result<rustaxa_ffi::NetworkIngressDecision> {
-        crate::ffi::dispatch_client!(self, NetworkBackend, api, {
-            Ok(to_bridge_network_ingress_decision(
-                api.ingest_pbft_next_votes_bundle_request(
-                    rustaxa_consensus::NetworkPbftNextVotesBundlePacketRequest {
-                        transport_lane: request.transport_lane,
-                        peer_id: request.peer_id,
-                        source_payload_id: request.source_payload_id,
-                        packet_rlp: request.packet_rlp,
-                    },
-                )?,
-            ))
-        })
+        Ok(to_bridge_network_ingress_decision(
+            self.0.ingest_pbft_next_votes_bundle_request(
+                rustaxa_consensus::NetworkPbftNextVotesBundlePacketRequest {
+                    transport_lane: request.transport_lane,
+                    peer_id: request.peer_id,
+                    source_payload_id: request.source_payload_id,
+                    packet_rlp: request.packet_rlp,
+                },
+            )?,
+        ))
     }
 
     /// Routes one pillar-vote bundle request through the native PBFT application root.
@@ -126,18 +119,16 @@ impl BridgeConsensusNetworkApi {
         &self,
         request: rustaxa_ffi::NetworkCanonicalRequestPacket,
     ) -> anyhow::Result<rustaxa_ffi::NetworkIngressDecision> {
-        crate::ffi::dispatch_client!(self, NetworkBackend, api, {
-            Ok(to_bridge_network_ingress_decision(
-                api.ingest_pillar_votes_bundle_request(
-                    rustaxa_consensus::NetworkGetPillarVotesBundlePacketRequest {
-                        transport_lane: request.transport_lane,
-                        peer_id: request.peer_id,
-                        source_payload_id: request.source_payload_id,
-                        packet_rlp: request.packet_rlp,
-                    },
-                )?,
-            ))
-        })
+        Ok(to_bridge_network_ingress_decision(
+            self.0.ingest_pillar_votes_bundle_request(
+                rustaxa_consensus::NetworkGetPillarVotesBundlePacketRequest {
+                    transport_lane: request.transport_lane,
+                    peer_id: request.peer_id,
+                    source_payload_id: request.source_payload_id,
+                    packet_rlp: request.packet_rlp,
+                },
+            )?,
+        ))
     }
 
     /// Correlates one verified-vote slashing submission with its native proof.
@@ -146,11 +137,9 @@ impl BridgeConsensusNetworkApi {
         proof_hash: &[u8; 32],
         transaction_inserted: bool,
     ) -> anyhow::Result<bool> {
-        crate::ffi::dispatch_client!(self, NetworkBackend, api, {
-            api.report_verified_vote_slashing_transaction_submission(
-                H256::from(*proof_hash),
-                transaction_inserted,
-            )
-        })
+        self.0.report_verified_vote_slashing_transaction_submission(
+            H256::from(*proof_hash),
+            transaction_inserted,
+        )
     }
 }

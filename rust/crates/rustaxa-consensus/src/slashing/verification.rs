@@ -181,9 +181,9 @@ pub(crate) fn decoded_double_voting_proof_storage_key(
 }
 
 #[derive(Debug)]
-struct DecodedLegacyPbftVote {
-    metadata: LegacyPbftVoteMetadata,
-    signature: [u8; SIGNATURE_SIZE],
+pub(crate) struct DecodedLegacyPbftVote {
+    pub(crate) metadata: LegacyPbftVoteMetadata,
+    pub(crate) signature: [u8; SIGNATURE_SIZE],
 }
 
 fn decode_commit_double_voting_call_data(calldata: &[u8]) -> Result<(&[u8], &[u8])> {
@@ -241,7 +241,7 @@ fn decode_call_data_bytes<'a>(calldata: &'a [u8], offset: usize, field: &str) ->
     Ok(&calldata[header..end])
 }
 
-fn decode_legacy_pbft_vote(vote_rlp: &[u8]) -> Result<DecodedLegacyPbftVote> {
+pub(crate) fn decode_legacy_pbft_vote(vote_rlp: &[u8]) -> Result<DecodedLegacyPbftVote> {
     let vote = Rlp::new(vote_rlp);
     ensure_single_rlp_value(&vote, vote_rlp, "legacy PbftVote")?;
     ensure_exact_list_items(&vote, 3, "legacy PbftVote")?;
@@ -296,7 +296,7 @@ fn decode_legacy_vrf_sortition(vrf_sortition: &[u8]) -> Result<LegacyVrfPbftSort
     })
 }
 
-pub(super) fn recover_validator_address(
+pub(crate) fn recover_validator_address(
     hash: &H256,
     signature: &[u8; SIGNATURE_SIZE],
 ) -> Option<H160> {

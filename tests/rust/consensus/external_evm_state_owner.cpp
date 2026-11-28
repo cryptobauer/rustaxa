@@ -12,8 +12,8 @@
 #include <utility>
 
 #include "common/encoding_rlp.hpp"
-#include "rustaxa-bridge/historical_fixture.rs.h"
 #include "consensus/consensus_application.hpp"
+#include "rustaxa-bridge/historical_fixture.rs.h"
 #include "storage/storage.hpp"
 #include "transaction/receipt.hpp"
 #include "transaction/transaction.hpp"
@@ -222,8 +222,7 @@ state_api::ExecutionResult ExternalEvmStateOwner::call(const state_api::EVMTrans
   }
 }
 
-HistoricalGasBatch ExternalEvmStateOwner::estimateDagTransactionGas(
-    const HistoricalGasBatch& request) const {
+HistoricalGasBatch ExternalEvmStateOwner::estimateDagTransactionGas(const HistoricalGasBatch& request) const {
   HistoricalGasBatch report{};
   report.effect_id = request.effect_id;
   report.proposal_period = request.proposal_period;

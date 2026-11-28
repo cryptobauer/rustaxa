@@ -9,12 +9,12 @@
 #include "common/encoding_rlp.hpp"
 #include "common/encoding_solidity.hpp"
 #include "config/config.hpp"
-#include "historical_application.hpp"
-#include "seeded_application.hpp"
 #include "consensus/consensus_host_ports.hpp"
 #include "final_chain/state_api.hpp"
+#include "historical_application.hpp"
 #include "rustaxa-bridge/application_host_ffi.rs.h"
 #include "rustaxa-bridge/ffi.rs.h"
+#include "seeded_application.hpp"
 #include "transaction/transaction.hpp"
 
 namespace taraxa::final_chain {
@@ -123,7 +123,8 @@ TEST_F(ExternalEvmPortTest, MixedOrphanedConcreteStageIsDiscardedOnApplicationRe
   const auto dpos = addr_t("0x00000000000000000000000000000000000000FE");
   const auto input = util::EncodingSolidity::packFunctionCall("getTotalEligibleVotesCount()");
   const auto staged = fixture.state->executeTransactions(
-      before.state_api_epoch, marker_rlp, {sender.address(), config.genesis.pbft.gas_limit, 1, BlockHeader::difficulty()},
+      before.state_api_epoch, marker_rlp,
+      {sender.address(), config.genesis.pbft.gas_limit, 1, BlockHeader::difficulty()},
       {{sender.address(), 0, transfer_receiver, 0, 100, 100'000, {}},
        {sender.address(), 0, dpos, 1, 0, 1'000'000, input},
        {sender.address(), 0, arbitrary_evm_receiver, 2, 0, 100'000, {1}}});
@@ -212,8 +213,8 @@ TEST_F(ExternalEvmPortTest, PruneFailsClosedWhileConcreteExecutionIsStaged) {
   EXPECT_EQ(dev::bytes(staged.pending_concrete_marker_rlp.begin(), staged.pending_concrete_marker_rlp.end()),
             marker_rlp);
 
-  const auto discarded = fixture.state->discardState(
-      rust::Slice<const uint8_t>(marker_rlp.data(), marker_rlp.size()), preflight.state_api_epoch);
+  const auto discarded = fixture.state->discardState(rust::Slice<const uint8_t>(marker_rlp.data(), marker_rlp.size()),
+                                                     preflight.state_api_epoch);
   ASSERT_TRUE(discarded.succeeded) << std::string(discarded.error_code);
   EXPECT_NE(discarded.state_api_epoch, 0);
   EXPECT_NE(discarded.state_api_epoch, preflight.state_api_epoch);
@@ -250,7 +251,8 @@ TEST_F(ExternalEvmPortTest, ExecutionReportPreservesExactStateApiCodeRetval) {
   const auto dpos = addr_t("0x00000000000000000000000000000000000000FE");
   const auto input = util::EncodingSolidity::packFunctionCall("getTotalEligibleVotesCount()");
   const auto execution = fixture.state->executeTransactions(
-      preflight.state_api_epoch, marker_rlp, {sender.address(), config.genesis.pbft.gas_limit, 1, BlockHeader::difficulty()},
+      preflight.state_api_epoch, marker_rlp,
+      {sender.address(), config.genesis.pbft.gas_limit, 1, BlockHeader::difficulty()},
       {{sender.address(), 1, dpos, 0, 0, 1'000'000, input}});
   EXPECT_EQ(execution.state_api_epoch, preflight.state_api_epoch);
   ASSERT_EQ(execution.results.size(), 1);
@@ -259,8 +261,8 @@ TEST_F(ExternalEvmPortTest, ExecutionReportPreservesExactStateApiCodeRetval) {
   const auto expected_output = util::EncodingSolidity::pack(uint64_t{0});
   EXPECT_EQ(execution.results[0].code_retval, expected_output);
 
-  const auto discarded = fixture.state->discardState(
-      rust::Slice<const uint8_t>(marker_rlp.data(), marker_rlp.size()), preflight.state_api_epoch);
+  const auto discarded = fixture.state->discardState(rust::Slice<const uint8_t>(marker_rlp.data(), marker_rlp.size()),
+                                                     preflight.state_api_epoch);
   ASSERT_TRUE(discarded.succeeded) << std::string(discarded.error_code);
   EXPECT_NE(discarded.state_api_epoch, 0);
   EXPECT_NE(discarded.state_api_epoch, preflight.state_api_epoch);

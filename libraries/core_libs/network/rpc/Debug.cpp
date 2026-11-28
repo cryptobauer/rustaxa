@@ -210,46 +210,16 @@ void fillMissingDebugTraceReaderCallbacks(DebugTraceReader& reader, std::weak_pt
   }
 }
 
-DebugPreviousBlockCertVotesReader makeDebugPreviousBlockCertVotesReader(std::weak_ptr<taraxa::AppBase> app
-#ifdef RUSTAXA_ENABLE
-                                                                        ,
-                                                                        ConsensusQueryApiPtr consensus_query_api
-#endif
-) {
+#ifndef RUSTAXA_ENABLE
+DebugPreviousBlockCertVotesReader makeDebugPreviousBlockCertVotesReader(std::weak_ptr<taraxa::AppBase> app) {
   DebugPreviousBlockCertVotesReader reader;
-  reader.cert_votes_by_period = [app
-#ifdef RUSTAXA_ENABLE
-                                 ,
-                                 consensus_query_api
-#endif
-  ](uint64_t period) {
+  reader.cert_votes_by_period = [app](uint64_t period) {
     auto node = app.lock();
     if (!node) {
       throw std::runtime_error("DEBUG_PREVIOUS_BLOCK_CERT_VOTES_READER_APP_EXPIRED");
     }
 
     DebugPreviousBlockCertVotesView view;
-#ifdef RUSTAXA_ENABLE
-    if (!consensus_query_api) {
-      throw std::runtime_error("DEBUG_PREVIOUS_BLOCK_CERT_VOTES_QUERY_UNAVAILABLE");
-    }
-    const auto cert_vote_view =
-        (*consensus_query_api)->consensus_query_pbft_previous_block_cert_votes_by_period(period);
-    if (!cert_vote_view.found) {
-      return view;
-    }
-
-    view.found = true;
-    view.total_votes_count =
-        (*consensus_query_api)
-            ->consensus_query_final_chain_dpos_eligible_total_vote_count(cert_vote_view.certified_period - 1);
-    view.round = cert_vote_view.round;
-    view.votes.reserve(cert_vote_view.votes.size());
-    for (const auto& vote_view : cert_vote_view.votes) {
-      view.votes.emplace_back(std::make_shared<PbftVote>(bytes(vote_view.vote_rlp.begin(), vote_view.vote_rlp.end())));
-    }
-    return view;
-#else
     auto vote_manager = node->getVoteManager();
     auto votes = node->getDB()->getPeriodCertVotes(period);
     if (votes.empty()) {
@@ -266,28 +236,11 @@ DebugPreviousBlockCertVotesReader makeDebugPreviousBlockCertVotesReader(std::wea
       view.votes.emplace_back(std::move(vote));
     }
     return view;
-#endif
   };
   return reader;
 }
 
-void fillMissingDebugPreviousBlockCertVotesReaderCallbacks(DebugPreviousBlockCertVotesReader& reader,
-                                                           std::weak_ptr<taraxa::AppBase> app
-#ifdef RUSTAXA_ENABLE
-                                                           ,
-                                                           ConsensusQueryApiPtr consensus_query_api
 #endif
-) {
-  auto defaults = makeDebugPreviousBlockCertVotesReader(std::move(app)
-#ifdef RUSTAXA_ENABLE
-                                                            ,
-                                                        std::move(consensus_query_api)
-#endif
-  );
-  if (!reader.cert_votes_by_period) {
-    reader.cert_votes_by_period = std::move(defaults.cert_votes_by_period);
-  }
-}
 
 void fillMissingDebugPeriodDagBlocksReaderCallbacks(DebugPeriodDagBlocksReader& reader,
                                                     std::weak_ptr<taraxa::AppBase> app
@@ -343,12 +296,11 @@ Debug::Debug(std::shared_ptr<taraxa::AppBase> app, uint64_t gas_limit, DebugDpos
                                        consensus_query_api_
 #endif
   );
-  fillMissingDebugPreviousBlockCertVotesReaderCallbacks(previous_cert_votes_reader_, app_
-#ifdef RUSTAXA_ENABLE
-                                                        ,
-                                                        consensus_query_api_
+#ifndef RUSTAXA_ENABLE
+  if (!previous_cert_votes_reader_.cert_votes_by_period) {
+    previous_cert_votes_reader_ = makeDebugPreviousBlockCertVotesReader(app_);
+  }
 #endif
-  );
   fillMissingDebugPeriodDagBlocksReaderCallbacks(period_dag_blocks_reader_, app_
 #ifdef RUSTAXA_ENABLE
                                                  ,
@@ -805,6 +757,14 @@ Json::Value Debug::debug_getPeriodDagBlocks(const std::string& _period) {
 
 Json::Value Debug::debug_getPreviousBlockCertVotes(const std::string& _period) {
   try {
+#ifdef RUSTAXA_ENABLE
+    if (!previous_cert_votes_reader_.cert_votes_by_period) {
+      auto node = app_.lock();
+      if (!node || !consensus_query_api_) throw std::runtime_error("DEBUG_PREVIOUS_BLOCK_CERT_VOTES_QUERY_UNAVAILABLE");
+      const auto encoded = (*consensus_query_api_)->consensus_query_previous_cert_votes_json(dev::jsToInt(_period));
+      return util::parse_json(std::string_view(encoded.data(), encoded.size()));
+    }
+#endif
     Json::Value res(Json::objectValue);
     const auto view = previous_cert_votes_reader_.cert_votes_by_period(dev::jsToInt(_period));
     if (!view.found) {

@@ -14,24 +14,23 @@ fn query_api_reads_pbft_schedule_block_view_from_period_data() {
     let view = api.pbft_schedule_block_by_period(7).unwrap();
 
     assert!(view.found);
-    assert_eq!(view.prev_block_hash, H256::from_low_u64_be(10).0);
-    assert_eq!(view.dag_block_hash_as_pivot, H256::from_low_u64_be(11).0);
-    assert_eq!(view.order_hash, H256::from_low_u64_be(12).0);
-    assert_eq!(view.final_chain_hash, H256::from_low_u64_be(13).0);
+    assert_eq!(view.prev_block_hash, H256::from_low_u64_be(10));
+    assert_eq!(view.dag_block_hash_as_pivot, H256::from_low_u64_be(11));
+    assert_eq!(view.order_hash, H256::from_low_u64_be(12));
+    assert_eq!(view.final_chain_hash, H256::from_low_u64_be(13));
     assert_eq!(view.period, 7);
     assert_eq!(view.timestamp, 99);
-    assert_eq!(view.block_hash, keccak256(&pbft_block).0);
-    assert_eq!(view.signature.len(), 65);
+    assert_eq!(view.block_hash, keccak256(&pbft_block));
+    assert_eq!(view.signature.as_bytes().len(), 65);
     assert_eq!(
         view.beneficiary,
         PbftBlockMetadata::try_from(SignedPbftBlockRlp::new(&pbft_block))
             .unwrap()
             .author
-            .0
     );
     assert_eq!(
         view.reward_votes,
-        vec![H256::from_low_u64_be(20).0, H256::from_low_u64_be(21).0]
+        vec![H256::from_low_u64_be(20), H256::from_low_u64_be(21)]
     );
     assert!(view.has_extra_data);
     assert_eq!(view.extra_data.major_version, 1);

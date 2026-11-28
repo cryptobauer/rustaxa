@@ -20,13 +20,13 @@
 #include "final_chain/final_chain.hpp"
 #include "logger/logger.hpp"
 #ifdef RUSTAXA_ENABLE
-#include "rust/consensus/seeded_application.hpp"
 #include "consensus/consensus_host_ports.hpp"
 #include "network/consensus_network_api.hpp"
 #include "network/tarcap/packets/latest/pillar_vote_packet.hpp"
 #include "network/tarcap/packets/latest/pillar_votes_bundle_packet.hpp"
 #include "network/tarcap/packets/latest/vote_packet.hpp"
 #include "network/tarcap/packets/latest/votes_bundle_packet.hpp"
+#include "rust/consensus/seeded_application.hpp"
 #endif
 #include "network/tarcap/packets/latest/pbft_sync_packet.hpp"
 #include "network/tarcap/packets_handlers/interface/pillar_vote_packet_handler.hpp"
@@ -2071,12 +2071,14 @@ TEST_F(NetworkTest, consensus_effect_execution_is_source_scoped_and_exactly_ackn
   const auto sync = network_api->beginPbftSync({
       .start = true,
       .now_ms = 100,
-      .candidates = {{.peer_id = ingress_peer_id, .pbft_chain_size = 8, .peer_dag_synced = true, .dag_sync_allowed = true}},
+      .candidates =
+          {{.peer_id = ingress_peer_id, .pbft_chain_size = 8, .peer_dag_synced = true, .dag_sync_allowed = true}},
   });
   ASSERT_TRUE(sync.started) << sync.error_code;
   const auto malformed_sync_packet = network_api->admitPbftSyncPacket(
       {0xC1, 0x80}, 74, ingress_peer_id, {},
-      network::PbftSyncIngressExecutor{[](const network::PbftSyncSlashingTransaction&) { return false; }}, sync.generation);
+      network::PbftSyncIngressExecutor{[](const network::PbftSyncSlashingTransaction&) { return false; }},
+      sync.generation);
   EXPECT_EQ(malformed_sync_packet.action, network::PbftSyncIngressAction::kMalicious);
   EXPECT_EQ(malformed_sync_packet.error_code, "NETWORK_PBFT_SYNC_PACKET_MALFORMED");
 

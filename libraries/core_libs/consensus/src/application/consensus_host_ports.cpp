@@ -35,8 +35,8 @@ rust::Box<rustaxa::BridgeConsensusApplication> openProductionConsensusApplicatio
   for (const auto& wallet : config.wallets) {
     keys.push_back({{wallet.vrf_secret.data(), wallet.vrf_secret.size}});
   }
-  return rustaxa::create_production_application(std::move(selected), rust::String((config.db_path / "state_db").string()),
-                                                {keys.data(), keys.size()});
+  return rustaxa::create_production_application(
+      std::move(selected), rust::String((config.db_path / "state_db").string()), {keys.data(), keys.size()});
 }
 
 }  // namespace taraxa

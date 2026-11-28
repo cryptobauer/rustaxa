@@ -42,8 +42,9 @@ impl BridgeConsensusNetworkApi {
         &self,
         request: rustaxa_ffi::NetworkPbftSyncStartRequest,
     ) -> anyhow::Result<rustaxa_ffi::NetworkPbftSyncStartOutcome> {
-        crate::ffi::dispatch_client!(self, NetworkBackend, api, {
-            let outcome = api.begin_pbft_sync(rustaxa_consensus::NetworkPbftSyncStartRequest {
+        let outcome = self
+            .0
+            .begin_pbft_sync(rustaxa_consensus::NetworkPbftSyncStartRequest {
                 start: request.start,
                 now_ms: request.now_ms,
                 local_pbft_synced_period: request.local_pbft_synced_period,
@@ -54,18 +55,17 @@ impl BridgeConsensusNetworkApi {
                     .map(to_domain_network_pbft_sync_peer_candidate)
                     .collect(),
             })?;
-            Ok(rustaxa_ffi::NetworkPbftSyncStartOutcome {
-                status: outcome.status,
-                error_code: outcome.error_code,
-                started: outcome.started,
-                has_peer: outcome.has_peer,
-                peer_id: outcome.peer_id,
-                peer_pbft_chain_size: outcome.peer_pbft_chain_size,
-                request_period: outcome.request_period,
-                generation: outcome.generation,
-                deep_syncing: outcome.deep_syncing,
-                enable_snapshot_creation: outcome.enable_snapshot_creation,
-            })
+        Ok(rustaxa_ffi::NetworkPbftSyncStartOutcome {
+            status: outcome.status,
+            error_code: outcome.error_code,
+            started: outcome.started,
+            has_peer: outcome.has_peer,
+            peer_id: outcome.peer_id,
+            peer_pbft_chain_size: outcome.peer_pbft_chain_size,
+            request_period: outcome.request_period,
+            generation: outcome.generation,
+            deep_syncing: outcome.deep_syncing,
+            enable_snapshot_creation: outcome.enable_snapshot_creation,
         })
     }
 
@@ -74,9 +74,9 @@ impl BridgeConsensusNetworkApi {
         &self,
         request: rustaxa_ffi::NetworkStatusPacketRequest,
     ) -> anyhow::Result<rustaxa_ffi::NetworkStatusPacketReport> {
-        crate::ffi::dispatch_client!(self, NetworkBackend, api, {
-            let outcome =
-                api.ingest_status_packet(rustaxa_consensus::NetworkStatusPacketRequest {
+        let outcome =
+            self.0
+                .ingest_status_packet(rustaxa_consensus::NetworkStatusPacketRequest {
                     peer_id: request.peer_id,
                     packet_rlp: request.packet_rlp,
                     source_peer_ready: request.source_peer_ready,
@@ -85,31 +85,30 @@ impl BridgeConsensusNetworkApi {
                     local_pbft_round: request.local_pbft_round,
                     peer_dag_synced: request.peer_dag_synced,
                 })?;
-            Ok(rustaxa_ffi::NetworkStatusPacketReport {
-                status: outcome.status,
-                error_code: outcome.error_code,
-                malicious: outcome.malicious,
-                initial: outcome.initial,
-                accept_peer: outcome.accept_peer,
-                disconnect_peer: outcome.disconnect_peer,
-                peer_pbft_chain_size: outcome.peer_pbft_chain_size,
-                peer_pbft_period: outcome.peer_pbft_period,
-                peer_pbft_round: outcome.peer_pbft_round,
-                peer_dag_level: outcome.peer_dag_level,
-                peer_syncing: outcome.peer_syncing,
-                peer_is_light_node: outcome.peer_is_light_node,
-                peer_light_node_history: outcome.peer_light_node_history,
-                node_major_version: outcome.node_major_version,
-                node_minor_version: outcome.node_minor_version,
-                node_patch_version: outcome.node_patch_version,
-                request_pbft_sync: outcome.request_pbft_sync,
-                request_pending_dag_blocks: outcome.request_pending_dag_blocks,
-                request_next_votes: outcome.request_next_votes,
-                next_votes_period: outcome.next_votes_period,
-                next_votes_round: outcome.next_votes_round,
-                next_votes_request_rlp: outcome.next_votes_request_rlp,
-                sync_generation: outcome.sync_generation,
-            })
+        Ok(rustaxa_ffi::NetworkStatusPacketReport {
+            status: outcome.status,
+            error_code: outcome.error_code,
+            malicious: outcome.malicious,
+            initial: outcome.initial,
+            accept_peer: outcome.accept_peer,
+            disconnect_peer: outcome.disconnect_peer,
+            peer_pbft_chain_size: outcome.peer_pbft_chain_size,
+            peer_pbft_period: outcome.peer_pbft_period,
+            peer_pbft_round: outcome.peer_pbft_round,
+            peer_dag_level: outcome.peer_dag_level,
+            peer_syncing: outcome.peer_syncing,
+            peer_is_light_node: outcome.peer_is_light_node,
+            peer_light_node_history: outcome.peer_light_node_history,
+            node_major_version: outcome.node_major_version,
+            node_minor_version: outcome.node_minor_version,
+            node_patch_version: outcome.node_patch_version,
+            request_pbft_sync: outcome.request_pbft_sync,
+            request_pending_dag_blocks: outcome.request_pending_dag_blocks,
+            request_next_votes: outcome.request_next_votes,
+            next_votes_period: outcome.next_votes_period,
+            next_votes_round: outcome.next_votes_round,
+            next_votes_request_rlp: outcome.next_votes_request_rlp,
+            sync_generation: outcome.sync_generation,
         })
     }
 
@@ -118,19 +117,18 @@ impl BridgeConsensusNetworkApi {
         &self,
         request: rustaxa_ffi::NetworkStatusPacketBuildRequest,
     ) -> anyhow::Result<rustaxa_ffi::NetworkStatusPacketBuildOutcome> {
-        crate::ffi::dispatch_client!(self, NetworkBackend, api, {
-            let outcome =
-                api.build_status_packet(rustaxa_consensus::NetworkStatusPacketBuildRequest {
+        let outcome =
+            self.0
+                .build_status_packet(rustaxa_consensus::NetworkStatusPacketBuildRequest {
                     initial: request.initial,
                     local_pbft_chain_size: request.local_pbft_chain_size,
                     local_pbft_round: request.local_pbft_round,
                     local_dag_level: request.local_dag_level,
                 })?;
-            Ok(rustaxa_ffi::NetworkStatusPacketBuildOutcome {
-                status: outcome.status,
-                error_code: outcome.error_code,
-                packet_rlp: outcome.packet_rlp,
-            })
+        Ok(rustaxa_ffi::NetworkStatusPacketBuildOutcome {
+            status: outcome.status,
+            error_code: outcome.error_code,
+            packet_rlp: outcome.packet_rlp,
         })
     }
 
@@ -140,9 +138,9 @@ impl BridgeConsensusNetworkApi {
         &self,
         request: rustaxa_ffi::NetworkPbftSyncCommand,
     ) -> anyhow::Result<rustaxa_ffi::NetworkPbftSyncCommandOutcome> {
-        crate::ffi::dispatch_client!(self, NetworkBackend, api, {
-            let outcome =
-                api.apply_pbft_sync_command(rustaxa_consensus::NetworkPbftSyncCommandRequest {
+        let outcome =
+            self.0
+                .apply_pbft_sync_command(rustaxa_consensus::NetworkPbftSyncCommandRequest {
                     kind: request.kind,
                     now_ms: request.now_ms,
                     generation: request.generation,
@@ -157,19 +155,18 @@ impl BridgeConsensusNetworkApi {
                     retry_count: request.retry_count,
                     retry_delay_ms: request.retry_delay_ms,
                 })?;
-            Ok(rustaxa_ffi::NetworkPbftSyncCommandOutcome {
-                accepted: outcome.accepted,
-                active: outcome.active,
-                stopped: outcome.stopped,
-                expired: outcome.expired,
-                restart_sync: outcome.restart_sync,
-                retry: outcome.retry,
-                request_next: outcome.request_next,
-                request_pending_dag_if_idle: outcome.request_pending_dag_if_idle,
-                deep_syncing: outcome.deep_syncing,
-                generation: outcome.generation,
-                error_code: outcome.error_code,
-            })
+        Ok(rustaxa_ffi::NetworkPbftSyncCommandOutcome {
+            accepted: outcome.accepted,
+            active: outcome.active,
+            stopped: outcome.stopped,
+            expired: outcome.expired,
+            restart_sync: outcome.restart_sync,
+            retry: outcome.retry,
+            request_next: outcome.request_next,
+            request_pending_dag_if_idle: outcome.request_pending_dag_if_idle,
+            deep_syncing: outcome.deep_syncing,
+            generation: outcome.generation,
+            error_code: outcome.error_code,
         })
     }
 
@@ -180,15 +177,13 @@ impl BridgeConsensusNetworkApi {
         source_payload_id: u64,
         facts: rustaxa_ffi::NetworkPendingDagBlocksRequestFacts,
     ) -> anyhow::Result<rustaxa_ffi::NetworkIngressDecision> {
-        crate::ffi::dispatch_client!(self, NetworkBackend, api, {
-            Ok(to_bridge_network_ingress_decision(
-                api.request_pending_dag_blocks(
-                    transport_lane,
-                    source_payload_id,
-                    to_domain_network_pending_dag_blocks_request_facts(facts),
-                )?,
-            ))
-        })
+        Ok(to_bridge_network_ingress_decision(
+            self.0.request_pending_dag_blocks(
+                transport_lane,
+                source_payload_id,
+                to_domain_network_pending_dag_blocks_request_facts(facts),
+            )?,
+        ))
     }
 
     /// Routes canonical get-PBFT-sync bytes through native range validation,
@@ -197,16 +192,15 @@ impl BridgeConsensusNetworkApi {
         &self,
         request: rustaxa_ffi::NetworkGetPbftSyncRequest,
     ) -> anyhow::Result<rustaxa_ffi::NetworkIngressDecision> {
-        crate::ffi::dispatch_client!(self, NetworkBackend, api, {
-            Ok(to_bridge_network_ingress_decision(
-                api.ingest_get_pbft_sync_request(rustaxa_consensus::NetworkGetPbftSyncRequest {
+        Ok(to_bridge_network_ingress_decision(
+            self.0
+                .ingest_get_pbft_sync_request(rustaxa_consensus::NetworkGetPbftSyncRequest {
                     tarcap_version: request.tarcap_version,
                     peer_id: request.peer_id,
                     request_rlp: request.request_rlp,
                     source_payload_id: request.source_payload_id,
                 })?,
-            ))
-        })
+        ))
     }
 
     /// Admits one latest-tarcap proposed-block bundle through native consensus.
@@ -215,11 +209,10 @@ impl BridgeConsensusNetworkApi {
         packet_rlp: Vec<u8>,
         source_payload_id: u64,
     ) -> anyhow::Result<rustaxa_ffi::NetworkIngressDecision> {
-        crate::ffi::dispatch_client!(self, NetworkBackend, api, {
-            Ok(to_bridge_network_ingress_decision(
-                api.ingest_pbft_blocks_bundle(&packet_rlp, source_payload_id)?,
-            ))
-        })
+        Ok(to_bridge_network_ingress_decision(
+            self.0
+                .ingest_pbft_blocks_bundle(&packet_rlp, source_payload_id)?,
+        ))
     }
 
     /// Serves one canonical get-DAG-sync request from application-owned bytes.
@@ -227,19 +220,17 @@ impl BridgeConsensusNetworkApi {
         &self,
         request: rustaxa_ffi::NetworkGetDagSyncRequest,
     ) -> anyhow::Result<rustaxa_ffi::NetworkIngressDecision> {
-        crate::ffi::dispatch_client!(self, NetworkBackend, api, {
-            Ok(to_bridge_network_ingress_decision(
-                api.ingest_get_dag_sync_request(
-                    rustaxa_consensus::NetworkGetDagSyncContext {
-                        transport_lane: request.transport_lane,
-                        peer_id: request.peer_id,
-                        source_payload_id: request.source_payload_id,
-                        request_allowed: request.request_allowed,
-                    },
-                    &request.request_rlp,
-                )?,
-            ))
-        })
+        Ok(to_bridge_network_ingress_decision(
+            self.0.ingest_get_dag_sync_request(
+                rustaxa_consensus::NetworkGetDagSyncContext {
+                    transport_lane: request.transport_lane,
+                    peer_id: request.peer_id,
+                    source_payload_id: request.source_payload_id,
+                    request_allowed: request.request_allowed,
+                },
+                &request.request_rlp,
+            )?,
+        ))
     }
 
     /// Starts one native PBFT-sync ingress operation for the network adapter.
@@ -251,8 +242,8 @@ impl BridgeConsensusNetworkApi {
         sync_generation: u64,
         slashing_submitters: Vec<rustaxa_ffi::SlashingSubmitterIdentity>,
     ) -> anyhow::Result<rustaxa_ffi::PbftSyncIngressStep> {
-        crate::ffi::dispatch_client!(self, NetworkBackend, api, {
-            api.begin_pbft_sync_ingress(
+        self.0
+            .begin_pbft_sync_ingress(
                 packet_rlp,
                 source_payload_id,
                 source_peer_id,
@@ -260,7 +251,6 @@ impl BridgeConsensusNetworkApi {
                 slashing_submitters_to_domain(slashing_submitters),
             )
             .map(pbft_sync_ingress_step_to_ffi)
-        })
     }
 
     /// Resumes PBFT-sync ingress after one external slashing submission.
@@ -277,9 +267,8 @@ impl BridgeConsensusNetworkApi {
             peer_id: source_peer_id,
             generation: sync_generation,
         };
-        crate::ffi::dispatch_client!(self, NetworkBackend, api, {
-            api.report_pbft_sync_ingress_slashing(proof_hash.into(), transaction_inserted, source)
-                .map(pbft_sync_ingress_step_to_ffi)
-        })
+        self.0
+            .report_pbft_sync_ingress_slashing(proof_hash.into(), transaction_inserted, source)
+            .map(pbft_sync_ingress_step_to_ffi)
     }
 }

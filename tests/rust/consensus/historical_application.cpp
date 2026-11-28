@@ -8,7 +8,8 @@ class StateRecovery final : public HistoricalState {
  public:
   explicit StateRecovery(ExternalEvmStateOwner& owner) : owner_(owner) {}
 
-  rustaxa::HostFinalChainPreflightReport committed(const rustaxa::HostFinalChainPreflightRequest& request) const override {
+  rustaxa::HostFinalChainPreflightReport committed(
+      const rustaxa::HostFinalChainPreflightRequest& request) const override {
     return owner_.loadCommittedState(request);
   }
 

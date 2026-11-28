@@ -4,6 +4,25 @@ use super::*;
 
 use super::dag::finalized_dag_hashes;
 
+impl PbftCertVoteRlp {
+    /// Returns the Debug RPC voter and the original signature for an unweighted stored vote.
+    /// Invalid signatures use the address of an all-zero public key, as in the C++ Vote
+    /// reader. Invalid field widths or malformed sortition data fail the query.
+    pub fn voter_and_signature(&self) -> Result<(H160, ethereum_types::H520)> {
+        let vote = crate::slashing::decode_legacy_pbft_vote(&self.vote_rlp)?;
+        let voter = (vote.signature[64] <= 3)
+            .then(|| {
+                crate::slashing::recover_validator_address(
+                    &vote.metadata.vote_hash,
+                    &vote.signature,
+                )
+            })
+            .flatten()
+            .unwrap_or_else(|| H160::from_slice(&keccak256(&[0; 64]).as_bytes()[12..]));
+        Ok((voter, ethereum_types::H520(vote.signature)))
+    }
+}
+
 impl ConsensusQueryApi {
     /// Returns the canonical PBFT block hash for a finalized period.
     ///
@@ -121,11 +140,8 @@ fn pbft_schedule_block_view_from_period_data(period_data: &[u8]) -> Result<PbftS
         .context("CONSENSUS_QUERY_SCHEDULE_SIGNATURE")?
         .data()
         .context("CONSENSUS_QUERY_SCHEDULE_SIGNATURE_BYTES")?
-        .to_vec();
-    anyhow::ensure!(
-        signature.len() == 65,
-        "CONSENSUS_QUERY_SCHEDULE_INVALID_SIGNATURE_LENGTH"
-    );
+        .try_into()
+        .context("CONSENSUS_QUERY_SCHEDULE_INVALID_SIGNATURE_LENGTH")?;
 
     let dag_blocks_order = finalized_dag_hashes(
         period_rlp
@@ -138,35 +154,28 @@ fn pbft_schedule_block_view_from_period_data(period_data: &[u8]) -> Result<PbftS
         found: true,
         prev_block_hash: pbft_block
             .val_at::<H256>(PBFT_PREV_HASH_POS)
-            .context("CONSENSUS_QUERY_SCHEDULE_PREV_HASH")?
-            .into(),
+            .context("CONSENSUS_QUERY_SCHEDULE_PREV_HASH")?,
         dag_block_hash_as_pivot: pbft_block
             .val_at::<H256>(PBFT_PIVOT_HASH_POS)
-            .context("CONSENSUS_QUERY_SCHEDULE_PIVOT_HASH")?
-            .into(),
+            .context("CONSENSUS_QUERY_SCHEDULE_PIVOT_HASH")?,
         order_hash: pbft_block
             .val_at::<H256>(PBFT_ORDER_HASH_POS)
-            .context("CONSENSUS_QUERY_SCHEDULE_ORDER_HASH")?
-            .into(),
+            .context("CONSENSUS_QUERY_SCHEDULE_ORDER_HASH")?,
         final_chain_hash: pbft_block
             .val_at::<H256>(PBFT_FINAL_CHAIN_HASH_POS)
-            .context("CONSENSUS_QUERY_SCHEDULE_FINAL_CHAIN_HASH")?
-            .into(),
+            .context("CONSENSUS_QUERY_SCHEDULE_FINAL_CHAIN_HASH")?,
         period: pbft_block
             .val_at(PBFT_PERIOD_POS)
             .context("CONSENSUS_QUERY_SCHEDULE_PERIOD")?,
         timestamp: pbft_block
             .val_at(PBFT_TIMESTAMP_POS)
             .context("CONSENSUS_QUERY_SCHEDULE_TIMESTAMP")?,
-        block_hash: keccak256(pbft_block_rlp).into(),
-        signature,
-        beneficiary: metadata.author.into(),
+        block_hash: keccak256(pbft_block_rlp),
+        signature: H520(signature),
+        beneficiary: metadata.author,
         reward_votes: pbft_block
             .list_at::<H256>(PBFT_REWARD_VOTES_POS)
-            .context("CONSENSUS_QUERY_SCHEDULE_REWARD_VOTES")?
-            .into_iter()
-            .map(Into::into)
-            .collect(),
+            .context("CONSENSUS_QUERY_SCHEDULE_REWARD_VOTES")?,
         has_extra_data: extra_data.found,
         extra_data,
         dag_blocks_order,

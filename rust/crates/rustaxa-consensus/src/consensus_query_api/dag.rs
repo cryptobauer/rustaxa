@@ -109,7 +109,7 @@ impl ConsensusQueryApi {
     }
 }
 
-pub(super) fn finalized_dag_hashes(dag_bundle_rlp: &[u8]) -> Result<Vec<[u8; 32]>> {
+pub(super) fn finalized_dag_hashes(dag_bundle_rlp: &[u8]) -> Result<Vec<H256>> {
     let bundle = Rlp::new(dag_bundle_rlp);
     if dag_bundle_is_empty(&bundle)? {
         return Ok(Vec::new());
@@ -127,7 +127,7 @@ pub(super) fn finalized_dag_hashes(dag_bundle_rlp: &[u8]) -> Result<Vec<[u8; 32]
         let canonical = finalized_bundle
             .canonical_block_rlp(position)
             .context("CONSENSUS_QUERY_FINALIZED_DAG_CANONICAL_BLOCK")?;
-        out.push(keccak256(&canonical).into());
+        out.push(keccak256(&canonical));
     }
     Ok(out)
 }

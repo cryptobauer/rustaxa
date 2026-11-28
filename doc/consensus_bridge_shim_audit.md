@@ -38,17 +38,17 @@ include a generated bridge header.
 
 | Metric | Exact budget |
 | --- | ---: |
-| `bridge_lines` | 3793 |
+| `bridge_lines` | 3766 |
 | `shim_lines` | 0 |
 | `cxx_functions` | 72 |
 | `cxx_callbacks` | 14 |
-| `cxx_carriers` | 94 |
+| `cxx_carriers` | 90 |
 | `cxx_handles` | 7 |
 | `shim_directories` | 0 |
 | `granular_flags` | 0 |
 | `partial_service_factories` | 0 |
 | `compatibility_constructor_calls` | 0 |
-| `non_test_cpp_consumers` | 15 |
+| `non_test_cpp_consumers` | 14 |
 
 The release daemon links the production bridge. The Rust execution owner holds the VRF keys and verifies each
 proof against the selected public identity. The host signs ordinary digests. It also runs the clock, transport,
@@ -126,7 +126,6 @@ retain concrete state and prune consensus history through the production Rust st
 | `libraries/core_libs/network/graphql/include/graphql/types/dag_block.hpp` | Public reads | Delete include when GraphQL DAG formatting moves native. |
 | `libraries/core_libs/network/graphql/src/query.cpp` | Public reads | Delete include when GraphQL query assembly moves native. |
 | `libraries/core_libs/network/include/network/consensus_query.hpp` | Public reads | Delete include when the C++ query adapter moves native. |
-| `libraries/core_libs/network/include/network/ws_server.hpp` | Public submission/observation | Delete include when WebSocket mutation/event formatting moves native. |
 | `libraries/core_libs/network/rpc/Debug.cpp` | Public reads/debug trace | Delete include when debug formatting/tracing moves native. |
 | `libraries/core_libs/network/rpc/Taraxa.cpp` | Public reads | Delete include when Taraxa RPC formatting moves native. |
 | `libraries/core_libs/network/rpc/Test.cpp` | Public reads/submission | Delete include when Test RPC formatting/mutation moves native. |

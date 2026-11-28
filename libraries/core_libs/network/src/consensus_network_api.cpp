@@ -132,10 +132,15 @@ ConsensusPacketOutcome toVotePacketOutcome(const rustaxa::NetworkVotePacketRepor
 void executeVoteSlashingTransactions(ConsensusNetworkApi& api, const rustaxa::NetworkVotePacketReport& report,
                                      const FullNodeConfig& config) {
   for (const auto& effect : report.slashing_transactions) {
-    (void)api.executePbftVoteSlashingTransaction(
-        {effect.status, effect.proof_hash, effect.wallet_index, effect.nonce, effect.contract_address, effect.value,
-         effect.gas_limit, {effect.call_data.begin(), effect.call_data.end()}},
-        config);
+    (void)api.executePbftVoteSlashingTransaction({effect.status,
+                                                  effect.proof_hash,
+                                                  effect.wallet_index,
+                                                  effect.nonce,
+                                                  effect.contract_address,
+                                                  effect.value,
+                                                  effect.gas_limit,
+                                                  {effect.call_data.begin(), effect.call_data.end()}},
+                                                 config);
   }
 }
 
@@ -694,8 +699,7 @@ DagBlockPacketOutcome ConsensusNetworkApi::ingestDagBlockPacket(
   request.transactions_dropped = peer_facts.transactions_dropped;
   request.pending_dag_request = peer_facts.pending_dag_request;
   request.local_pbft_syncing = peer_facts.local_pbft_syncing;
-  const auto report =
-      rustaxa::consensus_network_ingest_dag_block_packet(*impl_->api, std::move(request));
+  const auto report = rustaxa::consensus_network_ingest_dag_block_packet(*impl_->api, std::move(request));
 
   if (report.admission_found && report.admission.observe_block && impl_->observers.dag_block_observed) {
     try {
@@ -762,8 +766,7 @@ DagSyncPacketOutcome ConsensusNetworkApi::ingestDagSyncPacket(
   }
   request.rebroadcast = false;
   request.local_pbft_syncing = false;
-  const auto report =
-      rustaxa::consensus_network_ingest_dag_sync_packet(*impl_->api, std::move(request));
+  const auto report = rustaxa::consensus_network_ingest_dag_sync_packet(*impl_->api, std::move(request));
 
   for (const auto& transaction : report.transactions) {
     if (transaction.observe_transaction && impl_->observers.transaction_observed) {

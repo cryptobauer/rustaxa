@@ -79,7 +79,6 @@ class ConsensusApplication final {
   /** Returns the opaque task receiver while this holder remains alive. */
   const rustaxa::BridgeConsensusApplication& service() const noexcept { return *service_; }
 
-
   /** Returns the root-bound public query client without exposing native services. */
   ConsensusQueryClient queryClient() const noexcept { return query_client_; }
 

@@ -289,15 +289,16 @@ void Rpc::start() {
                 _ws->newEthBlock(*res->final_chain_blk, trx_hashes);
                 _ws->newLogs(*res->final_chain_blk, std::move(trx_hashes), res->trx_receipts);
 #ifdef RUSTAXA_ENABLE
-                const auto pbft_view =
-                    (*query)->consensus_query_pbft_schedule_block_by_period(res->final_chain_blk->number);
-                if (pbft_view.found) {
-                  const auto pivot =
-                      blk_hash_t(pbft_view.dag_block_hash_as_pivot.data(), blk_hash_t::ConstructFromPointer);
-                  if (pivot != kNullBlockHash) {
-                    _ws->newDagBlockFinalized(pivot, pbft_view.period);
+                const auto schedule = net::consensusPbftScheduleBlock(query, res->final_chain_blk->number);
+                if (!schedule.isNull()) {
+                  const auto &pivot = schedule["dag_block_hash_as_pivot"];
+                  if (pivot != dev::toJS(kNullBlockHash)) {
+                    Json::Value finalized;
+                    finalized["block"] = pivot;
+                    finalized["period"] = schedule["period"];
+                    _ws->newDagBlockFinalized(finalized);
                   }
-                  _ws->newPbftBlockExecuted(pbft_view);
+                  _ws->newPbftBlockExecuted(schedule);
                 }
 #else
                 if (auto _db = db.lock()) {

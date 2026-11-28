@@ -12,12 +12,12 @@
 #include <vector>
 
 #include "config/config.hpp"
-#include "seeded_application.hpp"
 #include "consensus/consensus_host_ports.hpp"
 #include "network/tarcap/packets_handlers/rust/consensus_transport_packet_handler.hpp"
 #include "pillar_chain/pillar_block.hpp"
 #include "rustaxa-bridge/application_host_ffi.rs.h"
 #include "rustaxa-bridge/ffi.rs.h"
+#include "seeded_application.hpp"
 #include "vote/pillar_vote.hpp"
 
 namespace {

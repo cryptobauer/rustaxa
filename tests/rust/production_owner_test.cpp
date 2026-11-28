@@ -496,9 +496,9 @@ rust::String check_actual_app(const taraxa::cli::Config& cli, const std::array<s
     const auto committed = (*query)->consensus_query_final_chain_block_by_number(2);
     const std::array<std::uint8_t, 32> zero{};
     check_production_owner(*owner);
-    if ((*query)->consensus_query_final_chain_last_block_number() != 2 ||
-        !previous.found || previous.hash != predecessor.hash || !committed.found ||
-        committed.parent_hash != predecessor.hash || !committed.has_pbft_hash ||
+    if ((*query)->consensus_query_final_chain_last_block_number() != 2 || !previous.found ||
+        previous.hash != predecessor.hash || !committed.found || committed.parent_hash != predecessor.hash ||
+        !committed.has_pbft_hash ||
         ((native_call || system) ? committed.gas_used <= 63000 : committed.gas_used != 63000) ||
         committed.state_root == predecessor.state_root || committed.transactions_root == zero ||
         committed.receipts_root == zero ||
@@ -684,8 +684,7 @@ int main(int argc, char** argv) {
         const auto head = (*query)->consensus_query_final_chain_last_block_number();
         const auto block = (*query)->consensus_query_final_chain_block_by_number(head);
         check_production_owner(*owner);
-        if (head != 0 || !block.found || block.number != head ||
-            block.header_rlp.empty())
+        if (head != 0 || !block.found || block.number != head || block.header_rlp.empty())
           throw std::runtime_error("APP_TEST_STARTUP_HEAD");
         return 0;
       }

@@ -11,10 +11,10 @@
 #include <vector>
 
 #include "config/config.hpp"
-#include "seeded_application.hpp"
 #include "consensus_application_test.hpp"
 #include "final_chain/state_api.hpp"
 #include "rustaxa-bridge/ffi.rs.h"
+#include "seeded_application.hpp"
 
 using namespace rustaxa;
 

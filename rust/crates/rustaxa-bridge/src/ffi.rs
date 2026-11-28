@@ -6,10 +6,6 @@ use crate::query::create_consensus_query_api;
 use rustaxa_consensus::ConsensusQueryApi;
 
 macro_rules! dispatch_client {
-    ($client:expr, NetworkBackend, $api:ident, $body:block) => {{
-        let $api = &$client.0;
-        $body
-    }};
     ($client:expr, $backend:ident, $api:ident, $body:block) => {
         match &($client).0 {
             #[cfg(feature = "production_integration_test")]
@@ -50,54 +46,12 @@ pub mod declarations {
         type DagHash = crate::application_ffi::declarations::DagHash;
     }
 
-    struct PbftBlockExtraDataView {
-        found: bool,
-        major_version: u16,
-        minor_version: u16,
-        patch_version: u16,
-        net_version: u16,
-        node_implementation: String,
-        has_pillar_block_hash: bool,
-        pillar_block_hash: [u8; 32],
-    }
-
-    struct PbftScheduleBlockView {
-        found: bool,
-        prev_block_hash: [u8; 32],
-        dag_block_hash_as_pivot: [u8; 32],
-        order_hash: [u8; 32],
-        final_chain_hash: [u8; 32],
-        period: u64,
-        timestamp: u64,
-        block_hash: [u8; 32],
-        signature: Vec<u8>,
-        beneficiary: [u8; 20],
-        reward_votes: Vec<DagHash>,
-        has_extra_data: bool,
-        extra_data: PbftBlockExtraDataView,
-        dag_blocks_order: Vec<DagHash>,
-    }
-
     struct PbftNodeVersionView {
         found: bool,
         beneficiary: [u8; 20],
         major_version: u16,
         minor_version: u16,
         patch_version: u16,
-    }
-
-    struct PbftCertVoteRlp {
-        vote_rlp: Vec<u8>,
-    }
-
-    struct PbftPeriodCertVotesView {
-        found: bool,
-        period: u64,
-        certified_period: u64,
-        round: u64,
-        step: u64,
-        block_hash: [u8; 32],
-        votes: Vec<PbftCertVoteRlp>,
     }
 
     /// Missing rows set `found` to false. Decode and backend errors propagate.
@@ -424,18 +378,18 @@ pub mod declarations {
             from: u64,
             to: u64,
         ) -> Result<Vec<u64>>;
-        pub fn consensus_query_pbft_schedule_block_by_period(
+        pub fn consensus_query_pbft_schedule_block_json(
             self: &BridgeConsensusQueryApi,
             period: u64,
-        ) -> Result<PbftScheduleBlockView>;
+        ) -> Result<String>;
         pub fn consensus_query_pbft_node_version_by_period(
             self: &BridgeConsensusQueryApi,
             period: u64,
         ) -> Result<PbftNodeVersionView>;
-        pub fn consensus_query_pbft_previous_block_cert_votes_by_period(
+        pub fn consensus_query_previous_cert_votes_json(
             self: &BridgeConsensusQueryApi,
             period: u64,
-        ) -> Result<PbftPeriodCertVotesView>;
+        ) -> Result<String>;
         pub fn consensus_query_pillar_block_json(
             self: &BridgeConsensusQueryApi,
             period: u64,

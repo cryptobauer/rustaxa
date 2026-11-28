@@ -5,7 +5,7 @@
 namespace rustaxa {
 struct HostFinalChainPreflightReport;
 struct HostFinalChainPreflightRequest;
-}
+}  // namespace rustaxa
 namespace taraxa {
 /** Borrows the StateAPI owner during recovery. Both operations preserve its process-local epoch. */
 class HistoricalState {

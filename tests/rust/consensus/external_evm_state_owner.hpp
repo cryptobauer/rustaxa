@@ -62,7 +62,7 @@ class ExternalEvmStateOwner final {
   rustaxa::HostFinalChainPreflightReport loadCommittedState(const rustaxa::HostFinalChainPreflightRequest& request);
   /** Stages the exact marker and transactions. A stale epoch or pending transition rejects the request. */
   HistoricalExecution executeTransactions(uint64_t epoch, const bytes& marker, const state_api::EVMBlock& block,
-                                           const std::vector<state_api::EVMTransaction>& transactions);
+                                          const std::vector<state_api::EVMTransaction>& transactions);
   rustaxa::HostFinalChainPreflightReport discardState(rust::Slice<const uint8_t> concrete_marker_rlp,
                                                       uint64_t expected_state_api_epoch);
   HistoricalGasBatch estimateDagTransactionGas(const HistoricalGasBatch& request) const;

@@ -217,7 +217,8 @@ rust::Box<rustaxa::BridgeConsensusApplication> createConformanceApplication(cons
                                                                                             {},
                                                                                             {},
                                                                                             std::move(dpos),
-                                                                                            std::move(rewards)}, 1'000'000);
+                                                                                            std::move(rewards)},
+                                               1'000'000);
 }
 
 void runConformance(const fs::path& db_path, Transcript& transcript) {

@@ -33,10 +33,6 @@ using namespace ::taraxa::final_chain;
 namespace taraxa::net {
 
 namespace {
-#ifdef RUSTAXA_ENABLE
-Json::Value pbftScheduleBlockViewToJson(const rustaxa::PbftScheduleBlockView& view);
-#endif
-
 TaraxaDposReader makeTaraxaDposReader(std::weak_ptr<taraxa::AppBase> app
 #ifdef RUSTAXA_ENABLE
                                       ,
@@ -388,11 +384,7 @@ TaraxaScheduleReader makeTaraxaScheduleReader(std::weak_ptr<taraxa::AppBase> app
     if (!consensus_query_api) {
       throw std::runtime_error("TARAXA_SCHEDULE_QUERY_UNAVAILABLE");
     }
-    const auto view = (*consensus_query_api)->consensus_query_pbft_schedule_block_by_period(period);
-    if (!view.found) {
-      return std::nullopt;
-    }
-    return pbftScheduleBlockViewToJson(view);
+    return consensusPbftScheduleBlock(consensus_query_api, period);
 #else
     auto db = node->getDB();
     auto block = db->getPbftBlock(period);
@@ -644,42 +636,6 @@ std::shared_ptr<Transaction> materializeTransactionView(const rustaxa::Transacti
     throw std::runtime_error("CONSENSUS_QUERY_TRANSACTION_HASH_MISMATCH");
   }
   return transaction;
-}
-
-Json::Value pbftExtraDataViewToJson(const rustaxa::PbftBlockExtraDataView& view) {
-  Json::Value json;
-  json["major_version"] = view.major_version;
-  json["minor_version"] = view.minor_version;
-  json["patch_version"] = view.patch_version;
-  json["net_version"] = view.net_version;
-  json["node_implementation"] = std::string(view.node_implementation);
-  json["pillar_block_hash"] = view.has_pillar_block_hash ? hashFromBridge(view.pillar_block_hash).toString() : "";
-  return json;
-}
-
-Json::Value pbftScheduleBlockViewToJson(const rustaxa::PbftScheduleBlockView& view) {
-  Json::Value json;
-  json["prev_block_hash"] = dev::toJS(hashFromBridge(view.prev_block_hash));
-  json["dag_block_hash_as_pivot"] = dev::toJS(hashFromBridge(view.dag_block_hash_as_pivot));
-  json["order_hash"] = dev::toJS(hashFromBridge(view.order_hash));
-  json["final_chain_hash"] = dev::toJS(hashFromBridge(view.final_chain_hash));
-  json["period"] = dev::toJS(view.period);
-  json["timestamp"] = dev::toJS(view.timestamp);
-  json["block_hash"] = dev::toJS(hashFromBridge(view.block_hash));
-  json["signature"] = dev::toJS(bytesFromBridge(view.signature));
-  json["beneficiary"] = dev::toJS(addressFromBridge(view.beneficiary));
-  json["reward_votes"] = Json::Value(Json::arrayValue);
-  for (const auto& vote_hash : view.reward_votes) {
-    json["reward_votes"].append(dev::toJS(hashFromBridge(vote_hash.hash)));
-  }
-  json["extra_data"] = view.has_extra_data ? pbftExtraDataViewToJson(view.extra_data) : Json::Value("");
-
-  auto& schedule_json = json["schedule"] = Json::Value(Json::objectValue);
-  auto& dag_blks_json = schedule_json["dag_blocks_order"] = Json::Value(Json::arrayValue);
-  for (const auto& dag_hash : view.dag_blocks_order) {
-    dag_blks_json.append(dev::toJS(hashFromBridge(dag_hash.hash)));
-  }
-  return json;
 }
 
 Json::Value dagBlockPublicViewToJson(const rustaxa::DagBlockPublicView& view) {
@@ -988,11 +944,7 @@ Json::Value Taraxa::taraxa_getScheduleBlockByPeriod(const std::string& _period) 
     auto period = dev::jsToInt(_period);
 #ifdef RUSTAXA_ENABLE
     if (consensus_query_api_) {
-      const auto view = (*consensus_query_api_)->consensus_query_pbft_schedule_block_by_period(period);
-      if (!view.found) {
-        return Json::Value();
-      }
-      return pbftScheduleBlockViewToJson(view);
+      return consensusPbftScheduleBlock(consensus_query_api_, period);
     }
 #endif
     const auto schedule_block = schedule_reader_.schedule_block_by_period(period);

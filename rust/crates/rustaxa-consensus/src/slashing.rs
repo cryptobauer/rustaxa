@@ -26,13 +26,15 @@ const SLASHING_CONTRACT: [u8; 20] = [
 
 mod planner;
 mod verification;
-pub(crate) use verification::decoded_double_voting_proof_storage_key;
+#[cfg(test)]
+use verification::legacy_pbft_vote_hash;
 pub use verification::{
     LegacyDoubleVotingProofDecodeError, LegacyPbftVoteMetadata, LegacyVrfPbftSortition,
     VerifiedLegacyDoubleVotingProof, verify_legacy_double_voting_proof_call_data,
 };
-#[cfg(test)]
-use verification::{legacy_pbft_vote_hash, recover_validator_address};
+pub(crate) use verification::{
+    decode_legacy_pbft_vote, decoded_double_voting_proof_storage_key, recover_validator_address,
+};
 
 /// Account facts for a configured wallet that may submit a slashing proof.
 ///

@@ -9,9 +9,7 @@ use anyhow::Result;
 pub fn consensus_network_transaction_gas_price_bid(
     network: &BridgeConsensusNetworkApi,
 ) -> Result<[u8; 32]> {
-    crate::ffi::dispatch_client!(network, NetworkBackend, api, {
-        api.transaction_gas_price_bid()
-    })
+    network.0.transaction_gas_price_bid()
 }
 
 /// Submits one host-signed network transaction without escaping to the root.
@@ -19,11 +17,11 @@ pub fn consensus_network_submit_transaction(
     network: &BridgeConsensusNetworkApi,
     transaction_rlp: Vec<u8>,
 ) -> Result<rustaxa_ffi::PublicTransactionSubmissionReport> {
-    crate::ffi::dispatch_client!(network, NetworkBackend, api, {
-        Ok(public_transaction_report_to_ffi(
-            api.submit_transaction_from_native_state(transaction_rlp)?,
-        ))
-    })
+    Ok(public_transaction_report_to_ffi(
+        network
+            .0
+            .submit_transaction_from_native_state(transaction_rlp)?,
+    ))
 }
 
 /// Routes one canonical packet through native limits, admission, facts, and effects.
@@ -31,26 +29,26 @@ pub fn consensus_network_ingest_transaction_packet(
     network: &BridgeConsensusNetworkApi,
     request: rustaxa_ffi::NetworkTransactionPacketRequest,
 ) -> Result<rustaxa_ffi::NetworkTransactionPacketReport> {
-    crate::ffi::dispatch_client!(network, NetworkBackend, api, {
-        let context = rustaxa_consensus::NetworkTransactionPacketContext {
-            transport_lane: request.transport_lane,
-            peer_id: request.peer_id,
-            source_payload_id: request.source_payload_id,
-        };
-        let report = api.ingest_transaction_packet(context, &request.packet_rlp)?;
-        Ok(rustaxa_ffi::NetworkTransactionPacketReport {
-            decision: to_bridge_network_ingress_decision(report.decision),
-            transactions: report
-                .transactions
-                .into_iter()
-                .map(transaction_packet_member_to_ffi)
-                .collect(),
-            extra_transaction_hashes: report
-                .extra_transaction_hashes
-                .into_iter()
-                .map(|hash| rustaxa_ffi::DagHash { hash })
-                .collect(),
-        })
+    let context = rustaxa_consensus::NetworkTransactionPacketContext {
+        transport_lane: request.transport_lane,
+        peer_id: request.peer_id,
+        source_payload_id: request.source_payload_id,
+    };
+    let report = network
+        .0
+        .ingest_transaction_packet(context, &request.packet_rlp)?;
+    Ok(rustaxa_ffi::NetworkTransactionPacketReport {
+        decision: to_bridge_network_ingress_decision(report.decision),
+        transactions: report
+            .transactions
+            .into_iter()
+            .map(transaction_packet_member_to_ffi)
+            .collect(),
+        extra_transaction_hashes: report
+            .extra_transaction_hashes
+            .into_iter()
+            .map(|hash| rustaxa_ffi::DagHash { hash })
+            .collect(),
     })
 }
 
