@@ -1,4 +1,4 @@
-use super::super::{StoredUndelegationCounter, ValidatorRowShape, encode_dpos_snapshot_rlp};
+use super::super::{StoredUndelegationCounter, encode_dpos_snapshot_rlp};
 use super::*;
 use ethereum_types::{H256, U256};
 use rustaxa_storage::{Config, Storage};

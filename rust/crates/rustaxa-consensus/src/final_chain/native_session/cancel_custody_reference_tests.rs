@@ -280,14 +280,6 @@ fn with_reference_chain(scenario: &Value, test: impl FnOnce(&FinalChain)) {
     let _ = std::fs::remove_dir_all(path);
 }
 
-fn hex_bytes(bytes: impl AsRef<[u8]>) -> String {
-    bytes
-        .as_ref()
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
-}
-
 fn hex_decode(value: &str) -> Vec<u8> {
     let (pairs, remainder) = value.as_bytes().as_chunks::<2>();
     assert!(remainder.is_empty(), "fixture hex has an odd length");

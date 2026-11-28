@@ -342,12 +342,10 @@ impl NativeExecutionConfiguration {
     pub(crate) fn rewards(&self) -> &FinalChainRewardsConfig {
         &self.seed.rewards
     }
-    pub(crate) fn dpos(&self) -> &GenesisDposConfig {
-        &self.seed.input.dpos
-    }
     pub(crate) fn ficus_period(&self) -> FinalChainBlockNumber {
         self.seed.input.ficus
     }
+    #[cfg(test)]
     pub(crate) fn original_genesis_balance_sum(&self) -> Option<DposTokenAmount> {
         self.seed.input.original_sum
     }

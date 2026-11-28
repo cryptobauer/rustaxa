@@ -61,25 +61,6 @@ pub struct ConsensusNetworkApi {
 }
 
 impl ConsensusNetworkApi {
-    pub(crate) fn new(
-        network: ConsensusNetworkService,
-        pbft: Arc<PbftService>,
-        final_chain: Arc<FinalChain>,
-        dag_transaction: Arc<DagTransactionService>,
-        ingress: Arc<ConsensusIngressService>,
-        query: ConsensusQueryApi,
-    ) -> Self {
-        Self::new_composed(
-            network,
-            pbft,
-            final_chain,
-            dag_transaction,
-            ingress,
-            query,
-            ApplicationComposition::Historical,
-        )
-    }
-
     pub(crate) fn new_composed(
         network: ConsensusNetworkService,
         pbft: Arc<PbftService>,

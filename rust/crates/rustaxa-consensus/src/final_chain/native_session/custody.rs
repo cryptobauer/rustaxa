@@ -188,17 +188,6 @@ impl FinalChainNativeSession<'_> {
         ))
     }
 
-    #[cfg(test)]
-    pub(super) fn serialize_legacy_setup_for_test(
-        &self,
-        transaction: &DposTransaction,
-        before: &DposSnapshot,
-        after: &DposSnapshot,
-        trace: &mut FinalChainNativeRawTrace<'_>,
-    ) -> std::result::Result<(), FinalChainNativeSessionError> {
-        self.serialize_selected_custody(transaction, before, after, trace)
-    }
-
     fn serialize_selected_custody(
         &self,
         transaction: &DposTransaction,

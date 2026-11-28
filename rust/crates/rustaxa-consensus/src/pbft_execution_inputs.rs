@@ -55,6 +55,7 @@ pub(crate) struct PbftCandidateInputs {
     pbft_head_rlp: Vec<u8>,
     final_chain_header_rlp: Vec<u8>,
 }
+#[cfg(test)]
 impl PbftCandidateInputs {
     pub(crate) fn block_rlp(&self) -> &[u8] {
         &self.block_rlp
@@ -74,7 +75,9 @@ impl PbftCandidateInputs {
     pub(crate) fn captured_heads(&self) -> (&[u8], &[u8]) {
         (&self.pbft_head_rlp, &self.final_chain_header_rlp)
     }
+}
 
+impl PbftCandidateInputs {
     /// Forms input structure only. The caller still needs qualified native,
     /// configuration and owner-generation authority before it can execute.
     pub(crate) fn into_snapshot(

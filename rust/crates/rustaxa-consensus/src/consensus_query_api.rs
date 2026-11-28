@@ -436,21 +436,6 @@ impl ConsensusQueryApi {
     /// Only [`crate::ConsensusApplication`] constructs this form. Public
     /// clients can observe the current in-memory chain head without receiving
     /// a mutable PBFT service or a separately constructible chain facade.
-    pub(crate) fn new_live(
-        storage: Arc<Storage>,
-        pbft: Arc<PbftService>,
-        final_chain: Arc<FinalChain>,
-        dag_transaction: Arc<DagTransactionService>,
-    ) -> Self {
-        Self::new_live_composed(
-            storage,
-            pbft,
-            final_chain,
-            dag_transaction,
-            ApplicationComposition::Historical,
-        )
-    }
-
     pub(crate) fn new_live_composed(
         storage: Arc<Storage>,
         pbft: Arc<PbftService>,

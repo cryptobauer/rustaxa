@@ -64,9 +64,7 @@ pub use transaction::TransactionRepository;
 #[cfg(test)]
 mod test_paths;
 
-pub(crate) use coordination::{
-    ApplicationEffectReceipt, ApplicationOwnerKey, ApplicationReadScope, OwnedEffectScope,
-};
+pub(crate) use coordination::OwnedEffectScope;
 pub use coordination::{StorageCoordinationError, StorageCoordinator, StorageMutationGuard};
 pub use db::{CoordinatedDatabase, OwnVerifiedVotesGuard};
 #[cfg(feature = "production_integration_test")]
