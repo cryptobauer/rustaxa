@@ -10,7 +10,7 @@ namespace taraxa {
 inline SharedConsensusApplication openSeededApplication(
     const FullNodeConfig& config, rustaxa::AppFixtureDiskStep preparation = rustaxa::AppFixtureDiskStep::Prepare) {
   const TestConfig selected(config);
-  rustaxa::production_fixture_disk_step(loadSelectedProductionConfig(selected), nullptr,
+  rustaxa::production_fixture_disk_step(rustaxa::NativeSelectedProductionConfigBuilder(selected).capture(), nullptr,
                                         {preparation, {}, {}, 0, false});
   return std::make_shared<ConsensusApplication>(createQualifiedProductionApplication(selected));
 }

@@ -8,19 +8,6 @@
 #include <stdexcept>
 #include <utility>
 
-namespace rustaxa {
-class NativeSelectedProductionConfigBuilder final {
- public:
-  static std::unique_ptr<NativeSelectedProductionConfig> capture(const taraxa::FullNodeConfig& config) {
-    // The Rust owner loads the state descriptor from its owned stores.
-    auto bootstrap = taraxa::makeConsensusBootstrapConfig(config, 0, {});
-    const auto& policy = config.genesis.state.hardforks.soleirolia_hf;
-    return std::unique_ptr<NativeSelectedProductionConfig>(new NativeSelectedProductionConfig(
-        std::move(bootstrap), policy.trx_max_gas_limit, policy.trx_min_gas_price));
-  }
-};
-}  // namespace rustaxa
-
 namespace taraxa {
 namespace {
 FullNodeConfig validatedNodeConfig(const cli::Config& cli_config) {
@@ -40,14 +27,27 @@ FullNodeConfig validatedNodeConfig(const cli::Config& cli_config) {
 }
 }  // namespace
 
-std::unique_ptr<rustaxa::NativeSelectedProductionConfig> loadSelectedProductionConfig(const cli::Config& cli_config) {
-  return rustaxa::NativeSelectedProductionConfigBuilder::capture(validatedNodeConfig(cli_config));
+}  // namespace taraxa
+
+namespace rustaxa {
+NativeSelectedProductionConfigBuilder::NativeSelectedProductionConfigBuilder(const taraxa::cli::Config& cli)
+    : config_(taraxa::validatedNodeConfig(cli)) {}
+
+std::unique_ptr<NativeSelectedProductionConfig> NativeSelectedProductionConfigBuilder::capture() const {
+  auto bootstrap = taraxa::makeConsensusBootstrapConfig(config_, 0, {});
+  const auto& policy = config_.genesis.state.hardforks.soleirolia_hf;
+  return std::unique_ptr<NativeSelectedProductionConfig>(
+      new NativeSelectedProductionConfig(std::move(bootstrap), policy.trx_max_gas_limit, policy.trx_min_gas_price));
 }
 
+rust::Box<BridgeConsensusApplication> NativeSelectedProductionConfigBuilder::open() const {
+  return taraxa::openProductionConsensusApplication(capture(), config_);
+}
+}  // namespace rustaxa
+
+namespace taraxa {
 rust::Box<rustaxa::BridgeConsensusApplication> createQualifiedProductionApplication(const cli::Config& cli_config) {
-  const auto config = validatedNodeConfig(cli_config);
-  auto selected = rustaxa::NativeSelectedProductionConfigBuilder::capture(config);
-  return openProductionConsensusApplication(std::move(selected), config);
+  return rustaxa::NativeSelectedProductionConfigBuilder(cli_config).open();
 }
 }  // namespace taraxa
 #endif

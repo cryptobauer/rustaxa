@@ -134,8 +134,8 @@ class FixtureConfig : public taraxa::cli::Config {
 rustaxa::AppFixtureDiskReport fixture_disk_step(
     const taraxa::cli::Config& cli, rustaxa::AppFixtureDiskRequest request,
     std::unique_ptr<rustaxa::NativeSelectedProductionConfig> foreign = nullptr) {
-  return rustaxa::production_fixture_disk_step(taraxa::loadSelectedProductionConfig(cli), std::move(foreign),
-                                               std::move(request));
+  return rustaxa::production_fixture_disk_step(rustaxa::NativeSelectedProductionConfigBuilder(cli).capture(),
+                                               std::move(foreign), std::move(request));
 }
 
 const taraxa::addr_t kHeadRpcRecipient("0x1111111111111111111111111111111111111111");
@@ -165,7 +165,7 @@ std::string publish_head_rpc_fixture_block(const std::shared_ptr<taraxa::App>& a
     for (const auto byte : transaction->rlp()) input.rlp.push_back(byte);
     inputs.push_back(std::move(input));
   }
-  rustaxa::production_fixture_live_step(owner->service(), taraxa::loadSelectedProductionConfig(cli),
+  rustaxa::production_fixture_live_step(owner->service(), rustaxa::NativeSelectedProductionConfigBuilder(cli).capture(),
                                         {AppFixtureLiveStep::RetainCertificate, {}, vrf, false, std::move(inputs)});
   app->startConsensus();
   const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
@@ -307,11 +307,13 @@ rust::String check_app_interrupted_recovery(const taraxa::cli::Config& cli, cons
       if (receipt.found != (stop == 3) || (stop == 3 && receipt.block_number != 2))
         throw std::runtime_error("APP_INTERRUPT_RECOVERY_RECEIPT");
     }
-    rustaxa::production_fixture_live_step(owner->service(), taraxa::loadSelectedProductionConfig(cli),
+    rustaxa::production_fixture_live_step(owner->service(),
+                                          rustaxa::NativeSelectedProductionConfigBuilder(cli).capture(),
                                           {AppFixtureLiveStep::CheckInterruptedRecovery, {}, {}, second_open, {}});
     if (pillar && second_open) {
       const auto has_vote = [&] {
-        return !rustaxa::production_fixture_live_step(owner->service(), taraxa::loadSelectedProductionConfig(cli),
+        return !rustaxa::production_fixture_live_step(owner->service(),
+                                                      rustaxa::NativeSelectedProductionConfigBuilder(cli).capture(),
                                                       {AppFixtureLiveStep::CheckScheduledPillarVote, {}, {}, false, {}})
                     .empty();
       };
@@ -369,12 +371,14 @@ rust::String check_actual_app(const taraxa::cli::Config& cli, const std::array<s
                               bool native_write = false, bool pillar = false, bool system = false) {
   fixture_disk_step(cli, {AppFixtureDiskStep::SeedPredecessor, secret, vrf, static_cast<uint8_t>(system), false});
   const auto has_pillar_vote = [&](const auto& owner) {
-    return !rustaxa::production_fixture_live_step(owner->service(), taraxa::loadSelectedProductionConfig(cli),
+    return !rustaxa::production_fixture_live_step(owner->service(),
+                                                  rustaxa::NativeSelectedProductionConfigBuilder(cli).capture(),
                                                   {AppFixtureLiveStep::CheckScheduledPillarVote, {}, {}, false, {}})
                 .empty();
   };
   const auto has_reproposal = [&](const auto& owner) {
-    return !rustaxa::production_fixture_live_step(owner->service(), taraxa::loadSelectedProductionConfig(cli),
+    return !rustaxa::production_fixture_live_step(owner->service(),
+                                                  rustaxa::NativeSelectedProductionConfigBuilder(cli).capture(),
                                                   {AppFixtureLiveStep::CheckReproposal, {}, {}, false, {}})
                 .empty();
   };
@@ -424,7 +428,7 @@ rust::String check_actual_app(const taraxa::cli::Config& cli, const std::array<s
       inputs.push_back(std::move(input));
     }
     rustaxa::production_fixture_live_step(
-        owner->service(), taraxa::loadSelectedProductionConfig(cli),
+        owner->service(), rustaxa::NativeSelectedProductionConfigBuilder(cli).capture(),
         {repropose ? AppFixtureLiveStep::RetainNextVotes : AppFixtureLiveStep::RetainCertificate,
          {},
          vrf,
@@ -731,7 +735,7 @@ int main(int argc, char** argv) {
               throw std::runtime_error("PRODUCTION_TEST_FOREIGN_DATABASE_REQUIRED");
             std::cout << fixture_disk_step(foreign_cli, {AppFixtureDiskStep::Prepare, {}, {}, 0, false}).message
                       << '\n';
-            foreign = taraxa::loadSelectedProductionConfig(foreign_cli);
+            foreign = rustaxa::NativeSelectedProductionConfigBuilder(foreign_cli).capture();
           }
           return fixture_disk_step(selected_cli,
                                    {AppFixtureDiskStep::CheckPublication, secret, vrf_secret,
@@ -740,8 +744,9 @@ int main(int argc, char** argv) {
               .message;
         }
         auto application = taraxa::createQualifiedProductionApplication(selected_cli);
-        return rustaxa::production_fixture_live_step(*application, taraxa::loadSelectedProductionConfig(selected_cli),
-                                                     {AppFixtureLiveStep::CheckFixture, secret, vrf_secret, false, {}});
+        return rustaxa::production_fixture_live_step(
+            *application, rustaxa::NativeSelectedProductionConfigBuilder(selected_cli).capture(),
+            {AppFixtureLiveStep::CheckFixture, secret, vrf_secret, false, {}});
       }();
       const std::string text(report.data(), report.size());
       const auto marker =

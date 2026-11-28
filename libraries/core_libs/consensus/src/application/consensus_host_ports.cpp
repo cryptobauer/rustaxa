@@ -32,9 +32,9 @@ rust::Box<rustaxa::BridgeConsensusApplication> openProductionConsensusApplicatio
     std::unique_ptr<rustaxa::NativeSelectedProductionConfig> selected, const FullNodeConfig& config) {
   std::vector<rustaxa::BorrowedVrfKey> keys;
   keys.reserve(config.wallets.size());
-  for (const auto& wallet : config.wallets) {
-    keys.push_back({{wallet.vrf_secret.data(), wallet.vrf_secret.size}});
-  }
+  std::ranges::transform(config.wallets, std::back_inserter(keys), [](const WalletConfig& wallet) {
+    return rustaxa::BorrowedVrfKey{{wallet.vrf_secret.data(), wallet.vrf_secret.size}};
+  });
   return rustaxa::create_production_application(
       std::move(selected), rust::String((config.db_path / "state_db").string()), {keys.data(), keys.size()});
 }
@@ -131,7 +131,7 @@ class ConsensusSignerPort::Impl final {
  public:
   explicit Impl(const FullNodeConfig& config) {
     keys.reserve(config.wallets.size());
-    for (const auto& wallet : config.wallets) keys.push_back(wallet.node_secret);
+    std::ranges::transform(config.wallets, std::back_inserter(keys), &WalletConfig::node_secret);
   }
 
   std::vector<dev::Secret> keys;
