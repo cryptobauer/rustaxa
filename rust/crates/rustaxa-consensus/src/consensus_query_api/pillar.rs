@@ -5,10 +5,9 @@ use super::*;
 impl ConsensusQueryApi {
     /// Returns stored pillar block data for a finalized pillar period.
     ///
-    /// Missing pillar block bytes, missing following period data, or an empty
-    /// pillar-vote bundle return `None`. Malformed pillar block or
-    /// vote bytes are returned as errors so public adapters can preserve their
-    /// existing invalid-params behavior.
+    /// Returns `None` if the block, next period, or vote bundle is absent.
+    /// A stored three-field vote bundle with zero signatures returns the block
+    /// and an empty vote list. Malformed block or vote data returns an error.
     pub fn pillar_block_data_by_period(&self, period: u64) -> Result<Option<PillarBlockData>> {
         finalized_pillar_data(&self.storage, period)
     }

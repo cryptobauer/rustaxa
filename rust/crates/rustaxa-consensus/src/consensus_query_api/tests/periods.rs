@@ -109,6 +109,21 @@ fn query_api_reads_pillar_block_data_from_storage() {
         .write(11, &period_data_with_pillar_votes_rlp(&[0xc0]))
         .unwrap();
     assert!(api.pillar_block_data_by_period(10).unwrap().is_none());
+    let mut empty_signatures = RlpStream::new_list(3);
+    empty_signatures
+        .append(&vote.block_hash)
+        .append(&vote.period)
+        .begin_list(0);
+    storage
+        .period()
+        .write(
+            11,
+            &period_data_with_pillar_votes_rlp(&empty_signatures.out()),
+        )
+        .unwrap();
+    let stored = api.pillar_block_data_by_period(10).unwrap().unwrap();
+    assert_eq!(stored.pillar_block, block);
+    assert!(stored.pillar_votes.is_empty());
     storage
         .period()
         .write(11, &period_data_with_pillar_votes_rlp(&votes_bundle_rlp))

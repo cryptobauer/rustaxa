@@ -211,8 +211,8 @@ impl BridgeConsensusQueryApi {
     }
 
     /// Returns the Taraxa RPC object for a finalized pillar period, or JSON null
-    /// when the block or votes are missing. Signature order follows the stored
-    /// vote bundle. Storage and decoding errors propagate to the RPC handler.
+    /// when the block or vote bundle is absent. If requested, signatures follow
+    /// the stored order, including an empty list. Read errors propagate to RPC.
     pub fn consensus_query_pillar_block_json(
         &self,
         period: u64,
