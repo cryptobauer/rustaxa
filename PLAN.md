@@ -2,7 +2,7 @@
 
 This is the consolidated plan for progressively replacing C++ internals with Rust while keeping the node buildable, testable, and syncable with upstream.
 
-The [Rust crate contracts and refactoring record](doc/rust_crate_refactor.md) lists the supported entry points, dependency direction and Rust API migrations.
+The [Rust crate contracts and refactoring record](doc/rust_crate_refactor.md) lists the supported entry points, dependency direction and Rust API migrations. The [consensus module plan and implementation record](doc/consensus_module_plan.md) covers the PBFT voting crate, service families and FinalChain ownership.
 
 ## Objectives
 
