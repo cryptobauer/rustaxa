@@ -8,6 +8,7 @@
 
 pub mod bls;
 mod borrowed_memory;
+mod committed_reader;
 pub mod contracts;
 pub mod curve_precompiles;
 pub mod driver;
