@@ -132,6 +132,7 @@ LightHistoryApi makeLightHistoryApi(std::weak_ptr<AppBase> app) {
     db->CompactRange(DbStorage::Columns::dag_blocks_level, start_level, dag_level_end);
 #endif
   };
+#ifndef RUSTAXA_ENABLE
   api.state_prune_block_number = [app] {
     auto node = app.lock();
     if (!node) {
@@ -140,24 +141,12 @@ LightHistoryApi makeLightHistoryApi(std::weak_ptr<AppBase> app) {
     const auto kPruneBlocksToKeep = kDagExpiryLevelLimit + kMaxLevelsPerPeriod + 1;
     // prune state db only if we have more than 2*kPruneBlocksToKeep blocks
     const uint64_t kPruneStateDbThreshold = 1.5 * kPruneBlocksToKeep;
-#ifdef RUSTAXA_ENABLE
-    const auto query_api = node->getConsensusApplication()->queryClient();
-    if (!query_api) {
-      throw std::runtime_error("LIGHT_HISTORY_API_QUERY_UNAVAILABLE");
-    }
-    const auto last_blk_num = (*query_api)->consensus_query_final_chain_last_block_number();
-#else
     auto final_chain = node->getFinalChain();
     auto last_blk_num = final_chain->lastBlockNumber();
-#endif
     if (last_blk_num > kPruneStateDbThreshold) {
       auto prune_block_num = last_blk_num - kPruneStateDbThreshold;
-#ifdef RUSTAXA_ENABLE
-      if (!(*query_api)->consensus_query_final_chain_block_by_number(prune_block_num).found) {
-#else
       auto prune_block = final_chain->blockHeader(prune_block_num);
       if (!prune_block) {
-#endif
         return std::optional<uint64_t>{};
       }
       return std::optional<uint64_t>(prune_block_num);
@@ -169,12 +158,9 @@ LightHistoryApi makeLightHistoryApi(std::weak_ptr<AppBase> app) {
     if (!node) {
       throw std::runtime_error("LIGHT_HISTORY_API_APP_EXPIRED");
     }
-#ifdef RUSTAXA_ENABLE
-    node->getConsensusApplication()->pruneFinalChain(prune_block_num);
-#else
     node->getFinalChain()->prune(prune_block_num);
-#endif
   };
+#endif
   return api;
 }
 
@@ -353,6 +339,10 @@ void Light::clearHistory(PbftPeriod end_period, uint64_t dag_level_to_keep, bool
 }
 
 void Light::pruneStateDb() {
+  if (!history_api_.prune_state_db || !history_api_.state_prune_block_number) {
+    LOG(log_nf_) << "Concrete state pruning is unavailable. Retaining finalized state.";
+    return;
+  }
   auto prune_block_num = history_api_.state_prune_block_number();
   if (!prune_block_num) {
     LOG(log_nf_) << "Prune was done recently, skip state db pruning";

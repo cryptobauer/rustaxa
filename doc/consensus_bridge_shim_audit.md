@@ -52,8 +52,10 @@ include a generated bridge header.
 The production App opens `ProductionApplication` and uses its Rust execution owner for state queries, tracing,
 finalization, and recovery. The App scheduler borrows the process, signing, and transport ports. Historical
 fixtures create `ExternalEvmStateOwner` and bind a host port for StateAPI coverage. The light plugin uses the
-production Rust storage owner for consensus history pruning. The separate
-concrete-state pruning call requires a fixture StateAPI owner and reports an unavailable operation in production.
+production Rust storage owner for consensus history pruning. Rust light nodes retain concrete state. When
+concrete-state pruning is requested, the plugin reports that it is unavailable and continues startup. The
+historical StateAPI prune call remains for the staged-execution and poisoned-owner tests in
+`tests/rust/consensus/test_external_evm_port.cpp`.
 
 StateAPI epochs cross the existing leaf operations as plain scalars; discard
 borrows marker bytes without a new carrier or owned clone. Native execution
@@ -146,7 +148,7 @@ transport failure only.
 ## Guarded Exceptions
 
 - `consensus_application_run_storage_conformance_v1` is test-only while differential storage conformance requires the
-  versioned production-root transcript.
+  versioned historical-fixture transcript.
 - The upstream-owned StateAPI declaration/implementation contains exact concrete-root marker, projection, commit,
   discard, descriptor, query, trace, and prune operations guarded by `RUSTAXA_ENABLE`. They are physical leaves and may
   not grow into a CXX handle, facade, session, or publication authority.

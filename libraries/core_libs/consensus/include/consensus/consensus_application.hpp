@@ -132,7 +132,7 @@ class ConsensusApplication final {
   std::string trace(std::vector<state_api::EVMTransaction> state_transactions,
                     std::vector<state_api::EVMTransaction> transactions, EthBlockNumber block_number,
                     std::optional<state_api::Tracing> params = {}) const;
-  /** Prunes concrete state and native finalized indexes at one application operation boundary. */
+  /** Prunes concrete state in historical StateAPI fixtures. A production owner rejects this operation. */
   void pruneFinalChain(EthBlockNumber block_number) const;
 
   /** Returns one coherent application-root runtime status snapshot. */
