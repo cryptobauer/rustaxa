@@ -12,8 +12,6 @@ use rustaxa_types::codec::rlp::pbft::SignedPbftBlockRlp;
 use rustaxa_types::dag::DagBlock;
 use rustaxa_types::pbft::PbftBlockLink;
 use rustaxa_vdf::sortition::{self, LegacySortitionParams};
-use rustaxa_vdf::vdf::{Solution as VdfSolution, WesolowskiVdf};
-use rustaxa_vdf::verifier::WesolowskiVerifier;
 use rustaxa_vdf::{vdf_sortition, vrf};
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -125,9 +123,7 @@ pub use references::{
     validate_dag_verify_transaction_availability, validate_pivot_tips_metadata,
     verify_precheck_from_storage,
 };
-#[cfg(test)]
-use sortition_proof::LEGACY_VDF_MODULUS_ASCII_HEX;
-use sortition_proof::decode_vdf_sortition_payload;
+use rustaxa_vdf::vdf_sortition::decode_vdf_sortition_payload;
 pub use sortition_proof::{
     DagVdfSortitionBlockInput, DagVdfSortitionInput, DagVdfSortitionPayload,
     DagVdfSortitionVerification, construct_dag_vdf_message, construct_dag_vrf_input,

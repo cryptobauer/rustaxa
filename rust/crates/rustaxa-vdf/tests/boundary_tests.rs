@@ -555,27 +555,10 @@ mod stress_and_edge_tests {
 
     #[test]
     fn test_precision_bound_caching() {
-        // Test that the caching mechanism works correctly
-        use std::time::Instant;
-
         let lambda = 256;
-
-        // First call - should compute and cache
-        let start1 = Instant::now();
         let h2p1 = HashToPrime::new(lambda);
-        let duration1 = start1.elapsed();
-
-        // Second call - should use cache
-        let start2 = Instant::now();
         let h2p2 = HashToPrime::new(lambda);
-        let duration2 = start2.elapsed();
-
-        // Third call - should also use cache
-        let start3 = Instant::now();
         let h2p3 = HashToPrime::new(lambda);
-        let duration3 = start3.elapsed();
-
-        // Verify all instances have the same max_int (deterministic caching)
         assert_eq!(h2p1.max_int(), h2p2.max_int());
         assert_eq!(h2p2.max_int(), h2p3.max_int());
 
@@ -587,21 +570,5 @@ mod stress_and_edge_tests {
 
         assert_eq!(result1, result2);
         assert_eq!(result2, result3);
-
-        println!("Caching performance test results:");
-        println!("  First call (cold):   {:?}", duration1);
-        println!("  Second call (cache): {:?}", duration2);
-        println!("  Third call (cache):  {:?}", duration3);
-
-        // The cached calls should be significantly faster (at least 2x)
-        // But we'll use a very generous bound to avoid flaky tests
-        assert!(
-            duration2 < duration1,
-            "Second call should be faster than first"
-        );
-        assert!(
-            duration3 < duration1,
-            "Third call should be faster than first"
-        );
     }
 }

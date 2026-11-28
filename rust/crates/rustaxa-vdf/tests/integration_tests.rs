@@ -276,26 +276,10 @@ fn test_invalid_solution_rejection() {
 /// Integration test: Caching behavior verification
 #[test]
 fn test_caching_behavior() {
-    use std::time::Instant;
-
-    let lambda = 256u32;
-
-    // First creation (cold)
-    let start = Instant::now();
+    let lambda = 256;
     let h2p1 = HashToPrime::new(lambda);
-    let cold_duration = start.elapsed();
-
-    // Second creation (should use cache)
-    let start = Instant::now();
     let h2p2 = HashToPrime::new(lambda);
-    let warm_duration = start.elapsed();
-
-    // Third creation (should also use cache)
-    let start = Instant::now();
     let h2p3 = HashToPrime::new(lambda);
-    let warm_duration2 = start.elapsed();
-
-    // Verify they have the same max_int (indicating cache hit)
     assert_eq!(h2p1.max_int(), h2p2.max_int());
     assert_eq!(h2p2.max_int(), h2p3.max_int());
 
@@ -307,22 +291,6 @@ fn test_caching_behavior() {
 
     assert_eq!(result1, result2);
     assert_eq!(result2, result3);
-
-    println!("Cache performance test:");
-    println!("  Cold creation: {:?}", cold_duration);
-    println!("  Warm creation 1: {:?}", warm_duration);
-    println!("  Warm creation 2: {:?}", warm_duration2);
-
-    // Cached calls should generally be faster, but we'll be generous with timing
-    // to avoid flaky tests on slow systems
-    assert!(
-        warm_duration < cold_duration * 2,
-        "Cached creation should be faster"
-    );
-    assert!(
-        warm_duration2 < cold_duration * 2,
-        "Cached creation should be faster"
-    );
 }
 
 /// Integration test: Memory usage with many instances

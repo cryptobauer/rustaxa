@@ -237,11 +237,11 @@ fn dag_vdf_sortition_extracts_vrf_proof_from_block_rlp() {
 fn dag_vdf_sortition_verifies_matching_difficulty_and_solution() {
     let transactions = vec![h(2), h(3)];
     let difficulty = 4_u16;
-    let vdf = WesolowskiVdf::new(
+    let vdf = rustaxa_vdf::vdf::WesolowskiVdf::new(
         128,
         u32::from(difficulty),
         dag_vdf_test_input(&transactions),
-        LEGACY_VDF_MODULUS_ASCII_HEX.to_vec(),
+        rustaxa_vdf::vdf_sortition::legacy_vdf_modulus_ascii_hex().to_vec(),
     );
     let solution = WesolowskiProver::new(&vdf).prove(&CancellationToken::new());
     let block_rlp = dag_block_rlp_with_vdf(
@@ -321,4 +321,74 @@ fn dag_vdf_sortition_verifies_embedded_vrf_proof() {
 
     assert_eq!(result.vdf_status, DAG_VERIFY_VDF_STATUS_VALID);
     assert_eq!(result.difficulty, result.expected_difficulty);
+}
+
+#[test]
+fn precomputed_vrf_preserves_wire_fields_and_rejects_invalid_vote_counts() {
+    let difficulty = 4;
+    let payload = vdf_payload_rlp(difficulty, vec![0, 1], vec![]);
+    let vdf_payload = rustaxa_vdf::vdf_sortition::decode_vdf_sortition_payload(&payload).unwrap();
+    assert_eq!(vdf_payload.vdf_solution_proof, vec![0, 1]);
+    assert!(vdf_payload.vdf_solution_output.is_empty());
+
+    let input = DagVdfSortitionInput {
+        block_rlp: dag_block_with_vdf_payload(payload),
+        vdf_input: vec![1],
+        sortition_params: sortition_params_for_vdf_tests(difficulty),
+        vrf_output: [255; 64],
+        vrf_public_key: vec![],
+        vrf_input: vec![],
+        sender_eligible_vote_count: 1,
+        vdf_sortition_max_vote_count: 1,
+    };
+    for (sender, maximum) in [(0, 0), (u64::MAX, 1), (66, 1)] {
+        let result = verify_dag_vdf_sortition(DagVdfSortitionInput {
+            sender_eligible_vote_count: sender,
+            vdf_sortition_max_vote_count: maximum,
+            ..input.clone()
+        });
+        assert!(result.is_err());
+    }
+    let valid_params = input.sortition_params;
+    let standalone = rustaxa_vdf::vdf_sortition::verify_vdf_sortition(
+        &vdf_payload,
+        &input.vdf_input,
+        rustaxa_vdf::vdf_sortition::VdfSortitionVerifyConfig {
+            threshold_upper: valid_params.vrf.threshold_upper,
+            difficulty_min: valid_params.vdf.difficulty_min,
+            difficulty_max: valid_params.vdf.difficulty_max,
+            difficulty_stale: valid_params.vdf.difficulty_stale,
+            lambda_bound: valid_params.vdf.lambda_bound,
+        },
+        &input.vrf_output,
+        1,
+        1,
+    )
+    .unwrap();
+    let dag = verify_dag_vdf_sortition(input.clone()).unwrap();
+    assert_eq!(
+        standalone.vdf_status,
+        rustaxa_vdf::vdf_sortition::DAG_VERIFY_VDF_STATUS_INVALID
+    );
+    assert_eq!(dag.vdf_status, DAG_VERIFY_VDF_STATUS_INVALID);
+    assert_eq!(dag.expected_difficulty, standalone.expected_difficulty);
+    assert_eq!(dag.difficulty, standalone.difficulty);
+
+    let mut noncanonical = RlpStream::new_list(4);
+    noncanonical.append(&vdf_payload.vrf_proof.as_slice());
+    noncanonical.append(&vdf_payload.vdf_solution_proof);
+    noncanonical.append(&vdf_payload.vdf_solution_output);
+    noncanonical.append_raw(&[0x82, 0, 4], 1);
+    let block_rlp = dag_block_with_vdf_payload(noncanonical.out().to_vec());
+    assert!(
+        verify_dag_vdf_sortition(DagVdfSortitionInput {
+            block_rlp,
+            ..input.clone()
+        })
+        .is_err()
+    );
+
+    let mut small_range = input;
+    small_range.sortition_params.vrf.threshold_upper = 0;
+    assert!(verify_dag_vdf_sortition(small_range).is_err());
 }

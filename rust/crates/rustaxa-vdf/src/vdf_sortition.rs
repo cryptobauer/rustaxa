@@ -213,6 +213,22 @@ pub fn verify_vdf_sortition_with_modulus(
 
     let vote_count =
         normalize_vote_count(sender_eligible_vote_count, vdf_sortition_max_vote_count)?;
+    verify_with_normalized_votes(payload, vdf_input, config, vrf_output, vote_count, modulus)
+}
+
+/// Checks the submitted proof and difficulty against a precomputed VRF output.
+/// The caller supplies the normalized vote count and the protocol modulus.
+/// Invalid inputs or parameters return an error. A difficulty or proof mismatch
+/// returns an invalid status with the submitted and expected difficulties.
+pub fn verify_with_normalized_votes(
+    payload: &VdfSortitionPayload,
+    vdf_input: &[u8],
+    config: VdfSortitionVerifyConfig,
+    vrf_output: &[u8],
+    vote_count: u16,
+    modulus: &[u8],
+) -> Result<VdfSortitionVerifyResult> {
+    ensure!(!modulus.is_empty(), "VDF modulus cannot be empty");
     let vrf_threshold = threshold_from_vrf_output(vrf_output, vote_count)?;
     let expected_difficulty = calculate_vdf_sortition_difficulty(config, vrf_threshold)?;
     let mut status = DAG_VERIFY_VDF_STATUS_VALID;

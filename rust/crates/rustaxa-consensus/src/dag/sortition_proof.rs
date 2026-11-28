@@ -51,20 +51,7 @@ pub struct DagVdfSortitionVerification {
     pub expected_difficulty: u16,
 }
 
-/// Decoded VDF sortition payload embedded in a DAG block.
-///
-/// The canonical C++ payload is `[vrf_proof, vdf_solution_proof,
-/// vdf_solution_output, difficulty]`. The VRF proof is exposed separately for
-/// the application-owned key/VRF leaf, while the Wesolowski solution and
-/// difficulty are consumed by Rust-owned DAG VDF verification.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DagVdfSortitionPayload {
-    pub vrf_proof: [u8; 80],
-    pub vdf_solution_proof: Vec<u8>,
-    pub vdf_solution_output: Vec<u8>,
-    pub difficulty: u16,
-}
-
+pub use rustaxa_vdf::vdf_sortition::VdfSortitionPayload as DagVdfSortitionPayload;
 /// Inputs for constructing and verifying DAG VDF data directly from block RLP.
 ///
 /// `DagManager` verifies VDF sortition by:
@@ -153,43 +140,41 @@ pub fn verify_dag_vdf_sortition(
         });
     }
 
-    let normalized_vote_count = normalized_vdf_vote_count(
+    let votes = normalized_vdf_vote_count(
         input.sender_eligible_vote_count,
         input.vdf_sortition_max_vote_count,
     )?;
-    let threshold = threshold_from_vrf_output(&input.vrf_output, normalized_vote_count);
-    let expected_difficulty =
-        calculate_vdf_sortition_difficulty(input.sortition_params, threshold)?;
-
-    if payload.difficulty != expected_difficulty {
-        return Ok(DagVdfSortitionVerification {
-            vdf_status: DAG_VERIFY_VDF_STATUS_INVALID,
-            difficulty: payload.difficulty,
-            expected_difficulty,
-        });
-    }
-
-    let solution = VdfSolution {
-        first: payload.vdf_solution_proof,
-        second: payload.vdf_solution_output,
-    };
-    let vdf = WesolowskiVdf::new(
-        u32::from(input.sortition_params.vdf.lambda_bound),
-        u32::from(payload.difficulty),
-        input.vdf_input,
-        LEGACY_VDF_MODULUS_ASCII_HEX.to_vec(),
+    let params = input.sortition_params;
+    ensure!(
+        params.vdf.difficulty_max >= params.vdf.difficulty_min,
+        "VDF difficulty max must be greater than or equal to min"
     );
-    let verifier = WesolowskiVerifier::new(&vdf);
-    let vdf_status = if verifier.verify(&solution) {
-        DAG_VERIFY_VDF_STATUS_VALID
-    } else {
-        DAG_VERIFY_VDF_STATUS_INVALID
-    };
-
+    ensure!(
+        params.vrf.threshold_upper > params.vdf.difficulty_max - params.vdf.difficulty_min,
+        "VDF threshold upper must cover the difficulty range"
+    );
+    let result = vdf_sortition::verify_with_normalized_votes(
+        &payload,
+        &input.vdf_input,
+        vdf_sortition::VdfSortitionVerifyConfig {
+            threshold_upper: params.vrf.threshold_upper,
+            difficulty_min: params.vdf.difficulty_min,
+            difficulty_max: params.vdf.difficulty_max,
+            difficulty_stale: params.vdf.difficulty_stale,
+            lambda_bound: params.vdf.lambda_bound,
+        },
+        &input.vrf_output,
+        votes,
+        vdf_sortition::legacy_vdf_modulus_ascii_hex(),
+    )?;
     Ok(DagVdfSortitionVerification {
-        vdf_status,
-        difficulty: payload.difficulty,
-        expected_difficulty,
+        vdf_status: if result.vdf_status == vdf_sortition::DAG_VERIFY_VDF_STATUS_VALID {
+            DAG_VERIFY_VDF_STATUS_VALID
+        } else {
+            DAG_VERIFY_VDF_STATUS_INVALID
+        },
+        difficulty: result.difficulty,
+        expected_difficulty: result.expected_difficulty,
     })
 }
 
@@ -262,32 +247,6 @@ fn decode_dag_vdf_sortition_payload(block_rlp: &[u8]) -> Result<DagVdfSortitionP
     decode_vdf_sortition_payload(&block.vdf)
 }
 
-pub(super) fn decode_vdf_sortition_payload(vdf_rlp: &[u8]) -> Result<DagVdfSortitionPayload> {
-    const VDF_SORTITION_FIELD_COUNT: usize = 4;
-    const VRF_PROOF_BYTES: usize = 80;
-
-    let rlp = Rlp::new(vdf_rlp);
-    ensure!(
-        rlp.item_count()? == VDF_SORTITION_FIELD_COUNT,
-        "invalid DAG VDF sortition field count"
-    );
-
-    let proof_bytes = rlp.at(0)?.data()?;
-    ensure!(
-        proof_bytes.len() == VRF_PROOF_BYTES,
-        "invalid DAG VDF VRF proof length"
-    );
-    let mut vrf_proof = [0_u8; VRF_PROOF_BYTES];
-    vrf_proof.copy_from_slice(proof_bytes);
-
-    Ok(DagVdfSortitionPayload {
-        vrf_proof,
-        vdf_solution_proof: rlp.val_at(1)?,
-        vdf_solution_output: rlp.val_at(2)?,
-        difficulty: rlp.val_at(3)?,
-    })
-}
-
 fn normalized_vdf_vote_count(vote_count: u64, total_vote_count: u64) -> Result<u16> {
     const VOTES_PROPORTION: u64 = 1000;
 
@@ -305,67 +264,3 @@ fn normalized_vdf_vote_count(vote_count: u64, total_vote_count: u64) -> Result<u
     );
     Ok(normalized as u16)
 }
-
-fn threshold_from_vrf_output(vrf_output: &[u8; 64], vote_count: u16) -> u16 {
-    const MINSTD_RAND_MULTIPLIER: u16 = 48271;
-
-    let mut threshold = (u16::from(vrf_output[1]) << 8) | u16::from(vrf_output[0]);
-    if vote_count > 1 {
-        let mut min_threshold = threshold;
-        let mut threshold_candidate = threshold;
-        for _ in 1..vote_count {
-            threshold_candidate = threshold_candidate.wrapping_mul(MINSTD_RAND_MULTIPLIER);
-            if threshold_candidate < min_threshold {
-                min_threshold = threshold_candidate;
-            }
-        }
-        threshold = min_threshold;
-    }
-    threshold
-}
-
-fn calculate_vdf_sortition_difficulty(
-    params: crate::sortition::SortitionParams,
-    threshold: u16,
-) -> Result<u16> {
-    const THRESHOLD_CORRECTION: u32 = 10;
-
-    ensure!(
-        params.vdf.difficulty_max >= params.vdf.difficulty_min,
-        "VDF difficulty max must be greater than or equal to min"
-    );
-    let number_of_difficulties =
-        u32::from(params.vdf.difficulty_max - params.vdf.difficulty_min) + 1;
-    ensure!(
-        number_of_difficulties != 0,
-        "VDF difficulty range cannot be empty"
-    );
-    ensure!(
-        u32::from(params.vrf.threshold_upper) >= number_of_difficulties,
-        "VDF threshold upper must cover the difficulty range"
-    );
-
-    let corrected_threshold = u32::from(threshold) * THRESHOLD_CORRECTION;
-    if corrected_threshold >= u32::from(params.vrf.threshold_upper) {
-        Ok(params.vdf.difficulty_stale)
-    } else {
-        let bucket_width = u32::from(params.vrf.threshold_upper) / number_of_difficulties;
-        ensure!(
-            bucket_width != 0,
-            "VDF difficulty bucket width cannot be zero"
-        );
-        Ok(params.vdf.difficulty_min + (corrected_threshold / bucket_width) as u16)
-    }
-}
-
-/// Legacy VDF modulus bytes used by C++ `VdfSortition`.
-///
-/// C++ defines the modulus as `dev::asBytes("<hex text>")`, which preserves
-/// the ASCII hex characters instead of decoding them into binary. Production
-/// parity therefore requires using these exact 256 bytes until the VDF/VRF
-/// module contract is deliberately migrated.
-pub(super) const LEGACY_VDF_MODULUS_ASCII_HEX: &[u8] =
-    b"3d1055a514e17cce1290ccb5befb256b00b8aac664e39e754466fcd631004c9e23d16f23\
-      9aee2a207e5173a7ee8f90ee9ab9b6a745d27c6e850e7ca7332388dfef7e5bbe6267d1f7\
-      9f9330e44715b3f2066f903081836c1c83ca29126f8fdc5f5922bf3f9ddb4540171691ac\
-      cc1ef6a34b2a804a18159c89c39b16edee2ede35";

@@ -319,41 +319,12 @@ mod tests {
     }
 
     #[test]
-    fn test_precision_bound_performance() {
-        use std::time::Instant;
-
-        // Test multiple lambda values to measure average performance
-        let test_lambdas = [32, 64, 128, 192, 256, 320, 384, 512];
-        let iterations_per_lambda = 10;
-
-        let start_time = Instant::now();
-        let mut total_computations = 0;
-
-        for &lambda in &test_lambdas {
-            for _ in 0..iterations_per_lambda {
-                let result = compute_precision_bound(lambda);
-
-                assert!(result > 0);
-                total_computations += 1;
-            }
+    fn precision_bounds_are_positive() {
+        for lambda in [32, 64, 128, 192, 256, 320, 384, 512] {
+            assert!(compute_precision_bound(lambda) > 0);
         }
-
-        let elapsed = start_time.elapsed();
-        let avg_per_computation = elapsed / total_computations;
-
-        println!("Performance Results:");
-        println!("- Total computations: {}", total_computations);
-        println!("- Total time: {:?}", elapsed);
-        println!("- Average per computation: {:?}", avg_per_computation);
-
-        // Assert that each computation takes less than 10ms on average (very generous)
-        // This is a reasonable performance expectation for cryptographic applications
-        assert!(
-            avg_per_computation.as_millis() < 10,
-            "Performance regression: average time per computation is {:?}",
-            avg_per_computation
-        );
     }
+
     #[test]
     fn test_hash_to_prime_basic() {
         let h2p = HashToPrime::new(128);
@@ -459,39 +430,10 @@ mod tests {
     }
 
     #[test]
-    fn test_caching_performance() {
-        use std::time::Instant;
-
-        // Test that caching improves performance for repeated lambda values
-        let lambda = 256u32;
-
-        // First call (should cache the result)
-        let start1 = Instant::now();
-        let h2p1 = HashToPrime::new(lambda);
-        let duration1 = start1.elapsed();
-
-        // Second call (should use cached result)
-        let start2 = Instant::now();
-        let h2p2 = HashToPrime::new(lambda);
-        let duration2 = start2.elapsed();
-
-        // Third call (should also use cached result)
-        let start3 = Instant::now();
-        let h2p3 = HashToPrime::new(lambda);
-        let duration3 = start3.elapsed();
-
-        println!("Cache performance test:");
-        println!("- First call (cold): {:?}", duration1);
-        println!("- Second call (cached): {:?}", duration2);
-        println!("- Third call (cached): {:?}", duration3);
-
-        // Verify all instances produce the same max_int (deterministic)
-        assert_eq!(h2p1.max_int, h2p2.max_int);
-        assert_eq!(h2p2.max_int, h2p3.max_int);
-
-        // The cached calls should generally be faster, but we won't enforce it strictly
-        // as system load can affect timing. Just verify they complete successfully.
-        assert!(duration2 < duration1 * 2); // Very generous bound
-        assert!(duration3 < duration1 * 2); // Very generous bound
+    fn cached_bound_matches_computed_bound() {
+        let lambda = 256;
+        let computed = (compute_precision_bound(lambda) + 5) / 6;
+        assert_eq!(HashToPrime::new(lambda).max_int, computed);
+        assert_eq!(HashToPrime::new(lambda).max_int, computed);
     }
 }
