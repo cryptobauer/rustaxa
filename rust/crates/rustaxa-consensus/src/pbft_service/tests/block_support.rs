@@ -176,6 +176,13 @@ pub(super) fn dynamic_lambda_fact(finalized_period: u64) -> PbftDynamicLambdaFac
 }
 
 pub(super) fn dag_service(storage: Arc<Storage>) -> DagTransactionService {
+    dag_service_with_genesis(storage, H256::repeat_byte(1))
+}
+
+pub(super) fn dag_service_with_genesis(
+    storage: Arc<Storage>,
+    genesis_hash: H256,
+) -> DagTransactionService {
     DagTransactionService::restore(
         storage,
         DagTransactionServiceConfig {
@@ -191,7 +198,7 @@ pub(super) fn dag_service(storage: Arc<Storage>) -> DagTransactionService {
                 proposal_dag_gas_limit: 1_000_000,
             },
             dag: DagServiceConfig {
-                genesis_hash: H256::repeat_byte(1),
+                genesis_hash,
                 dag_expiry_limit: 32,
                 max_levels_per_period: 100,
             },

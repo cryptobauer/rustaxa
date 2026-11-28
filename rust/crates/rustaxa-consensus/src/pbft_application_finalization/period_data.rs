@@ -296,17 +296,12 @@ pub(crate) fn build_certified_application_finalization_request(
         .map(|payload| encode_finalized_dag_bundle(&payload.storage.blocks))
         .transpose()?
         .unwrap_or_else(|| vec![0x80]);
-    let transactions: Vec<Vec<u8>> = hydrated
-        .as_ref()
-        .map(|payload| {
-            payload
-                .storage
-                .transactions
-                .iter()
-                .map(|tx| tx.tx_rlp.clone())
-                .collect::<Vec<_>>()
-        })
-        .unwrap_or_default();
+    let mut transactions = hydrated
+        .into_iter()
+        .flat_map(|payload| payload.storage.transactions)
+        .map(|tx| LegacyTransactionEnvelope::decode(&tx.tx_rlp))
+        .collect::<Result<Vec<_>>>()?;
+    crate::pbft_execution_validation::order_finalized_transactions(&mut transactions)?;
 
     let pillar_bundle = if block.item_count()? == 9 {
         let extra = Rlp::new(block.at(7)?.data()?);
@@ -339,7 +334,7 @@ pub(crate) fn build_certified_application_finalization_request(
     period.append_raw(&dag_bundle, 1);
     period.begin_list(transactions.len());
     for tx in transactions {
-        period.append_raw(&tx, 1);
+        period.append_raw(&tx.rlp, 1);
     }
     if let Some(bundle) = pillar_bundle {
         period.append_raw(&bundle, 1);

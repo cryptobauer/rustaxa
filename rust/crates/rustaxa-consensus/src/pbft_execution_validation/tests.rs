@@ -41,12 +41,16 @@ fn signed_transaction(nonce: u64) -> LegacyTransactionEnvelope {
 }
 
 fn signed_transaction_for_chain(nonce: u64, chain_id: u64) -> LegacyTransactionEnvelope {
+    signed_transfer(1, nonce, chain_id, 1)
+}
+
+fn signed_transfer(signer: u8, nonce: u64, chain_id: u64, value: u64) -> LegacyTransactionEnvelope {
     let fields = |out: &mut RlpStream| {
         out.append(&nonce)
             .append(&1_u64)
             .append(&100_000_u64)
             .append(&[2_u8; 20].as_slice())
-            .append(&1_u64)
+            .append(&value)
             .append_empty_data();
     };
     let mut unsigned = RlpStream::new_list(if chain_id == 0 { 6 } else { 9 });
@@ -54,7 +58,7 @@ fn signed_transaction_for_chain(nonce: u64, chain_id: u64) -> LegacyTransactionE
     if chain_id != 0 {
         unsigned.append(&chain_id).append(&0_u8).append(&0_u8);
     }
-    let key = SigningKey::from_slice(&[1; 32]).unwrap();
+    let key = SigningKey::from_slice(&[signer; 32]).unwrap();
     let (sig, recovery) = key
         .sign_prehash_recoverable(&hash(&unsigned.out()))
         .unwrap();
@@ -408,5 +412,67 @@ fn execution_authority_requires_bound_complete_report() {
         ValidatedPbftExecution::from_report(request, unavailable)
             .unwrap()
             .is_none()
+    );
+}
+
+#[test]
+fn signed_two_block_fixture_uses_cpp_finalization_order() -> Result<()> {
+    let mut block = Vec::new();
+    let mut dag = Vec::new();
+    let mut lookups = Vec::new();
+    let mut hashes = BTreeMap::new();
+    for line in include_str!("../../tests/fixtures/finalization_order/signed-inputs.txt").lines() {
+        let (label, hex) = line.split_once(" RLP ").unwrap();
+        let bytes = (0..hex.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&hex[i..i + 2], 16))
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        let hash = H256(hash(&bytes));
+        match label.split_whitespace().next().unwrap() {
+            "PBFT" => block = bytes,
+            "DAG" => dag.push(DagSyncBlockRlp {
+                hash,
+                block_rlp: bytes,
+            }),
+            name => {
+                hashes.insert(name, hash);
+                lookups.push(PbftExecutionTransactionLookup::Included { hash, rlp: bytes });
+            }
+        }
+    }
+    let snapshot = PbftExecutionSnapshot::new(block, dag, lookups, vec![], &context(), limits())?;
+    assert_eq!(
+        snapshot
+            .transactions()
+            .iter()
+            .map(|tx| tx.hash)
+            .collect::<Vec<_>>(),
+        ["B1", "A1", "A2"].map(|name| hashes[name])
+    );
+    Ok(())
+}
+
+#[test]
+fn finalization_order_keeps_nonce_ties_and_emits_each_group_at_its_last_position() {
+    let inputs = [
+        (1, 3),
+        (2, 2),
+        (3, 1),
+        (1, 1),
+        (2, 1),
+        (1, 1),
+        (3, 1),
+        (1, 4),
+    ];
+    let mut transactions: Vec<_> = inputs
+        .into_iter()
+        .enumerate()
+        .map(|(index, (account, nonce))| signed_transfer(account, nonce, 841, index as u64))
+        .collect();
+    let original: Vec<_> = transactions.iter().map(|tx| tx.hash).collect();
+    order_finalized_transactions(&mut transactions).unwrap();
+    assert_eq!(
+        transactions.iter().map(|tx| tx.hash).collect::<Vec<_>>(),
+        [2, 4, 1, 6, 3, 5, 0, 7].map(|i| original[i])
     );
 }

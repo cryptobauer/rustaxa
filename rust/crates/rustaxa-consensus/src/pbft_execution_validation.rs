@@ -3,7 +3,10 @@
 //! Input construction checks structure and identity. It grants no execution,
 //! vote, storage or publication authority.
 
+mod ordering;
 mod snapshot;
+
+pub(crate) use ordering::order_finalized_transactions;
 
 use std::{
     collections::{BTreeMap, BTreeSet},

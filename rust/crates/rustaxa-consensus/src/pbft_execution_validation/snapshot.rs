@@ -3,7 +3,7 @@
 use super::*;
 
 impl PbftExecutionSnapshot {
-    /// Copies one trusted lookup epoch in first-occurrence DAG order.
+    /// Resolves unique DAG references and orders included transactions for finalization.
     /// Missing bytes remain unavailable and cannot be silently omitted.
     pub fn new(
         block_rlp: Vec<u8>,
@@ -168,6 +168,7 @@ impl PbftExecutionSnapshot {
                 }
             }
         }
+        order_finalized_transactions(&mut transactions)?;
         let expected_votes: Vec<H256> = Rlp::new(&block_rlp).list_at(6)?;
         let mut vote_hashes = Vec::new();
         for vote in &reward_votes {

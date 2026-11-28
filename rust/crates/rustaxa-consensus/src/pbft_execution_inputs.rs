@@ -50,6 +50,7 @@ pub(crate) struct PbftCandidateInputs {
     dag: Vec<DagSyncBlockRlp>,
     lookups: Vec<PbftExecutionTransactionLookup>,
     finalized_payloads: Vec<(H256, Vec<u8>)>,
+    supplied_order: Option<Vec<H256>>,
     prior: ConcreteStateIdentity,
     previous_pbft_hash: H256,
     pbft_head_rlp: Vec<u8>,
@@ -93,14 +94,24 @@ impl PbftCandidateInputs {
                 "PBFT_INPUT_CAPTURE_CONTEXT_MISMATCH".into(),
             ));
         }
-        PbftExecutionSnapshot::new(
+        let snapshot = PbftExecutionSnapshot::new(
             self.block_rlp,
             self.dag,
             self.lookups,
             rewards,
             context,
             limits,
-        )
+        )?;
+        if let Some(order) = self.supplied_order
+            && !order
+                .into_iter()
+                .eq(snapshot.transactions().iter().map(|tx| tx.hash))
+        {
+            return Err(PbftExecutionInputError::InvalidStructure(
+                "transaction order differs from finalized DAG order".into(),
+            ));
+        }
+        Ok(snapshot)
     }
 }
 
@@ -276,14 +287,14 @@ impl DagTransactionService {
                     })
                 })
                 .collect::<Result<Vec<_>>>()?;
-            let ordered = transactions
-                .iter()
-                .map(|tx| tx.as_raw())
-                .collect::<Vec<_>>();
-            let by_hash: std::collections::HashMap<_, _> = ordered
-                .iter()
-                .map(|&bytes| (input_hash(bytes), bytes))
-                .collect();
+            let mut ordered = Vec::with_capacity(transactions.item_count()?);
+            let mut by_hash = std::collections::HashMap::with_capacity(ordered.capacity());
+            for tx in transactions.iter() {
+                let bytes = tx.as_raw();
+                let hash = input_hash(bytes);
+                ordered.push(hash);
+                by_hash.insert(hash, bytes);
+            }
             if by_hash.len() != ordered.len() {
                 return Err(
                     SyncedCertificateRejected("duplicate ordered transaction".into()).into(),
@@ -364,23 +375,12 @@ impl DagTransactionService {
             PbftInputCapture::Ready(data) => data,
             PbftInputCapture::Unavailable(reason) => return unavailable(reason),
         };
-        if let Some((ordered, _)) = supplied_transactions {
-            let actual = lookups.iter().filter_map(|lookup| match lookup {
-                PbftExecutionTransactionLookup::Included { rlp, .. } => Some(rlp.as_slice()),
-                _ => None,
-            });
-            if !ordered.into_iter().eq(actual) {
-                return Err(SyncedCertificateRejected(
-                    "transaction order differs from the certified DAG".into(),
-                )
-                .into());
-            }
-        }
         Ok(PbftInputCapture::Ready(PbftCandidateInputs {
             block_rlp: block_rlp.to_vec(),
             dag: blocks,
             lookups,
             finalized_payloads,
+            supplied_order: supplied_transactions.map(|(order, _)| order),
             prior: ConcreteStateIdentity {
                 period: prior_period.into(),
                 state_root: header.state_root.0,

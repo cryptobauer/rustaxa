@@ -42,6 +42,7 @@ mod chain;
 mod finalization_advancement;
 mod finalization_plan;
 mod finalization_reward_votes;
+mod finalized_order;
 mod lifecycle;
 mod pillar;
 mod proposal_admission;
