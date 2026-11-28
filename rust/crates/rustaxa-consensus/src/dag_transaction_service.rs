@@ -7,14 +7,7 @@
 //! while FFI-shaped task methods move into native owners; no guard may cross CXX
 //! or an external executor boundary.
 
-use crate::dag::{
-    DAG_VERIFY_DPOS_STATUS_NOT_CHECKED, DagBlockStorageLookup, DagDposAuthorizationFacts,
-    DagHashStorageLookup, DagNonFinalizedSyncStoragePayload, DagPersistenceCounters,
-    DagPivotTipsValidation, DagSyncBlockRlp, DagTransactionStorageLookup,
-    DagVdfSortitionBlockInput, dag_block_transaction_hashes, dag_manager_block_from_rlp,
-    plan_non_finalized_transaction_query, verify_dag_vdf_sortition_from_block,
-};
-use crate::dag_service::{
+use crate::dag::service::{
     DagAddBlockPreparedTransaction, DagAddBlockSession, DagAddBlockStoredPlan,
     DagProposerAddBlockReport, DagProposerFinalChainFactsPreparation,
     DagProposerFinalChainFactsSnapshot, DagProposerSessionBeginInput, DagProposerSessionStep,
@@ -22,6 +15,13 @@ use crate::dag_service::{
     DagProposerVrfReport, DagRuntimeNonFinalizedSyncPayload, DagService, DagServiceConfig,
     DagServiceGuard, DagVerifyBlockAuthorizationPreparation, DagVerifyBlockAuthorizationSnapshot,
     DagVerifyBlockGasReport, DagVerifyBlockSessionInput, DagVerifyBlockSessionStep,
+};
+use crate::dag::{
+    DAG_VERIFY_DPOS_STATUS_NOT_CHECKED, DagBlockStorageLookup, DagDposAuthorizationFacts,
+    DagHashStorageLookup, DagNonFinalizedSyncStoragePayload, DagPersistenceCounters,
+    DagPivotTipsValidation, DagSyncBlockRlp, DagTransactionStorageLookup,
+    DagVdfSortitionBlockInput, dag_block_transaction_hashes, dag_manager_block_from_rlp,
+    plan_non_finalized_transaction_query, verify_dag_vdf_sortition_from_block,
 };
 use crate::final_chain::FinalChain;
 use crate::sortition::{

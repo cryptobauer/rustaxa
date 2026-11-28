@@ -24,7 +24,7 @@ use crate::dag::{
     DagProposerFrontierFacts, ensure_proposal_period_mapping, save_dag_block_to_storage,
 };
 
-use crate::dag_service::{
+use crate::dag::service::{
     DagProposerObservation, DagProposerRetryState, DagProposerSession, DagProposerSessionAction,
     DagProposerSessionBeginInput, DagProposerTransactionObservation, DagVerifyBlockSession,
     DagVerifyBlockSessionAction,

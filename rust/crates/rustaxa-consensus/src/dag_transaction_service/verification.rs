@@ -67,7 +67,7 @@ impl DagTransactionService {
                 && session.proposal_period == proposal_period
                 && matches!(
                     session.action,
-                    crate::dag_service::DagVerifyBlockSessionAction::Gas
+                    crate::dag::service::DagVerifyBlockSessionAction::Gas
                 )
         }))
     }

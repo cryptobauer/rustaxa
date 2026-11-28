@@ -1,7 +1,8 @@
-//! Deterministic DAG graph state, proposal policy, and block verification.
+//! DAG graph state, proposal policy, block verification, and the runtime service.
 //!
 //! The graph tracks canonical block hashes and reference metadata. Storage
 //! helpers resolve durable inputs and prepare publication effects for the service.
+//! The service owns the live graph and the verification and proposer cursors.
 
 use anyhow::{Context, Result, bail, ensure};
 use ethereum_types::H256;
@@ -26,6 +27,7 @@ mod proposer_attempt;
 mod proposer_eligibility;
 mod proposer_policy;
 mod references;
+pub(crate) mod service;
 mod sortition_proof;
 mod state_finalization;
 mod state_views;

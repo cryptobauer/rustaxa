@@ -11,7 +11,6 @@ pub mod consensus_query_api;
 pub mod consensus_state_actions;
 pub mod consensus_value_proposal;
 pub mod dag;
-pub(crate) mod dag_service;
 pub(crate) mod dag_transaction_service;
 pub(crate) mod dpos_reward_graph;
 mod execution_configuration;
@@ -101,7 +100,8 @@ pub use consensus_value_proposal::{
     ConsensusUnsignedValueProposal, ConsensusValueProposalAction, ConsensusValueProposalInput,
     complete_value_proposal_signing, compose_value_proposal, prepare_value_proposal_signing,
 };
-pub use dag_service::DagServiceConfig;
+pub(crate) use dag::service as dag_service;
+pub use dag::service::DagServiceConfig;
 pub use dag_transaction_service::{
     DagAnchors, DagGhostPathRoot, DagGraphView, DagLevelHashes, DagNonFinalizedIndex,
     DagNonFinalizedSummary, DagRuntimeStatus, DagTransactionServiceConfig,
