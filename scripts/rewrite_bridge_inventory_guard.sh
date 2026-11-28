@@ -457,7 +457,7 @@ check_budget_ratchet() {
   audit_file="$1"
   base_audit_file="$2"
   ratchet_failed=0
-  for metric in bridge_lines shim_lines cxx_functions cxx_carriers cxx_handles shim_directories \
+  for metric in bridge_lines shim_lines cxx_functions cxx_callbacks cxx_carriers cxx_handles shim_directories \
     granular_flags partial_service_factories compatibility_constructor_calls non_test_cpp_consumers; do
     current="$(extract_surface_budget "$metric" "$audit_file")"
     if ! base="$(extract_surface_budget "$metric" "$base_audit_file" 2>/dev/null)"; then
@@ -530,6 +530,7 @@ check_surface_budgets() {
     awk '$2 != "total" { total += $1 } END { print total + 0 }')"
   shim_lines="$(count_shim_source_lines "$shim_root")" || return 1
   cxx_functions="$(count_cxx_function_declarations "$ffi_file")"
+  cxx_callbacks="$(python3 "$inventory_parser" ffi-callback-count "$ffi_file")"
   cxx_carriers="$(count_cxx_carriers "$ffi_file")"
   cxx_handles="$(count_cxx_opaque_handles "$ffi_file")"
   shim_directories="$(extract_shim_directories "$shim_root" | wc -l)"
@@ -546,6 +547,7 @@ check_surface_budgets() {
   check_surface_metric bridge_lines "$bridge_lines" "$audit_file"
   check_surface_metric shim_lines "$shim_lines" "$audit_file"
   check_surface_metric cxx_functions "$cxx_functions" "$audit_file"
+  check_surface_metric cxx_callbacks "$cxx_callbacks" "$audit_file"
   check_surface_metric cxx_carriers "$cxx_carriers" "$audit_file"
   check_surface_metric cxx_handles "$cxx_handles" "$audit_file"
   check_surface_metric shim_directories "$shim_directories" "$audit_file"

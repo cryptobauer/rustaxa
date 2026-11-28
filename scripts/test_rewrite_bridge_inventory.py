@@ -35,6 +35,8 @@ class InventoryTests(unittest.TestCase):
         ''')
         self.assertEqual([name for name, _ in inventory.ffi_functions(module)],
                          ["private_export", "public_export", "unsafe_export", "factory", "method", "borrowed"])
+        self.assertEqual([name for name, _ in inventory.ffi_functions(module, "C++")],
+                         ["callback", "public_callback"])
         self.assertEqual(inventory.ffi_method_receivers(module), {"method": "Owner"})
         self.assertIn("type Callback;", module)
         self.assertIn("struct Shared", module)
@@ -156,7 +158,7 @@ class InventoryTests(unittest.TestCase):
                  for name in ("first", "second", "third")]
         rows += ["## Partial-Service Factory Inventory", "## Test-Only CXX Export Allowlist",
                  "## Checked Surface Budgets"]
-        metrics = dict(bridge_lines=27, shim_lines=0, cxx_functions=3, cxx_carriers=3,
+        metrics = dict(bridge_lines=27, shim_lines=0, cxx_functions=3, cxx_callbacks=0, cxx_carriers=3,
                        cxx_handles=3, shim_directories=0, granular_flags=0,
                        partial_service_factories=0, compatibility_constructor_calls=0,
                        non_test_cpp_consumers=1)

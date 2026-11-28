@@ -41,6 +41,7 @@ include a generated bridge header.
 | `bridge_lines` | 4490 |
 | `shim_lines` | 0 |
 | `cxx_functions` | 72 |
+| `cxx_callbacks` | 21 |
 | `cxx_carriers` | 120 |
 | `cxx_handles` | 7 |
 | `shim_directories` | 0 |
@@ -173,3 +174,34 @@ git diff --check
 
 Every live handle, module, factory, shim directory, and non-test consumer must appear exactly once in the applicable
 table. Delete its row in the same change that deletes the surface.
+
+## Reduction review at `14468cd6d`
+
+The guard counts 4,490 Rust bridge lines, 72 functions exported from Rust, 120 carriers and seven opaque handles.
+Its zero shim-line result applies to the consensus shim directory. The network facade alone has 1,192 C++
+implementation lines and a 655-line header. The 30 Rust-mode tarcap handler headers and sources add 1,771 lines.
+The guard also excludes the native-config crate and counts direct generated-header consumers only. Track release
+exports, test-only exports, reverse C++ calls and handwritten adapter lines on both sides when measuring a change.
+
+| Order | Change | What can be removed | Required evidence |
+| --- | --- | --- | --- |
+| 1 | Return terminal vote-packet results from Rust. Keep the detailed per-vote decisions in their Rust owner. | Four C++ methods currently reconstruct counts and first-error status. Two also interpret a pillar error string. Replace the PBFT and pillar per-member CXX carriers with packet totals and the ordered slashing work the host must execute. Candidate unused C++ fields include PBFT mark-known and gossip flags and pillar conflict hashes. | Compare single and bundled packets, mixed acceptance and duplicates, first-error precedence, malicious classification, exact egress bytes, ordered slashing, and source-scoped effect acknowledgements. Preserve the lane lock across physical execution. |
+| 2 | Move historical clients to explicit test wiring, then retire the historical backend one caller family at a time. | The standalone historical StateAPI owner and its header total 651 C++ lines. Its Rust external-EVM adapter adds 351. These files alone account for 1,002 lines before mixed host methods, carriers and backend branches. Test gating reduces the shipping surface first. Source deletion follows replacement coverage. | Use a seeded qualified pair for network and public-query cases. Preserve StateAPI return bytes, discard/epoch and restart assertions at the owner that implements them. Preserve the storage differential transcript. Build and exercise both release and fixture compositions. |
+| 3 | Narrow transaction submission to signed bytes once historical admission policy has a test owner. | C++ currently supplies five policy/head fields for historical submission. Production already derives them under its mutation guard. Remove those fields from public submission and network transaction input, with their C++ setup and Rust conversions. | Verify submission and network ingress at a changing head, fee and chain checks, duplicate handling, slashing submission and transaction observation. |
+| 4 | Migrate public read clients by endpoint family. Start with a family whose last C++ formatter can move in the same change. | The query declaration and conversion files total 1,336 Rust lines. Their 33 named query operations serve RPC, GraphQL, stats, plugins and network clients. A migrated endpoint saves a carrier only after the final consumer releases it. | Compare external responses for current and historical blocks, missing data and errors. Exercise shared GraphQL and RPC reads and repeat current-height block, balance and receipt checks after restart. |
+
+For the first slice, compare the four adjacent [vote facade methods](../libraries/core_libs/network/src/consensus_network_api.cpp)
+with the [Rust member conversions](../rust/crates/rustaxa-bridge/src/network/votes.rs). The single-vote handler can
+advance peer height and relay the original signed packet. The bundle handler relays the bytes selected by Rust.
+Preserve both behaviors. Peer snapshots, socket sends, disconnects, cache updates and executor acknowledgements still
+have C++ owners. A broader transport reduction requires migrating those owners or keeping a narrow physical executor.
+
+The [historical factory](../libraries/core_libs/consensus/src/application/consensus_application.cpp) opens StateAPI.
+The [production factory](../libraries/app/src/production_consensus_application.cpp) opens the qualified Rust owner.
+Native network tests, the external-EVM tests, and the storage conformance runner still need historical construction
+or its bridge. The production integration fixture already has feature-gated exports. Fresh production startup and
+operator rebuild are separate roadmap decisions. Neither is a prerequisite for using a seeded production pair in tests.
+
+The production process still supplies interruptible wait/stop, wallet signing and VRF proofs, and tarcap transport.
+Remove these reverse calls as their physical owners move. Preserve independent query and network client lifetimes.
+For each slice, compare release and test surfaces and lower the inventory budget after verifying the last caller.

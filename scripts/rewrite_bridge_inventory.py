@@ -241,8 +241,8 @@ def cxx_module(source: str) -> str:
     return "\n".join(bodies)
 
 
-def ffi_functions(module: str) -> list[tuple[str, str]]:
-    """Return every CXX Rust function name and its complete declaration.
+def ffi_functions(module: str, language: str = "Rust") -> list[tuple[str, str]]:
+    """Return the declarations implemented in the selected language.
 
     Declarations are collected through their terminating semicolon, preserving
     overloads as separate records. A missing semicolon is a hard parse error.
@@ -259,7 +259,7 @@ def ffi_functions(module: str) -> list[tuple[str, str]]:
         opening = extern.start() + abi.end() - 1
         closing = block_end(module, opening)
         cursor = closing + 1
-        if abi.group(1) != "Rust":
+        if abi.group(1) != language:
             continue
         body = module[opening + 1:closing]
         pattern = re.compile(
@@ -500,6 +500,7 @@ def main() -> None:
             "cpp-consumers",
             "ffi-functions",
             "ffi-function-count",
+            "ffi-callback-count",
             "ffi-carriers",
             "ffi-handles",
             "ffi-factories",
@@ -543,6 +544,8 @@ def main() -> None:
             print("\n".join(sorted({name for name, _ in functions})))
         elif args.mode == "ffi-function-count":
             print(len(functions))
+        elif args.mode == "ffi-callback-count":
+            print(len(ffi_functions(module, "C++")))
         elif args.mode == "ffi-carriers":
             names = re.findall(r"(?m)^\s*(?:struct|enum)\s+([A-Za-z_]\w*)\b", module)
             print("\n".join(sorted(set(names))))
