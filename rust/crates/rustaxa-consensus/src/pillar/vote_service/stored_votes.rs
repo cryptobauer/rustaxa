@@ -67,8 +67,8 @@ impl From<crate::VerifiedPillarVote> for PillarVoteRecord {
     }
 }
 
-impl From<crate::PillarVotesLookup> for PillarVotesPayloadLookup {
-    fn from(value: crate::PillarVotesLookup) -> Self {
+impl From<crate::pillar::votes::PillarVotesLookup> for PillarVotesPayloadLookup {
+    fn from(value: crate::pillar::votes::PillarVotesLookup) -> Self {
         Self {
             threshold_met: value.threshold_met,
             block_weight: value.block_weight,

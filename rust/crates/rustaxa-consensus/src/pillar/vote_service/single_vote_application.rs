@@ -225,7 +225,7 @@ impl PillarChainService {
             match final_chain.pbft_dpos_eligible_total_vote_count(period) {
                 Ok(Some(total)) => PillarConsensusThresholdLookup {
                     available: true,
-                    threshold: crate::plan_pillar_consensus_threshold(total),
+                    threshold: crate::pillar::chain::plan_pillar_consensus_threshold(total),
                     error_code: String::new(),
                 },
                 Ok(None) => PillarConsensusThresholdLookup {

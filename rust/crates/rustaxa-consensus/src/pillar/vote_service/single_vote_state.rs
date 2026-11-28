@@ -11,7 +11,7 @@ fn unknown_relevance_plan() -> PillarVoteRelevancePlan {
 
 fn runtime_plan_vote_relevance(
     pillar_votes: &PillarVotes,
-    current_anchor: Option<crate::PillarCurrentAnchor>,
+    current_anchor: Option<crate::pillar::chain::PillarCurrentAnchor>,
     vote_rlp: Vec<u8>,
     context: PillarVoteRuntimeRelevanceContext,
 ) -> Result<PillarVoteRelevancePlan> {
@@ -26,7 +26,7 @@ fn runtime_plan_vote_relevance(
         .any(|known| known.vote_hash == vote_hash);
 
     Ok(PillarVoteRelevancePlan::from(
-        crate::plan_pillar_vote_relevance(ConsensusPillarVoteRelevanceFact {
+        crate::pillar::votes::plan_pillar_vote_relevance(ConsensusPillarVoteRelevanceFact {
             vote_period: vote.period,
             vote_block_hash: vote.block_hash,
             current_pillar_block_period: current_anchor.map(|anchor| anchor.period),
@@ -78,7 +78,7 @@ fn preparation_plan(preparation: &SingleVotePreparation) -> PillarVoteSingleAdmi
 
 pub(super) fn prepare_single_vote_admission(
     pillar_votes: &PillarVotes,
-    current_anchor: Option<crate::PillarCurrentAnchor>,
+    current_anchor: Option<crate::pillar::chain::PillarCurrentAnchor>,
     anchor_generation: u64,
     vote_rlp: Vec<u8>,
     checked_context: Option<&PillarVoteSingleAdmissionContext>,
@@ -128,15 +128,16 @@ pub(super) fn prepare_single_vote_admission(
             inspection.voter,
             1,
         )?;
-        let relevance = crate::plan_pillar_vote_relevance(ConsensusPillarVoteRelevanceFact {
-            vote_period: inspection.period,
-            vote_block_hash: inspection.block_hash,
-            current_pillar_block_period: current_anchor.map(|anchor| anchor.period),
-            current_pillar_block_hash: current_anchor.map(|anchor| anchor.hash),
-            first_pillar_block_period: context.first_pillar_block_period,
-            pillar_blocks_interval: context.pillar_blocks_interval,
-            vote_already_known: pillar_votes.vote_exists(&duplicate_probe),
-        })?;
+        let relevance =
+            crate::pillar::votes::plan_pillar_vote_relevance(ConsensusPillarVoteRelevanceFact {
+                vote_period: inspection.period,
+                vote_block_hash: inspection.block_hash,
+                current_pillar_block_period: current_anchor.map(|anchor| anchor.period),
+                current_pillar_block_hash: current_anchor.map(|anchor| anchor.hash),
+                first_pillar_block_period: context.first_pillar_block_period,
+                pillar_blocks_interval: context.pillar_blocks_interval,
+                vote_already_known: pillar_votes.vote_exists(&duplicate_probe),
+            })?;
         if !relevance.is_relevant {
             plan.status = relevance.status_code();
             return Ok(plan);
@@ -199,7 +200,7 @@ pub(super) fn apply_prepared_single_vote_admission(
         }
         pillar_votes.initialize_period_data(
             period,
-            crate::plan_pillar_consensus_threshold(input.total_eligible_vote_count),
+            crate::pillar::chain::plan_pillar_consensus_threshold(input.total_eligible_vote_count),
         );
     }
 

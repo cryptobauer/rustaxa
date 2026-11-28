@@ -3,17 +3,20 @@
 //! The service owns every stateful operation and uses generation-bound prepare/apply
 //! stages around borrowed FinalChain queries. This module has no CXX dependency.
 
-use crate::pillar_chain_service::{
-    PillarBlockFinalizationPreparation, PillarChainState, SingleVotePreparation,
+use crate::FinalChain;
+use crate::pillar::chain::{
+    PillarBlockFinalizationFact, PillarBlockFinalizationStatus, plan_pillar_block_finalization,
 };
-use crate::{
-    FinalChain, PillarBlockFinalizationFact, PillarBlockFinalizationStatus, PillarChainService,
+use crate::pillar::chain_service::{
+    PillarBlockFinalizationPreparation, PillarChainService, PillarChainState, SingleVotePreparation,
+};
+use crate::pillar::votes::{
     PillarVoteBundlePlanner, PillarVoteFact as ConsensusPillarVoteFact,
     PillarVoteIdentity as ConsensusPillarVoteIdentity,
     PillarVoteInspection as ConsensusPillarVoteInspection,
     PillarVoteRelevanceFact as ConsensusPillarVoteRelevanceFact,
     PillarVoteRelevancePlan as ConsensusPillarVoteRelevancePlan, PillarVotes, VerifiedPillarVote,
-    inspect_pillar_vote_from_rlp, plan_pillar_block_finalization,
+    inspect_pillar_vote_from_rlp,
 };
 use anyhow::{Result, anyhow, ensure};
 use ethereum_types::H256;
@@ -117,7 +120,9 @@ impl From<ConsensusPillarVoteInspection> for PillarVoteInspection {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{save_current_pillar_block_data_storage, save_finalized_pillar_block_storage};
+    use crate::pillar::chain::{
+        save_current_pillar_block_data_storage, save_finalized_pillar_block_storage,
+    };
     use ethereum_types::H160;
     use rustaxa_storage::Config;
     use rustaxa_types::CurrentPillarBlockDataDb;

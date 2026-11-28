@@ -38,7 +38,11 @@ impl TestPillarStorage {
         period: u64,
         block_rlp: Vec<u8>,
     ) -> Result<()> {
-        crate::save_finalized_pillar_block_storage(self.0.as_ref(), period, &block_rlp)
+        crate::pillar::chain::save_finalized_pillar_block_storage(
+            self.0.as_ref(),
+            period,
+            &block_rlp,
+        )
     }
 
     fn pillar_chain_storage_load_block(&self, period: u64) -> Result<Vec<u8>> {
@@ -301,7 +305,7 @@ struct PillarVoteRelevanceFact {
 
 fn plan_pillar_vote_relevance(value: PillarVoteRelevanceFact) -> Result<PillarVoteRelevancePlan> {
     Ok(
-        crate::plan_pillar_vote_relevance(ConsensusPillarVoteRelevanceFact {
+        crate::pillar::votes::plan_pillar_vote_relevance(ConsensusPillarVoteRelevanceFact {
             vote_period: value.vote_period,
             vote_block_hash: H256::from(value.vote_block_hash),
             current_pillar_block_period: value

@@ -172,7 +172,7 @@ fn plan_weighted_rlp_bundle(
 }
 
 fn prepare_weighted_rlp_bundle(
-    current_anchor: Option<crate::PillarCurrentAnchor>,
+    current_anchor: Option<crate::pillar::chain::PillarCurrentAnchor>,
     anchor_generation: u64,
     vote_rlps: Vec<PillarVoteRlpPayload>,
     required_votes_period: u64,

@@ -8,16 +8,18 @@
 //! bundle, lookup, and finalization behavior. The raw state and its guard are
 //! crate-private implementation details; bridge callers use only service tasks.
 
-use crate::{
-    PbftServiceReadiness, PillarBlockCreationFact, PillarBlockCreationPlan, PillarBlockLinkageFact,
+use crate::PbftServiceReadiness;
+use crate::pillar::chain::{
+    PillarBlockCreationFact, PillarBlockCreationPlan, PillarBlockLinkageFact,
     PillarBlockLinkagePlan, PillarCurrentAnchor, PillarCurrentAnchorDecisionPlan,
     PillarCurrentAnchorDecisionRequest, PillarValidatorVoteCount, PillarValidatorVoteCountChange,
-    PillarVotes, load_current_pillar_block_data_storage, load_latest_pillar_block_storage,
+    load_current_pillar_block_data_storage, load_latest_pillar_block_storage,
     load_own_pillar_block_vote_storage, load_pillar_period_data_storage,
     plan_pillar_block_creation, plan_pillar_block_linkage, plan_pillar_consensus_threshold,
     plan_pillar_current_anchor_decision, plan_pillar_vote_count_changes,
     save_current_pillar_block_data_storage, save_own_pillar_block_vote_storage,
 };
+use crate::pillar::votes::PillarVotes;
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use ethereum_types::{H160, H256};
 use rustaxa_storage::Storage;

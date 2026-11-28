@@ -87,7 +87,7 @@ impl PillarChainState {
             .as_ref()
             .is_some_and(|block| block.hash() == requested_hash)
         {
-            crate::PillarVotesLookup {
+            crate::pillar::votes::PillarVotesLookup {
                 threshold_met: false,
                 block_weight: 0,
                 selected_weight: 0,
@@ -98,7 +98,7 @@ impl PillarChainState {
                 self.votes
                     .get_verified_votes(vote_period, requested_hash, true)
             } else {
-                crate::PillarVotesLookup {
+                crate::pillar::votes::PillarVotesLookup {
                     threshold_met: false,
                     block_weight: 0,
                     selected_weight: 0,
@@ -106,7 +106,7 @@ impl PillarChainState {
                 }
             }
         } else {
-            crate::PillarVotesLookup {
+            crate::pillar::votes::PillarVotesLookup {
                 threshold_met: false,
                 block_weight: 0,
                 selected_weight: 0,

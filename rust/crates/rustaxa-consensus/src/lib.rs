@@ -33,10 +33,7 @@ pub mod pbft_vote_runtime;
 pub mod pbft_vote_storage;
 pub mod pbft_vote_validation;
 pub use pbft::voting as pbft_voting;
-pub mod pillar_chain;
-pub mod pillar_chain_service;
-pub mod pillar_vote_service;
-pub mod pillar_votes;
+pub mod pillar;
 pub mod rewards_stats;
 pub mod slashing;
 pub mod sortition;
@@ -225,6 +222,10 @@ pub use pbft::{
 mod pbft_exports;
 pub use pbft_exports::*;
 pub use period_data_queue::PeriodDataQueue;
+pub use pillar::{
+    chain as pillar_chain, chain_service as pillar_chain_service,
+    vote_service as pillar_vote_service, votes as pillar_votes,
+};
 pub use pillar_chain::{
     PillarBlockCreationFact, PillarBlockCreationPlan, PillarBlockFinalizationFact,
     PillarBlockFinalizationPlan, PillarBlockFinalizationStatus, PillarBlockLinkageFact,

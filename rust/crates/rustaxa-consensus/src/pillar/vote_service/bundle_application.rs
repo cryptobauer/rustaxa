@@ -105,7 +105,7 @@ impl PillarChainService {
             .pbft_service_pillar_apply_weighted_rlp_bundle(PillarVoteWeightedBundleApplyInput {
                 votes: weighted,
                 required_votes_period,
-                threshold: crate::plan_pillar_consensus_threshold(total_vote_count),
+                threshold: crate::pillar::chain::plan_pillar_consensus_threshold(total_vote_count),
                 anchor_generation: prepared.anchor_generation,
             })?;
         Ok(PillarVoteBundleWithFinalChainPlan {

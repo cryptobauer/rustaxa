@@ -6,7 +6,7 @@ mod restore;
 
 use super::*;
 
-use crate::save_finalized_pillar_block_storage;
+use crate::pillar::chain::save_finalized_pillar_block_storage;
 
 use rustaxa_storage::{Config, Storage};
 
