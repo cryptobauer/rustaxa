@@ -10,7 +10,6 @@
 #include "pbft/pbft_manager.hpp"
 #include "test_util/test_util.hpp"
 
-#ifndef RUSTAXA_ENABLE
 namespace taraxa::core_tests {
 using namespace vrf_wrapper;
 
@@ -230,131 +229,6 @@ TEST_F(VoteTest, rust_reward_vote_check_accepts_reverse_round_fallback) {
   EXPECT_TRUE(missing_votes.empty());
 }
 
-#ifdef RUSTAXA_ENABLE
-TEST_F(VoteTest, rust_validate_vote_composes_final_chain_and_hydrates_weight) {
-  auto node = create_nodes(1, true /*start*/).front();
-  auto vote_mgr = node->getVoteManager();
-  auto pbft_mgr = node->getPbftManager();
-  pbft_mgr->stop();
-
-  clearAllVotes({node});
-  const auto [current_round, current_period] = pbft_mgr->getPbftRoundAndPeriod();
-  const auto &wallet = node->getConfig().getFirstWallet();
-
-  auto weighted_vote = vote_mgr->generateVoteWithWeight(blk_hash_t(77), PbftVoteTypes::soft_vote, current_period,
-                                                        current_round, 2, wallet);
-  ASSERT_NE(weighted_vote, nullptr);
-  ASSERT_TRUE(weighted_vote->getWeight().has_value());
-  ASSERT_GT(*weighted_vote->getWeight(), 0);
-
-  auto unweighted_vote = std::make_shared<PbftVote>(weighted_vote->rlp(true, false));
-  ASSERT_FALSE(unweighted_vote->getWeight().has_value());
-  const auto [valid_unweighted, unweighted_err] = vote_mgr->validateVote(unweighted_vote);
-  EXPECT_TRUE(valid_unweighted) << unweighted_err;
-  ASSERT_TRUE(unweighted_vote->getWeight().has_value());
-  EXPECT_EQ(*unweighted_vote->getWeight(), *weighted_vote->getWeight());
-  EXPECT_EQ(unweighted_vote->rlp(true, true), weighted_vote->rlp(true, true));
-
-  const auto [valid_weighted, weighted_err] = vote_mgr->validateVote(weighted_vote);
-  EXPECT_TRUE(valid_weighted) << weighted_err;
-}
-
-TEST_F(VoteTest, rust_add_vote_with_missing_weight_composes_final_chain) {
-  auto node = create_nodes(1, true /*start*/).front();
-  auto vote_mgr = node->getVoteManager();
-  auto pbft_mgr = node->getPbftManager();
-  pbft_mgr->stop();
-
-  clearAllVotes({node});
-  const auto [current_round, current_period] = pbft_mgr->getPbftRoundAndPeriod();
-  const auto &wallet = node->getConfig().getFirstWallet();
-
-  auto weighted_vote = vote_mgr->generateVoteWithWeight(blk_hash_t(88), PbftVoteTypes::soft_vote, current_period,
-                                                        current_round, 2, wallet);
-  ASSERT_NE(weighted_vote, nullptr);
-  auto unweighted_vote = std::make_shared<PbftVote>(weighted_vote->rlp(true, false));
-  ASSERT_FALSE(unweighted_vote->getWeight().has_value());
-
-  const auto report = vote_mgr->addVerifiedVoteWithReport(unweighted_vote);
-  EXPECT_TRUE(report.accepted);
-  EXPECT_TRUE(unweighted_vote->getWeight().has_value());
-  EXPECT_GT(*unweighted_vote->getWeight(), 0);
-  EXPECT_EQ(*unweighted_vote->getWeight(), *weighted_vote->getWeight());
-
-  const auto duplicate_report = vote_mgr->addVerifiedVoteWithReport(unweighted_vote);
-  EXPECT_FALSE(duplicate_report.accepted);
-  EXPECT_TRUE(duplicate_report.already_present);
-}
-
-TEST_F(VoteTest, rust_generate_weighted_vote_is_deterministic) {
-  auto node = create_nodes(1, true /*start*/).front();
-  auto pbft_mgr = node->getPbftManager();
-  auto vote_mgr = node->getVoteManager();
-  pbft_mgr->stop();
-
-  clearAllVotes({node});
-  const auto [current_round, current_period] = pbft_mgr->getPbftRoundAndPeriod();
-  const auto &wallet = node->getConfig().getFirstWallet();
-
-  auto block_hash = blk_hash_t(77);
-  auto vote_a =
-      vote_mgr->generateVoteWithWeight(block_hash, PbftVoteTypes::soft_vote, current_period, current_round, 2, wallet);
-  auto vote_b =
-      vote_mgr->generateVoteWithWeight(block_hash, PbftVoteTypes::soft_vote, current_period, current_round, 2, wallet);
-
-  ASSERT_NE(vote_a, nullptr);
-  ASSERT_NE(vote_b, nullptr);
-  EXPECT_EQ(vote_a->getHash(), vote_b->getHash());
-  EXPECT_EQ(vote_a->rlp(true, true), vote_b->rlp(true, true));
-}
-
-TEST_F(VoteTest, rust_generate_weighted_vote_rejects_far_future_period) {
-  auto node = create_nodes(1, true /*start*/).front();
-  auto pbft_mgr = node->getPbftManager();
-  auto vote_mgr = node->getVoteManager();
-  pbft_mgr->stop();
-
-  clearAllVotes({node});
-  const auto [current_round, current_period] = pbft_mgr->getPbftRoundAndPeriod();
-  const auto &wallet = node->getConfig().getFirstWallet();
-
-  auto too_far_period = current_period + 1000;
-  auto vote = vote_mgr->generateVoteWithWeight(blk_hash_t(11), PbftVoteTypes::propose_vote, too_far_period,
-                                               current_round, 1, wallet);
-  EXPECT_EQ(vote, nullptr);
-}
-
-TEST_F(VoteTest, rust_generate_and_validate_proposer_sortition_is_deterministic) {
-  auto node = create_nodes(1, true /*start*/).front();
-  auto pbft_mgr = node->getPbftManager();
-  auto vote_mgr = node->getVoteManager();
-  pbft_mgr->stop();
-
-  clearAllVotes({node});
-  const auto [current_round, current_period] = pbft_mgr->getPbftRoundAndPeriod();
-  const auto &wallet = node->getConfig().getFirstWallet();
-
-  const auto first = vote_mgr->genAndValidateVrfSortition(current_period, current_round, wallet);
-  const auto second = vote_mgr->genAndValidateVrfSortition(current_period, current_round, wallet);
-
-  EXPECT_TRUE(first);
-  EXPECT_EQ(second, first);
-}
-
-TEST_F(VoteTest, rust_generate_and_validate_proposer_sortition_rejects_far_future_period) {
-  auto node = create_nodes(1, true /*start*/).front();
-  auto pbft_mgr = node->getPbftManager();
-  auto vote_mgr = node->getVoteManager();
-  pbft_mgr->stop();
-
-  clearAllVotes({node});
-  const auto [current_round, current_period] = pbft_mgr->getPbftRoundAndPeriod();
-  const auto &wallet = node->getConfig().getFirstWallet();
-
-  EXPECT_FALSE(vote_mgr->genAndValidateVrfSortition(current_period + 1000, current_round, wallet));
-}
-#endif
-
 TEST_F(VoteTest, proposer_sortition_matches_legacy_nontrivial_weight) {
   auto node_cfgs = make_node_cfgs(2, 2);
   node_cfgs[0].genesis.pbft.number_of_proposers = 1;
@@ -549,7 +423,6 @@ TEST_F(VoteTest, vote_count_compare) {
 }
 
 }  // namespace taraxa::core_tests
-#endif
 
 using namespace taraxa;
 int main(int argc, char **argv) {

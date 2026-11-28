@@ -5,10 +5,6 @@
 #include "common/init.hpp"
 #include "dag/dag_manager.hpp"
 #include "logger/logger.hpp"
-#ifdef RUSTAXA_ENABLE
-#include "consensus/consensus_application.hpp"
-#include "network/consensus_query.hpp"
-#endif
 #include "network/tarcap/packets_handlers/latest/vote_packet_handler.hpp"
 #include "test_util/node_dag_creation_fixture.hpp"
 
@@ -16,17 +12,7 @@ namespace taraxa::core_tests {
 
 namespace {
 uint64_t pbftVoteThreshold(const std::shared_ptr<AppBase> &node, PbftPeriod period) {
-#ifdef RUSTAXA_ENABLE
-  const auto query = node->getConsensusApplication()->queryClient();
-  const auto threshold =
-      (*query)->consensus_query_pbft_vote_threshold(period, static_cast<uint8_t>(PbftVoteTypes::cert_vote));
-  if (!threshold.has_threshold) {
-    throw std::runtime_error("TEST_PBFT_VOTE_THRESHOLD_UNAVAILABLE");
-  }
-  return threshold.threshold;
-#else
   return node->getVoteManager()->getPbftTwoTPlusOne(period, PbftVoteTypes::cert_vote).value();
-#endif
 }
 }  // namespace
 
@@ -475,22 +461,6 @@ TEST_F(PbftManagerTest, propose_block_and_vote_broadcast) {
   ASSERT_TRUE(block1_from_node1);
   EXPECT_EQ(block1_from_node1->getJsonStr(), proposed_pbft_block->getJsonStr());
 
-#ifdef RUSTAXA_ENABLE
-  auto proposed_block_is_persisted = [&] {
-    const auto persisted_blocks = node1->getDB()->getProposedPbftBlocks();
-    return std::any_of(persisted_blocks.begin(), persisted_blocks.end(),
-                       [&](const auto &block) { return block->getBlockHash() == proposed_pbft_block->getBlockHash(); });
-  };
-  ASSERT_TRUE(proposed_block_is_persisted());
-  auto batch = node1->getDB()->createWriteBatch();
-  node1->getDB()->removeProposedPbftBlock(proposed_pbft_block->getBlockHash(), batch);
-  node1->getDB()->commitWriteBatch(batch);
-  ASSERT_FALSE(proposed_block_is_persisted());
-
-  pbft_mgr1->processProposedBlock(proposed_pbft_block);
-  EXPECT_FALSE(proposed_block_is_persisted());
-#endif
-
   nw1->getSpecificHandler<network::tarcap::IVotePacketHandler>(network::SubprotocolPacketType::kVotePacket)
       ->onNewPbftVote(propose_vote, proposed_pbft_block);
 
@@ -713,17 +683,9 @@ TEST_F(PbftManagerWithDagCreation, produce_overweighted_block) {
   const auto period = node->getFinalChain()->lastBlockNumber();
   auto period_data = node->getDB()->getPeriodData(period);
   ASSERT_TRUE(period_data.has_value());
-#ifdef RUSTAXA_ENABLE
-  const auto total_weight =
-      std::accumulate(period_data->dag_blocks.begin(), period_data->dag_blocks.end(), u256(0),
-                      [](u256 weight, const auto &dag_block) { return weight + dag_block->getGasEstimation(); });
-  EXPECT_GT(total_weight, node_cfgs.front().genesis.pbft.gas_limit);
-#else
   EXPECT_FALSE(node->getPbftManager()->checkBlockWeight(period_data->dag_blocks, period));
-#endif
 }
 
-#ifndef RUSTAXA_ENABLE
 TEST_F(PbftManagerWithDagCreation, proposed_blocks) {
   auto db = std::make_shared<DbStorage>(data_dir);
   ProposedBlocks proposed_blocks(db);
@@ -761,7 +723,6 @@ TEST_F(PbftManagerWithDagCreation, proposed_blocks) {
   blocks_from_db = db->getProposedPbftBlocks();
   EXPECT_EQ(blocks_from_db.size(), 0);
 }
-#endif
 
 TEST_F(PbftManagerWithDagCreation, state_root_hash) {
   makeNode();

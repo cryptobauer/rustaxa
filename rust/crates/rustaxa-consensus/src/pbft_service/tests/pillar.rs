@@ -176,6 +176,28 @@ fn pillar_vote_final_chain_composition_is_owned_by_the_native_root() {
         .apply_pillar_current_block_data_for_generation(future_anchor_rlp, 0)
         .unwrap();
     let (future_vote, _) = signed_pillar_vote(future_secret, 42, future_anchor.hash());
+    // The selected anchor has no validator snapshot at period 41.
+    let future_status = 8;
+    let validation = future_service
+        .validate_single_pillar_vote_with_final_chain(
+            &future_final_chain,
+            future_vote.encode_rlp(),
+            context,
+        )
+        .unwrap();
+    assert_eq!(validation.status, future_status);
+    for _ in 0..2 {
+        let attempt = future_service
+            .apply_single_pillar_vote_with_final_chain(
+                &future_final_chain,
+                future_vote.encode_rlp(),
+                context,
+                false,
+            )
+            .unwrap();
+        assert_eq!(attempt.status, future_status);
+        assert!(!attempt.accepted && !attempt.duplicate && !attempt.conflict_found);
+    }
     let future_plan = future_service
         .apply_pillar_vote_bundle_with_final_chain(
             &future_final_chain,
@@ -213,4 +235,38 @@ fn pillar_vote_final_chain_composition_is_owned_by_the_native_root() {
     assert_eq!(bundle_plan.first_bad_vote_hash, bundle_hash);
     drop(bundle_service);
     let _ = std::fs::remove_dir_all(bundle_path);
+}
+
+#[test]
+fn startup_restores_own_pillar_vote_outside_live_anchor() -> Result<()> {
+    use crate::consensus_application_startup::{
+        StartupPersistedPillarVote, apply_startup_persisted_pillar_vote,
+    };
+
+    let (path, storage) = temp_storage("pillar_restore_outside_live_anchor");
+    let service = PbftService::restore(storage.clone(), config(1))?;
+    service.complete_pillar_bootstrap()?;
+    let (anchor, anchor_rlp) = pillar_current_data(0);
+    service.apply_pillar_current_block_data_for_generation(anchor_rlp, 0)?;
+    let block_hash = H256::from_low_u64_be(0xbad);
+    assert_ne!(anchor.hash(), block_hash);
+    let (vote, voter) = signed_pillar_vote([0x73; 32], 1, block_hash);
+    service.apply_own_pillar_vote(vote.encode_rlp())?;
+    drop(service);
+
+    let restored = PbftService::restore(storage, config(1))?;
+    let persisted = StartupPersistedPillarVote {
+        vote_rlp: restored.own_pillar_block_vote()?,
+        period: 1,
+        dpos_period: 0,
+        voter,
+    };
+    apply_startup_persisted_pillar_vote(&persisted, 1, 1, &restored)?;
+    restored.complete_pillar_bootstrap()?;
+    let lookup = restored.pillar_verified_vote_payloads(1, &block_hash.0, false)?;
+    assert_eq!(lookup.votes.len(), 1);
+    assert_eq!(lookup.votes[0].vote_hash, vote.hash(true).0);
+    drop(restored);
+    std::fs::remove_dir_all(path)?;
+    Ok(())
 }

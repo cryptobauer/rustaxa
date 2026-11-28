@@ -1,5 +1,7 @@
 use super::*;
 
+mod fee_custody;
+
 #[test]
 fn phalaenopsis_escrow_transfer_requires_exact_selector_and_activation() {
     let owner = [0x44; 20];

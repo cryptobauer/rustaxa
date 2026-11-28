@@ -12,21 +12,9 @@
 #include "final_chain/final_chain.hpp"
 #include "logger/logger.hpp"
 #include "pbft/pbft_manager.hpp"
-#include "test_util/consensus_storage_fixture.hpp"
 #include "test_util/samples.hpp"
 #include "transaction/transaction_manager.hpp"
-#ifndef RUSTAXA_ENABLE
 #include "transaction/transaction_queue.hpp"
-#endif
-
-#ifdef RUSTAXA_ENABLE
-#define RUST_CONSENSUS_APPLICATION(config, db) , storage.application
-#define TEST_FINAL_CHAIN(db, config) \
-  std::make_shared<final_chain::FinalChain>(db, config, addr_t{}, storage.application)
-#else
-#define RUST_CONSENSUS_APPLICATION(config, db)
-#define TEST_FINAL_CHAIN(db, config) std::make_shared<final_chain::FinalChain>(db, config, addr_t{})
-#endif
 
 namespace taraxa::core_tests {
 
@@ -127,10 +115,9 @@ TEST_F(TransactionTest, sig) {
 
 TEST_F(TransactionTest, verifiers) {
   auto cfg = node_cfgs.front();
-  auto storage = makeConsensusStorageFixture(cfg, data_dir);
-  auto db = storage.db;
-  auto final_chain = TEST_FINAL_CHAIN(db, cfg);
-  TransactionManager trx_mgr(cfg, db, final_chain, addr_t() RUST_CONSENSUS_APPLICATION(cfg, db));
+  auto db = std::make_shared<DbStorage>(data_dir);
+  auto final_chain = std::make_shared<final_chain::FinalChain>(db, cfg, addr_t{});
+  TransactionManager trx_mgr(cfg, db, final_chain, addr_t());
   // insert trx
   std::thread t([&trx_mgr]() {
     for (auto const& t : *g_signed_trx_samples) {
@@ -149,9 +136,8 @@ TEST_F(TransactionTest, verifiers) {
 
 TEST_F(TransactionTest, transaction_limit) {
   auto cfg = node_cfgs.front();
-  auto storage = makeConsensusStorageFixture(cfg, data_dir);
-  auto db = storage.db;
-  TransactionManager trx_mgr(cfg, db, TEST_FINAL_CHAIN(db, cfg), addr_t() RUST_CONSENSUS_APPLICATION(cfg, db));
+  auto db = std::make_shared<DbStorage>(data_dir);
+  TransactionManager trx_mgr(cfg, db, std::make_shared<final_chain::FinalChain>(db, cfg, addr_t{}), addr_t());
   // insert trx
   std::thread t([&trx_mgr]() {
     for (auto const& t : *g_signed_trx_samples) {
@@ -171,9 +157,8 @@ TEST_F(TransactionTest, transaction_limit) {
 
 TEST_F(TransactionTest, prepare_signed_trx_for_propose) {
   auto cfg = node_cfgs.front();
-  auto storage = makeConsensusStorageFixture(cfg, data_dir);
-  auto db = storage.db;
-  TransactionManager trx_mgr(cfg, db, TEST_FINAL_CHAIN(db, cfg), addr_t() RUST_CONSENSUS_APPLICATION(cfg, db));
+  auto db = std::make_shared<DbStorage>(data_dir);
+  TransactionManager trx_mgr(cfg, db, std::make_shared<final_chain::FinalChain>(db, cfg, addr_t{}), addr_t());
   std::thread insertTrx([&trx_mgr]() {
     for (auto const& t : *g_signed_trx_samples) {
       trx_mgr.insertTransaction(t);
@@ -202,10 +187,9 @@ TEST_F(TransactionTest, prepare_signed_trx_for_propose) {
 
 TEST_F(TransactionTest, transaction_low_nonce) {
   auto cfg = node_cfgs.front();
-  auto storage = makeConsensusStorageFixture(cfg, data_dir);
-  auto db = storage.db;
-  auto final_chain = TEST_FINAL_CHAIN(db, cfg);
-  TransactionManager trx_mgr(cfg, db, final_chain, addr_t() RUST_CONSENSUS_APPLICATION(cfg, db));
+  auto db = std::make_shared<DbStorage>(data_dir);
+  auto final_chain = std::make_shared<final_chain::FinalChain>(db, cfg, addr_t{});
+  TransactionManager trx_mgr(cfg, db, final_chain, addr_t());
   const auto& trx_2 = g_signed_trx_samples[1];
   auto& trx_1 = g_signed_trx_samples[0];
 
@@ -275,9 +259,8 @@ TEST_F(TransactionTest, transaction_low_nonce) {
 
 TEST_F(TransactionTest, transaction_concurrency) {
   auto cfg = node_cfgs.front();
-  auto storage = makeConsensusStorageFixture(cfg, data_dir);
-  auto db = storage.db;
-  TransactionManager trx_mgr(cfg, db, TEST_FINAL_CHAIN(db, cfg), addr_t() RUST_CONSENSUS_APPLICATION(cfg, db));
+  auto db = std::make_shared<DbStorage>(data_dir);
+  TransactionManager trx_mgr(cfg, db, std::make_shared<final_chain::FinalChain>(db, cfg, addr_t{}), addr_t());
   bool stopped = false;
   // Insert transactions to memory pool and keep trying to insert them again on separate thread, it should always fail
   std::thread insertTrx([&trx_mgr, &stopped]() {
@@ -341,7 +324,6 @@ TEST_F(TransactionTest, transaction_concurrency) {
   }
 }
 
-#ifndef RUSTAXA_ENABLE
 TEST_F(TransactionTest, priority_queue) {
   // Check ordering by same sender and different nonce
   {
@@ -479,7 +461,6 @@ TEST_F(TransactionTest, priority_queue_max_size) {
     }
   }
 }
-#endif
 
 SharedTransactions generateRandomOrderTransactions(uint32_t size) {
   SharedTransactions trxs;
@@ -497,7 +478,6 @@ SharedTransactions generateRandomOrderTransactions(uint32_t size) {
   return trxs;
 }
 
-#ifndef RUSTAXA_ENABLE
 TEST_F(TransactionTest, priority_queue_ordering) {
   // Test generates 1000 transactions from 10 random accounts with random nonces between 1 and 10 and random gas proces
   // and verified that transactions are properly sorted in transaction queue and that all the duplicate transactions
@@ -556,7 +536,6 @@ TEST_F(TransactionTest, priority_queue_ordering) {
     }
   }
 }
-#endif
 
 TEST_F(TransactionTest, finalization_ordering) {
   // Test generates 1000 transactions from 10 random accounts with random nonces between 1 and 10 and random gas proces
@@ -565,9 +544,7 @@ TEST_F(TransactionTest, finalization_ordering) {
   const uint32_t number_of_runs = 30;
   for (uint32_t i = 0; i < number_of_runs; i++) {
     const uint32_t max_queue_size = 1000;
-#ifndef RUSTAXA_ENABLE
     TransactionQueue priority_queue(nullptr, max_queue_size);
-#endif
     auto trxs = generateRandomOrderTransactions(max_queue_size);
 
     EXPECT_EQ(trxs.size(), max_queue_size);
@@ -587,7 +564,6 @@ TEST_F(TransactionTest, finalization_ordering) {
   }
 }
 
-#ifndef RUSTAXA_ENABLE
 TEST_F(TransactionTest, priority_queue_ordering_eth_test) {
   SharedTransactions trxs;
   std::vector<dev::KeyPair> kpv;
@@ -648,7 +624,6 @@ TEST_F(TransactionTest, priority_queue_ordering_eth_test) {
     }
   }
 }
-#endif
 
 TEST_F(TransactionTest, typed_deserialization) {
   auto trx_rlp =
@@ -668,10 +643,9 @@ TEST_F(TransactionTest, typed_deserialization) {
 }
 TEST_F(TransactionTest, zero_gas_price_limit) {
   auto cfg = node_cfgs.front();
-  auto storage = makeConsensusStorageFixture(cfg, data_dir);
-  auto db = storage.db;
-  auto final_chain = TEST_FINAL_CHAIN(db, cfg);
-  TransactionManager trx_mgr(cfg, db, final_chain, addr_t() RUST_CONSENSUS_APPLICATION(cfg, db));
+  auto db = std::make_shared<DbStorage>(data_dir);
+  auto final_chain = std::make_shared<final_chain::FinalChain>(db, cfg, addr_t{});
+  TransactionManager trx_mgr(cfg, db, final_chain, addr_t());
   auto make_trx_with_price = [](uint64_t price) {
     return std::make_shared<Transaction>(1, 100, price, 100000, dev::bytes(), g_secret, addr_t::random());
   };
@@ -692,10 +666,9 @@ TEST_F(TransactionTest, zero_gas_price_limit) {
 TEST_F(TransactionTest, gas_price_limiting) {
   auto cfg = node_cfgs.front();
   auto minimum_price = cfg.genesis.state.hardforks.soleirolia_hf.trx_min_gas_price = 10;
-  auto storage = makeConsensusStorageFixture(cfg, data_dir);
-  auto db = storage.db;
-  auto final_chain = TEST_FINAL_CHAIN(db, cfg);
-  TransactionManager trx_mgr(cfg, db, final_chain, addr_t() RUST_CONSENSUS_APPLICATION(cfg, db));
+  auto db = std::make_shared<DbStorage>(data_dir);
+  auto final_chain = std::make_shared<final_chain::FinalChain>(db, cfg, addr_t{});
+  TransactionManager trx_mgr(cfg, db, final_chain, addr_t());
   auto make_trx_with_price = [](uint64_t price) {
     return std::make_shared<Transaction>(1, 100, price, 100000, dev::bytes(), g_secret, addr_t::random());
   };

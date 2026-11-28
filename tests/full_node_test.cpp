@@ -3,7 +3,6 @@
 #include <gtest/gtest.h>
 #include <libdevcore/CommonData.h>
 
-#include <atomic>
 #include <chrono>
 #include <iostream>
 #include <mutex>
@@ -20,24 +19,12 @@
 #include "graphql/query.hpp"
 #include "graphql/subscription.hpp"
 #include "plugin/light.hpp"
-#include "test_util/consensus_storage_fixture.hpp"
 #include "test_util/samples.hpp"
 #include "test_util/test_util.hpp"
 #include "transaction/transaction_manager.hpp"
 
 // TODO rename this namespace to `tests`
 namespace taraxa::core_tests {
-namespace {
-
-#ifndef RUSTAXA_ENABLE
-std::shared_ptr<PbftChain> makeTestPbftChain(const std::shared_ptr<DbStorage> &db,
-                                             const ConsensusStorageFixture &storage) {
-  (void)storage;
-  return std::make_shared<PbftChain>(addr_t(), db);
-}
-#endif
-
-}  // namespace
 
 const unsigned NUM_TRX = 200;
 const unsigned SYNC_TIMEOUT = 400;
@@ -47,42 +34,6 @@ auto g_trx_signed_samples = Lazy([] { return samples::createSignedTrxSamples(0, 
 
 struct FullNodeTest : NodesTest {};
 
-#ifdef RUSTAXA_ENABLE
-TEST_F(FullNodeTest, consensusProcessSerializesConcurrentLifecycleCalls) {
-  auto node = launch_nodes(make_node_cfgs(1, 1, 5)).front();
-
-  const auto run_concurrently = [](auto &&first, auto &&second) {
-    std::atomic_uint ready{0};
-    std::atomic_bool go{false};
-    auto invoke = [&](auto &&operation) {
-      ready.fetch_add(1, std::memory_order_release);
-      while (!go.load(std::memory_order_acquire)) {
-        std::this_thread::yield();
-      }
-      operation();
-    };
-    std::thread first_thread(invoke, std::forward<decltype(first)>(first));
-    std::thread second_thread(invoke, std::forward<decltype(second)>(second));
-    while (ready.load(std::memory_order_acquire) != 2) {
-      std::this_thread::yield();
-    }
-    go.store(true, std::memory_order_release);
-    first_thread.join();
-    second_thread.join();
-  };
-
-  for (size_t iteration = 0; iteration < 16; ++iteration) {
-    stopConsensus(node);
-    run_concurrently([&] { startConsensus(node); }, [&] { startConsensus(node); });
-    stopConsensus(node);
-
-    run_concurrently([&] { startConsensus(node); }, [&] { stopConsensus(node); });
-    stopConsensus(node);
-  }
-}
-#endif
-
-#ifndef RUSTAXA_ENABLE
 TEST_F(FullNodeTest, save_period_lambda_cacti_hf) {
   auto node_cfgs = make_node_cfgs(1, 1, 5);
   auto &genesis_cfg = node_cfgs.front().genesis;
@@ -148,11 +99,9 @@ TEST_F(FullNodeTest, save_period_lambda_cacti_hf) {
   EXPECT_TRUE(stalled_period_lambda.has_value());
   EXPECT_EQ(*stalled_period_lambda, hardforks_cfg.cacti_hf.lambda_default);
 }
-#endif
 
 TEST_F(FullNodeTest, db_test) {
-  auto storage = makeConsensusStorageFixture(FullNodeConfig{}, data_dir);
-  auto db_ptr = storage.db;
+  auto db_ptr = std::make_shared<DbStorage>(data_dir);
   auto &db = *db_ptr;
   auto blk1 = std::make_shared<DagBlock>(blk_hash_t(1), 1, vec_blk_t{}, vec_trx_t{trx_hash_t(1), trx_hash_t(2)},
                                          sig_t(777), blk_hash_t(0xB1), addr_t(999));
@@ -341,8 +290,7 @@ TEST_F(FullNodeTest, db_test) {
   }
 
   // pbft_blocks (head)
-#ifndef RUSTAXA_ENABLE
-  auto pbft_chain = makeTestPbftChain(db_ptr, storage);
+  auto pbft_chain = std::make_shared<PbftChain>(addr_t(), db_ptr);
   db.savePbftHead(pbft_chain->getHeadHash(), pbft_chain->getJsonStr());
   EXPECT_EQ(db.getPbftHead(pbft_chain->getHeadHash()), pbft_chain->getJsonStr());
   batch = db.createWriteBatch();
@@ -354,7 +302,6 @@ TEST_F(FullNodeTest, db_test) {
   db.addPbftHeadToBatch(pbft_chain->getHeadHash(), pbft_chain->getJsonStr(), batch);
   db.commitWriteBatch(batch);
   EXPECT_EQ(db.getPbftHead(pbft_chain->getHeadHash()), pbft_chain->getJsonStr());
-#endif
 
   // status
   db.saveStatusField(StatusDbField::TrxCount, 5);
@@ -1734,19 +1681,10 @@ TEST_F(FullNodeTest, graphql_test) {
   }
 
   // Objects needed to run the query
-#ifdef RUSTAXA_ENABLE
-  auto gas_price_reader = graphql::taraxa::QueryGasPriceReader{
-      [trx_mgr = nodes[0]->getTransactionManager()]() { return trx_mgr ? trx_mgr->gasPriceBid() : dev::u256(0); }};
-  auto q = std::make_shared<graphql::taraxa::Query>(nodes[0]->getFinalChain(), nodes[0]->getDagManager(),
-                                                    nodes[0]->getTransactionManager(),
-                                                    nodes[0]->getDB(), std::move(gas_price_reader),
-                                                    nodes[0]->getNetwork(), nodes[0]->getConfig().genesis.chain_id);
-#else
   auto q = std::make_shared<graphql::taraxa::Query>(nodes[0]->getFinalChain(), nodes[0]->getDagManager(),
                                                     nodes[0]->getPbftManager(), nodes[0]->getTransactionManager(),
                                                     nodes[0]->getDB(), nodes[0]->getGasPricer(), nodes[0]->getNetwork(),
                                                     nodes[0]->getConfig().genesis.chain_id);
-#endif
   auto mutation = std::make_shared<graphql::taraxa::Mutation>(nodes[0]->getTransactionManager());
   auto subscription = std::make_shared<graphql::taraxa::Subscription>();
   auto _service = std::make_shared<graphql::taraxa::Operations>(q, mutation, subscription);

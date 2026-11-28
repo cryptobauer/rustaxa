@@ -5,14 +5,8 @@
 #include "final_chain/final_chain.hpp"
 #include "logger/logger.hpp"
 #include "network/network.hpp"
-#ifndef RUSTAXA_ENABLE
 #include "pbft/pbft_manager.hpp"
-#endif
-#ifdef RUSTAXA_ENABLE
-#include "consensus/consensus_application.hpp"
-#endif
 #include "pillar_chain/pillar_chain_manager.hpp"
-#include "test_util/consensus_storage_fixture.hpp"
 #include "test_util/test_util.hpp"
 
 namespace taraxa::core_tests {
@@ -20,8 +14,7 @@ namespace taraxa::core_tests {
 struct PillarChainTest : NodesTest {};
 
 TEST_F(PillarChainTest, pillar_chain_db) {
-  auto storage = makeConsensusStorageFixture(FullNodeConfig{}, data_dir);
-  auto db_ptr = storage.db;
+  auto db_ptr = std::make_shared<DbStorage>(data_dir);
   auto& db = *db_ptr;
 
   // Pillar chain
@@ -409,55 +402,15 @@ TEST_F(PillarChainTest, addVerifiedPillarVote_insertsWithRecoveredIdentityWeight
   cfg.genesis.state.hardforks.ficus_hf.block_num = 0;
   cfg.genesis.state.hardforks.ficus_hf.pillar_blocks_interval = 4;
 
-  auto storage = makeConsensusStorageFixture(cfg, data_dir);
-  auto db = storage.db;
-#ifdef RUSTAXA_ENABLE
-  const auto current_pillar_block = std::make_shared<pillar_chain::PillarBlock>(
-      0, h256{}, blk_hash_t{}, h256{}, 0, std::vector<pillar_chain::PillarBlock::ValidatorVoteCountChange>{});
-  db->saveCurrentPillarBlockData({current_pillar_block, {}});
-  db.reset();
-  reopenConsensusStorageFixture(storage, cfg, data_dir);
-  db = storage.db;
-  auto final_chain =
-      std::make_shared<final_chain::FinalChain>(db, cfg, cfg.getFirstWallet().node_addr, storage.application);
-  auto pillar_chain_manager = pillar_chain::PillarChainManager(
-      cfg.genesis.state.hardforks.ficus_hf, db, storage.application, final_chain, cfg.getFirstWallet().node_addr);
-#else
+  auto db = std::make_shared<DbStorage>(data_dir);
   auto final_chain = std::make_shared<final_chain::FinalChain>(db, cfg, cfg.getFirstWallet().node_addr);
   auto pillar_chain_manager = pillar_chain::PillarChainManager(cfg.genesis.state.hardforks.ficus_hf, db, final_chain,
                                                                nullptr, cfg.getFirstWallet().node_addr);
-#endif
 
   const auto vote_period = PbftPeriod{1};
-#ifdef RUSTAXA_ENABLE
-  const auto vote =
-      std::make_shared<PillarVote>(cfg.getFirstWallet().node_secret, vote_period, current_pillar_block->getHash());
-#else
   const auto vote = std::make_shared<PillarVote>(cfg.getFirstWallet().node_secret, vote_period, blk_hash_t(10));
-#endif
   const auto expected_weight = final_chain->dposEligibleVoteCount(vote_period - 1, cfg.getFirstWallet().node_addr);
-#ifdef RUSTAXA_ENABLE
-  const auto wrong_anchor_vote =
-      std::make_shared<PillarVote>(cfg.getFirstWallet().node_secret, vote_period, blk_hash_t(10));
-  const auto wrong_anchor_admission = pillar_chain_manager.admitPillarVote(wrong_anchor_vote);
-  EXPECT_FALSE(wrong_anchor_admission.accepted);
-  EXPECT_FALSE(wrong_anchor_admission.already_present);
-  EXPECT_FALSE(wrong_anchor_admission.conflict);
-
-  const auto admission = pillar_chain_manager.admitPillarVote(vote);
-  ASSERT_TRUE(admission.accepted);
-  EXPECT_FALSE(admission.already_present);
-  EXPECT_FALSE(admission.conflict);
-  const auto vote_weight = admission.validator_vote_count;
-
-  const auto duplicate = pillar_chain_manager.admitPillarVote(vote);
-  EXPECT_FALSE(duplicate.accepted);
-  EXPECT_TRUE(duplicate.already_present);
-  EXPECT_FALSE(duplicate.conflict);
-  EXPECT_EQ(duplicate.validator_vote_count, 0);
-#else
   const auto vote_weight = pillar_chain_manager.addVerifiedPillarVote(vote);
-#endif
   ASSERT_GT(vote_weight, 0u);
   EXPECT_EQ(vote_weight, expected_weight);
 
@@ -465,163 +418,6 @@ TEST_F(PillarChainTest, addVerifiedPillarVote_insertsWithRecoveredIdentityWeight
   ASSERT_FALSE(votes.empty());
   EXPECT_EQ(votes.size(), 1u);
   EXPECT_EQ(votes[0]->getHash(), vote->getHash());
-}
-
-TEST_F(PillarChainTest, startupRestoresOwnVoteOutsideLiveAnchor) {
-#ifdef RUSTAXA_ENABLE
-  auto cfg = make_node_cfgs(1, 1, 10).front();
-  cfg.genesis.state.dpos.delegation_delay = 1;
-  cfg.genesis.state.hardforks.ficus_hf.block_num = 0;
-  cfg.genesis.state.hardforks.ficus_hf.pillar_blocks_interval = 4;
-
-  auto storage = makeConsensusStorageFixture(cfg, data_dir);
-  auto db = storage.db;
-  auto final_chain =
-      std::make_shared<final_chain::FinalChain>(db, cfg, cfg.getFirstWallet().node_addr, storage.application);
-  const auto vote = std::make_shared<PillarVote>(cfg.getFirstWallet().node_secret, PbftPeriod{1}, blk_hash_t{0xBAD});
-  db->saveOwnPillarBlockVote(vote);
-
-  auto pillar_chain_manager = pillar_chain::PillarChainManager(
-      cfg.genesis.state.hardforks.ficus_hf, db, storage.application, final_chain, cfg.getFirstWallet().node_addr);
-
-  const auto restored = pillar_chain_manager.getVerifiedPillarVotes(vote->getPeriod(), vote->getBlockHash(), false);
-  ASSERT_EQ(restored.size(), 1u);
-  EXPECT_EQ(restored.front()->getHash(), vote->getHash());
-#else
-  GTEST_SKIP() << "Pillar vote native startup restoration is disabled";
-#endif
-}
-
-TEST_F(PillarChainTest, addVerifiedPillarVote_rejectsInvalidRustInspectedSignature) {
-#ifdef RUSTAXA_ENABLE
-  auto cfg = make_node_cfgs(1, 1, 10).front();
-  cfg.genesis.state.dpos.delegation_delay = 1;
-  cfg.genesis.state.hardforks.ficus_hf.block_num = 0;
-  cfg.genesis.state.hardforks.ficus_hf.pillar_blocks_interval = 4;
-
-  auto storage = makeConsensusStorageFixture(cfg, data_dir);
-  auto db = storage.db;
-  auto final_chain =
-      std::make_shared<final_chain::FinalChain>(db, cfg, cfg.getFirstWallet().node_addr, storage.application);
-  auto pillar_chain_manager = pillar_chain::PillarChainManager(
-      cfg.genesis.state.hardforks.ficus_hf, db, storage.application, final_chain, cfg.getFirstWallet().node_addr);
-
-  const auto vote_period = PbftPeriod{1};
-  const auto valid_vote = PillarVote(cfg.getFirstWallet().node_secret, vote_period, blk_hash_t(11));
-  auto signature = valid_vote.getVoteSignature();
-  signature[64] = 4;
-  const auto malformed_vote =
-      std::make_shared<PillarVote>(valid_vote.getPeriod(), valid_vote.getBlockHash(), std::move(signature));
-
-  EXPECT_EQ(pillar_chain_manager.addVerifiedPillarVote(malformed_vote), 0);
-  EXPECT_TRUE(pillar_chain_manager.getVerifiedPillarVotes(vote_period, malformed_vote->getBlockHash(), false).empty());
-#else
-  GTEST_SKIP() << "Pillar vote Rust inspection is disabled";
-#endif
-}
-
-TEST_F(PillarChainTest, validatePillarVote_usesRustRecoveredIdentityForUniqueness) {
-#ifdef RUSTAXA_ENABLE
-  auto cfg = make_node_cfgs(1, 1, 10).front();
-  cfg.genesis.state.dpos.delegation_delay = 1;
-  cfg.genesis.state.hardforks.ficus_hf.block_num = 0;
-  cfg.genesis.state.hardforks.ficus_hf.pillar_blocks_interval = 4;
-
-  auto storage = makeConsensusStorageFixture(cfg, data_dir);
-  auto db = storage.db;
-  const auto current_pillar_block = std::make_shared<pillar_chain::PillarBlock>(
-      0, h256{}, blk_hash_t{}, h256{}, 0, std::vector<pillar_chain::PillarBlock::ValidatorVoteCountChange>{});
-  db->saveCurrentPillarBlockData({current_pillar_block, {}});
-  db.reset();
-  reopenConsensusStorageFixture(storage, cfg, data_dir);
-  db = storage.db;
-  auto final_chain =
-      std::make_shared<final_chain::FinalChain>(db, cfg, cfg.getFirstWallet().node_addr, storage.application);
-  auto pillar_chain_manager = pillar_chain::PillarChainManager(
-      cfg.genesis.state.hardforks.ficus_hf, db, storage.application, final_chain, cfg.getFirstWallet().node_addr);
-
-  const auto vote =
-      std::make_shared<PillarVote>(cfg.getFirstWallet().node_secret, PbftPeriod{1}, current_pillar_block->getHash());
-  ASSERT_TRUE(pillar_chain_manager.validatePillarVote(vote));
-
-  ASSERT_GT(pillar_chain_manager.addVerifiedPillarVote(vote), 0u);
-  const auto conflicting_vote =
-      std::make_shared<PillarVote>(cfg.getFirstWallet().node_secret, PbftPeriod{1}, blk_hash_t(12345));
-  EXPECT_FALSE(pillar_chain_manager.validatePillarVote(conflicting_vote));
-#else
-  GTEST_SKIP() << "Pillar vote Rust inspection is disabled";
-#endif
-}
-
-TEST_F(PillarChainTest, unavailableNativeDposSnapshotDefersAdmissionWithoutThrowing) {
-#ifdef RUSTAXA_ENABLE
-  auto cfg = make_node_cfgs(1, 1, 10).front();
-  cfg.genesis.state.dpos.delegation_delay = 1;
-  cfg.genesis.state.hardforks.ficus_hf.block_num = 0;
-  cfg.genesis.state.hardforks.ficus_hf.pillar_blocks_interval = 4;
-
-  auto storage = makeConsensusStorageFixture(cfg, data_dir);
-  auto db = storage.db;
-  const auto current_pillar_block = std::make_shared<pillar_chain::PillarBlock>(
-      4, h256{}, blk_hash_t{}, h256{}, 0, std::vector<pillar_chain::PillarBlock::ValidatorVoteCountChange>{});
-  db->saveCurrentPillarBlockData({current_pillar_block, {}});
-  db.reset();
-  reopenConsensusStorageFixture(storage, cfg, data_dir);
-  db = storage.db;
-  auto final_chain =
-      std::make_shared<final_chain::FinalChain>(db, cfg, cfg.getFirstWallet().node_addr, storage.application);
-  auto pillar_chain_manager = pillar_chain::PillarChainManager(
-      cfg.genesis.state.hardforks.ficus_hf, db, storage.application, final_chain, cfg.getFirstWallet().node_addr);
-  const auto vote =
-      std::make_shared<PillarVote>(cfg.getFirstWallet().node_secret, PbftPeriod{5}, current_pillar_block->getHash());
-
-  EXPECT_FALSE(pillar_chain_manager.validatePillarVote(vote));
-  const auto first = pillar_chain_manager.admitPillarVote(vote);
-  EXPECT_FALSE(first.accepted);
-  EXPECT_FALSE(first.already_present);
-  EXPECT_FALSE(first.conflict);
-  EXPECT_TRUE(first.deferred);
-
-  const auto retry = pillar_chain_manager.admitPillarVote(vote);
-  EXPECT_FALSE(retry.accepted);
-  EXPECT_FALSE(retry.already_present);
-  EXPECT_FALSE(retry.conflict);
-  EXPECT_TRUE(retry.deferred);
-#else
-  GTEST_SKIP() << "Pillar vote native DPoS deferral is disabled";
-#endif
-}
-
-TEST_F(PillarChainTest, injectedService_rejectsInvalidRustInspectedSignature) {
-#ifdef RUSTAXA_ENABLE
-  auto cfg = make_node_cfgs(1, 1, 10).front();
-  cfg.genesis.state.dpos.delegation_delay = 1;
-  cfg.genesis.state.hardforks.ficus_hf.block_num = 0;
-  cfg.genesis.state.hardforks.ficus_hf.pillar_blocks_interval = 4;
-
-  auto storage = makeConsensusStorageFixture(cfg, data_dir);
-  auto db = storage.db;
-  const auto current_pillar_block = std::make_shared<pillar_chain::PillarBlock>(
-      0, h256{}, blk_hash_t{}, h256{}, 0, std::vector<pillar_chain::PillarBlock::ValidatorVoteCountChange>{});
-  db->saveCurrentPillarBlockData({current_pillar_block, {}});
-  db.reset();
-  reopenConsensusStorageFixture(storage, cfg, data_dir);
-  db = storage.db;
-  auto final_chain =
-      std::make_shared<final_chain::FinalChain>(db, cfg, cfg.getFirstWallet().node_addr, storage.application);
-  auto pillar_chain_manager = pillar_chain::PillarChainManager(
-      cfg.genesis.state.hardforks.ficus_hf, db, storage.application, final_chain, cfg.getFirstWallet().node_addr);
-
-  const auto valid_vote = PillarVote(cfg.getFirstWallet().node_secret, PbftPeriod{1}, current_pillar_block->getHash());
-  auto signature = valid_vote.getVoteSignature();
-  signature[64] = 4;
-  const auto malformed_vote =
-      std::make_shared<PillarVote>(valid_vote.getPeriod(), valid_vote.getBlockHash(), std::move(signature));
-
-  EXPECT_FALSE(pillar_chain_manager.validatePillarVote(malformed_vote));
-#else
-  GTEST_SKIP() << "Pillar vote Rust inspection is disabled";
-#endif
 }
 
 TEST_F(PillarChainTest, pillar_block_solidity_rlp_encoding) {

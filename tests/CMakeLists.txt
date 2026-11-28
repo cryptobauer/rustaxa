@@ -1,12 +1,13 @@
 find_package(GTest REQUIRED)
+enable_testing()
+
 add_subdirectory(test_util)
-add_subdirectory(storage_conformance)
+if(RUSTAXA_ENABLE OR EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/storage_conformance/CMakeLists.txt")
+    add_subdirectory(storage_conformance)
+endif()
 if(RUSTAXA_ENABLE)
     add_subdirectory(rust)
 endif()
-
-# Enable testing for current directory and below.
-enable_testing(true)
 
 add_executable(abi_test abi_test.cpp)
 target_link_libraries(abi_test test_util)

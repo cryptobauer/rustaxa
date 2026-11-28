@@ -12,11 +12,6 @@
 #include "common/encoding_solidity.hpp"
 #include "common/vrf_wrapper.hpp"
 #include "config/config.hpp"
-#ifdef RUSTAXA_ENABLE
-#include "consensus/consensus_host_ports.hpp"
-#include "rustaxa-bridge/application_host_ffi.rs.h"
-#include "rustaxa-bridge/ffi.rs.h"
-#endif
 #include "final_chain/trie_common.hpp"
 #include "libdevcore/CommonJS.h"
 #include "network/rpc/eth/Eth.h"
@@ -36,11 +31,7 @@ struct advance_check_opts {
 
 struct FinalChainTest : WithDataDir {
   FullNodeConfig cfg = FullNodeConfig();
-#ifdef RUSTAXA_ENABLE
-  SharedConsensusApplication consensus_application;
-#else
   std::shared_ptr<DbStorage> db;
-#endif
   std::shared_ptr<final_chain::FinalChain> SUT;
   bool assume_only_toplevel_transfers = true;
   std::unordered_map<addr_t, u256> expected_balances;
@@ -62,26 +53,14 @@ struct FinalChainTest : WithDataDir {
 
   void resetSut() {
     SUT.reset();
-#ifdef RUSTAXA_ENABLE
-    consensus_application.reset();
-    cfg.db_path = data_dir / "db";
-    consensus_application = createConsensusApplication(cfg);
-    SUT = std::make_shared<final_chain::FinalChain>(cfg.db_path / "state_db", cfg, addr_t{}, consensus_application);
-#else
     db.reset();
     db = std::make_shared<DbStorage>(data_dir / "db");
     SUT = std::make_shared<final_chain::FinalChain>(db, cfg, addr_t{});
-#endif
   }
 
   void init() {
-#ifdef RUSTAXA_ENABLE
-    cfg.genesis.state.dpos.yield_percentage = 0;
-    resetSut();
-#else
     resetSut();
     cfg.genesis.state.dpos.yield_percentage = 0;
-#endif
     const auto& effective_balances = effective_initial_balances(cfg.genesis.state);
     for (const auto& [addr, _] : cfg.genesis.state.initial_balances) {
       auto acc_actual = SUT->getAccount(addr);
@@ -101,9 +80,7 @@ struct FinalChainTest : WithDataDir {
 
     auto dag_blk = std::make_shared<DagBlock>(blk_hash_t{}, level_t{}, vec_blk_t{}, trx_hashes, 0, VdfSortition{},
                                               dag_proposer_keys.secret());
-#ifndef RUSTAXA_ENABLE
     db->saveDagBlock(dag_blk);
-#endif
     std::vector<vote_hash_t> reward_votes_hashes;
     auto pbft_block = std::make_shared<PbftBlock>(
         kNullBlockHash, kNullBlockHash, kNullBlockHash, kNullBlockHash, expected_blk_num, addr_t::random(),
@@ -118,11 +95,9 @@ struct FinalChainTest : WithDataDir {
           genDummyVote(PbftVoteTypes::cert_vote, pbft_block->getPeriod() - 1, 1, 3, pbft_block->getBlockHash())};
     }
 
-#ifndef RUSTAXA_ENABLE
     auto batch = db->createWriteBatch();
     db->savePeriodData(period_data, batch);
     db->commitWriteBatch(batch);
-#endif
 
     auto result =
         SUT->finalize(std::move(period_data), {dag_blk->getHash()}, cfg.genesis.state.dpos.blocks_per_year).get();
@@ -232,75 +207,6 @@ TEST_F(FinalChainTest, initial_balances) {
   cfg.genesis.state.initial_balances[addr_t::random()] =
       taraxa::uint256_t("0x204FCE5E3E25026110000000");  //  10 Billion
   init();
-}
-
-TEST_F(FinalChainTest, rustModeExternalEvmFailsBeforeMutationWhenConcreteStateLagsNativeFinalChain) {
-#ifdef RUSTAXA_ENABLE
-  const auto sender = dev::KeyPair::create();
-  const auto receiver = addr_t::random();
-  cfg.genesis.state.initial_balances = {{sender.address(), taraxa::uint256_t("0x204FCE5E3E25026110000000")}};
-  init();
-
-  advance({std::make_shared<Transaction>(0, 1, 1000000000, 100000, dev::bytes{}, sender.secret(), receiver,
-                                         cfg.genesis.chain_id)});
-  ASSERT_EQ(SUT->lastBlockNumber(), 1);
-
-  ExternalEvmPort port(SUT);
-  rustaxa::HostFinalChainPreflightRequest before{};
-  before.request_id[0] = 1;
-  before.next_period = 2;
-  before.expected_prior_period = 1;
-  before.expected_prior_state_root = SUT->blockHeader(1)->state_root.asArray();
-  const auto before_report = port.consensusLoadFinalChainCommittedState(before);
-  ASSERT_TRUE(before_report.succeeded) << std::string(before_report.error_code);
-  ASSERT_EQ(before_report.committed_period, 0);
-
-  const auto external = std::make_shared<Transaction>(1, 0, 1000000000, 1000000,
-                                                      dev::fromHex(samples::greeter_contract_code), sender.secret());
-  EXPECT_THROW(advance({external}), std::exception);
-  EXPECT_EQ(SUT->lastBlockNumber(), 1);
-
-  auto after = before;
-  after.request_id[0] = 2;
-  const auto after_report = port.consensusLoadFinalChainCommittedState(after);
-  ASSERT_TRUE(after_report.succeeded) << std::string(after_report.error_code);
-  EXPECT_EQ(after_report.committed_period, before_report.committed_period);
-  EXPECT_EQ(after_report.committed_state_root, before_report.committed_state_root);
-#else
-  GTEST_SKIP() << "FinalChain shim is disabled";
-#endif
-}
-
-TEST_F(FinalChainTest, rustModeExternalEvmRejectsNonConsecutivePeriodBeforeConcreteMutation) {
-#ifdef RUSTAXA_ENABLE
-  const auto sender = dev::KeyPair::create();
-  cfg.genesis.state.initial_balances = {{sender.address(), taraxa::uint256_t("0x204FCE5E3E25026110000000")}};
-  init();
-
-  ExternalEvmPort port(SUT);
-  rustaxa::HostFinalChainPreflightRequest probe{};
-  probe.request_id[0] = 3;
-  probe.next_period = 3;
-  const auto before = port.consensusLoadFinalChainCommittedState(probe);
-  ASSERT_TRUE(before.succeeded) << std::string(before.error_code);
-
-  expected_blk_num = 2;
-  const auto external = std::make_shared<Transaction>(0, 0, 1000000000, 1000000,
-                                                      dev::fromHex(samples::greeter_contract_code), sender.secret());
-  EXPECT_THROW(advance({external}), std::exception);
-  EXPECT_EQ(SUT->lastBlockNumber(), 0);
-  const auto persisted_period =
-      (*consensus_application->queryClient())->consensus_query_pbft_block_hash_by_period(expected_blk_num);
-  EXPECT_FALSE(persisted_period.found);
-
-  probe.request_id[0] = 4;
-  const auto after = port.consensusLoadFinalChainCommittedState(probe);
-  ASSERT_TRUE(after.succeeded) << std::string(after.error_code);
-  EXPECT_EQ(after.committed_period, before.committed_period);
-  EXPECT_EQ(after.committed_state_root, before.committed_state_root);
-#else
-  GTEST_SKIP() << "FinalChain shim is disabled";
-#endif
 }
 
 TEST_F(FinalChainTest, contract) {
@@ -997,12 +903,7 @@ TEST_F(FinalChainTest, fee_rewards_distribution) {
     EXPECT_EQ(2, expected_blk_num);
     EXPECT_EQ(res->trx_receipts.size(), 1);
     auto gas_used = res->trx_receipts.front().gas_used;
-#ifdef RUSTAXA_ENABLE
-    const auto dags =
-        (*consensus_application->queryClient())->consensus_query_finalized_dag_blocks_by_period(expected_blk_num);
-#else
     const auto dags = db->getFinalizedDagBlockByPeriod(expected_blk_num);
-#endif
     EXPECT_EQ(dags.size(), 1);
     EXPECT_EQ(SUT->getBalance(dag_proposer_keys.address()).first, 0);
 
@@ -1557,7 +1458,6 @@ TEST_F(FinalChainTest, native_slashing_semantic_invalid_double_voting_proofs_res
   assert_persisted_state(SUT);
 }
 
-#ifndef RUSTAXA_ENABLE
 TEST(FinalChainLegacyDeathTest, native_slashing_malformed_nested_proof_aborts_finalization) {
   ::testing::FLAGS_gtest_death_test_style = "threadsafe";
   EXPECT_DEATH(
@@ -1607,7 +1507,6 @@ TEST(FinalChainLegacyDeathTest, native_slashing_malformed_nested_proof_aborts_fi
       })(),
       "EOF");
 }
-#endif
 
 TEST_F(FinalChainTest, native_slashing_reads_preserve_value_gas_and_nonce_semantics) {
   constexpr uint64_t kGasPrice = 7;
@@ -6659,12 +6558,7 @@ TEST_F(FinalChainTest, native_dpos_transfer_into_contract_selector_phalaenopsis_
   ASSERT_TRUE(post_block1_dpos);
   const auto expected_sender_after_block1 =
       initial_sender_balance - u256(pre_fork_selector_gas + pre_fork_trailing_gas) * kGasPrice;
-  auto expected_dpos_after_block1 = initial_dpos_balance;
-#ifdef RUSTAXA_ENABLE
-  // Rust finalization materializes transaction-fee custody in the DPoS
-  // contract account; legacy C++ keeps that reward accounting internal.
-  expected_dpos_after_block1 += u256(pre_fork_selector_gas + pre_fork_trailing_gas) * kGasPrice;
-#endif
+  const auto expected_dpos_after_block1 = initial_dpos_balance;
   EXPECT_EQ(post_block1_sender->nonce, 2);
   EXPECT_EQ(post_block1_sender->balance, expected_sender_after_block1);
   EXPECT_EQ(post_block1_dpos->balance, expected_dpos_after_block1);
@@ -6689,10 +6583,7 @@ TEST_F(FinalChainTest, native_dpos_transfer_into_contract_selector_phalaenopsis_
   ASSERT_TRUE(post_block2_dpos);
   const auto expected_sender_after_block2 =
       expected_sender_after_block1 - u256(phalaenopsis_success_gas) * kGasPrice - kTransferAmount;
-  auto expected_dpos_after_block2 = expected_dpos_after_block1 + kTransferAmount;
-#ifdef RUSTAXA_ENABLE
-  expected_dpos_after_block2 += u256(phalaenopsis_success_gas) * kGasPrice;
-#endif
+  const auto expected_dpos_after_block2 = expected_dpos_after_block1 + kTransferAmount;
   EXPECT_EQ(post_block2_sender->nonce, 3);
   EXPECT_EQ(post_block2_sender->balance, expected_sender_after_block2);
   EXPECT_EQ(post_block2_dpos->balance, expected_dpos_after_block2);
@@ -6718,10 +6609,7 @@ TEST_F(FinalChainTest, native_dpos_transfer_into_contract_selector_phalaenopsis_
   ASSERT_TRUE(post_block3_dpos);
   const auto expected_sender_after_block3 =
       expected_sender_after_block2 - u256(phalaenopsis_success_gas) * kGasPrice - kTransferAmount;
-  auto expected_dpos_after_block3 = expected_dpos_after_block2 + kTransferAmount;
-#ifdef RUSTAXA_ENABLE
-  expected_dpos_after_block3 += u256(phalaenopsis_success_gas) * kGasPrice;
-#endif
+  const auto expected_dpos_after_block3 = expected_dpos_after_block2 + kTransferAmount;
   EXPECT_EQ(post_block3_sender->nonce, 4);
   EXPECT_EQ(post_block3_sender->balance, expected_sender_after_block3);
   EXPECT_EQ(post_block3_dpos->balance, expected_dpos_after_block3);

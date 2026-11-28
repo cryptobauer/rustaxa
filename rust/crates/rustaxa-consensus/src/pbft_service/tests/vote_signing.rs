@@ -57,18 +57,23 @@ fn local_generated_vote_task_publishes_admission_and_own_vote_together() {
 #[test]
 fn composed_service_generates_weighted_vote_bytes() {
     let (service, final_chain) = service_with_test_chain(5_000, NODE_SECRET);
-    let vote = service
-        .generate_signed_vote_with_weight(
-            &final_chain,
-            vote_input(PbftVoteType::Propose, 1, NODE_SECRET, 1),
-            50,
-            100,
-        )
-        .unwrap();
-
+    let generate = || {
+        service
+            .generate_signed_vote_with_weight(
+                &final_chain,
+                vote_input(PbftVoteType::Propose, 1, NODE_SECRET, 1),
+                50,
+                100,
+            )
+            .unwrap()
+    };
+    let vote = generate();
     assert!(vote.accepted);
     assert!(vote.has_weight);
     assert!(vote.weight > 0);
+    let repeated = generate();
+    assert_eq!(vote.vote_hash, repeated.vote_hash);
+    assert_eq!(vote.vote_rlp, repeated.vote_rlp);
 }
 
 #[test]

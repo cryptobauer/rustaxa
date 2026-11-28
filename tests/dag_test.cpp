@@ -1,57 +1,18 @@
+#include "dag/dag.hpp"
+
 #include <gtest/gtest.h>
 
-#ifndef RUSTAXA_ENABLE
 #include <fstream>
-#endif
 
 #include "common/init.hpp"
 #include "common/types.hpp"
-#ifndef RUSTAXA_ENABLE
-#include "dag/dag.hpp"
-#endif
 #include "dag/dag_manager.hpp"
 #include "logger/logger.hpp"
-#include "test_util/consensus_storage_fixture.hpp"
 #include "test_util/test_util.hpp"
 
 namespace taraxa::core_tests {
-namespace {
-
-#ifdef RUSTAXA_ENABLE
-using TestConsensusApplication = SharedConsensusApplication;
-
-TestConsensusApplication testConsensusApplication(const ConsensusStorageFixture& storage) {
-  return storage.application;
-}
-
-std::nullptr_t makeTestPbftChain(const std::shared_ptr<DbStorage>&, const TestConsensusApplication&) { return nullptr; }
-
-std::shared_ptr<TransactionManager> makeTestTransactionManager(const FullNodeConfig& config,
-                                                               const std::shared_ptr<DbStorage>& db,
-                                                               const TestConsensusApplication& application) {
-  return std::make_shared<TransactionManager>(config, db, nullptr, addr_t(), application);
-}
-#else
-using TestConsensusApplication = std::nullptr_t;
-
-TestConsensusApplication testConsensusApplication(const ConsensusStorageFixture&) { return nullptr; }
-
-std::shared_ptr<PbftChain> makeTestPbftChain(const std::shared_ptr<DbStorage>& db, const TestConsensusApplication&) {
-  return std::make_shared<PbftChain>(addr_t(), db);
-}
-
-std::shared_ptr<TransactionManager> makeTestTransactionManager(const FullNodeConfig& config,
-                                                               const std::shared_ptr<DbStorage>& db,
-                                                               const TestConsensusApplication&) {
-  return std::make_shared<TransactionManager>(config, db, nullptr, addr_t());
-}
-#endif
-
-}  // namespace
-
 struct DagTest : NodesTest {};
 
-#ifndef RUSTAXA_ENABLE
 TEST_F(DagTest, build_dag) {
   const blk_hash_t GENESIS("0000000000000000000000000000000000000000000000000000000000000001");
   taraxa::Dag graph(GENESIS, addr_t());
@@ -193,22 +154,15 @@ TEST_F(DagTest, clear_and_draw_graph_use_current_graph) {
   std::string content((std::istreambuf_iterator<char>(dot)), std::istreambuf_iterator<char>());
   EXPECT_NE(content.find("digraph"), std::string::npos);
 }
-#endif
 
 // Use the example on Conflux paper
 TEST_F(DagTest, compute_epoch) {
-  auto storage = makeConsensusStorageFixture(node_cfgs[0], data_dir / "db");
-  auto db_ptr = storage.db;
-  auto consensus_application = testConsensusApplication(storage);
-  auto trx_mgr = makeTestTransactionManager(node_cfgs[0], db_ptr, consensus_application);
-  [[maybe_unused]] auto pbft_chain = makeTestPbftChain(db_ptr, consensus_application);
+  auto db_ptr = std::make_shared<DbStorage>(data_dir / "db");
+  auto trx_mgr = std::make_shared<TransactionManager>(node_cfgs[0], db_ptr, nullptr, addr_t());
+  auto pbft_chain = std::make_shared<PbftChain>(addr_t(), db_ptr);
   const blk_hash_t GENESIS = node_cfgs[0].genesis.dag_genesis_block.getHash();
   node_cfgs[0].genesis.pbft.gas_limit = 100000;
-#ifdef RUSTAXA_ENABLE
-  auto mgr = std::make_shared<DagManager>(node_cfgs[0], addr_t(), trx_mgr, nullptr, db_ptr, consensus_application);
-#else
   auto mgr = std::make_shared<DagManager>(node_cfgs[0], addr_t(), trx_mgr, pbft_chain, nullptr, db_ptr, nullptr);
-#endif
 
   auto blkA =
       std::make_shared<DagBlock>(GENESIS, 1, vec_blk_t{}, vec_trx_t{trx_hash_t(2)}, sig_t(1), blk_hash_t(2), addr_t(1));
@@ -310,16 +264,10 @@ TEST_F(DagTest, dag_expiry) {
   node_cfgs[0].max_levels_per_period = 3;
   node_cfgs[0].dag_expiry_limit = EXPIRY_LIMIT;
   node_cfgs[0].genesis.pbft.gas_limit = 100000;
-  auto storage = makeConsensusStorageFixture(node_cfgs[0], data_dir / "db");
-  auto db_ptr = storage.db;
-  auto consensus_application = testConsensusApplication(storage);
-  auto trx_mgr = makeTestTransactionManager(node_cfgs[0], db_ptr, consensus_application);
-  [[maybe_unused]] auto pbft_chain = makeTestPbftChain(db_ptr, consensus_application);
-#ifdef RUSTAXA_ENABLE
-  auto mgr = std::make_shared<DagManager>(node_cfgs[0], addr_t(), trx_mgr, nullptr, db_ptr, consensus_application);
-#else
+  auto db_ptr = std::make_shared<DbStorage>(data_dir / "db");
+  auto trx_mgr = std::make_shared<TransactionManager>(node_cfgs[0], db_ptr, nullptr, addr_t());
+  auto pbft_chain = std::make_shared<PbftChain>(addr_t(), db_ptr);
   auto mgr = std::make_shared<DagManager>(node_cfgs[0], addr_t(), trx_mgr, pbft_chain, nullptr, db_ptr, nullptr);
-#endif
 
   auto blkA =
       std::make_shared<DagBlock>(GENESIS, 1, vec_blk_t{}, vec_trx_t{trx_hash_t(2)}, sig_t(1), blk_hash_t(2), addr_t(1));
@@ -402,18 +350,12 @@ TEST_F(DagTest, dag_expiry) {
 }
 
 TEST_F(DagTest, receive_block_in_order) {
-  auto storage = makeConsensusStorageFixture(node_cfgs[0], data_dir / "db");
-  auto db_ptr = storage.db;
-  auto consensus_application = testConsensusApplication(storage);
-  [[maybe_unused]] auto pbft_chain = makeTestPbftChain(db_ptr, consensus_application);
-  auto trx_mgr = makeTestTransactionManager(node_cfgs[0], db_ptr, consensus_application);
+  auto db_ptr = std::make_shared<DbStorage>(data_dir / "db");
+  auto pbft_chain = std::make_shared<PbftChain>(addr_t(), db_ptr);
+  auto trx_mgr = std::make_shared<TransactionManager>(node_cfgs[0], db_ptr, nullptr, addr_t());
   const blk_hash_t GENESIS = node_cfgs[0].genesis.dag_genesis_block.getHash();
   node_cfgs[0].genesis.pbft.gas_limit = 100000;
-#ifdef RUSTAXA_ENABLE
-  auto mgr = std::make_shared<DagManager>(node_cfgs[0], addr_t(), trx_mgr, nullptr, db_ptr, consensus_application);
-#else
   auto mgr = std::make_shared<DagManager>(node_cfgs[0], addr_t(), trx_mgr, pbft_chain, nullptr, db_ptr, nullptr);
-#endif
 
   auto blk1 = std::make_shared<DagBlock>(GENESIS, 1, vec_blk_t{}, vec_trx_t{}, sig_t(777), blk_hash_t(1), addr_t(15));
   auto blk2 =
@@ -441,18 +383,12 @@ TEST_F(DagTest, receive_block_in_order) {
 // Use the example on Conflux paper, insert block in different order and make
 // sure block order are the same
 TEST_F(DagTest, compute_epoch_2) {
-  auto storage = makeConsensusStorageFixture(node_cfgs[0], data_dir / "db");
-  auto db_ptr = storage.db;
-  auto consensus_application = testConsensusApplication(storage);
-  [[maybe_unused]] auto pbft_chain = makeTestPbftChain(db_ptr, consensus_application);
-  auto trx_mgr = makeTestTransactionManager(node_cfgs[0], db_ptr, consensus_application);
+  auto db_ptr = std::make_shared<DbStorage>(data_dir / "db");
+  auto pbft_chain = std::make_shared<PbftChain>(addr_t(), db_ptr);
+  auto trx_mgr = std::make_shared<TransactionManager>(node_cfgs[0], db_ptr, nullptr, addr_t());
   const blk_hash_t GENESIS = node_cfgs[0].genesis.dag_genesis_block.getHash();
   node_cfgs[0].genesis.pbft.gas_limit = 100000;
-#ifdef RUSTAXA_ENABLE
-  auto mgr = std::make_shared<DagManager>(node_cfgs[0], addr_t(), trx_mgr, nullptr, db_ptr, consensus_application);
-#else
   auto mgr = std::make_shared<DagManager>(node_cfgs[0], addr_t(), trx_mgr, pbft_chain, nullptr, db_ptr, nullptr);
-#endif
 
   auto blkA =
       std::make_shared<DagBlock>(GENESIS, 1, vec_blk_t{}, vec_trx_t{trx_hash_t(2)}, sig_t(1), blk_hash_t(2), addr_t(1));
@@ -540,18 +476,12 @@ TEST_F(DagTest, compute_epoch_2) {
 }
 
 TEST_F(DagTest, get_latest_pivot_tips) {
-  auto storage = makeConsensusStorageFixture(node_cfgs[0], data_dir / "db");
-  auto db_ptr = storage.db;
-  auto consensus_application = testConsensusApplication(storage);
-  auto trx_mgr = makeTestTransactionManager(node_cfgs[0], db_ptr, consensus_application);
-  [[maybe_unused]] auto pbft_chain = makeTestPbftChain(db_ptr, consensus_application);
+  auto db_ptr = std::make_shared<DbStorage>(data_dir / "db");
+  auto trx_mgr = std::make_shared<TransactionManager>(node_cfgs[0], db_ptr, nullptr, addr_t());
+  auto pbft_chain = std::make_shared<PbftChain>(addr_t(), db_ptr);
   const blk_hash_t GENESIS = node_cfgs[0].genesis.dag_genesis_block.getHash();
   node_cfgs[0].genesis.pbft.gas_limit = 100000;
-#ifdef RUSTAXA_ENABLE
-  auto mgr = std::make_shared<DagManager>(node_cfgs[0], addr_t(), trx_mgr, nullptr, db_ptr, consensus_application);
-#else
   auto mgr = std::make_shared<DagManager>(node_cfgs[0], addr_t(), trx_mgr, pbft_chain, nullptr, db_ptr, nullptr);
-#endif
 
   auto blk2 = std::make_shared<DagBlock>(GENESIS, 1, vec_blk_t{}, vec_trx_t{}, sig_t(1), blk_hash_t(2), addr_t(15));
   auto blk3 =
@@ -576,17 +506,11 @@ TEST_F(DagTest, get_latest_pivot_tips) {
 }
 
 TEST_F(DagTest, initial_pivot) {
-  auto storage = makeConsensusStorageFixture(node_cfgs[0], data_dir / "db");
-  auto db_ptr = storage.db;
-  auto consensus_application = testConsensusApplication(storage);
-  auto trx_mgr = makeTestTransactionManager(node_cfgs[0], db_ptr, consensus_application);
-  [[maybe_unused]] auto pbft_chain = makeTestPbftChain(db_ptr, consensus_application);
+  auto db_ptr = std::make_shared<DbStorage>(data_dir / "db");
+  auto trx_mgr = std::make_shared<TransactionManager>(node_cfgs[0], db_ptr, nullptr, addr_t());
+  auto pbft_chain = std::make_shared<PbftChain>(addr_t(), db_ptr);
   node_cfgs[0].genesis.pbft.gas_limit = 100000;
-#ifdef RUSTAXA_ENABLE
-  auto mgr = std::make_shared<DagManager>(node_cfgs[0], addr_t(), trx_mgr, nullptr, db_ptr, consensus_application);
-#else
   auto mgr = std::make_shared<DagManager>(node_cfgs[0], addr_t(), trx_mgr, pbft_chain, nullptr, db_ptr, nullptr);
-#endif
 
   auto pt = mgr->getLatestPivotAndTips();
 
