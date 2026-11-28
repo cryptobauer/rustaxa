@@ -14,8 +14,6 @@
 
 namespace rustaxa {
 class NativeSelectedProductionConfig;
-struct HostFinalChainFinalizeReport;
-struct HostFinalChainFinalizeTask;
 }  // namespace rustaxa
 
 namespace taraxa {
@@ -136,10 +134,6 @@ class ConsensusApplication final {
                     std::optional<state_api::Tracing> params = {}) const;
   /** Prunes concrete state and native finalized indexes at one application operation boundary. */
   void pruneFinalChain(EthBlockNumber block_number) const;
-
-  /** Executes one canonical FinalChain operation through the native application root and exact concrete-EVM leaf. */
-  rustaxa::HostFinalChainFinalizeReport finalize(ExternalEvmPort& external_evm,
-                                                 rustaxa::HostFinalChainFinalizeTask task) const;
 
   /** Returns one coherent application-root runtime status snapshot. */
   ConsensusRuntimeStatus runtimeStatus() const;

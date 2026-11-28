@@ -3,9 +3,7 @@ add_subdirectory(network/rpc)
 file(GLOB_RECURSE CONSENSUS_HEADERS ${CMAKE_CURRENT_SOURCE_DIR}/consensus/*.hpp)
 file(GLOB_RECURSE CONSENSUS_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/consensus/*.cpp)
 if(RUSTAXA_ENABLE)
-  # Keep the main-only finalization execution leaf explicit for configured Rust builds.
   list(APPEND CONSENSUS_SOURCES
-       ${CMAKE_CURRENT_SOURCE_DIR}/consensus/src/application/finalization_transaction_order.cpp
        ${CMAKE_CURRENT_SOURCE_DIR}/consensus/src/application/native_config_projection.cpp)
   list(REMOVE_DUPLICATES CONSENSUS_SOURCES)
 endif()

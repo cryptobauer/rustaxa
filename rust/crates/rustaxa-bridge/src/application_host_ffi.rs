@@ -4,9 +4,8 @@
 //! retaining callbacks implemented only by the C++ application shell.
 
 use crate::consensus_host_ports::{
-    consensus_application_finalize, consensus_application_recover_final_chain,
-    consensus_application_run, consensus_network_ingest_dag_block_packet,
-    consensus_network_ingest_dag_sync_packet,
+    consensus_application_recover_final_chain, consensus_application_run,
+    consensus_network_ingest_dag_block_packet, consensus_network_ingest_dag_sync_packet,
 };
 use crate::dag_transaction_service::BridgeConsensusApplication;
 use crate::ffi::BridgeConsensusNetworkApi;
@@ -237,21 +236,6 @@ pub mod application_host_ffi {
         committed_state_root: [u8; 32],
         error_code: String,
     }
-    struct HostFinalChainFinalizeTask {
-        pbft_block_rlp: Vec<u8>,
-        previous_cert_vote_bundle_rlp: Vec<u8>,
-        dag_block_bundle_rlp: Vec<u8>,
-        transaction_rlps: Vec<CanonicalBytes>,
-        previous_cert_votes: Vec<HostRewardCertVote>,
-        finalized_dag_hashes: Vec<DagHash>,
-        blocks_per_year: u32,
-        anchor_block_rlp: Vec<u8>,
-    }
-    /// Signed canonical PBFT vote plus the verified legacy weight sidecar.
-    struct HostRewardCertVote {
-        rlp: Vec<u8>,
-        weight: u64,
-    }
     struct HostFinalChainFinalizeReport {
         period: u64,
         block_hash: [u8; 32],
@@ -432,12 +416,6 @@ pub mod application_host_ffi {
             signer: &ConsensusSignerPort,
             transport: &ConsensusTransportPort,
         ) -> Result<ConsensusRunExit>;
-        /// Executes one FinalChain task through the native application root.
-        pub fn consensus_application_finalize(
-            application: &BridgeConsensusApplication,
-            external_evm: &ExternalEvmPort,
-            task: HostFinalChainFinalizeTask,
-        ) -> Result<HostFinalChainFinalizeReport>;
         /// Recovers concrete state and pending FinalChain publication as one
         /// native application-root operation over the exact StateAPI leaf.
         pub fn consensus_application_recover_final_chain(

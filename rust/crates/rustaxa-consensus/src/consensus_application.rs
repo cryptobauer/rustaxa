@@ -382,24 +382,6 @@ impl ConsensusApplication {
         )
     }
 
-    /// Executes one operation-shaped FinalChain task through the native root.
-    ///
-    /// This entrypoint is used by focused fixtures and non-daemon callers. It
-    /// shares the same private session coordinator and exact concrete-EVM
-    /// leaves as live PBFT finalization.
-    pub fn finalize_with_external_evm<E: ConsensusExecutionPort>(
-        &self,
-        request: crate::EvmFinalizationRequest,
-        evm: &E,
-    ) -> Result<crate::FinalChainApplicationExecutionReport> {
-        self.runtime.execute_final_chain_task(
-            self.pbft.as_ref(),
-            self.final_chain.as_ref(),
-            request,
-            evm,
-        )
-    }
-
     /// Borrows the application-owned FinalChain for thin Rust bridge dispatch.
     ///
     /// This accessor is not exported through CXX. External-EVM and query

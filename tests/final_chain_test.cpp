@@ -16,8 +16,6 @@
 #include "consensus/consensus_host_ports.hpp"
 #include "rustaxa-bridge/application_host_ffi.rs.h"
 #include "rustaxa-bridge/ffi.rs.h"
-#include "test_util/consensus_finalization_fixture.hpp"
-#include "transaction/system_transaction.hpp"
 #endif
 #include "final_chain/trie_common.hpp"
 #include "libdevcore/CommonJS.h"
@@ -126,39 +124,8 @@ struct FinalChainTest : WithDataDir {
     db->commitWriteBatch(batch);
 #endif
 
-#ifdef RUSTAXA_ENABLE
-    test::finalizeConsensusApplication(consensus_application, SUT, std::move(period_data), {dag_blk->getHash()},
-                                       cfg.genesis.state.dpos.blocks_per_year);
-    const auto query = consensus_application->queryClient();
-    const auto block_view = (*query)->consensus_query_final_chain_block_by_number(expected_blk_num);
-    if (!block_view.found) throw std::runtime_error("FINAL_CHAIN_FIXTURE_BLOCK_MISSING");
-    const auto header_rlp = dev::bytes(block_view.header_rlp.begin(), block_view.header_rlp.end());
-    auto header = final_chain::BlockHeader::fromRLP(dev::RLP(header_rlp));
-    if (!header || header->hash.asArray() != block_view.hash) {
-      throw std::runtime_error("FINAL_CHAIN_FIXTURE_HEADER_MISMATCH");
-    }
-    SharedTransactions finalized_transactions;
-    TransactionReceipts finalized_receipts;
-    const auto receipt_views = (*query)->consensus_query_transaction_receipts_by_block_number(expected_blk_num);
-    finalized_transactions.reserve(receipt_views.size());
-    finalized_receipts.reserve(receipt_views.size());
-    for (const auto& view : receipt_views) {
-      const auto transaction_rlp = dev::bytes(view.transaction_rlp.begin(), view.transaction_rlp.end());
-      finalized_transactions.push_back(
-          view.is_system ? std::static_pointer_cast<Transaction>(std::make_shared<SystemTransaction>(transaction_rlp))
-                         : std::make_shared<Transaction>(transaction_rlp));
-      const auto receipt_rlp = dev::bytes(view.receipt_rlp.begin(), view.receipt_rlp.end());
-      finalized_receipts.push_back(util::rlp_dec<TransactionReceipt>(dev::RLP(receipt_rlp)));
-    }
-    std::shared_ptr<const final_chain::FinalizationResult> result = std::make_shared<final_chain::FinalizationResult>(
-        final_chain::FinalizationResult{{header->author, header->timestamp, {dag_blk->getHash()}, header->hash},
-                                        std::move(header),
-                                        std::move(finalized_transactions),
-                                        std::move(finalized_receipts)});
-#else
     auto result =
         SUT->finalize(std::move(period_data), {dag_blk->getHash()}, cfg.genesis.state.dpos.blocks_per_year).get();
-#endif
     const auto& blk_h = *result->final_chain_blk;
     EXPECT_EQ(util::rlp_enc(blk_h), util::rlp_enc(*SUT->blockHeader(blk_h.number)));
     EXPECT_EQ(util::rlp_enc(blk_h), util::rlp_enc(*SUT->blockHeader()));
@@ -1639,140 +1606,6 @@ TEST(FinalChainLegacyDeathTest, native_slashing_malformed_nested_proof_aborts_fi
         chain->finalize(std::move(period_data), {dag_blk->getHash()}, cfg.genesis.state.dpos.blocks_per_year).get();
       })(),
       "EOF");
-}
-#else
-TEST_F(FinalChainTest, native_slashing_malformed_nested_proof_aborts_finalization) {
-  constexpr uint64_t kGasPrice = 7;
-  constexpr uint64_t kGasLimit = 200'000;
-  constexpr uint64_t kSenderBalance = 10'000'000;
-  const addr_t kSlashingContract("0x00000000000000000000000000000000000000EE");
-  const dev::KeyPair sender{dev::Secret("7878787878787878787878787878787878787878787878787878787878787878")};
-
-  cfg.genesis.state.initial_balances.clear();
-  cfg.genesis.state.initial_balances[sender.address()] = kSenderBalance;
-  cfg.genesis.state.hardforks.magnolia_hf.block_num = 1;
-  cfg.genesis.state.dpos.delegation_delay = 0;
-  init();
-  advance({});
-
-  const auto [vote_vrf_key, vote_vrf_secret] = vrf_wrapper::getVrfKeyPair();
-  (void)vote_vrf_key;
-  VrfPbftSortition sortition(vote_vrf_secret, {PbftVoteTypes::propose_vote, 1, 1, 1});
-  auto vote = std::make_shared<PbftVote>(sender.secret(), sortition, blk_hash_t(1));
-  const auto selector_input =
-      util::EncodingSolidity::packFunctionCall("commitDoubleVotingProof(bytes,bytes)", vote->rlp(), vote->rlp());
-
-  const auto make_vote_with_sortition = [&](const bytes& sortition_rlp) {
-    dev::RLPStream stream(3);
-    stream << vote->getBlockHash() << sortition_rlp << vote->getVoteSignature();
-    return stream.invalidate();
-  };
-  const auto valid_sortition = vote->getVrfSortition().getRlpBytes();
-  const auto append_in_declared_list = [](bytes encoded) {
-    EXPECT_EQ(encoded.at(0), 0xf8);
-    encoded.at(1)++;
-    encoded.push_back(0xb8);
-    return encoded;
-  };
-  std::vector<std::pair<const char*, bytes>> malformed_votes;
-  {
-    dev::RLPStream stream(2);
-    stream << vote->getBlockHash() << valid_sortition;
-    malformed_votes.emplace_back("vote shape", stream.invalidate());
-  }
-  {
-    dev::RLPStream sortition_stream(3);
-    sortition_stream << uint64_t{1} << uint64_t{1} << uint64_t{1};
-    malformed_votes.emplace_back("sortition shape", make_vote_with_sortition(sortition_stream.invalidate()));
-  }
-  {
-    bytes short_proof(79, 0);
-    dev::RLPStream sortition_stream(4);
-    sortition_stream << uint64_t{1} << uint64_t{1} << uint64_t{1} << short_proof;
-    malformed_votes.emplace_back("sortition proof width", make_vote_with_sortition(sortition_stream.invalidate()));
-  }
-  {
-    auto trailing_sortition = valid_sortition;
-    trailing_sortition.push_back(0);
-    malformed_votes.emplace_back("sortition trailing data", make_vote_with_sortition(trailing_sortition));
-  }
-  malformed_votes.emplace_back("vote malformed suffix inside declared list", append_in_declared_list(vote->rlp()));
-  malformed_votes.emplace_back("sortition malformed suffix inside declared list",
-                               make_vote_with_sortition(append_in_declared_list(valid_sortition)));
-  malformed_votes.emplace_back("vote incomplete trailing RLP prefix", bytes{0xb8});
-  malformed_votes.emplace_back("sortition incomplete trailing RLP prefix", make_vote_with_sortition(bytes{0xb8}));
-
-  // A malformed outer ABI envelope remains an ordinary contract failure.
-  auto malformed_outer = selector_input;
-  malformed_outer.resize(4);
-  auto outer_tx = std::make_shared<Transaction>(0, 0, kGasPrice, kGasLimit, malformed_outer, sender.secret(),
-                                                kSlashingContract, cfg.genesis.chain_id);
-  auto outer_result = advance({outer_tx}, {.dont_assume_no_logs = true, .dont_assume_all_trx_success = true});
-  ASSERT_EQ(outer_result->trx_receipts.size(), 1);
-  EXPECT_EQ(outer_result->trx_receipts.front().status_code, 0);
-  EXPECT_TRUE(outer_result->trx_receipts.front().logs.empty());
-  ASSERT_EQ(SUT->lastBlockNumber(), 2);
-
-  const auto sender_before = SUT->getAccount(sender.address());
-  const auto slashing_before = SUT->getAccount(kSlashingContract);
-  ASSERT_TRUE(sender_before);
-  const auto jail_before =
-      SUT->call({sender.address(), kGasPrice, kSlashingContract, 0, 0, kGasLimit,
-                 util::EncodingSolidity::packFunctionCall("getJailBlock(address)", sender.address())});
-  const auto jailed_before = SUT->call({sender.address(), kGasPrice, kSlashingContract, 0, 0, kGasLimit,
-                                        util::EncodingSolidity::packFunctionCall("getJailedValidators()")});
-
-  std::vector<std::pair<const char*, bytes>> malformed_inputs;
-  malformed_inputs.reserve(malformed_votes.size() + 1);
-  for (const auto& [name, malformed_vote] : malformed_votes) {
-    malformed_inputs.emplace_back(name, util::EncodingSolidity::packFunctionCall("commitDoubleVotingProof(bytes,bytes)",
-                                                                                 malformed_vote, vote->rlp()));
-  }
-  // A zero dynamic offset aliases the ABI head. Legacy extraction reaches nested
-  // vote decoding; Rust and C++ must both reject the malformed nested payload.
-  auto aliased_offset = selector_input;
-  std::fill(aliased_offset.begin() + 4, aliased_offset.begin() + 36, 0);
-  malformed_inputs.emplace_back("ABI dynamic offset aliases head", std::move(aliased_offset));
-
-  for (const auto& [name, input] : malformed_inputs) {
-    SCOPED_TRACE(name);
-    auto transaction = std::make_shared<Transaction>(1, 0, kGasPrice, kGasLimit, input, sender.secret(),
-                                                     kSlashingContract, cfg.genesis.chain_id);
-    const auto dag_blk =
-        std::make_shared<DagBlock>(blk_hash_t{}, level_t{}, vec_blk_t(), std::vector<h256>{transaction->getHash()}, 0,
-                                   VdfSortition{}, dag_proposer_keys.secret());
-#ifndef RUSTAXA_ENABLE
-    db->saveDagBlock(dag_blk);
-#endif
-    auto pbft_block = std::make_shared<PbftBlock>(
-        kNullBlockHash, kNullBlockHash, kNullBlockHash, kNullBlockHash, 3, addr_t::random(),
-        pbft_proposer_keys.secret(), std::vector<vote_hash_t>{}, PbftBlockExtraData(1, 0, 0, 1, "", blk_hash_t(123)));
-    PeriodData period_data(pbft_block, std::vector<std::shared_ptr<PbftVote>>{});
-    period_data.dag_blocks.push_back(dag_blk);
-    period_data.transactions = {transaction};
-    EXPECT_THROW(test::finalizeConsensusApplication(consensus_application, SUT, std::move(period_data),
-                                                    {dag_blk->getHash()}, cfg.genesis.state.dpos.blocks_per_year),
-                 std::exception);
-
-    EXPECT_EQ(SUT->lastBlockNumber(), 2);
-    EXPECT_FALSE(SUT->blockHeader(3));
-    EXPECT_FALSE(SUT->transactionReceipt(3, 0));
-    const auto sender_after = SUT->getAccount(sender.address());
-    const auto slashing_after = SUT->getAccount(kSlashingContract);
-    ASSERT_TRUE(sender_after);
-    EXPECT_EQ(util::rlp_enc(*sender_after), util::rlp_enc(*sender_before));
-    ASSERT_EQ(slashing_after.has_value(), slashing_before.has_value());
-    if (slashing_before) {
-      EXPECT_EQ(util::rlp_enc(*slashing_after), util::rlp_enc(*slashing_before));
-    }
-    const auto jail_after =
-        SUT->call({sender.address(), kGasPrice, kSlashingContract, 0, 0, kGasLimit,
-                   util::EncodingSolidity::packFunctionCall("getJailBlock(address)", sender.address())});
-    const auto jailed_after = SUT->call({sender.address(), kGasPrice, kSlashingContract, 0, 0, kGasLimit,
-                                         util::EncodingSolidity::packFunctionCall("getJailedValidators()")});
-    EXPECT_EQ(jail_after.code_retval, jail_before.code_retval);
-    EXPECT_EQ(jailed_after.code_retval, jailed_before.code_retval);
-  }
 }
 #endif
 

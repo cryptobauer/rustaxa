@@ -35,12 +35,6 @@ rust::Box<rustaxa::BridgeConsensusApplication> openProductionConsensusApplicatio
   return rustaxa::create_production_application(std::move(selected), rust::String(concrete_path.string()));
 }
 
-
-rustaxa::HostFinalChainFinalizeReport ConsensusApplication::finalize(ExternalEvmPort& external_evm,
-                                                                     rustaxa::HostFinalChainFinalizeTask task) const {
-  return rustaxa::consensus_application_finalize(service(), external_evm, std::move(task));
-}
-
 void ConsensusApplication::recoverExternalEvmPendingPublication(const std::shared_ptr<ConsensusApplication>& self) {
   constexpr uint8_t kPublicationApplied = 0;
   constexpr uint8_t kPublicationAlreadyApplied = 2;

@@ -19,9 +19,8 @@ use rustaxa_consensus::{
     ConsensusEffectId, ConsensusProcessPort as NativeProcessPort, ConsensusRunReason,
     ConsensusSignReport, ConsensusSignRequest, ConsensusSigningPort as NativeSigningPort,
     ConsensusTransportReport, ConsensusVrfReport, ConsensusVrfRequest, ConsensusWaitOutcome,
-    ConsensusWaitReport, ConsensusWaitRequest, EvmFinalizationRequest, GossipDagBlockRequest,
-    GossipPillarVoteRequest, GossipVoteBundleRequest, GossipVoteRequest,
-    ReportMaliciousPeerRequest,
+    ConsensusWaitReport, ConsensusWaitRequest, GossipDagBlockRequest, GossipPillarVoteRequest,
+    GossipVoteBundleRequest, GossipVoteRequest, ReportMaliciousPeerRequest,
 };
 
 struct ProcessPortAdapter<'a>(&'a ConsensusProcessPort);
@@ -234,53 +233,6 @@ pub fn consensus_application_run(
         generation: exit.generation,
         reason,
         error_code: String::new(),
-    })
-}
-
-/// Executes one complete FinalChain task through the native application root.
-pub fn consensus_application_finalize(
-    application: &BridgeConsensusApplication,
-    external_evm: &ExternalEvmPort,
-    task: HostFinalChainFinalizeTask,
-) -> Result<HostFinalChainFinalizeReport> {
-    let application = application.0.historical()?;
-    let external_evm = ExternalEvmPortAdapter(external_evm);
-    let (previous_cert_vote_rlps, previous_cert_vote_weights) = task
-        .previous_cert_votes
-        .into_iter()
-        .map(|vote| (vote.rlp, vote.weight))
-        .unzip();
-    let report = application.finalize_with_external_evm(
-        EvmFinalizationRequest {
-            effect_id: Default::default(),
-            period_data_rlp: rustaxa_types::codec::rlp::period::encode_period_data(
-                &task.pbft_block_rlp,
-                &task.previous_cert_vote_bundle_rlp,
-                &task.dag_block_bundle_rlp,
-                task.transaction_rlps
-                    .iter()
-                    .map(|transaction| transaction.data.as_slice()),
-            ),
-            previous_cert_vote_rlps,
-            previous_cert_vote_weights,
-            finalized_dag_hashes: task
-                .finalized_dag_hashes
-                .into_iter()
-                .map(|value| value.hash)
-                .collect(),
-            blocks_per_year: task.blocks_per_year,
-            synchronous: true,
-            anchor_block_rlp: task.anchor_block_rlp,
-        },
-        &external_evm,
-    )?;
-    Ok(HostFinalChainFinalizeReport {
-        period: report.period.as_u64(),
-        block_hash: report.block_hash,
-        executed_dag_blocks: report.executed_dag_blocks,
-        executed_transactions: report.executed_transactions,
-        status: report.status,
-        error_code: report.error_code,
     })
 }
 

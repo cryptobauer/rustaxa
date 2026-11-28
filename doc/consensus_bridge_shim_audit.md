@@ -38,10 +38,10 @@ include a generated bridge header.
 
 | Metric | Exact budget |
 | --- | ---: |
-| `bridge_lines` | 4601 |
+| `bridge_lines` | 4531 |
 | `shim_lines` | 0 |
-| `cxx_functions` | 74 |
-| `cxx_carriers` | 122 |
+| `cxx_functions` | 73 |
+| `cxx_carriers` | 120 |
 | `cxx_handles` | 7 |
 | `shim_directories` | 0 |
 | `granular_flags` | 0 |
