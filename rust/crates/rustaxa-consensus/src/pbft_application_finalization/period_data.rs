@@ -1,0 +1,353 @@
+//! Canonical PeriodData decoding and assembly for PBFT finalization.
+
+use super::*;
+
+fn keccak(bytes: &[u8]) -> H256 {
+    let mut output = [0; 32];
+    let mut hasher = Keccak::v256();
+    hasher.update(bytes);
+    hasher.finalize(&mut output);
+    output.into()
+}
+
+pub(super) fn decode_finalization(
+    request: &PbftApplicationFinalizationRequest,
+) -> Result<DecodedFinalization> {
+    let period_data = Rlp::new(&request.period_data_rlp);
+    ensure!(
+        matches!(period_data.item_count()?, 4 | 5),
+        "PBFT_APPLICATION_FINALIZATION_PERIOD_DATA_SHAPE"
+    );
+    let block = period_data
+        .at(0)
+        .context("PBFT_APPLICATION_FINALIZATION_BLOCK")?;
+    let link = PbftBlockLink::try_from(SignedPbftBlockRlp::new(block.as_raw()))?;
+    let cert = request
+        .current_cert_vote_rlps
+        .first()
+        .context("PBFT_APPLICATION_FINALIZATION_CERT_EMPTY")
+        .and_then(|vote| inspect_canonical_pbft_vote(vote))?;
+    ensure!(
+        cert.status == PbftCanonicalVoteInspectionStatus::Valid,
+        "PBFT_APPLICATION_FINALIZATION_CERT_INVALID"
+    );
+
+    let dag_bundle = period_data.at(2)?;
+    let mut ordered_dag_hashes = Vec::new();
+    if !dag_bundle.is_empty() {
+        let count = dag_bundle.at(2)?.item_count()?;
+        let bundle = FinalizedDagBlockBundleRlp::new(dag_bundle.as_raw());
+        for index in 0..count {
+            ordered_dag_hashes.push(keccak(&bundle.canonical_block_rlp(index)?));
+        }
+    }
+    let transactions = period_data.at(3)?;
+    let mut ordered_transaction_hashes = Vec::new();
+    let mut transaction_senders = Vec::new();
+    for tx in transactions.iter() {
+        let envelope = LegacyTransactionEnvelope::decode(tx.as_raw())?;
+        ordered_transaction_hashes.push(envelope.hash);
+        transaction_senders.push(
+            envelope
+                .sender
+                .context("PBFT_APPLICATION_FINALIZATION_TRANSACTION_SENDER")?
+                .into(),
+        );
+    }
+    let pillar_hash = if block.item_count()? == 9 {
+        let extra_bytes = block.at(7)?.data()?;
+        let extra = Rlp::new(extra_bytes);
+        extra
+            .at(5)
+            .ok()
+            .and_then(|value| value.data().ok())
+            .filter(|bytes| bytes.len() == 32)
+            .map(H256::from_slice)
+    } else {
+        None
+    };
+    Ok(DecodedFinalization {
+        link,
+        period_data_rlp: request.period_data_rlp.clone(),
+        ordered_dag_hashes,
+        ordered_transaction_hashes,
+        transaction_senders,
+        cert,
+        has_pillar_block: pillar_hash.is_some(),
+        pillar_hash,
+        previous_cert_vote_rlps: Vec::new(),
+    })
+}
+
+pub(super) fn previous_cert_vote_rlps(
+    pbft: &PbftService,
+    decoded: &DecodedFinalization,
+) -> Result<Vec<Vec<u8>>> {
+    if decoded.link.period <= 1 {
+        return Ok(Vec::new());
+    }
+    let period_data = Rlp::new(&decoded.period_data_rlp);
+    let block = period_data.at(0)?;
+    let rewards = block.at(6)?;
+    ensure!(
+        rewards.is_list(),
+        "PBFT_APPLICATION_FINALIZATION_REWARD_HASHES_NOT_LIST"
+    );
+    let mut hashes = Vec::with_capacity(rewards.item_count()?);
+    for index in 0..rewards.item_count()? {
+        hashes.push(rewards.val_at(index)?);
+    }
+    let selection = pbft.select_reward_vote_payloads(decoded.link.period, hashes)?;
+    ensure!(
+        selection.accepted,
+        "PBFT_APPLICATION_FINALIZATION_REWARD_VOTES_UNAVAILABLE"
+    );
+    Ok(selection
+        .selected_records
+        .into_iter()
+        .map(|record| record.vote_rlp)
+        .collect())
+}
+
+/// Decodes the canonical PBFT finalization payload into the complete native
+/// FinalChain execution request.
+///
+/// Transaction, DAG-author, VDF-difficulty, and certificate-weight facts are
+/// derived directly from canonical bytes. No C++ `PeriodData`, `Transaction`,
+/// `DagBlock`, or `PbftVote` object participates in consensus execution.
+pub(crate) fn final_chain_execution_request_from_period_data(
+    period_data_rlp: &[u8],
+    previous_cert_vote_rlps: &[Vec<u8>],
+    previous_cert_vote_weights: &[u64],
+    blocks_per_year: u32,
+    block_gas_limit: FinalChainGas,
+) -> Result<crate::FinalChainExecutionRequest> {
+    let period_data = Rlp::new(period_data_rlp);
+    ensure!(
+        matches!(period_data.item_count()?, 4 | 5),
+        "FINAL_CHAIN_PERIOD_DATA_SHAPE"
+    );
+    let pbft_block_rlp = period_data.at(0)?.as_raw().to_vec();
+
+    let transactions = period_data
+        .at(3)?
+        .iter()
+        .map(|transaction| {
+            let envelope = LegacyTransactionEnvelope::decode(transaction.as_raw())?;
+            Ok(FinalizationTransaction {
+                hash: envelope.hash.into(),
+                sender: envelope
+                    .sender
+                    .context("FINAL_CHAIN_TRANSACTION_SENDER_MISSING")?
+                    .into(),
+                receiver: envelope.receiver.map(Into::into),
+                nonce: rustaxa_types::FinalChainNonce::from_bytes(
+                    &crate::final_chain_execution::u256_to_nonce_bytes(envelope.nonce),
+                )?,
+                value: envelope.value.into(),
+                gas_price: envelope.gas_price.into(),
+                gas_limit: envelope.gas.into(),
+                data: envelope.data,
+                rlp: envelope.rlp,
+            })
+        })
+        .collect::<Result<Vec<_>>>()?;
+
+    let dag_bundle = period_data.at(2)?;
+    let finalized_dag_blocks = if dag_bundle.is_empty() {
+        Vec::new()
+    } else {
+        let bundle = FinalizedDagBlockBundleRlp::new(dag_bundle.as_raw());
+        (0..dag_bundle.at(2)?.item_count()?)
+            .map(|position| {
+                let canonical_rlp = bundle.canonical_block_rlp(position)?;
+                let block = DagBlock::try_from(DagBlockRlp::new(&canonical_rlp))?;
+                let author = block
+                    .recover_sender()
+                    .context("FINAL_CHAIN_DAG_AUTHOR_RECOVERY_FAILED")?;
+                let difficulty = Rlp::new(&block.vdf).val_at(3)?;
+                Ok(FinalizationDagBlock {
+                    author: author.into(),
+                    difficulty,
+                    transaction_hashes: block.transactions.into_iter().map(Into::into).collect(),
+                })
+            })
+            .collect::<Result<Vec<_>>>()?
+    };
+
+    ensure!(
+        previous_cert_vote_weights.is_empty()
+            || previous_cert_vote_weights.len() == previous_cert_vote_rlps.len(),
+        "FINAL_CHAIN_REWARD_CERT_VOTE_WEIGHT_COUNT_MISMATCH"
+    );
+    let cert_votes = previous_cert_vote_rlps
+        .iter()
+        .enumerate()
+        .map(|(index, vote_rlp)| {
+            let vote = inspect_canonical_pbft_vote(vote_rlp)?;
+            ensure!(
+                vote.status == PbftCanonicalVoteInspectionStatus::Valid && vote.signature_valid,
+                "FINAL_CHAIN_REWARD_CERT_VOTE_INVALID"
+            );
+            let weight = previous_cert_vote_weights
+                .get(index)
+                .copied()
+                .or_else(|| vote.has_embedded_weight.then_some(vote.embedded_weight))
+                .ok_or_else(|| anyhow::anyhow!("FINAL_CHAIN_REWARD_CERT_VOTE_WEIGHT_MISSING"))?;
+            Ok(crate::RewardCertVoteFact {
+                voter: vote.recovered_voter,
+                weight,
+                period: vote.period,
+            })
+        })
+        .collect::<Result<Vec<_>>>()?;
+
+    Ok(crate::FinalChainExecutionRequest {
+        pbft_block_rlp,
+        transactions,
+        finalized_dag_blocks,
+        blocks_per_year,
+        cert_votes,
+        block_gas_limit,
+        mode: crate::FINAL_CHAIN_EXECUTION_MODE_EXTERNAL_EVM_ALLOWED,
+    })
+}
+
+fn encode_finalized_dag_bundle(blocks: &[crate::dag::DagSyncBlockRlp]) -> Result<Vec<u8>> {
+    let mut transaction_positions = HashMap::<H256, usize>::new();
+    let mut transaction_hashes = Vec::new();
+    let mut per_block = Vec::new();
+    for stored in blocks {
+        let block = DagBlock::try_from(DagBlockRlp::new(&stored.block_rlp))?;
+        let mut indexes = Vec::new();
+        for hash in block.transactions {
+            let next = transaction_positions.len();
+            let index = *transaction_positions.entry(hash).or_insert_with(|| {
+                transaction_hashes.push(hash);
+                next
+            });
+            indexes.push(index);
+        }
+        per_block.push(indexes);
+    }
+    let mut stream = RlpStream::new_list(3);
+    stream.begin_list(transaction_hashes.len());
+    for hash in transaction_hashes {
+        stream.append(&hash);
+    }
+    stream.begin_list(per_block.len());
+    for indexes in per_block {
+        stream.begin_list(indexes.len());
+        for index in indexes {
+            stream.append(&index);
+        }
+    }
+    stream.begin_list(blocks.len());
+    for stored in blocks {
+        let block = Rlp::new(&stored.block_rlp);
+        stream.begin_list(7);
+        for field in 0..5 {
+            stream.append_raw(block.at(field)?.as_raw(), 1);
+        }
+        stream.append_raw(block.at(6)?.as_raw(), 1);
+        stream.append_raw(block.at(7)?.as_raw(), 1);
+    }
+    Ok(stream.out().to_vec())
+}
+
+/// Builds canonical PeriodData from a live certified proposal and enters the shared operation.
+pub(crate) fn build_certified_application_finalization_request(
+    pbft: &PbftService,
+    dag: &DagTransactionService,
+    proposed_block_rlp: Vec<u8>,
+    current_cert_vote_rlps: Vec<Vec<u8>>,
+    synchronous: bool,
+) -> Result<PbftApplicationFinalizationRequest> {
+    let block = Rlp::new(&proposed_block_rlp);
+    let link = PbftBlockLink::try_from(SignedPbftBlockRlp::new(&proposed_block_rlp))?;
+    let reward_hashes: Vec<H256> = block.list_at(6)?;
+    let previous_cert = if link.period == 1 {
+        vec![0x80]
+    } else {
+        let selected = pbft.select_reward_vote_payloads(link.period, reward_hashes)?;
+        ensure!(
+            selected.accepted,
+            "PBFT_APPLICATION_FINALIZATION_REWARD_VOTES"
+        );
+        build_optimized_pbft_vote_bundle(
+            &selected.selected_records,
+            selected.selected_block_hash,
+            selected.selected_period,
+            selected.selected_round,
+            3,
+        )?
+        .bundle_rlp
+    };
+    let prepared = if link.pivot_dag_block_hash.is_zero() {
+        None
+    } else {
+        dag.prepare_pbft_candidate_payload(link.period, link.pivot_dag_block_hash)?
+    };
+    let hydrated = prepared
+        .map(|prepared| dag.hydrate_pbft_candidate_transactions(prepared.payload))
+        .transpose()?;
+    let dag_bundle = hydrated
+        .as_ref()
+        .map(|payload| encode_finalized_dag_bundle(&payload.storage.blocks))
+        .transpose()?
+        .unwrap_or_else(|| vec![0x80]);
+    let transactions: Vec<Vec<u8>> = hydrated
+        .as_ref()
+        .map(|payload| {
+            payload
+                .storage
+                .transactions
+                .iter()
+                .map(|tx| tx.tx_rlp.clone())
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+
+    let pillar_bundle = if block.item_count()? == 9 {
+        let extra = Rlp::new(block.at(7)?.data()?);
+        let bytes = extra.at(5)?.data()?;
+        if bytes.len() == 32 {
+            let lookup = pbft.pillar_verified_vote_payloads(
+                link.period,
+                bytes.try_into().expect("length checked"),
+                true,
+            )?;
+            ensure!(
+                lookup.threshold_met && !lookup.votes.is_empty(),
+                "PBFT_APPLICATION_FINALIZATION_PILLAR_VOTES"
+            );
+            let votes = lookup
+                .votes
+                .iter()
+                .map(|record| PillarVote::decode_rlp(&record.vote_rlp))
+                .collect::<Result<Vec<_>>>()?;
+            Some(encode_optimized_pillar_votes_bundle_rlp(&votes)?)
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+    let mut period = RlpStream::new_list(4 + usize::from(pillar_bundle.is_some()));
+    period.append_raw(&proposed_block_rlp, 1);
+    period.append_raw(&previous_cert, 1);
+    period.append_raw(&dag_bundle, 1);
+    period.begin_list(transactions.len());
+    for tx in transactions {
+        period.append_raw(&tx, 1);
+    }
+    if let Some(bundle) = pillar_bundle {
+        period.append_raw(&bundle, 1);
+    }
+    let request = PbftApplicationFinalizationRequest {
+        period_data_rlp: period.out().to_vec(),
+        current_cert_vote_rlps,
+        synchronous,
+    };
+    Ok(request)
+}
