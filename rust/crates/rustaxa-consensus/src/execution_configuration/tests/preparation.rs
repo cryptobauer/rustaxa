@@ -1,3 +1,5 @@
+use super::*;
+
 fn preparation_fixture() -> NativeConfigurationSeed {
     let (mut seed, _) = fixture();
     seed.rewards.aspen_max_supply = amount(1_000);
