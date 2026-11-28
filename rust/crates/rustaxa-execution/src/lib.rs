@@ -2,11 +2,9 @@
 //!
 //! Probe capabilities cannot commit or publish either state store.
 
+#[cfg(any(test, feature = "production_integration_test"))]
 pub mod fixtures;
 pub mod native;
-/// Compatibility path for the detached period execution fixtures.
-#[deprecated(note = "use rustaxa_execution::fixtures for detached period tests")]
-pub use fixtures as period_probe;
 
 mod result_codec;
 

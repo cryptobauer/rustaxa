@@ -1,16 +1,18 @@
 //! Synthetic signed candidate tests over observed genesis rows; no reference output is generated.
-#[path = "period_probe/ordered_scenario.rs"]
 mod ordered_scenario;
 
 use ordered_scenario::ordered_probe_scenario;
 
+use super::{
+    PbftExecutionObserver, PbftProbeOwnerBinding, PbftSystemExecutionPolicy, probe_period,
+    probe_period_with_observer,
+};
 use anyhow::{Context, Result, ensure};
 use ethereum_types::{H256, U256};
 use k256::ecdsa::SigningKey;
 use revm::primitives::keccak256;
 use rlp::RlpStream;
 use rustaxa_consensus::{pbft_execution_validation::*, *};
-use rustaxa_execution::fixtures::*;
 use rustaxa_storage::{ConcreteCheckpointReaders, ConcreteExecutionProbe, ConcreteStateLifecycle};
 use rustaxa_types::{
     LegacyTransactionEnvelope, concrete_state::ConcreteStateIdentity, dag::DagBlock,
@@ -23,10 +25,10 @@ use std::{
 };
 
 #[allow(dead_code)]
-#[path = "../../rustaxa-evm/tests/support/mixed_genesis.rs"]
+#[path = "../../../rustaxa-evm/tests/support/mixed_genesis.rs"]
 mod mixed_genesis;
 
-#[path = "../../rustaxa-storage/src/test_paths.rs"]
+#[path = "../../../rustaxa-storage/src/test_paths.rs"]
 mod test_paths;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -69,10 +71,13 @@ fn bytes(value: &Value) -> Vec<u8> {
     hex::decode(value.as_str().unwrap().trim_start_matches("0x")).unwrap()
 }
 fn fixture() -> Value {
-    serde_json::from_str(include_str!("fixtures/mixed_workload_local_observer.json")).unwrap()
+    serde_json::from_str(include_str!(
+        "../../tests/fixtures/mixed_workload_local_observer.json"
+    ))
+    .unwrap()
 }
 fn scratch() -> PathBuf {
-    crate::test_paths::new_path("ordered-probe-test")
+    test_paths::new_path("ordered-probe-test")
 }
 struct StartupLeaf<'a>(&'a ConcreteStateLifecycle);
 impl ConsensusExecutionPort for StartupLeaf<'_> {

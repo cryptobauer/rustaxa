@@ -30,6 +30,8 @@ use rustaxa_types::{
 
 #[cfg(test)]
 mod fee_tests;
+#[cfg(test)]
+mod tests;
 use crate::result_codec::{append_result, hash};
 
 mod private {
@@ -41,7 +43,7 @@ mod private {
 /// The two storage capabilities approved for memory-only ordered execution.
 /// Implementations cannot supply another backend or expose publication state.
 ///
-/// ```compile_fail
+/// ```compile_fail,E0277
 /// use rustaxa_execution::fixtures::PbftConcreteExecutionProbe;
 /// use rustaxa_storage::{ConcreteExecutionProbeView, ConcreteObserverPhaseDelta};
 /// use rustaxa_types::concrete_state::{ConcreteReadError, ConcreteStateIdentity};
