@@ -16,15 +16,7 @@ use std::sync::Arc;
 use anyhow::Result;
 use ethereum_types::H256;
 
-use crate::consensus_application::{
-    ConsensusIngressService, DagBlockIngressRequest, DagSyncIngressRequest,
-    TransactionPacketIngressRequest,
-};
-use crate::consensus_application_runtime::ConsensusExecutionPort;
-use crate::consensus_query_api::ConsensusQueryApi;
-use crate::dag_transaction_service::DagTransactionService;
-use crate::final_chain::FinalChain;
-use crate::network_api::{
+use super::service::{
     ConsensusNetworkService, NETWORK_EGRESS_FAMILY_DAG_BLOCK,
     NETWORK_EGRESS_FAMILY_TRANSACTION_GOSSIP, NetworkConsensusPacketRequest,
     NetworkDagBlockIngressContext, NetworkDagBlockIngressReport, NetworkDagSyncIngressReport,
@@ -38,6 +30,14 @@ use crate::network_api::{
     NetworkStatusPacketBuildRequest, NetworkStatusPacketReport, NetworkStatusPacketRequest,
     NetworkTransactionPacketContext, NetworkTransactionPacketReport,
 };
+use crate::consensus_application::{
+    ConsensusIngressService, DagBlockIngressRequest, DagSyncIngressRequest,
+    TransactionPacketIngressRequest,
+};
+use crate::consensus_application_runtime::ConsensusExecutionPort;
+use crate::consensus_query_api::ConsensusQueryApi;
+use crate::dag_transaction_service::DagTransactionService;
+use crate::final_chain::FinalChain;
 use crate::pbft_service::{PbftService, PbftSyncIngressStep};
 use crate::{
     PublicTransactionSubmissionReport, PublicTransactionSubmissionRequest,

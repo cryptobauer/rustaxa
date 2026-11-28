@@ -1,10 +1,8 @@
-//! External network/tarcap facade for Rust-owned consensus routing.
+//! Packet routing and effect queue for the application network facade.
 //!
-//! This module defines the narrow API that network/tarcap code should call
-//! instead of reaching into consensus managers or C++ shim classes. The facade
-//! accepts operation-specific packet facts and exposes an executor-facing typed
-//! effect queue. It deliberately does not own peer transport, packet wrapping,
-//! gossip fanout, disconnect execution, or tarcap scheduling.
+//! The service accepts operation-specific packet facts and exposes a typed
+//! effect queue for the executor. The host owns peer transport, packet wrapping,
+//! gossip fanout, disconnect execution, and tarcap scheduling.
 //!
 //! Inputs are packet-family facts, peer/source context, canonical object bytes,
 //! and executor result reports. Outputs are stable routing decisions, ordered
@@ -15,6 +13,10 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard};
 
+use super::vote_ingress::{
+    PbftVoteIngressContext, PbftVoteIngressFact, PbftVoteIngressPlan, PbftVoteIngressStatus,
+    plan_pbft_vote_bundle_ingress, plan_pbft_vote_ingress,
+};
 use crate::consensus_application::{DagBlockIngressReport, TransactionPacketIngressReport};
 use crate::dag::{
     DAG_VERIFY_REJECT_ADD_BLOCK_METADATA, DAG_VERIFY_REJECT_AHEAD_BLOCK,
@@ -37,11 +39,7 @@ use crate::pillar_vote_service::{
 };
 use crate::proposed_blocks::ProposedBlocksService;
 use crate::transaction_queue::TransactionQueueInsertStatus;
-use crate::{
-    PbftVoteIngressContext, PbftVoteIngressFact, PbftVoteIngressPlan, PbftVoteIngressStatus,
-    PbftVotePayloadRecord, inspect_canonical_pbft_vote, inspect_pillar_vote_from_rlp,
-    plan_pbft_vote_bundle_ingress, plan_pbft_vote_ingress,
-};
+use crate::{PbftVotePayloadRecord, inspect_canonical_pbft_vote, inspect_pillar_vote_from_rlp};
 use anyhow::{Context, Result, anyhow, ensure};
 use ethereum_types::H256;
 use rlp::{Rlp, RlpStream};

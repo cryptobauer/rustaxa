@@ -6,7 +6,6 @@ pub mod concrete_state_projection;
 pub mod consensus_application;
 pub mod consensus_application_runtime;
 pub mod consensus_application_startup;
-pub mod consensus_network_api;
 pub mod consensus_query_api;
 pub mod consensus_state_actions;
 pub mod consensus_value_proposal;
@@ -17,7 +16,10 @@ mod execution_configuration;
 pub mod gas_pricer;
 pub mod maybe_broadcast_votes;
 pub mod native_projection_context;
-pub mod network_api;
+pub mod network;
+pub use network::{
+    application as consensus_network_api, service as network_api, vote_ingress as pbft_vote_ingress,
+};
 pub mod pbft;
 mod rlp_validation;
 pub use execution_configuration::{ConfigurationUnavailable, ExecutionConfiguration};
@@ -26,7 +28,6 @@ pub mod pbft_thresholds;
 pub mod pbft_vote_admission;
 pub mod pbft_vote_event;
 pub mod pbft_vote_generation;
-pub mod pbft_vote_ingress;
 pub use pbft_voting::payload as pbft_vote_payload;
 pub mod pbft_vote_pipeline;
 pub mod pbft_vote_runtime;
