@@ -148,6 +148,10 @@ retain concrete state and prune consensus history through the production Rust st
   Network takes wallet zero from the capability for dev::p2p::Host. Delete the constructor
   when App accepts native identities and the Network hook when P2P accepts a signer. Keep VRF input in Rust. Remove `import_legacy_production_startup` and
   its borrowed key carrier when the remaining native configuration fixtures move.
+- App passes the selected RPC and Light options to the active plugins after the production
+  snapshot has been taken. Remove the typed host options when Rust owns the plugin services.
+  The App logging worker retains the native-config reload handle and swaps sinks only after
+  a complete TOML logging selection succeeds. Remove this adapter when Rust owns the sinks.
 - The existing offline fixture disk interface exports the public bootstrap description for
   configuration parity. Remove the description operation when native-config tests cover the
   supported chain inputs and the live caller verifies the host projection.

@@ -110,6 +110,10 @@ Run commands from the checkout. Use separate configured release, fixture and pur
 | 8a. Plugins and metrics | For App, RPC and Light, project typed service options and effective activation order, test default and explicit plugin lists, Light history bounds, optional RPC/WS/GraphQL/Prometheus and absent/invalid endpoints. Compare actual reachable services and bootstrap-stage light settings against the baseline. | Config tests, build taraxad and run the driver with service cases. Check HTTP/WS or metrics readiness for enabled baseline listeners and connection refusal for disabled ones. Remove the temporary Boost plugin map once both plugins consume typed settings. |
 | 8b. Logging | For App initialization and scheduleLoggingConfigUpdate, move logging decode and overrides into native-config. Cover enabled profiles, paths, channel replace/append and an mtime-triggered reload of the same TOML. | Config tests and a daemon test which changes a channel in the copy, observes the sink and restarts. Remove JSON reread from Rust-mode App and retire logging's FullNodeConfig adaptation. |
 
+For a TOML node, `--log-configurations` enables the named profiles. `--log-channels` replaces the first profile's channels with the supplied `NAME:LEVEL` pairs. This corrects the pinned JSON parser's loss of replacement entries. `--log-channels-append` updates matching names and adds new names to that profile. The two channel options conflict.
+
+After startup, App checks the selected TOML file's modification time once per second. Rust decodes its logging section and reapplies the original CLI logging options. The data directory selected at startup supplies the default log path. App keeps the active sinks if it cannot read the file, validate the logging settings or initialize the replacements. It retries on the next check and joins the worker on shutdown.
+
 ## Milestone 5 — generate and update operator files
 
 **Completion test.** The config command creates missing inputs without initializing chain databases. On an existing directory, the first run and restart produce the expected file contents, wallet identities and hardfork settings.

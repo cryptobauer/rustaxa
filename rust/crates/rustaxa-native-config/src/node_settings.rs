@@ -1,6 +1,7 @@
 //! Read and validate the node TOML and select the files for existing-state startup.
 
 use crate::arguments::StartArgs;
+use crate::network::NetworkOverrides;
 use anyhow::{Context, Result, anyhow, ensure};
 use serde::Deserialize;
 use std::fs;
@@ -14,7 +15,7 @@ pub(super) struct NodePaths {
     pub genesis: PathBuf,
     pub wallets: Vec<PathBuf>,
     pub data: PathBuf,
-    pub logs: PathBuf,
+    pub config_modified: std::time::SystemTime,
 }
 
 impl NodePaths {
@@ -109,7 +110,7 @@ const fn default_deep_syncing_threshold() -> u16 {
     10
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct BootPeer {
     pub id: String,
@@ -175,6 +176,7 @@ pub(super) struct LogProfile {
 pub(super) enum LogLevel {
     Silent = -1,
     Error = 0,
+    #[serde(rename = "WARN", alias = "WARNING")]
     Warning = 1,
     Info = 2,
     Debug = 3,
@@ -214,9 +216,12 @@ impl NodeSettings {
         let config = required_path(flags.config.clone(), "--config")?;
         let genesis = required_path(flags.genesis.clone(), "--genesis")?;
         ensure!(!flags.wallets.is_empty(), "--wallet requires a path");
+        let config_modified = fs::metadata(&config)
+            .and_then(|metadata| metadata.modified())
+            .with_context(|| format!("cannot stat node settings at {}", config.display()))?;
         let input = fs::read_to_string(&config)
             .with_context(|| format!("cannot read node settings at {}", config.display()))?;
-        let mut settings = Self::parse(&input, hardware_threads)
+        let mut settings = Self::parse(&input, hardware_threads, &flags.network)
             .with_context(|| format!("node settings at {}", config.display()))?;
         let data = flags
             .data
@@ -228,11 +233,6 @@ impl NodeSettings {
         } else {
             data
         };
-        let logs = settings
-            .logging
-            .log_path
-            .clone()
-            .unwrap_or_else(|| data.join("logs"));
         Ok((
             settings,
             NodePaths {
@@ -240,12 +240,12 @@ impl NodeSettings {
                 genesis,
                 wallets: flags.wallets.clone(),
                 data,
-                logs,
+                config_modified,
             },
         ))
     }
 
-    fn parse(input: &str, hardware_threads: u32) -> Result<Self> {
+    fn parse(input: &str, hardware_threads: u32, overrides: &NetworkOverrides) -> Result<Self> {
         let mut settings: Self = toml_edit::de::from_str(input).map_err(|error| {
             // The error display includes the input line. Report the position and
             // missing field without copying arbitrary document contents.
@@ -261,6 +261,7 @@ impl NodeSettings {
             settings.transactions_pool_size >= 30_000,
             "transactions_pool_size must be at least 30000"
         );
+        overrides.apply(&mut settings.network)?;
         settings.network.validate(hardware_threads)?;
         Ok(settings)
     }
@@ -269,16 +270,16 @@ impl NodeSettings {
 impl NetworkSettings {
     fn validate(&mut self, hardware_threads: u32) -> Result<()> {
         ensure!(
-            self.boot_nodes.is_empty() && self.priority_nodes.is_empty(),
-            "peer lists are unsupported for the qualified local start"
-        );
-        ensure!(
             self.transaction_interval_ms > 0,
             "network.transaction_interval_ms must be greater than zero"
         );
         ensure!(
             self.sync_level_size > 0,
             "network.sync_level_size must be greater than zero"
+        );
+        ensure!(
+            self.ideal_peer_count > 0,
+            "network.ideal_peer_count must be greater than zero"
         );
         self.worker_threads = (hardware_threads / 2).clamp(1, u16::MAX.into()) as u16;
         if u32::from(self.packets_processing_threads) > hardware_threads {
@@ -353,7 +354,6 @@ mod tests {
         assert_eq!(paths.genesis, Path::new("genesis.json"));
         assert_eq!(paths.wallets, [PathBuf::from("wallet.json")]);
         assert_eq!(paths.data, Path::new("data"));
-        assert_eq!(paths.logs, Path::new("data/logs"));
         assert_eq!(paths.storage(), Path::new("data/db"));
         assert_eq!(settings.network.packets_processing_threads, 14);
         assert_eq!(settings.network.worker_threads, 16);
@@ -371,7 +371,52 @@ mod tests {
     #[test]
     fn qualified_input_requires_network_port() {
         let input = QUALIFIED.replace("listen_port = 10002\n", "");
-        let rejected = NodeSettings::parse(&input, 32).unwrap_err();
+        let rejected = NodeSettings::parse(&input, 32, &NetworkOverrides::default()).unwrap_err();
         assert!(rejected.to_string().contains("missing field `listen_port`"));
+    }
+}
+
+#[cfg(test)]
+mod endpoint_tests {
+    use super::{NetworkOverrides, NodeSettings};
+
+    #[test]
+    fn endpoints_are_optional_and_validate_each_present_table() {
+        let fixture =
+            include_str!("../../../../tests/py/fixtures/node_configuration/qualified_devnet.toml");
+        let parse = |input: &str| NodeSettings::parse(input, 32, &NetworkOverrides::default());
+        let start = fixture.find("[network.rpc]").unwrap();
+        let end = fixture.find("[network.ddos_protection]").unwrap();
+        let without_endpoints = format!("{}{}", &fixture[..start], &fixture[end..]);
+        let network = parse(&without_endpoints).unwrap().network;
+        assert!(network.rpc.is_none() && network.graphql.is_none() && network.prometheus.is_none());
+
+        for (table, port) in [("rpc", "http_port"), ("graphql", "ws_port")] {
+            let section = format!("{without_endpoints}\n[network.{table}]\n");
+            assert!(parse(&section).is_err());
+            for setting in [
+                format!("{port} = 65536"),
+                format!("{port} = -1"),
+                format!("{port} = 80\nthreads_num = 0"),
+                format!("{port} = 80\nthreads_num = 21"),
+            ] {
+                assert!(parse(&format!("{section}{setting}")).is_err());
+            }
+            let network = parse(&format!("{section}{port} = 65535")).unwrap().network;
+            let endpoint = network.rpc.or(network.graphql).unwrap();
+            assert_eq!(endpoint.http_port, (table == "rpc").then_some(u16::MAX));
+            assert_eq!(endpoint.ws_port, (table == "graphql").then_some(u16::MAX));
+        }
+        for settings in [
+            "listen_port = 80",
+            "listen_port = 65536\npolling_interval_ms = 1000",
+        ] {
+            assert!(
+                parse(&format!(
+                    "{without_endpoints}\n[network.prometheus]\n{settings}"
+                ))
+                .is_err()
+            );
+        }
     }
 }

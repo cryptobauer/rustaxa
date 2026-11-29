@@ -33,6 +33,12 @@ NetworkConfig hostNetwork(const rustaxa::HostNetwork& selected) {
   result.listen_ip = std::string(selected.listen_ip);
   result.public_ip = std::string(selected.public_ip);
   result.listen_port = selected.listen_port;
+  for (const auto& peer : selected.boot_nodes) {
+    result.boot_nodes.push_back({std::string(peer.id), std::string(peer.ip), peer.port});
+  }
+  for (const auto& id : selected.priority_nodes) {
+    result.trusted_nodes.emplace(std::string(id));
+  }
   result.transaction_interval_ms = selected.transaction_interval_ms;
   result.ideal_peer_count = selected.ideal_peer_count;
   result.max_peer_count = selected.max_peer_count;
@@ -88,9 +94,7 @@ FullNodeConfig hostConfig(const rustaxa::HostStartupSettings& selected) {
   FullNodeConfig result;
   result.data_path = std::string(selected.data_path);
   result.db_path = std::string(selected.storage_path);
-  result.log_path = std::string(selected.log_path);
   result.network = hostNetwork(selected.network);
-  for (const auto& profile : selected.logging) result.log_configs.push_back(hostLogProfile(profile, result.log_path));
   result.final_chain_cache_in_blocks = selected.final_chain_cache_in_blocks;
   result.propose_dag_gas_limit = selected.propose_dag_gas_limit;
   result.propose_pbft_gas_limit = selected.propose_pbft_gas_limit;
@@ -154,6 +158,36 @@ rust::Box<BridgeConsensusApplication> NativeSelectedProductionConfigBuilder::ope
 }  // namespace rustaxa
 
 namespace taraxa {
+// The logging worker owns the active sinks until it installs their replacement.
+struct SelectedHostLogging {
+  rust::Box<rustaxa::LoggingReload> reload;
+  addr_t node;
+  std::vector<logger::Config> active;
+
+  void apply(const rustaxa::HostLogging& selected) {
+    const fs::path path{std::string(selected.log_path)};
+    fs::create_directories(path);
+    std::vector<logger::Config> next;
+    next.reserve(selected.profiles.size());
+    for (const auto& profile : selected.profiles) next.push_back(hostLogProfile(profile, path));
+    for (auto& profile : next) profile.InitLogging(node);
+    active.swap(next);
+  }
+};
+
+void App::configureLogging(rustaxa::HostStartup& startup, const addr_t& node) {
+  selected_logging_ = std::make_shared<SelectedHostLogging>(startup.take_logging_reload(), node,
+                                                           std::vector<logger::Config>{});
+  selected_logging_->apply(startup.host_settings().logging);
+}
+
+void App::updateSelectedLogging() {
+  for (const auto& replacement : selected_logging_->reload->changed_logging()) {
+    selected_logging_->apply(replacement);
+    selected_logging_->reload->accept_logging();
+  }
+}
+
 bool hasExplicitTomlConfig(int argc, char* argv[]) {
   for (int index = 1; index < argc; ++index) {
     const std::string_view argument(argv[index]);
@@ -163,29 +197,38 @@ bool hasExplicitTomlConfig(int argc, char* argv[]) {
   return false;
 }
 
-void initializeExistingTomlNode(App& app, int argc, char* argv[]) {
+rust::Box<rustaxa::HostStartup> selectExistingTomlNode(int argc, char* argv[]) {
   std::vector<rustaxa::ProcessArgument> arguments;
   arguments.reserve(argc - 1);
   for (int index = 1; index < argc; ++index) {
     arguments.push_back({{reinterpret_cast<uint8_t*>(argv[index]), std::strlen(argv[index])}});
   }
-  auto selected = rustaxa::resolve_process_node(
+  return rustaxa::resolve_process_node(
       {arguments.data(), arguments.size()}, cli::tools::getTaraxaDataDefaultDir(), std::thread::hardware_concurrency(),
       {TARAXA_DB_MAJOR_VERSION, TARAXA_DB_MINOR_VERSION, TARAXA_MAJOR_VERSION, TARAXA_MINOR_VERSION,
        TARAXA_PATCH_VERSION, TARAXA_NET_VERSION});
-  const auto& host = selected->host_settings();
-  std::vector<dev::Secret> keys(host.wallets.size());
+}
+
+void initializeExistingTomlNode(App& app, int argc, char* argv[]) {
+  auto selected = selectExistingTomlNode(argc, argv);
+  initializeExistingTomlNode(app, *selected);
+}
+
+void initializeExistingTomlNode(App& app, rustaxa::HostStartup& selected) {
+  std::vector<dev::Secret> keys(selected.host_settings().wallets.size());
   for (size_t index = 0; index < keys.size(); ++index) {
     auto& key = keys[index];
-    selected->take_node_key(index, {key.writable().data(), key.size});
+    selected.take_node_key(index, {key.writable().data(), key.size});
   }
+  const auto& host = selected.host_settings();
+  for (const auto& name : host.plugins.active) app.enablePlugin(std::string(name));
   auto settings = hostConfig(host);
   const h256 genesis_hash(host.storage_genesis_hash.data(), h256::ConstructFromPointer);
   auto application =
-      std::make_shared<ConsensusApplication>(openSelectedProductionApplication(selected->take_production_startup()),
+      std::make_shared<ConsensusApplication>(openSelectedProductionApplication(selected.take_production_startup()),
                                              std::make_shared<HostNodeKeys>(std::move(keys)));
-  app.enablePlugin("RPC");
-  app.initSelected(std::move(settings), genesis_hash, std::move(application));
+  app.configureLogging(selected, settings.getFirstWallet().node_addr);
+  app.initSelected(std::move(settings), genesis_hash, std::move(application), selected.host_settings().plugins);
 }
 
 rust::Box<rustaxa::BridgeConsensusApplication> createQualifiedProductionApplication(const cli::Config& cli_config) {

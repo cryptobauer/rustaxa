@@ -15,7 +15,9 @@
 #include "libdevcore/CommonJS.h"
 #include "libdevcrypto/Common.h"
 #include "network/network.hpp"
+#include "plugin/light.hpp"
 #include "plugin/rpc.hpp"
+#include "rustaxa-native-config/src/lib.rs.h"
 #include "rustaxa-bridge/src/application_host_ffi.rs.h"
 #include "rustaxa-bridge/src/production_ffi.rs.h"
 
@@ -143,8 +145,32 @@ inline void describe_selected_toml_host() {
   auto app = std::make_shared<taraxa::App>();
   taraxa::cli::Config plugin_options;
   app->registerPlugin<taraxa::plugin::Rpc>(plugin_options);
-  taraxa::initializeExistingTomlNode(*app, argv.size(), argv.data());
-  std::cout << taraxa::util::to_string(public_host_settings(app->getConfig())) << '\n';
+  auto selected = taraxa::selectExistingTomlNode(argv.size(), argv.data());
+  taraxa::initializeExistingTomlNode(*app, *selected);
+  auto host = public_host_settings(app->getConfig());
+  const auto& logging = selected->host_settings().logging;
+  host["log_path"] = std::string(logging.log_path);
+  for (const auto& active : logging.profiles) {
+    Json::Value profile;
+    profile["name"] = std::string(active.name);
+    profile["verbosity"] = active.verbosity;
+    for (const auto& channel : active.channels) profile["channels"][std::string(channel.name)] = channel.verbosity;
+    for (const auto& output : active.sinks) {
+      Json::Value sink;
+      sink["type"] = output.file ? "file" : "console";
+      sink["format"] = std::string(output.format);
+      if (output.file) {
+        sink["target"] = std::string(logging.log_path);
+        sink["file_name"] = std::string(output.file_name);
+        sink["rotation_size"] = Json::UInt64(output.rotation_size);
+        sink["time_based_rotation"] = std::string(output.time_based_rotation);
+        sink["max_size"] = Json::UInt64(output.max_size);
+      }
+      profile["outputs"].append(std::move(sink));
+    }
+    host["logging"].append(std::move(profile));
+  }
+  std::cout << taraxa::util::to_string(host) << '\n';
 }
 
 inline void describe_genesis() {
@@ -166,6 +192,30 @@ inline void describe_genesis() {
     result["schedule_valid"] = false;
     result["validation_error"] = error.what();
   }
+  std::cout << taraxa::util::to_string(result) << '\n';
+}
+
+inline void describe_services(int argc, char** argv) {
+  auto app = std::make_shared<taraxa::App>();
+  taraxa::cli::Config cli;
+  app->registerPlugin<taraxa::plugin::Rpc>(cli);
+  app->registerPlugin<taraxa::plugin::Light>(cli);
+  Json::Value result;
+  if (taraxa::hasExplicitTomlConfig(argc, argv)) {
+    taraxa::initializeExistingTomlNode(*app, argc, argv);
+  } else {
+    std::vector<const char*> arguments(argv, argv + argc);
+    cli.parseCommandLine(argc, arguments.data(), app->registeredPlugins());
+    const auto selection = rustaxa::NativeSelectedProductionConfigBuilder(cli).capture();
+    const auto& bootstrap = selection->native_bootstrap();
+    result["bootstrap_light"] = bootstrap.pbft_config.is_light_node;
+    result["gas_pricer_light"] = bootstrap.gas_pricer_config.is_light_node;
+    result["bootstrap_history"] = Json::UInt64(bootstrap.pbft_config.light_node_history);
+    for (const auto& name : cli.getEnabledPlugins()) app->enablePlugin(name);
+    app->init(cli);
+  }
+  result["light"] = app->getConfig().is_light_node;
+  result["history"] = Json::UInt64(app->getConfig().light_node_history);
   std::cout << taraxa::util::to_string(result) << '\n';
 }
 

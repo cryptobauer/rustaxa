@@ -7,6 +7,7 @@
 #include "metrics/metrics_service.hpp"
 #ifdef RUSTAXA_ENABLE
 #include "network/consensus_query.hpp"
+#include "rustaxa-native-config/src/lib.rs.h"
 #endif
 #include "network/rpc/Debug.h"
 #include "network/rpc/Net.h"
@@ -72,6 +73,13 @@ std::shared_ptr<final_chain::FinalizationResult> finalizedResultFromQuery(
                                       std::move(receipts)});
 }
 }  // namespace
+#endif
+
+#ifdef RUSTAXA_ENABLE
+void Rpc::initSelected(const rustaxa::HostPlugins& options) {
+  enable_test_rpc_ = options.test_rpc;
+  enable_debug_ = options.debug_rpc;
+}
 #endif
 
 void Rpc::init(const boost::program_options::variables_map &opts) {

@@ -103,26 +103,24 @@ void App::init(const cli::Config &cli_conf) {
 #else
   fs::create_directories(conf_.db_path);
 #endif
-  initHost(cli_conf.getCliOptions(), conf_.genesis.genesisHash());
+  fs::create_directories(conf_.log_path);
+  conf_.InitLogging(conf_.getFirstWallet().node_addr);
+  initHost(conf_.genesis.genesisHash());
+  for (auto& [_, plugin] : active_plugins_) plugin->init(cli_conf.getCliOptions());
 }
 
 #ifdef RUSTAXA_ENABLE
 void App::initSelected(FullNodeConfig settings, const h256& genesis_hash,
-                       std::shared_ptr<ConsensusApplication> application) {
+                       std::shared_ptr<ConsensusApplication> application, const rustaxa::HostPlugins& plugins) {
   conf_ = std::move(settings);
   consensus_application_ = std::move(application);
-  initHost({}, genesis_hash);
+  initHost(genesis_hash);
+  for (auto& [_, plugin] : active_plugins_) plugin->initSelected(plugins);
 }
 #endif
 
-void App::initHost(const boost::program_options::variables_map& cli_options, const h256& genesis_hash) {
-  fs::create_directories(conf_.log_path);
-
-  // Initialize logging
+void App::initHost(const h256& genesis_hash) {
   const auto &node_addr = conf_.getFirstWallet().node_addr;
-  for (auto &logging : conf_.log_configs) {
-    logging.InitLogging(node_addr);
-  }
 
   LOG_OBJECTS_CREATE("FULLND");
 
@@ -311,9 +309,6 @@ void App::initHost(const boost::program_options::variables_map& cli_options, con
 #else
       final_chain_);
 #endif
-  for (auto &plugin : active_plugins_) {
-    plugin.second->init(cli_options);
-  }
 }
 
 void App::start() {
@@ -321,7 +316,9 @@ void App::start() {
     return;
   }
 
+#ifndef RUSTAXA_ENABLE
   scheduleLoggingConfigUpdate();
+#endif
 
   if (!conf_.db_config.rebuild_db) {
     // Gas-price oracle updater
@@ -392,10 +389,24 @@ void App::start() {
     metrics_->start();
   }
   started_ = true;
+#ifdef RUSTAXA_ENABLE
+  scheduleLoggingConfigUpdate();
+#endif
   LOG(log_nf_) << "Node started ... ";
 }
 
 void App::scheduleLoggingConfigUpdate() {
+#ifdef RUSTAXA_ENABLE
+  if (selected_logging_) {
+    config_update_executor_.post_loop({1000}, [this] {
+      try {
+        updateSelectedLogging();
+      } catch (const std::exception& error) {
+        std::cerr << "Logging reload failed: " << error.what() << std::endl;
+      }
+    });
+  }
+#else
   // no file to check updates for (e.g. tests)
   if (conf_.json_file_name.empty()) {
     return;
@@ -425,6 +436,7 @@ void App::scheduleLoggingConfigUpdate() {
       std::this_thread::sleep_for(std::chrono::minutes(1));
     }
   });
+#endif
 }
 
 void App::setupMetricsUpdaters() {
@@ -508,6 +520,7 @@ void App::close() {
   }
 #endif
 #ifdef RUSTAXA_ENABLE
+  config_update_executor_.stop();
   if (consensus_process_) {
     stopConsensus();
   }

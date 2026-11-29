@@ -6,12 +6,17 @@ use anyhow::{Result, ensure};
 mod arguments;
 mod genesis;
 mod host_startup;
+mod logging;
+mod network;
 mod node_settings;
+mod services;
 mod startup_snapshot;
 mod wallet;
 
 pub use host_startup::{HostStartup, ProductionStartup, resolve_existing_node};
 use host_startup::{import_legacy_production_startup, resolve_process_node};
+
+use logging::LoggingReload;
 
 pub use ffi::{
     ConsensusApplicationBootstrapConfig, DagProposerConfig, FinalChainRewardsConfig,
@@ -111,7 +116,15 @@ mod ffi {
         max_packets_queue_size: u32,
     }
 
+    struct HostBootPeer {
+        id: String,
+        ip: String,
+        port: u16,
+    }
+
     struct HostNetwork {
+        boot_nodes: Vec<HostBootPeer>,
+        priority_nodes: Vec<String>,
         listen_ip: String,
         public_ip: String,
         listen_port: u16,
@@ -151,13 +164,29 @@ mod ffi {
         sinks: Vec<HostLogSink>,
     }
 
+    /// Enabled profiles and their resolved file sink directory.
+    struct HostLogging {
+        log_path: String,
+        profiles: Vec<HostLogProfile>,
+    }
+
+    /// App initializes active plugins in name order after bootstrap.
+    struct HostPlugins {
+        active: Vec<String>,
+        test_rpc: bool,
+        debug_rpc: bool,
+        light_history: u64,
+        state_db_pruning: bool,
+        live_cleanup: bool,
+    }
+
     /// Public settings for the remaining C++ host consumers.
     struct HostStartupSettings {
+        plugins: HostPlugins,
         data_path: String,
         storage_path: String,
-        log_path: String,
         network: HostNetwork,
-        logging: Vec<HostLogProfile>,
+        logging: HostLogging,
         final_chain_cache_in_blocks: u32,
         propose_dag_gas_limit: u64,
         propose_pbft_gas_limit: u64,
@@ -186,6 +215,10 @@ mod ffi {
 
     extern "Rust" {
         type HostStartup;
+        type LoggingReload;
+        fn take_logging_reload(self: &mut HostStartup) -> Result<Box<LoggingReload>>;
+        fn changed_logging(self: &mut LoggingReload) -> Result<Vec<HostLogging>>;
+        fn accept_logging(self: &mut LoggingReload);
         type ProductionStartup;
         fn resolve_process_node(
             args: &mut [ProcessArgument],

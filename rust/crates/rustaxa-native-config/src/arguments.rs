@@ -1,8 +1,11 @@
 //! Options for the explicit existing-state daemon invocation.
 
 use crate::genesis::presets;
+use crate::logging::LoggingOverrides;
+use crate::network::NetworkOverrides;
+use crate::services::ServicesArgs;
 use crate::wallet::WalletOverrides;
-use anyhow::{Context, Result, anyhow, bail, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use std::path::PathBuf;
 
 #[derive(Default)]
@@ -12,6 +15,9 @@ pub(super) struct StartArgs<'a> {
     pub wallets: Vec<PathBuf>,
     pub data: Option<PathBuf>,
     pub chain: Option<u64>,
+    pub network: NetworkOverrides,
+    pub services: ServicesArgs,
+    pub logging: LoggingOverrides,
     pub keys: WalletOverrides<'a>,
 }
 
@@ -23,24 +29,34 @@ impl<'a> StartArgs<'a> {
             let (flag, attached) = argument
                 .split_once('=')
                 .map_or((argument, None), |(flag, value)| (flag, Some(value)));
+            let values: Vec<_> = attached
+                .into_iter()
+                .chain(std::iter::from_fn(|| {
+                    args.next_if(|value| !value.starts_with("--"))
+                }))
+                .collect();
+            if result.network.parse_option(flag, &values)?
+                || result.services.parse_option(flag, &values)?
+                || result.logging.parse_option(flag, &values)?
+            {
+                continue;
+            }
+            if flag == "--wallet" {
+                ensure!(result.wallets.is_empty(), "duplicate --wallet");
+                ensure!(!values.is_empty(), "--wallet requires a path");
+                for path in values {
+                    ensure!(!path.is_empty(), "--wallet requires a path");
+                    result.wallets.push(path.into());
+                }
+                continue;
+            }
             match flag {
-                "--config" | "--genesis" | "--wallet" | "--data-dir" | "--chain" | "--chain-id"
+                "--config" | "--genesis" | "--data-dir" | "--chain" | "--chain-id"
                 | "--node-secret" | "--vrf-secret" => {}
                 _ => bail!("unsupported option for the qualified TOML node start"),
             }
-            let value = attached
-                .or_else(|| args.next_if(|value| !value.starts_with("--")))
-                .ok_or_else(|| anyhow!("{flag} requires a value"))?;
+            let value = single_value(flag, &values)?;
             match flag {
-                "--wallet" => {
-                    ensure!(result.wallets.is_empty(), "duplicate --wallet");
-                    for path in std::iter::once(value).chain(std::iter::from_fn(|| {
-                        args.next_if(|value| !value.starts_with("--"))
-                    })) {
-                        ensure!(!path.is_empty(), "--wallet requires a path");
-                        result.wallets.push(path.into());
-                    }
-                }
                 "--chain" | "--chain-id" => {
                     ensure!(result.chain.is_none(), "select only one chain");
                     result.chain = Some(if flag == "--chain" {
@@ -64,8 +80,13 @@ impl<'a> StartArgs<'a> {
     }
 }
 
-fn assign<T>(target: &mut Option<T>, value: T, flag: &str) -> Result<()> {
+pub(super) fn assign<T>(target: &mut Option<T>, value: T, flag: &str) -> Result<()> {
     ensure!(target.is_none(), "duplicate {flag}");
     *target = Some(value);
     Ok(())
+}
+
+pub(super) fn single_value<'a>(flag: &str, values: &[&'a str]) -> Result<&'a str> {
+    ensure!(values.len() == 1, "{flag} requires one value");
+    Ok(values[0])
 }

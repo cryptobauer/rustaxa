@@ -2,11 +2,12 @@
 
 use crate::arguments::StartArgs;
 use crate::ffi::{
-    BorrowedVrfKey, HostConnection, HostDdos, HostLogChannel, HostLogProfile, HostLogSink,
-    HostMetrics, HostNetwork, HostStartupSettings, ProcessArgument, StartupVersion,
+    BorrowedVrfKey, HostConnection, HostDdos, HostMetrics, HostNetwork, HostStartupSettings,
+    ProcessArgument, StartupVersion,
 };
 use crate::genesis::Genesis;
-use crate::node_settings::{LogOutput, NodePaths, NodeSettings};
+use crate::logging::LoggingReload;
+use crate::node_settings::{NodePaths, NodeSettings};
 use crate::wallet::Wallet;
 use crate::{
     NativeSelectedProductionConfig, SelectedProductionConfig, bind_selected_production_config,
@@ -45,11 +46,21 @@ impl ProductionStartup {
 /// A validated host view and its single-use startup inputs.
 pub struct HostStartup {
     public: HostStartupSettings,
+    logging_reload: Option<LoggingReload>,
     node_keys: Vec<Option<Zeroizing<[u8; 32]>>>,
     production: Option<Box<ProductionStartup>>,
 }
 
 impl HostStartup {
+    /// Transfers the file watcher to the logging host exactly once.
+    pub(crate) fn take_logging_reload(&mut self) -> Result<Box<LoggingReload>> {
+        Ok(Box::new(
+            self.logging_reload
+                .take()
+                .context("logging reload already taken")?,
+        ))
+    }
+
     pub(crate) fn host_settings(&self) -> &HostStartupSettings {
         &self.public
     }
@@ -84,9 +95,12 @@ pub fn resolve_existing_node(
 ) -> Result<Box<HostStartup>> {
     let args = Zeroizing::new(args.iter_mut().map(std::mem::take).collect::<Vec<_>>());
     let flags = StartArgs::parse(&args)?;
-    let (settings, paths) =
+    let (mut settings, paths) =
         NodeSettings::load(&flags, Path::new(default_data_dir), hardware_threads)?;
     let genesis = Genesis::load(&paths.genesis)?;
+    let plugins = flags
+        .services
+        .select(&genesis.forks.cacti, settings.network.rpc.as_mut())?;
     let wallets = Wallet::load_ordered(&paths.wallets, flags.keys)?;
     let identities: Vec<_> = wallets
         .iter()
@@ -99,8 +113,11 @@ pub fn resolve_existing_node(
         &version,
         identities.clone(),
     )?;
+    let logging_reload = LoggingReload::new(&paths, flags.logging);
     let public = public_host_settings(
         settings,
+        plugins,
+        &logging_reload,
         &paths,
         &genesis,
         selected.bootstrap().storage_genesis,
@@ -112,6 +129,7 @@ pub fn resolve_existing_node(
         .unzip();
     Ok(Box::new(HostStartup {
         public,
+        logging_reload: Some(logging_reload),
         node_keys,
         production: Some(Box::new(ProductionStartup {
             selected: Box::new(selected),
@@ -186,6 +204,8 @@ pub(crate) fn import_legacy_production_startup(
 
 fn public_host_settings(
     node: NodeSettings,
+    plugins: crate::ffi::HostPlugins,
+    logging_reload: &LoggingReload,
     paths: &NodePaths,
     genesis: &Genesis,
     storage_genesis_hash: [u8; 32],
@@ -205,63 +225,22 @@ fn public_host_settings(
             })
             .collect()
     };
-    let profiles = node
-        .logging
-        .configurations
-        .into_iter()
-        .filter(|profile| profile.on);
-    let logging = profiles
-        .map(|profile| {
-            let verbosity = profile.verbosity;
-            let channels = profile
-                .channels
-                .into_iter()
-                .map(|channel| HostLogChannel {
-                    name: channel.name,
-                    verbosity: channel.verbosity.unwrap_or(verbosity) as i8,
-                })
-                .collect();
-            let sinks = profile
-                .outputs
-                .into_iter()
-                .map(|sink| match sink {
-                    LogOutput::Console { format } => Ok(HostLogSink {
-                        file: false,
-                        format,
-                        file_name: String::new(),
-                        max_size: 0,
-                        rotation_size: 0,
-                        time_based_rotation: String::new(),
-                    }),
-                    LogOutput::File {
-                        format,
-                        file_name,
-                        max_size,
-                        rotation_size,
-                        time_based_rotation,
-                    } => Ok(HostLogSink {
-                        file: true,
-                        format,
-                        file_name: path_string(&paths.logs.join(file_name))?,
-                        max_size,
-                        rotation_size,
-                        time_based_rotation,
-                    }),
-                })
-                .collect::<Result<_>>()?;
-            Ok(HostLogProfile {
-                name: profile.name,
-                verbosity: verbosity as i8,
-                channels,
-                sinks,
-            })
-        })
-        .collect::<Result<_>>()?;
     Ok(HostStartupSettings {
+        plugins,
         data_path: path_string(&paths.data)?,
         storage_path: path_string(&paths.storage())?,
-        log_path: path_string(&paths.logs)?,
+
         network: HostNetwork {
+            boot_nodes: network
+                .boot_nodes
+                .into_iter()
+                .map(|peer| crate::ffi::HostBootPeer {
+                    id: peer.id,
+                    ip: peer.ip,
+                    port: peer.port,
+                })
+                .collect(),
+            priority_nodes: network.priority_nodes,
             listen_ip: network.listen_ip.to_string(),
             public_ip: network.public_ip,
             listen_port: network.listen_port,
@@ -295,7 +274,7 @@ fn public_host_settings(
                 max_packets_queue_size: ddos.max_packets_queue_size,
             },
         },
-        logging,
+        logging: logging_reload.project(node.logging)?,
         final_chain_cache_in_blocks: node.final_chain_cache_in_blocks,
         propose_dag_gas_limit: node.propose_dag_gas_limit,
         propose_pbft_gas_limit: node.propose_pbft_gas_limit,
@@ -317,7 +296,7 @@ fn public_host_settings(
     })
 }
 
-fn path_string(path: &Path) -> Result<String> {
+pub(super) fn path_string(path: &Path) -> Result<String> {
     path.to_str()
         .map(str::to_owned)
         .context("selected path must be UTF-8")

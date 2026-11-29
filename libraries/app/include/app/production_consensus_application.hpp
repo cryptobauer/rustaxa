@@ -9,6 +9,7 @@ class Config;
 }
 namespace rustaxa {
 struct BridgeConsensusApplication;
+struct HostStartup;
 class NativeSelectedProductionConfig;
 
 // Validates the CLI selection once. The projection contains only public startup settings.
@@ -28,6 +29,8 @@ class App;
 
 // Select the release TOML entry point before the legacy process parser.
 bool hasExplicitTomlConfig(int argc, char* argv[]);
+rust::Box<rustaxa::HostStartup> selectExistingTomlNode(int argc, char* argv[]);
+void initializeExistingTomlNode(App& app, rustaxa::HostStartup& selected);
 void initializeExistingTomlNode(App& app, int argc, char* argv[]);
 
 rust::Box<rustaxa::BridgeConsensusApplication> createQualifiedProductionApplication(const cli::Config& config);
