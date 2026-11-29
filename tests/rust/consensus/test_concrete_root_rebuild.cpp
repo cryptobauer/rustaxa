@@ -11,6 +11,7 @@
 #include <rocksdb/db.h>
 
 #include "consensus/consensus_application.hpp"
+#include "seeded_application.hpp"
 #include "storage/storage.hpp"
 #include "test_util/test_util.hpp"
 
@@ -67,6 +68,7 @@ void removeConcreteRootPolicyMarker(const std::filesystem::path& database_root) 
 TEST_F(ConcreteRootRebuildTest, MarkerlessHistoryRejectsUntilTimestampedPairRebuild) {
   auto configs = make_node_cfgs(1, 1, 5, /*enable_rpc_http=*/true);
   auto& config = configs.front();
+  prepareApplicationFixture(TestConfig(config));
   const auto database_root = config.db_path;
   const auto backup_prefix = database_root.filename().string() + ".concrete-root-rebuild-backup-";
   const auto sentinel = database_root / "pre_rebuild_pair_sentinel";

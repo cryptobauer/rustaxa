@@ -121,8 +121,7 @@ elseif(APPLE)
 endif()
 
 target_include_directories(rustaxa-bridge INTERFACE
-    "${BRIDGE_INCLUDE_DIR}" "${PROJECT_SOURCE_DIR}/libraries/core_libs/consensus/include"
-    "${RUST_ROOT}/crates/rustaxa-native-config/include")
+    "${BRIDGE_INCLUDE_DIR}" "${PROJECT_SOURCE_DIR}/libraries/core_libs/consensus/include")
 target_link_libraries(rustaxa-bridge INTERFACE ${RUSTAXA_BRIDGE_LINK_LIBRARIES})
 
 set_target_properties(rustaxa-application-host-bridge PROPERTIES

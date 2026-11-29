@@ -25,10 +25,20 @@
 #include "network/rpc/eth/LogFilter.hpp"
 #include "network/subscriptions.hpp"
 #include "test_util/samples.hpp"
+#ifdef RUSTAXA_ENABLE
+#include "seeded_application.hpp"
+#endif
 
 namespace taraxa::core_tests {
 
 struct RPCTest : NodesTest {
+  std::vector<std::shared_ptr<AppBase>> launch_rpc_nodes(const std::vector<FullNodeConfig>& configs) {
+#ifdef RUSTAXA_ENABLE
+    for (const auto& config : configs) prepareApplicationFixture(TestConfig(config));
+#endif
+    return launch_nodes(configs);
+  }
+
   std::vector<FullNodeConfig> make_isolated_node_cfgs(size_t total_count, size_t validators_count = 1,
                                                       uint tests_speed = 1, bool enable_rpc_http = false,
                                                       bool enable_rpc_ws = false) {
@@ -47,10 +57,10 @@ struct RPCTest : NodesTest {
       cfg.db_path = cfg.data_path / "db";
       cfg.log_path = cfg.data_path / "log";
       cfg.network.listen_port = port_base + idx;
-      if (cfg.network.rpc->http_port) {
+      if (cfg.network.rpc && cfg.network.rpc->http_port) {
         cfg.network.rpc->http_port = port_base + 100 + idx;
       }
-      if (cfg.network.rpc->ws_port) {
+      if (cfg.network.rpc && cfg.network.rpc->ws_port) {
         cfg.network.rpc->ws_port = port_base + 200 + idx;
       }
       if (cfgs.size() == 1) {
@@ -1122,7 +1132,7 @@ TEST_F(RPCTest, graphql_transaction_uses_receipt_reader) {
 
 TEST_F(RPCTest, eth_estimateGas) {
   auto node_cfg = make_isolated_node_cfgs(1);
-  auto nodes = launch_nodes(node_cfg);
+  auto nodes = launch_rpc_nodes(node_cfg);
   net::rpc::eth::EthParams eth_rpc_params;
   eth_rpc_params.chain_id = node_cfg.front().genesis.chain_id;
   eth_rpc_params.gas_limit = node_cfg.front().genesis.dag.gas_limit;
@@ -1180,7 +1190,7 @@ TEST_F(RPCTest, eth_estimateGas) {
 
 TEST_F(RPCTest, eth_call) {
   auto node_cfg = make_isolated_node_cfgs(1);
-  auto nodes = launch_nodes(node_cfg);
+  auto nodes = launch_rpc_nodes(node_cfg);
   net::rpc::eth::EthParams eth_rpc_params;
   eth_rpc_params.chain_id = node_cfg.front().genesis.chain_id;
   eth_rpc_params.gas_limit = node_cfg.front().genesis.dag.gas_limit;
@@ -1343,7 +1353,7 @@ TEST_F(RPCTest, eth_getBlock) {
   // Enable rewards distribution
   node_cfg[0].genesis.state.dpos.yield_percentage = 10;
   node_cfg[0].genesis.state.hardforks.cacti_hf.block_num = -1;
-  auto nodes = launch_nodes(node_cfg);
+  auto nodes = launch_rpc_nodes(node_cfg);
   net::rpc::eth::EthParams eth_rpc_params;
   eth_rpc_params.chain_id = node_cfg.front().genesis.chain_id;
   eth_rpc_params.gas_limit = node_cfg.front().genesis.dag.gas_limit;
@@ -1370,7 +1380,7 @@ TEST_F(RPCTest, eth_getBlock) {
 
 TEST_F(RPCTest, eip_1898) {
   auto node_cfg = make_isolated_node_cfgs(1);
-  auto nodes = launch_nodes(node_cfg);
+  auto nodes = launch_rpc_nodes(node_cfg);
   net::rpc::eth::EthParams eth_rpc_params;
   eth_rpc_params.chain_id = node_cfg.front().genesis.chain_id;
   eth_rpc_params.gas_limit = node_cfg.front().genesis.dag.gas_limit;

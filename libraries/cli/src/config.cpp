@@ -3,7 +3,6 @@
 #include <libdevcore/CommonJS.h>
 
 #include <iostream>
-#include <string_view>
 
 #include "cli/config_updater.hpp"
 #include "cli/tools.hpp"
@@ -15,28 +14,6 @@ namespace taraxa::cli {
 Config::Config() : plugins_options_("PLUGINS") {}
 
 void Config::addCliOptions(const bpo::options_description& options) { plugins_options_.add(options); }
-
-void Config::parseProcessCommandLine(int argc, char* argv[], const std::string& available_plugins) {
-  std::vector<const char*> arguments(argv, argv + argc);
-  parseCommandLine(argc, arguments.data(), available_plugins);
-#ifdef RUSTAXA_ENABLE
-  const auto option = cli_options_.find(VRF_SECRET);
-  if (option == cli_options_.end()) return;
-  auto& key = option->second.as<std::string>();
-  if (!key.empty()) {
-    for (int i = 1; i < argc; ++i) {
-      const std::string_view argument(argv[i]);
-      if (!argument.ends_with(key)) continue;
-      const auto offset = argument.size() - key.size();
-      if (offset == 0 || argument[offset - 1] == '=') {
-        dev::vector_ref<char>(argv[i] + offset, key.size()).cleanse();
-      }
-    }
-    dev::vector_ref<char>(key.data(), key.size()).cleanse();
-  }
-  cli_options_.erase(option);
-#endif
-}
 
 void Config::parseCommandLine(int argc, const char* argv[], const std::string& available_plugins) {
   bpo::options_description allowed_options("");

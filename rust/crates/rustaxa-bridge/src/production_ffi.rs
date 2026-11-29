@@ -190,9 +190,9 @@ mod ffi {
     }
 
     unsafe extern "C++" {
-        include!("rustaxa/selected_production_config.hpp");
-        type NativeSelectedProductionConfig = rustaxa_native_config::NativeSelectedProductionConfig;
         include!("rustaxa-native-config/src/lib.rs.h");
+        #[cfg(feature = "production_integration_test")]
+        type NativeSelectedProductionConfig = rustaxa_native_config::NativeSelectedProductionConfig;
         type ProductionStartup = rustaxa_native_config::ProductionStartup;
         include!("rustaxa-bridge/src/ffi.rs.h");
         type BridgeConsensusApplication =

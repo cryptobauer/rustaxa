@@ -1,5 +1,9 @@
 #pragma once
 
+#include <span>
+
+#include "configuration_fixture.hpp"
+
 #include <iostream>
 #include <iterator>
 #include <set>
@@ -120,7 +124,7 @@ inline void describe_selected_config() {
   cli.parseCommandLine(std::size(arguments), arguments);
   const auto node = cli.getNodeConfiguration();
   const auto snapshot =
-      rustaxa::production_fixture_disk_step(rustaxa::NativeSelectedProductionConfigBuilder(cli).capture(), nullptr,
+      rustaxa::production_fixture_disk_step(taraxa::selectFixtureConfig(cli), nullptr,
                                             {rustaxa::AppFixtureDiskStep::DescribeSelectedConfig, {}, {}, 0, false});
   Json::Value result;
   result["bootstrap"] = std::string(snapshot.message);
@@ -201,18 +205,19 @@ inline void describe_services(int argc, char** argv) {
   app->registerPlugin<taraxa::plugin::Rpc>(cli);
   app->registerPlugin<taraxa::plugin::Light>(cli);
   Json::Value result;
-  if (taraxa::hasExplicitTomlConfig(argc, argv)) {
-    taraxa::initializeExistingTomlNode(*app, argc, argv);
+  if (std::ranges::any_of(std::span(argv, static_cast<size_t>(argc)),
+                          [](const char* value) { return std::string_view(value).ends_with(".toml"); })) {
+    taraxa::initializeExistingTomlNode(*app, *taraxa::selectExistingTomlNode(argc, argv));
   } else {
     std::vector<const char*> arguments(argv, argv + argc);
     cli.parseCommandLine(argc, arguments.data(), app->registeredPlugins());
-    const auto selection = rustaxa::NativeSelectedProductionConfigBuilder(cli).capture();
+    const auto selection = taraxa::selectFixtureConfig(cli);
     const auto& bootstrap = selection->native_bootstrap();
     result["bootstrap_light"] = bootstrap.pbft_config.is_light_node;
     result["gas_pricer_light"] = bootstrap.gas_pricer_config.is_light_node;
     result["bootstrap_history"] = Json::UInt64(bootstrap.pbft_config.light_node_history);
     for (const auto& name : cli.getEnabledPlugins()) app->enablePlugin(name);
-    app->init(cli);
+    taraxa::initializeFixtureApp(*app, cli);
   }
   result["light"] = app->getConfig().is_light_node;
   result["history"] = Json::UInt64(app->getConfig().light_node_history);
@@ -223,7 +228,7 @@ inline void describe_toml_wallets(int argc, char** argv) {
   auto app = std::make_shared<taraxa::App>();
   taraxa::cli::Config plugin_options;
   app->registerPlugin<taraxa::plugin::Rpc>(plugin_options);
-  taraxa::initializeExistingTomlNode(*app, argc, argv);
+  taraxa::initializeExistingTomlNode(*app, *taraxa::selectExistingTomlNode(argc, argv));
   const auto& config = app->getConfig();
   taraxa::ConsensusSignerPort signer(config, app->getConsensusApplication()->hostKeys());
   rustaxa::HostSignRequest request{};

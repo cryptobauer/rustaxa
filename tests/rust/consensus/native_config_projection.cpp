@@ -1,5 +1,5 @@
 #ifdef RUSTAXA_ENABLE
-#include "consensus/native_config_projection.hpp"
+#include "native_config_projection.hpp"
 #include "common/constants.hpp"
 #include "config/version.hpp"
 #include <algorithm>

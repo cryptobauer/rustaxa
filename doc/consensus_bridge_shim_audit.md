@@ -141,13 +141,19 @@ retain concrete state and prune consensus history through the production Rust st
 
 ## Guarded Exceptions
 
-- The native-config host view serves App, Network, RPC, and logging during the TOML cutover. The
+- The native-config host view supplies the Rust daemon settings to App, Network, RPC, and logging. The
   `HostStartup` handle transfers a public view, ordered node keys to the private C++ peer and signing capability, and the consumed `ProductionStartup` to the Rust execution owner. Remove the host
   view and node-key transfer when those consumers can use the native settings and signing
   operations directly. The Rust-only WalletConfig constructor supplies public identities to App.
   Network takes wallet zero from the capability for dev::p2p::Host. Delete the constructor
-  when App accepts native identities and the Network hook when P2P accepts a signer. Keep VRF input in Rust. Remove `import_legacy_production_startup` and
-  its borrowed key carrier when the remaining native configuration fixtures move.
+  when App accepts native identities and the Network hook when P2P accepts a signer.
+  The release resolver retains VRF input in Rust through application startup.
+- C++ configuration projection lives in `tests/rust/consensus`. The historical StateAPI
+  fixture uses the bootstrap projection. The offline parity oracle and C++ node fixtures
+  use `selectFixtureConfig`, and fixtures that open a node pass VRF bytes through
+  `import_fixture_startup`. The `production_integration_test` feature supplies the borrowed
+  key carrier and C++ selection type. Remove each fixture adapter when its last test uses the
+  native startup route or has equivalent coverage at its Rust owner.
 - App passes the selected RPC and Light options to the active plugins after the production
   snapshot has been taken. Remove the typed host options when Rust owns the plugin services.
   The App logging worker retains the native-config reload handle and swaps sinks only after

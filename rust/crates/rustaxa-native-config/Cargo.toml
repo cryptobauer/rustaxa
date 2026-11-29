@@ -10,6 +10,7 @@ anyhow = "1.0.100"
 cxx = "1.0"
 ethereum-types = "0.16"
 hex = "0.4"
+libc = "0.2"
 k256 = { version = "0.13", features = ["ecdsa"] }
 rustaxa-types = { path = "../rustaxa-types" }
 rustaxa-vdf = { path = "../rustaxa-vdf" }
@@ -21,3 +22,6 @@ zeroize = "1"
 
 [build-dependencies]
 cxx-build = "1.0"
+
+[features]
+production_integration_test = []

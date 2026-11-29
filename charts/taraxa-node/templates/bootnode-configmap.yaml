@@ -13,19 +13,19 @@ metadata:
 data:
   entrypoint.sh: |-
     #!/bin/bash
-    DATA_PATH=/root/.taraxa
-    WALLET_PATH=$DATA_PATH/wallet_taraxa.json
-
-    echo "Generating wallet..."
-    INDEX=${HOSTNAME##*-}
-    KEY="BOOT_NODE_KEY_${INDEX}"
-    VRF="BOOT_NODE_VRF_${INDEX}"
-
-    KEY="${!KEY}"
-    VRF="${!VRF}"
-
-    taraxad --command config \
-      --node-secret ${KEY} \
-      --vrf-secret ${VRF} \
-      --wallet $WALLET_PATH
+    set -eu
+    umask 077
+    wallet=/root/.taraxa/wallet_taraxa.json
+    [[ -f "$wallet" ]] && exit 0
+    stage=$(mktemp -d /root/.taraxa/.bootnode.XXXXXXXX)
+    trap 'rm -rf -- "$stage"' EXIT
+    index=${HOSTNAME##*-}
+    node_key="BOOT_NODE_KEY_$index"
+    vrf_key="BOOT_NODE_VRF_$index"
+    args=()
+    [[ -z "${!node_key:-}" ]] || args+=(--node-secret "${!node_key}")
+    [[ -z "${!vrf_key:-}" ]] || args+=(--vrf-secret "${!vrf_key}")
+    taraxad --command config --config "$stage/config.toml" --genesis "$stage/genesis.json" \
+      --wallet "$stage/wallet.json" "${args[@]}"
+    ln "$stage/wallet.json" "$wallet"
 {{- end }}

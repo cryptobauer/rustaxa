@@ -13,7 +13,6 @@
 #include "transaction/transaction.hpp"
 
 namespace rustaxa {
-class NativeSelectedProductionConfig;
 struct ProductionStartup;
 }  // namespace rustaxa
 
@@ -176,10 +175,6 @@ class ConsensusApplication final {
 };
 
 using SharedConsensusApplication = std::shared_ptr<ConsensusApplication>;
-
-/** Builds the sole native application root from immutable node configuration. */
-rust::Box<rustaxa::BridgeConsensusApplication> openProductionConsensusApplication(
-    std::unique_ptr<rustaxa::NativeSelectedProductionConfig> selected, const FullNodeConfig& config);
 
 /** Consumes Rust-selected startup inputs and opens the qualified owner. */
 rust::Box<rustaxa::BridgeConsensusApplication> openSelectedProductionApplication(

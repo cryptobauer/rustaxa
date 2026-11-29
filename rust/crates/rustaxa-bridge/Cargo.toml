@@ -24,4 +24,4 @@ cxx-build = "1.0"
 tempfile = "3"
 
 [features]
-production_integration_test = ["rustaxa-execution/production_integration_test"]
+production_integration_test = ["rustaxa-execution/production_integration_test", "rustaxa-native-config/production_integration_test"]

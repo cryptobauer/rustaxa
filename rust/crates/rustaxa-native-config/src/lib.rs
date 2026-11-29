@@ -1,31 +1,41 @@
 //! Validate node inputs and select immutable settings for Rust startup.
 //! The C++ host receives public settings and separate private key input.
 
+#[cfg(feature = "production_integration_test")]
 use anyhow::{Result, ensure};
 
 mod arguments;
 mod genesis;
 mod host_startup;
 mod logging;
+mod maintenance;
 mod network;
 mod node_profiles;
 mod node_settings;
 mod operator_files;
+mod passwd_home;
 mod services;
 mod startup_snapshot;
 mod toml_rows;
+mod utility;
 mod wallet;
 
+#[cfg(feature = "production_integration_test")]
+use host_startup::import_fixture_startup;
+use host_startup::resolve_process_node;
 pub use host_startup::{HostStartup, ProductionStartup, resolve_existing_node};
-use host_startup::{import_legacy_production_startup, resolve_process_node};
 
 use logging::LoggingReload;
+use utility::execute_utility;
+
+#[cfg(feature = "production_integration_test")]
+pub use ffi::NativeSelectedProductionConfig;
 
 pub use ffi::{
     ConsensusApplicationBootstrapConfig, DagProposerConfig, FinalChainRewardsConfig,
     GasPricerConfig, GenesisAccount, GenesisDelegation, GenesisDposConfig, GenesisValidator,
-    NativeSelectedProductionConfig, PbftServiceConfig, RedelegationCorrection,
-    RewardsFrequencyRule, SigningIdentity, SortitionRuntimeConfig, StartupVersion,
+    PbftServiceConfig, RedelegationCorrection, RewardsFrequencyRule, SigningIdentity,
+    SortitionRuntimeConfig, StartupVersion,
 };
 
 /// An owned snapshot of the configuration selected for the application.
@@ -64,6 +74,7 @@ impl SelectedProductionConfig {
 ///
 /// A null source or a zero schema major version returns an error. On success,
 /// the snapshot owns the same configuration and transaction policy as the source.
+#[cfg(feature = "production_integration_test")]
 pub fn bind_selected_production_config(
     source: cxx::UniquePtr<ffi::NativeSelectedProductionConfig>,
 ) -> Result<Box<SelectedProductionConfig>> {
@@ -208,6 +219,7 @@ mod ffi {
     }
 
     /// The native caller borrows its wallet bytes for the import call only.
+    #[cfg(feature = "production_integration_test")]
     struct BorrowedVrfKey<'a> {
         bytes: &'a [u8],
     }
@@ -223,9 +235,9 @@ mod ffi {
         fn changed_logging(self: &mut LoggingReload) -> Result<Vec<HostLogging>>;
         fn accept_logging(self: &mut LoggingReload);
         type ProductionStartup;
+        fn execute_utility(args: &mut [ProcessArgument], version_json: &str) -> Result<bool>;
         fn resolve_process_node(
             args: &mut [ProcessArgument],
-            default_data_dir: &str,
             hardware_threads: u32,
             version: StartupVersion,
         ) -> Result<Box<HostStartup>>;
@@ -233,7 +245,8 @@ mod ffi {
         fn host_settings(self: &HostStartup) -> &HostStartupSettings;
         fn take_node_key(self: &mut HostStartup, index: usize, output: &mut [u8]) -> Result<()>;
         fn take_production_startup(self: &mut HostStartup) -> Result<Box<ProductionStartup>>;
-        fn import_legacy_production_startup(
+        #[cfg(feature = "production_integration_test")]
+        fn import_fixture_startup(
             source: UniquePtr<NativeSelectedProductionConfig>,
             concrete_path: String,
             keys: &[BorrowedVrfKey],
@@ -423,6 +436,7 @@ mod ffi {
         final_chain_rewards_config: FinalChainRewardsConfig,
     }
 
+    #[cfg(feature = "production_integration_test")]
     unsafe extern "C++" {
         include!("rustaxa/selected_production_config.hpp");
         type NativeSelectedProductionConfig;
@@ -435,6 +449,7 @@ mod ffi {
             source: UniquePtr<NativeSelectedProductionConfig>,
         ) -> ConsensusApplicationBootstrapConfig;
     }
+    #[cfg(feature = "production_integration_test")]
     extern "Rust" {
         type SelectedProductionConfig;
         fn bind_selected_production_config(
@@ -443,7 +458,7 @@ mod ffi {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "production_integration_test"))]
 mod tests {
     #[test]
     fn absent_native_source_is_refused() {

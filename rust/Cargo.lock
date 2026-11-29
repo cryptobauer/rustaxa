@@ -3089,6 +3089,7 @@ dependencies = [
  "ethereum-types",
  "hex",
  "k256",
+ "libc",
  "rustaxa-types",
  "rustaxa-vdf",
  "serde",

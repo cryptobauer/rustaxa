@@ -59,8 +59,14 @@ First you need to get (Brew)[https://brew.sh/] package manager. After that you n
 
 ### 3. Compile
 
-    # Build project
-    ./scripts/build.sh
+In the devcontainer, build the Rust daemon from the repository root.
+
+```sh
+make configure CMAKE_BUILD_TYPE=Release
+make build
+```
+
+The default build directory is `/build`.
 
 
 ### Known issues
@@ -92,23 +98,29 @@ conan cache clean
     cd build/tests
     ctest
 
-### Running taraxa-node
+### Run the Rust daemon
 
-    cd build/bin
+To generate operator inputs for a new devnet directory, run the following
+commands. The config command writes the node TOML, genesis JSON and wallet
+JSON. Store creation is a separate operation.
 
-Run taraxa node with default testnet config which on initial run will generate default
-config and wallet file in `~/.taraxa/config.json` and `~/.taraxa/wallet.json`
+```sh
+mkdir -p operator
+cd operator
+/build/bin/taraxad --command config --chain devnet \
+  --config config.toml --genesis genesis.json --wallet wallet.json
+```
 
-    # run taraxa-node
-    ./taraxad
+To resume a qualified devnet store, use its matching genesis and wallet and
+set the data directory to the parent of the storage base.
 
-Run taraxa node with specified config and wallet files
+```sh
+/build/bin/taraxad --config config.toml --genesis genesis.json \
+  --wallet wallet.json --data-dir data
+```
 
-    # run taraxa-node
-    ./taraxad --config /path/to/config/file --wallet /path/to/wallet/file
-
-Run help message to display all command line options to run and configure node
-in devnet, testnet or custom network
-
-    # help
-    ./taraxad --help
+With default paths, `taraxad` reads `~/.taraxa/config.toml`,
+`~/.taraxa/genesis.json` and `~/.taraxa/wallet.json`. Use
+`taraxad --help` for the available commands. The C++ reference build uses
+`config.json`. See the [operator example](example_config.toml) and
+[release qualification instructions](evm_cutover_validation.md).

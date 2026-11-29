@@ -1,17 +1,17 @@
 //! Resolve inputs before the C++ host or the Rust owner starts services.
 
+use crate::SelectedProductionConfig;
 use crate::arguments::StartArgs;
 use crate::ffi::{
-    BorrowedVrfKey, HostConnection, HostDdos, HostMetrics, HostNetwork, HostStartupSettings,
-    ProcessArgument, StartupVersion,
+    HostConnection, HostDdos, HostMetrics, HostNetwork, HostStartupSettings, ProcessArgument,
+    StartupVersion,
 };
 use crate::genesis::Genesis;
 use crate::logging::LoggingReload;
 use crate::node_settings::{NodePaths, NodeSettings};
 use crate::operator_files::{self, PreparedFiles};
-use crate::{
-    NativeSelectedProductionConfig, SelectedProductionConfig, bind_selected_production_config,
-};
+#[cfg(feature = "production_integration_test")]
+use crate::{NativeSelectedProductionConfig, bind_selected_production_config, ffi::BorrowedVrfKey};
 use anyhow::{Context, Result, ensure};
 use std::path::{Path, PathBuf};
 use zeroize::{Zeroize, Zeroizing};
@@ -100,6 +100,11 @@ pub fn resolve_existing_node(
 ) -> Result<Box<HostStartup>> {
     let args = Zeroizing::new(args.iter_mut().map(std::mem::take).collect::<Vec<_>>());
     let flags = StartArgs::parse(&args)?;
+    ensure!(
+        flags.utility.is_none(),
+        "utility command cannot start a node"
+    );
+    flags.maintenance.validate(flags.config_only)?;
     let PreparedFiles {
         mut settings,
         paths,
@@ -132,6 +137,7 @@ pub fn resolve_existing_node(
         identities,
     )?;
     writes.commit()?;
+    flags.maintenance.apply(&paths)?;
     let (node_keys, vrf_keys) = wallets
         .into_iter()
         .map(|wallet| (Some(wallet.node_secret), wallet.vrf_secret))
@@ -151,7 +157,6 @@ pub fn resolve_existing_node(
 
 pub(crate) fn resolve_process_node(
     arguments: &mut [ProcessArgument<'_>],
-    default_data_dir: &str,
     hardware_threads: u32,
     version: StartupVersion,
 ) -> Result<Box<HostStartup>> {
@@ -161,8 +166,14 @@ pub(crate) fn resolve_process_node(
         let text = std::str::from_utf8(argument.bytes).context("daemon arguments must be UTF-8")?;
         args.push(text.to_owned());
     }
-    resolve_existing_node(&mut args, default_data_dir, hardware_threads, version)
-        .map_err(|error| anyhow::anyhow!("{error:#}"))
+    let data = crate::passwd_home::default_data_dir()?;
+    resolve_existing_node(
+        &mut args,
+        path_string(&data)?.as_str(),
+        hardware_threads,
+        version,
+    )
+    .map_err(|error| anyhow::anyhow!("{error:#}"))
 }
 
 struct ProcessSecrets<'a, 'b>(&'a mut [ProcessArgument<'b>]);
@@ -187,7 +198,8 @@ impl Drop for ProcessSecrets<'_, '_> {
     }
 }
 
-pub(crate) fn import_legacy_production_startup(
+#[cfg(feature = "production_integration_test")]
+pub(crate) fn import_fixture_startup(
     source: cxx::UniquePtr<NativeSelectedProductionConfig>,
     concrete_path: String,
     keys: &[BorrowedVrfKey<'_>],

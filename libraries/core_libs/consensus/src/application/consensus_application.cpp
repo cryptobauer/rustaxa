@@ -11,10 +11,8 @@
 
 #include "common/encoding_rlp.hpp"
 #include "config/config.hpp"
-#include "consensus/native_config_projection.hpp"
 
 namespace taraxa {
-using production_config_detail::toBridgeU256;
 namespace {
 
 rust::Vec<uint8_t> toBridgeBytes(const dev::bytes& value) {
@@ -66,7 +64,7 @@ h256 ConsensusApplication::getAccountStorage(const addr_t& address, const u256& 
                                              std::optional<EthBlockNumber> block_number) const {
   const auto word = (*query_client_)->consensus_query_finalized_account(
       rustaxa::FinalizedAccountField::Storage, !block_number.has_value(), block_number.value_or(0),
-      address.asArray(), toBridgeU256(key)).storage_word;
+      address.asArray(), h256(key).asArray()).storage_word;
   return h256(word.data(), h256::ConstructFromPointer);
 }
 

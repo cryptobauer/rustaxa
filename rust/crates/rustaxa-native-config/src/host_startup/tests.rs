@@ -22,7 +22,7 @@ fn rejected_process_invocation_clears_attached_and_separate_key_bytes() {
         patch: 1,
         network: 6,
     };
-    let error = resolve_process_node(&mut process_args, "data", 32, version)
+    let error = resolve_process_node(&mut process_args, 32, version)
         .err()
         .unwrap();
     assert_eq!(

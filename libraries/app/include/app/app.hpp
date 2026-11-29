@@ -42,12 +42,13 @@ class App : public std::enable_shared_from_this<App>, public AppBase {
   App(App&&) = delete;
   App& operator=(const App&) = delete;
   App& operator=(App&&) = delete;
+#ifndef RUSTAXA_ENABLE
   void init(const cli::Config& cli_conf);
-#ifdef RUSTAXA_ENABLE
+#else
   void configureLogging(rustaxa::HostStartup& startup, const addr_t& node);
   // Start the C++ host with the public view and the already qualified Rust owner.
   void initSelected(FullNodeConfig settings, const h256& genesis_hash,
-                    std::shared_ptr<ConsensusApplication> application, const rustaxa::HostPlugins& plugins);
+                    std::shared_ptr<ConsensusApplication> application);
 #endif
   void start();
   FullNodeConfig& getMutableConfig() { return conf_; }

@@ -1,0 +1,36 @@
+# Local RPC access to a qualified devnet store. Relative paths use the working directory.
+data_path = "data"
+
+[network]
+listen_ip = "127.0.0.1"
+listen_port = 10002
+transaction_interval_ms = 100
+ideal_peer_count = 15
+max_peer_count = 30
+sync_level_size = 25
+packets_processing_threads = 14
+boot_nodes = []
+
+[network.rpc]
+http_port = 7777
+ws_port = 8777
+
+[network.ddos_protection]
+vote_accepting_periods = 1
+vote_accepting_rounds = 5
+vote_accepting_steps = 0
+log_packets_stats = true
+packets_stats_time_period_ms = 60000
+peer_max_packets_processing_time_us = 10000000
+peer_max_packets_queue_size_limit = 100000
+max_packets_queue_size = 100
+
+[[logging.configurations]]
+name = "standard"
+on = true
+verbosity = "ERROR"
+channels = [{ name = "SUMMARY", verbosity = "INFO" }]
+
+[[logging.configurations.outputs]]
+type = "console"
+format = "%Channel% [%TimeStamp%] %SeverityStr%: %Message%"

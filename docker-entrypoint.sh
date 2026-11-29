@@ -1,86 +1,55 @@
 #!/bin/bash
 
-export TARAXA_CONF_PATH=${TARAXA_CONF_PATH:=/root/.taraxa/conf_taraxa.json}
-export TARAXA_PERSISTENT_PATH=${TARAXA_PERSISTENT_PATH:=/root/.taraxa}
-export TARAXA_COPY_COREDUMPS=${TARAXA_COPY_COREDUMPS:=true}
-export TARAXA_SLEEP_DIAGNOSE=${TARAXA_SLEEP_DIAGNOSE:=false}
-
-FLAGS=""
-if [[ -z "${HOSTNAME}" ]]; then
-  echo "HOSTNAME is not set."
-else
-  INDEX=${HOSTNAME##*-}
-
-  ADVERTISED_IP_NAME="ADVERTISED_IP_$INDEX"
-  ADVERTISED_IP=${!ADVERTISED_IP_NAME}
-  if [[ -z "${ADVERTISED_IP}" ]]; then
-    echo "ADVERTISED_IP is not set."
-  else
-    if [ "$ADVERTISED_IP" = "auto" ]; then
-      ADVERTISED_IP=$(curl icanhazip.com 2>/dev/null)
-    fi
-    FLAGS="--public-ip ${ADVERTISED_IP}"
+TARAXA_PERSISTENT_PATH=${TARAXA_PERSISTENT_PATH:-/root/.taraxa}
+flags=()
+if [[ -n "$HOSTNAME" ]]; then
+  index=${HOSTNAME##*-}
+  ip_name="ADVERTISED_IP_$index"
+  port_name="ADVERTISED_PORT_$index"
+  advertised_ip=${!ip_name}
+  if [[ "$advertised_ip" == auto ]]; then
+    advertised_ip=$(curl -fsS icanhazip.com) || exit 1
   fi
-
-  ADVERTISED_PORT_NAME="ADVERTISED_PORT_$INDEX"
-  ADVERTISED_PORT=${!ADVERTISED_PORT_NAME}
-  if [[ -z "${ADVERTISED_PORT}" ]]; then
-    echo "ADVERTISED_PORT is not set."
-  else
-    FLAGS="$FLAGS --port ${ADVERTISED_PORT}"
+  if [[ -n "$advertised_ip" ]]; then
+    flags+=(--public-ip "$advertised_ip")
+  fi
+  if [[ -n "${!port_name}" ]]; then
+    flags+=(--port "${!port_name}")
   fi
 fi
 
-case $1 in
-
-  taraxa-bootnode)
-    echo "Starting taraxa-bootnode..."
-    taraxa-bootnode $FLAGS "${@:2}"
+case "$1" in
+  taraxa-bootnode|taraxad)
+    "$1" "${flags[@]}" "${@:2}"
     ;;
-
-  taraxad)
-    echo "Starting taraxad..."
-    taraxad $FLAGS "${@:2}"
-    ;;
-
-  join)
-    echo "Starting taraxad..."
-    taraxad $FLAGS \
-            --config $TARAXA_CONF_PATH \
-            --chain-id $2
-
-    ;;
-
-  single)
-	  echo "Starting taraxad..."
-    taraxad $FLAGS \
-            --config $TARAXA_CONF_PATH
-
+  single|join)
+    config_path=${TARAXA_CONF_PATH:-}
+    if [[ -z "$config_path" && "${TARAXA_IMAGE_RUSTAXA_ENABLE:-ON}" == OFF ]]; then
+      config_path=/root/.taraxa/conf_taraxa.json
+    fi
+    if [[ -n "$config_path" ]]; then
+      flags+=(--config "$config_path")
+    fi
+    if [[ "$1" == join ]]; then
+      flags+=(--chain-id "${2:?join requires a chain ID}")
+    fi
+    taraxad "${flags[@]}"
     ;;
   exec)
     exec "${@:2}"
     ;;
-
   *)
-    echo "You should choose between:"
-    echo "taraxa-bootnode, taraxad, single, join {NAMED_NETWOTK}"
+    echo "Choose taraxa-bootnode, taraxad, single, join CHAIN_ID, or exec COMMAND." >&2
+    exit 1
     ;;
-
 esac
+status=$?
 
-# Hack to copy coredumps on  K8s (gke) current /proc/sys/kernel/core_pattern
-if [ "$TARAXA_COPY_COREDUMPS" = true ] ; then
-    echo "Copying dump (if any) to $TARAXA_PERSISTENT_PATH"
-    find / -maxdepth 1 -type f -name '*core*' -exec cp -v "{}" $TARAXA_PERSISTENT_PATH  \;
+if [[ "${TARAXA_COPY_COREDUMPS:-true}" == true ]]; then
+  find / -maxdepth 1 -type f -name '*core*' -exec cp -v '{}' "$TARAXA_PERSISTENT_PATH" \;
 fi
-
-# Hack to sleep forever so devs can diagnose the pod on k8s
-# We should not set Liveness/Readiness for this to work
-if [ "$TARAXA_SLEEP_DIAGNOSE" = true ] ; then
-    echo "Sleeping forever for diagnosis"
-    while true
-    do
-        echo "Crashed. Waiting on diagnosis..."
-        sleep 300
-    done
+if [[ "${TARAXA_SLEEP_DIAGNOSE:-false}" == true ]]; then
+  echo "Sleeping for diagnosis."
+  while true; do sleep 300; done
 fi
+exit "$status"

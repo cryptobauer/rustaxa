@@ -1,7 +1,7 @@
 include(GoogleTest)
 
 add_library(historical_application_fixture STATIC historical_application.cpp external_evm_state_owner.cpp)
-target_link_libraries(historical_application_fixture PUBLIC core_libs)
+target_link_libraries(historical_application_fixture PUBLIC core_libs configuration_fixture)
 rustaxa_use_fixture(historical_application_fixture)
 
 add_executable(rust_consensus_tests

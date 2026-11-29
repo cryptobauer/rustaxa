@@ -19,9 +19,9 @@
 #include "app/app.hpp"
 #include "app/production_consensus_application.hpp"
 #include "cli/config.hpp"
+#include "configuration_fixture.hpp"
 #include "common/jsoncpp.hpp"
 #include "consensus/consensus_application.hpp"
-#include "consensus/native_config_projection.hpp"
 #include "libdevcore/RLP.h"
 #include "libdevcrypto/Common.h"
 #include "network/consensus_network_api.hpp"
@@ -135,7 +135,7 @@ class FixtureConfig : public taraxa::cli::Config {
 rustaxa::AppFixtureDiskReport fixture_disk_step(
     const taraxa::cli::Config& cli, rustaxa::AppFixtureDiskRequest request,
     std::unique_ptr<rustaxa::NativeSelectedProductionConfig> foreign = nullptr) {
-  return rustaxa::production_fixture_disk_step(rustaxa::NativeSelectedProductionConfigBuilder(cli).capture(),
+  return rustaxa::production_fixture_disk_step(taraxa::selectFixtureConfig(cli),
                                                std::move(foreign), std::move(request));
 }
 
@@ -166,7 +166,7 @@ std::string publish_head_rpc_fixture_block(const std::shared_ptr<taraxa::App>& a
     for (const auto byte : transaction->rlp()) input.rlp.push_back(byte);
     inputs.push_back(std::move(input));
   }
-  rustaxa::production_fixture_live_step(owner->service(), rustaxa::NativeSelectedProductionConfigBuilder(cli).capture(),
+  rustaxa::production_fixture_live_step(owner->service(), taraxa::selectFixtureConfig(cli),
                                         {AppFixtureLiveStep::RetainCertificate, {}, vrf, false, std::move(inputs)});
   app->startConsensus();
   const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
@@ -225,7 +225,7 @@ void check_app_light_history_pruning(const taraxa::cli::Config& cli, const std::
   std::string transaction_hash;
   {
     auto app = std::make_shared<taraxa::App>();
-    app->init(cli);
+    taraxa::initializeFixtureApp(*app, cli);
     publish_head_rpc_fixture_block(app, cli, vrf, kHeadRpcPeriod - 1);
     transaction_hash = publish_head_rpc_fixture_block(app, cli, vrf, kHeadRpcPeriod);
     const auto owner = app->getConsensusApplication();
@@ -274,7 +274,7 @@ void check_app_light_history_pruning(const taraxa::cli::Config& cli, const std::
   }
 
   auto reopened = std::make_shared<taraxa::App>();
-  reopened->init(cli);
+  taraxa::initializeFixtureApp(*reopened, cli);
   const auto query = reopened->getConsensusApplication()->queryClient();
   if ((*query)->consensus_query_pbft_block_hash_by_period(1).found)
     throw std::runtime_error("APP_TEST_LIGHT_HISTORY_PRUNE_REOPEN");
@@ -292,7 +292,7 @@ rust::String check_app_interrupted_recovery(const taraxa::cli::Config& cli, cons
   if (transactions.size() != 3) throw std::runtime_error("APP_INTERRUPT_ORDERED_TRANSACTION_COUNT");
   for (const bool second_open : {false, true}) {
     auto app = std::make_shared<taraxa::App>();
-    app->init(cli);
+    taraxa::initializeFixtureApp(*app, cli);
     for (const auto& wallet : app->getConfig().wallets) {
       if (wallet.vrf_secret || !wallet.vrf_pk) throw std::runtime_error("APP_TEST_VRF_CUSTODY");
     }
@@ -309,12 +309,12 @@ rust::String check_app_interrupted_recovery(const taraxa::cli::Config& cli, cons
         throw std::runtime_error("APP_INTERRUPT_RECOVERY_RECEIPT");
     }
     rustaxa::production_fixture_live_step(owner->service(),
-                                          rustaxa::NativeSelectedProductionConfigBuilder(cli).capture(),
+                                          taraxa::selectFixtureConfig(cli),
                                           {AppFixtureLiveStep::CheckInterruptedRecovery, {}, {}, second_open, {}});
     if (pillar && second_open) {
       const auto has_vote = [&] {
         return !rustaxa::production_fixture_live_step(owner->service(),
-                                                      rustaxa::NativeSelectedProductionConfigBuilder(cli).capture(),
+                                                      taraxa::selectFixtureConfig(cli),
                                                       {AppFixtureLiveStep::CheckScheduledPillarVote, {}, {}, false, {}})
                     .empty();
       };
@@ -373,13 +373,13 @@ rust::String check_actual_app(const taraxa::cli::Config& cli, const std::array<s
   fixture_disk_step(cli, {AppFixtureDiskStep::SeedPredecessor, secret, vrf, static_cast<uint8_t>(system), false});
   const auto has_pillar_vote = [&](const auto& owner) {
     return !rustaxa::production_fixture_live_step(owner->service(),
-                                                  rustaxa::NativeSelectedProductionConfigBuilder(cli).capture(),
+                                                  taraxa::selectFixtureConfig(cli),
                                                   {AppFixtureLiveStep::CheckScheduledPillarVote, {}, {}, false, {}})
                 .empty();
   };
   const auto has_reproposal = [&](const auto& owner) {
     return !rustaxa::production_fixture_live_step(owner->service(),
-                                                  rustaxa::NativeSelectedProductionConfigBuilder(cli).capture(),
+                                                  taraxa::selectFixtureConfig(cli),
                                                   {AppFixtureLiveStep::CheckReproposal, {}, {}, false, {}})
                 .empty();
   };
@@ -387,7 +387,7 @@ rust::String check_actual_app(const taraxa::cli::Config& cli, const std::array<s
   rustaxa::FinalChainBlockView predecessor;
   {
     auto app = std::make_shared<taraxa::App>();
-    app->init(cli);
+    taraxa::initializeFixtureApp(*app, cli);
     const auto owner = app->getConsensusApplication();
     const auto query = owner->queryClient();
     check_production_owner(*owner);
@@ -429,7 +429,7 @@ rust::String check_actual_app(const taraxa::cli::Config& cli, const std::array<s
       inputs.push_back(std::move(input));
     }
     rustaxa::production_fixture_live_step(
-        owner->service(), rustaxa::NativeSelectedProductionConfigBuilder(cli).capture(),
+        owner->service(), taraxa::selectFixtureConfig(cli),
         {repropose ? AppFixtureLiveStep::RetainNextVotes : AppFixtureLiveStep::RetainCertificate,
          {},
          vrf,
@@ -487,14 +487,14 @@ rust::String check_actual_app(const taraxa::cli::Config& cli, const std::array<s
   }
   if (repropose) {
     auto reopened = std::make_shared<taraxa::App>();
-    reopened->init(cli);
+    taraxa::initializeFixtureApp(*reopened, cli);
     if (!has_reproposal(reopened->getConsensusApplication())) throw std::runtime_error("APP_TEST_REPROPOSAL_RESTART");
     return rust::String("ACTUAL_APP_REPROPOSAL_PASSED");
   }
   if (!pillar) fixture_disk_step(cli, {AppFixtureDiskStep::CheckRestartImages, {}, {}, 0, false});
   {
     auto reopened = std::make_shared<taraxa::App>();
-    reopened->init(cli);
+    taraxa::initializeFixtureApp(*reopened, cli);
     const auto owner = reopened->getConsensusApplication();
     const auto query = owner->queryClient();
     const auto previous = (*query)->consensus_query_final_chain_block_by_number(1);
@@ -562,7 +562,7 @@ rust::String check_actual_app(const taraxa::cli::Config& cli, const std::array<s
 
 void check_concurrent_lifecycle(const taraxa::cli::Config& cli) {
   auto app = std::make_shared<taraxa::App>();
-  app->init(cli);
+  taraxa::initializeFixtureApp(*app, cli);
   const auto start = [&] { app->startConsensus(); };
   const auto stop = [&] { app->stopConsensus(); };
   const auto run_pair = [&](const auto& second) {
@@ -703,7 +703,7 @@ int main(int argc, char** argv) {
       std::cout << fixture_disk_step(selected_cli, {AppFixtureDiskStep::Prepare, {}, {}, 0, false}).message << '\n';
       if (mode == "--startup-head") {
         auto app = std::make_shared<taraxa::App>();
-        app->init(selected_cli);
+        taraxa::initializeFixtureApp(*app, selected_cli);
         const auto owner = app->getConsensusApplication();
         const auto query = owner->queryClient();
         const auto head = (*query)->consensus_query_final_chain_last_block_number();
@@ -736,7 +736,7 @@ int main(int argc, char** argv) {
           return result;
         }
         if (scenario == 10) {
-          auto application = taraxa::createQualifiedProductionApplication(selected_cli);
+          auto application = taraxa::openFixtureApplication(selected_cli);
           return check_common_clients(*application, selected_node);
         }
         if (scenario >= 2) {
@@ -756,7 +756,7 @@ int main(int argc, char** argv) {
               throw std::runtime_error("PRODUCTION_TEST_FOREIGN_DATABASE_REQUIRED");
             std::cout << fixture_disk_step(foreign_cli, {AppFixtureDiskStep::Prepare, {}, {}, 0, false}).message
                       << '\n';
-            foreign = rustaxa::NativeSelectedProductionConfigBuilder(foreign_cli).capture();
+            foreign = taraxa::selectFixtureConfig(foreign_cli);
           }
           return fixture_disk_step(selected_cli,
                                    {AppFixtureDiskStep::CheckPublication, secret, vrf_secret,
@@ -764,9 +764,9 @@ int main(int argc, char** argv) {
                                    std::move(foreign))
               .message;
         }
-        auto application = taraxa::createQualifiedProductionApplication(selected_cli);
+        auto application = taraxa::openFixtureApplication(selected_cli);
         return rustaxa::production_fixture_live_step(
-            *application, rustaxa::NativeSelectedProductionConfigBuilder(selected_cli).capture(),
+            *application, taraxa::selectFixtureConfig(selected_cli),
             {AppFixtureLiveStep::CheckFixture, secret, vrf_secret, false, {}});
       }();
       const std::string text(report.data(), report.size());

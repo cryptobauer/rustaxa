@@ -235,15 +235,16 @@ Execution and consensus routing changes require deterministic parity and a Rust-
 Startup, synchronization, finalization, and public RPC changes also need the applicable full-node or integration
 evidence. Record missing evidence when a gate cannot run. [Rewrite validation strategy](doc/rewrite_validation_strategy.md)
 
-- [ ] **Move node configuration to Rust.** Rustaxa owns the TOML schema and CLI resolution. Resume the same qualified
-  stores with the same genesis, wallets and services. [Node configuration milestones](doc/node_configuration_plan.md)
+- [x] **Move node configuration to Rust.** The packaged daemon uses Rust-owned TOML and CLI resolution.
+  A release restart verified the same qualified stores, genesis, wallets, services and finalized block. [Node configuration milestones](doc/node_configuration_plan.md)
 - [ ] **Fresh production startup.** Define how a new Rust node initializes its primary and concrete stores from
   the selected genesis in an empty data directory. Verify through the release daemon that current-height RPC
   returns the expected genesis block and account balance before and after restart. Verify that startup rejects
   a partial or mismatched pair and preserves the existing data.
 - **Production rebuild is deferred.** Keep the current rejection of explicit rebuild mode. Retain the native
   fixture and its assertions for markerless-history rejection, timestamped backup of both stores, and creation
-  of a fresh pair. The fixture currently stops at `PRODUCTION_PRIMARY_PATH_MISSING` on its first startup.
+  of a fresh pair. The fixture now seeds the pair. Its markerless open reports `PRODUCTION_REQUIRED_STATUS_MISSING`
+  and its rebuild request reports `PRODUCTION_EXISTING_STATE_REQUIRED`.
   Track its rebuild assertions separately from fresh-startup acceptance. [Native rebuild fixture](tests/rust/consensus/test_concrete_root_rebuild.cpp)
 
 Track new consensus work by the affected behavior, named client, or approved ownership change. Follow the [second-pass cleanup backlog](doc/rewrite_cleanup_backlog.md) for active cleanup work and the [first cleanup closeout](doc/rewrite_cleanup_plan.md) for baseline results.

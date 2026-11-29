@@ -1,18 +1,18 @@
 #ifdef RUSTAXA_ENABLE
 #include "app/production_consensus_application.hpp"
 
+#include <algorithm>
 #include <cstring>
+#include <iterator>
 #include <memory>
 #include <stdexcept>
 #include <utility>
 
 #include "app/app.hpp"
-#include "cli/config.hpp"
-#include "cli/tools.hpp"
+#include "common/init.hpp"
 #include "config/version.hpp"
 #include "consensus/consensus_application.hpp"
-#include "consensus/native_config_projection.hpp"
-#include "rustaxa/selected_production_config.hpp"
+#include "rustaxa-native-config/src/lib.rs.h"
 
 namespace taraxa {
 namespace {
@@ -122,40 +122,9 @@ FullNodeConfig hostConfig(const rustaxa::HostStartupSettings& selected) {
   return result;
 }
 
-FullNodeConfig validatedNodeConfig(const cli::Config& cli_config) {
-  if (!cli_config.nodeConfigured()) {
-    throw std::runtime_error("PRODUCTION_SELECTED_NODE_CONFIG_REQUIRED");
-  }
-  auto config = cli_config.getNodeConfiguration();
-  config.validate();
-  if (config.db_config.rebuild_db || config.db_config.migrate_only || config.db_config.migrate_receipts_by_period ||
-      config.db_config.db_revert_to_period != 0 || config.db_config.rebuild_db_period != 0) {
-    throw std::runtime_error("PRODUCTION_EXISTING_STATE_REQUIRED");
-  }
-  if (!config.genesis.dag_genesis_block.verifySig()) {
-    throw std::runtime_error("PRODUCTION_SELECTED_GENESIS_SIGNATURE_INVALID");
-  }
-  return config;
-}
 }  // namespace
 
 }  // namespace taraxa
-
-namespace rustaxa {
-NativeSelectedProductionConfigBuilder::NativeSelectedProductionConfigBuilder(const taraxa::cli::Config& cli)
-    : config_(taraxa::validatedNodeConfig(cli)) {}
-
-std::unique_ptr<NativeSelectedProductionConfig> NativeSelectedProductionConfigBuilder::capture() const {
-  auto bootstrap = taraxa::makeConsensusBootstrapConfig(config_, 0, {});
-  const auto& policy = config_.genesis.state.hardforks.soleirolia_hf;
-  return std::unique_ptr<NativeSelectedProductionConfig>(
-      new NativeSelectedProductionConfig(std::move(bootstrap), policy.trx_max_gas_limit, policy.trx_min_gas_price));
-}
-
-rust::Box<BridgeConsensusApplication> NativeSelectedProductionConfigBuilder::open() const {
-  return taraxa::openProductionConsensusApplication(capture(), config_);
-}
-}  // namespace rustaxa
 
 namespace taraxa {
 // The logging worker owns the active sinks until it installs their replacement.
@@ -169,7 +138,8 @@ struct SelectedHostLogging {
     fs::create_directories(path);
     std::vector<logger::Config> next;
     next.reserve(selected.profiles.size());
-    for (const auto& profile : selected.profiles) next.push_back(hostLogProfile(profile, path));
+    std::ranges::transform(selected.profiles, std::back_inserter(next),
+                           [&](const auto& profile) { return hostLogProfile(profile, path); });
     for (auto& profile : next) profile.InitLogging(node);
     active.swap(next);
   }
@@ -188,32 +158,33 @@ void App::updateSelectedLogging() {
   }
 }
 
-bool hasExplicitTomlConfig(int argc, char* argv[]) {
-  for (int index = 1; index < argc; ++index) {
-    const std::string_view argument(argv[index]);
-    if (argument == "--command=config" ||
-        (argument == "--command" && index + 1 < argc && std::string_view(argv[index + 1]) == "config")) return true;
-    if (argument == "--config" && index + 1 < argc && std::string_view(argv[index + 1]).ends_with(".toml")) return true;
-    if (argument.starts_with("--config=") && argument.ends_with(".toml")) return true;
-  }
-  return false;
-}
-
-rust::Box<rustaxa::HostStartup> selectExistingTomlNode(int argc, char* argv[]) {
+namespace {
+std::vector<rustaxa::ProcessArgument> processArguments(int argc, char* argv[]) {
   std::vector<rustaxa::ProcessArgument> arguments;
   arguments.reserve(argc - 1);
   for (int index = 1; index < argc; ++index) {
     arguments.push_back({{reinterpret_cast<uint8_t*>(argv[index]), std::strlen(argv[index])}});
   }
+  return arguments;
+}
+
+}  // namespace
+
+rust::Box<rustaxa::HostStartup> selectExistingTomlNode(int argc, char* argv[]) {
+  auto arguments = processArguments(argc, argv);
   return rustaxa::resolve_process_node(
-      {arguments.data(), arguments.size()}, cli::tools::getTaraxaDataDefaultDir(), std::thread::hardware_concurrency(),
+      {arguments.data(), arguments.size()}, std::thread::hardware_concurrency(),
       {TARAXA_DB_MAJOR_VERSION, TARAXA_DB_MINOR_VERSION, TARAXA_MAJOR_VERSION, TARAXA_MINOR_VERSION,
        TARAXA_PATCH_VERSION, TARAXA_NET_VERSION});
 }
 
-bool initializeExistingTomlNode(App& app, int argc, char* argv[]) {
+bool runNodeCommand(App& app, int argc, char* argv[]) {
+  auto arguments = processArguments(argc, argv);
+  if (rustaxa::execute_utility({arguments.data(), arguments.size()}, kVersionJson)) return false;
   auto selected = selectExistingTomlNode(argc, argv);
   if (selected->config_only()) return false;
+  const fs::path data{std::string(selected->host_settings().data_path)};
+  if (!checkDiskSpace(data, 512)) throw std::runtime_error("Insufficient disk space at " + data.string());
   initializeExistingTomlNode(app, *selected);
   return true;
 }
@@ -232,11 +203,9 @@ void initializeExistingTomlNode(App& app, rustaxa::HostStartup& selected) {
       std::make_shared<ConsensusApplication>(openSelectedProductionApplication(selected.take_production_startup()),
                                              std::make_shared<HostNodeKeys>(std::move(keys)));
   app.configureLogging(selected, settings.getFirstWallet().node_addr);
-  app.initSelected(std::move(settings), genesis_hash, std::move(application), selected.host_settings().plugins);
+  app.initSelected(std::move(settings), genesis_hash, std::move(application));
+  for (const auto& name : host.plugins.active) app.getPlugin(std::string(name))->initSelected(host.plugins);
 }
 
-rust::Box<rustaxa::BridgeConsensusApplication> createQualifiedProductionApplication(const cli::Config& cli_config) {
-  return rustaxa::NativeSelectedProductionConfigBuilder(cli_config).open();
-}
 }  // namespace taraxa
 #endif

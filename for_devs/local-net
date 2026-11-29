@@ -7,6 +7,7 @@ from random import *
 import time
 import json
 import sys
+import tomlkit
 from web3 import Web3
 
 colors = {
@@ -80,7 +81,7 @@ def config(binary, consensus_nodes, rpc_nodes):
     vrf_secrets = {}
     for i in range(consensus_nodes):
         worker_name = f'consensus-node-{i}'
-        wallet_path = f'wallet-consensus-node-{i}.json'
+        wallet_path = f'{local_net}/wallet-consensus-node-{i}.json'
 
         (private_key, public_key, public_address, vrf_secret, vrf_public) = generate_node_wallet(binary, wallet_path)
 
@@ -90,8 +91,6 @@ def config(binary, consensus_nodes, rpc_nodes):
 
         consensus_nodes_flags.append(
             f'127.0.0.1:10{i+1}02/{public_key}')
-
-    consensus_nodes_flags = " ".join(consensus_nodes_flags)
 
     generate_faucet_wallet(binary)
 
@@ -112,7 +111,7 @@ def config(binary, consensus_nodes, rpc_nodes):
             else:
                 worker_name = f'rpc-node-{i}'
 
-            config_path = f'./{data_dir}/conf-{worker_name}.json'
+            config_path = f'./{data_dir}/conf-{worker_name}.toml'
             genesis_path = f'./{data_dir}/genesis-{worker_name}.json'
             wallet_path = f'./{data_dir}/wallet-{worker_name}.json'
 
@@ -136,38 +135,27 @@ def config(binary, consensus_nodes, rpc_nodes):
             if type == "consensus" and existing_genesis:
                 sys.exit("Cannot increase number of consensus nodes without resetting the network")
 
-            if not os.path.isdir(f'{local_net}/db-{worker_name}'):
-                os.mkdir(f'{local_net}/db-{worker_name}')
+            if os.path.isfile(genesis_path) and not os.path.isfile(config_path):
+                raise click.ClickException(f"Missing node settings at {config_path}")
 
-            cmd = ''
-            cmd += f'{binary} --overwrite-config --command config --chain-id {chain_id} '
-            cmd += f'--boot-nodes {consensus_nodes_flags} '
-
+            cmd = [
+                binary, "--command", "config", "--chain-id", str(chain_id),
+                "--config", config_path, "--genesis", genesis_path, "--wallet", wallet_path,
+                "--data-dir", f"{local_net}/db-{worker_name}",
+            ]
+            if consensus_nodes_flags:
+                cmd.extend(["--boot-nodes", *consensus_nodes_flags])
             if type == "consensus":
-                # cmd += '--consensus-node ' // TODO: we should replace this with consensusnode binary?
-                cmd += f'--node-secret {private_keys[worker_name]} '
-                cmd += f'--vrf-secret {vrf_secrets[worker_name]} '
+                cmd.extend(["--node-secret", private_keys[worker_name],
+                            "--vrf-secret", vrf_secrets[worker_name]])
+            if subprocess.run(cmd).returncode:
+                raise click.ClickException(f"Could not generate the inputs for {worker_name}")
 
-            if type == "consensus":
-                port_prefix = '0'
-            else:
-                port_prefix = '1'
-
-            cmd += f'--config {config_path} '
-            cmd += f'--genesis {genesis_path} '
-            cmd += f'--wallet {wallet_path} '
-            cmd += f'--data-dir {local_net}/db-{worker_name} '
-            os.system(cmd)
-
-            config = json.loads('{}')
-            with open(config_path) as json_file:
-                config_data = json.load(json_file)
-                config.update(config_data)
-
-            genesis = json.loads('{}')
-            with open(genesis_path) as json_file:
-                genesis_data = json.load(json_file)
-                genesis.update(genesis_data)
+            port_prefix = '0' if type == "consensus" else '1'
+            with open(config_path) as settings_file:
+                config = tomlkit.load(settings_file)
+            with open(genesis_path) as genesis_file:
+                genesis = json.load(genesis_file)
 
             if existing_genesis:
                 genesis = existing_genesis
@@ -199,25 +187,24 @@ def config(binary, consensus_nodes, rpc_nodes):
             config['network']['graphql']['ws_port'] = int(f'3{port_prefix}{i+1}7')
             config['network']['prometheus']['listen_port'] = int(f'6{port_prefix}{i+1}7')
 
-            with open(config_path, 'w') as json_file:
-                json.dump(config, json_file, indent=2)
+            with open(config_path, 'w') as settings_file:
+                tomlkit.dump(config, settings_file)
 
             with open(genesis_path, 'w') as json_file:
                 json.dump(genesis, json_file, indent=2)
 
 def generate_node_wallet(binary, wallet_path):
-    global chain_id
-    global faucet_private_key
-    global faucet_public_address
-
-    if os.path.isfile(wallet_path):
-        wallet = json.loads('{}')
-        with open(wallet_path) as json_file:
-            wallet_data = json.load(json_file)
-            wallet.update(wallet_data)
-        return (wallet['node_secret'], wallet['node_public'], wallet['node_address'], wallet['vrf_secret'], wallet['vrf_public'])
-    else:
+    if not os.path.isfile(wallet_path):
         return generate_wallet(binary)
+    with open(wallet_path) as wallet_file:
+        wallet = json.load(wallet_file)
+    if not all(key in wallet for key in ("node_public", "node_address")):
+        wallet.update(key_fields(binary, "account", wallet["node_secret"]))
+    if "vrf_public" not in wallet:
+        wallet.update(key_fields(binary, "vrf", wallet["vrf_secret"]))
+    return (wallet["node_secret"], wallet["node_public"], wallet["node_address"],
+            wallet["vrf_secret"], wallet["vrf_public"])
+
 
 def generate_faucet_wallet(binary):
     global chain_id
@@ -237,30 +224,35 @@ def generate_faucet_wallet(binary):
         faucet_public_address = wallet['faucet_public_address']
     else:
         (faucet_private_key, _, faucet_public_address, _, _) = generate_wallet(binary)
-        chain_id = randint(500, 1000)
+        # Named networks have their own genesis and validator sets.
+        chain_id = choice([n for n in range(500, 1001) if n not in (841, 842, 843)])
 
         wallet = {
             "chain_id": chain_id,
             "faucet_private_key": faucet_private_key,
             "faucet_public_address": faucet_public_address,
         }
-        with open(f'./{data_dir}/faucet-wallet.json', 'w') as json_file:
+        with os.fdopen(os.open(wallet_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), 'w') as json_file:
             json.dump(wallet, json_file, indent=2)
 
 
-def generate_wallet(binary):
-    private_key = subprocess.check_output(
-        f'{binary} --command account | grep node_secret | cut -d\  -f3- | tr -d \\"', shell=True).strip().decode('utf-8')
-    public_key = subprocess.check_output(
-        f'{binary} --command account {private_key} | grep node_public | cut -d\  -f3- | tr -d \\"', shell=True).strip().decode('utf-8')
-    public_address = subprocess.check_output(
-        f'{binary} --command account {private_key} | grep node_address| cut -d\  -f3- | tr -d \\"', shell=True).strip().decode('utf-8')
-    vrf_secret = subprocess.check_output(
-        f'{binary} --command vrf | grep vrf_secret | cut -d\  -f3- | tr -d \\"', shell=True).strip().decode('utf-8')
-    vrf_key = subprocess.check_output(
-        f'{binary} --command vrf {vrf_secret} | grep vrf_public| cut -d\  -f3- | tr -d \\"', shell=True).strip().decode('utf-8')
+def key_fields(binary, command, *secret):
+    result = subprocess.run([binary, "--command", command, *secret], capture_output=True, text=True)
+    if result.returncode:
+        raise click.ClickException(f"Could not obtain the {command} key fields")
+    fields = {}
+    for line in result.stdout.splitlines():
+        if line.lstrip().startswith('"'):
+            name, value = line.split(":", 1)
+            fields[json.loads(name.strip())] = json.loads(value.strip().rstrip(","))
+    return fields
 
-    return (private_key, public_key, public_address, vrf_secret, vrf_key)
+
+def generate_wallet(binary):
+    account = key_fields(binary, "account")
+    vrf = key_fields(binary, "vrf")
+    return (account["node_secret"], account["node_public"], account["node_address"],
+            vrf["vrf_secret"], vrf["vrf_public"])
 
 
 def start_workers(binary, consensus_nodes, rpc_nodes, tps, enable_test_rpc):
@@ -298,12 +290,13 @@ def start_workers(binary, consensus_nodes, rpc_nodes, tps, enable_test_rpc):
 
 
 def node_worker(binary, worker_name, enable_test_rpc):
-    cmd = f'{binary} --config ./{data_dir}/conf-{worker_name}.json --wallet ./{data_dir}/wallet-{worker_name}.json --genesis ./{data_dir}/genesis-{worker_name}.json'
+    cmd = [binary, "--config", f"{local_net}/conf-{worker_name}.toml",
+           "--wallet", f"{local_net}/wallet-{worker_name}.json",
+           "--genesis", f"{local_net}/genesis-{worker_name}.json"]
     if enable_test_rpc:
-        cmd += ' --rpc.enable-test-rpc '
+        cmd.append("--rpc.enable-test-rpc")
 
-    process = subprocess.Popen(cmd,
-                               shell=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    process = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     logs(worker_name, process)
 
 

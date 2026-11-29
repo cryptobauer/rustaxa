@@ -2,8 +2,10 @@
 
 use crate::genesis::presets;
 use crate::logging::LoggingOverrides;
+use crate::maintenance::Maintenance;
 use crate::network::NetworkOverrides;
 use crate::services::ServicesArgs;
+use crate::utility::Utility;
 use crate::wallet::WalletOverrides;
 use anyhow::{Context, Result, bail, ensure};
 use std::path::PathBuf;
@@ -11,6 +13,8 @@ use std::path::PathBuf;
 #[derive(Default)]
 pub(super) struct StartArgs<'a> {
     pub config_only: bool,
+    pub utility: Option<Utility<'a>>,
+    pub maintenance: Maintenance,
     pub overwrite: bool,
     pub config: Option<PathBuf>,
     pub genesis: Option<PathBuf>,
@@ -25,9 +29,15 @@ pub(super) struct StartArgs<'a> {
 
 impl<'a> StartArgs<'a> {
     pub(super) fn parse(args: &'a [String]) -> Result<Self> {
+        Self::parse_words(args.iter().map(String::as_str))
+    }
+
+    pub(super) fn parse_words(args: impl Iterator<Item = &'a str>) -> Result<Self> {
         let mut result = Self::default();
+        let mut help = false;
+        let mut version = false;
         let mut command = None;
-        let mut args = args.iter().map(String::as_str).peekable();
+        let mut args = args.peekable();
         while let Some(argument) = args.next() {
             let (flag, attached) = argument
                 .split_once('=')
@@ -38,17 +48,26 @@ impl<'a> StartArgs<'a> {
                     args.next_if(|value| !value.starts_with("--"))
                 }))
                 .collect();
-            if result.network.parse_option(flag, &values)?
+            if result.maintenance.parse_option(flag, &values)?
+                || result.network.parse_option(flag, &values)?
                 || result.services.parse_option(flag, &values)?
                 || result.logging.parse_option(flag, &values)?
             {
                 continue;
             }
             if flag == "--command" {
-                let value = single_value(flag, &values)?;
-                ensure!(matches!(value, "config" | "node"), "unknown node command");
-                assign(&mut command, value, flag)?;
-                result.config_only = value == "config";
+                ensure!(!values.is_empty(), "--command requires a command name");
+                assign(&mut command, values, flag)?;
+                continue;
+            }
+            if matches!(flag, "--help" | "--version") {
+                let switch = if flag == "--help" {
+                    &mut help
+                } else {
+                    &mut version
+                };
+                ensure!(values.is_empty() && !*switch, "invalid {flag}");
+                *switch = true;
                 continue;
             }
             if flag == "--overwrite-config" {
@@ -94,6 +113,24 @@ impl<'a> StartArgs<'a> {
                 _ => unreachable!("checked option"),
             }
         }
+        result.utility = if help {
+            Some(Utility::Help)
+        } else if version {
+            Some(Utility::Version)
+        } else {
+            match command.as_deref().unwrap_or(&["node"]) {
+                ["node"] => None,
+                ["config"] => {
+                    result.config_only = true;
+                    None
+                }
+                ["account", key @ ..] if key.len() <= 1 => {
+                    Some(Utility::Account(key.first().copied()))
+                }
+                ["vrf", key @ ..] if key.len() <= 1 => Some(Utility::Vrf(key.first().copied())),
+                _ => bail!("invalid --command name or arguments"),
+            }
+        };
         Ok(result)
     }
 }

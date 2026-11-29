@@ -94,28 +94,24 @@ void App::enablePlugin(const std::string &name) {
 
 bool App::isPluginEnabled(const std::string &name) const { return active_plugins_.find(name) != active_plugins_.end(); }
 
+#ifndef RUSTAXA_ENABLE
 void App::init(const cli::Config &cli_conf) {
   conf_ = cli_conf.getNodeConfiguration();
 
-#ifdef RUSTAXA_ENABLE
-  for (auto &wallet : conf_.wallets) wallet.vrf_secret.ref().cleanse();
-  consensus_application_ = std::make_shared<ConsensusApplication>(createQualifiedProductionApplication(cli_conf));
-#else
   fs::create_directories(conf_.db_path);
-#endif
   fs::create_directories(conf_.log_path);
   conf_.InitLogging(conf_.getFirstWallet().node_addr);
   initHost(conf_.genesis.genesisHash());
   for (auto& [_, plugin] : active_plugins_) plugin->init(cli_conf.getCliOptions());
 }
+#endif
 
 #ifdef RUSTAXA_ENABLE
 void App::initSelected(FullNodeConfig settings, const h256& genesis_hash,
-                       std::shared_ptr<ConsensusApplication> application, const rustaxa::HostPlugins& plugins) {
+                       std::shared_ptr<ConsensusApplication> application) {
   conf_ = std::move(settings);
   consensus_application_ = std::move(application);
   initHost(genesis_hash);
-  for (auto& [_, plugin] : active_plugins_) plugin->initSelected(plugins);
 }
 #endif
 
