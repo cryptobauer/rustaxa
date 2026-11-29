@@ -1,6 +1,7 @@
 #ifdef RUSTAXA_ENABLE
 #include "app/production_consensus_application.hpp"
 
+#include <cstring>
 #include <memory>
 #include <stdexcept>
 #include <utility>
@@ -83,8 +84,7 @@ logger::Config hostLogProfile(const rustaxa::HostLogProfile& profile, const fs::
   return result;
 }
 
-FullNodeConfig hostConfig(rustaxa::HostStartup& startup) {
-  const auto& selected = startup.host_settings();
+FullNodeConfig hostConfig(const rustaxa::HostStartupSettings& selected) {
   FullNodeConfig result;
   result.data_path = std::string(selected.data_path);
   result.db_path = std::string(selected.storage_path);
@@ -108,19 +108,12 @@ FullNodeConfig hostConfig(rustaxa::HostStartup& startup) {
   result.opts_final_chain.expected_max_trx_per_block = 1000;
   result.opts_final_chain.max_trie_full_node_levels_to_cache = 4;
 
-  dev::Secret key;
-  startup.take_node_key({key.writable().data(), key.size});
-  // WalletConfig extracts the public half of this libsodium representation.
-  // The seed remains in Rust for the lifetime of the execution owner.
-  vrf_wrapper::vrf_sk_t public_only;
-  std::ranges::copy(selected.wallet.vrf_public_key, public_only.data() + selected.wallet.vrf_public_key.size());
-  result.wallets.emplace_back(std::move(key), public_only);
-  auto& wallet = result.wallets.back();
-  wallet.vrf_secret.ref().cleanse();
-  if (wallet.node_addr.asArray() != selected.wallet.address ||
-      wallet.node_pk.asArray() != selected.wallet.node_public_key ||
-      wallet.vrf_pk.asArray() != selected.wallet.vrf_public_key) {
-    throw std::runtime_error("HOST_WALLET_IDENTITY_MISMATCH");
+  result.wallets.reserve(selected.wallets.size());
+  for (const auto& identity : selected.wallets) {
+    result.wallets.emplace_back(dev::Public(identity.node_public_key.data(), dev::Public::ConstructFromPointer),
+                                addr_t(identity.address.data(), addr_t::ConstructFromPointer),
+                                vrf_wrapper::vrf_pk_t(identity.vrf_public_key.data(),
+                                                      vrf_wrapper::vrf_pk_t::ConstructFromPointer));
   }
   return result;
 }
@@ -171,17 +164,26 @@ bool hasExplicitTomlConfig(int argc, char* argv[]) {
 }
 
 void initializeExistingTomlNode(App& app, int argc, char* argv[]) {
-  std::vector<rust::String> arguments;
+  std::vector<rustaxa::ProcessArgument> arguments;
   arguments.reserve(argc - 1);
-  for (int index = 1; index < argc; ++index) arguments.emplace_back(argv[index]);
-  auto selected = rustaxa::resolve_existing_node(
+  for (int index = 1; index < argc; ++index) {
+    arguments.push_back({{reinterpret_cast<uint8_t*>(argv[index]), std::strlen(argv[index])}});
+  }
+  auto selected = rustaxa::resolve_process_node(
       {arguments.data(), arguments.size()}, cli::tools::getTaraxaDataDefaultDir(), std::thread::hardware_concurrency(),
       {TARAXA_DB_MAJOR_VERSION, TARAXA_DB_MINOR_VERSION, TARAXA_MAJOR_VERSION, TARAXA_MINOR_VERSION,
        TARAXA_PATCH_VERSION, TARAXA_NET_VERSION});
-  auto settings = hostConfig(*selected);
-  const h256 genesis_hash(selected->host_settings().storage_genesis_hash.data(), h256::ConstructFromPointer);
+  const auto& host = selected->host_settings();
+  std::vector<dev::Secret> keys(host.wallets.size());
+  for (size_t index = 0; index < keys.size(); ++index) {
+    auto& key = keys[index];
+    selected->take_node_key(index, {key.writable().data(), key.size});
+  }
+  auto settings = hostConfig(host);
+  const h256 genesis_hash(host.storage_genesis_hash.data(), h256::ConstructFromPointer);
   auto application =
-      std::make_shared<ConsensusApplication>(openSelectedProductionApplication(selected->take_production_startup()));
+      std::make_shared<ConsensusApplication>(openSelectedProductionApplication(selected->take_production_startup()),
+                                             std::make_shared<HostNodeKeys>(std::move(keys)));
   app.enablePlugin("RPC");
   app.initSelected(std::move(settings), genesis_hash, std::move(application));
 }

@@ -10,8 +10,13 @@
 #include "cli/config.hpp"
 #include "cli/tools.hpp"
 #include "common/jsoncpp.hpp"
+#include "consensus/consensus_application.hpp"
+#include "consensus/consensus_host_ports.hpp"
 #include "libdevcore/CommonJS.h"
+#include "libdevcrypto/Common.h"
+#include "network/network.hpp"
 #include "plugin/rpc.hpp"
+#include "rustaxa-bridge/src/application_host_ffi.rs.h"
 #include "rustaxa-bridge/src/production_ffi.rs.h"
 
 namespace node_configuration_test {
@@ -161,6 +166,44 @@ inline void describe_genesis() {
     result["schedule_valid"] = false;
     result["validation_error"] = error.what();
   }
+  std::cout << taraxa::util::to_string(result) << '\n';
+}
+
+inline void describe_toml_wallets(int argc, char** argv) {
+  auto app = std::make_shared<taraxa::App>();
+  taraxa::cli::Config plugin_options;
+  app->registerPlugin<taraxa::plugin::Rpc>(plugin_options);
+  taraxa::initializeExistingTomlNode(*app, argc, argv);
+  const auto& config = app->getConfig();
+  taraxa::ConsensusSignerPort signer(config, app->getConsensusApplication()->hostKeys());
+  rustaxa::HostSignRequest request{};
+  request.digest.fill(42);
+  const dev::h256 digest(request.digest.data(), dev::h256::ConstructFromPointer);
+  Json::Value result;
+  result["peer_id"] = app->getNetwork()->getNodeId().toString();
+  result["wallets"] = Json::Value(Json::arrayValue);
+  bool settings_hold_keys = false;
+  for (size_t index = 0; index < config.wallets.size(); ++index) {
+    const auto& wallet = config.wallets[index];
+    settings_hold_keys |= bool(wallet.node_secret) || bool(wallet.vrf_secret);
+    request.wallet_index = index;
+    const auto signed_digest = signer.consensusSignDigest(request);
+    if (!signed_digest.succeeded || signed_digest.signature.size() != 65) {
+      throw std::runtime_error("HOST_SIGNING_TEST_FAILED");
+    }
+    const dev::Signature signature(signed_digest.signature.data(), dev::Signature::ConstructFromPointer);
+    Json::Value identity;
+    identity["index"] = Json::UInt64(index);
+    identity["address"] = wallet.node_addr.toString();
+    identity["node_public_key"] = wallet.node_pk.toString();
+    identity["vrf_public_key"] = wallet.vrf_pk.toString();
+    identity["signature"] = signature.toString();
+    identity["recovered_key"] = dev::recover(signature, digest).toString();
+    result["wallets"].append(std::move(identity));
+  }
+  request.wallet_index = config.wallets.size();
+  result["rejects_out_of_range_index"] = !signer.consensusSignDigest(request).succeeded;
+  result["settings_hold_keys"] = settings_hold_keys;
   std::cout << taraxa::util::to_string(result) << '\n';
 }
 }  // namespace node_configuration_test

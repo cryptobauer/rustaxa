@@ -26,6 +26,10 @@ struct WalletConfig {
         node_addr(toAddress(node_secret)),
         vrf_secret(vrf_secret),
         vrf_pk(vrf_wrapper::getVrfPublicKey(vrf_secret)) {}
+#ifdef RUSTAXA_ENABLE
+  WalletConfig(dev::Public public_key, addr_t address, vrf_wrapper::vrf_pk_t vrf_public)
+      : node_secret{}, node_pk(public_key), node_addr(address), vrf_secret{}, vrf_pk(vrf_public) {}
+#endif
   WalletConfig(const WalletConfig &) = default;
   WalletConfig(WalletConfig &&) = default;
 

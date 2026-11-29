@@ -358,7 +358,7 @@ mod tests {
             serde_json::json!({"node_secret": node_secret, "vrf_secret": vrf_secret}).to_string(),
         )
         .unwrap();
-        let args = [
+        let mut args = [
             format!(
                 "--config={}",
                 fixture.join("qualified_devnet.toml").display()
@@ -371,7 +371,7 @@ mod tests {
             "--data-dir=data".into(),
         ];
         let mut resolved = resolve_existing_node(
-            &args,
+            &mut args,
             "default",
             32,
             StartupVersion {

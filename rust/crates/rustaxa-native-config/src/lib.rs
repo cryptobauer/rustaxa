@@ -3,14 +3,15 @@
 
 use anyhow::{Result, ensure};
 
+mod arguments;
 mod genesis;
 mod host_startup;
 mod node_settings;
 mod startup_snapshot;
 mod wallet;
 
-use host_startup::import_legacy_production_startup;
 pub use host_startup::{HostStartup, ProductionStartup, resolve_existing_node};
+use host_startup::{import_legacy_production_startup, resolve_process_node};
 
 pub use ffi::{
     ConsensusApplicationBootstrapConfig, DagProposerConfig, FinalChainRewardsConfig,
@@ -171,7 +172,7 @@ mod ffi {
         dag_gas_limit: u64,
         delegation_delay: u32,
         signed_dag_block: Vec<u8>,
-        wallet: SigningIdentity,
+        wallets: Vec<SigningIdentity>,
     }
 
     /// The native caller borrows its wallet bytes for the import call only.
@@ -179,17 +180,21 @@ mod ffi {
         bytes: &'a [u8],
     }
 
+    struct ProcessArgument<'a> {
+        bytes: &'a mut [u8],
+    }
+
     extern "Rust" {
         type HostStartup;
         type ProductionStartup;
-        fn resolve_existing_node(
-            args: &[String],
+        fn resolve_process_node(
+            args: &mut [ProcessArgument],
             default_data_dir: &str,
             hardware_threads: u32,
             version: StartupVersion,
         ) -> Result<Box<HostStartup>>;
         fn host_settings(self: &HostStartup) -> &HostStartupSettings;
-        fn take_node_key(self: &mut HostStartup, output: &mut [u8]) -> Result<()>;
+        fn take_node_key(self: &mut HostStartup, index: usize, output: &mut [u8]) -> Result<()>;
         fn take_production_startup(self: &mut HostStartup) -> Result<Box<ProductionStartup>>;
         fn import_legacy_production_startup(
             source: UniquePtr<NativeSelectedProductionConfig>,

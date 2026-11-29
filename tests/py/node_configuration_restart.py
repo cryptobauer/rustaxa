@@ -199,7 +199,8 @@ def observe_listeners():
 def redact(output, secrets):
     text = output.decode(errors="replace")
     for secret in secrets:
-        text = re.sub(re.escape(secret), "[REDACTED]", text, flags=re.IGNORECASE)
+        if secret:
+            text = re.sub(re.escape(secret), "[REDACTED]", text, flags=re.IGNORECASE)
     return text
 
 
@@ -230,15 +231,15 @@ def compare_public_host(args, node, secrets):
         raise RuntimeError("App's public host settings differ from the reference")
 
 
-def run_case(args, node, name, secrets, *, data="data", reject=None):
+def run_case(args, node, name, secrets, *, data="data", reject=None, wallets=("wallet.json",), overrides=()):
     config = f"config.{args.format}"
-    inputs = [config, "genesis.json", "wallet.json"]
+    inputs = [config, "genesis.json", *wallets]
     before = {name: digest(node / name) for name in inputs}
-    command = [str(args.daemon), "--config", config, "--wallet", "wallet.json", "--genesis", "genesis.json",
-               "--data-dir", data]
+    command = [str(args.daemon), "--config", config, "--wallet", *wallets, "--genesis", "genesis.json",
+               "--data-dir", data, *overrides]
     if args.chain_selector:
         command.extend(("--chain", args.chain_selector))
-    record = {"command": command}
+    record = {"command": [redact(value.encode(), secrets) for value in command]}
     try:
         with tempfile.TemporaryFile(dir=args.work) as output:
             process = subprocess.Popen(command, cwd=node, stdout=output, stderr=subprocess.STDOUT)
@@ -247,8 +248,16 @@ def run_case(args, node, name, secrets, *, data="data", reject=None):
                     record["rpc"] = observe(wait_for_rpc(process))
                     record["store_files"] = observe_paths(process, node, args.work, args.seed)
                     record["listeners"] = observe_listeners()
+                    if overrides:
+                        cmdline = Path(f"/proc/{process.pid}/cmdline").read_bytes()
+                        if any(secret and secret.encode() in cmdline for secret in secrets):
+                            raise RuntimeError("A wallet secret remained in the process arguments")
+                        record["secret_arguments_cleared"] = True
                 else:
-                    process.wait(timeout=30)
+                    try:
+                        process.wait(timeout=30)
+                    except subprocess.TimeoutExpired:
+                        raise RuntimeError("Daemon did not exit after invalid input") from None
             finally:
                 alive = process.poll() is None
                 if alive:
@@ -258,7 +267,7 @@ def run_case(args, node, name, secrets, *, data="data", reject=None):
                 except subprocess.TimeoutExpired:
                     process.kill()
                     record["exit"] = process.wait()
-                    raise
+                    raise RuntimeError("Daemon did not stop within ten seconds") from None
                 finally:
                     output.seek(0)
                     diagnostic = redact(output.read(), secrets)

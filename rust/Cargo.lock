@@ -3093,6 +3093,7 @@ dependencies = [
  "rustaxa-vdf",
  "serde",
  "serde_json",
+ "tempfile",
  "toml_edit",
  "zeroize",
 ]

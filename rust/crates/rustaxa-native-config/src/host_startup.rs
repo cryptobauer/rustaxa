@@ -1,8 +1,9 @@
 //! Resolve inputs before the C++ host or the Rust owner starts services.
 
+use crate::arguments::StartArgs;
 use crate::ffi::{
     BorrowedVrfKey, HostConnection, HostDdos, HostLogChannel, HostLogProfile, HostLogSink,
-    HostMetrics, HostNetwork, HostStartupSettings, StartupVersion,
+    HostMetrics, HostNetwork, HostStartupSettings, ProcessArgument, StartupVersion,
 };
 use crate::genesis::Genesis;
 use crate::node_settings::{LogOutput, NodePaths, NodeSettings};
@@ -12,7 +13,7 @@ use crate::{
 };
 use anyhow::{Context, Result, ensure};
 use std::path::{Path, PathBuf};
-use zeroize::Zeroizing;
+use zeroize::{Zeroize, Zeroizing};
 
 /// Validated snapshot and consumable private input for the existing-store owner.
 pub struct ProductionStartup {
@@ -44,7 +45,7 @@ impl ProductionStartup {
 /// A validated host view and its single-use startup inputs.
 pub struct HostStartup {
     public: HostStartupSettings,
-    node_key: Option<Zeroizing<[u8; 32]>>,
+    node_keys: Vec<Option<Zeroizing<[u8; 32]>>>,
     production: Option<Box<ProductionStartup>>,
 }
 
@@ -53,9 +54,14 @@ impl HostStartup {
         &self.public
     }
 
-    pub(crate) fn take_node_key(&mut self, output: &mut [u8]) -> Result<()> {
+    pub(crate) fn take_node_key(&mut self, index: usize, output: &mut [u8]) -> Result<()> {
         ensure!(output.len() == 32, "invalid host node key buffer");
-        let key = self.node_key.take().context("node key already consumed")?;
+        let key = self
+            .node_keys
+            .get_mut(index)
+            .context("node key index out of range")?
+            .take()
+            .context("node key already consumed")?;
         output.copy_from_slice(key.as_slice());
         Ok(())
     }
@@ -68,41 +74,89 @@ impl HostStartup {
     }
 }
 
-/// Loads the explicit TOML, genesis, and wallet without writing files or
-/// opening storage. The caller provides daemon defaults and build metadata.
+/// Loads TOML, genesis, and ordered wallets without writing files or opening
+/// storage. Takes and clears the argument strings, including on error.
 pub fn resolve_existing_node(
-    args: &[String],
+    args: &mut [String],
     default_data_dir: &str,
     hardware_threads: u32,
     version: StartupVersion,
 ) -> Result<Box<HostStartup>> {
+    let args = Zeroizing::new(args.iter_mut().map(std::mem::take).collect::<Vec<_>>());
+    let flags = StartArgs::parse(&args)?;
     let (settings, paths) =
-        NodeSettings::load(args, Path::new(default_data_dir), hardware_threads)?;
+        NodeSettings::load(&flags, Path::new(default_data_dir), hardware_threads)?;
     let genesis = Genesis::load(&paths.genesis)?;
-    let wallet = Wallet::load(&paths.wallet)?;
+    let wallets = Wallet::load_ordered(&paths.wallets, flags.keys)?;
+    let identities: Vec<_> = wallets
+        .iter()
+        .map(|wallet| wallet.identity.clone())
+        .collect();
     let selected = SelectedProductionConfig::select(
         &genesis,
         &settings,
         &paths,
         &version,
-        vec![wallet.identity.clone()],
+        identities.clone(),
     )?;
     let public = public_host_settings(
         settings,
         &paths,
         &genesis,
         selected.bootstrap().storage_genesis,
-        wallet.identity,
+        identities,
     )?;
+    let (node_keys, vrf_keys) = wallets
+        .into_iter()
+        .map(|wallet| (Some(wallet.node_secret), wallet.vrf_secret))
+        .unzip();
     Ok(Box::new(HostStartup {
         public,
-        node_key: Some(wallet.node_secret),
+        node_keys,
         production: Some(Box::new(ProductionStartup {
             selected: Box::new(selected),
             concrete_path: paths.storage().join("state_db"),
-            vrf_keys: vec![wallet.vrf_secret],
+            vrf_keys,
         })),
     }))
+}
+
+pub(crate) fn resolve_process_node(
+    arguments: &mut [ProcessArgument<'_>],
+    default_data_dir: &str,
+    hardware_threads: u32,
+    version: StartupVersion,
+) -> Result<Box<HostStartup>> {
+    let cleanup = ProcessSecrets(arguments);
+    let mut args = Zeroizing::new(Vec::with_capacity(cleanup.0.len()));
+    for argument in cleanup.0.iter() {
+        let text = std::str::from_utf8(argument.bytes).context("daemon arguments must be UTF-8")?;
+        args.push(text.to_owned());
+    }
+    resolve_existing_node(&mut args, default_data_dir, hardware_threads, version)
+        .map_err(|error| anyhow::anyhow!("{error:#}"))
+}
+
+struct ProcessSecrets<'a, 'b>(&'a mut [ProcessArgument<'b>]);
+
+impl Drop for ProcessSecrets<'_, '_> {
+    fn drop(&mut self) {
+        let mut secret_value = false;
+        for argument in self.0.iter_mut() {
+            let bytes = &mut *argument.bytes;
+            if secret_value && !bytes.starts_with(b"--") {
+                bytes.zeroize();
+                secret_value = false;
+                continue;
+            }
+            secret_value = matches!(&*bytes, b"--node-secret" | b"--vrf-secret");
+            for prefix in [b"--node-secret=".as_slice(), b"--vrf-secret="] {
+                if bytes.starts_with(prefix) {
+                    bytes[prefix.len()..].zeroize();
+                }
+            }
+        }
+    }
 }
 
 pub(crate) fn import_legacy_production_startup(
@@ -135,7 +189,7 @@ fn public_host_settings(
     paths: &NodePaths,
     genesis: &Genesis,
     storage_genesis_hash: [u8; 32],
-    wallet: crate::SigningIdentity,
+    wallets: Vec<crate::SigningIdentity>,
 ) -> Result<HostStartupSettings> {
     let network = node.network;
     let ddos = network.ddos_protection;
@@ -259,7 +313,7 @@ fn public_host_settings(
         dag_gas_limit: genesis.dag_gas_limit,
         delegation_delay: genesis.dpos.delegation_delay,
         signed_dag_block: genesis.signed_dag_rlp(),
-        wallet,
+        wallets,
     })
 }
 
@@ -268,3 +322,6 @@ fn path_string(path: &Path) -> Result<String> {
         .map(str::to_owned)
         .context("selected path must be UTF-8")
 }
+
+#[cfg(test)]
+mod tests;

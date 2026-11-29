@@ -1,6 +1,7 @@
 //! Read and validate the node TOML and select the files for existing-state startup.
 
-use anyhow::{Context, Result, anyhow, bail, ensure};
+use crate::arguments::StartArgs;
+use anyhow::{Context, Result, anyhow, ensure};
 use serde::Deserialize;
 use std::fs;
 use std::net::IpAddr;
@@ -11,7 +12,7 @@ use std::path::{Path, PathBuf};
 pub(super) struct NodePaths {
     pub config: PathBuf,
     pub genesis: PathBuf,
-    pub wallet: PathBuf,
+    pub wallets: Vec<PathBuf>,
     pub data: PathBuf,
     pub logs: PathBuf,
 }
@@ -206,20 +207,20 @@ impl NodeSettings {
     /// Select one TOML file, genesis, wallet, and data directory.
     /// This route requires explicit input paths and never writes the files.
     pub(super) fn load(
-        args: &[String],
+        flags: &StartArgs<'_>,
         default_data_dir: &Path,
         hardware_threads: u32,
     ) -> Result<(Self, NodePaths)> {
-        let flags = StartArgs::parse(args)?;
-        let config = required_path(flags.config, "--config")?;
-        let genesis = required_path(flags.genesis, "--genesis")?;
-        let wallet = required_path(flags.wallet, "--wallet")?;
+        let config = required_path(flags.config.clone(), "--config")?;
+        let genesis = required_path(flags.genesis.clone(), "--genesis")?;
+        ensure!(!flags.wallets.is_empty(), "--wallet requires a path");
         let input = fs::read_to_string(&config)
             .with_context(|| format!("cannot read node settings at {}", config.display()))?;
         let mut settings = Self::parse(&input, hardware_threads)
             .with_context(|| format!("node settings at {}", config.display()))?;
         let data = flags
             .data
+            .clone()
             .filter(|path| !path.as_os_str().is_empty())
             .unwrap_or_else(|| std::mem::take(&mut settings.data_path));
         let data = if data.as_os_str().is_empty() {
@@ -237,7 +238,7 @@ impl NodeSettings {
             NodePaths {
                 config,
                 genesis,
-                wallet,
+                wallets: flags.wallets.clone(),
                 data,
                 logs,
             },
@@ -319,52 +320,6 @@ impl DdosSettings {
     }
 }
 
-#[derive(Default)]
-struct StartArgs {
-    config: Option<PathBuf>,
-    genesis: Option<PathBuf>,
-    wallet: Option<PathBuf>,
-    data: Option<PathBuf>,
-    chain: Option<u64>,
-}
-
-impl StartArgs {
-    fn parse(args: &[String]) -> Result<Self> {
-        let mut result = Self::default();
-        let mut args = args.iter().map(String::as_str);
-        while let Some(argument) = args.next() {
-            let (flag, value) = argument
-                .split_once('=')
-                .map_or((argument, None), |(flag, value)| (flag, Some(value)));
-            let value = value
-                .or_else(|| args.next().filter(|value| !value.starts_with("--")))
-                .ok_or_else(|| anyhow!("{flag} requires a value"))?;
-            if matches!(flag, "--chain" | "--chain-id") {
-                ensure!(result.chain.is_none(), "select only one chain");
-                result.chain = Some(if flag == "--chain" {
-                    crate::genesis::presets::named_chain(value)?
-                } else {
-                    value
-                        .parse::<u32>()
-                        .context("--chain-id requires an unsigned 32-bit integer")?
-                        .into()
-                });
-                continue;
-            }
-            let destination = match flag {
-                "--config" => &mut result.config,
-                "--genesis" => &mut result.genesis,
-                "--wallet" => &mut result.wallet,
-                "--data-dir" => &mut result.data,
-                _ => bail!("unsupported option for the qualified TOML node start"),
-            };
-            ensure!(destination.is_none(), "duplicate {flag}");
-            *destination = Some(PathBuf::from(value));
-        }
-        Ok(result)
-    }
-}
-
 fn required_path(input: Option<PathBuf>, flag: &str) -> Result<PathBuf> {
     input
         .filter(|path| !path.as_os_str().is_empty())
@@ -388,10 +343,15 @@ mod tests {
             "--genesis=genesis.json".into(),
             "--data-dir=data".into(),
         ];
-        let (settings, paths) = NodeSettings::load(&args, Path::new("unused-default"), 32).unwrap();
+        let (settings, paths) = NodeSettings::load(
+            &StartArgs::parse(&args).unwrap(),
+            Path::new("unused-default"),
+            32,
+        )
+        .unwrap();
         assert_eq!(paths.config, fixture);
         assert_eq!(paths.genesis, Path::new("genesis.json"));
-        assert_eq!(paths.wallet, Path::new("wallet.json"));
+        assert_eq!(paths.wallets, [PathBuf::from("wallet.json")]);
         assert_eq!(paths.data, Path::new("data"));
         assert_eq!(paths.logs, Path::new("data/logs"));
         assert_eq!(paths.storage(), Path::new("data/db"));
@@ -399,8 +359,12 @@ mod tests {
         assert_eq!(settings.network.worker_threads, 16);
         assert_eq!(settings.transactions_pool_size, 200_000);
         assert_eq!(settings.network.rpc.unwrap().threads_num, 2);
-        let (_, file_paths) =
-            NodeSettings::load(&args[..3], Path::new("unused-default"), 32).unwrap();
+        let (_, file_paths) = NodeSettings::load(
+            &StartArgs::parse(&args[..3]).unwrap(),
+            Path::new("unused-default"),
+            32,
+        )
+        .unwrap();
         assert_eq!(file_paths.data, Path::new("unused-data"));
     }
 

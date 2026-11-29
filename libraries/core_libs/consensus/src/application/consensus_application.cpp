@@ -26,10 +26,12 @@ rust::Vec<uint8_t> toBridgeBytes(const dev::bytes& value) {
 
 }  // namespace
 
-ConsensusApplication::ConsensusApplication(rust::Box<rustaxa::BridgeConsensusApplication> service)
+ConsensusApplication::ConsensusApplication(rust::Box<rustaxa::BridgeConsensusApplication> service,
+                                           std::shared_ptr<const HostNodeKeys> host_keys)
     : service_(std::move(service)),
       query_client_(std::make_shared<rust::Box<rustaxa::BridgeConsensusQueryApi>>(
-          rustaxa::create_consensus_query_api(*service_))) {}
+          rustaxa::create_consensus_query_api(*service_))),
+      host_keys_(std::move(host_keys)) {}
 
 ConsensusApplication::~ConsensusApplication() = default;
 

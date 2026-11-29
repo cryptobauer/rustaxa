@@ -1,4 +1,5 @@
 use super::*;
+use crate::arguments::StartArgs;
 use std::path::Path;
 
 #[test]
@@ -14,7 +15,8 @@ fn qualified_snapshot_matches_all_fields_and_limits_from_the_native_projection()
         "--wallet=wallet.json".into(),
         "--data-dir=data".into(),
     ];
-    let (node, paths) = NodeSettings::load(&args, Path::new("default"), 32).unwrap();
+    let (node, paths) =
+        NodeSettings::load(&StartArgs::parse(&args).unwrap(), Path::new("default"), 32).unwrap();
     let genesis = Genesis::load(&paths.genesis).unwrap();
     let reference: serde_json::Value = serde_json::from_str(
         &std::fs::read_to_string(root.join("qualified_devnet_snapshot.json")).unwrap(),

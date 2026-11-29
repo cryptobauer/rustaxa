@@ -599,6 +599,10 @@ int main(int argc, char** argv) {
       node_configuration_test::describe_selected_toml_host();
       return 0;
     }
+    if (argc > 2 && std::string_view(argv[1]) == "--describe-toml-wallets") {
+      node_configuration_test::describe_toml_wallets(argc - 1, argv + 1);
+      return 0;
+    }
     const auto scratch = std::getenv("RUSTAXA_OWNER_TEST_SCRATCH_ROOT");
     if (!scratch) throw std::runtime_error("PRODUCTION_TEST_SCRATCH_ROOT_REQUIRED");
     const std::string_view mode = argc == 2 ? argv[1] : "";

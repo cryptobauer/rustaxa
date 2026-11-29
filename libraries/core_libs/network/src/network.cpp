@@ -18,6 +18,7 @@
 #include "network/tarcap/packets_handlers/interface/transaction_packet_handler.hpp"
 #include "network/tarcap/packets_handlers/interface/vote_packet_handler.hpp"
 #ifdef RUSTAXA_ENABLE
+#include "consensus/consensus_application.hpp"
 #include "network/tarcap/packets_handlers/rust/dag_block_packet_handler.hpp"
 #include "network/tarcap/packets_handlers/rust/pillar_vote_packet_handler.hpp"
 #include "network/tarcap/packets_handlers/rust/vote_packet_handler.hpp"
@@ -214,7 +215,14 @@ Network::Network(const FullNodeConfig &config, const h256 &genesis_hash, const s
     return capabilities;
   };
 
-  host_ = dev::p2p::Host::make(net_version, constructCapabilities, dev::KeyPair(kConf.getFirstWallet().node_secret),
+#ifdef RUSTAXA_ENABLE
+  const auto &primary_key = consensus_application && consensus_application->hostKeys()
+                                ? consensus_application->hostKeys()->keys_.at(0)
+                                : kConf.getFirstWallet().node_secret;
+#else
+  const auto &primary_key = kConf.getFirstWallet().node_secret;
+#endif
+  host_ = dev::p2p::Host::make(net_version, constructCapabilities, dev::KeyPair(primary_key),
                                net_conf, taraxa_net_conf, network_file_path);
   for (const auto &cap : host_->getSupportedCapabilities()) {
     const auto tarcap_version = cap.second.ref->version();
