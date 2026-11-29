@@ -7,7 +7,7 @@
 
 use anyhow::{Context, Result, bail, ensure};
 use std::os::raw::{c_int, c_uchar, c_ulonglong};
-use std::sync::Once;
+use std::sync::OnceLock;
 use zeroize::Zeroizing;
 
 /// Size in bytes of a Taraxa VRF public key.
@@ -19,7 +19,7 @@ pub const VRF_PROOF_BYTES: usize = 80;
 /// Size in bytes of a Taraxa VRF output.
 pub const VRF_OUTPUT_BYTES: usize = 64;
 
-static INIT: Once = Once::new();
+static INIT: OnceLock<c_int> = OnceLock::new();
 
 #[link(name = "sodium", kind = "static")]
 unsafe extern "C" {
@@ -53,17 +53,10 @@ unsafe extern "C" {
 /// tests and standalone bridge calls do not have that guarantee, so every
 /// public VRF entrypoint calls this helper before invoking the C ABI.
 pub fn initialize_vrf() -> Result<()> {
-    let mut init_result = 0;
-    INIT.call_once(|| {
-        // SAFETY: `sodium_init` has no preconditions and is explicitly allowed
-        // to be called more than once by libsodium. `Once` keeps the result
-        // stable for the process.
-        init_result = unsafe { sodium_init() };
-    });
-    ensure!(
-        init_result != -1,
-        "Taraxa VRF library initialization failed"
-    );
+    // SAFETY: sodium_init has no preconditions. Retain its result so every
+    // caller observes an initialization failure.
+    let code = INIT.get_or_init(|| unsafe { sodium_init() });
+    ensure!(*code != -1, "Taraxa VRF library initialization failed");
     Ok(())
 }
 
@@ -86,24 +79,31 @@ pub fn public_key_from_secret(secret_key: &[u8]) -> Result<[u8; VRF_PUBLIC_KEY_B
     Ok(public_key)
 }
 
+/// Derive the Taraxa public key and 64-byte secret from a 32-byte seed.
+/// The caller owns the zeroizing secret on success.
+pub fn keypair_from_seed(
+    seed: &[u8; 32],
+) -> Result<(
+    [u8; VRF_PUBLIC_KEY_BYTES],
+    Zeroizing<[u8; VRF_SECRET_KEY_BYTES]>,
+)> {
+    initialize_vrf()?;
+    let mut public = [0; VRF_PUBLIC_KEY_BYTES];
+    let mut secret = Zeroizing::new([0; VRF_SECRET_KEY_BYTES]);
+    // SAFETY: all three buffers have the exact lengths required by the ABI.
+    let code = unsafe {
+        crypto_vrf_keypair_from_seed(public.as_mut_ptr(), secret.as_mut_ptr(), seed.as_ptr())
+    };
+    ensure!(code == 0, "VRF key derivation failed");
+    Ok((public, secret))
+}
+
 /// Returns the public key derived from the seed in a 64-byte Taraxa secret key.
 /// Rejects an invalid length, derivation failure, or a stored public key that
 /// differs from the derived key. Clears the temporary secret on return.
 pub fn validated_public_key_from_secret(secret_key: &[u8]) -> Result<[u8; VRF_PUBLIC_KEY_BYTES]> {
-    initialize_vrf()?;
     let secret_key = secret_key_array(secret_key)?;
-    let mut public = [0; VRF_PUBLIC_KEY_BYTES];
-    let mut derived = Zeroizing::new([0; VRF_SECRET_KEY_BYTES]);
-    // SAFETY: The first 32 bytes contain the seed. The ABI writes a 32-byte
-    // public key and a 64-byte secret key to separate output buffers.
-    let code = unsafe {
-        crypto_vrf_keypair_from_seed(
-            public.as_mut_ptr(),
-            derived.as_mut_ptr(),
-            secret_key.as_ptr(),
-        )
-    };
-    ensure!(code == 0, "VRF key derivation failed");
+    let (public, _secret) = keypair_from_seed(secret_key.first_chunk::<32>().unwrap())?;
     ensure!(
         public == secret_key[VRF_SECRET_KEY_BYTES - VRF_PUBLIC_KEY_BYTES..],
         "VRF_WALLET_SEED_MISMATCH"
@@ -281,6 +281,13 @@ mod tests {
                 .unwrap()
                 .is_none()
         );
+    }
+
+    #[test]
+    fn seed_derivation_matches_the_existing_taraxa_pair() {
+        let (public, secret) = keypair_from_seed(SECRET_KEY.first_chunk().unwrap()).unwrap();
+        assert!(secret.as_slice() == SECRET_KEY);
+        assert_eq!(public, public_key_from_secret(&SECRET_KEY).unwrap());
     }
 
     #[test]

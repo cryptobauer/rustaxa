@@ -136,3 +136,54 @@ fn packet_limits_use_effective_worker_count_and_ddos_controls() {
         assert!(resolve(&invalid, &[], 16).is_err());
     }
 }
+
+#[test]
+fn explicit_writes_preserve_peer_comments_and_skip_transient_settings() {
+    let id = "ab".repeat(64);
+    let other = "cd".repeat(64);
+    let input = FIXTURE.replace("boot_nodes = []", "").replace(
+        "[network.rpc]",
+        &format!("[[network.boot_nodes]] # row\nid = '0x{}' # identity\nip = 'old.local' # DNS\nport = 0x10 # port\n\n[network.rpc]", id.to_uppercase()),
+    );
+    let mut document: toml_edit::DocumentMut = input.parse().unwrap();
+    let mut overrides = NetworkOverrides::default();
+    overrides.parse_option("--port", &["4321"]).unwrap();
+    overrides
+        .parse_option("--public-ip", &["127.0.0.2"])
+        .unwrap();
+    let mut network = resolve(&input, &[], 8).unwrap();
+    overrides.apply(&mut network).unwrap();
+    overrides.persist(&mut document, &network).unwrap();
+    assert_eq!(document.to_string(), input);
+
+    overrides
+        .parse_option(
+            "--boot-nodes-append",
+            &[
+                &format!("new.local:16/{id}"),
+                &format!("other.local:42/{other}"),
+            ],
+        )
+        .unwrap();
+    overrides.apply(&mut network).unwrap();
+    overrides.persist(&mut document, &network).unwrap();
+    let saved = document.to_string();
+    assert!(saved.contains("[[network.boot_nodes]] # row"));
+    assert!(saved.contains(&format!("id = '0x{}' # identity", id.to_uppercase())));
+    assert!(saved.contains("ip = \"new.local\" # DNS"));
+    assert!(saved.contains("port = 0x10 # port"));
+    let parsed = resolve(&saved, &[], 8).unwrap();
+    assert_eq!(parsed.listen_port, 10002);
+    assert!(parsed.public_ip.is_empty());
+    assert_eq!(parsed.boot_nodes[1].id, other);
+
+    let mut replace = NetworkOverrides::default();
+    replace
+        .parse_option("--boot-nodes", &[&format!("other.local:42/{other}")])
+        .unwrap();
+    replace.apply(&mut network).unwrap();
+    replace.persist(&mut document, &network).unwrap();
+    let parsed = resolve(&document.to_string(), &[], 8).unwrap();
+    assert_eq!(parsed.boot_nodes.len(), 1);
+    assert_eq!(parsed.boot_nodes[0].id, other);
+}

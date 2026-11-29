@@ -8,7 +8,7 @@ use crate::ffi::{
 use crate::genesis::Genesis;
 use crate::logging::LoggingReload;
 use crate::node_settings::{NodePaths, NodeSettings};
-use crate::wallet::Wallet;
+use crate::operator_files::{self, PreparedFiles};
 use crate::{
     NativeSelectedProductionConfig, SelectedProductionConfig, bind_selected_production_config,
 };
@@ -45,6 +45,7 @@ impl ProductionStartup {
 
 /// A validated host view and its single-use startup inputs.
 pub struct HostStartup {
+    config_only: bool,
     public: HostStartupSettings,
     logging_reload: Option<LoggingReload>,
     node_keys: Vec<Option<Zeroizing<[u8; 32]>>>,
@@ -52,6 +53,10 @@ pub struct HostStartup {
 }
 
 impl HostStartup {
+    pub(crate) fn config_only(&self) -> bool {
+        self.config_only
+    }
+
     /// Transfers the file watcher to the logging host exactly once.
     pub(crate) fn take_logging_reload(&mut self) -> Result<Box<LoggingReload>> {
         Ok(Box::new(
@@ -95,13 +100,16 @@ pub fn resolve_existing_node(
 ) -> Result<Box<HostStartup>> {
     let args = Zeroizing::new(args.iter_mut().map(std::mem::take).collect::<Vec<_>>());
     let flags = StartArgs::parse(&args)?;
-    let (mut settings, paths) =
-        NodeSettings::load(&flags, Path::new(default_data_dir), hardware_threads)?;
-    let genesis = Genesis::load(&paths.genesis)?;
+    let PreparedFiles {
+        mut settings,
+        paths,
+        genesis,
+        wallets,
+        writes,
+    } = operator_files::prepare(&flags, Path::new(default_data_dir), hardware_threads)?;
     let plugins = flags
         .services
         .select(&genesis.forks.cacti, settings.network.rpc.as_mut())?;
-    let wallets = Wallet::load_ordered(&paths.wallets, flags.keys)?;
     let identities: Vec<_> = wallets
         .iter()
         .map(|wallet| wallet.identity.clone())
@@ -123,11 +131,13 @@ pub fn resolve_existing_node(
         selected.bootstrap().storage_genesis,
         identities,
     )?;
+    writes.commit()?;
     let (node_keys, vrf_keys) = wallets
         .into_iter()
         .map(|wallet| (Some(wallet.node_secret), wallet.vrf_secret))
         .unzip();
     Ok(Box::new(HostStartup {
+        config_only: flags.config_only,
         public,
         logging_reload: Some(logging_reload),
         node_keys,

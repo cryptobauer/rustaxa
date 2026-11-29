@@ -54,6 +54,73 @@ impl LoggingOverrides {
         Ok(true)
     }
 
+    /// Enables selected profiles and writes channel overrides only in profile zero.
+    /// Existing table layout and unrelated profile settings remain in the document.
+    pub(super) fn persist(
+        &self,
+        document: &mut toml_edit::DocumentMut,
+        settings: &LoggingSettings,
+    ) -> Result<()> {
+        use crate::toml_rows::{row_at, set_scalar, truncate};
+        if self.profiles.is_empty() && self.channels.is_empty() {
+            return Ok(());
+        }
+        for (index, profile) in settings.configurations.iter().enumerate() {
+            if self.profiles.contains(&profile.name) {
+                set_scalar(
+                    &mut document["logging"]["configurations"][index]["on"],
+                    true,
+                );
+            }
+        }
+        if self.channels.is_empty() {
+            return Ok(());
+        }
+        ensure!(
+            !settings.configurations.is_empty(),
+            "log channels require a logging profile"
+        );
+        let rows = &mut document["logging"]["configurations"][0]["channels"];
+        let mut length = if self.replace {
+            0
+        } else {
+            rows.as_array_of_tables()
+                .map_or_else(|| rows.as_array().map_or(0, |a| a.len()), |a| a.len())
+        };
+        for selected in &self.channels {
+            let mut found = false;
+            let level = match selected
+                .verbosity
+                .context("missing CLI channel verbosity")?
+            {
+                LogLevel::Silent => "SILENT",
+                LogLevel::Error => "ERROR",
+                LogLevel::Warning => "WARNING",
+                LogLevel::Info => "INFO",
+                LogLevel::Debug => "DEBUG",
+                LogLevel::Trace => "TRACE",
+            };
+            for index in 0..length {
+                let row = row_at(rows, index)?;
+                if row.get("name").and_then(toml_edit::Item::as_str) == Some(selected.name.as_str())
+                {
+                    set_scalar(&mut row["verbosity"], level);
+                    found = true;
+                }
+            }
+            if !found {
+                let row = row_at(rows, length)?;
+                set_scalar(&mut row["name"], selected.name.as_str());
+                set_scalar(&mut row["verbosity"], level);
+                length += 1;
+            }
+        }
+        if self.replace {
+            truncate(rows, length)?;
+        }
+        Ok(())
+    }
+
     fn apply(&self, settings: &mut LoggingSettings) -> Result<()> {
         for profile in &mut settings.configurations {
             profile.on |= self.profiles.contains(&profile.name);
@@ -77,6 +144,48 @@ impl LoggingOverrides {
         }
         Ok(())
     }
+}
+
+/// Checks file sink paths and the daily rotation time before any operator
+/// inputs are replaced. Boost parses formatter expressions when it opens a sink.
+fn validate_logging(settings: &LoggingSettings) -> Result<()> {
+    if let Some(path) = &settings.log_path {
+        let path = path_string(path)?;
+        ensure!(
+            !path.is_empty() && !path.contains('\0'),
+            "invalid logging.log_path"
+        );
+    }
+    for profile in &settings.configurations {
+        for sink in &profile.outputs {
+            if let LogOutput::File {
+                file_name,
+                time_based_rotation,
+                ..
+            } = sink
+            {
+                let name = path_string(file_name)?;
+                ensure!(
+                    file_name.file_name().is_some() && !name.ends_with('/') && !name.contains('\0'),
+                    "logging file_name requires a file path"
+                );
+                let mut time = time_based_rotation.split(',');
+                for limit in [24_u8, 60, 60] {
+                    ensure!(
+                        time.next()
+                            .and_then(|part| part.parse::<u8>().ok())
+                            .is_some_and(|n| n < limit),
+                        "time_based_rotation requires hour,minute,second"
+                    );
+                }
+                ensure!(
+                    time.next().is_none(),
+                    "time_based_rotation requires hour,minute,second"
+                );
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Watches the original file and retains only public logging overrides and paths.
@@ -127,6 +236,7 @@ impl LoggingReload {
     }
 
     pub(super) fn project(&self, mut settings: LoggingSettings) -> Result<HostLogging> {
+        validate_logging(&settings)?;
         self.overrides.apply(&mut settings)?;
         let log_path = settings
             .log_path
@@ -165,29 +275,14 @@ impl LoggingReload {
                             max_size,
                             rotation_size,
                             time_based_rotation,
-                        } => {
-                            let mut time = time_based_rotation.split(',');
-                            for limit in [24_u8, 60, 60] {
-                                ensure!(
-                                    time.next()
-                                        .and_then(|s| s.parse::<u8>().ok())
-                                        .is_some_and(|n| n < limit),
-                                    "time_based_rotation requires hour,minute,second"
-                                );
-                            }
-                            ensure!(
-                                time.next().is_none(),
-                                "time_based_rotation requires hour,minute,second"
-                            );
-                            Ok(HostLogSink {
-                                file: true,
-                                format,
-                                file_name: path_string(&log_path.join(file_name))?,
-                                max_size,
-                                rotation_size,
-                                time_based_rotation,
-                            })
-                        }
+                        } => Ok(HostLogSink {
+                            file: true,
+                            format,
+                            file_name: path_string(&log_path.join(file_name))?,
+                            max_size,
+                            rotation_size,
+                            time_based_rotation,
+                        }),
                     })
                     .collect::<Result<_>>()?;
                 Ok(HostLogProfile {
@@ -215,7 +310,7 @@ mod tests {
 [[logging.configurations]]
 name = "standard"
 on = false
-verbosity = "WARN"
+verbosity = "WARNING"
 channels = [{ name = "OLD" }, { name = "HTTP", verbosity = "SILENT" }]
 outputs = [{ type = "file", format = "%Message%", file_name = "node.log", rotation_size = 10, max_size = 100, time_based_rotation = "0,0,0" }]
 
@@ -273,6 +368,80 @@ channels = [{ name = "ONLY" }]
             .unwrap();
         let result = watch.changed_logging().unwrap().pop().unwrap();
         assert_eq!(result.profiles[0].sinks[0].file_name, "relative/node.log");
+    }
+
+    #[test]
+    fn malformed_file_settings_fail_before_selecting_sinks() {
+        #[derive(Deserialize)]
+        struct Document {
+            logging: LoggingSettings,
+        }
+        let check = |input: &str| {
+            validate_logging(&toml_edit::de::from_str::<Document>(input).unwrap().logging)
+        };
+        for name in ["", ".", "..", "/", "logs/", "node\\u0000.log"] {
+            assert!(
+                check(&DOCUMENT.replace("node.log", name)).is_err(),
+                "{name}"
+            );
+        }
+        for time in [
+            "",
+            "12,0",
+            "0,0,0,0",
+            "24,0,0",
+            "0,60,0",
+            "0,0,60",
+            "12,minute,0",
+            "-1,0,0",
+        ] {
+            assert!(check(&DOCUMENT.replace("0,0,0", time)).is_err(), "{time}");
+        }
+        assert!(check(&format!("[logging]\nlog_path = ''\n{DOCUMENT}")).is_err());
+        assert!(check(&DOCUMENT.replace("0,0,0", "23,59,59")).is_ok());
+    }
+
+    #[test]
+    fn explicit_edits_keep_comments_and_preserve_unselected_profiles() {
+        #[derive(Deserialize)]
+        struct Document {
+            logging: LoggingSettings,
+        }
+        let input = DOCUMENT.replace("on = false", "on = false # switch");
+        let settings: Document = toml_edit::de::from_str(&input).unwrap();
+        let mut document: toml_edit::DocumentMut = input.parse().unwrap();
+        let mut options = LoggingOverrides::default();
+        options.persist(&mut document, &settings.logging).unwrap();
+        assert_eq!(document.to_string(), input);
+        options
+            .parse_option("--log-configurations", &["standard"])
+            .unwrap();
+        options
+            .parse_option("--log-channels-append", &["HTTP:DEBUG", "RPC:TRACE"])
+            .unwrap();
+        options.persist(&mut document, &settings.logging).unwrap();
+        let saved = document.to_string();
+        assert!(saved.contains("on = true # switch"));
+        assert!(saved.contains(
+            "channels = [{ name = \"OLD\" }, { name = \"HTTP\", verbosity = \"DEBUG\" }"
+        ));
+        assert!(saved.contains("channels = [{ name = \"ONLY\" }]"));
+        let reparsed: Document = toml_edit::de::from_str(&saved).unwrap();
+        let channels = &reparsed.logging.configurations[0].channels;
+        assert_eq!(channels.len(), 3);
+        assert_eq!(channels[2].name, "RPC");
+        let mut replacement = LoggingOverrides::default();
+        replacement
+            .parse_option("--log-channels", &["NEW:WARNING"])
+            .unwrap();
+        replacement
+            .persist(&mut document, &settings.logging)
+            .unwrap();
+        let saved = document.to_string();
+        let reparsed: Document = toml_edit::de::from_str(&saved).unwrap();
+        assert_eq!(reparsed.logging.configurations[0].channels.len(), 1);
+        assert_eq!(reparsed.logging.configurations[0].channels[0].name, "NEW");
+        assert_eq!(reparsed.logging.configurations[1].channels[0].name, "ONLY");
     }
 
     #[test]

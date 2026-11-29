@@ -17,7 +17,9 @@ use rustaxa_types::dag::DagBlock;
 use rustaxa_types::keccak256;
 use serde_json::Value;
 use std::collections::BTreeMap;
+#[cfg(test)]
 use std::fs;
+#[cfg(test)]
 use std::path::Path;
 
 pub(super) struct Genesis {
@@ -56,12 +58,18 @@ pub(super) struct Pbft {
 
 impl Genesis {
     /// Load a separate genesis file and select its effective fork schedule.
+    #[cfg(test)]
     pub(super) fn load(path: &Path) -> Result<Self> {
         let file = fs::File::open(path)
             .with_context(|| format!("cannot open genesis at {}", path.display()))?;
         let input: Value = serde_json::from_reader(file)
             .with_context(|| format!("cannot decode genesis at {}", path.display()))?;
-        let selected = Self::select(&input)?;
+        Self::from_document(&input)
+    }
+
+    /// Select the file's chain, verify its signature, and validate its fork schedule.
+    pub(super) fn from_document(input: &Value) -> Result<Self> {
+        let selected = Self::select(input)?;
         selected.validate()?;
         Ok(selected)
     }

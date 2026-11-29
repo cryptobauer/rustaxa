@@ -48,6 +48,47 @@ impl NetworkOverrides {
         Ok(true)
     }
 
+    /// Writes selected boot peers into the validated document. Runtime listener
+    /// overrides and the operator's spelling of unchanged peer IDs stay intact.
+    pub(super) fn persist(
+        &self,
+        document: &mut toml_edit::DocumentMut,
+        effective: &NetworkSettings,
+    ) -> Result<()> {
+        use crate::toml_rows::{row_at, set_scalar, truncate};
+        if self.boot_nodes.is_none() && self.boot_nodes_append.is_none() {
+            return Ok(());
+        }
+        let rows = &mut document["network"]["boot_nodes"];
+        for (index, peer) in effective.boot_nodes.iter().enumerate() {
+            if self
+                .boot_nodes_append
+                .as_ref()
+                .is_some_and(|selected| !selected.iter().any(|update| update.id == peer.id))
+            {
+                continue;
+            }
+            let row = row_at(rows, index)?;
+            let same_id = row
+                .get("id")
+                .and_then(toml_edit::Item::as_str)
+                .is_some_and(|id| {
+                    id.strip_prefix("0x")
+                        .unwrap_or(id)
+                        .eq_ignore_ascii_case(&peer.id)
+                });
+            if !same_id {
+                set_scalar(&mut row["id"], peer.id.as_str());
+            }
+            set_scalar(&mut row["ip"], peer.ip.as_str());
+            set_scalar(&mut row["port"], i64::from(peer.port));
+        }
+        if self.boot_nodes.is_some() {
+            truncate(rows, effective.boot_nodes.len())?;
+        }
+        Ok(())
+    }
+
     /// A zero CLI port and an empty CLI public IP preserve the file setting.
     /// Append updates peers with the same ID and preserves file order.
     pub(super) fn apply(&self, network: &mut NetworkSettings) -> Result<()> {

@@ -31,7 +31,7 @@ class App;
 bool hasExplicitTomlConfig(int argc, char* argv[]);
 rust::Box<rustaxa::HostStartup> selectExistingTomlNode(int argc, char* argv[]);
 void initializeExistingTomlNode(App& app, rustaxa::HostStartup& selected);
-void initializeExistingTomlNode(App& app, int argc, char* argv[]);
+bool initializeExistingTomlNode(App& app, int argc, char* argv[]);
 
 rust::Box<rustaxa::BridgeConsensusApplication> createQualifiedProductionApplication(const cli::Config& config);
 }  // namespace taraxa

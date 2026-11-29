@@ -14,12 +14,10 @@ k256 = { version = "0.13", features = ["ecdsa"] }
 rustaxa-types = { path = "../rustaxa-types" }
 rustaxa-vdf = { path = "../rustaxa-vdf" }
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+serde_json = { version = "1", features = ["raw_value"] }
+tempfile = "3"
 toml_edit = { version = "0.23.10", features = ["serde"] }
 zeroize = "1"
 
 [build-dependencies]
 cxx-build = "1.0"
-
-[dev-dependencies]
-tempfile = "3"

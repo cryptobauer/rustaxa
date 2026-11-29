@@ -10,6 +10,8 @@ use std::path::PathBuf;
 
 #[derive(Default)]
 pub(super) struct StartArgs<'a> {
+    pub config_only: bool,
+    pub overwrite: bool,
     pub config: Option<PathBuf>,
     pub genesis: Option<PathBuf>,
     pub wallets: Vec<PathBuf>,
@@ -24,6 +26,7 @@ pub(super) struct StartArgs<'a> {
 impl<'a> StartArgs<'a> {
     pub(super) fn parse(args: &'a [String]) -> Result<Self> {
         let mut result = Self::default();
+        let mut command = None;
         let mut args = args.iter().map(String::as_str).peekable();
         while let Some(argument) = args.next() {
             let (flag, attached) = argument
@@ -39,6 +42,21 @@ impl<'a> StartArgs<'a> {
                 || result.services.parse_option(flag, &values)?
                 || result.logging.parse_option(flag, &values)?
             {
+                continue;
+            }
+            if flag == "--command" {
+                let value = single_value(flag, &values)?;
+                ensure!(matches!(value, "config" | "node"), "unknown node command");
+                assign(&mut command, value, flag)?;
+                result.config_only = value == "config";
+                continue;
+            }
+            if flag == "--overwrite-config" {
+                ensure!(
+                    values.is_empty() && !result.overwrite,
+                    "invalid --overwrite-config"
+                );
+                result.overwrite = true;
                 continue;
             }
             if flag == "--wallet" {

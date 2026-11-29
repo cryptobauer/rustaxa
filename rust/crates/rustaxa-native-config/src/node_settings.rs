@@ -4,6 +4,7 @@ use crate::arguments::StartArgs;
 use crate::network::NetworkOverrides;
 use anyhow::{Context, Result, anyhow, ensure};
 use serde::Deserialize;
+#[cfg(test)]
 use std::fs;
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
@@ -19,6 +20,33 @@ pub(super) struct NodePaths {
 }
 
 impl NodePaths {
+    /// Select each input independently under the real UID's default Taraxa directory.
+    pub(super) fn select(flags: &StartArgs<'_>, default_data_dir: &Path) -> Result<Self> {
+        let base = default_data_dir.parent().unwrap_or(Path::new("."));
+        let config = flags
+            .config
+            .clone()
+            .unwrap_or_else(|| base.join("config.toml"));
+        let genesis = flags
+            .genesis
+            .clone()
+            .unwrap_or_else(|| base.join("genesis.json"));
+        ensure!(!config.as_os_str().is_empty(), "--config requires a path");
+        ensure!(!genesis.as_os_str().is_empty(), "--genesis requires a path");
+        let wallets = if flags.wallets.is_empty() {
+            vec![base.join("wallet.json")]
+        } else {
+            flags.wallets.clone()
+        };
+        Ok(Self {
+            config,
+            genesis,
+            wallets,
+            data: default_data_dir.to_owned(),
+            config_modified: std::time::SystemTime::UNIX_EPOCH,
+        })
+    }
+
     pub(super) fn storage(&self) -> PathBuf {
         self.data.join("db")
     }
@@ -176,7 +204,6 @@ pub(super) struct LogProfile {
 pub(super) enum LogLevel {
     Silent = -1,
     Error = 0,
-    #[serde(rename = "WARN", alias = "WARNING")]
     Warning = 1,
     Info = 2,
     Debug = 3,
@@ -206,43 +233,38 @@ pub(super) enum LogOutput {
 }
 
 impl NodeSettings {
-    /// Select one TOML file, genesis, wallet, and data directory.
-    /// This route requires explicit input paths and never writes the files.
+    #[cfg(test)]
     pub(super) fn load(
         flags: &StartArgs<'_>,
         default_data_dir: &Path,
         hardware_threads: u32,
     ) -> Result<(Self, NodePaths)> {
-        let config = required_path(flags.config.clone(), "--config")?;
-        let genesis = required_path(flags.genesis.clone(), "--genesis")?;
-        ensure!(!flags.wallets.is_empty(), "--wallet requires a path");
-        let config_modified = fs::metadata(&config)
-            .and_then(|metadata| metadata.modified())
-            .with_context(|| format!("cannot stat node settings at {}", config.display()))?;
-        let input = fs::read_to_string(&config)
-            .with_context(|| format!("cannot read node settings at {}", config.display()))?;
-        let mut settings = Self::parse(&input, hardware_threads, &flags.network)
-            .with_context(|| format!("node settings at {}", config.display()))?;
-        let data = flags
+        let mut paths = NodePaths::select(flags, default_data_dir)?;
+        let input = fs::read_to_string(&paths.config)?;
+        paths.config_modified = fs::metadata(&paths.config)?.modified()?;
+        let settings = Self::from_document(&input, flags, &mut paths, hardware_threads)?;
+        Ok((settings, paths))
+    }
+
+    /// Validate the selected TOML and apply CLI, file and default data paths in order.
+    pub(super) fn from_document(
+        input: &str,
+        flags: &StartArgs<'_>,
+        paths: &mut NodePaths,
+        hardware_threads: u32,
+    ) -> Result<Self> {
+        let settings = Self::parse(input, hardware_threads, &flags.network)
+            .with_context(|| format!("node settings at {}", paths.config.display()))?;
+        if let Some(data) = flags
             .data
-            .clone()
+            .as_ref()
             .filter(|path| !path.as_os_str().is_empty())
-            .unwrap_or_else(|| std::mem::take(&mut settings.data_path));
-        let data = if data.as_os_str().is_empty() {
-            default_data_dir.into()
-        } else {
-            data
-        };
-        Ok((
-            settings,
-            NodePaths {
-                config,
-                genesis,
-                wallets: flags.wallets.clone(),
-                data,
-                config_modified,
-            },
-        ))
+        {
+            paths.data.clone_from(data);
+        } else if !settings.data_path.as_os_str().is_empty() {
+            paths.data.clone_from(&settings.data_path);
+        }
+        Ok(settings)
     }
 
     fn parse(input: &str, hardware_threads: u32, overrides: &NetworkOverrides) -> Result<Self> {
@@ -319,12 +341,6 @@ impl DdosSettings {
         );
         Ok(())
     }
-}
-
-fn required_path(input: Option<PathBuf>, flag: &str) -> Result<PathBuf> {
-    input
-        .filter(|path| !path.as_os_str().is_empty())
-        .ok_or_else(|| anyhow!("{flag} requires a path"))
 }
 
 #[cfg(test)]

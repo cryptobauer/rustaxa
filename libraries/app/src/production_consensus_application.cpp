@@ -191,6 +191,8 @@ void App::updateSelectedLogging() {
 bool hasExplicitTomlConfig(int argc, char* argv[]) {
   for (int index = 1; index < argc; ++index) {
     const std::string_view argument(argv[index]);
+    if (argument == "--command=config" ||
+        (argument == "--command" && index + 1 < argc && std::string_view(argv[index + 1]) == "config")) return true;
     if (argument == "--config" && index + 1 < argc && std::string_view(argv[index + 1]).ends_with(".toml")) return true;
     if (argument.starts_with("--config=") && argument.ends_with(".toml")) return true;
   }
@@ -209,9 +211,11 @@ rust::Box<rustaxa::HostStartup> selectExistingTomlNode(int argc, char* argv[]) {
        TARAXA_PATCH_VERSION, TARAXA_NET_VERSION});
 }
 
-void initializeExistingTomlNode(App& app, int argc, char* argv[]) {
+bool initializeExistingTomlNode(App& app, int argc, char* argv[]) {
   auto selected = selectExistingTomlNode(argc, argv);
+  if (selected->config_only()) return false;
   initializeExistingTomlNode(app, *selected);
+  return true;
 }
 
 void initializeExistingTomlNode(App& app, rustaxa::HostStartup& selected) {

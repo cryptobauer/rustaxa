@@ -1,5 +1,23 @@
 use super::*;
+use crate::arguments::StartArgs;
 use rustaxa_vdf::vrf::{prove, verify_output};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
+
+fn load_ordered(paths: &[PathBuf], keys: WalletOverrides<'_>) -> Result<Vec<Wallet>> {
+    let fixtures =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../tests/py/fixtures/node_configuration");
+    let flags = StartArgs {
+        config: Some(fixtures.join("qualified_devnet.toml")),
+        genesis: Some(fixtures.join("qualified_devnet_genesis.json")),
+        wallets: paths.to_vec(),
+        keys,
+        ..StartArgs::default()
+    };
+    Ok(crate::operator_files::prepare(&flags, Path::new("data"), 32)?.wallets)
+}
 
 #[test]
 fn wallet_derives_public_identity_and_validates_the_vrf_public_half() {
@@ -53,13 +71,13 @@ fn wallet_order_and_first_only_overrides_reach_the_indexed_keys() {
     let b = root.path().join("b.json");
     fs::write(&a, document(0x55, 0).to_string()).unwrap();
     fs::write(&b, document(0x66, 1).to_string()).unwrap();
-    let ab = Wallet::load_ordered(&[a.clone(), b.clone()], WalletOverrides::default()).unwrap();
-    let ba = Wallet::load_ordered(&[b.clone(), a.clone()], WalletOverrides::default()).unwrap();
+    let ab = load_ordered(&[a.clone(), b.clone()], WalletOverrides::default()).unwrap();
+    let ba = load_ordered(&[b.clone(), a.clone()], WalletOverrides::default()).unwrap();
     assert_eq!(ab[0].identity.address, ba[1].identity.address);
     assert_eq!(ab[1].identity.address, ba[0].identity.address);
     assert_ne!(ab[0].identity.address, ab[1].identity.address);
     let third = document(0x77, 2);
-    let replaced = Wallet::load_ordered(
+    let replaced = load_ordered(
         &[a.clone(), b],
         WalletOverrides {
             node: third["node_secret"].as_str(),
@@ -111,7 +129,7 @@ fn wallet_refusals_do_not_echo_input_secrets() {
         (document(0x66, 0), "duplicate VRF key"),
     ] {
         fs::write(&b, other.to_string()).unwrap();
-        let reject = Wallet::load_ordered(&[a.clone(), b.clone()], WalletOverrides::default())
+        let reject = load_ordered(&[a.clone(), b.clone()], WalletOverrides::default())
             .err()
             .unwrap();
         assert!(format!("{reject:#}").contains(expected));
@@ -133,4 +151,67 @@ fn wallet_refusals_do_not_echo_input_secrets() {
         assert!(message.contains(field));
         assert!(!message.contains(&actual_node_key));
     }
+}
+
+#[test]
+fn generated_wallets_use_independent_keys_and_load_all_public_fields() {
+    let first = Wallet::generate(0, WalletOverrides::default()).unwrap();
+    let second = Wallet::generate(1, WalletOverrides::default()).unwrap();
+    assert_ne!(first.identity.address, second.identity.address);
+    assert_ne!(
+        first.identity.vrf_public_key,
+        second.identity.vrf_public_key
+    );
+    for wallet in [first, second] {
+        assert!(wallet.node_secret.as_slice() != &wallet.vrf_secret[..32]);
+        let bytes = wallet.to_json().unwrap();
+        let fields: WalletFile<'_> = serde_json::from_slice(&bytes).unwrap();
+        assert!(
+            fields.node_public.is_some()
+                && fields.node_address.is_some()
+                && fields.vrf_public.is_some()
+        );
+        let loaded = Wallet::parse(
+            &bytes,
+            wallet.identity.wallet_index,
+            WalletOverrides::default(),
+        )
+        .unwrap();
+        assert_eq!(loaded.identity, wallet.identity);
+        let proof = prove(loaded.vrf_secret.as_slice(), b"wallet generation").unwrap();
+        assert!(
+            verify_output(
+                &wallet.identity.vrf_public_key,
+                &proof,
+                b"wallet generation"
+            )
+            .unwrap()
+            .is_some()
+        );
+    }
+}
+
+#[test]
+fn explicit_update_preserves_metadata_and_the_other_key() {
+    let original = Wallet::generate(0, WalletOverrides::default()).unwrap();
+    let mut input: serde_json::Value =
+        serde_json::from_slice(&original.to_json().unwrap()).unwrap();
+    input["labels"] = serde_json::json!({"operator": ["one", "two"]});
+    let input_bytes = input.to_string();
+    let replacement = NodeKey::select(None).unwrap();
+    let secret = Zeroizing::new(hex::encode(replacement.secret.as_slice()));
+    let overrides = WalletOverrides {
+        node: Some(&secret),
+        vrf: None,
+    };
+    let updated = Wallet::parse(input_bytes.as_bytes(), 0, overrides).unwrap();
+    let bytes = updated.updated_json(input_bytes.as_bytes()).unwrap();
+    let reloaded = Wallet::parse(&bytes, 0, WalletOverrides::default()).unwrap();
+    assert_eq!(reloaded.identity.address, replacement.address);
+    assert_eq!(
+        reloaded.identity.vrf_public_key,
+        original.identity.vrf_public_key
+    );
+    let output: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(output["labels"], input["labels"]);
 }

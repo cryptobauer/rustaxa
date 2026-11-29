@@ -31,8 +31,7 @@ int main(int argc, char* argv[]) {
 
 #ifdef RUSTAXA_ENABLE
         if (hasExplicitTomlConfig(argc, argv)) {
-          initializeExistingTomlNode(*app, argc, argv);
-          app->start();
+          if (initializeExistingTomlNode(*app, argc, argv)) app->start();
         } else
 #endif
         {

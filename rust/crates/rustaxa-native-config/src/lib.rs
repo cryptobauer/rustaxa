@@ -8,9 +8,12 @@ mod genesis;
 mod host_startup;
 mod logging;
 mod network;
+mod node_profiles;
 mod node_settings;
+mod operator_files;
 mod services;
 mod startup_snapshot;
+mod toml_rows;
 mod wallet;
 
 pub use host_startup::{HostStartup, ProductionStartup, resolve_existing_node};
@@ -226,6 +229,7 @@ mod ffi {
             hardware_threads: u32,
             version: StartupVersion,
         ) -> Result<Box<HostStartup>>;
+        fn config_only(self: &HostStartup) -> bool;
         fn host_settings(self: &HostStartup) -> &HostStartupSettings;
         fn take_node_key(self: &mut HostStartup, index: usize, output: &mut [u8]) -> Result<()>;
         fn take_production_startup(self: &mut HostStartup) -> Result<Box<ProductionStartup>>;
