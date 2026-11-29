@@ -24,6 +24,12 @@ class NativeSelectedProductionConfigBuilder final {
 }  // namespace rustaxa
 
 namespace taraxa {
+class App;
+
+// Select the release TOML entry point before the legacy process parser.
+bool hasExplicitTomlConfig(int argc, char* argv[]);
+void initializeExistingTomlNode(App& app, int argc, char* argv[]);
+
 rust::Box<rustaxa::BridgeConsensusApplication> createQualifiedProductionApplication(const cli::Config& config);
 }  // namespace taraxa
 #endif

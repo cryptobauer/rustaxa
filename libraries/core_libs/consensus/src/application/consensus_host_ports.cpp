@@ -35,8 +35,13 @@ rust::Box<rustaxa::BridgeConsensusApplication> openProductionConsensusApplicatio
   std::ranges::transform(config.wallets, std::back_inserter(keys), [](const WalletConfig& wallet) {
     return rustaxa::BorrowedVrfKey{{wallet.vrf_secret.data(), wallet.vrf_secret.size}};
   });
-  return rustaxa::create_production_application(
-      std::move(selected), rust::String((config.db_path / "state_db").string()), {keys.data(), keys.size()});
+  return openSelectedProductionApplication(rustaxa::import_legacy_production_startup(
+      std::move(selected), rust::String((config.db_path / "state_db").string()), {keys.data(), keys.size()}));
+}
+
+rust::Box<rustaxa::BridgeConsensusApplication> openSelectedProductionApplication(
+    rust::Box<rustaxa::ProductionStartup> startup) {
+  return rustaxa::create_production_application(std::move(startup));
 }
 
 }  // namespace taraxa

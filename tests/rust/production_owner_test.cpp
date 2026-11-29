@@ -27,6 +27,7 @@
 #include "network/consensus_network_api.hpp"
 #include "network/rpc/Debug.h"
 #include "network/rpc/eth/Eth.h"
+#include "node_configuration_oracle.hpp"
 #include "plugin/light.hpp"
 #include "rustaxa-bridge/src/ffi.rs.h"
 #include "rustaxa-bridge/src/production_ffi.rs.h"
@@ -586,6 +587,14 @@ void check_concurrent_lifecycle(const taraxa::cli::Config& cli) {
 
 int main(int argc, char** argv) {
   try {
+    if (argc == 2 && std::string_view(argv[1]) == "--describe-selected-config") {
+      node_configuration_test::describe_selected_config();
+      return 0;
+    }
+    if (argc == 2 && std::string_view(argv[1]) == "--describe-selected-toml-host") {
+      node_configuration_test::describe_selected_toml_host();
+      return 0;
+    }
     const auto scratch = std::getenv("RUSTAXA_OWNER_TEST_SCRATCH_ROOT");
     if (!scratch) throw std::runtime_error("PRODUCTION_TEST_SCRATCH_ROOT_REQUIRED");
     const std::string_view mode = argc == 2 ? argv[1] : "";

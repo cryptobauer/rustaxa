@@ -22,6 +22,9 @@ fn production_fixture_disk_step(
         transactions: Vec::new(),
     };
     match request.step {
+        AppFixtureDiskStep::DescribeSelectedConfig => {
+            report.message = format!("{:#?}", selected.bootstrap());
+        }
         AppFixtureDiskStep::Prepare | AppFixtureDiskStep::PrepareUnreadablePillarVotes => {
             report.message =
                 rustaxa_consensus::production_bootstrap::prepare_disposable_native_fixture(
@@ -117,39 +120,29 @@ fn production_fixture_live_step(
             } else {
                 check_app_scheduled_pillar_vote(owner)?
             };
-            Ok(if found {
-                "verified".into()
-            } else {
-                String::new()
-            })
+            Ok(if found { "verified" } else { "" }.into())
         }
         _ => anyhow::bail!("PRODUCTION_FIXTURE_LIVE_STEP_INVALID"),
     }
 }
 
 fn create_production_application(
-    source: cxx::UniquePtr<rustaxa_native_config::NativeSelectedProductionConfig>,
-    concrete_path: String,
-    keys: &[ffi::BorrowedVrfKey],
+    startup: Box<rustaxa_native_config::ProductionStartup>,
 ) -> Result<Box<BridgeConsensusApplication>> {
-    let selected = rustaxa_native_config::bind_selected_production_config(source)?;
+    let (selected, concrete_path, keys) = startup.into_parts();
     Ok(Box::new(BridgeConsensusApplication(
         ApplicationBackend::Production(ProductionApplication::open_existing(
             ProductionBootstrapConfig {
                 selected: std::sync::Arc::from(selected),
-                concrete_path: concrete_path.into(),
+                concrete_path,
             },
-            keys.iter().map(|key| key.bytes),
+            keys.iter().map(|key| key.as_slice()),
         )?),
     )))
 }
 
 #[cxx::bridge(namespace = "rustaxa")]
 mod ffi {
-    /// Borrows one wallet key for the duration of qualified application startup.
-    struct BorrowedVrfKey<'a> {
-        bytes: &'a [u8],
-    }
     #[cfg(feature = "production_integration_test")]
     struct AppFixtureTransaction {
         rlp: Vec<u8>,
@@ -163,6 +156,7 @@ mod ffi {
         CheckRestartImages,
         CheckPublication,
         PrepareUnreadablePillarVotes,
+        DescribeSelectedConfig,
     }
     #[cfg(feature = "production_integration_test")]
     struct AppFixtureDiskRequest {
@@ -198,6 +192,8 @@ mod ffi {
     unsafe extern "C++" {
         include!("rustaxa/selected_production_config.hpp");
         type NativeSelectedProductionConfig = rustaxa_native_config::NativeSelectedProductionConfig;
+        include!("rustaxa-native-config/src/lib.rs.h");
+        type ProductionStartup = rustaxa_native_config::ProductionStartup;
         include!("rustaxa-bridge/src/ffi.rs.h");
         type BridgeConsensusApplication =
             crate::dag_transaction_service::BridgeConsensusApplication;
@@ -216,23 +212,7 @@ mod ffi {
             request: AppFixtureLiveRequest,
         ) -> Result<String>;
         fn create_production_application(
-            source: UniquePtr<NativeSelectedProductionConfig>,
-            concrete_path: String,
-            keys: &[BorrowedVrfKey],
+            startup: Box<ProductionStartup>,
         ) -> Result<Box<BridgeConsensusApplication>>;
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn production_factory_rejects_missing_native_source() {
-        let error =
-            super::create_production_application(cxx::UniquePtr::null(), String::new(), &[])
-                .err()
-                .expect("missing native source must fail before storage access");
-        assert!(error
-            .to_string()
-            .contains("PRODUCTION_SELECTED_CONFIG_SOURCE_UNAVAILABLE"));
     }
 }

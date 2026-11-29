@@ -103,6 +103,19 @@ void App::init(const cli::Config &cli_conf) {
 #else
   fs::create_directories(conf_.db_path);
 #endif
+  initHost(cli_conf.getCliOptions(), conf_.genesis.genesisHash());
+}
+
+#ifdef RUSTAXA_ENABLE
+void App::initSelected(FullNodeConfig settings, const h256& genesis_hash,
+                       std::shared_ptr<ConsensusApplication> application) {
+  conf_ = std::move(settings);
+  consensus_application_ = std::move(application);
+  initHost({}, genesis_hash);
+}
+#endif
+
+void App::initHost(const boost::program_options::variables_map& cli_options, const h256& genesis_hash) {
   fs::create_directories(conf_.log_path);
 
   // Initialize logging
@@ -126,10 +139,12 @@ void App::init(const cli::Config &cli_conf) {
                << EthReset << "Node addresses: " << EthRed << "[" << node_addresses << "]" << std::endl
                << EthReset << "Node VRF public keys: " << EthGreen << "[" << node_vrf_public_keys << "]" << EthReset;
 
+#ifndef RUSTAXA_ENABLE
   if (!conf_.genesis.dag_genesis_block.verifySig()) {
     LOG(log_er_) << "Genesis block is invalid";
     assert(false);
   }
+#endif
   {
 #ifndef RUSTAXA_ENABLE
     if (conf_.db_config.rebuild_db) {
@@ -198,7 +213,6 @@ void App::init(const cli::Config &cli_conf) {
   gas_pricer_ = std::make_shared<GasPricer>(conf_.genesis, conf_.is_light_node, conf_.blocks_gas_pricer, trx_mgr_, db_);
 #endif
 
-  auto genesis_hash = conf_.genesis.genesisHash();
 #ifndef RUSTAXA_ENABLE
   auto genesis_hash_from_db = db_->getGenesisHash();
   if (!genesis_hash_from_db.has_value()) {
@@ -297,7 +311,6 @@ void App::init(const cli::Config &cli_conf) {
 #else
       final_chain_);
 #endif
-  auto cli_options = cli_conf.getCliOptions();
   for (auto &plugin : active_plugins_) {
     plugin.second->init(cli_options);
   }

@@ -1,20 +1,28 @@
-//! Immutable configuration selected by the native application.
-//! Binding a native configuration checks its source and schema and returns a
-//! snapshot for Rust startup. Network selection belongs to the caller.
+//! Validate node inputs and select immutable settings for Rust startup.
+//! The C++ host receives public settings and separate private key input.
 
 use anyhow::{Result, ensure};
+
+mod genesis;
+mod host_startup;
+mod node_settings;
+mod startup_snapshot;
+mod wallet;
+
+use host_startup::import_legacy_production_startup;
+pub use host_startup::{HostStartup, ProductionStartup, resolve_existing_node};
 
 pub use ffi::{
     ConsensusApplicationBootstrapConfig, DagProposerConfig, FinalChainRewardsConfig,
     GasPricerConfig, GenesisAccount, GenesisDelegation, GenesisDposConfig, GenesisValidator,
     NativeSelectedProductionConfig, PbftServiceConfig, RedelegationCorrection,
-    RewardsFrequencyRule, SigningIdentity, SortitionRuntimeConfig,
+    RewardsFrequencyRule, SigningIdentity, SortitionRuntimeConfig, StartupVersion,
 };
 
-/// An owned snapshot of the configuration selected by the native application.
+/// An owned snapshot of the configuration selected for the application.
 ///
-/// Only [`bind_selected_production_config`] can create a snapshot. Store
-/// qualification and the choice of network remain with startup.
+/// The resolver validates the selected inputs. The execution owner qualifies
+/// existing storage separately.
 ///
 /// ```compile_fail
 /// use rustaxa_native_config::{ConsensusApplicationBootstrapConfig, SelectedProductionConfig};
@@ -68,6 +76,128 @@ pub fn bind_selected_production_config(
 
 #[cxx::bridge(namespace = "rustaxa")]
 mod ffi {
+    /// Version and database schema of the daemon that opens the selected stores.
+    struct StartupVersion {
+        schema_major: u32,
+        schema_minor: u32,
+        major: u16,
+        minor: u16,
+        patch: u16,
+        network: u16,
+    }
+
+    struct HostConnection {
+        has_http: bool,
+        http_port: u16,
+        has_ws: bool,
+        ws_port: u16,
+        threads: u16,
+    }
+
+    struct HostMetrics {
+        port: u16,
+        polling_interval_ms: u16,
+    }
+
+    struct HostDdos {
+        vote_accepting_periods: u64,
+        vote_accepting_rounds: u64,
+        vote_accepting_steps: u64,
+        log_packets_stats: bool,
+        packets_stats_time_period_ms: u32,
+        peer_max_packets_processing_time_us: u32,
+        peer_max_packets_queue_size_limit: u32,
+        max_packets_queue_size: u32,
+    }
+
+    struct HostNetwork {
+        listen_ip: String,
+        public_ip: String,
+        listen_port: u16,
+        transaction_interval_ms: u16,
+        ideal_peer_count: u16,
+        max_peer_count: u16,
+        sync_level_size: u16,
+        worker_threads: u16,
+        packets_processing_threads: u16,
+        peer_blacklist_timeout: u16,
+        disable_peer_blacklist: bool,
+        deep_syncing_threshold: u16,
+        rpc: Vec<HostConnection>,
+        graphql: Vec<HostConnection>,
+        prometheus: Vec<HostMetrics>,
+        ddos: HostDdos,
+    }
+
+    struct HostLogChannel {
+        name: String,
+        verbosity: i8,
+    }
+
+    struct HostLogSink {
+        file: bool,
+        format: String,
+        file_name: String,
+        max_size: u64,
+        rotation_size: u64,
+        time_based_rotation: String,
+    }
+
+    struct HostLogProfile {
+        name: String,
+        verbosity: i8,
+        channels: Vec<HostLogChannel>,
+        sinks: Vec<HostLogSink>,
+    }
+
+    /// Public settings for the remaining C++ host consumers.
+    struct HostStartupSettings {
+        data_path: String,
+        storage_path: String,
+        log_path: String,
+        network: HostNetwork,
+        logging: Vec<HostLogProfile>,
+        final_chain_cache_in_blocks: u32,
+        propose_dag_gas_limit: u64,
+        propose_pbft_gas_limit: u64,
+        transactions_pool_size: u32,
+        blocks_gas_pricer: bool,
+        report_malicious_behaviour: bool,
+        db_snapshot_each_n_pbft_block: u32,
+        db_max_snapshots: u32,
+        db_max_open_files: u32,
+        chain_id: u64,
+        storage_genesis_hash: [u8; 32],
+        dag_gas_limit: u64,
+        delegation_delay: u32,
+        signed_dag_block: Vec<u8>,
+        wallet: SigningIdentity,
+    }
+
+    /// The native caller borrows its wallet bytes for the import call only.
+    struct BorrowedVrfKey<'a> {
+        bytes: &'a [u8],
+    }
+
+    extern "Rust" {
+        type HostStartup;
+        type ProductionStartup;
+        fn resolve_existing_node(
+            args: &[String],
+            default_data_dir: &str,
+            hardware_threads: u32,
+            version: StartupVersion,
+        ) -> Result<Box<HostStartup>>;
+        fn host_settings(self: &HostStartup) -> &HostStartupSettings;
+        fn take_node_key(self: &mut HostStartup, output: &mut [u8]) -> Result<()>;
+        fn take_production_startup(self: &mut HostStartup) -> Result<Box<ProductionStartup>>;
+        fn import_legacy_production_startup(
+            source: UniquePtr<NativeSelectedProductionConfig>,
+            concrete_path: String,
+            keys: &[BorrowedVrfKey],
+        ) -> Result<Box<ProductionStartup>>;
+    }
+
     #[derive(Clone, Debug, PartialEq, Eq)]
     struct GenesisAccount {
         address: [u8; 20],

@@ -129,15 +129,17 @@ Run commands from the checkout. Use separate configured release, fixture and pur
 
 ## First implementation handoff
 
-**Implement batch 1 first.** Its deliverable is a reproducible release-daemon restart oracle on existing state. Start with the pinned binary, this fixture and these commands. Set `RUN` to a new task directory on the persistent artifacts mount. If using a different retained pair, require the matching genesis and independent expected head/balance before substituting it.
+**Implement batch 1 first.** Its deliverable is a reproducible release-daemon restart oracle on existing state. Start with the pinned binary, this fixture and these commands. Set `RUN` to a new task directory on the persistent artifacts mount. Set `PRIVATE` to a separate private directory on persistent storage for the seed and node copies. If using a different retained pair, require the matching genesis and independent expected head/balance before substituting it.
 
 ```sh
 cmake --build "$RELEASE" --target taraxad --parallel 12
 cmake --build "$FIXTURE" --target rustaxa_offline_app_test --parallel 12
-mkdir -p "$RUN/seed"
-RUSTAXA_OWNER_TEST_SCRATCH_ROOT="$RUN/seed" "$FIXTURE/bin/rustaxa_offline_app_test"
+umask 077
+mkdir -p "$PRIVATE/seed"
+RUSTAXA_OWNER_TEST_SCRATCH_ROOT="$PRIVATE/seed" "$FIXTURE/bin/rustaxa_offline_app_test"
 python3 tests/py/node_configuration_restart.py --daemon "$RELEASE/bin/taraxad" \
-  --seed "$RUN/seed/native-publication-9" --out "$RUN/reference" --format json
+  --seed "$PRIVATE/seed/native-publication-9" --work "$PRIVATE/reference" \
+  --out "$RUN/reference" --format json
 ```
 
 At batch 4b run the same driver with the candidate binary, `--out "$RUN/candidate" --format toml` and pass the saved oracle with `--reference "$RUN/reference/manifest.json"`. The driver must check the expected values and cross-run equality. A successful process launch or in-process RPC fixture alone cannot satisfy this gate. Retain failing input, sanitized output and exit status before retrying. Use [rewrite validation tiers](rewrite_validation_strategy.md) and [release qualification](evm_cutover_validation.md) for subsequent routing and release gates. Run `make rewrite-validate-fast` for Rust changes and the storage gate if a storage module changes.

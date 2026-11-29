@@ -1,6 +1,9 @@
 #include <boost/program_options.hpp>
 
 #include "app/app.hpp"
+#ifdef RUSTAXA_ENABLE
+#include "app/production_consensus_application.hpp"
+#endif
 #include "cli/config.hpp"
 #include "cli/tools.hpp"
 #include "common/config_exception.hpp"
@@ -26,14 +29,22 @@ int main(int argc, char* argv[]) {
         app->registerPlugin<plugin::Rpc>(cli_conf);
         app->registerPlugin<plugin::Light>(cli_conf);
 
-        cli_conf.parseProcessCommandLine(argc, argv, app->registeredPlugins());
-
-        if (cli_conf.nodeConfigured()) {
-          for (const auto& plugin : cli_conf.getEnabledPlugins()) {
-            app->enablePlugin(plugin);
-          }
-          app->init(cli_conf);
+#ifdef RUSTAXA_ENABLE
+        if (hasExplicitTomlConfig(argc, argv)) {
+          initializeExistingTomlNode(*app, argc, argv);
           app->start();
+        } else
+#endif
+        {
+          cli_conf.parseProcessCommandLine(argc, argv, app->registeredPlugins());
+
+          if (cli_conf.nodeConfigured()) {
+            for (const auto& plugin : cli_conf.getEnabledPlugins()) {
+              app->enablePlugin(plugin);
+            }
+            app->init(cli_conf);
+            app->start();
+          }
         }
       }
 
