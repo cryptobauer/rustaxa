@@ -1,14 +1,12 @@
 //! Select the whole fork schedule from the preset for the file's chain ID.
 
 use super::input::{amount, field_bytes, integer};
+use super::presets;
 use anyhow::{Context, Result, ensure};
 use ethereum_types::U256;
 use serde_json::Value;
 use std::collections::BTreeMap;
 
-const DEVNET: &str = include_str!(
-    "../../../../../libraries/cli/include/cli/config_jsons/devnet/devnet_genesis.json"
-);
 const DISABLED: u64 = u64::MAX;
 
 pub(crate) struct ForkSchedule {
@@ -58,9 +56,7 @@ pub(crate) struct Redelegation {
 
 impl ForkSchedule {
     pub(super) fn for_chain(chain_id: u64) -> Result<Self> {
-        ensure!(chain_id == 843, "this TOML startup route supports devnet");
-        let preset: Value =
-            serde_json::from_str(DEVNET).context("invalid embedded devnet genesis")?;
+        let preset = presets::genesis(chain_id)?;
         Self::decode(&preset["hardforks"])
     }
 
@@ -177,17 +173,20 @@ impl ForkSchedule {
             "reward distribution frequency must be positive"
         );
         if self.cacti.activation != DISABLED && self.cacti.activation > 1 {
-            let frequency = self
-                .frequencies
-                .range(..=self.cacti.activation)
-                .next_back()
-                .map_or(1, |(_, &value)| u64::from(value));
+            let frequency = self.reward_frequency(self.cacti.activation);
             ensure!(
                 frequency == 1 || self.cacti.activation % frequency == 1,
                 "cacti_hf.block_num is not aligned to reward distribution"
             );
         }
         Ok(())
+    }
+
+    pub(super) fn reward_frequency(&self, period: u64) -> u64 {
+        self.frequencies
+            .range(..=period)
+            .next_back()
+            .map_or(1, |(_, &value)| u64::from(value))
     }
 }
 

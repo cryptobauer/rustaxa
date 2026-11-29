@@ -8,6 +8,7 @@
 #include "app/app.hpp"
 #include "app/production_consensus_application.hpp"
 #include "cli/config.hpp"
+#include "cli/tools.hpp"
 #include "common/jsoncpp.hpp"
 #include "libdevcore/CommonJS.h"
 #include "plugin/rpc.hpp"
@@ -139,5 +140,27 @@ inline void describe_selected_toml_host() {
   app->registerPlugin<taraxa::plugin::Rpc>(plugin_options);
   taraxa::initializeExistingTomlNode(*app, argv.size(), argv.data());
   std::cout << taraxa::util::to_string(public_host_settings(app->getConfig())) << '\n';
+}
+
+inline void describe_genesis() {
+  auto document = taraxa::util::readJsonFromFile("genesis.json");
+  const auto chain = static_cast<taraxa::cli::Config::ChainIdType>(document["chain_id"].asUInt());
+  document["hardforks"] = taraxa::cli::tools::getGenesis(chain)["hardforks"];
+  taraxa::GenesisConfig genesis;
+  dec_json(document, genesis);
+  Json::Value result;
+  result["genesis_rlp"] = dev::toHex(genesis.rlp());
+  result["storage_genesis_hash"] = genesis.genesisHash().toString();
+  result["dag_genesis_hash"] = genesis.dag_genesis_block.getHash().toString();
+  result["hardforks"] = enc_json(genesis.state.hardforks);
+  result["signature_valid"] = genesis.dag_genesis_block.verifySig();
+  try {
+    genesis.validate();
+    result["schedule_valid"] = true;
+  } catch (const std::exception& error) {
+    result["schedule_valid"] = false;
+    result["validation_error"] = error.what();
+  }
+  std::cout << taraxa::util::to_string(result) << '\n';
 }
 }  // namespace node_configuration_test

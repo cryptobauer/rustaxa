@@ -325,6 +325,7 @@ struct StartArgs {
     genesis: Option<PathBuf>,
     wallet: Option<PathBuf>,
     data: Option<PathBuf>,
+    chain: Option<u64>,
 }
 
 impl StartArgs {
@@ -335,6 +336,21 @@ impl StartArgs {
             let (flag, value) = argument
                 .split_once('=')
                 .map_or((argument, None), |(flag, value)| (flag, Some(value)));
+            let value = value
+                .or_else(|| args.next().filter(|value| !value.starts_with("--")))
+                .ok_or_else(|| anyhow!("{flag} requires a value"))?;
+            if matches!(flag, "--chain" | "--chain-id") {
+                ensure!(result.chain.is_none(), "select only one chain");
+                result.chain = Some(if flag == "--chain" {
+                    crate::genesis::presets::named_chain(value)?
+                } else {
+                    value
+                        .parse::<u32>()
+                        .context("--chain-id requires an unsigned 32-bit integer")?
+                        .into()
+                });
+                continue;
+            }
             let destination = match flag {
                 "--config" => &mut result.config,
                 "--genesis" => &mut result.genesis,
@@ -343,9 +359,6 @@ impl StartArgs {
                 _ => bail!("unsupported option for the qualified TOML node start"),
             };
             ensure!(destination.is_none(), "duplicate {flag}");
-            let value = value
-                .or_else(|| args.next().filter(|value| !value.starts_with("--")))
-                .ok_or_else(|| anyhow!("{flag} requires a path"))?;
             *destination = Some(PathBuf::from(value));
         }
         Ok(result)

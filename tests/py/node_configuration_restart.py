@@ -236,6 +236,8 @@ def run_case(args, node, name, secrets, *, data="data", reject=None):
     before = {name: digest(node / name) for name in inputs}
     command = [str(args.daemon), "--config", config, "--wallet", "wallet.json", "--genesis", "genesis.json",
                "--data-dir", data]
+    if args.chain_selector:
+        command.extend(("--chain", args.chain_selector))
     record = {"command": command}
     try:
         with tempfile.TemporaryFile(dir=args.work) as output:
@@ -281,6 +283,7 @@ def main():
         parser.add_argument(f"--{option}", type=lambda value: Path(value).resolve(), required=True)
     parser.add_argument("--format", required=True, choices=("json", "toml"))
     parser.add_argument("--reference", type=Path)
+    parser.add_argument("--chain-selector", choices=("mainnet", "testnet", "devnet"))
     parser.add_argument("--fixture", type=lambda value: Path(value).resolve())
     parser.add_argument("--public-reference", type=Path)
     parser.add_argument("--isolated", action="store_true", help=argparse.SUPPRESS)
@@ -335,6 +338,13 @@ def main():
     balances[recipient_key] = "0x11"
     dump(genesis_path, genesis)
     run_case(args, foreign, "foreign-genesis", foreign_secrets, reject="concrete lifecycle chain identity mismatch")
+    invalid = args.work / "invalid-signature"
+    invalid_secrets = copy_seed(args.seed, invalid, args.format)
+    genesis_path = invalid / "genesis.json"
+    genesis = load(genesis_path)
+    genesis["dag_genesis_block"]["sig"] = "00" * 65
+    dump(genesis_path, genesis)
+    run_case(args, invalid, "invalid-signature", invalid_secrets, reject="PRODUCTION_SELECTED_GENESIS_SIGNATURE_INVALID")
     dump(args.out / "manifest.json", manifest)
     print(f"Restart verified at {HEIGHT} with recipient balance {BALANCE}. Evidence saved in {args.out}.")
 

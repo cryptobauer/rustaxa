@@ -2,6 +2,7 @@
 
 pub(super) mod forks;
 mod input;
+pub(super) mod presets;
 
 use anyhow::{Context, Result, ensure};
 use ethereum_types::{H160, H256, U256};
@@ -60,7 +61,9 @@ impl Genesis {
             .with_context(|| format!("cannot open genesis at {}", path.display()))?;
         let input: Value = serde_json::from_reader(file)
             .with_context(|| format!("cannot decode genesis at {}", path.display()))?;
-        Self::select(&input)
+        let selected = Self::select(&input)?;
+        selected.validate()?;
+        Ok(selected)
     }
 
     fn select(input: &Value) -> Result<Self> {
@@ -73,14 +76,8 @@ impl Genesis {
             integer(&gas["blocks"], "gas_price.blocks")?,
             integer(&gas["minimum_price"], "gas_price.minimum_price")?,
         ];
-        ensure!(
-            gas_price[0] <= 100,
-            "gas_price.percentile must be at most 100"
-        );
-
         let pbft = decode_pbft(&input["pbft"])?;
         let dpos = decode_dpos(&input["dpos"], pbft.lambda_ms)?;
-        forks.validate(dpos.delegation_delay.into())?;
         Ok(Self {
             chain_id,
             dag_block,
@@ -96,6 +93,14 @@ impl Genesis {
             )?,
             forks,
         })
+    }
+
+    fn validate(&self) -> Result<()> {
+        ensure!(
+            self.gas_price[0] <= 100,
+            "gas_price.percentile must be at most 100"
+        );
+        self.forks.validate(self.dpos.delegation_delay.into())
     }
 
     pub(super) fn signed_dag_rlp(&self) -> Vec<u8> {

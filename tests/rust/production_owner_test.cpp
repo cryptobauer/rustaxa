@@ -591,6 +591,10 @@ int main(int argc, char** argv) {
       node_configuration_test::describe_selected_config();
       return 0;
     }
+    if (argc == 2 && std::string_view(argv[1]) == "--describe-genesis") {
+      node_configuration_test::describe_genesis();
+      return 0;
+    }
     if (argc == 2 && std::string_view(argv[1]) == "--describe-selected-toml-host") {
       node_configuration_test::describe_selected_toml_host();
       return 0;

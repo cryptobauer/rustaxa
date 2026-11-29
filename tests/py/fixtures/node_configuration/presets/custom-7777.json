@@ -1,0 +1,54 @@
+{
+  "dag_genesis_hash": "a465c1d2197868c465779b29a4d6d8f7640a7ead08c4d1743c24d7cbe80bdefd",
+  "hardforks": {
+    "aspen_hf": {
+      "block_num_part_one": "0x0",
+      "block_num_part_two": "0x0",
+      "generated_rewards": "0x0",
+      "max_supply": "0x26c62ad77dc602dae0000000"
+    },
+    "cacti_hf": {
+      "block_num": "0x0",
+      "block_propagation_max": "0x4268",
+      "block_propagation_min": "0xfa0",
+      "consensus_delay": "0x190",
+      "delegation_locking_period": "0xa",
+      "jail_time": "0x3d860",
+      "lambda_change": "0xa",
+      "lambda_change_interval": "0xa",
+      "lambda_default": "0x7d0",
+      "lambda_max": "0x5dc",
+      "lambda_min": "0x1f4"
+    },
+    "cornus_hf": {
+      "block_num": "0x64",
+      "dag_gas_limit": "0x1908b100",
+      "delegation_locking_period": "0x5",
+      "pbft_gas_limit": "0x7d2b7500"
+    },
+    "ficus_hf": {
+      "block_num": "0x14",
+      "bridge_contract_address": "0xcaf2b453fe8382a4b8110356df0508f6d71f22bf",
+      "pillar_blocks_interval": "0xa"
+    },
+    "fix_claim_all_block_num": "0xffffffffffffffff",
+    "fix_redelegate_block_num": "0x0",
+    "initial_validators": [],
+    "magnolia_hf": {
+      "block_num": "0x0",
+      "jail_time": "0x27e83"
+    },
+    "phalaenopsis_hf_block_num": "0x0",
+    "rewards_distribution_frequency": {
+      "0": 100
+    },
+    "soleirolia_hf": {
+      "block_num": "0x0",
+      "trx_max_gas_limit": "0x1e0a6e0",
+      "trx_min_gas_price": "0x1"
+    }
+  },
+  "schedule_valid": true,
+  "signature_valid": true,
+  "storage_genesis_hash": "31080b95210b75f09800f270cbffe3da12f87861f1a8910cc046577dc6396234"
+}
