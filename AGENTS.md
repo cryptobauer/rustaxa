@@ -52,8 +52,11 @@ result, evidence location, open decision, and next command in the existing task 
 
 ## Build and validate
 
-Use the [rewrite validation strategy](doc/rewrite_validation_strategy.md) to select
-the required tier and parity reference. Run focused package and caller checks during
+Name the affected contract before selecting tests. Use native Rust tests for private invariants. For consensus
+results and canonical bytes, use independent vectors or replay. Compare against C++ when the supported legacy
+behavior defines the expected result. Exercise RPC and restart promises through the Rust-enabled node.
+Use the [rewrite validation strategy](doc/rewrite_validation_strategy.md#choose-evidence-by-contract) to select
+the evidence and the required tier. Run focused package and caller checks during
 development. Run the applicable gates before closeout. Coordinate expensive repo-wide
 or differential runs with the task owner unless already authorized.
 

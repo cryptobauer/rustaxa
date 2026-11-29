@@ -13,7 +13,8 @@ The [Rust crate contracts and refactoring record](doc/rust_crate_refactor.md) li
 - Use existing Rust rewrite implementations as aggressively as correctness allows, so each slice moves production routing
   toward the long-term goal of complete Rust ownership rather than rebuilding orchestration in C++.
 - Keep Rust APIs type-safe, throughput-conscious, and unit-testable.
-- Maintain C++ vs Rust behavioral parity with focused tests and conformance checks.
+- Validate protocol and public contracts at their consumers. Use independent vectors or replay for protocol rules,
+  C++ comparisons for legacy-defined behavior, and native Rust tests for internal invariants.
 
 ## Branch and Gate Model
 
@@ -107,9 +108,9 @@ Core rules:
   write storage, send network messages, or mutate another pipeline directly. Runtime workers, actors, Tokio tasks, ring
   buffers, and effect executors may schedule and apply plans at the boundary; they should not hide consensus rules inside
   mailbox-local state.
-- Hard rule for Rust-enabled paths: never forward, delegate, or rely on inherited behavior from legacy C++ implementations. Any not-yet-ported API must stay explicit in the shim as a documented stub/no-op/throw until Rust parity lands. If fallback is proposed, require explicit task-owner approval first.
+- Hard rule for Rust-enabled paths: never forward, delegate, or rely on inherited behavior from legacy C++ implementations. Any not-yet-ported API must stay explicit in the shim as a documented stub/no-op/throw until Rust implements the required behavior. If fallback is proposed, require explicit task-owner approval first.
 - Hard rule: preserve existing test intent while it still represents target behavior. Do not loosen or rewrite tests to
-  accommodate Rust rewrite regressions; fix implementation parity first. C++ tests may be disabled, removed, or retargeted
+  accommodate Rust rewrite regressions; correct the implementation or routing first. C++ tests may be disabled, removed, or retargeted
   when they block retiring legacy C++ behavior, old object materialization, or shim scaffolding, but only after equivalent
   or stronger Rust module coverage exists for the moved behavior. If parity depends on the CXX bridge, add bridge-level
   Rust coverage or a focused Rust-enabled shim test before dropping the C++ test signal, and document why the old C++ test
@@ -157,7 +158,7 @@ Each new domain type should document:
 
 - invariants
 - canonical encoding shape
-- C++ compatibility expectations
+- compatibility obligations at any external boundary
 - allocation and throughput impact
 - DB, codec, and CXX bridge conversion points
 - byte-compatibility and malformed-input tests
@@ -230,10 +231,14 @@ Use it when changing an adapter or retiring a compatibility path. [Bridge and sh
 
 ## Validation and open work
 
-Use the validation tier for the affected behavior. Storage changes require the Rust storage bridge tests.
-Execution and consensus routing changes require deterministic parity and a Rust-enabled subsystem test.
-Startup, synchronization, finalization, and public RPC changes also need the applicable full-node or integration
-evidence. Record missing evidence when a gate cannot run. [Rewrite validation strategy](doc/rewrite_validation_strategy.md)
+Choose evidence by the affected contract. Rust tests can prove a private queue refactor. If that refactor
+can change finalized transaction order, also verify the order and resulting state root against independent
+replay or the applicable C++ reference. For a private storage layout change, verify that a supported existing
+store can be opened or migrated and still serves the expected data after restart.
+
+Use the applicable subsystem and node gates for changes to production routing. Storage changes require the Rust
+storage bridge tests. Verify current-head RPC through the running Rust-enabled node and record any missing evidence.
+[Rewrite validation strategy](doc/rewrite_validation_strategy.md#choose-evidence-by-contract)
 
 - [ ] **Fresh production startup.** Define how a new Rust node initializes its primary and concrete stores from
   the selected genesis in an empty data directory. Verify through the release daemon that current-height RPC
