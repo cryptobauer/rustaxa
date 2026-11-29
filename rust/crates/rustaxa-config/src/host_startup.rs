@@ -6,9 +6,7 @@ use crate::ffi::{
     HostConnection, HostDdos, HostMetrics, HostNetwork, HostStartupSettings, ProcessArgument,
     StartupVersion,
 };
-use crate::genesis::Genesis;
 use crate::logging::LoggingReload;
-use crate::node_settings::{NodePaths, NodeSettings};
 use crate::operator_files::{self, PreparedFiles};
 #[cfg(feature = "production_integration_test")]
 use crate::{NativeSelectedProductionConfig, bind_selected_production_config, ffi::BorrowedVrfKey};
@@ -45,7 +43,8 @@ impl ProductionStartup {
 
 /// A validated host view and its single-use startup inputs.
 pub struct HostStartup {
-    config_only: bool,
+    #[cfg(feature = "production_integration_test")]
+    fixture: crate::ffi::FixtureNodeSettings,
     public: HostStartupSettings,
     logging_reload: Option<LoggingReload>,
     node_keys: Vec<Option<Zeroizing<[u8; 32]>>>,
@@ -53,8 +52,9 @@ pub struct HostStartup {
 }
 
 impl HostStartup {
-    pub(crate) fn config_only(&self) -> bool {
-        self.config_only
+    #[cfg(feature = "production_integration_test")]
+    pub(crate) fn fixture_node_settings(&self) -> &crate::ffi::FixtureNodeSettings {
+        &self.fixture
     }
 
     /// Transfers the file watcher to the logging host exactly once.
@@ -90,20 +90,35 @@ impl HostStartup {
     }
 }
 
-/// Loads TOML, genesis, and ordered wallets without writing files or opening
-/// storage. Takes and clears the argument strings, including on error.
+/// Validates TOML, genesis and ordered wallets before committing operator file writes
+/// and applying requested maintenance. Returns startup inputs for a node or None
+/// for a completed config command. Clears the argument strings, including on error.
 pub fn resolve_existing_node(
     args: &mut [String],
     default_data_dir: &str,
     hardware_threads: u32,
     version: StartupVersion,
-) -> Result<Box<HostStartup>> {
+) -> Result<Option<Box<HostStartup>>> {
     let args = Zeroizing::new(args.iter_mut().map(std::mem::take).collect::<Vec<_>>());
     let flags = StartArgs::parse(&args)?;
     ensure!(
         flags.utility.is_none(),
         "utility command cannot start a node"
     );
+    resolve_node(
+        flags,
+        Path::new(default_data_dir),
+        hardware_threads,
+        version,
+    )
+}
+
+fn resolve_node(
+    flags: StartArgs<'_>,
+    default_data_dir: &Path,
+    hardware_threads: u32,
+    version: StartupVersion,
+) -> Result<Option<Box<HostStartup>>> {
     flags.maintenance.validate(flags.config_only)?;
     let PreparedFiles {
         mut settings,
@@ -111,7 +126,7 @@ pub fn resolve_existing_node(
         genesis,
         wallets,
         writes,
-    } = operator_files::prepare(&flags, Path::new(default_data_dir), hardware_threads)?;
+    } = operator_files::prepare(&flags, default_data_dir, hardware_threads)?;
     let plugins = flags
         .services
         .select(&genesis.forks.cacti, settings.network.rpc.as_mut())?;
@@ -119,31 +134,49 @@ pub fn resolve_existing_node(
         .iter()
         .map(|wallet| wallet.identity.clone())
         .collect();
-    let selected = SelectedProductionConfig::select(
-        &genesis,
-        &settings,
-        &paths,
-        &version,
-        identities.clone(),
-    )?;
+    let selected =
+        SelectedProductionConfig::select(&genesis, &settings, &paths, &version, identities)?;
     let logging_reload = LoggingReload::new(&paths, flags.logging);
-    let public = public_host_settings(
-        settings,
-        plugins,
-        &logging_reload,
-        &paths,
-        &genesis,
-        selected.bootstrap().storage_genesis,
-        identities,
-    )?;
+    let data_path = path_string(&paths.data)?;
+    let logging = logging_reload.project(settings.logging)?;
+    let pool_size = settings
+        .transactions_pool_size
+        .try_into()
+        .context("transactions_pool_size is too large")?;
     writes.commit()?;
     flags.maintenance.apply(&paths)?;
+    if flags.config_only {
+        return Ok(None);
+    }
+    #[cfg(feature = "production_integration_test")]
+    let fixture = crate::ffi::FixtureNodeSettings {
+        final_chain_cache_in_blocks: settings._legacy_final_chain_cache_in_blocks,
+        propose_pbft_gas_limit: settings._legacy_propose_pbft_gas_limit,
+        db_snapshot_each_n_pbft_block: settings._legacy_db_config.db_snapshot_each_n_pbft_block,
+        db_max_snapshots: settings._legacy_db_config.db_max_snapshots,
+        db_max_open_files: settings._legacy_db_config.db_max_open_files,
+    };
+    let public = HostStartupSettings {
+        plugins,
+        data_path,
+        storage_path: selected.bootstrap().storage_path.clone(),
+        network: host_network(settings.network),
+        logging,
+        transactions_pool_size: pool_size,
+        chain_id: genesis.chain_id,
+        storage_genesis_hash: selected.bootstrap().storage_genesis,
+        dag_gas_limit: genesis.dag_gas_limit,
+        delegation_delay: genesis.dpos.delegation_delay,
+        signed_dag_block: genesis.signed_dag_rlp(),
+        wallets: selected.bootstrap().signing_identities.clone(),
+    };
     let (node_keys, vrf_keys) = wallets
         .into_iter()
         .map(|wallet| (Some(wallet.node_secret), wallet.vrf_secret))
         .unzip();
-    Ok(Box::new(HostStartup {
-        config_only: flags.config_only,
+    Ok(Some(Box::new(HostStartup {
+        #[cfg(feature = "production_integration_test")]
+        fixture,
         public,
         logging_reload: Some(logging_reload),
         node_keys,
@@ -152,37 +185,70 @@ pub fn resolve_existing_node(
             concrete_path: paths.storage().join("state_db"),
             vrf_keys,
         })),
-    }))
+    })))
 }
 
-pub(crate) fn resolve_process_node(
+/// Result of daemon dispatch. Only a node invocation owns startup inputs.
+pub(crate) struct NodeCommand(Option<Box<HostStartup>>);
+
+impl NodeCommand {
+    pub(crate) fn starts_node(&self) -> bool {
+        self.0.is_some()
+    }
+
+    pub(crate) fn take_startup(&mut self) -> Result<Box<HostStartup>> {
+        self.0.take().context("command has no pending node startup")
+    }
+}
+
+pub(crate) fn run_process_command(
     arguments: &mut [ProcessArgument<'_>],
+    version_json: &str,
     hardware_threads: u32,
     version: StartupVersion,
-) -> Result<Box<HostStartup>> {
-    let cleanup = ProcessSecrets(arguments);
-    let mut args = Zeroizing::new(Vec::with_capacity(cleanup.0.len()));
-    for argument in cleanup.0.iter() {
-        let text = std::str::from_utf8(argument.bytes).context("daemon arguments must be UTF-8")?;
-        args.push(text.to_owned());
+) -> Result<Box<NodeCommand>> {
+    // An invalid utility command can contain a positional private key.
+    let clear_all = arguments.iter().any(|arg| {
+        matches!(
+            arg.bytes.split(|byte| *byte == b'=').next(),
+            Some(b"--help" | b"--version" | b"--command")
+        )
+    });
+    let mut cleanup = ProcessSecrets {
+        arguments,
+        clear_all,
+    };
+    let words = cleanup
+        .arguments
+        .iter()
+        .map(|arg| std::str::from_utf8(arg.bytes).context("daemon arguments must be UTF-8"))
+        .collect::<Result<Vec<_>>>()?;
+    let flags = StartArgs::parse_words(words.into_iter())?;
+    if let Some(command) = flags.utility {
+        crate::utility::execute(command, version_json)?;
+        return Ok(Box::new(NodeCommand(None)));
     }
+    cleanup.clear_all = false;
     let data = crate::passwd_home::default_data_dir()?;
-    resolve_existing_node(
-        &mut args,
-        path_string(&data)?.as_str(),
-        hardware_threads,
-        version,
-    )
-    .map_err(|error| anyhow::anyhow!("{error:#}"))
+    resolve_node(flags, &data, hardware_threads, version)
+        .map(|startup| Box::new(NodeCommand(startup)))
+        .map_err(|error| anyhow::anyhow!("{error:#}"))
 }
 
-struct ProcessSecrets<'a, 'b>(&'a mut [ProcessArgument<'b>]);
+struct ProcessSecrets<'a, 'b> {
+    arguments: &'a mut [ProcessArgument<'b>],
+    clear_all: bool,
+}
 
 impl Drop for ProcessSecrets<'_, '_> {
     fn drop(&mut self) {
         let mut secret_value = false;
-        for argument in self.0.iter_mut() {
+        for argument in self.arguments.iter_mut() {
             let bytes = &mut *argument.bytes;
+            if self.clear_all {
+                bytes.zeroize();
+                continue;
+            }
             if secret_value && !bytes.starts_with(b"--") {
                 bytes.zeroize();
                 secret_value = false;
@@ -224,16 +290,7 @@ pub(crate) fn import_fixture_startup(
     }))
 }
 
-fn public_host_settings(
-    node: NodeSettings,
-    plugins: crate::ffi::HostPlugins,
-    logging_reload: &LoggingReload,
-    paths: &NodePaths,
-    genesis: &Genesis,
-    storage_genesis_hash: [u8; 32],
-    wallets: Vec<crate::SigningIdentity>,
-) -> Result<HostStartupSettings> {
-    let network = node.network;
+fn host_network(network: crate::node_settings::NetworkSettings) -> HostNetwork {
     let ddos = network.ddos_protection;
     let connections = |setting: Option<crate::node_settings::ConnectionSettings>| {
         setting
@@ -247,75 +304,50 @@ fn public_host_settings(
             })
             .collect()
     };
-    Ok(HostStartupSettings {
-        plugins,
-        data_path: path_string(&paths.data)?,
-        storage_path: path_string(&paths.storage())?,
-
-        network: HostNetwork {
-            boot_nodes: network
-                .boot_nodes
-                .into_iter()
-                .map(|peer| crate::ffi::HostBootPeer {
-                    id: peer.id,
-                    ip: peer.ip,
-                    port: peer.port,
-                })
-                .collect(),
-            priority_nodes: network.priority_nodes,
-            listen_ip: network.listen_ip.to_string(),
-            public_ip: network.public_ip,
-            listen_port: network.listen_port,
-            transaction_interval_ms: network.transaction_interval_ms,
-            ideal_peer_count: network.ideal_peer_count,
-            max_peer_count: network.max_peer_count,
-            sync_level_size: network.sync_level_size,
-            worker_threads: network.worker_threads,
-            packets_processing_threads: network.packets_processing_threads,
-            peer_blacklist_timeout: network.peer_blacklist_timeout,
-            disable_peer_blacklist: network.disable_peer_blacklist,
-            deep_syncing_threshold: network.deep_syncing_threshold,
-            rpc: connections(network.rpc),
-            graphql: connections(network.graphql),
-            prometheus: network
-                .prometheus
-                .into_iter()
-                .map(|value| HostMetrics {
-                    port: value.listen_port,
-                    polling_interval_ms: value.polling_interval_ms,
-                })
-                .collect(),
-            ddos: HostDdos {
-                vote_accepting_periods: ddos.vote_accepting_periods,
-                vote_accepting_rounds: ddos.vote_accepting_rounds,
-                vote_accepting_steps: ddos.vote_accepting_steps,
-                log_packets_stats: ddos.log_packets_stats,
-                packets_stats_time_period_ms: ddos.packets_stats_time_period_ms,
-                peer_max_packets_processing_time_us: ddos.peer_max_packets_processing_time_us,
-                peer_max_packets_queue_size_limit: ddos.peer_max_packets_queue_size_limit,
-                max_packets_queue_size: ddos.max_packets_queue_size,
-            },
+    HostNetwork {
+        boot_nodes: network
+            .boot_nodes
+            .into_iter()
+            .map(|peer| crate::ffi::HostBootPeer {
+                id: peer.id,
+                ip: peer.ip,
+                port: peer.port,
+            })
+            .collect(),
+        priority_nodes: network.priority_nodes,
+        listen_ip: network.listen_ip.to_string(),
+        public_ip: network.public_ip,
+        listen_port: network.listen_port,
+        transaction_interval_ms: network.transaction_interval_ms,
+        ideal_peer_count: network.ideal_peer_count,
+        max_peer_count: network.max_peer_count,
+        sync_level_size: network.sync_level_size,
+        worker_threads: network.worker_threads,
+        packets_processing_threads: network.packets_processing_threads,
+        peer_blacklist_timeout: network.peer_blacklist_timeout,
+        disable_peer_blacklist: network.disable_peer_blacklist,
+        deep_syncing_threshold: network.deep_syncing_threshold,
+        rpc: connections(network.rpc),
+        graphql: connections(network.graphql),
+        prometheus: network
+            .prometheus
+            .into_iter()
+            .map(|value| HostMetrics {
+                port: value.listen_port,
+                polling_interval_ms: value.polling_interval_ms,
+            })
+            .collect(),
+        ddos: HostDdos {
+            vote_accepting_periods: ddos.vote_accepting_periods,
+            vote_accepting_rounds: ddos.vote_accepting_rounds,
+            vote_accepting_steps: ddos.vote_accepting_steps,
+            log_packets_stats: ddos.log_packets_stats,
+            packets_stats_time_period_ms: ddos.packets_stats_time_period_ms,
+            peer_max_packets_processing_time_us: ddos.peer_max_packets_processing_time_us,
+            peer_max_packets_queue_size_limit: ddos.peer_max_packets_queue_size_limit,
+            max_packets_queue_size: ddos.max_packets_queue_size,
         },
-        logging: logging_reload.project(node.logging)?,
-        final_chain_cache_in_blocks: node.final_chain_cache_in_blocks,
-        propose_dag_gas_limit: node.propose_dag_gas_limit,
-        propose_pbft_gas_limit: node.propose_pbft_gas_limit,
-        transactions_pool_size: node
-            .transactions_pool_size
-            .try_into()
-            .context("transactions_pool_size is too large")?,
-        blocks_gas_pricer: node.blocks_gas_pricer,
-        report_malicious_behaviour: node.report_malicious_behaviour,
-        db_snapshot_each_n_pbft_block: node.db_config.db_snapshot_each_n_pbft_block,
-        db_max_snapshots: node.db_config.db_max_snapshots,
-        db_max_open_files: node.db_config.db_max_open_files,
-        chain_id: genesis.chain_id,
-        storage_genesis_hash,
-        dag_gas_limit: genesis.dag_gas_limit,
-        delegation_delay: genesis.dpos.delegation_delay,
-        signed_dag_block: genesis.signed_dag_rlp(),
-        wallets,
-    })
+    }
 }
 
 pub(super) fn path_string(path: &Path) -> Result<String> {

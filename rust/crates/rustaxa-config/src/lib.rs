@@ -22,11 +22,10 @@ mod wallet;
 
 #[cfg(feature = "production_integration_test")]
 use host_startup::import_fixture_startup;
-use host_startup::resolve_process_node;
 pub use host_startup::{HostStartup, ProductionStartup, resolve_existing_node};
+use host_startup::{NodeCommand, run_process_command};
 
 use logging::LoggingReload;
-use utility::execute_utility;
 
 #[cfg(feature = "production_integration_test")]
 pub use ffi::NativeSelectedProductionConfig;
@@ -201,21 +200,23 @@ mod ffi {
         storage_path: String,
         network: HostNetwork,
         logging: HostLogging,
-        final_chain_cache_in_blocks: u32,
-        propose_dag_gas_limit: u64,
-        propose_pbft_gas_limit: u64,
         transactions_pool_size: u32,
-        blocks_gas_pricer: bool,
-        report_malicious_behaviour: bool,
-        db_snapshot_each_n_pbft_block: u32,
-        db_max_snapshots: u32,
-        db_max_open_files: u32,
         chain_id: u64,
         storage_genesis_hash: [u8; 32],
         dag_gas_limit: u64,
         delegation_delay: u32,
         signed_dag_block: Vec<u8>,
         wallets: Vec<SigningIdentity>,
+    }
+
+    /// TOML values compared with the legacy JSON configuration in the offline fixture.
+    #[cfg(feature = "production_integration_test")]
+    struct FixtureNodeSettings {
+        final_chain_cache_in_blocks: u32,
+        propose_pbft_gas_limit: u64,
+        db_snapshot_each_n_pbft_block: u32,
+        db_max_snapshots: u32,
+        db_max_open_files: u32,
     }
 
     /// The native caller borrows its wallet bytes for the import call only.
@@ -235,13 +236,17 @@ mod ffi {
         fn changed_logging(self: &mut LoggingReload) -> Result<Vec<HostLogging>>;
         fn accept_logging(self: &mut LoggingReload);
         type ProductionStartup;
-        fn execute_utility(args: &mut [ProcessArgument], version_json: &str) -> Result<bool>;
-        fn resolve_process_node(
+        fn run_process_command(
             args: &mut [ProcessArgument],
+            version_json: &str,
             hardware_threads: u32,
             version: StartupVersion,
-        ) -> Result<Box<HostStartup>>;
-        fn config_only(self: &HostStartup) -> bool;
+        ) -> Result<Box<NodeCommand>>;
+        type NodeCommand;
+        fn starts_node(self: &NodeCommand) -> bool;
+        fn take_startup(self: &mut NodeCommand) -> Result<Box<HostStartup>>;
+        #[cfg(feature = "production_integration_test")]
+        fn fixture_node_settings(self: &HostStartup) -> &FixtureNodeSettings;
         fn host_settings(self: &HostStartup) -> &HostStartupSettings;
         fn take_node_key(self: &mut HostStartup, index: usize, output: &mut [u8]) -> Result<()>;
         fn take_production_startup(self: &mut HostStartup) -> Result<Box<ProductionStartup>>;

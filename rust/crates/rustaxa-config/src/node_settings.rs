@@ -57,8 +57,10 @@ impl NodePaths {
 pub(super) struct NodeSettings {
     #[serde(default)]
     data_path: PathBuf,
+    // Legacy operator settings remain typed so invalid values are rejected.
     #[serde(default = "default_cache_blocks")]
-    pub final_chain_cache_in_blocks: u32,
+    #[serde(rename = "final_chain_cache_in_blocks")]
+    pub _legacy_final_chain_cache_in_blocks: u32,
     #[serde(default = "default_queue_capacity")]
     pub transactions_pool_size: usize,
     #[serde(default)]
@@ -68,10 +70,12 @@ pub(super) struct NodeSettings {
     #[serde(default = "default_dag_proposal_gas")]
     pub propose_dag_gas_limit: u64,
     #[serde(default = "default_pbft_proposal_gas")]
-    pub propose_pbft_gas_limit: u64,
+    #[serde(rename = "propose_pbft_gas_limit")]
+    pub _legacy_propose_pbft_gas_limit: u64,
     pub network: NetworkSettings,
     #[serde(default)]
-    pub db_config: DbSettings,
+    #[serde(rename = "db_config")]
+    pub _legacy_db_config: DbSettings,
     #[serde(default)]
     pub logging: LoggingSettings,
 }

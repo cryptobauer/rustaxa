@@ -95,22 +95,12 @@ FullNodeConfig hostConfig(const rustaxa::HostStartupSettings& selected) {
   result.data_path = std::string(selected.data_path);
   result.db_path = std::string(selected.storage_path);
   result.network = hostNetwork(selected.network);
-  result.final_chain_cache_in_blocks = selected.final_chain_cache_in_blocks;
-  result.propose_dag_gas_limit = selected.propose_dag_gas_limit;
-  result.propose_pbft_gas_limit = selected.propose_pbft_gas_limit;
   result.transactions_pool_size = selected.transactions_pool_size;
-  result.blocks_gas_pricer = selected.blocks_gas_pricer;
-  result.report_malicious_behaviour = selected.report_malicious_behaviour;
-  result.db_config.db_snapshot_each_n_pbft_block = selected.db_snapshot_each_n_pbft_block;
-  result.db_config.db_max_snapshots = selected.db_max_snapshots;
-  result.db_config.db_max_open_files = selected.db_max_open_files;
   result.genesis.chain_id = selected.chain_id;
   result.genesis.dag.gas_limit = selected.dag_gas_limit;
   result.genesis.state.dpos.delegation_delay = selected.delegation_delay;
   const auto& dag = selected.signed_dag_block;
   result.genesis.dag_genesis_block = DagBlock(dev::RLP(dev::bytesConstRef(dag.data(), dag.size())));
-  result.opts_final_chain.expected_max_trx_per_block = 1000;
-  result.opts_final_chain.max_trie_full_node_levels_to_cache = 4;
 
   result.wallets.reserve(selected.wallets.size());
   for (const auto& identity : selected.wallets) {
@@ -168,21 +158,24 @@ std::vector<rustaxa::ProcessArgument> processArguments(int argc, char* argv[]) {
   return arguments;
 }
 
-}  // namespace
-
-rust::Box<rustaxa::HostStartup> selectExistingTomlNode(int argc, char* argv[]) {
+rust::Box<rustaxa::NodeCommand> resolveCommand(int argc, char* argv[]) {
   auto arguments = processArguments(argc, argv);
-  return rustaxa::resolve_process_node(
-      {arguments.data(), arguments.size()}, std::thread::hardware_concurrency(),
+  return rustaxa::run_process_command(
+      {arguments.data(), arguments.size()}, kVersionJson, std::thread::hardware_concurrency(),
       {TARAXA_DB_MAJOR_VERSION, TARAXA_DB_MINOR_VERSION, TARAXA_MAJOR_VERSION, TARAXA_MINOR_VERSION,
        TARAXA_PATCH_VERSION, TARAXA_NET_VERSION});
 }
 
+}  // namespace
+
+rust::Box<rustaxa::HostStartup> selectExistingTomlNode(int argc, char* argv[]) {
+  return resolveCommand(argc, argv)->take_startup();
+}
+
 bool runNodeCommand(App& app, int argc, char* argv[]) {
-  auto arguments = processArguments(argc, argv);
-  if (rustaxa::execute_utility({arguments.data(), arguments.size()}, kVersionJson)) return false;
-  auto selected = selectExistingTomlNode(argc, argv);
-  if (selected->config_only()) return false;
+  auto command = resolveCommand(argc, argv);
+  if (!command->starts_node()) return false;
+  auto selected = command->take_startup();
   const fs::path data{std::string(selected->host_settings().data_path)};
   if (!checkDiskSpace(data, 512)) throw std::runtime_error("Insufficient disk space at " + data.string());
   initializeExistingTomlNode(app, *selected);

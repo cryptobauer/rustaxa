@@ -383,7 +383,8 @@ mod tests {
                 network: 6,
             },
         )
-        .unwrap();
+        .unwrap()
+        .expect("node startup");
         let (selected, concrete_path, _) = resolved.take_production_startup().unwrap().into_parts();
         let actual = application_bootstrap_from_selected(&selected).unwrap();
         assert_eq!(concrete_path, Path::new("data/db/state_db"));

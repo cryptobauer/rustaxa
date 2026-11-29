@@ -165,10 +165,10 @@ Each new domain type should document:
 
 ## Production application and storage
 
-With `RUSTAXA_ENABLE` enabled, `App::init` calls `createQualifiedProductionApplication`.
-The C++ adapter validates the selected node configuration and passes it and the concrete store path to
-`create_production_application`. The Rust bridge constructs the production variant of
-`BridgeConsensusApplication` with `ProductionApplication::open_existing`.
+With `RUSTAXA_ENABLE` enabled, `runNodeCommand` dispatches to `rustaxa-config`. Rust validates the TOML,
+genesis and wallets, commits operator file updates and applies requested maintenance. A config command ends
+there. For a node command, the C++ App receives public service settings and the node keys needed by its host.
+It passes the opaque production startup to `create_production_application` to open the qualified Rust owner.
 Only fixture executables link the historical consensus factory. StateAPI recovery and storage conformance retain
 that backend. The daemon links a separate production archive.
 Preserve the pure-C++ reference configuration for parity and upstream synchronization.

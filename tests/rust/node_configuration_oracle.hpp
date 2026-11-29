@@ -32,11 +32,6 @@ inline Json::Value public_host_settings(const taraxa::FullNodeConfig& node) {
   result["data_path"] = node.data_path.string();
   result["network_path"] = node.net_file_path().string();
   result["log_path"] = node.log_path.string();
-  result["final_chain_cache_in_blocks"] = node.final_chain_cache_in_blocks;
-  result["propose_pbft_gas_limit"] = Json::UInt64(node.propose_pbft_gas_limit);
-  result["db_snapshot_each_n_pbft_block"] = node.db_config.db_snapshot_each_n_pbft_block;
-  result["db_max_snapshots"] = node.db_config.db_max_snapshots;
-  result["db_max_open_files"] = node.db_config.db_max_open_files;
   const auto& network = node.network;
   auto& transport = result["network"];
   transport["listen_ip"] = network.listen_ip;
@@ -129,6 +124,11 @@ inline void describe_selected_config() {
   Json::Value result;
   result["bootstrap"] = std::string(snapshot.message);
   result["host"] = public_host_settings(node);
+  result["host"]["final_chain_cache_in_blocks"] = node.final_chain_cache_in_blocks;
+  result["host"]["propose_pbft_gas_limit"] = Json::UInt64(node.propose_pbft_gas_limit);
+  result["host"]["db_snapshot_each_n_pbft_block"] = node.db_config.db_snapshot_each_n_pbft_block;
+  result["host"]["db_max_snapshots"] = node.db_config.db_max_snapshots;
+  result["host"]["db_max_open_files"] = node.db_config.db_max_open_files;
   result["genesis_rlp"] = dev::toHex(node.genesis.rlp());
   result["storage_genesis_hash"] = node.genesis.genesisHash().toString();
   result["dag_genesis_hash"] = node.genesis.dag_genesis_block.getHash().toString();
@@ -152,6 +152,12 @@ inline void describe_selected_toml_host() {
   auto selected = taraxa::selectExistingTomlNode(argv.size(), argv.data());
   taraxa::initializeExistingTomlNode(*app, *selected);
   auto host = public_host_settings(app->getConfig());
+  const auto& retained = selected->fixture_node_settings();
+  host["final_chain_cache_in_blocks"] = retained.final_chain_cache_in_blocks;
+  host["propose_pbft_gas_limit"] = Json::UInt64(retained.propose_pbft_gas_limit);
+  host["db_snapshot_each_n_pbft_block"] = retained.db_snapshot_each_n_pbft_block;
+  host["db_max_snapshots"] = retained.db_max_snapshots;
+  host["db_max_open_files"] = retained.db_max_open_files;
   const auto& logging = selected->host_settings().logging;
   host["log_path"] = std::string(logging.log_path);
   for (const auto& active : logging.profiles) {

@@ -1,5 +1,33 @@
 use super::*;
 
+fn version() -> StartupVersion {
+    StartupVersion {
+        schema_major: 1,
+        schema_minor: 2,
+        major: 1,
+        minor: 14,
+        patch: 1,
+        network: 6,
+    }
+}
+
+#[test]
+fn rejected_account_command_erases_positional_keys() {
+    let mut args = [
+        b"--command=account".to_vec(),
+        b"malformed-private-input".to_vec(),
+    ];
+    let mut process_args: Vec<_> = args
+        .iter_mut()
+        .map(|bytes| ProcessArgument { bytes })
+        .collect();
+    let error = run_process_command(&mut process_args, "{}", 32, version())
+        .err()
+        .unwrap();
+    assert!(!error.to_string().contains("private"));
+    assert!(args.iter().flatten().all(|byte| *byte == 0));
+}
+
 #[test]
 fn rejected_process_invocation_clears_attached_and_separate_key_bytes() {
     let mut args = [
@@ -14,15 +42,7 @@ fn rejected_process_invocation_clears_attached_and_separate_key_bytes() {
         .iter_mut()
         .map(|bytes| ProcessArgument { bytes })
         .collect();
-    let version = StartupVersion {
-        schema_major: 1,
-        schema_minor: 2,
-        major: 1,
-        minor: 14,
-        patch: 1,
-        network: 6,
-    };
-    let error = resolve_process_node(&mut process_args, 32, version)
+    let error = run_process_command(&mut process_args, "{}", 32, version())
         .err()
         .unwrap();
     assert_eq!(
@@ -36,6 +56,53 @@ fn rejected_process_invocation_clears_attached_and_separate_key_bytes() {
             .all(|byte| *byte == 0)
     );
     assert_eq!(args[5], b"wallet.json");
+}
+
+#[test]
+fn config_command_commits_files_and_node_command_alone_yields_startup() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = |file: &str| directory.path().join(file);
+    let invoke = |command: &str| {
+        let mut words = [
+            format!("--command={command}"),
+            format!("--config={}", path("config.toml").display()),
+            format!("--genesis={}", path("genesis.json").display()),
+            format!("--wallet={}", path("wallet.json").display()),
+            format!("--data-dir={}", path("data").display()),
+            format!("--node-secret={}", "55".repeat(32)),
+        ]
+        .map(String::into_bytes);
+        let mut args: Vec<_> = words
+            .iter_mut()
+            .map(|bytes| ProcessArgument { bytes })
+            .collect();
+        let result = run_process_command(&mut args, "{}", 4, version()).unwrap();
+        assert_eq!(words[0], format!("--command={command}").as_bytes());
+        assert!(
+            words[5][b"--node-secret=".len()..]
+                .iter()
+                .all(|byte| *byte == 0)
+        );
+        result
+    };
+    let mut config = invoke("config");
+    assert!(!config.starts_node());
+    assert!(config.take_startup().is_err());
+    assert!(
+        ["config.toml", "genesis.json", "wallet.json"]
+            .iter()
+            .all(|name| path(name).is_file())
+    );
+    assert!(!path("data/db").exists());
+    let mut node = invoke("node");
+    assert!(node.starts_node());
+    assert!(
+        node.take_startup()
+            .unwrap()
+            .take_production_startup()
+            .is_ok()
+    );
+    assert!(node.take_startup().is_err());
 }
 
 #[test]
@@ -80,6 +147,7 @@ fn light_uses_host_retention_after_full_node_bootstrap() {
                 network: 6,
             },
         )
+        .map(Option::unwrap)
     };
     for (flags, names, history) in [
         (&[][..], &["RPC"][..], 0),
