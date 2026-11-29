@@ -17,7 +17,7 @@ Baseline `fb47bcde8` contains eight workspace crates. Preserve canonical encodin
 | --- | --- |
 | rustaxa-types | Shared domain values, validation at construction and canonical encoding. Consumers rely on scalar ranges, wire bytes and hashes across adapter and storage boundaries. |
 | rustaxa-vdf | Generate and verify delay and randomness proofs and compute sortition results from explicit inputs. Preserve compatibility with existing proofs and configuration. |
-| rustaxa-native-config | Carry the immutable selected configuration across CXX and validate inputs at the native boundary. The application selects the network and owns startup. |
+| rustaxa-config | Carry the immutable selected configuration across CXX and validate inputs at the native boundary. The application selects the network and owns startup. |
 | rustaxa-storage | Own physical key layouts, RocksDB handles and atomic persistence. Expose readers, repositories and state-transition capabilities with explicit errors and access restrictions. |
 | rustaxa-consensus | Own deterministic Taraxa protocol decisions, FinalChain and consensus services. Consume configuration and storage capabilities and expose typed decisions, transitions and effects. |
 | rustaxa-evm | Execute EVM transaction and contract rules against a state interface. Return execution outcomes and journal changes. The caller controls publication. |
@@ -30,7 +30,7 @@ Use the API reviewer for cross-crate contracts, Rust engineers for module invent
 
 ## Dependency and public API review
 
-The production graph is acyclic. Types, VDF and native-config have no workspace dependencies. Storage and EVM each depend on types. Consensus depends on types, storage, VDF and native-config. Execution composes consensus, EVM, types, storage and native-config. Bridge depends on execution, consensus, storage, types and native-config. EVM tests additionally open storage and use consensus fixtures. Execution tests enable the synthetic fixtures on its consensus and storage dependencies.
+The production graph is acyclic. Types, VDF and rustaxa-config have no workspace dependencies. Storage and EVM each depend on types. Consensus depends on types, storage, VDF and rustaxa-config. Execution composes consensus, EVM, types, storage and rustaxa-config. Bridge depends on execution, consensus, storage, types and rustaxa-config. EVM tests additionally open storage and use consensus fixtures. Execution tests enable the synthetic fixtures on its consensus and storage dependencies.
 
 | Interface reviewed | Decision |
 | --- | --- |
@@ -48,7 +48,7 @@ The baseline API inventory covers 1,121 tracked Rust source files, 73 generated 
 | --- | --- |
 | types | DAG, PBFT, pillar and transaction consumers pass protocol bytes to their respective decoders. Each codec owns its signing preimage and its treatment of an invalid signature. Use `keccak256` for the digest of an already constructed byte string. |
 | vdf | Consensus uses `prove_vdf_sortition` and the verification adapters for DAG proofs. Supply the selected parameters and preserve cancellation when proposing. Keep malformed-input errors distinct from a failed proof. The low-level prover and verifier remain available for their direct consumers. |
-| native-config | The native factory transfers a unique configuration handle to `bind_selected_production_config`. Null input and a zero schema major fail binding. Consumers borrow the sealed Rust snapshot. The C++ bootstrap structure moves once. Later startup stages still share the Rust snapshot. |
+| rustaxa-config | The native factory transfers a unique configuration handle to `bind_selected_production_config`. Null input and a zero schema major fail binding. Consumers borrow the sealed Rust snapshot. The C++ bootstrap structure moves once. Later startup stages still share the Rust snapshot. |
 | storage | Use the typed repositories for index reads and writes. Pass canonical payloads to `FinalChainBlockPublication`. `prepare_block` returns an uncommitted batch and `write_block` persists it. A missing optional sidecar leaves that row unchanged. The diagnostic binary remains a library consumer. |
 | consensus | Use the application network and query interfaces for ingress and reads. The scheduler owns protocol decisions. PBFT persistence checks the exact existing row before retrying a write. A vote admission report supplies the published transport facts to native effects and CXX. |
 | evm | The top-level call and create functions accept a state view and execution profile. Select the entry point for a transaction, system call or trace. The default stateless precompile classifier follows activation at the selected fork. Explicit dispatch retains its existing semantics. |
@@ -72,6 +72,6 @@ The baseline API inventory covers 1,121 tracked Rust source files, 73 generated 
 
 - The locked all-feature Rust workspace passed 2,315 tests, with one ignored. The pre-commit checks ran formatting, Clippy, default workspace tests and both inventory guards. The source-size audit passed for 1,125 files. The largest was 19,997 bytes. The Rust workspace JSON fixtures retained their baseline bytes.
 - The rebuilt Rust storage runner matched all 52 entries from the retained C++ reference runner. All four native storage bridge tests passed. The offline App, production owner and concurrent lifecycle tests passed against the integrated libraries. Ten C++ VDF, VRF and sortition tests passed.
-- All six generated CXX headers matched the pre-refactor headers byte for byte, including native-config. The bridge kept 72 Rust exports and seven opaque handles. The separate native-config binding accounts for the 73rd export in the workspace inventory. The bridge line budget fell from 4,504 to 4,490. The C++ static target passed.
+- All six generated CXX headers matched the pre-refactor headers byte for byte, including rustaxa-config. The bridge kept 72 Rust exports and seven opaque handles. The separate rustaxa-config binding accounts for the 73rd export in the workspace inventory. The bridge line budget fell from 4,504 to 4,490. The C++ static target passed.
 - The production Release build disabled the integration fixture and opened a copy of the existing qualified store. HTTP RPC returned block 4 with hash `0x92c453b40c95026d5650af4b59df94201cc953189c9533b463a3e54a86e2eb99` before and after restart.
 - The native consensus suite passed 14 of 15 cases. The existing markerless rebuild fixture again stopped at its missing RPC port. Rust service tests cover accepted, duplicate, unpublished and slashing vote outcomes. The native network classification tests do not assert every returned flag. The independent review found no runtime regression.

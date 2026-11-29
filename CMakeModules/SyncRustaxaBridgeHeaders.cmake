@@ -20,6 +20,6 @@ foreach(destination "${INCLUDE_DIR}/rustaxa-bridge" "${INCLUDE_DIR}/rustaxa-brid
         endif()
     endforeach()
 endforeach()
-foreach(header rust/cxx.h rustaxa-native-config/src/lib.rs.h)
+foreach(header rust/cxx.h rustaxa-config/src/lib.rs.h)
     configure_file("${generated}/${header}" "${INCLUDE_DIR}/${header}" COPYONLY)
 endforeach()

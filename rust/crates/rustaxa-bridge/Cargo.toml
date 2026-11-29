@@ -8,7 +8,7 @@ crate-type = ["staticlib"]
 
 [dependencies]
 rustaxa-execution = { path = "../rustaxa-execution" }
-rustaxa-native-config = { path = "../rustaxa-native-config" }
+rustaxa-config = { path = "../rustaxa-config" }
 cxx = "1.0"
 rustaxa-consensus = { path = "../rustaxa-consensus" }
 rustaxa-storage = { path = "../rustaxa-storage" }
@@ -24,4 +24,4 @@ cxx-build = "1.0"
 tempfile = "3"
 
 [features]
-production_integration_test = ["rustaxa-execution/production_integration_test", "rustaxa-native-config/production_integration_test"]
+production_integration_test = ["rustaxa-execution/production_integration_test", "rustaxa-config/production_integration_test"]

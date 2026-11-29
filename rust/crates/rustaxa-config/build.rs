@@ -11,6 +11,6 @@ fn main() {
     build
         .std("c++20")
         .flag("-fvisibility=hidden")
-        .compile("rustaxa_native_config");
+        .compile("rustaxa_config");
     println!("cargo:rerun-if-changed=src/lib.rs");
 }

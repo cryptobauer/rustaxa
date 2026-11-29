@@ -10,7 +10,7 @@
 #ifdef RUSTAXA_ENABLE
 #include "consensus/consensus_application.hpp"
 #include "network/consensus_query.hpp"
-#include "rustaxa-native-config/src/lib.rs.h"
+#include "rustaxa-config/src/lib.rs.h"
 #endif
 
 namespace taraxa::plugin {

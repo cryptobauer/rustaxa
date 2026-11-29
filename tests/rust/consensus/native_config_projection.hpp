@@ -1,7 +1,7 @@
 #pragma once
 #ifdef RUSTAXA_ENABLE
 #include "config/config.hpp"
-#include "rustaxa-native-config/src/lib.rs.h"
+#include "rustaxa-config/src/lib.rs.h"
 #include <algorithm>
 #include <array>
 #include <cstddef>

@@ -162,7 +162,7 @@ impl BoundConsensusApplication {
     /// ```
     #[doc(hidden)]
     pub fn restore_existing(
-        selected: &rustaxa_native_config::SelectedProductionConfig,
+        selected: &rustaxa_config::SelectedProductionConfig,
         storage: Arc<Storage>,
         owner: Arc<ApplicationOwner>,
         schedule: PbftExecutionSchedule,
@@ -406,7 +406,7 @@ impl BoundConsensusApplication {
     /// Pure configuration identity used by the sole execution factory.
     #[doc(hidden)]
     pub fn prepare_existing_schedule(
-        selected: &rustaxa_native_config::SelectedProductionConfig,
+        selected: &rustaxa_config::SelectedProductionConfig,
         storage: &Storage,
         owner: &ApplicationOwner,
         concrete_state: &ApplicationConcreteState,

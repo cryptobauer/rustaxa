@@ -13,7 +13,7 @@ use crate::{
 };
 use anyhow::Result;
 use ethereum_types::{H256, U256};
-use rustaxa_native_config::*;
+use rustaxa_config::*;
 
 pub fn application_bootstrap_from_selected(
     source: &SelectedProductionConfig,
@@ -153,7 +153,7 @@ pub fn application_bootstrap_from_bridge(
 }
 
 use crate::ConsensusFinalChainConfig;
-use rustaxa_native_config as rustaxa_ffi;
+use rustaxa_config as rustaxa_ffi;
 
 fn genesis_account_from_ffi(
     account: rustaxa_ffi::GenesisAccount,

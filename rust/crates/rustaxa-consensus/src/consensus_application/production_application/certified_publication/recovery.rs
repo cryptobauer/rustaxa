@@ -6,7 +6,7 @@ impl BoundConsensusApplication {
     /// Qualifies durable recovery before the factory exposes any application client.
     #[doc(hidden)]
     pub fn recover_existing_publication(
-        selected: &rustaxa_native_config::SelectedProductionConfig,
+        selected: &rustaxa_config::SelectedProductionConfig,
         storage: &Arc<Storage>,
         owner: &ApplicationOwner,
         concrete: &mut ConcreteStateLifecycle,

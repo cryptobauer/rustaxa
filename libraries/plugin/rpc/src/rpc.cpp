@@ -7,7 +7,7 @@
 #include "metrics/metrics_service.hpp"
 #ifdef RUSTAXA_ENABLE
 #include "network/consensus_query.hpp"
-#include "rustaxa-native-config/src/lib.rs.h"
+#include "rustaxa-config/src/lib.rs.h"
 #endif
 #include "network/rpc/Debug.h"
 #include "network/rpc/Net.h"

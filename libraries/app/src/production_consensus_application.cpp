@@ -12,7 +12,7 @@
 #include "common/init.hpp"
 #include "config/version.hpp"
 #include "consensus/consensus_application.hpp"
-#include "rustaxa-native-config/src/lib.rs.h"
+#include "rustaxa-config/src/lib.rs.h"
 
 namespace taraxa {
 namespace {

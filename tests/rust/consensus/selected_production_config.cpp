@@ -2,7 +2,7 @@
 
 #include <utility>
 
-#include "rustaxa-native-config/src/lib.rs.h"
+#include "rustaxa-config/src/lib.rs.h"
 
 namespace rustaxa {
 NativeSelectedProductionConfig::NativeSelectedProductionConfig(ConsensusApplicationBootstrapConfig bootstrap,

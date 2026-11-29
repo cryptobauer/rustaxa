@@ -6,13 +6,13 @@ use crate::dag_transaction_service::{ApplicationBackend, BridgeConsensusApplicat
 
 #[cfg(feature = "production_integration_test")]
 fn production_fixture_disk_step(
-    source: cxx::UniquePtr<rustaxa_native_config::NativeSelectedProductionConfig>,
-    foreign_source: cxx::UniquePtr<rustaxa_native_config::NativeSelectedProductionConfig>,
+    source: cxx::UniquePtr<rustaxa_config::NativeSelectedProductionConfig>,
+    foreign_source: cxx::UniquePtr<rustaxa_config::NativeSelectedProductionConfig>,
     request: ffi::AppFixtureDiskRequest,
 ) -> Result<ffi::AppFixtureDiskReport> {
     use ffi::AppFixtureDiskStep;
     use rustaxa_execution::production_owner::publication_tests::*;
-    let selected = rustaxa_native_config::bind_selected_production_config(source)?;
+    let selected = rustaxa_config::bind_selected_production_config(source)?;
     anyhow::ensure!(
         request.step == AppFixtureDiskStep::CheckPublication || foreign_source.is_null(),
         "PRODUCTION_FIXTURE_UNEXPECTED_FOREIGN_SOURCE"
@@ -62,7 +62,7 @@ fn production_fixture_disk_step(
             let foreign = if foreign_source.is_null() {
                 None
             } else {
-                Some(*rustaxa_native_config::bind_selected_production_config(
+                Some(*rustaxa_config::bind_selected_production_config(
                     foreign_source,
                 )?)
             };
@@ -82,12 +82,12 @@ fn production_fixture_disk_step(
 #[cfg(feature = "production_integration_test")]
 fn production_fixture_live_step(
     application: &BridgeConsensusApplication,
-    source: cxx::UniquePtr<rustaxa_native_config::NativeSelectedProductionConfig>,
+    source: cxx::UniquePtr<rustaxa_config::NativeSelectedProductionConfig>,
     request: ffi::AppFixtureLiveRequest,
 ) -> Result<String> {
     use ffi::AppFixtureLiveStep;
     use rustaxa_execution::production_owner::publication_tests::*;
-    let selected = rustaxa_native_config::bind_selected_production_config(source)?;
+    let selected = rustaxa_config::bind_selected_production_config(source)?;
     let owner = application.0.production()?;
     match request.step {
         AppFixtureLiveStep::CheckFixture => {
@@ -127,7 +127,7 @@ fn production_fixture_live_step(
 }
 
 fn create_production_application(
-    startup: Box<rustaxa_native_config::ProductionStartup>,
+    startup: Box<rustaxa_config::ProductionStartup>,
 ) -> Result<Box<BridgeConsensusApplication>> {
     let (selected, concrete_path, keys) = startup.into_parts();
     Ok(Box::new(BridgeConsensusApplication(
@@ -190,10 +190,10 @@ mod ffi {
     }
 
     unsafe extern "C++" {
-        include!("rustaxa-native-config/src/lib.rs.h");
+        include!("rustaxa-config/src/lib.rs.h");
         #[cfg(feature = "production_integration_test")]
-        type NativeSelectedProductionConfig = rustaxa_native_config::NativeSelectedProductionConfig;
-        type ProductionStartup = rustaxa_native_config::ProductionStartup;
+        type NativeSelectedProductionConfig = rustaxa_config::NativeSelectedProductionConfig;
+        type ProductionStartup = rustaxa_config::ProductionStartup;
         include!("rustaxa-bridge/src/ffi.rs.h");
         type BridgeConsensusApplication =
             crate::dag_transaction_service::BridgeConsensusApplication;

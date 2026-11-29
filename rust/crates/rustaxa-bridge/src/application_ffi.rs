@@ -7,9 +7,9 @@ use crate::storage_admin::*;
 #[cxx::bridge(namespace = "rustaxa")]
 pub mod declarations {
     unsafe extern "C++" {
-        include!("rustaxa-native-config/src/lib.rs.h");
+        include!("rustaxa-config/src/lib.rs.h");
         type ConsensusApplicationBootstrapConfig =
-            rustaxa_native_config::ConsensusApplicationBootstrapConfig;
+            rustaxa_config::ConsensusApplicationBootstrapConfig;
     }
 
     struct LightHistoryPruneRequest {

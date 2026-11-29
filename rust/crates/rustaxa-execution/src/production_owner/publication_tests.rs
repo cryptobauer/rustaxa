@@ -28,7 +28,7 @@ const SECOND_VRF: [u8; 64] = [
 ];
 
 fn open(
-    selected: &Arc<rustaxa_native_config::SelectedProductionConfig>,
+    selected: &Arc<rustaxa_config::SelectedProductionConfig>,
     vrf: &[u8; 64],
 ) -> Result<ProductionApplication> {
     let config =
@@ -103,7 +103,7 @@ fn corrupt_recovery_record(
 
 fn admit_certificate(
     application: &ProductionApplication,
-    selected: &rustaxa_native_config::SelectedProductionConfig,
+    selected: &rustaxa_config::SelectedProductionConfig,
     candidate: &[u8],
     vrf: [u8; 64],
 ) -> Result<()> {
@@ -116,7 +116,7 @@ fn admit_certificate(
 
 fn fixture_round_votes(
     application: &ProductionApplication,
-    selected: &rustaxa_native_config::SelectedProductionConfig,
+    selected: &rustaxa_config::SelectedProductionConfig,
     candidate: &[u8],
     vrf: [u8; 64],
     vote_type: PbftVoteType,
@@ -166,7 +166,7 @@ fn fixture_round_votes(
 
 fn candidate(
     application: &ProductionApplication,
-    selected: &rustaxa_native_config::SelectedProductionConfig,
+    selected: &rustaxa_config::SelectedProductionConfig,
     secret: [u8; 32],
     first_nonce: u64,
     vrf: [u8; 64],
@@ -276,8 +276,8 @@ fn check_committed(
 
 /// Runs only over a fresh task fixture made by the actual native loader.
 pub fn run_publication_fixture_checks(
-    selected: rustaxa_native_config::SelectedProductionConfig,
-    foreign: Option<rustaxa_native_config::SelectedProductionConfig>,
+    selected: rustaxa_config::SelectedProductionConfig,
+    foreign: Option<rustaxa_config::SelectedProductionConfig>,
     secret: [u8; 32],
     vrf: [u8; 64],
     stop: u8,

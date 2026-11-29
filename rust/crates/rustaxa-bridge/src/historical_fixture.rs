@@ -32,7 +32,7 @@ pub mod declarations {
         type BridgeConsensusApplication =
             crate::dag_transaction_service::BridgeConsensusApplication;
         type ConsensusApplicationBootstrapConfig =
-            rustaxa_native_config::ConsensusApplicationBootstrapConfig;
+            rustaxa_config::ConsensusApplicationBootstrapConfig;
 
         #[namespace = "taraxa"]
         type HistoricalState;

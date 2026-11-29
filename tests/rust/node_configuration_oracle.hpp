@@ -21,7 +21,7 @@
 #include "network/network.hpp"
 #include "plugin/light.hpp"
 #include "plugin/rpc.hpp"
-#include "rustaxa-native-config/src/lib.rs.h"
+#include "rustaxa-config/src/lib.rs.h"
 #include "rustaxa-bridge/src/application_host_ffi.rs.h"
 #include "rustaxa-bridge/src/production_ffi.rs.h"
 

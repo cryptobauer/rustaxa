@@ -424,7 +424,7 @@ impl ProductionAdmissionPolicy {
     pub fn transaction_min_gas_price(&self) -> U256 {
         self.transaction_min_gas_price
     }
-    fn from_selected(source: &rustaxa_native_config::SelectedProductionConfig) -> Self {
+    fn from_selected(source: &rustaxa_config::SelectedProductionConfig) -> Self {
         Self {
             transaction_max_gas: source.transaction_max_gas().into(),
             transaction_min_gas_price: U256::from(source.transaction_min_gas_price()),

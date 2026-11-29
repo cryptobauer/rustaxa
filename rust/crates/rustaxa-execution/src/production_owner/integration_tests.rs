@@ -176,7 +176,7 @@ impl ConsensusObserverPort for TestPorts {
 
 pub fn run_native_fixture_checks(
     application: &ProductionApplication,
-    selected: &rustaxa_native_config::SelectedProductionConfig,
+    selected: &rustaxa_config::SelectedProductionConfig,
     secret: [u8; 32],
     vrf_secret: [u8; 64],
 ) -> Result<String> {
@@ -298,7 +298,7 @@ pub fn run_native_fixture_checks(
 
 fn run_transition_checks(
     application: &ProductionApplication,
-    selected: &rustaxa_native_config::SelectedProductionConfig,
+    selected: &rustaxa_config::SelectedProductionConfig,
     secret: [u8; 32],
     transactions: &[Vec<u8>],
 ) -> Result<String> {

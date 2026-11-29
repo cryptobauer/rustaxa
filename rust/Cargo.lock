@@ -3002,13 +3002,33 @@ dependencies = [
  "cxx",
  "cxx-build",
  "ethereum-types",
+ "rustaxa-config",
  "rustaxa-consensus",
  "rustaxa-execution",
- "rustaxa-native-config",
  "rustaxa-storage",
  "rustaxa-types",
  "serde_json",
  "tempfile",
+]
+
+[[package]]
+name = "rustaxa-config"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "cxx",
+ "cxx-build",
+ "ethereum-types",
+ "hex",
+ "k256",
+ "libc",
+ "rustaxa-types",
+ "rustaxa-vdf",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "toml_edit",
+ "zeroize",
 ]
 
 [[package]]
@@ -3024,7 +3044,7 @@ dependencies = [
  "rand 0.9.2",
  "rlp 0.6.1",
  "rocksdb",
- "rustaxa-native-config",
+ "rustaxa-config",
  "rustaxa-pbft-voting",
  "rustaxa-storage",
  "rustaxa-types",
@@ -3067,35 +3087,15 @@ dependencies = [
  "revm",
  "rlp 0.6.1",
  "rocksdb",
+ "rustaxa-config",
  "rustaxa-consensus",
  "rustaxa-evm",
- "rustaxa-native-config",
  "rustaxa-storage",
  "rustaxa-types",
  "rustaxa-vdf",
  "serde_json",
  "tempfile",
  "tiny-keccak",
- "zeroize",
-]
-
-[[package]]
-name = "rustaxa-native-config"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "cxx",
- "cxx-build",
- "ethereum-types",
- "hex",
- "k256",
- "libc",
- "rustaxa-types",
- "rustaxa-vdf",
- "serde",
- "serde_json",
- "tempfile",
- "toml_edit",
  "zeroize",
 ]
 

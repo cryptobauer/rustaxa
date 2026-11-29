@@ -141,7 +141,7 @@ retain concrete state and prune consensus history through the production Rust st
 
 ## Guarded Exceptions
 
-- The native-config host view supplies the Rust daemon settings to App, Network, RPC, and logging. The
+- The rustaxa-config host view supplies the Rust daemon settings to App, Network, RPC, and logging. The
   `HostStartup` handle transfers a public view, ordered node keys to the private C++ peer and signing capability, and the consumed `ProductionStartup` to the Rust execution owner. Remove the host
   view and node-key transfer when those consumers can use the native settings and signing
   operations directly. The Rust-only WalletConfig constructor supplies public identities to App.
@@ -156,10 +156,10 @@ retain concrete state and prune consensus history through the production Rust st
   native startup route or has equivalent coverage at its Rust owner.
 - App passes the selected RPC and Light options to the active plugins after the production
   snapshot has been taken. Remove the typed host options when Rust owns the plugin services.
-  The App logging worker retains the native-config reload handle and swaps sinks only after
+  The App logging worker retains the rustaxa-config reload handle and swaps sinks only after
   a complete TOML logging selection succeeds. Remove this adapter when Rust owns the sinks.
 - The existing offline fixture disk interface exports the public bootstrap description for
-  configuration parity. Remove the description operation when native-config tests cover the
+  configuration parity. Remove the description operation when rustaxa-config tests cover the
   supported chain inputs and the live caller verifies the host projection.
 - `consensus_application_run_storage_conformance_v1` is test-only while differential storage conformance requires the
   versioned historical-fixture transcript.
@@ -193,7 +193,7 @@ table. Delete its row in the same change that deletes the surface.
 At the start of the review, the guard counted 4,490 Rust bridge lines, 72 functions exported from Rust, 120 carriers and seven opaque handles.
 Its zero shim-line result applies to the consensus shim directory. The network facade alone has 1,192 C++
 implementation lines and a 655-line header. The 30 Rust-mode tarcap handler headers and sources add 1,771 lines.
-The guard also excludes the native-config crate and counts direct generated-header consumers only. Track release
+The guard also excludes the rustaxa-config crate and counts direct generated-header consumers only. Track release
 exports, test-only exports, reverse C++ calls and handwritten adapter lines on both sides when measuring a change.
 
 | Order | Change | What can be removed | Required evidence |

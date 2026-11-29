@@ -44,7 +44,7 @@ pub use ffi::{
 /// existing storage separately.
 ///
 /// ```compile_fail
-/// use rustaxa_native_config::{ConsensusApplicationBootstrapConfig, SelectedProductionConfig};
+/// use rustaxa_config::{ConsensusApplicationBootstrapConfig, SelectedProductionConfig};
 /// fn forge(bootstrap: ConsensusApplicationBootstrapConfig) -> SelectedProductionConfig {
 ///     SelectedProductionConfig { bootstrap, transaction_max_gas: 1, transaction_min_gas_price: 1 }
 /// }

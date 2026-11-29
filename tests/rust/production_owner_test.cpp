@@ -31,7 +31,7 @@
 #include "plugin/light.hpp"
 #include "rustaxa-bridge/src/ffi.rs.h"
 #include "rustaxa-bridge/src/production_ffi.rs.h"
-#include "rustaxa-native-config/src/lib.rs.h"
+#include "rustaxa-config/src/lib.rs.h"
 #include "transaction/transaction.hpp"
 
 namespace {

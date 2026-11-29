@@ -23,7 +23,7 @@ use std::sync::Arc;
 use tiny_keccak::{Hasher, Keccak};
 
 pub struct ProductionBootstrapConfig {
-    pub selected: Arc<rustaxa_native_config::SelectedProductionConfig>,
+    pub selected: Arc<rustaxa_config::SelectedProductionConfig>,
     pub concrete_path: PathBuf,
 }
 

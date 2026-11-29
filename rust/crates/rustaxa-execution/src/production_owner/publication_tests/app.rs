@@ -4,7 +4,7 @@ use super::*;
 
 /// Creates a nonzero paired predecessor for the offline App test.
 pub fn seed_app_predecessor(
-    selected: rustaxa_native_config::SelectedProductionConfig,
+    selected: rustaxa_config::SelectedProductionConfig,
     secret: [u8; 32],
     vrf: [u8; 64],
     deploy_bridge: bool,
@@ -25,7 +25,7 @@ pub fn seed_app_predecessor(
 
 /// Captures both closed App stores and compares logical rows after restart.
 pub fn check_app_restart_images(
-    selected: &rustaxa_native_config::SelectedProductionConfig,
+    selected: &rustaxa_config::SelectedProductionConfig,
     after_restart: bool,
 ) -> Result<()> {
     let config =
@@ -68,7 +68,7 @@ pub fn check_app_restart_images(
 /// Returns an error on invalid inputs, premature publication, or stale state changes.
 pub fn retain_app_certificate(
     application: &ProductionApplication,
-    selected: &rustaxa_native_config::SelectedProductionConfig,
+    selected: &rustaxa_config::SelectedProductionConfig,
     transactions: &[Vec<u8>],
     vrf: [u8; 64],
     next_round: bool,
@@ -161,7 +161,7 @@ pub fn retain_app_certificate(
 
 /// Produces an interrupted period 2 publication on a new App fixture.
 pub fn interrupt_app_publication(
-    selected: rustaxa_native_config::SelectedProductionConfig,
+    selected: rustaxa_config::SelectedProductionConfig,
     secret: [u8; 32],
     vrf: [u8; 64],
     stop: u8,
@@ -216,7 +216,7 @@ pub fn interrupt_app_publication(
 /// Checks the recovered App's complete logical stores under its actual owner.
 pub fn check_app_interrupted_recovery(
     application: &ProductionApplication,
-    selected: &rustaxa_native_config::SelectedProductionConfig,
+    selected: &rustaxa_config::SelectedProductionConfig,
     second_open: bool,
 ) -> Result<()> {
     let config =

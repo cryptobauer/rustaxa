@@ -1,6 +1,6 @@
 [workspace]
 members = [
-    "crates/rustaxa-native-config",
+    "crates/rustaxa-config",
     "crates/rustaxa-bridge",
     "crates/rustaxa-consensus",
     "crates/rustaxa-pbft-voting",

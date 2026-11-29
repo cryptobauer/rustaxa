@@ -24,7 +24,7 @@ pub struct ProductionStartup {
 }
 
 // SAFETY: This is the opaque Rust type declared as rustaxa::ProductionStartup
-// by the native-config bridge. The application bridge consumes the same Box.
+// by the rustaxa-config bridge. The application bridge consumes the same Box.
 unsafe impl cxx::ExternType for ProductionStartup {
     type Id = cxx::type_id!("rustaxa::ProductionStartup");
     type Kind = cxx::kind::Opaque;

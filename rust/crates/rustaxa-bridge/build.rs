@@ -42,7 +42,7 @@ fn main() {
     println!("cargo:rerun-if-env-changed=RUSTAXA_APPLICATION_HOST_BRIDGE_OUT");
     println!("cargo:rerun-if-changed=src/ffi.rs");
     println!("cargo:rerun-if-changed=src/production_ffi.rs");
-    println!("cargo:rerun-if-changed=../rustaxa-native-config/src/lib.rs");
+    println!("cargo:rerun-if-changed=../rustaxa-config/src/lib.rs");
     println!("cargo:rerun-if-changed=../../../tests/rust/consensus/rustaxa/selected_production_config.hpp");
     println!("cargo:rerun-if-changed=src/application_host_ffi.rs");
     println!("cargo:rerun-if-changed=src/historical_fixture.rs");
