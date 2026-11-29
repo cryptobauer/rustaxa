@@ -135,12 +135,13 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 
 # Install required Python packages
-RUN pip3 install click eth-account eth-utils typing-extensions --break-system-packages
+RUN pip3 install click eth-account eth-utils typing-extensions tomli-w==1.2.0 --break-system-packages
 
 ARG BUILD_OUTPUT_DIR
 ARG WORKDIR
 ARG RUSTAXA_ENABLE
 LABEL org.taraxa.rustaxa-enable=$RUSTAXA_ENABLE
+ENV TARAXA_IMAGE_RUSTAXA_ENABLE=$RUSTAXA_ENABLE
 WORKDIR /root/.taraxa
 
 # Copy required binaries

@@ -142,6 +142,25 @@ spec:
           {{- else }}
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           {{- end }}
+          {{- if .Values.consensusnode.multiwallets.enabled }}
+          command:
+            - /bin/bash
+            - -ec
+            - |
+              mapfile -t wallets < /root/.taraxa/wallet-paths
+              args=()
+              previous=""
+              for arg in "$@"; do
+                if [[ "$previous" == "--wallet" && "$arg" == "/root/.taraxa/wallet_taraxa.json" ]]; then
+                  args+=("${wallets[@]}")
+                else
+                  args+=("$arg")
+                fi
+                previous="$arg"
+              done
+              exec /entrypoint.sh "${args[@]}"
+            - taraxa-node
+          {{- end }}
           args:
             {{- toYaml .Values.consensusnode.args | nindent 12 }}
           env:

@@ -2,11 +2,11 @@
 //! public signing identity. The scheduler can request proofs by wallet index.
 
 use anyhow::{Result, ensure};
+use rustaxa_config::SigningIdentity;
 use rustaxa_consensus::{
     ConsensusSignReport, ConsensusSignRequest, ConsensusSigningPort, ConsensusVrfReport,
     ConsensusVrfRequest,
 };
-use rustaxa_native_config::SigningIdentity;
 use rustaxa_vdf::vrf::{self, VRF_SECRET_KEY_BYTES};
 use zeroize::Zeroizing;
 

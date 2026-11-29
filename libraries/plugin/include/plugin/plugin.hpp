@@ -4,6 +4,12 @@
 
 #include "common/app_base.hpp"
 
+#ifdef RUSTAXA_ENABLE
+namespace rustaxa {
+struct HostPlugins;
+}
+#endif
+
 namespace taraxa {
 
 class Plugin {
@@ -21,6 +27,10 @@ class Plugin {
 
   virtual void shutdown() = 0;
 
+#ifdef RUSTAXA_ENABLE
+  // Apply selected TOML options after the production snapshot is fixed.
+  virtual void initSelected(const rustaxa::HostPlugins& options) = 0;
+#endif
   virtual void init(const boost::program_options::variables_map& options) = 0;
 
   virtual void addOptions(boost::program_options::options_description& command_line_options) = 0;

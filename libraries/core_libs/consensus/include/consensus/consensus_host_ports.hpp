@@ -24,6 +24,7 @@ struct HostWaitRequest;
 namespace taraxa {
 
 class ConsensusApplication;
+class HostNodeKeys;
 struct FullNodeConfig;
 class Network;
 
@@ -68,7 +69,7 @@ class ConsensusProcessPort final {
  */
 class ConsensusSignerPort final {
  public:
-  explicit ConsensusSignerPort(const FullNodeConfig& config);
+  explicit ConsensusSignerPort(const FullNodeConfig& config, std::shared_ptr<const HostNodeKeys> host_keys = {});
   ~ConsensusSignerPort();
 
   ConsensusSignerPort(const ConsensusSignerPort&) = delete;

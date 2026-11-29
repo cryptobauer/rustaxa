@@ -94,22 +94,29 @@ void App::enablePlugin(const std::string &name) {
 
 bool App::isPluginEnabled(const std::string &name) const { return active_plugins_.find(name) != active_plugins_.end(); }
 
+#ifndef RUSTAXA_ENABLE
 void App::init(const cli::Config &cli_conf) {
   conf_ = cli_conf.getNodeConfiguration();
 
-#ifdef RUSTAXA_ENABLE
-  for (auto &wallet : conf_.wallets) wallet.vrf_secret.ref().cleanse();
-  consensus_application_ = std::make_shared<ConsensusApplication>(createQualifiedProductionApplication(cli_conf));
-#else
   fs::create_directories(conf_.db_path);
-#endif
   fs::create_directories(conf_.log_path);
+  conf_.InitLogging(conf_.getFirstWallet().node_addr);
+  initHost(conf_.genesis.genesisHash());
+  for (auto& [_, plugin] : active_plugins_) plugin->init(cli_conf.getCliOptions());
+}
+#endif
 
-  // Initialize logging
+#ifdef RUSTAXA_ENABLE
+void App::initSelected(FullNodeConfig settings, const h256& genesis_hash,
+                       std::shared_ptr<ConsensusApplication> application) {
+  conf_ = std::move(settings);
+  consensus_application_ = std::move(application);
+  initHost(genesis_hash);
+}
+#endif
+
+void App::initHost(const h256& genesis_hash) {
   const auto &node_addr = conf_.getFirstWallet().node_addr;
-  for (auto &logging : conf_.log_configs) {
-    logging.InitLogging(node_addr);
-  }
 
   LOG_OBJECTS_CREATE("FULLND");
 
@@ -126,10 +133,12 @@ void App::init(const cli::Config &cli_conf) {
                << EthReset << "Node addresses: " << EthRed << "[" << node_addresses << "]" << std::endl
                << EthReset << "Node VRF public keys: " << EthGreen << "[" << node_vrf_public_keys << "]" << EthReset;
 
+#ifndef RUSTAXA_ENABLE
   if (!conf_.genesis.dag_genesis_block.verifySig()) {
     LOG(log_er_) << "Genesis block is invalid";
     assert(false);
   }
+#endif
   {
 #ifndef RUSTAXA_ENABLE
     if (conf_.db_config.rebuild_db) {
@@ -198,7 +207,6 @@ void App::init(const cli::Config &cli_conf) {
   gas_pricer_ = std::make_shared<GasPricer>(conf_.genesis, conf_.is_light_node, conf_.blocks_gas_pricer, trx_mgr_, db_);
 #endif
 
-  auto genesis_hash = conf_.genesis.genesisHash();
 #ifndef RUSTAXA_ENABLE
   auto genesis_hash_from_db = db_->getGenesisHash();
   if (!genesis_hash_from_db.has_value()) {
@@ -297,10 +305,6 @@ void App::init(const cli::Config &cli_conf) {
 #else
       final_chain_);
 #endif
-  auto cli_options = cli_conf.getCliOptions();
-  for (auto &plugin : active_plugins_) {
-    plugin.second->init(cli_options);
-  }
 }
 
 void App::start() {
@@ -308,7 +312,9 @@ void App::start() {
     return;
   }
 
+#ifndef RUSTAXA_ENABLE
   scheduleLoggingConfigUpdate();
+#endif
 
   if (!conf_.db_config.rebuild_db) {
     // Gas-price oracle updater
@@ -379,10 +385,24 @@ void App::start() {
     metrics_->start();
   }
   started_ = true;
+#ifdef RUSTAXA_ENABLE
+  scheduleLoggingConfigUpdate();
+#endif
   LOG(log_nf_) << "Node started ... ";
 }
 
 void App::scheduleLoggingConfigUpdate() {
+#ifdef RUSTAXA_ENABLE
+  if (selected_logging_) {
+    config_update_executor_.post_loop({1000}, [this] {
+      try {
+        updateSelectedLogging();
+      } catch (const std::exception& error) {
+        std::cerr << "Logging reload failed: " << error.what() << std::endl;
+      }
+    });
+  }
+#else
   // no file to check updates for (e.g. tests)
   if (conf_.json_file_name.empty()) {
     return;
@@ -412,6 +432,7 @@ void App::scheduleLoggingConfigUpdate() {
       std::this_thread::sleep_for(std::chrono::minutes(1));
     }
   });
+#endif
 }
 
 void App::setupMetricsUpdaters() {
@@ -495,6 +516,7 @@ void App::close() {
   }
 #endif
 #ifdef RUSTAXA_ENABLE
+  config_update_executor_.stop();
   if (consensus_process_) {
     stopConsensus();
   }

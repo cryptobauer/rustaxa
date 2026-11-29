@@ -1,0 +1,27 @@
+[package]
+name = "rustaxa-config"
+version = "0.1.0"
+edition = "2024"
+publish = false
+links = "rustaxa_config"
+
+[dependencies]
+anyhow = "1.0.100"
+cxx = "1.0"
+ethereum-types = "0.16"
+hex = "0.4"
+libc = "0.2"
+k256 = { version = "0.13", features = ["ecdsa"] }
+rustaxa-types = { path = "../rustaxa-types" }
+rustaxa-vdf = { path = "../rustaxa-vdf" }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["raw_value"] }
+tempfile = "3"
+toml_edit = { version = "0.23.10", features = ["serde"] }
+zeroize = "1"
+
+[build-dependencies]
+cxx-build = "1.0"
+
+[features]
+production_integration_test = []

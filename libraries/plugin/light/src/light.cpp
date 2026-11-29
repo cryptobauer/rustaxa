@@ -10,6 +10,7 @@
 #ifdef RUSTAXA_ENABLE
 #include "consensus/consensus_application.hpp"
 #include "network/consensus_query.hpp"
+#include "rustaxa-config/src/lib.rs.h"
 #endif
 
 namespace taraxa::plugin {
@@ -245,6 +246,17 @@ Light::Light(std::shared_ptr<AppBase> app_, LightHistoryApi history_api)
     : Plugin(app_), history_api_(std::move(history_api)), history_(app()->getMutableConfig().light_node_history) {
   fillMissingLightHistoryApiCallbacks(history_api_, app_);
 }
+
+#ifdef RUSTAXA_ENABLE
+void Light::initSelected(const rustaxa::HostPlugins& options) {
+  auto node_addr = app()->getAddress();
+  LOG_OBJECTS_CREATE("light");
+  history_ = options.light_history;
+  state_db_pruning_ = options.state_db_pruning;
+  live_cleanup_ = options.live_cleanup;
+  app()->getMutableConfig().is_light_node = true;
+}
+#endif
 
 void Light::init(const boost::program_options::variables_map& opts) {
   auto node_addr = app()->getAddress();

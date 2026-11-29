@@ -106,11 +106,13 @@ void Config::InitLogging(addr_t const &node) {
     outputs.push_back(Config::OutputConfig());
   }
 
-  auto filter = [this, short_node_id_conf = node.abridged()](boost::log::attribute_value_set const &_set) {
+  // A log record can retain its filter while the host replaces the active profile.
+  auto filter = [channels = channels, verbosity = verbosity,
+                 short_node_id_conf = node.abridged()](boost::log::attribute_value_set const &_set) {
     if (channels.count(*_set[channel])) {
       if (short_node_id_conf == _set[short_node_id] || _set[short_node_id].empty()) {
         auto channel_name = _set[channel].get();
-        if (_set[severity] > channels.at(channel_name)) return false;
+        if (_set[severity] > static_cast<int16_t>(channels.at(channel_name))) return false;
         return true;
       }
     } else {
@@ -120,6 +122,10 @@ void Config::InitLogging(addr_t const &node) {
     return false;
   };
 
+  // Keep every registered sink available for cleanup if a later output fails.
+  console_sinks.reserve(outputs.size());
+  file_sinks.reserve(outputs.size());
+  logging_initialized_ = true;
   for (auto &output : outputs) {
     if (output.type == "console") {
       auto sink = boost::make_shared<log_sink<boost::log::sinks::text_ostream_backend>>();
@@ -138,17 +144,18 @@ void Config::InitLogging(addr_t const &node) {
         throw ConfigException("time_based_rotation not configured correctly" + output.time_based_rotation);
       auto sink = boost::log::add_file_log(
           boost::log::keywords::file_name = output.file_name,
+#ifdef RUSTAXA_ENABLE
+          // Reload can reopen the same file name while it contains earlier records.
+          boost::log::keywords::open_mode = std::ios_base::out | std::ios_base::app,
+#endif
           boost::log::keywords::rotation_size = output.rotation_size,
           boost::log::keywords::time_based_rotation =
               boost::log::sinks::file::rotation_at_time_point(stoi(v[0]), stoi(v[1]), stoi(v[2])),
           boost::log::keywords::max_size = output.max_size, boost::log::keywords::target = output.target);
+      file_sinks.push_back(sink);
       sink->set_filter(filter);
-
       sink->set_formatter(boost::log::aux::acquire_formatter(output.format));
       sink->locked_backend()->auto_flush(true);
-
-      boost::log::core::get()->add_sink(sink);
-      file_sinks.push_back(sink);
     }
 
     boost::log::add_common_attributes();
@@ -156,8 +163,6 @@ void Config::InitLogging(addr_t const &node) {
 
   boost::log::core::get()->set_exception_handler(boost::log::make_exception_handler<std::exception>(
       [](std::exception const &_ex) { std::cerr << "Exception from the logging library: " << _ex.what() << '\n'; }));
-
-  logging_initialized_ = true;
 }
 
 void Config::DeinitLogging() {

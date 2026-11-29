@@ -14,6 +14,7 @@ from web3 import Web3
 from web3.eth import Eth
 from web3.net import Net
 
+from common.node.settings import read_node_settings
 from common.util.wait import wait
 
 _localhost = '127.0.0.1'
@@ -34,7 +35,7 @@ class Node:
     @dataclass
     class ManagedProcessInitMode(InitMode):
         executable_path: str
-        clean_data = True
+        clean_data: bool = True
 
     @dataclass
     class RemoteInitMode(InitMode):
@@ -42,8 +43,7 @@ class Node:
 
     def __init__(self, cfg_file_path, wallet_file_path, genesis_file_path, mode: InitMode, default_w3_provider_type='http'):
         wallet_file_path, cfg_file_path, genesis_file_path = Path(wallet_file_path), Path(cfg_file_path), Path(genesis_file_path)
-        with open(cfg_file_path, mode="r") as f:
-            cfg = json.load(f)
+        cfg = read_node_settings(cfg_file_path)
         self._w3_by_type = {}
         self._proc = None
         self._launch_command = None
@@ -59,52 +59,11 @@ class Node:
         net_host = _localhost
         if isinstance(mode, Node.ManagedProcessInitMode):
             if mode.clean_data:
-                shutil.rmtree(self._data_path, ignore_errors=True)
-            os.makedirs(self._data_path, exist_ok=True)
-
-            datadir_cfg_file_path = Path(cfg["data_path"] + "/" + cfg_file_path.name)
-
-            shutil.copyfile(cfg_file_path, datadir_cfg_file_path)
-
-            datadir_wallet_file_path = Path(cfg["data_path"] + "/" + wallet_file_path.name)
-            shutil.copyfile(wallet_file_path, datadir_wallet_file_path)
-
-            datadir_genesis_file_path = Path(cfg["data_path"] + "/" + genesis_file_path.name)
-            # shutil.copyfile(genesis_file_path, datadir_genesis_file_path)
-
-            # add default chain config section in config file and add default account to it
-            config_result = subprocess.run(
-                [mode.executable_path, "--command", "config", "--config", datadir_cfg_file_path,
-                 "--wallet", datadir_wallet_file_path, "--genesis", datadir_genesis_file_path, "--chain-id", "0"],
-                check=False,
-            )
-            if config_result.returncode != 0:
-                raise RuntimeError(f"node config generation failed with exit code {config_result.returncode}")
-
-            with open(datadir_genesis_file_path, mode="r") as f:
-                genesis = json.load(f)
-                stake = int(genesis["dpos"]["validator_maximum_stake"], 16)
-                spendable_balance = int("0x1ffffffffffffff", 16)
-                genesis["initial_balances"] = {
-                    address: hex(stake + spendable_balance) for address, _ in _validator_identities
-                }
-                genesis["dpos"]["initial_validators"] = [
-                    {
-                        "address": address,
-                        "commission": "0x0",
-                        "delegations": {address: hex(stake)},
-                        "description": f"Taraxa integration validator {index}",
-                        "endpoint": "",
-                        "owner": address,
-                        "vrf_key": f"0x{vrf_key}",
-                    }
-                    for index, (address, vrf_key) in enumerate(_validator_identities, start=1)
-                ]
-            with open(datadir_genesis_file_path, mode="w") as f:
-                json.dump(genesis, f)
-
-            self._launch_command = [mode.executable_path, "--config", str(datadir_cfg_file_path),
-                                    "--wallet", str(datadir_wallet_file_path), "--genesis", str(datadir_genesis_file_path),
+                cfg_file_path, wallet_file_path, genesis_file_path = self._prepare_fresh_inputs(
+                    mode.executable_path, cfg_file_path, wallet_file_path, genesis_file_path
+                )
+            self._launch_command = [mode.executable_path, "--config", str(cfg_file_path),
+                                    "--wallet", str(wallet_file_path), "--genesis", str(genesis_file_path),
                                     "--data-dir", str(self._data_path)]
             self.start()
         elif isinstance(mode, Node.RemoteInitMode):
@@ -128,6 +87,53 @@ class Node:
         assert self._w3_by_type, "No API clients were created from the config - the node is barely testable"
         self.use_w3_provider(default_w3_provider_type)
         self._wait_until_listening()
+
+    def _prepare_fresh_inputs(self, executable, cfg_file_path, wallet_file_path, genesis_file_path):
+        """Create the custom five-validator genesis in a clean integration data directory."""
+        shutil.rmtree(self._data_path, ignore_errors=True)
+        os.makedirs(self._data_path, exist_ok=True)
+
+        datadir_cfg_file_path = self._data_path / cfg_file_path.name
+
+        shutil.copyfile(cfg_file_path, datadir_cfg_file_path)
+
+        datadir_wallet_file_path = self._data_path / wallet_file_path.name
+        shutil.copyfile(wallet_file_path, datadir_wallet_file_path)
+
+        datadir_genesis_file_path = self._data_path / genesis_file_path.name
+
+        # Generate the chain-zero genesis before adding the test validators.
+        config_result = subprocess.run(
+            [executable, "--command", "config", "--config", datadir_cfg_file_path,
+             "--wallet", datadir_wallet_file_path, "--genesis", datadir_genesis_file_path, "--chain-id", "0"],
+            check=False,
+        )
+        if config_result.returncode != 0:
+            raise RuntimeError(f"node config generation failed with exit code {config_result.returncode}")
+
+        with open(datadir_genesis_file_path, mode="r") as f:
+            genesis = json.load(f)
+            stake = int(genesis["dpos"]["validator_maximum_stake"], 16)
+            spendable_balance = int("0x1ffffffffffffff", 16)
+            genesis["initial_balances"] = {
+                address: hex(stake + spendable_balance) for address, _ in _validator_identities
+            }
+            genesis["dpos"]["initial_validators"] = [
+                {
+                    "address": address,
+                    "commission": "0x0",
+                    "delegations": {address: hex(stake)},
+                    "description": f"Taraxa integration validator {index}",
+                    "endpoint": "",
+                    "owner": address,
+                    "vrf_key": f"0x{vrf_key}",
+                }
+                for index, (address, vrf_key) in enumerate(_validator_identities, start=1)
+            ]
+        with open(datadir_genesis_file_path, mode="w") as f:
+            json.dump(genesis, f)
+
+        return datadir_cfg_file_path, datadir_wallet_file_path, datadir_genesis_file_path
 
     @property
     def crashed(self):

@@ -1,4 +1,7 @@
 fn main() {
+    let fixture_headers = std::env::var_os("CARGO_FEATURE_PRODUCTION_INTEGRATION_TEST")
+        .is_some()
+        .then_some("../../../tests/rust/consensus");
     cxx_build::bridges([
         "src/ffi.rs",
         "src/application_ffi.rs",
@@ -6,7 +9,7 @@ fn main() {
         "src/production_ffi.rs",
     ])
     .include("../../../libraries/core_libs/consensus/include")
-    .include("../rustaxa-native-config/include")
+    .includes(fixture_headers)
     .std("c++20")
     .flag("-fvisibility=hidden")
     .compile("rustaxa-bridge");
@@ -16,17 +19,16 @@ fn main() {
     // because it also contains generic CXX runtime support symbols.
     cxx_build::bridge("src/application_host_ffi.rs")
         .include("../../../libraries/core_libs/consensus/include")
-        .include("../rustaxa-native-config/include")
+        .includes(fixture_headers)
         .std("c++20")
         .flag("-fvisibility=hidden")
         .cargo_metadata(false)
         .compile("rustaxa_application_host_bridge");
 
-    if std::env::var_os("CARGO_FEATURE_PRODUCTION_INTEGRATION_TEST").is_some() {
+    if fixture_headers.is_some() {
         cxx_build::bridge("src/historical_fixture.rs")
-            .include("../../../tests/rust/consensus")
+            .includes(fixture_headers)
             .include("../../../libraries/core_libs/consensus/include")
-            .include("../rustaxa-native-config/include")
             .std("c++20")
             .flag("-fvisibility=hidden")
             .compile("rustaxa_historical_fixture");
@@ -40,8 +42,8 @@ fn main() {
     println!("cargo:rerun-if-env-changed=RUSTAXA_APPLICATION_HOST_BRIDGE_OUT");
     println!("cargo:rerun-if-changed=src/ffi.rs");
     println!("cargo:rerun-if-changed=src/production_ffi.rs");
-    println!("cargo:rerun-if-changed=../rustaxa-native-config/src/lib.rs");
-    println!("cargo:rerun-if-changed=../rustaxa-native-config/include/rustaxa/selected_production_config.hpp");
+    println!("cargo:rerun-if-changed=../rustaxa-config/src/lib.rs");
+    println!("cargo:rerun-if-changed=../../../tests/rust/consensus/rustaxa/selected_production_config.hpp");
     println!("cargo:rerun-if-changed=src/application_host_ffi.rs");
     println!("cargo:rerun-if-changed=src/historical_fixture.rs");
     println!("cargo:rerun-if-changed=../../../tests/rust/consensus/historical_state.hpp");

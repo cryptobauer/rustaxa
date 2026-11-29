@@ -9,13 +9,25 @@ use rlp::{DecoderError, Rlp, RlpStream};
 /// The sequence includes the gas estimate and matches the signing layout
 /// used by C++ `DagBlock::sha3(false)`.
 pub(crate) fn encode_dag_block_signing_payload(block: &DagBlock) -> Vec<u8> {
-    let mut stream = RlpStream::new_list(7);
+    encode_dag_block(block, false)
+}
+
+/// Encodes the canonical signed DAG block with its ordered hashes.
+pub fn encode_signed_dag_block(block: &DagBlock) -> Vec<u8> {
+    encode_dag_block(block, true)
+}
+
+fn encode_dag_block(block: &DagBlock, signed: bool) -> Vec<u8> {
+    let mut stream = RlpStream::new_list(if signed { 8 } else { 7 });
     stream.append(&block.pivot);
     stream.append(&block.level);
     stream.append(&block.timestamp);
     stream.append(&block.vdf);
     stream.append_list(&block.tips);
     stream.append_list(&block.transactions);
+    if signed {
+        stream.append(&block.signature.as_slice());
+    }
     stream.append(&block.gas_estimation);
     stream.out().to_vec()
 }

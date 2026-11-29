@@ -38,11 +38,11 @@ include a generated bridge header.
 
 | Metric | Exact budget |
 | --- | ---: |
-| `bridge_lines` | 3766 |
+| `bridge_lines` | 3746 |
 | `shim_lines` | 0 |
 | `cxx_functions` | 72 |
 | `cxx_callbacks` | 14 |
-| `cxx_carriers` | 90 |
+| `cxx_carriers` | 89 |
 | `cxx_handles` | 7 |
 | `shim_directories` | 0 |
 | `granular_flags` | 0 |
@@ -97,7 +97,7 @@ retain concrete state and prune consensus history through the production Rust st
 | `rust/crates/rustaxa-bridge/src/historical_fixture.rs` | Historical factory, storage transcript and two StateAPI recovery calls | Storage and StateAPI fixtures | External boundary | Delete as replacement parity tests take over. |
 | `rust/crates/rustaxa-bridge/src/network_ffi.rs` | Network handle, packets and transport effects | Network/tarcap and host ingress | External boundary | Remove when transport no longer uses the CXX client. |
 | `rust/crates/rustaxa-bridge/src/network.rs` | Canonical packet operations and typed transport effects/reports | Network/tarcap | External boundary | Keep canonical payloads, immutable peer facts, exact effects, and reports only. |
-| `rust/crates/rustaxa-bridge/src/production_ffi.rs` | Closed qualified application construction | Qualified native factory and offline runtime fixtures | Bootstrap/application boundary | Merge with the application root after complete node adoption; retain no service locator or caller-supplied state facts. |
+| `rust/crates/rustaxa-bridge/src/production_ffi.rs` | Open qualified state from the consumed startup input | Rust-selected daemon startup and offline fixtures | Bootstrap/application boundary | Remove when the daemon can open the Rust owner directly. |
 | `rust/crates/rustaxa-bridge/src/query.rs` | Bounded consensus query DTOs | Public-read clients | Public-client boundary | Delete a DTO with its last formatter; never expose private runtime state. |
 | `rust/crates/rustaxa-bridge/src/storage_admin.rs` | Light history pruning | Light plugin and storage tests | External boundary | Keep exact tasks only; never expose storage authority. |
 
@@ -141,6 +141,26 @@ retain concrete state and prune consensus history through the production Rust st
 
 ## Guarded Exceptions
 
+- The rustaxa-config host view supplies the Rust daemon settings to App, Network, RPC, and logging. The
+  `HostStartup` handle transfers a public view, ordered node keys to the private C++ peer and signing capability, and the consumed `ProductionStartup` to the Rust execution owner. Remove the host
+  view and node-key transfer when those consumers can use the native settings and signing
+  operations directly. The Rust-only WalletConfig constructor supplies public identities to App.
+  Network takes wallet zero from the capability for dev::p2p::Host. Delete the constructor
+  when App accepts native identities and the Network hook when P2P accepts a signer.
+  The release resolver retains VRF input in Rust through application startup.
+- C++ configuration projection lives in `tests/rust/consensus`. The historical StateAPI
+  fixture uses the bootstrap projection. The offline parity oracle and C++ node fixtures
+  use `selectFixtureConfig`, and fixtures that open a node pass VRF bytes through
+  `import_fixture_startup`. The `production_integration_test` feature supplies the borrowed
+  key carrier and C++ selection type. Remove each fixture adapter when its last test uses the
+  native startup route or has equivalent coverage at its Rust owner.
+- App passes the selected RPC and Light options to the active plugins after the production
+  snapshot has been taken. Remove the typed host options when Rust owns the plugin services.
+  The App logging worker retains the rustaxa-config reload handle and swaps sinks only after
+  a complete TOML logging selection succeeds. Remove this adapter when Rust owns the sinks.
+- The existing offline fixture disk interface exports the public bootstrap description for
+  configuration parity. Remove the description operation when rustaxa-config tests cover the
+  supported chain inputs and the live caller verifies the host projection.
 - `consensus_application_run_storage_conformance_v1` is test-only while differential storage conformance requires the
   versioned historical-fixture transcript.
 - The upstream-owned StateAPI declaration/implementation contains exact concrete-root marker, projection, commit,
@@ -173,7 +193,7 @@ table. Delete its row in the same change that deletes the surface.
 At the start of the review, the guard counted 4,490 Rust bridge lines, 72 functions exported from Rust, 120 carriers and seven opaque handles.
 Its zero shim-line result applies to the consensus shim directory. The network facade alone has 1,192 C++
 implementation lines and a 655-line header. The 30 Rust-mode tarcap handler headers and sources add 1,771 lines.
-The guard also excludes the native-config crate and counts direct generated-header consumers only. Track release
+The guard also excludes the rustaxa-config crate and counts direct generated-header consumers only. Track release
 exports, test-only exports, reverse C++ calls and handwritten adapter lines on both sides when measuring a change.
 
 | Order | Change | What can be removed | Required evidence |

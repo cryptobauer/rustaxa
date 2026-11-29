@@ -11,6 +11,8 @@ THIS_DIR = Path(__file__).parent
 
 
 def pytest_addoption(parser):
+    parser.addoption("--node-config-format", choices=("toml", "json"), default="toml",
+                     help="Use toml for the Rust daemon or json for the C++ reference.")
     for field in dataclasses.fields(TestConfig):
         required = field.default == dataclasses.MISSING
         parser.addoption(f"--{field.name}",
@@ -30,9 +32,13 @@ def test_cfg(pytestconfig):
 
 
 @pytest.fixture(scope="session")
-def default_node_configs():
+def default_node_configs(pytestconfig):
     basedir = THIS_DIR.parent.joinpath("config")
-    return [(basedir.joinpath(f"config{i + 1}.json"), basedir.joinpath(f"wallet{i + 1}.json"), basedir.joinpath(f"genesis{i + 1}.json")) for i in range(5)]
+    extension = pytestconfig.getoption("node_config_format")
+    return [
+        (basedir / f"config{i}.{extension}", basedir / f"wallet{i}.json", basedir / f"genesis{i}.json")
+        for i in range(1, 6)
+    ]
 
 
 @pytest.fixture()

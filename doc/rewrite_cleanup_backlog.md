@@ -12,7 +12,7 @@ Six subagents reviewed the categories below. The lead inventoried the two Git tr
 | --- | --- | ---: |
 | A | Consensus crate outside its FinalChain source subtree, including application, DAG, networking, PBFT and votes | 580 |
 | B | FinalChain source subtree and storage crate, including state, projections, persistence and recovery | 379 |
-| C | EVM, execution, types, VDF and native-config crates, including their fixtures | 214 |
+| C | EVM, execution, types, VDF and rustaxa-config crates, including their fixtures | 214 |
 | D | Rust bridge and native C++ sources, headers, plugins and runtime boundaries | 166 |
 | E | Build, workspace, CI, hooks, tests outside the crates, packaging, development container and gitlinks | 69 |
 | F | Roadmaps, instructions, agent roles and tracked documentation | 17 |

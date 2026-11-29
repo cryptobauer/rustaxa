@@ -1,0 +1,55 @@
+data_path = ""
+final_chain_cache_in_blocks = 5
+report_malicious_behaviour = true
+
+[network]
+listen_ip = "0.0.0.0"
+listen_port = 10002
+transaction_interval_ms = 100
+ideal_peer_count = 15
+max_peer_count = 30
+sync_level_size = 25
+packets_processing_threads = 14
+peer_blacklist_timeout = 600
+deep_syncing_threshold = 50
+
+[[network.boot_nodes]]
+ip = "boot-node-0.devnet.taraxa.io"
+port = 10002
+id = "fdcf4c860d9bb1f17608cbf2dd10ac3ae8d0ba41aa20b3e43fb85a72617a356f8609475d68b44e25dd508a0e5b36da75e7ae9aaf93360f4f002464d1d75fd353"
+
+[[network.boot_nodes]]
+ip = "boot-node-1.devnet.taraxa.io"
+port = 10002
+id = "5dad63f090ab5b5960dfd33b2deed974fd2e058b2af47b3d1a4682a192a47880f7b1de9aa6c80758aaabb40972a196634774373be27e0bdc52572194ad57acc2"
+
+[[network.boot_nodes]]
+ip = "boot-node-2.devnet.taraxa.io"
+port = 10002
+id = "8a919928e2ee8908d3ef7cf49f245b79d228a86fd2c1c0b8c687007e62b5777aff11e748d0b29fcebd321780ce9e0544717a4c221271252a66bd50b3db6eb532"
+
+[network.rpc]
+http_port = 7777
+ws_port = 8777
+
+[network.graphql]
+http_port = 9777
+ws_port = 6777
+
+[network.prometheus]
+listen_port = 8888
+polling_interval_ms = 1000
+
+[network.ddos_protection]
+vote_accepting_periods = 5
+vote_accepting_rounds = 5
+vote_accepting_steps = 0
+log_packets_stats = true
+packets_stats_time_period_ms = 60000
+peer_max_packets_processing_time_us = 10000000
+peer_max_packets_queue_size_limit = 100000
+max_packets_queue_size = 100
+
+[db_config]
+db_snapshot_each_n_pbft_block = 10000
+db_max_snapshots = 5

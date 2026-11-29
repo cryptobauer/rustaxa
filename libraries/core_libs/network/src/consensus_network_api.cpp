@@ -157,11 +157,13 @@ class ConsensusNetworkApi::Impl final {
   Impl(SharedConsensusApplication consensus_application, ConsensusNetworkObservers observers, BoundRoot)
       : api(rustaxa::create_consensus_network_api(consensus_application->service())),
         query(consensus_application->queryClient()),
+        host_keys(consensus_application->hostKeys()),
         observers(std::move(observers)) {}
 
  public:
   rust::Box<rustaxa::BridgeConsensusNetworkApi> api;
   taraxa::net::ConsensusQueryClient query;
+  std::shared_ptr<const HostNodeKeys> host_keys;
   ConsensusNetworkObservers observers;
   std::mutex lanes_mutex;
   std::unordered_map<uint32_t, std::unique_ptr<std::mutex>> lane_execution_mutexes;
@@ -858,14 +860,14 @@ bool ConsensusNetworkApi::submitSlashingTransaction(size_t wallet_index, const s
                                                     const std::array<uint8_t, 32>& value_bytes, uint64_t gas_limit,
                                                     const std::vector<uint8_t>& call_data,
                                                     const FullNodeConfig& config) {
-  const auto& wallet = config.wallets[wallet_index];
+  const auto& key = impl_->host_keys ? impl_->host_keys->keys_.at(wallet_index) : config.wallets.at(wallet_index).node_secret;
   const auto nonce = dev::fromBigEndian<u256>(dev::bytes(nonce_bytes.begin(), nonce_bytes.end()));
   const auto value = dev::fromBigEndian<u256>(dev::bytes(value_bytes.begin(), value_bytes.end()));
   const addr_t contract(contract_address.data(), addr_t::ConstructFromPointer);
   const auto gas_price_bytes = rustaxa::consensus_network_transaction_gas_price_bid(*impl_->api);
   const auto gas_price = dev::fromBigEndian<u256>(dev::bytes(gas_price_bytes.begin(), gas_price_bytes.end()));
   const auto transaction = std::make_shared<Transaction>(nonce, value, gas_price, gas_limit, call_data,
-                                                         wallet.node_secret, contract, config.genesis.chain_id);
+                                                         key, contract, config.genesis.chain_id);
   const auto submission = rustaxa::consensus_network_submit_transaction(*impl_->api, toRustBytes(transaction->rlp()));
   return submission.accepted;
 }

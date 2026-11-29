@@ -1,8 +1,12 @@
-#include <boost/program_options.hpp>
+#include <boost/exception/diagnostic_information.hpp>
 
 #include "app/app.hpp"
+#ifdef RUSTAXA_ENABLE
+#include "app/production_consensus_application.hpp"
+#else
 #include "cli/config.hpp"
 #include "cli/tools.hpp"
+#endif
 #include "common/config_exception.hpp"
 #include "common/init.hpp"
 #include "plugin/light.hpp"
@@ -13,29 +17,34 @@ using namespace taraxa;
 int main(int argc, char* argv[]) {
   static_init();
 
+#ifndef RUSTAXA_ENABLE
   if (!checkDiskSpace(cli::tools::getTaraxaDataDefaultDir(), 512)) {
     std::cerr << "Insufficient disk space" << std::endl;
     return 1;
   }
+#endif
   try {
     {
       auto app = std::make_shared<App>();
 
+#ifdef RUSTAXA_ENABLE
+      app->addAvailablePlugin(std::make_shared<plugin::Rpc>(app));
+      app->addAvailablePlugin(std::make_shared<plugin::Light>(app));
+      if (runNodeCommand(*app, argc, argv)) app->start();
+#else
       {
         cli::Config cli_conf;
         app->registerPlugin<plugin::Rpc>(cli_conf);
         app->registerPlugin<plugin::Light>(cli_conf);
-
-        cli_conf.parseProcessCommandLine(argc, argv, app->registeredPlugins());
-
+        std::vector<const char*> arguments(argv, argv + argc);
+        cli_conf.parseCommandLine(argc, arguments.data(), app->registeredPlugins());
         if (cli_conf.nodeConfigured()) {
-          for (const auto& plugin : cli_conf.getEnabledPlugins()) {
-            app->enablePlugin(plugin);
-          }
+          for (const auto& plugin : cli_conf.getEnabledPlugins()) app->enablePlugin(plugin);
           app->init(cli_conf);
           app->start();
         }
       }
+#endif
 
       if (app->isStarted()) {
         std::cout << "Taraxa node started" << std::endl;

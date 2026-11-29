@@ -1,3 +1,5 @@
+#pragma once
+
 #include <libweb3jsonrpc/ModularServer.h>
 
 #include "common/thread_pool.hpp"
@@ -22,6 +24,9 @@ class Rpc : public Plugin {
   std::string name() const override { return "RPC"; }
   std::string description() const override { return "Includes http, ws and graphql APIs"; }
 
+#ifdef RUSTAXA_ENABLE
+  void initSelected(const rustaxa::HostPlugins& options) override;
+#endif
   void init(const boost::program_options::variables_map& options) override;
   void addOptions(boost::program_options::options_description& command_line_options) override;
 

@@ -101,7 +101,7 @@ impl BoundConsensusApplication {
     /// read-only restore path cannot retrieve or upgrade to this capability.
     #[doc(hidden)]
     pub fn restore_existing_for_execution_owner(
-        selected: &rustaxa_native_config::SelectedProductionConfig,
+        selected: &rustaxa_config::SelectedProductionConfig,
         storage: Arc<Storage>,
         owner: Arc<ApplicationOwner>,
         schedule: PbftExecutionSchedule,

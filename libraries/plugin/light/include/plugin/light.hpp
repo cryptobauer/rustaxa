@@ -1,3 +1,5 @@
+#pragma once
+
 #include <functional>
 #include <optional>
 
@@ -39,6 +41,9 @@ class Light : public Plugin {
   std::string name() const override { return "light"; }
   std::string description() const override { return "Light node plugin"; }
 
+#ifdef RUSTAXA_ENABLE
+  void initSelected(const rustaxa::HostPlugins& options) override;
+#endif
   void init(const boost::program_options::variables_map& options) override;
   void addOptions(boost::program_options::options_description& command_line_options) override;
 

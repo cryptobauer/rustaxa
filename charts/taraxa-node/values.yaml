@@ -21,7 +21,11 @@ config:
   network: "100"
   extraArgs: []
 
-  nodeConfig: {}
+  # Use TOML to override generated settings. A role's nodeConfig takes precedence.
+  # nodeConfig: |
+  #   [network.rpc]
+  #   threads_num = 4
+  nodeConfig: ""
   
   # Default keys, VRFs and address for kube testing
   node:
@@ -92,7 +96,7 @@ node:
   args:
     - "taraxad"
     - "--config"
-    - "/root/.taraxa/conf_taraxa.json"
+    - "/root/.taraxa/config.toml"
     - "--genesis"
     - "/root/.taraxa/genesis_taraxa.json"
     - "--wallet"
@@ -260,7 +264,7 @@ consensusnode:
   args:
     - "taraxad"
     - "--config"
-    - "/root/.taraxa/conf_taraxa.json"
+    - "/root/.taraxa/config.toml"
     - "--genesis"
     - "/root/.taraxa/genesis_taraxa.json"
     - "--wallet"
@@ -317,7 +321,7 @@ consensusnodeLight:
   args:
     - "taraxad"
     - "--config"
-    - "/root/.taraxa/conf_taraxa.json"
+    - "/root/.taraxa/config.toml"
     - "--genesis"
     - "/root/.taraxa/genesis_taraxa.json"
     - "--wallet"

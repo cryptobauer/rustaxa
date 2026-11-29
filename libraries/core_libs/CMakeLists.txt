@@ -2,11 +2,6 @@ add_subdirectory(network/rpc)
 
 file(GLOB_RECURSE CONSENSUS_HEADERS ${CMAKE_CURRENT_SOURCE_DIR}/consensus/*.hpp)
 file(GLOB_RECURSE CONSENSUS_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/consensus/*.cpp)
-if(RUSTAXA_ENABLE)
-  list(APPEND CONSENSUS_SOURCES
-       ${CMAKE_CURRENT_SOURCE_DIR}/consensus/src/application/native_config_projection.cpp)
-  list(REMOVE_DUPLICATES CONSENSUS_SOURCES)
-endif()
 list(FILTER CONSENSUS_HEADERS EXCLUDE REGEX "/shims/")
 list(FILTER CONSENSUS_SOURCES EXCLUDE REGEX "/shims/")
 if(RUSTAXA_ENABLE)
@@ -203,7 +198,6 @@ endif()
 
 if(RUSTAXA_ENABLE)
     target_link_libraries(core_libs PUBLIC rustaxa-bridge RocksDB::rocksdb)
-    target_include_directories(core_libs PUBLIC ${PROJECT_SOURCE_DIR}/rust/crates/rustaxa-native-config/include)
 endif()
 
 install(TARGETS core_libs

@@ -13,7 +13,7 @@ use crate::{
 };
 use anyhow::Result;
 use ethereum_types::{H256, U256};
-use rustaxa_native_config::*;
+use rustaxa_config::*;
 
 pub fn application_bootstrap_from_selected(
     source: &SelectedProductionConfig,
@@ -153,7 +153,7 @@ pub fn application_bootstrap_from_bridge(
 }
 
 use crate::ConsensusFinalChainConfig;
-use rustaxa_native_config as rustaxa_ffi;
+use rustaxa_config as rustaxa_ffi;
 
 fn genesis_account_from_ffi(
     account: rustaxa_ffi::GenesisAccount,
@@ -337,4 +337,88 @@ pub fn genesis_validators_from_ffi(
             }
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+
+    #[test]
+    fn qualified_toml_selection_converts_to_consensus_and_final_chain() {
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../tests/py/fixtures/node_configuration");
+        let work = tempfile::tempdir().unwrap();
+        let wallet_path = work.path().join("wallet.json");
+        let node_secret = "55".repeat(32);
+        let vrf_secret =
+            "01".repeat(32) + "8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c";
+        std::fs::write(
+            &wallet_path,
+            serde_json::json!({"node_secret": node_secret, "vrf_secret": vrf_secret}).to_string(),
+        )
+        .unwrap();
+        let mut args = [
+            format!(
+                "--config={}",
+                fixture.join("qualified_devnet.toml").display()
+            ),
+            format!(
+                "--genesis={}",
+                fixture.join("qualified_devnet_genesis.json").display()
+            ),
+            format!("--wallet={}", wallet_path.display()),
+            "--data-dir=data".into(),
+        ];
+        let mut resolved = resolve_existing_node(
+            &mut args,
+            "default",
+            32,
+            StartupVersion {
+                schema_major: 1,
+                schema_minor: 2,
+                major: 1,
+                minor: 14,
+                patch: 1,
+                network: 6,
+            },
+        )
+        .unwrap();
+        let (selected, concrete_path, _) = resolved.take_production_startup().unwrap().into_parts();
+        let actual = application_bootstrap_from_selected(&selected).unwrap();
+        assert_eq!(concrete_path, Path::new("data/db/state_db"));
+        assert_eq!(actual.storage_path, Path::new("data/db"));
+        assert_eq!((actual.schema_major, actual.schema_minor), (1, 2));
+        assert_eq!(
+            actual.storage_genesis_hash,
+            "628505891f49001b9fc0f8d839b2aa86f3d7ded66ff1add1ca05b03a5e4bac69"
+                .parse::<H256>()
+                .unwrap()
+        );
+        assert_eq!(
+            actual.consensus.dag_transaction.dag.genesis_hash,
+            "0293a327b63d1b3233b82ca658540f6bafa2904058f30973fa9adbea65359921"
+                .parse::<H256>()
+                .unwrap()
+        );
+        assert_eq!(
+            actual.consensus.pbft.network_identity.genesis_hash,
+            actual.storage_genesis_hash.0
+        );
+        assert_eq!(
+            actual.consensus.maximum_transaction_gas,
+            selected.transaction_max_gas()
+        );
+        assert_eq!(
+            actual
+                .consensus
+                .dag_transaction
+                .transaction
+                .gas_pricer_config
+                .minimum_price,
+            U256::from(selected.transaction_min_gas_price())
+        );
+        assert_eq!(actual.consensus.signing_identities.len(), 1);
+        assert_eq!(actual.consensus.signing_identities[0].wallet_index, 0);
+    }
 }

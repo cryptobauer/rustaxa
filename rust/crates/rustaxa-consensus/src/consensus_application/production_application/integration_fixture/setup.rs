@@ -5,7 +5,7 @@ use super::*;
 /// Builds only a disposable historical fixture from an actual native selection.
 /// The production loader must close and reopen these stores after this call.
 pub fn prepare_disposable_native_fixture(
-    selected: &rustaxa_native_config::SelectedProductionConfig,
+    selected: &rustaxa_config::SelectedProductionConfig,
 ) -> Result<String> {
     let mut preparation =
         crate::production_bootstrap::application_bootstrap_from_selected(selected)?;
@@ -79,7 +79,7 @@ pub fn prepare_disposable_native_fixture(
 }
 
 pub fn signed_fixture_transaction(
-    selected: &rustaxa_native_config::SelectedProductionConfig,
+    selected: &rustaxa_config::SelectedProductionConfig,
     secret: [u8; 32],
     nonce: u64,
 ) -> Result<Vec<u8>> {
@@ -95,7 +95,7 @@ pub fn signed_fixture_transaction(
 }
 
 pub fn signed_fixture_bridge_creation(
-    selected: &rustaxa_native_config::SelectedProductionConfig,
+    selected: &rustaxa_config::SelectedProductionConfig,
     secret: [u8; 32],
 ) -> Result<Vec<u8>> {
     // The getter returns the block timestamp. The system sender writes slot zero.
@@ -108,7 +108,7 @@ pub fn signed_fixture_bridge_creation(
 }
 
 fn sign_fixture_transaction(
-    selected: &rustaxa_native_config::SelectedProductionConfig,
+    selected: &rustaxa_config::SelectedProductionConfig,
     secret: [u8; 32],
     nonce: u64,
     gas: u64,

@@ -1,6 +1,6 @@
 #include "historical_application.hpp"
 
-#include "consensus/native_config_projection.hpp"
+#include "native_config_projection.hpp"
 
 namespace taraxa {
 namespace {

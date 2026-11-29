@@ -15,6 +15,12 @@
 #include "logger/logger.hpp"
 #include "plugin/plugin.hpp"
 
+#ifdef RUSTAXA_ENABLE
+namespace rustaxa {
+struct HostStartup;
+}
+#endif
+
 namespace taraxa {
 
 class Plugin;
@@ -24,6 +30,7 @@ class GasPricer;
 #ifdef RUSTAXA_ENABLE
 class ConsensusApplication;
 class ConsensusProcess;
+struct SelectedHostLogging;
 #endif
 
 class App : public std::enable_shared_from_this<App>, public AppBase {
@@ -35,7 +42,14 @@ class App : public std::enable_shared_from_this<App>, public AppBase {
   App(App&&) = delete;
   App& operator=(const App&) = delete;
   App& operator=(App&&) = delete;
+#ifndef RUSTAXA_ENABLE
   void init(const cli::Config& cli_conf);
+#else
+  void configureLogging(rustaxa::HostStartup& startup, const addr_t& node);
+  // Start the C++ host with the public view and the already qualified Rust owner.
+  void initSelected(FullNodeConfig settings, const h256& genesis_hash,
+                    std::shared_ptr<ConsensusApplication> application);
+#endif
   void start();
   FullNodeConfig& getMutableConfig() { return conf_; }
   const FullNodeConfig& getConfig() const { return conf_; }
@@ -119,6 +133,7 @@ class App : public std::enable_shared_from_this<App>, public AppBase {
   void scheduleLoggingConfigUpdate();
 
  private:
+  void initHost(const h256& genesis_hash);
   std::shared_ptr<util::ThreadPool> subscription_pool_ = std::make_shared<util::ThreadPool>(1);
   util::ThreadPool config_update_executor_{1};
 
@@ -130,6 +145,8 @@ class App : public std::enable_shared_from_this<App>, public AppBase {
 #ifdef RUSTAXA_ENABLE
   std::shared_ptr<ConsensusApplication> consensus_application_;
   std::unique_ptr<ConsensusProcess> consensus_process_;
+  std::shared_ptr<SelectedHostLogging> selected_logging_;
+  void updateSelectedLogging();
 #endif
 #ifndef RUSTAXA_ENABLE
   std::shared_ptr<DagManager> dag_mgr_;

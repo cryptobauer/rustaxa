@@ -57,7 +57,15 @@ auto g_secret = Lazy([] {
 });
 auto g_signed_trx_samples = Lazy([] { return samples::createSignedTrxSamples(0, NUM_TRX, g_secret); });
 
-struct NetworkTest : public NodesTest {};
+struct NetworkTest : public NodesTest {
+  std::vector<FullNodeConfig> make_app_node_cfgs(size_t count, size_t validators, uint speed) {
+    auto configs = make_node_cfgs(count, validators, speed);
+#ifdef RUSTAXA_ENABLE
+    for (const auto& config : configs) prepareApplicationFixture(TestConfig(config));
+#endif
+    return configs;
+  }
+};
 
 #ifdef RUSTAXA_ENABLE
 TEST(ConsensusHostPortsTest, processClocksExposeMonotonicAndUnixDomains) {
@@ -135,7 +143,7 @@ TEST_F(NetworkTest, pillar_vote_rebroadcast_resends_vote_known_to_peer) {
 // is successful. Once restored from the file it is able to reestablish
 // connections even with boot nodes down
 TEST_F(NetworkTest, save_network) {
-  auto node_cfgs = make_node_cfgs(3, 0, 20);
+  auto node_cfgs = make_app_node_cfgs(3, 0, 20);
   std::filesystem::remove_all(node_cfgs[0].net_file_path());
   std::filesystem::remove_all(node_cfgs[1].net_file_path());
   std::filesystem::remove_all(node_cfgs[2].net_file_path());
@@ -624,7 +632,7 @@ TEST_F(NetworkTest, node_sync) {
 // chain on the other end is the same
 #ifdef RUSTAXA_ENABLE
 TEST_F(NetworkTest, rust_mode_consensus_lifecycle_and_pbft_sync_via_query_client) {
-  auto node_cfgs = make_node_cfgs(2, 1, 20);
+  auto node_cfgs = make_app_node_cfgs(2, 1, 20);
   auto node1 = create_nodes({node_cfgs[0]}, true /*start*/).front();
 
   EXPECT_HAPPENS({30s, 100ms},
@@ -658,7 +666,7 @@ TEST_F(NetworkTest, rust_mode_consensus_lifecycle_and_pbft_sync_via_query_client
 }
 
 TEST_F(NetworkTest, rust_mode_transaction_proposal_and_peer_sync_use_native_application_root) {
-  auto nodes = launch_nodes(make_node_cfgs(2, 1, 20));
+  auto nodes = launch_nodes(make_app_node_cfgs(2, 1, 20));
   ASSERT_TRUE(wait_connect(nodes));
 
   TransactionClient client(nodes[0]);
@@ -674,7 +682,7 @@ TEST_F(NetworkTest, rust_mode_transaction_proposal_and_peer_sync_use_native_appl
 }
 
 TEST_F(NetworkTest, rust_mode_app_teardown_preserves_escaped_consensus_root_queries) {
-  const auto node_cfg = make_node_cfgs(1, 1, 20).front();
+  const auto node_cfg = make_app_node_cfgs(1, 1, 20).front();
   auto node = create_node(node_cfg, false /*start*/);
   auto application = node->getConsensusApplication();
   std::weak_ptr<ConsensusApplication> weak_application = application;

@@ -13,13 +13,30 @@
 #include "transaction/transaction.hpp"
 
 namespace rustaxa {
-class NativeSelectedProductionConfig;
+struct ProductionStartup;
 }  // namespace rustaxa
 
 namespace taraxa {
 
 struct FullNodeConfig;
 class DagBlock;
+class ConsensusSignerPort;
+class Network;
+namespace network {
+class ConsensusNetworkApi;
+}
+
+/** Private node keys for the C++ peer host, digest signer, and slashing executor. */
+class HostNodeKeys final {
+ public:
+  explicit HostNodeKeys(std::vector<dev::Secret> keys) : keys_(std::move(keys)) {}
+
+ private:
+  friend class ConsensusSignerPort;
+  friend class Network;
+  friend class network::ConsensusNetworkApi;
+  const std::vector<dev::Secret> keys_;
+};
 
 /**
  * Stable public result for one native transaction-submission operation.
@@ -68,7 +85,8 @@ struct ConsensusRuntimeStatus {
 class ConsensusApplication final {
  public:
   /** Takes exclusive ownership of a fully restored native application root. */
-  explicit ConsensusApplication(rust::Box<rustaxa::BridgeConsensusApplication> service);
+  explicit ConsensusApplication(rust::Box<rustaxa::BridgeConsensusApplication> service,
+                                std::shared_ptr<const HostNodeKeys> host_keys = {});
   ~ConsensusApplication();
 
   ConsensusApplication(const ConsensusApplication&) = delete;
@@ -81,6 +99,9 @@ class ConsensusApplication final {
 
   /** Returns the root-bound public query client without exposing native services. */
   ConsensusQueryClient queryClient() const noexcept { return query_client_; }
+
+  /** Returns the private signing input capability for named C++ host consumers. */
+  const std::shared_ptr<const HostNodeKeys>& hostKeys() const noexcept { return host_keys_; }
 
   /** Subscribable best-effort notification emitted after a native transaction commit requests public observation. */
   const auto& transactionObserved() const noexcept { return transaction_observed_; }
@@ -146,6 +167,7 @@ class ConsensusApplication final {
 
   rust::Box<rustaxa::BridgeConsensusApplication> service_;
   ConsensusQueryClient query_client_;
+  std::shared_ptr<const HostNodeKeys> host_keys_;
   util::event::Event<ConsensusApplication, trx_hash_t> transaction_observed_;
   util::event::Event<ConsensusApplication, std::shared_ptr<DagBlock>> dag_block_observed_;
   util::event::Event<ConsensusApplication, pillar_chain::PillarBlockData> pillar_block_observed_;
@@ -154,8 +176,8 @@ class ConsensusApplication final {
 
 using SharedConsensusApplication = std::shared_ptr<ConsensusApplication>;
 
-/** Builds the sole native application root from immutable node configuration. */
-rust::Box<rustaxa::BridgeConsensusApplication> openProductionConsensusApplication(
-    std::unique_ptr<rustaxa::NativeSelectedProductionConfig> selected, const FullNodeConfig& config);
+/** Consumes Rust-selected startup inputs and opens the qualified owner. */
+rust::Box<rustaxa::BridgeConsensusApplication> openSelectedProductionApplication(
+    rust::Box<rustaxa::ProductionStartup> startup);
 
 }  // namespace taraxa

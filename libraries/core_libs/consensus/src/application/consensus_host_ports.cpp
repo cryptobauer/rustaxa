@@ -28,15 +28,9 @@
 
 namespace taraxa {
 
-rust::Box<rustaxa::BridgeConsensusApplication> openProductionConsensusApplication(
-    std::unique_ptr<rustaxa::NativeSelectedProductionConfig> selected, const FullNodeConfig& config) {
-  std::vector<rustaxa::BorrowedVrfKey> keys;
-  keys.reserve(config.wallets.size());
-  std::ranges::transform(config.wallets, std::back_inserter(keys), [](const WalletConfig& wallet) {
-    return rustaxa::BorrowedVrfKey{{wallet.vrf_secret.data(), wallet.vrf_secret.size}};
-  });
-  return rustaxa::create_production_application(
-      std::move(selected), rust::String((config.db_path / "state_db").string()), {keys.data(), keys.size()});
+rust::Box<rustaxa::BridgeConsensusApplication> openSelectedProductionApplication(
+    rust::Box<rustaxa::ProductionStartup> startup) {
+  return rustaxa::create_production_application(std::move(startup));
 }
 
 }  // namespace taraxa
@@ -129,26 +123,32 @@ uint64_t ConsensusProcessPort::consensusUnixTimeSeconds() const {
 
 class ConsensusSignerPort::Impl final {
  public:
-  explicit Impl(const FullNodeConfig& config) {
-    keys.reserve(config.wallets.size());
-    std::ranges::transform(config.wallets, std::back_inserter(keys), &WalletConfig::node_secret);
-  }
+  explicit Impl(std::shared_ptr<const HostNodeKeys> host_keys) : host_keys(std::move(host_keys)) {}
 
-  std::vector<dev::Secret> keys;
+  std::shared_ptr<const HostNodeKeys> host_keys;
 };
 
-ConsensusSignerPort::ConsensusSignerPort(const FullNodeConfig& config) : impl_(std::make_unique<Impl>(config)) {}
+ConsensusSignerPort::ConsensusSignerPort(const FullNodeConfig& config, std::shared_ptr<const HostNodeKeys> host_keys) {
+  if (!host_keys) {
+    std::vector<dev::Secret> legacy_keys;
+    legacy_keys.reserve(config.wallets.size());
+    std::ranges::transform(config.wallets, std::back_inserter(legacy_keys), &WalletConfig::node_secret);
+    host_keys = std::make_shared<HostNodeKeys>(std::move(legacy_keys));
+  }
+  impl_ = std::make_unique<Impl>(std::move(host_keys));
+}
 ConsensusSignerPort::~ConsensusSignerPort() = default;
 
 rustaxa::HostSignReport ConsensusSignerPort::consensusSignDigest(const rustaxa::HostSignRequest& request) const {
-  if (request.wallet_index >= impl_->keys.size()) {
+  const auto& keys = impl_->host_keys->keys_;
+  if (request.wallet_index >= keys.size()) {
     return failedReport<rustaxa::HostSignReport>(request.effect_id, "SIGNER_WALLET_INDEX_OUT_OF_RANGE");
   }
 
   rustaxa::HostSignReport report{};
   report.effect_id = request.effect_id;
   const auto digest = dev::h256(request.digest.data(), dev::h256::ConstructFromPointer);
-  report.signature = toRustBytes(dev::sign(impl_->keys[request.wallet_index], digest).asBytes());
+  report.signature = toRustBytes(dev::sign(keys[request.wallet_index], digest).asBytes());
   report.succeeded = true;
   return report;
 }
@@ -343,7 +343,8 @@ class ConsensusProcess::Impl final {
   enum class LifecycleState : uint8_t { kStopped, kRunning };
 
   Impl(std::shared_ptr<ConsensusApplication> application, const FullNodeConfig& config)
-      : application(std::move(application)), process(this->application), signer(config) {
+      : application(std::move(application)), process(this->application),
+        signer(config, this->application ? this->application->hostKeys() : nullptr) {
     if (!this->application) {
       throw std::invalid_argument("ConsensusProcess requires ConsensusApplication");
     }

@@ -1,0 +1,144 @@
+{
+  "chain_id": 843,
+  "dag": {
+    "block_proposer": {
+      "shard": "0x1"
+    },
+    "gas_limit": "0x1908b100"
+  },
+  "dag_genesis_block": {
+    "level": "0x0",
+    "pivot": "0x0000000000000000000000000000000000000000000000000000000000000000",
+    "sig": "0xb7e22d46c1ba94d5e8347b01d137b5c428fcbbeaf0a77fb024cbbf1517656ff00d04f7f25be608c321b0d7483c402c294ff46c49b265305d046a52236c0a363701",
+    "timestamp": "0x652e75c3",
+    "tips": [],
+    "transactions": [],
+    "trx_estimations": "0x0"
+  },
+  "dpos": {
+    "blocks_per_year": "0x820deb",
+    "commission_change_delta": "0x0",
+    "commission_change_frequency": "0x0",
+    "dag_proposers_reward": "0x32",
+    "delegation_delay": "0x1",
+    "delegation_locking_period": "0x5",
+    "eligibility_balance_threshold": "0xd3c21bcecceda1000000",
+    "initial_validators": [
+      {
+        "address": "0xdb2430b4e9ac14be6554d3942822be74811a1af9",
+        "commission": "0x0",
+        "delegations": {
+          "0x7e4aa664f71de4e9d0b4a6473d796372639bdcde": "0xd3c21bcecceda1000000"
+        },
+        "description": "Taraxa devnet validator 1",
+        "endpoint": "",
+        "owner": "0xdb2430b4e9ac14be6554d3942822be74811a1af9",
+        "vrf_key": "0x15364c8c62b72f2633a17b0b03c270b8fbae19c10cd130e28c128917b08f6bd6"
+      },
+      {
+        "address": "0xae72a48c1a36bd18af168541c53037965d26e4a8",
+        "commission": "0x0",
+        "delegations": {
+          "0x7e4aa664f71de4e9d0b4a6473d796372639bdcde": "0xd3c21bcecceda1000000"
+        },
+        "description": "Taraxa devnet validator 1",
+        "endpoint": "",
+        "owner": "0xae72a48c1a36bd18af168541c53037965d26e4a8",
+        "vrf_key": "0x931f5e7db07c9969e438db7e287eabbaaca49ca414f5f3a402ea6997ade40081"
+      }
+    ],
+    "max_block_author_reward": "0x5",
+    "minimum_deposit": "0x3635c9adc5dea00000",
+    "validator_maximum_stake": "0x84595161401484a000000",
+    "vote_eligibility_balance_step": "0x152d02c7e14af6800000",
+    "yield_percentage": "0x14"
+  },
+  "evm_chain_config": {},
+  "gas_price": {
+    "blocks": 200,
+    "minimum_price": 1,
+    "percentile": 60
+  },
+  "hardforks": {
+    "aspen_hf": {
+      "block_num_part_one": 0,
+      "block_num_part_two": 0,
+      "generated_rewards": "0x16E59F7481A7EC1F60",
+      "max_supply": "0x26C62AD77DC602DAE0000000"
+    },
+    "cacti_hf": {
+      "block_num": 0,
+      "block_propagation_max": 17000,
+      "block_propagation_min": 4000,
+      "consensus_delay": 400,
+      "delegation_locking_period": 10,
+      "jail_time": 2000,
+      "lambda_change": 10,
+      "lambda_change_interval": 100,
+      "lambda_default": 2000,
+      "lambda_max": 1500,
+      "lambda_min": 500
+    },
+    "cornus_hf": {
+      "block_num": 1000,
+      "dag_gas_limit": "0x1908B100",
+      "delegation_locking_period": 5,
+      "pbft_gas_limit": "0x7d2b7500"
+    },
+    "ficus_hf": {
+      "block_num": 100,
+      "bridge_contract_address": "0xcAF2b453FE8382a4B8110356DF0508f6d71F22BF",
+      "pillar_blocks_interval": 10
+    },
+    "fix_claim_all_block_num": -1,
+    "fix_redelegate_block_num": 0,
+    "magnolia_hf": {
+      "block_num": 0,
+      "jail_time": 1000
+    },
+    "phalaenopsis_hf_block_num": 0,
+    "rewards_distribution_frequency": {
+      "0": 100
+    },
+    "soleirolia_hf": {
+      "block_num": 1000,
+      "trx_max_gas_limit": "0x1E0A6E0",
+      "trx_min_gas_price": "0x3B9ACA00"
+    }
+  },
+  "initial_balances": {
+    "0x1111111111111111111111111111111111111111": "0xa",
+    "0x2cd4da7d3b345e022ca7e997c2bb3276a4d3d2e9": "0x1027e72f1f12813088000000",
+    "0x7e4aa664f71de4e9d0b4a6473d796372639bdcde": "0x1027e72f1f12813088000000",
+    "0xae72a48c1a36bd18af168541c53037965d26e4a8": "0xde0b6b3a7640000",
+    "0xdb2430b4e9ac14be6554d3942822be74811a1af9": "0xde0b6b3a7640000",
+    "0xe1fae9b4fab2f5726677ecfa912d96b0b683e6a9": "0xde0b6b3a7640000",
+    "0xee1326fbf7d9322e5ea02c6fe5eb63535fceccd1": "0x52b7d2dcc80cd2e4000000"
+  },
+  "pbft": {
+    "committee_size": "0x3e8",
+    "dag_blocks_size": "0x32",
+    "gas_limit": "0x7d2b7500",
+    "ghost_path_move_back": "0x0",
+    "lambda_ms": "0x5dc",
+    "number_of_proposers": "0x14"
+  },
+  "sortition": {
+    "changes_count_for_average": 10,
+    "changing_interval": 0,
+    "computation_interval": 50,
+    "dag_efficiency_targets": [
+      4900,
+      5100
+    ],
+    "vdf": {
+      "difficulty_max": 21,
+      "difficulty_min": 16,
+      "difficulty_stale": 22,
+      "lambda_bound": "0x64"
+    },
+    "vrf": {
+      "threshold_upper": "0x2710"
+    }
+  }
+}
