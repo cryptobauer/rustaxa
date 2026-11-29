@@ -235,6 +235,8 @@ Execution and consensus routing changes require deterministic parity and a Rust-
 Startup, synchronization, finalization, and public RPC changes also need the applicable full-node or integration
 evidence. Record missing evidence when a gate cannot run. [Rewrite validation strategy](doc/rewrite_validation_strategy.md)
 
+- [ ] **Move node configuration to Rust.** Rustaxa owns the TOML schema and CLI resolution. Resume the same qualified
+  stores with the same genesis, wallets and services. [Node configuration milestones](doc/node_configuration_plan.md)
 - [ ] **Fresh production startup.** Define how a new Rust node initializes its primary and concrete stores from
   the selected genesis in an empty data directory. Verify through the release daemon that current-height RPC
   returns the expected genesis block and account balance before and after restart. Verify that startup rejects
