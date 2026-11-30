@@ -26,7 +26,7 @@ pub struct RpcSettings {
 
 enum Commit {
     Transaction([u8; 32]),
-    Dag([u8; 32]),
+    Dag { bytes: Vec<u8>, hash: [u8; 32] },
     Finalized { number: u64, hash: [u8; 32] },
     Pillar { bytes: Vec<u8>, hash: [u8; 32] },
 }
@@ -150,7 +150,10 @@ impl RpcService {
     pub fn queue_observation(&self, kind: u8, number: u64, hash: [u8; 32], bytes: &[u8]) {
         let event = match kind {
             1 => Commit::Transaction(hash),
-            2 => Commit::Dag(hash),
+            2 => Commit::Dag {
+                bytes: bytes.to_vec(),
+                hash,
+            },
             3 => Commit::Pillar {
                 bytes: bytes.to_vec(),
                 hash,
@@ -174,7 +177,7 @@ impl RpcService {
                     self.observe_network_transaction(*hash);
                     Ok(())
                 }
-                Commit::Dag(hash) => self.events.observe_dag_block(&self.query, *hash),
+                Commit::Dag { bytes, hash } => self.events.observe_dag_block(bytes, Some(*hash)),
                 Commit::Finalized { number, hash } => self.observe_finalized(*number, *hash),
                 Commit::Pillar { bytes, hash } => {
                     self.observe_pillar(bytes, *hash);
@@ -193,8 +196,7 @@ impl RpcService {
 
     /// Delivers an accepted DAG block from the identity of its canonical bytes.
     pub fn observe_dag_bytes(&self, bytes: &[u8]) -> anyhow::Result<()> {
-        let hash = rustaxa_types::keccak256(bytes).into();
-        self.events.observe_dag_block(&self.query, hash)
+        self.events.observe_dag_block(bytes, None)
     }
 
     fn observe_finalized(&self, number: u64, hash: [u8; 32]) -> anyhow::Result<()> {

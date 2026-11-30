@@ -2,6 +2,14 @@
 
 use super::*;
 
+impl DagBlockView {
+    /// Decodes the canonical bytes of an admitted DAG block without querying storage.
+    /// Finalization metadata is absent. Malformed block, signature or VDF bytes return errors.
+    pub fn from_observed_rlp(bytes: &[u8]) -> Result<Self> {
+        decode_block_view(bytes.to_vec(), None)
+    }
+}
+
 impl ConsensusQueryApi {
     /// Returns a public DAG block view by block hash.
     ///
@@ -16,48 +24,8 @@ impl ConsensusQueryApi {
         let Some(block_rlp) = self.storage.dag().by_hash_rlp_optional(requested_hash)? else {
             return Ok(DagBlockView::default());
         };
-        let block = DagBlock::try_from(DagBlockRlp::new(&block_rlp))
-            .context("CONSENSUS_QUERY_DAG_BLOCK_DECODE")?;
         let finalized = self.storage.dag().period_optional(requested_hash)?;
-        let sender = block
-            .recover_sender()
-            .context("CONSENSUS_QUERY_DAG_BLOCK_SENDER")?;
-        let (has_vdf, vdf_proof, vdf_sol1, vdf_sol2, vdf_difficulty) = if block.level > 0 {
-            let vdf = decode_vdf_sortition_payload(&block.vdf)
-                .context("CONSENSUS_QUERY_DAG_BLOCK_VDF_DECODE")?;
-            (
-                true,
-                vdf.vrf_proof.to_vec(),
-                vdf.vdf_solution_proof,
-                vdf.vdf_solution_output,
-                vdf.difficulty,
-            )
-        } else {
-            (false, Vec::new(), Vec::new(), Vec::new(), 0)
-        };
-        let hash = keccak256(&block_rlp).into();
-
-        Ok(DagBlockView {
-            found: true,
-            pivot: block.pivot.into(),
-            level: block.level,
-            tips: block.tips.into_iter().map(Into::into).collect(),
-            transactions: block.transactions.into_iter().map(Into::into).collect(),
-            trx_estimations: block.gas_estimation,
-            signature: block.signature.to_vec(),
-            block_rlp,
-            hash,
-            sender: sender.into(),
-            timestamp: block.timestamp,
-            finalized_period_found: finalized.is_some(),
-            finalized_period: finalized.map(|(period, _)| period).unwrap_or_default(),
-            finalized_position: finalized.map(|(_, position)| position).unwrap_or_default(),
-            has_vdf,
-            vdf_proof,
-            vdf_sol1,
-            vdf_sol2,
-            vdf_difficulty,
-        })
+        decode_block_view(block_rlp, finalized)
     }
 
     /// Returns public DAG block views for a contiguous level window.
@@ -150,28 +118,23 @@ fn finalized_dag_block_views(dag_bundle_rlp: &[u8], period: u64) -> Result<Vec<D
         let canonical = finalized_bundle
             .canonical_block_rlp(position)
             .context("CONSENSUS_QUERY_FINALIZED_DAG_CANONICAL_BLOCK")?;
-        out.push(finalized_dag_block_view_from_canonical_rlp(
-            &canonical,
-            period,
-            position as u32,
+        out.push(decode_block_view(
+            canonical,
+            Some((period, position as u32)),
         )?);
     }
     Ok(out)
 }
 
-fn finalized_dag_block_view_from_canonical_rlp(
-    block_rlp: &[u8],
-    period: u64,
-    position: u32,
-) -> Result<DagBlockView> {
-    let block = DagBlock::try_from(DagBlockRlp::new(block_rlp))
-        .context("CONSENSUS_QUERY_FINALIZED_DAG_BLOCK_DECODE")?;
+fn decode_block_view(block_rlp: Vec<u8>, finalized: Option<(u64, u32)>) -> Result<DagBlockView> {
+    let block = DagBlock::try_from(DagBlockRlp::new(&block_rlp))
+        .context("CONSENSUS_QUERY_DAG_BLOCK_DECODE")?;
     let sender = block
         .recover_sender()
-        .context("CONSENSUS_QUERY_FINALIZED_DAG_BLOCK_SENDER")?;
+        .context("CONSENSUS_QUERY_DAG_BLOCK_SENDER")?;
     let (has_vdf, vdf_proof, vdf_sol1, vdf_sol2, vdf_difficulty) = if block.level > 0 {
         let vdf = decode_vdf_sortition_payload(&block.vdf)
-            .context("CONSENSUS_QUERY_FINALIZED_DAG_BLOCK_VDF_DECODE")?;
+            .context("CONSENSUS_QUERY_DAG_BLOCK_VDF_DECODE")?;
         (
             true,
             vdf.vrf_proof.to_vec(),
@@ -191,13 +154,13 @@ fn finalized_dag_block_view_from_canonical_rlp(
         transactions: block.transactions.into_iter().map(Into::into).collect(),
         trx_estimations: block.gas_estimation,
         signature: block.signature.to_vec(),
-        block_rlp: block_rlp.to_vec(),
-        hash: keccak256(block_rlp).into(),
+        hash: keccak256(&block_rlp).into(),
+        block_rlp,
         sender: sender.into(),
         timestamp: block.timestamp,
-        finalized_period_found: true,
-        finalized_period: period,
-        finalized_position: position,
+        finalized_period_found: finalized.is_some(),
+        finalized_period: finalized.map(|(period, _)| period).unwrap_or_default(),
+        finalized_position: finalized.map(|(_, position)| position).unwrap_or_default(),
         has_vdf,
         vdf_proof,
         vdf_sol1,

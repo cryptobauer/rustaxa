@@ -61,20 +61,20 @@ impl Events {
         )]);
     }
 
-    /// Reads the verified DAG block and publishes its hash and optional full
-    /// data. Returns an error if the native query cannot supply the observed block.
-    pub fn observe_dag_block(&self, query: &ProductionQueryClient, hash: [u8; 32]) -> Result<()> {
+    /// Publishes a verified DAG block directly from its admitted bytes.
+    /// Invalid bytes or a mismatched supplied identity return an error.
+    pub fn observe_dag_block(&self, bytes: &[u8], expected: Option<[u8; 32]>) -> Result<()> {
         if self.has_subscribers(&[Topic::DagBlocks]) {
-            let view = query.dag_block_by_hash(hash)?;
+            let view = rustaxa_consensus::DagBlockView::from_observed_rlp(bytes)?;
             ensure!(
-                view.found && view.hash == hash,
-                "OBSERVED_DAG_BLOCK_QUERY_MISMATCH"
+                expected.is_none_or(|hash| hash == view.hash),
+                "OBSERVED_DAG_BLOCK_HASH_MISMATCH"
             );
             let mut full = dag_block_json(&view);
             full.as_object_mut().unwrap().remove("period");
             self.publish([Observation::with_details(
                 Topic::DagBlocks,
-                hash_json(hash),
+                hash_json(view.hash),
                 full,
             )]);
         }

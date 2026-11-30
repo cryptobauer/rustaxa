@@ -245,6 +245,8 @@ fn query_api_reads_dag_block_view_and_finalized_period_from_storage() {
     let api = ConsensusQueryApi::new(storage.clone());
     let block_rlp = dag_block_rlp();
     let block_hash = keccak256(&block_rlp);
+    let mut observed = DagBlockView::from_observed_rlp(&block_rlp).unwrap();
+    assert!(!observed.finalized_period_found);
     storage.dag().write(block_hash, 5, 1, &block_rlp).unwrap();
     storage.dag().write_period(block_hash, 9, 2).unwrap();
 
@@ -268,6 +270,11 @@ fn query_api_reads_dag_block_view_and_finalized_period_from_storage() {
     assert_eq!(view.vdf_sol1, vec![0x22, 0x23]);
     assert_eq!(view.vdf_sol2, vec![0x33, 0x34]);
     assert_eq!(view.vdf_difficulty, 7);
+
+    observed.finalized_period_found = true;
+    observed.finalized_period = 9;
+    observed.finalized_position = 2;
+    assert_eq!(observed, view);
 
     let level_views = api.dag_blocks_by_level(5, 1).unwrap();
     assert_eq!(level_views.len(), 1);
