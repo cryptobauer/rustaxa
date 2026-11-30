@@ -1,15 +1,14 @@
 //! Bind validated native configuration to a qualified Rust application.
 use anyhow::Result;
-use std::sync::{Arc, Mutex};
-
 use rustaxa_execution::production_owner::socket_host::{
     NetworkObservation, ProductionNetworkHost, ProductionNetworkSettings, ValidatorDiscovery,
 };
 use rustaxa_execution::ProductionApplication;
 use rustaxa_network::host::{HostConfig, PressureConfig};
-use rustaxa_public_api::metrics_service::MetricsService;
 use rustaxa_public_api::rpc_service::RpcService;
+use rustaxa_public_api::{graphql_service::GraphqlService, metrics_service::MetricsService};
 use rustaxa_types::ethereum::NodeId;
+use std::sync::{Arc, Mutex};
 
 use crate::dag_transaction_service::{ApplicationBackend, BridgeConsensusApplication};
 
@@ -32,6 +31,7 @@ pub struct BridgeProductionNetwork {
     host: Arc<ProductionNetworkHost>,
     metrics: Mutex<Option<MetricsService>>,
     rpc: Mutex<Option<Arc<RpcService>>>,
+    graphql: Mutex<Option<GraphqlService>>,
 }
 
 impl BridgeProductionNetwork {
@@ -54,7 +54,8 @@ impl BridgeProductionNetwork {
     fn request_stop(&self) {
         let rpc = self.rpc.lock().expect("RPC lifetime").take();
         let metrics = self.metrics.lock().expect("metrics lifetime").take();
-        drop((rpc, metrics));
+        let graphql = self.graphql.lock().expect("GraphQL lifetime").take();
+        drop((rpc, graphql, metrics));
         self.host.request_stop();
     }
 
@@ -91,12 +92,6 @@ impl BridgeProductionNetwork {
 
     fn network_status_json(&self) -> Result<String> {
         Ok(rustaxa_public_api::network_status::network_status(Some(&self.host))?.to_string())
-    }
-
-    fn report_request(&self, request: &[u8], ip: &[u8], websocket: bool, elapsed_us: u64) {
-        if let Some(metrics) = self.metrics.lock().expect("metrics lifetime").as_ref() {
-            metrics.report_request(request, ip, websocket, elapsed_us);
-        }
     }
 
     pub(crate) fn observe_commit(&self, kind: u8, number: u64, hash: [u8; 32], bytes: &[u8]) {
@@ -143,13 +138,18 @@ impl BridgeProductionNetwork {
                 }
             })
             .collect();
-        observations.extend(rpc.iter().flat_map(|rpc| rpc.take_http_logs()).map(
-            |(http_error, http_log)| ffi::ProductionNetworkObservation {
+        let graphql = self.graphql.lock().expect("GraphQL lifetime");
+        let logs = rpc
+            .iter()
+            .flat_map(|rpc| rpc.take_http_logs())
+            .chain(graphql.iter().flat_map(GraphqlService::take_http_logs));
+        observations.extend(
+            logs.map(|(http_error, http_log)| ffi::ProductionNetworkObservation {
                 http_log,
                 http_error,
                 ..Default::default()
-            },
-        ));
+            }),
+        );
         Ok(observations)
     }
 
@@ -230,10 +230,17 @@ fn start_production_network(
             metrics.as_ref().map(MetricsService::registry),
         )?)
     };
+    let graphql = GraphqlService::bind_configured(
+        &settings.graphql_settings,
+        owner,
+        &host,
+        metrics.as_ref().map(MetricsService::registry),
+    )?;
     Ok(Box::new(BridgeProductionNetwork {
         host,
         metrics: Mutex::new(metrics),
         rpc: Mutex::new(rpc.map(Arc::new)),
+        graphql: Mutex::new(graphql),
     }))
 }
 
@@ -314,6 +321,7 @@ mod ffi {
         metrics_port: u16,
         metrics_interval_ms: u16,
         rpc_settings: String,
+        graphql_settings: String,
     }
 
     struct ProductionNetworkKey {
@@ -403,14 +411,6 @@ mod ffi {
     }
     extern "Rust" {
         type BridgeProductionNetwork;
-        fn report_request(
-            self: &BridgeProductionNetwork,
-            request: &[u8],
-            ip: &[u8],
-            websocket: bool,
-            elapsed_us: u64,
-        );
-
         fn start_production_network(
             application: &BridgeConsensusApplication,
             settings: ProductionNetworkStartup,

@@ -2,16 +2,12 @@
 
 #include <boost/program_options.hpp>
 
-#include "graphql/ws_server.hpp"
-
 #ifdef RUSTAXA_ENABLE
-#include "consensus/consensus_application.hpp"
-#include "graphql/http_processor.hpp"
-#include "network/consensus_query.hpp"
-#include "network/rpc/Test.h"
+#include "graphql/ws_server.hpp"
 #include "rustaxa-config/src/lib.rs.h"
 #else
 #include "graphql/http_processor.hpp"
+#include "graphql/ws_server.hpp"
 #include "metrics/metrics_service.hpp"
 #include "network/rpc/Debug.h"
 #include "network/rpc/Net.h"
@@ -60,54 +56,12 @@ void Rpc::addOptions(boost::program_options::options_description &opts) {
 
 void Rpc::start() {
 #ifdef RUSTAXA_ENABLE
-  const auto& conf = app()->getConfig();
-  const auto jsonrpc_metrics = app()->getRpcMetrics();
-  net::LiveStatusReader live_status_reader = [app = app()] { return net::collectLiveStatusSnapshot(app); };
-  auto consensus_query_api = app()->getConsensusApplication()->queryClient();
-  if (conf.network.graphql) {
-    graphql_thread_pool_ = std::make_shared<util::ThreadPool>(conf.network.graphql->threads_num);
-    if (conf.network.graphql->ws_port) {
-      graphql_ws_ = std::make_shared<net::GraphQlWsServer>(
-          graphql_thread_pool_->unsafe_get_io_context(),
-          boost::asio::ip::tcp::endpoint{conf.network.graphql->address, *conf.network.graphql->ws_port},
-          app()->getAddress(), jsonrpc_metrics);
-      // graphql_ws_->run();
-    }
-
-    if (conf.network.graphql->http_port) {
-#ifndef RUSTAXA_ENABLE
-      auto graphql_query = std::make_shared<graphql::taraxa::Query>(
-          app()->getFinalChain(), app()->getDagManager(), app()->getPbftManager(), app()->getTransactionManager(),
-          app()->getDB(), app()->getGasPricer(), as_weak(app()->getNetwork()), conf.genesis.chain_id,
-          live_status_reader);
-#else
-      auto gas_price_reader = graphql::taraxa::QueryGasPriceReader{[query = consensus_query_api]() {
-        return dev::fromBigEndian<dev::u256>((*query)->consensus_query_live_transaction_status().gas_price_bid);
-      }};
-      auto graphql_query = std::make_shared<graphql::taraxa::Query>(
-          graphql::taraxa::makeAccountStateReader(app()->getConsensusApplication()), std::move(gas_price_reader),
-          as_weak(app()->getNetwork()), conf.genesis.chain_id, live_status_reader, consensus_query_api);
-#endif
-#ifdef RUSTAXA_ENABLE
-      graphql::taraxa::MutationTransactionApi mutation_api;
-      mutation_api.insert_transaction = [application = app()->getConsensusApplication(),
-                                         config = conf](const SharedTransaction &trx) {
-        const auto report = application->submitTransaction(trx, config);
-        return std::pair{report.accepted, report.message};
-      };
-      auto graphql_mutation = std::make_shared<graphql::taraxa::Mutation>(std::move(mutation_api));
-#else
-      auto graphql_mutation = std::make_shared<graphql::taraxa::Mutation>(app()->getTransactionManager());
-#endif
-      graphql_http_ = std::make_shared<net::HttpServer>(
-          graphql_thread_pool_->unsafe_get_io_context(),
-          boost::asio::ip::tcp::endpoint{conf.network.graphql->address, *conf.network.graphql->http_port},
-          app()->getAddress(),
-          std::make_shared<net::GraphQlHttpProcessor>(
-              net::GraphQlOperations{std::move(graphql_query), std::move(graphql_mutation), {}}),
-          jsonrpc_metrics);
-      graphql_http_->start();
-    }
+  const auto& config = app()->getConfig().network.graphql;
+  if (config && config->ws_port) {
+    graphql_thread_pool_ = std::make_shared<util::ThreadPool>(config->threads_num);
+    graphql_ws_ = std::make_shared<net::GraphQlWsServer>(
+        graphql_thread_pool_->unsafe_get_io_context(),
+        boost::asio::ip::tcp::endpoint{config->address, *config->ws_port}, app()->getAddress(), nullptr);
   }
 #else
   auto conf = app()->getConfig();
@@ -272,17 +226,10 @@ void Rpc::shutdown() {
 #ifdef RUSTAXA_ENABLE
   if (graphql_ws_) graphql_ws_->stop();
   if (graphql_thread_pool_) graphql_thread_pool_->stop();
-  if (graphql_http_) graphql_http_->stop();
-  graphql_http_.reset();
   graphql_ws_.reset();
-#else
-  jsonrpc_api_ = nullptr;  // TODO remove this line - we should not care about destroying objects explicitly, the
-                           // lifecycle of objects should be as declarative as possible (RAII).
-                           // This line is needed because jsonrpc_api_ indirectly refers to App (produces
-                           // self-reference from App to App).
-#endif
-#ifdef RUSTAXA_ENABLE
   graphql_thread_pool_.reset();
+#else
+  jsonrpc_api_ = nullptr;
 #endif
 }
 

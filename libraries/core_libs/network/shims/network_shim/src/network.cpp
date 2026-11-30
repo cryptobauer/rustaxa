@@ -10,7 +10,6 @@
 #include "consensus/consensus_application.hpp"
 #include "common/jsoncpp.hpp"
 #include "logger/logger.hpp"
-#include "metrics/jsonrpc_metrics.hpp"
 #include "rust/cxx.h"
 #include "rustaxa-bridge/src/production_ffi.rs.h"
 
@@ -42,6 +41,7 @@ struct Network::Impl {
   logger::Logger http_error;
   rustaxa::ProductionNetworkStartup settings{};
   Json::Value rpc_settings;
+  Json::Value graphql_settings;
   std::vector<dev::Secret> fixture_keys;
   std::shared_ptr<const rustaxa::BridgeProductionNetwork> network() const {
     std::lock_guard lock(mutex);
@@ -110,6 +110,14 @@ Network::Network(const FullNodeConfig& config, SharedConsensusApplication applic
     taraxa["ficus_activation_period"] = Json::UInt64(ficus.block_num);
     taraxa["pillar_blocks_interval"] = Json::UInt64(ficus.pillar_blocks_interval);
   }
+  if (const auto& graphql = network.graphql; graphql && (graphql->http_port || graphql->ws_port)) {
+    auto& options = impl_->graphql_settings;
+    options["address"] = graphql->address.to_string();
+    options["http_port"] = graphql->http_port ? Json::Value(*graphql->http_port) : Json::Value();
+    options["ws_port"] = graphql->ws_port ? Json::Value(*graphql->ws_port) : Json::Value();
+    options["workers"] = graphql->threads_num;
+    options["chain_id"] = Json::UInt64(config.genesis.chain_id);
+  }
   for (const auto& peer : network.trusted_nodes) {
     settings.trusted_nodes.push_back({peer.asArray()});
   }
@@ -157,6 +165,9 @@ void Network::start(bool isolated, bool rpc_enabled, bool test_rpc, bool debug_r
     throw std::invalid_argument("Network key does not match the configured node identity");
   }
   auto settings = impl_->settings;
+  if (rpc_enabled && !impl_->graphql_settings.isNull()) {
+    settings.graphql_settings = rust::String(util::to_string(impl_->graphql_settings));
+  }
   if (rpc_enabled && !impl_->rpc_settings.isNull()) {
     auto options = impl_->rpc_settings;
     options["test"] = test_rpc;
@@ -180,6 +191,9 @@ void Network::start(bool isolated, bool rpc_enabled, bool test_rpc, bool debug_r
   impl_->isolated = isolated;
   if (rpc_enabled && !impl_->rpc_settings["http_port"].isNull()) {
     LOG(impl_->http_info) << "Taraxa HttpServer started at port: " << impl_->rpc_settings["http_port"].asUInt();
+  }
+  if (rpc_enabled && !impl_->graphql_settings["http_port"].isNull()) {
+    LOG(impl_->http_info) << "Taraxa HttpServer started at port: " << impl_->graphql_settings["http_port"].asUInt();
   }
   LOG(impl_->info_log) << "Started node " << impl_->node_id << ", listening on port " << impl_->host->listen_port();
 }
@@ -244,19 +258,6 @@ std::shared_ptr<const rustaxa::BridgeProductionNetwork> Network::nativeNetwork()
     throw std::logic_error("Network host is stopped");
   }
   return host;
-}
-
-std::shared_ptr<metrics::JsonRpcMetrics> Network::rpcMetrics() const {
-  std::weak_ptr<const rustaxa::BridgeProductionNetwork> network = impl_->network();
-  return std::make_shared<metrics::JsonRpcMetrics>(
-      [network](const std::string& request, const std::string& ip, bool websocket, uint64_t elapsed_us) {
-        if (auto host = network.lock()) {
-          const rust::Slice<const uint8_t> request_bytes(
-              reinterpret_cast<const uint8_t*>(request.data()), request.size());
-          const rust::Slice<const uint8_t> ip_bytes(reinterpret_cast<const uint8_t*>(ip.data()), ip.size());
-          host->report_request(request_bytes, ip_bytes, websocket, elapsed_us);
-        }
-      });
 }
 
 bool Network::isStarted() const {

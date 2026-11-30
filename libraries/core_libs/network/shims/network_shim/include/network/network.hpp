@@ -17,10 +17,6 @@ struct BridgeProductionNetwork;
 
 namespace taraxa {
 
-namespace metrics {
-class JsonRpcMetrics;
-}
-
 class ConsensusApplication;
 struct FullNodeConfig;
 using SharedConsensusApplication = std::shared_ptr<ConsensusApplication>;
@@ -56,9 +52,6 @@ class Network {
 
   /** Returns shared ownership of the running host. */
   std::shared_ptr<const rustaxa::BridgeProductionNetwork> nativeNetwork() const;
-
-  /** Returns a reporter bound to the running host without extending its lifetime. */
-  std::shared_ptr<metrics::JsonRpcMetrics> rpcMetrics() const;
 
   /** Reports whether the host worker is running. */
   bool isStarted() const;

@@ -1,12 +1,16 @@
 #pragma once
 
+#include "common/thread_pool.hpp"
+#include "network/ws_server.hpp"
+
+#ifndef RUSTAXA_ENABLE
 #include <libweb3jsonrpc/ModularServer.h>
 
-#include "common/thread_pool.hpp"
 #include "network/http_server.hpp"
-#include "network/ws_server.hpp"
+#endif
 #include "plugin/plugin.hpp"
 
+#ifndef RUSTAXA_ENABLE
 namespace taraxa::net {
 class TaraxaFace;
 class NetFace;
@@ -14,6 +18,7 @@ class EthFace;
 class TestFace;
 class DebugFace;
 }  // namespace taraxa::net
+#endif
 
 namespace taraxa::plugin {
 
@@ -36,6 +41,7 @@ class Rpc : public Plugin {
   void shutdown() override;
 
  private:
+#ifndef RUSTAXA_ENABLE
   using JsonRpcServer = ModularServer<net::TaraxaFace, net::NetFace, net::EthFace, net::TestFace, net::DebugFace>;
 
   // should be destroyed after all components, since they may depend on it through unsafe pointers
@@ -47,6 +53,10 @@ class Rpc : public Plugin {
   std::shared_ptr<net::WsServer> jsonrpc_ws_;
   std::shared_ptr<net::WsServer> graphql_ws_;
   std::unique_ptr<JsonRpcServer> jsonrpc_api_;
+#else
+  std::shared_ptr<util::ThreadPool> graphql_thread_pool_;
+  std::shared_ptr<net::WsServer> graphql_ws_;
+#endif
 
   uint32_t threads_ = 0;
   bool enable_test_rpc_ = false;

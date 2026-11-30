@@ -1,5 +1,4 @@
 #pragma once
-#include <libweb3jsonrpc/ModularServer.h>
 
 #include <boost/program_options/options_description.hpp>
 #include <boost/program_options/variables_map.hpp>
@@ -84,10 +83,7 @@ class App : public std::enable_shared_from_this<App>, public AppBase {
 #ifndef RUSTAXA_ENABLE
   std::shared_ptr<final_chain::FinalChain> getFinalChain() const { return final_chain_; }
 #endif
-#ifdef RUSTAXA_ENABLE
-  /** Returns the request reporter if the native metrics listener is active. */
-  std::shared_ptr<metrics::JsonRpcMetrics> getRpcMetrics() const { return rpc_metrics_; }
-#else
+#ifndef RUSTAXA_ENABLE
   std::shared_ptr<metrics::MetricsService> getMetrics() const { return metrics_; }
 #endif
 #ifndef RUSTAXA_ENABLE
@@ -183,9 +179,7 @@ class App : public std::enable_shared_from_this<App>, public AppBase {
 #ifndef RUSTAXA_ENABLE
   std::shared_ptr<final_chain::FinalChain> final_chain_;
 #endif
-#ifdef RUSTAXA_ENABLE
-  std::shared_ptr<metrics::JsonRpcMetrics> rpc_metrics_;
-#else
+#ifndef RUSTAXA_ENABLE
   std::shared_ptr<metrics::MetricsService> metrics_;
 #endif
 
@@ -193,7 +187,7 @@ class App : public std::enable_shared_from_this<App>, public AppBase {
   std::map<std::string, std::shared_ptr<Plugin>> available_plugins_;
 
 #ifdef RUSTAXA_ENABLE
-  /** Selects the request reporter for an enabled native metrics listener. */
+  /** Logs the selected metrics listener configuration. */
   void startMetrics();
 #else
   void setupMetricsUpdaters();

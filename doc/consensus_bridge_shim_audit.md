@@ -22,11 +22,11 @@ flags, and shim directories are not supported classifications.
 | Client family | Named clients | Retained C++ ownership | Narrowing or deletion condition |
 | --- | --- | --- | --- |
 | Application bootstrap/process host | `App`, Rust-mode fixtures, and `ConsensusApplication` host ports | Root construction, clocks, interruptible wait/stop, worker joining, and best-effort public event dispatch | Delete a leaf when native infrastructure owns that physical operation; never add manager orchestration or a service locator. |
-| Network lifecycle | `Network` facade, App, metrics, RPC and GraphQL | Host startup, stop, public queries and post-commit notifications | Remove when the C++ node shell moves to Rust. |
+| Network lifecycle | `Network` facade, App and native public listeners | Host startup, stop, diagnostic snapshots and post-commit observation dispatch | Remove when the C++ node shell moves to Rust. |
 | Concrete EVM/StateAPI fixture | Historical StateAPI tests in `rust_consensus_tests` | `ExternalEvmStateOwner` holds one `StateAPI` and serializes execution, queries, pruning, and descriptor access for fixture coverage | Move these assertions to the production execution owner or pure-C++ reference tests before removing the fixture and its host port. |
 | Signing | App-owned node-wallet adapter | Node digest-key custody and digest signing | Retain only exact requests/reports; Rust owns selection and sequencing. |
-| Public submission | RPC and GraphQL mutation adapters | Protocol formatting, error-text mapping, and best-effort event delivery | Keep one operation-shaped application-root submission; no caller-supplied consensus/account facts. |
-| Public reads | RPC, GraphQL, debug/Test RPC, stats, and light plugin | Client formatting and bounded response assembly | Keep bounded DTO reads; never expose private services, locks, queues, cursors, or mutable objects. |
+| Public submission | C++ diagnostic and production-owner fixtures | Fixture transaction admission and error mapping | Keep one operation-shaped application-root submission; no caller-supplied consensus/account facts. |
+| Public reads | C++ public API fixtures, stats and Light plugin | Fixture and diagnostic formatting and bounded response assembly | Keep bounded DTO reads; never expose private services, locks, queues, cursors, or mutable objects. |
 | Admin/conformance | Light-history pruning and storage differential fixtures | Named root operation invocation and transcript formatting | Keep only exact admin tasks and the versioned historical-fixture transcript; never expose storage handles/batches. |
 | Pure-C++ reference | All-Rust-disabled `cpp-reference` composition | Legacy C++ network and consensus behavior | Retain while upstream synchronization requires the pure-C++ parity gate. |
 
@@ -40,7 +40,7 @@ include a generated bridge header.
 | --- | ---: |
 | `bridge_lines` | 2388 |
 | `shim_lines` | 0 |
-| `cxx_functions` | 56 |
+| `cxx_functions` | 55 |
 | `cxx_callbacks` | 8 |
 | `cxx_carriers` | 53 |
 | `cxx_handles` | 6 |
@@ -51,14 +51,14 @@ include a generated bridge header.
 | `non_test_cpp_consumers` | 13 |
 
 The native network startup bridge exposes the TCP/UDP host lifetime, bounded peer
-snapshots committed public observations and a temporary request-duration reporter. Encoded packets and transport effects
+snapshots committed public observations and bounded HTTP log records. Encoded packets and transport effects
 stay in Rust.
 
 ## CXX Box Factory Inventory
 
 | Factory | Classification | Named client or owner | Delete or narrow when |
 | --- | --- | --- | --- |
-| `create_consensus_query_api` | Supported boundary | RPC, GraphQL, debug/Test RPC, stats, light plugin | Delete when public formatting no longer crosses CXX. |
+| `create_consensus_query_api` | Supported boundary | C++ public API fixtures, stats, light plugin | Delete when public formatting no longer crosses CXX. |
 | `create_consensus_application` | Supported boundary | Historical Rust-mode fixtures and the storage conformance runner | Delete after their parity tests use the production owner or the pure C++ reference. |
 | `create_production_application` | Supported boundary | `App` production bootstrap and its offline tests | Keep while the C++ entry point opens the qualified Rust application. |
 | `start_production_network` | Supported boundary | Rust network loopback proof and `Network` construction | Delete when the node starts the Rust network directly. This factory carries configuration and the node key. |
@@ -86,10 +86,10 @@ stay in Rust.
 | `rust/crates/rustaxa-bridge/src/application_ffi.rs` | Application handle, admin and transaction types | App, historical fixtures, admin and transaction clients | Bootstrap/application boundary | Remove each declaration after its last C++ consumer migrates. |
 | `rust/crates/rustaxa-bridge/src/application_host_ffi.rs` | Production scheduler and physical host operations | App-owned consensus process, network adapters, and historical fixtures | External boundary | Delete each declaration with its physical host operation or fixture. |
 | `rust/crates/rustaxa-bridge/src/consensus_host_ports.rs` | Plain conversion for exact application host requests/reports | App process, transport, executor, and public-event adapters | External boundary | Keep conversion/error mapping only. |
-| `rust/crates/rustaxa-bridge/src/dag_transaction_service.rs` | Application bootstrap and public transaction submission | App, RPC, GraphQL, fixtures | Bootstrap/application boundary | Delete when bootstrap/submission no longer crosses CXX. |
+| `rust/crates/rustaxa-bridge/src/dag_transaction_service.rs` | Application bootstrap and public transaction submission | App and C++ submission fixtures | Bootstrap/application boundary | Delete when bootstrap/submission no longer crosses CXX. |
 | `rust/crates/rustaxa-bridge/src/ffi.rs` | Query declarations and shared generated header | All C++ bridge clients | External boundary | Delete each declaration with its exact last caller. |
 | `rust/crates/rustaxa-bridge/src/historical_fixture.rs` | Historical factory, storage transcript and two StateAPI recovery calls | Storage and StateAPI fixtures | External boundary | Delete as replacement parity tests take over. |
-| `rust/crates/rustaxa-bridge/src/production_ffi.rs` | Open qualified state and bind the native host and metrics listener | Rust-selected daemon startup and offline fixtures | Bootstrap/application boundary | Remove when the daemon can open the Rust owner directly. |
+| `rust/crates/rustaxa-bridge/src/production_ffi.rs` | Open qualified state and bind the native network and public listeners | Rust-selected daemon startup and offline fixtures | Bootstrap/application boundary | Remove when the daemon can open the Rust owner directly. |
 | `rust/crates/rustaxa-bridge/src/query.rs` | Bounded consensus query DTOs | Public-read clients | Public-client boundary | Delete a DTO with its last formatter; never expose private runtime state. |
 | `rust/crates/rustaxa-bridge/src/storage_admin.rs` | Light history pruning | Light plugin and storage tests | External boundary | Keep exact tasks only; never expose storage authority. |
 
@@ -97,9 +97,9 @@ stay in Rust.
 
 | Handle | Implementing module | Named consumers | Classification | Delete or narrow when |
 | --- | --- | --- | --- | --- |
-| `BridgeConsensusApplication` | `dag_transaction_service.rs` | App bootstrap/process, network/query clients, RPC/GraphQL submission | Bootstrap/application boundary | Delete when application bootstrap and remaining root tasks no longer cross CXX. |
+| `BridgeConsensusApplication` | `dag_transaction_service.rs` | App bootstrap/process, network/query clients and submission fixtures | Bootstrap/application boundary | Delete when application bootstrap and remaining root tasks no longer cross CXX. |
 | `BridgeProductionNetwork` | `production_ffi.rs` | Rust network loopback proof and `Network` lifecycle | Lifecycle and query boundary | Delete when the Rust node owns startup and its public query clients. |
-| `BridgeConsensusQueryApi` | `query.rs` | RPC, GraphQL, debug/Test RPC, stats, light plugin | Public-client boundary | Delete when those client formatters move native. |
+| `BridgeConsensusQueryApi` | `query.rs` | C++ public API fixtures, stats, light plugin | Public-client boundary | Delete when the remaining fixtures and Light/statistics readers use native owners. |
 | `ConsensusProcessPort` | `application_host_ffi.rs` | App-owned consensus process shell | Physical executor | Delete when clocks/wait/stop/join/public observation move native. |
 | `ConsensusSignerPort` | `application_host_ffi.rs` | App-owned wallet adapter | Physical executor | Delete when key custody/signing moves native. |
 | `HistoricalState` | `historical_fixture.rs` | Historical StateAPI recovery fixture | Physical executor | Delete with the descriptor and discard parity fixture. |
@@ -107,21 +107,24 @@ stay in Rust.
 
 ## Non-Test C++ Bridge Consumers
 
+Rust owns the JSON-RPC, GraphQL HTTP and metrics sockets. The configured GraphQL WebSocket
+port remains in the legacy TCP-only listener until the socket dependency moves.
+
 | Consumer path | Named client family | Removal condition |
 | --- | --- | --- |
 | `libraries/core_libs/consensus/include/consensus/consensus_application.hpp` | Application bootstrap/process host | Delete include when no application-root/host handle crosses CXX. |
 | `libraries/core_libs/consensus/src/application/consensus_host_ports.cpp` | Application host, digest signing, transport, observer | Delete declarations with their exact physical leaves. |
-| `libraries/core_libs/network/graphql/include/graphql/block.hpp` | Public reads | Delete include when GraphQL block formatting moves native. |
-| `libraries/core_libs/network/graphql/include/graphql/query.hpp` | Public reads | Delete include when GraphQL query formatting moves native. |
-| `libraries/core_libs/network/graphql/include/graphql/transaction.hpp` | Public reads/submission | Delete include when GraphQL transaction formatting/mutation moves native. |
-| `libraries/core_libs/network/graphql/include/graphql/types/dag_block.hpp` | Public reads | Delete include when GraphQL DAG formatting moves native. |
-| `libraries/core_libs/network/graphql/src/query.cpp` | Public reads | Delete include when GraphQL query assembly moves native. |
+| `libraries/core_libs/network/graphql/include/graphql/block.hpp` | GraphQL C++ fixture | Delete include when fixtures stop using the C++ block formatter. |
+| `libraries/core_libs/network/graphql/include/graphql/query.hpp` | GraphQL C++ fixture | Delete include when fixtures stop using the C++ query formatter. |
+| `libraries/core_libs/network/graphql/include/graphql/transaction.hpp` | GraphQL C++ fixture | Delete include when fixtures stop using the C++ transaction formatter and mutation. |
+| `libraries/core_libs/network/graphql/include/graphql/types/dag_block.hpp` | GraphQL C++ fixture | Delete include when fixtures stop using the C++ DAG formatter. |
+| `libraries/core_libs/network/graphql/src/query.cpp` | GraphQL C++ fixture | Delete include when fixtures stop using the C++ query assembly. |
 | `libraries/core_libs/network/include/network/consensus_query.hpp` | Public reads | Delete include when the C++ query adapter moves native. |
 | `libraries/core_libs/network/shims/network_shim/src/network.cpp` | Host lifecycle, metrics, RPC and GraphQL | Delete when the native node shell owns these operations. |
-| `libraries/core_libs/network/rpc/Debug.cpp` | Public reads/debug trace | Delete include when debug formatting/tracing moves native. |
-| `libraries/core_libs/network/rpc/Taraxa.cpp` | Public reads | Delete include when Taraxa RPC formatting moves native. |
-| `libraries/core_libs/network/rpc/Test.cpp` | Public reads/submission | Delete include when Test RPC formatting/mutation moves native. |
-| `libraries/core_libs/network/rpc/eth/Eth.h` | Public reads/submission | Delete include when Ethereum RPC formatting/mutation moves native. |
+| `libraries/core_libs/network/rpc/Debug.cpp` | C++ diagnostic fixtures | Delete include when fixtures use the native RPC dispatcher. |
+| `libraries/core_libs/network/rpc/Taraxa.cpp` | C++ Taraxa fixture | Delete include when fixtures use the native RPC dispatcher. |
+| `libraries/core_libs/network/rpc/Test.cpp` | C++ diagnostic fixtures | Delete include when fixtures use the native RPC dispatcher. |
+| `libraries/core_libs/network/rpc/eth/Eth.h` | C++ Ethereum fixtures | Delete include when fixtures use the native RPC dispatcher. |
 
 
 ## Consensus Shim Directories
@@ -132,7 +135,7 @@ stay in Rust.
 The validator network facade is in `libraries/core_libs/network/shims/network_shim`. It is the C++ lifecycle and
 public query client for App, metrics, RPC and GraphQL. Remove it when those callers
 use the Rust host directly. The facade carries configuration, peer snapshots and
-post-commit notifications.
+post-commit notifications for the remaining C++ clients. Rust public listeners consume these observations before CXX formatting.
 
 ## Guarded Exceptions
 

@@ -406,7 +406,6 @@ void App::startMetrics() {
   }
 
   const auto& config = *conf_.network.prometheus;
-  rpc_metrics_ = network_->rpcMetrics();
   LOG(log_nf_) << "Prometheus: server started at " << config.address << ":" << config.listen_port
                << ". Polling interval is " << config.polling_interval_ms << "ms";
 }

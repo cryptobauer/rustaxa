@@ -1,5 +1,7 @@
 //! Wire services for the native application and network owners.
 
+pub mod graphql;
+pub mod graphql_service;
 pub mod http;
 pub mod metrics;
 pub mod metrics_service;

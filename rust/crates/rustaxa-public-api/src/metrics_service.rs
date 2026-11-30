@@ -1,7 +1,7 @@
 //! Prometheus HTTP service and cancellable sampling for the native daemon.
 
 use crate::http;
-use crate::metrics::{Connection, FinalizedBlock, Metrics, StatusSample};
+use crate::metrics::{FinalizedBlock, Metrics, StatusSample};
 use bytes::Bytes;
 use flate2::write::GzEncoder;
 use flate2::Compression;
@@ -95,22 +95,6 @@ impl MetricsService {
     /// Shares the registry for native HTTP and WebSocket request metrics.
     pub fn registry(&self) -> Arc<Metrics> {
         Arc::clone(&self.registry)
-    }
-
-    /// Records request timing from the legacy RPC transports. Label bytes
-    /// that are not UTF-8 are replaced so the exposition stays valid.
-    pub fn report_request(&self, request: &[u8], ip: &[u8], websocket: bool, elapsed_us: u64) {
-        let connection = if websocket {
-            Connection::WebSocket
-        } else {
-            Connection::Http
-        };
-        self.registry.observe_request(
-            request,
-            &String::from_utf8_lossy(ip),
-            connection,
-            Duration::from_micros(elapsed_us),
-        );
     }
 
     /// Queues the latest committed identity. The poller reads the block
