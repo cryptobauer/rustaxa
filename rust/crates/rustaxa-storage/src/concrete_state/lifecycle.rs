@@ -11,7 +11,7 @@ use std::path::Path;
 use rocksdb::{ColumnFamilyDescriptor, DB, Options, WriteBatch, WriteOptions};
 use rustaxa_types::FinalChainBlockNumber;
 use rustaxa_types::codec::rlp::concrete_lifecycle::{
-    concrete_storage_slot_catalog_hash, decode_concrete_execution_marker,
+    concrete_state_bytes_digest, decode_concrete_execution_marker,
     decode_concrete_state_provenance, decode_concrete_storage_catalog,
     encode_concrete_execution_marker, encode_concrete_state_provenance,
     encode_concrete_storage_catalog,

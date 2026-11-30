@@ -4,6 +4,7 @@ use super::{
     PillarBlock, PillarVote, decode_optimized_pillar_votes_bundle_rlp,
     encode_optimized_pillar_votes_bundle_rlp,
 };
+use crate::codec::rlp::{exact_item, list_item_count};
 use crate::final_chain::DposValidatorVoteCount;
 use anyhow::{Result, bail, ensure};
 use ethereum_types::H160;
@@ -44,10 +45,16 @@ impl PillarBlockData {
     /// The nested vote bundle uses the optimized C++ layout rather than a list
     /// of full `PillarVote` RLP objects.
     pub fn decode_rlp(bytes: &[u8]) -> Result<Self> {
-        let raw = RawPillarBlockData::decode_rlp(bytes)?;
+        let (block, votes) = block_data_items(bytes)?;
+        Self::decode_rlp_parts(block, votes)
+    }
+
+    /// Decodes the stored block and optimized vote bundle from separate RLP items.
+    /// An empty signature list yields zero votes. An invalid item returns an error.
+    pub fn decode_rlp_parts(block: &[u8], votes: &[u8]) -> Result<Self> {
         Ok(Self {
-            pillar_block: PillarBlock::decode_rlp(&raw.pillar_block_rlp)?,
-            pillar_votes: decode_optimized_pillar_votes_bundle_rlp(&raw.pillar_votes_bundle_rlp)?,
+            pillar_block: PillarBlock::decode_rlp(block)?,
+            pillar_votes: decode_optimized_pillar_votes_bundle_rlp(votes)?,
         })
     }
 }
@@ -70,14 +77,8 @@ impl RawPillarBlockData {
     /// The nested values must already be valid RLP items. They are appended raw
     /// to preserve canonical bytes exactly rather than decode/re-encode them.
     pub fn encode_rlp(&self) -> Result<Vec<u8>> {
-        ensure!(
-            !self.pillar_block_rlp.is_empty(),
-            "pillar block data requires non-empty pillar block RLP"
-        );
-        ensure!(
-            !self.pillar_votes_bundle_rlp.is_empty(),
-            "pillar block data requires non-empty pillar votes bundle RLP"
-        );
+        exact_item(&self.pillar_block_rlp)?;
+        exact_item(&self.pillar_votes_bundle_rlp)?;
 
         let mut stream = RlpStream::new_list(PILLAR_BLOCK_DATA_RLP_FIELDS);
         stream.append_raw(&self.pillar_block_rlp, 1);
@@ -87,15 +88,21 @@ impl RawPillarBlockData {
 
     /// Decodes the outer two-item `PillarBlockData` shape while preserving bytes.
     pub fn decode_rlp(bytes: &[u8]) -> Result<Self> {
-        let rlp = Rlp::new(bytes);
-        if rlp.item_count()? != PILLAR_BLOCK_DATA_RLP_FIELDS {
-            bail!("pillar block data RLP must contain exactly two items");
-        }
+        let (block, votes) = block_data_items(bytes)?;
         Ok(Self {
-            pillar_block_rlp: rlp.at(0)?.as_raw().to_vec(),
-            pillar_votes_bundle_rlp: rlp.at(1)?.as_raw().to_vec(),
+            pillar_block_rlp: block.to_vec(),
+            pillar_votes_bundle_rlp: votes.to_vec(),
         })
     }
+}
+
+fn block_data_items(bytes: &[u8]) -> Result<(&[u8], &[u8])> {
+    let rlp = Rlp::new(bytes);
+    ensure!(
+        list_item_count(&rlp)? == PILLAR_BLOCK_DATA_RLP_FIELDS,
+        "pillar block data RLP must contain exactly two items"
+    );
+    Ok((rlp.at(0)?.as_raw(), rlp.at(1)?.as_raw()))
 }
 
 /// Validator vote-count snapshot stored with current pillar block data.
@@ -113,10 +120,15 @@ pub struct ValidatorVoteCount {
 impl ValidatorVoteCount {
     /// Encodes `[address, vote_count]` with the legacy storage RLP shape.
     pub fn encode_rlp(&self) -> Vec<u8> {
-        let mut stream = RlpStream::new_list(2);
+        let mut stream = RlpStream::new();
+        self.append_rlp(&mut stream);
+        stream.out().to_vec()
+    }
+
+    fn append_rlp(&self, stream: &mut RlpStream) {
+        stream.begin_list(2);
         stream.append(&self.address);
         stream.append(&self.vote_count);
-        stream.out().to_vec()
     }
 
     /// Decodes `[address, vote_count]` from the current pillar data snapshot.
@@ -163,7 +175,7 @@ impl CurrentPillarBlockDataDb {
         stream.append_raw(&self.pillar_block.encode_rlp(), 1);
         stream.begin_list(self.vote_counts.len());
         for vote_count in &self.vote_counts {
-            stream.append_raw(&vote_count.encode_rlp(), 1);
+            vote_count.append_rlp(&mut stream);
         }
         stream.out().to_vec()
     }
@@ -171,11 +183,11 @@ impl CurrentPillarBlockDataDb {
     /// Decodes `[pillar_block, vote_counts]` from current pillar storage bytes.
     pub fn decode_rlp(bytes: &[u8]) -> Result<Self> {
         let rlp = Rlp::new(bytes);
-        if rlp.item_count()? != CURRENT_PILLAR_BLOCK_DATA_RLP_FIELDS {
+        if list_item_count(&rlp)? != CURRENT_PILLAR_BLOCK_DATA_RLP_FIELDS {
             bail!("current pillar block data RLP must contain exactly two items");
         }
         let vote_counts_rlp = rlp.at(1)?;
-        let mut vote_counts = Vec::with_capacity(vote_counts_rlp.item_count()?);
+        let mut vote_counts = Vec::with_capacity(list_item_count(&vote_counts_rlp)?);
         for vote_count_rlp in vote_counts_rlp.iter() {
             vote_counts.push(decode_validator_vote_count_rlp(&vote_count_rlp)?);
         }
@@ -187,7 +199,7 @@ impl CurrentPillarBlockDataDb {
 }
 
 fn decode_validator_vote_count_rlp(rlp: &Rlp<'_>) -> Result<ValidatorVoteCount> {
-    if rlp.item_count()? != 2 {
+    if list_item_count(rlp)? != 2 {
         bail!("validator vote-count RLP must contain exactly two items");
     }
     Ok(ValidatorVoteCount {

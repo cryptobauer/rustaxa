@@ -86,15 +86,12 @@ pub(super) fn finalized_dag_hashes(dag_bundle_rlp: &[u8]) -> Result<Vec<H256>> {
         bundle.item_count()? == 3,
         "CONSENSUS_QUERY_INVALID_FINALIZED_DAG_BUNDLE_FIELD_COUNT"
     );
-    let compact_blocks = bundle
-        .at(2)
+    let blocks = FinalizedDagBlockBundleRlp::new(dag_bundle_rlp)
+        .canonical_blocks()
         .context("CONSENSUS_QUERY_FINALIZED_DAG_COMPACT_BLOCKS")?;
-    let finalized_bundle = FinalizedDagBlockBundleRlp::new(dag_bundle_rlp);
-    let mut out = Vec::with_capacity(compact_blocks.item_count()?);
-    for position in 0..compact_blocks.item_count()? {
-        let canonical = finalized_bundle
-            .canonical_block_rlp(position)
-            .context("CONSENSUS_QUERY_FINALIZED_DAG_CANONICAL_BLOCK")?;
+    let mut out = Vec::with_capacity(blocks.len());
+    for block in blocks {
+        let canonical = block.context("CONSENSUS_QUERY_FINALIZED_DAG_CANONICAL_BLOCK")?;
         out.push(keccak256(&canonical));
     }
     Ok(out)
@@ -109,15 +106,12 @@ fn finalized_dag_block_views(dag_bundle_rlp: &[u8], period: u64) -> Result<Vec<D
         bundle.item_count()? == 3,
         "CONSENSUS_QUERY_INVALID_FINALIZED_DAG_BUNDLE_FIELD_COUNT"
     );
-    let compact_blocks = bundle
-        .at(2)
+    let blocks = FinalizedDagBlockBundleRlp::new(dag_bundle_rlp)
+        .canonical_blocks()
         .context("CONSENSUS_QUERY_FINALIZED_DAG_COMPACT_BLOCKS")?;
-    let finalized_bundle = FinalizedDagBlockBundleRlp::new(dag_bundle_rlp);
-    let mut out = Vec::with_capacity(compact_blocks.item_count()?);
-    for position in 0..compact_blocks.item_count()? {
-        let canonical = finalized_bundle
-            .canonical_block_rlp(position)
-            .context("CONSENSUS_QUERY_FINALIZED_DAG_CANONICAL_BLOCK")?;
+    let mut out = Vec::with_capacity(blocks.len());
+    for (position, block) in blocks.enumerate() {
+        let canonical = block.context("CONSENSUS_QUERY_FINALIZED_DAG_CANONICAL_BLOCK")?;
         out.push(decode_block_view(
             canonical,
             Some((period, position as u32)),

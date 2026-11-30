@@ -278,13 +278,7 @@ impl TryFrom<usize> for FinalChainTransactionPosition {
     }
 }
 
-/// Transient FinalChain call request routed from C++ into Rust.
-///
-/// This type intentionally models the execution-facing fields Rust needs for
-/// deterministic native/precompile reads and DPoS mutation simulation. Values
-/// are kept as big-endian byte strings at the boundary so the bridge does not
-/// need to interpret C++ `u256` layouts. Mutation calls execute against cloned
-/// requested-block snapshots and never publish their staged state.
+/// Inputs for a transient call against the specified finalized block.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct FinalChainCallRequest {
     /// Block number used for historical reads.
@@ -293,7 +287,7 @@ pub struct FinalChainCallRequest {
     pub sender: [u8; 20],
     /// Optional receiver address. `None` represents contract creation.
     pub receiver: Option<[u8; 20]>,
-    /// Transaction value as an unsigned big-endian integer byte string.
+    /// Transaction value in the EVM integer domain.
     pub value: FinalChainTransactionValue,
     /// Gas price in the EVM `u256` domain.
     pub gas_price: FinalChainGasPrice,
@@ -334,11 +328,7 @@ pub struct FinalChainCallLog {
     pub data: Vec<u8>,
 }
 
-/// Finalized DAG block summary needed by Rust finalization reward accounting.
-///
-/// The full DAG block remains a C++ type during this slice. Rust only needs the
-/// author and ordered transaction hashes to reproduce deterministic fee reward
-/// assignment for native transaction finalization.
+/// DAG author, difficulty, and ordered transaction hashes used to calculate finalization rewards.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct FinalizationDagBlock {
     /// DAG block author address bytes.
@@ -349,8 +339,7 @@ pub struct FinalizationDagBlock {
     pub transaction_hashes: Vec<[u8; 32]>,
 }
 
-/// Transaction data needed by Rust finalization while transaction ownership is
-/// still held by the C++ `Transaction` type at the bridge boundary.
+/// Decoded transaction fields and signed RLP used for FinalChain execution and publication.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct FinalizationTransaction {
     /// Canonical transaction hash bytes.
@@ -361,7 +350,7 @@ pub struct FinalizationTransaction {
     pub receiver: Option<[u8; 20]>,
     /// Transaction nonce.
     pub nonce: FinalChainNonce,
-    /// Transaction value as unsigned big-endian integer bytes.
+    /// Transaction value in the EVM integer domain.
     pub value: FinalChainTransactionValue,
     /// Gas price in the EVM `u256` domain.
     pub gas_price: FinalChainGasPrice,

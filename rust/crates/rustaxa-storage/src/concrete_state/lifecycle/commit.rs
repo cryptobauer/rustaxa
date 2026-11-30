@@ -162,7 +162,7 @@ impl ConcreteStateLifecycle {
         let provenance =
             decode_concrete_state_provenance(&approval.provenance_rlp).map_err(corrupt)?;
         let catalog = decode_concrete_storage_catalog(&approval.catalog_rlp).map_err(corrupt)?;
-        let catalog_hash = concrete_storage_slot_catalog_hash(catalog.iter().copied());
+        let catalog_hash = concrete_state_bytes_digest(&approval.catalog_rlp);
         if catalog_hash != approval.catalog_hash
             || provenance.catalog_hash != approval.catalog_hash
             || provenance.projection_hash != approval.projection_hash

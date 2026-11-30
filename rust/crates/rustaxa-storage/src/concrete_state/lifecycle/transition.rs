@@ -161,15 +161,14 @@ impl ConcreteStateLifecycle {
             return Err(corrupt("certified concrete marker mismatch"));
         }
         let catalog = decode_concrete_storage_catalog(&catalog_rlp).map_err(corrupt)?;
-        if encode_concrete_storage_catalog(catalog.iter().copied()) != catalog_rlp
-            || !self
-                .catalog
-                .iter()
-                .all(|slot| catalog.binary_search(slot).is_ok())
+        if !self
+            .catalog
+            .iter()
+            .all(|slot| catalog.binary_search(slot).is_ok())
         {
             return Err(corrupt("certified concrete catalog mismatch"));
         }
-        let catalog_hash = concrete_storage_slot_catalog_hash(catalog.iter().copied());
+        let catalog_hash = concrete_state_bytes_digest(&catalog_rlp);
         let provenance = FinalChainConcreteStateProvenance {
             identity: marker.identity,
             generation: marker.generation,

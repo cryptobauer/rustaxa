@@ -169,6 +169,7 @@ impl AsMut<[u8]> for FinalChainLogBloom {
     }
 }
 
+/// Seven fields persisted for each finalized block.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StoredFinalChainBlockHeader {
     pub parent_hash: H256,
@@ -182,15 +183,30 @@ pub struct StoredFinalChainBlockHeader {
 }
 
 impl StoredFinalChainBlockHeader {
+    /// Combines the stored fields with the block identity and PBFT metadata.
+    /// Without PBFT metadata, uses the genesis timestamp, zero author, and empty extra data.
     pub fn materialize(&self, context: BlockHeaderContext<'_>) -> FinalChainBlockHeader {
-        FinalChainBlockHeaderBuilder::new(self)
-            .hash(context.hash)
-            .pbft(context.pbft)
-            .block_number(context.block_number)
-            .block_gas_limit(context.block_gas_limit)
-            .genesis_timestamp(context.genesis_timestamp)
-            .build()
-            .expect("context provides all required final-chain block header fields")
+        FinalChainBlockHeader {
+            hash: context.hash,
+            parent_hash: self.parent_hash,
+            author: context.pbft.map(|pbft| pbft.author).unwrap_or_default(),
+            state_root: self.state_root,
+            transactions_root: self.transactions_root,
+            receipts_root: self.receipts_root,
+            log_bloom: self.log_bloom,
+            number: context.block_number,
+            gas_limit: context.block_gas_limit,
+            gas_used: self.gas_used,
+            timestamp: context
+                .pbft
+                .map(|pbft| pbft.timestamp)
+                .unwrap_or(context.genesis_timestamp),
+            total_reward: self.total_reward,
+            extra_data: context
+                .pbft
+                .map(|pbft| pbft.extra_data.clone())
+                .unwrap_or_default(),
+        }
     }
 }
 
@@ -268,6 +284,7 @@ impl<'a> FinalChainBlockHeaderBuilder<'a> {
         self
     }
 
+    /// Builds a header or returns an error for the first missing required field.
     pub fn build(self) -> Result<FinalChainBlockHeader> {
         let hash = self
             .hash
@@ -278,34 +295,16 @@ impl<'a> FinalChainBlockHeaderBuilder<'a> {
         let genesis_timestamp = self
             .genesis_timestamp
             .ok_or_else(|| anyhow!("missing genesis timestamp"))?;
-        let author = self.pbft.map(|pbft| pbft.author).unwrap_or_default();
-        let number = self
+        let block_number = self
             .block_number
             .ok_or_else(|| anyhow!("missing final-chain block number"))?;
-        let timestamp = self
-            .pbft
-            .map(|pbft| pbft.timestamp)
-            .unwrap_or(genesis_timestamp);
-        let extra_data = self
-            .pbft
-            .map(|pbft| pbft.extra_data.clone())
-            .unwrap_or_default();
-
-        Ok(FinalChainBlockHeader {
+        Ok(self.stored_header.materialize(BlockHeaderContext {
             hash,
-            parent_hash: self.stored_header.parent_hash,
-            author,
-            state_root: self.stored_header.state_root,
-            transactions_root: self.stored_header.transactions_root,
-            receipts_root: self.stored_header.receipts_root,
-            log_bloom: self.stored_header.log_bloom,
-            number,
-            gas_limit: block_gas_limit,
-            gas_used: self.stored_header.gas_used,
-            timestamp,
-            total_reward: self.stored_header.total_reward,
-            extra_data,
-        })
+            pbft: self.pbft,
+            block_number,
+            block_gas_limit,
+            genesis_timestamp,
+        }))
     }
 }
 

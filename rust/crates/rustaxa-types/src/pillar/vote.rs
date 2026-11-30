@@ -1,6 +1,7 @@
 //! Pillar votes, signature recovery, and the shared-fields RLP bundle.
 
 use super::{WORD_SIZE, u64_word, u256_word};
+use crate::codec::rlp::list_item_count;
 use crate::crypto::{keccak256, recover_address};
 use anyhow::{Result, bail, ensure};
 use ethereum_types::{H160, H256, U256};
@@ -45,16 +46,10 @@ impl PillarVote {
     /// C++ `sig_t`.
     pub fn decode_rlp(bytes: &[u8]) -> Result<Self> {
         let rlp = Rlp::new(bytes);
-        if rlp.item_count()? != PILLAR_VOTE_RLP_FIELDS {
+        if list_item_count(&rlp)? != PILLAR_VOTE_RLP_FIELDS {
             bail!("pillar vote RLP must contain exactly three items");
         }
-        let signature_bytes = rlp.at(2)?.data()?;
-        ensure!(
-            signature_bytes.len() == SIGNATURE_SIZE,
-            "pillar vote RLP signature must be 65 bytes"
-        );
-        let mut signature = [0u8; SIGNATURE_SIZE];
-        signature.copy_from_slice(signature_bytes);
+        let signature = decode_signature(&rlp.at(2)?)?;
         Ok(Self {
             period: rlp.val_at(0)?,
             block_hash: rlp.val_at(1)?,
@@ -183,21 +178,16 @@ pub fn encode_optimized_pillar_votes_bundle_rlp(votes: &[PillarVote]) -> Result<
 /// recoverable signature shape.
 pub fn decode_optimized_pillar_votes_bundle_rlp(bytes: &[u8]) -> Result<Vec<PillarVote>> {
     let rlp = Rlp::new(bytes);
-    if rlp.item_count()? != OPTIMIZED_PILLAR_VOTES_BUNDLE_RLP_FIELDS {
+    if list_item_count(&rlp)? != OPTIMIZED_PILLAR_VOTES_BUNDLE_RLP_FIELDS {
         bail!("optimized pillar votes bundle RLP must contain exactly three items");
     }
 
     let block_hash: H256 = rlp.val_at(0)?;
     let period: u64 = rlp.val_at(1)?;
     let signatures = rlp.at(2)?;
-    let mut votes = Vec::with_capacity(signatures.item_count()?);
+    let mut votes = Vec::with_capacity(list_item_count(&signatures)?);
     for signature_rlp in signatures.iter() {
-        let signature_bytes = signature_rlp.data()?;
-        if signature_bytes.len() != SIGNATURE_SIZE {
-            bail!("optimized pillar vote signature must be 65 bytes");
-        }
-        let mut signature = [0u8; SIGNATURE_SIZE];
-        signature.copy_from_slice(signature_bytes);
+        let signature = decode_signature(&signature_rlp)?;
         votes.push(PillarVote {
             period,
             block_hash,
@@ -205,6 +195,14 @@ pub fn decode_optimized_pillar_votes_bundle_rlp(bytes: &[u8]) -> Result<Vec<Pill
         });
     }
     Ok(votes)
+}
+
+fn decode_signature(rlp: &Rlp<'_>) -> Result<[u8; SIGNATURE_SIZE]> {
+    Ok(rlp.decoder().decode_value(|bytes| {
+        bytes
+            .try_into()
+            .map_err(|_| rlp::DecoderError::RlpInvalidLength)
+    })?)
 }
 
 fn compact_signature(signature: &[u8; SIGNATURE_SIZE]) -> ([u8; WORD_SIZE], [u8; WORD_SIZE]) {

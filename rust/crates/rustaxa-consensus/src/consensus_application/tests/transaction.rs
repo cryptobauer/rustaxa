@@ -17,6 +17,13 @@ fn public_submission_decodes_admits_observes_and_deduplicates() {
         .expect("first submission");
     assert!(first.accepted);
     assert!(first.transaction_observed);
+    // C++ Transaction::getHash() for the signed_public_transaction fixture.
+    assert_eq!(
+        first.transaction_hash,
+        "04c2b81e092eac90d027954bc430203b19ee34037e9412b351833803bfb9906d"
+            .parse::<H256>()
+            .unwrap()
+    );
     assert_eq!(
         root.consensus_query_api_for_bridge()
             .transaction_pool_status()
@@ -29,6 +36,7 @@ fn public_submission_decodes_admits_observes_and_deduplicates() {
         .ingress
         .submit_public_transaction(public_submission_request(rlp), public_account_facts(sender))
         .expect("duplicate report");
+    assert_eq!(duplicate.transaction_hash, first.transaction_hash);
     assert!(!duplicate.accepted);
     assert!(!duplicate.transaction_observed);
     assert!(duplicate.message.contains("already in transactions pool"));
@@ -233,6 +241,60 @@ fn invalid_transaction_input_and_empty_packets_do_not_read_finalized_head() -> R
         .submit_public_transaction_from_native_state(signed)
         .unwrap_err();
     assert_eq!(valid_error.to_string(), head_error);
+    drop(root);
+    std::fs::remove_dir_all(path)?;
+    Ok(())
+}
+
+#[test]
+fn historical_submission_rejects_account_nonce_above_u256_before_queue_mutation() -> Result<()> {
+    let path = temp_path("historical_transaction_wide_nonce");
+    let (signed, sender) = signed_public_transaction();
+    let root = bootstrap(path.clone()).bootstrap()?;
+    root.final_chain
+        .verify_or_initialize_concrete_state_pairing(
+            crate::concrete_state_projection::FinalChainConcreteIdentity {
+                policy_version: 1,
+                database_id: [7; 32],
+                chain_id: root.final_chain.concrete_chain_identity()?,
+            },
+        )?;
+    let reference = include_bytes!("../../../tests/fixtures/finalization_order/cpp-period.rlp");
+    let block = Rlp::new(reference).at(0)?.as_raw().to_vec();
+    root.final_chain.finalize_block(block, vec![], vec![])?;
+    let stored = root.storage.final_chain();
+    let mut snapshot = RlpStream::new_list(1);
+    snapshot
+        .begin_list(6)
+        .append(&sender.as_slice())
+        .append(&[1u8; 33].as_slice())
+        .append(&1_000_000u64)
+        .append(&[0u8; 32].as_slice())
+        .append(&[0u8; 32].as_slice())
+        .append(&0u64);
+    stored.write_block_header_with_snapshots(
+        1,
+        H256::from_slice(&stored.block_hash_by_number(1)?.unwrap()),
+        &stored.block_header_raw(1)?.unwrap(),
+        &[0xc0],
+        None,
+        Some(&snapshot.out()),
+    )?;
+    drop(root);
+    let root = bootstrap(path.clone()).bootstrap()?;
+    let error = root
+        .submit_public_transaction_from_native_state(signed)
+        .unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "PRODUCTION_ACCOUNT_ADMISSION_WIDTH_UNAVAILABLE"
+    );
+    assert_eq!(
+        root.consensus_query_api_for_bridge()
+            .transaction_pool_status()?
+            .queue_size,
+        0
+    );
     drop(root);
     std::fs::remove_dir_all(path)?;
     Ok(())

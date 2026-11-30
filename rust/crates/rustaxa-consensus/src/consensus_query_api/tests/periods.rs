@@ -108,6 +108,13 @@ fn query_api_reads_pillar_block_data_from_storage() {
         .write(11, &period_data_with_pillar_votes_rlp(&[0xc0]))
         .unwrap();
     assert!(api.pillar_block_data_by_period(10).unwrap().is_none());
+    for malformed_votes in [&[0xb8][..], &[0xc1, 0xb8]] {
+        storage
+            .period()
+            .write(11, &period_data_with_pillar_votes_rlp(malformed_votes))
+            .unwrap();
+        assert!(api.pillar_block_data_by_period(10).is_err());
+    }
     let mut empty_signatures = RlpStream::new_list(3);
     empty_signatures
         .append(&vote.block_hash)

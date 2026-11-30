@@ -24,6 +24,31 @@ pub struct PublicTransactionSubmissionRequest {
     pub cornus_active: bool,
 }
 
+/// Chain rules for admission at one finalized head.
+pub(crate) struct PublicTransactionRules {
+    pub(crate) expected_chain_id: u64,
+    pub(crate) maximum_gas_limit: u64,
+    pub(crate) minimum_gas_price: U256,
+    pub(crate) last_block_number: u64,
+    pub(crate) cornus_active: bool,
+}
+
+impl PublicTransactionSubmissionRequest {
+    /// Separates canonical input bytes from the policy supplied by the caller.
+    pub(crate) fn into_parts(self) -> (Vec<u8>, PublicTransactionRules) {
+        (
+            self.transaction_rlp,
+            PublicTransactionRules {
+                expected_chain_id: self.expected_chain_id,
+                maximum_gas_limit: self.maximum_gas_limit,
+                minimum_gas_price: self.minimum_gas_price,
+                last_block_number: self.last_block_number,
+                cornus_active: self.cornus_active,
+            },
+        )
+    }
+}
+
 /// Crate-private external-EVM facts needed to admit one canonical public transaction.
 ///
 /// The address is repeated so the native operation can reject reordered or
@@ -89,20 +114,17 @@ impl DagTransactionService {
         self.transaction.gas_price_bid()
     }
 
-    /// Decodes and admits one canonical signed public transaction.
+    /// Admits a decoded public transaction under the rules for the observed head.
     ///
-    /// Malformed envelopes, missing senders, cost overflow, mismatched external
-    /// account identity, and lock failures return an error without queue
-    /// mutation. Deterministic verification/admission rejection is returned as
-    /// a successful report. Duplicate submissions preserve native known-first
-    /// semantics and never repeat the observer effect.
-    pub(crate) fn submit_public_transaction(
+    /// A missing sender, an account mismatch, cost overflow, or a lock failure returns an error
+    /// before insertion. Rejected transactions return a report. A duplicate leaves the queue
+    /// unchanged and does not emit another observer event.
+    pub(crate) fn submit_decoded_public_transaction(
         &self,
-        request: PublicTransactionSubmissionRequest,
+        envelope: LegacyTransactionEnvelope,
+        rules: PublicTransactionRules,
         final_chain: PublicTransactionFinalChainFacts,
     ) -> Result<PublicTransactionSubmissionReport> {
-        let envelope = LegacyTransactionEnvelope::decode(&request.transaction_rlp)
-            .context("PUBLIC_TRANSACTION_DECODE_FAILED")?;
         let sender = envelope
             .sender
             .context("PUBLIC_TRANSACTION_SENDER_MISSING")?;
@@ -115,15 +137,15 @@ impl DagTransactionService {
         let verification = TransactionManagerVerifyTransactionFact {
             tx_hash: hash,
             chain_id: envelope.chain_id,
-            expected_chain_id: request.expected_chain_id,
+            expected_chain_id: rules.expected_chain_id,
             gas_limit: envelope.gas,
-            max_gas_limit: request.maximum_gas_limit,
-            last_block_number: request.last_block_number,
-            cornus_active: request.cornus_active,
+            max_gas_limit: rules.maximum_gas_limit,
+            last_block_number: rules.last_block_number,
+            cornus_active: rules.cornus_active,
             intrinsic_gas_covered: envelope.intrinsic_gas_covered,
             signature_valid: envelope.signature_valid,
             gas_price: envelope.gas_price,
-            minimum_gas_price: request.minimum_gas_price,
+            minimum_gas_price: rules.minimum_gas_price,
         };
         let admission = TransactionServiceValidatedAdmissionFact {
             tx_hash: hash,
@@ -141,7 +163,7 @@ impl DagTransactionService {
             gas: envelope.gas,
             data_size: envelope.data.len() as u64,
             rlp: envelope.rlp,
-            last_block_number: request.last_block_number,
+            last_block_number: rules.last_block_number,
         };
         let report = self.transaction.execute_public_admission(
             verification,

@@ -151,3 +151,33 @@ fn optimized_pillar_votes_bundle_rejects_malformed_inputs() {
 
     assert!(decode_optimized_pillar_votes_bundle_rlp(&malformed.out()).is_err());
 }
+
+#[test]
+fn pillar_vote_and_bundle_require_byte_string_signatures() {
+    let vote = PillarVote {
+        period: 12,
+        block_hash: H256::zero(),
+        signature: [0; SIGNATURE_SIZE],
+    };
+    let mut single = vote.encode_rlp();
+    let mut bundle = encode_optimized_pillar_votes_bundle_rlp(&[vote]).unwrap();
+    for bytes in [&mut single, &mut bundle] {
+        let prefix = bytes.len() - SIGNATURE_SIZE - 2;
+        assert_eq!(bytes[prefix], 0xb8);
+        bytes[prefix] = 0xf8;
+    }
+
+    assert!(PillarVote::decode_rlp(&single).is_err());
+    assert!(decode_optimized_pillar_votes_bundle_rlp(&bundle).is_err());
+}
+
+#[test]
+fn optimized_bundle_rejects_an_incomplete_signature_after_a_valid_one() {
+    let mut votes = RlpStream::new_list(3);
+    votes.append(&H256::zero());
+    votes.append(&12u64);
+    votes.begin_list(2);
+    votes.append(&[1u8; SIGNATURE_SIZE].as_slice());
+    votes.append_raw(&[0xb8], 1);
+    assert!(decode_optimized_pillar_votes_bundle_rlp(&votes.out()).is_err());
+}

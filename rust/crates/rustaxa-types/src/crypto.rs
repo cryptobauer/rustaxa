@@ -19,8 +19,9 @@ pub fn keccak256(bytes: &[u8]) -> H256 {
 /// Recovers the address from a secp256k1 signature over a protocol digest.
 ///
 /// The signature consists of 32-byte `r` and `s` values and a recovery ID
-/// from 0 through 3. Returns `None` if the signature or recovery fails.
-pub(crate) fn recover_address(signature: &[u8; 65], digest: &H256) -> Option<H160> {
+/// from 0 through 3. Returns `None` for high-s signatures, invalid scalars,
+/// invalid recovery IDs, or failed public key recovery.
+pub fn recover_address(signature: &[u8; 65], digest: &H256) -> Option<H160> {
     let recovery_id = RecoveryId::try_from(signature[64]).ok()?;
     let signature = Signature::try_from(&signature[..64]).ok()?;
     let public_key =

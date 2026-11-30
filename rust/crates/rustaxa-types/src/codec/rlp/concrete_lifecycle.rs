@@ -4,6 +4,7 @@
 //! formerly owned by the consensus projection codec. Decoding rejects malformed
 //! or noncanonical bytes; it does not authorize bootstrap, execution or publication.
 
+use super::list_item_count;
 use crate::concrete_lifecycle::*;
 use crate::crypto::keccak256;
 use anyhow::ensure;
@@ -51,9 +52,10 @@ pub fn decode_concrete_storage_catalog(bytes: &[u8]) -> anyhow::Result<Vec<Concr
     let list = Rlp::new(bytes);
     ensure!(list.is_list(), "concrete storage catalog must be a list");
     let mut slots: Vec<ConcreteStorageSlot> = Vec::new();
-    for entry in list.iter() {
+    for index in 0..list_item_count(&list)? {
+        let entry = list.at(index)?;
         ensure!(
-            entry.item_count()? == 2,
+            list_item_count(&entry)? == 2,
             "concrete storage catalog slot must contain two fields"
         );
         let slot = ConcreteStorageSlot {
@@ -66,10 +68,6 @@ pub fn decode_concrete_storage_catalog(bytes: &[u8]) -> anyhow::Result<Vec<Concr
         );
         slots.push(slot);
     }
-    ensure!(
-        encode_concrete_storage_catalog(slots.iter().copied()) == bytes,
-        "concrete storage catalog is not canonical RLP"
-    );
     Ok(slots)
 }
 
@@ -167,7 +165,7 @@ pub fn encode_concrete_execution_marker(marker: &FinalChainConcreteExecutionMark
 /// checks canonical RLP for the complete value.
 pub fn decode_identity(rlp: &Rlp<'_>) -> anyhow::Result<FinalChainConcreteIdentity> {
     ensure!(
-        rlp.item_count()? == 3,
+        list_item_count(rlp)? == 3,
         "concrete identity must contain three fields"
     );
     let identity = FinalChainConcreteIdentity {
@@ -191,7 +189,7 @@ pub fn decode_identity(rlp: &Rlp<'_>) -> anyhow::Result<FinalChainConcreteIdenti
 /// This validates encoding shape; the caller checks period/root lineage.
 pub fn decode_state(rlp: &Rlp<'_>) -> anyhow::Result<FinalChainConcreteState> {
     ensure!(
-        rlp.item_count()? == 2,
+        list_item_count(rlp)? == 2,
         "concrete state must contain two fields"
     );
     Ok(FinalChainConcreteState {
@@ -218,6 +216,7 @@ pub fn append_state(stream: &mut RlpStream, state: FinalChainConcreteState) {
 }
 
 fn fixed<const N: usize>(rlp: &Rlp<'_>, field: &str) -> anyhow::Result<[u8; N]> {
+    ensure!(rlp.is_data(), "{field} must be an RLP byte string");
     let bytes = rlp.data()?;
     ensure!(bytes.len() == N, "{field} must contain {N} bytes");
     let mut result = [0; N];
@@ -228,6 +227,77 @@ fn fixed<const N: usize>(rlp: &Rlp<'_>, field: &str) -> anyhow::Result<[u8; N]> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ethereum_types::H256;
+
+    #[test]
+    fn marker_and_provenance_match_go_state_db_vectors() {
+        let marker = FinalChainConcreteExecutionMarker {
+            identity: FinalChainConcreteIdentity {
+                policy_version: 1,
+                database_id: [1; 32],
+                chain_id: [2; 32],
+            },
+            generation: 19,
+            prior_state: FinalChainConcreteState {
+                period: 7,
+                root: [3; 32],
+            },
+            plan_hash: [4; 32],
+            period: 8,
+            transactions_hash: [5; 32],
+            rewards_hash: [6; 32],
+        };
+        let provenance = FinalChainConcreteStateProvenance {
+            identity: marker.identity,
+            generation: marker.generation,
+            plan_hash: marker.plan_hash,
+            committed_state: marker.prior_state,
+            transactions_hash: marker.transactions_hash,
+            rewards_hash: marker.rewards_hash,
+            projection_hash: [7; 32],
+            catalog_hash: [8; 32],
+        };
+        // Go state_db structs encoded with taraxa-evm/rlp and hashed with crypto.Keccak256.
+        let bytes = encode_concrete_execution_marker(&marker);
+        assert_eq!(
+            keccak256(&bytes),
+            "f7a8f1cdcc778a5de112d90e2cde1f6b8ddcc97d833c3cfdbd76298d7d30e18f"
+                .parse::<H256>()
+                .unwrap()
+        );
+        assert_eq!(decode_concrete_execution_marker(&bytes).unwrap(), marker);
+        let bytes = encode_concrete_state_provenance(&provenance);
+        assert_eq!(
+            keccak256(&bytes),
+            "ab7dc83a98edcc8bcb1353e5dbae4c34f9de8b0707c046e1e7d859663bedd2ff"
+                .parse::<H256>()
+                .unwrap()
+        );
+        assert_eq!(
+            decode_concrete_state_provenance(&bytes).unwrap(),
+            provenance
+        );
+    }
+
+    #[test]
+    fn state_fields_reject_list_valued_hashes_and_incomplete_children() {
+        let mut stream = RlpStream::new();
+        append_state(
+            &mut stream,
+            FinalChainConcreteState {
+                period: 7,
+                root: [3; 32],
+            },
+        );
+        let mut encoded = stream.out().to_vec();
+        // A list and a byte string can have the same payload length.
+        encoded[2] = 0xe0;
+        assert!(decode_state(&Rlp::new(&encoded)).is_err());
+        encoded[2] = 0xa0;
+        encoded[0] += 1;
+        encoded.push(0x82);
+        assert!(decode_state(&Rlp::new(&encoded)).is_err());
+    }
 
     #[test]
     fn catalog_keeps_existing_pair_bytes_and_rejects_ambiguous_inventory() {
@@ -263,7 +333,21 @@ mod tests {
         let mut trailing = exact.clone();
         trailing.push(0);
         assert!(decode_concrete_storage_catalog(&trailing).is_err());
+        let mut list_address = exact.clone();
+        list_address[2] = 0xd4;
+        assert!(decode_concrete_storage_catalog(&list_address).is_err());
+
         let sorted = encode_concrete_storage_catalog([first, second].into_iter());
+        assert_eq!(
+            keccak256(&sorted),
+            "13ebf9f7ed9c0c5d75262f4c5c38f067ac22484e5a9ccf55498420b2533c33bf"
+                .parse::<H256>()
+                .unwrap()
+        );
+        let mut incomplete = sorted.clone();
+        incomplete[1] += 1;
+        incomplete.push(0x82);
+        assert!(decode_concrete_storage_catalog(&incomplete).is_err());
         assert_eq!(
             decode_concrete_storage_catalog(&sorted).unwrap(),
             [first, second]

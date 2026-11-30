@@ -28,10 +28,9 @@ pub(super) fn decode_finalization(
     let dag_bundle = period_data.at(2)?;
     let mut ordered_dag_hashes = Vec::new();
     if !dag_bundle.is_empty() {
-        let count = dag_bundle.at(2)?.item_count()?;
         let bundle = FinalizedDagBlockBundleRlp::new(dag_bundle.as_raw());
-        for index in 0..count {
-            ordered_dag_hashes.push(keccak(&bundle.canonical_block_rlp(index)?));
+        for block in bundle.canonical_blocks()? {
+            ordered_dag_hashes.push(keccak(&block?));
         }
     }
     let transactions = period_data.at(3)?;
@@ -151,9 +150,10 @@ pub(crate) fn final_chain_execution_request_from_period_data(
         Vec::new()
     } else {
         let bundle = FinalizedDagBlockBundleRlp::new(dag_bundle.as_raw());
-        (0..dag_bundle.at(2)?.item_count()?)
-            .map(|position| {
-                let canonical_rlp = bundle.canonical_block_rlp(position)?;
+        bundle
+            .canonical_blocks()?
+            .map(|block| {
+                let canonical_rlp = block?;
                 let block = DagBlock::try_from(DagBlockRlp::new(&canonical_rlp))?;
                 let author = block
                     .recover_sender()
@@ -346,19 +346,15 @@ pub(crate) fn build_certified_application_finalization_request(
         CertifiedPillarVotes::Missing { .. } => bail!("PBFT_APPLICATION_FINALIZATION_PILLAR_VOTES"),
         CertifiedPillarVotes::NotRequired => None,
     };
-    let mut period = RlpStream::new_list(4 + usize::from(pillar_bundle.is_some()));
-    period.append_raw(&proposed_block_rlp, 1);
-    period.append_raw(&previous_cert, 1);
-    period.append_raw(&dag_bundle, 1);
-    period.begin_list(transactions.len());
-    for tx in transactions {
-        period.append_raw(&tx.rlp, 1);
-    }
-    if let Some(bundle) = pillar_bundle {
-        period.append_raw(&bundle, 1);
-    }
+    let period_data_rlp = rustaxa_types::codec::rlp::period::encode_period_data_with_pillar(
+        &proposed_block_rlp,
+        &previous_cert,
+        &dag_bundle,
+        transactions.iter().map(|tx| tx.rlp.as_slice()),
+        pillar_bundle.as_deref(),
+    );
     let request = PbftApplicationFinalizationRequest {
-        period_data_rlp: period.out().to_vec(),
+        period_data_rlp,
         current_cert_vote_rlps,
         synchronous,
     };

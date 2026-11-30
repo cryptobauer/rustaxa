@@ -8,7 +8,7 @@ The first review covers storage. The remaining queue lists shared types through 
 
 | Crate | Rust files | First path to trace and result to preserve | Review status |
 | --- | ---: | --- | --- |
-| rustaxa-types | 32 | Follow a signed transaction through its codec to the hash used by a caller. Check canonical bytes and malformed inputs. | Queued |
+| rustaxa-types | 32 | Follow a signed transaction through its codec to the hash used by a caller. Check canonical bytes and malformed inputs. | [Reviewed, three protocol decisions open](rust_types_review.md#protocol-decisions-for-separate-review) |
 | rustaxa-vdf | 18 | Follow DAG sortition proof generation and verification. Check proof bytes, weight or difficulty, and cancellation where supported. | Queued |
 | rustaxa-config | 26 | Follow a setting from node arguments and operator files to the selected configuration used at startup. Check precedence and errors. | Queued |
 | rustaxa-pbft-voting | 12 | Follow a signed vote into validation. Check its decision, weight, and instruction to record a replay marker. | Queued |
@@ -49,3 +49,4 @@ Apply these questions to each module group. Record a finding only when a source 
 | Crate | Reviewed revision | Coverage and decisions |
 | --- | --- | --- |
 | rustaxa-storage | `3b6b10f4e` | All 94 baseline files. [Storage findings, implementation, and checks](rust_storage_review.md) |
+| rustaxa-types | `65035efec` | All 50 baseline files. [Types findings, caller changes, and checks](rust_types_review.md) |

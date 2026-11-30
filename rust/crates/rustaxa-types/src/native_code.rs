@@ -16,48 +16,6 @@ const ASPEN_DPOS_CODE: &[u8] = include_bytes!("../assets/native-code/aspen-dpos.
 // SHA256: 2213ba564692d50741c04e25661e41c779313005f1e4d087739acddb934f75e7
 const CORNUS_DPOS_CODE: &[u8] = include_bytes!("../assets/native-code/cornus-dpos.bin");
 
-// SHA256: 62f01f46295c143ebea4d1cf12be2085d8b93d53f86d95afba4f016ee2d694ba
-const OP_CODE_0: &[u8] = include_bytes!("../assets/native-code/permit2.bin");
-
-// SHA256: 674d73ee2acf6d72a5b32b6e05150b9ddcfcee0429a0e7914929faccbc2bf4d5
-const OP_CODE_1: &[u8] = include_bytes!("../assets/native-code/entry-point-v0.7.0.bin");
-
-// SHA256: 20833183b4885cdaedf95c392a8dde4f190ba5bc774eea22bc6d584135582902
-const OP_CODE_2: &[u8] = include_bytes!("../assets/native-code/create2-deployer.bin");
-
-// SHA256: e0af82ad2e5188285db8ba0b2ae054d13f0fd4fe325c48c7f2dace48454404b9
-const OP_CODE_3: &[u8] = include_bytes!("../assets/native-code/arachnid-deployment-proxy.bin");
-
-// SHA256: 009b0281380fb08973d2b8e55936c0d55f5a1d65ddc5713944420e119455620c
-const OP_CODE_4: &[u8] = include_bytes!("../assets/native-code/entry-point-v0.6.0.bin");
-
-// SHA256: 2c242392114e17787f9b23e6cbbab269d734c5483753277932545332f4d77afb
-const OP_CODE_5: &[u8] = include_bytes!("../assets/native-code/safe.bin");
-
-// SHA256: a2178fca28dd86df280d79f07ea9ac3ebf024dfb385e8b6bc420ff591b74b90c
-const OP_CODE_6: &[u8] = include_bytes!("../assets/native-code/sender-creator-v0.6.0.bin");
-
-// SHA256: e0af82ad2e5188285db8ba0b2ae054d13f0fd4fe325c48c7f2dace48454404b9
-const OP_CODE_7: &[u8] = include_bytes!("../assets/native-code/safe-singleton-factory.bin");
-
-// SHA256: 6d6008ecad712446b9e578d343f9558159bbc4e303ea5724749520b841ab8e7c
-const OP_CODE_8: &[u8] = include_bytes!("../assets/native-code/multi-send.bin");
-
-// SHA256: 9be28ce198f1732867140d9a7425494c3a48e9785839c1104b275d2458ceefac
-const OP_CODE_9: &[u8] = include_bytes!("../assets/native-code/multi-send-call-only.bin");
-
-// SHA256: fa1034b5da300033bb261de1e072881577a156922124d913753a8c950758cdea
-const OP_CODE_10: &[u8] = include_bytes!("../assets/native-code/createx.bin");
-
-// SHA256: 2756d7c52baee85cacb504f6ee1df7aad6809ac8d94a4a111d76991f90d36d6e
-const OP_CODE_11: &[u8] = include_bytes!("../assets/native-code/multicall3.bin");
-
-// SHA256: 46ce0a80a81a08523313640038083c3941ebb67909ec13b6ba257b0d3dc4a1db
-const OP_CODE_12: &[u8] = include_bytes!("../assets/native-code/sender-creator-v0.7.0.bin");
-
-// SHA256: 382183ad763afbcc7f7728a6dbd6fd51b46843b0e1ebdc33a0def6e7939f4aa2
-const OP_CODE_13: &[u8] = include_bytes!("../assets/native-code/safe-l2.bin");
-
 const DPOS_ADDRESS: [u8; 20] = [
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xfe,
 ];
@@ -67,98 +25,112 @@ const OP_UPDATES: &[NativeCodeUpdate] = &[
             0x00, 0x00, 0x00, 0x00, 0x00, 0x22, 0xd4, 0x73, 0x03, 0x0f, 0x11, 0x6d, 0xde, 0xe9,
             0xf6, 0xb4, 0x3a, 0xc7, 0x8b, 0xa3,
         ],
-        code: OP_CODE_0,
+        // SHA256: 62f01f46295c143ebea4d1cf12be2085d8b93d53f86d95afba4f016ee2d694ba
+        code: include_bytes!("../assets/native-code/permit2.bin"),
     },
     NativeCodeUpdate {
         address: [
             0x00, 0x00, 0x00, 0x00, 0x71, 0x72, 0x7d, 0xe2, 0x2e, 0x5e, 0x9d, 0x8b, 0xaf, 0x0e,
             0xda, 0xc6, 0xf3, 0x7d, 0xa0, 0x32,
         ],
-        code: OP_CODE_1,
+        // SHA256: 674d73ee2acf6d72a5b32b6e05150b9ddcfcee0429a0e7914929faccbc2bf4d5
+        code: include_bytes!("../assets/native-code/entry-point-v0.7.0.bin"),
     },
     NativeCodeUpdate {
         address: [
             0x13, 0xb0, 0xd8, 0x5c, 0xcb, 0x8b, 0xf8, 0x60, 0xb6, 0xb7, 0x9a, 0xf3, 0x02, 0x9f,
             0xca, 0x08, 0x1a, 0xe9, 0xbe, 0xf2,
         ],
-        code: OP_CODE_2,
+        // SHA256: 20833183b4885cdaedf95c392a8dde4f190ba5bc774eea22bc6d584135582902
+        code: include_bytes!("../assets/native-code/create2-deployer.bin"),
     },
     NativeCodeUpdate {
         address: [
             0x4e, 0x59, 0xb4, 0x48, 0x47, 0xb3, 0x79, 0x57, 0x85, 0x88, 0x92, 0x0c, 0xa7, 0x8f,
             0xbf, 0x26, 0xc0, 0xb4, 0x95, 0x6c,
         ],
-        code: OP_CODE_3,
+        // SHA256: e0af82ad2e5188285db8ba0b2ae054d13f0fd4fe325c48c7f2dace48454404b9
+        code: include_bytes!("../assets/native-code/arachnid-deployment-proxy.bin"),
     },
     NativeCodeUpdate {
         address: [
             0x5f, 0xf1, 0x37, 0xd4, 0xb0, 0xfd, 0xcd, 0x49, 0xdc, 0xa3, 0x0c, 0x7c, 0xf5, 0x7e,
             0x57, 0x8a, 0x02, 0x6d, 0x27, 0x89,
         ],
-        code: OP_CODE_4,
+        // SHA256: 009b0281380fb08973d2b8e55936c0d55f5a1d65ddc5713944420e119455620c
+        code: include_bytes!("../assets/native-code/entry-point-v0.6.0.bin"),
     },
     NativeCodeUpdate {
         address: [
             0x69, 0xf4, 0xd1, 0x78, 0x8e, 0x39, 0xc8, 0x78, 0x93, 0xc9, 0x80, 0xc0, 0x6e, 0xdf,
             0x4b, 0x7f, 0x68, 0x6e, 0x29, 0x38,
         ],
-        code: OP_CODE_5,
+        // SHA256: 2c242392114e17787f9b23e6cbbab269d734c5483753277932545332f4d77afb
+        code: include_bytes!("../assets/native-code/safe.bin"),
     },
     NativeCodeUpdate {
         address: [
             0x7f, 0xc9, 0x84, 0x30, 0xea, 0xed, 0xbb, 0x60, 0x70, 0xb3, 0x5b, 0x39, 0xd7, 0x98,
             0x72, 0x50, 0x49, 0x08, 0x83, 0x48,
         ],
-        code: OP_CODE_6,
+        // SHA256: a2178fca28dd86df280d79f07ea9ac3ebf024dfb385e8b6bc420ff591b74b90c
+        code: include_bytes!("../assets/native-code/sender-creator-v0.6.0.bin"),
     },
     NativeCodeUpdate {
         address: [
             0x91, 0x4d, 0x7f, 0xec, 0x6a, 0xac, 0x8c, 0xd5, 0x42, 0xe7, 0x2b, 0xca, 0x78, 0xb3,
             0x06, 0x50, 0xd4, 0x56, 0x43, 0xd7,
         ],
-        code: OP_CODE_7,
+        // SHA256: e0af82ad2e5188285db8ba0b2ae054d13f0fd4fe325c48c7f2dace48454404b9
+        code: include_bytes!("../assets/native-code/safe-singleton-factory.bin"),
     },
     NativeCodeUpdate {
         address: [
             0x99, 0x87, 0x39, 0xbf, 0xda, 0xad, 0xde, 0x7c, 0x93, 0x3b, 0x94, 0x2a, 0x68, 0x05,
             0x39, 0x33, 0x09, 0x8f, 0x9e, 0xda,
         ],
-        code: OP_CODE_8,
+        // SHA256: 6d6008ecad712446b9e578d343f9558159bbc4e303ea5724749520b841ab8e7c
+        code: include_bytes!("../assets/native-code/multi-send.bin"),
     },
     NativeCodeUpdate {
         address: [
             0xa1, 0xda, 0xbe, 0xf3, 0x3b, 0x3b, 0x82, 0xc7, 0x81, 0x4b, 0x6d, 0x82, 0xa7, 0x9e,
             0x50, 0xf4, 0xac, 0x44, 0x10, 0x2b,
         ],
-        code: OP_CODE_9,
+        // SHA256: 9be28ce198f1732867140d9a7425494c3a48e9785839c1104b275d2458ceefac
+        code: include_bytes!("../assets/native-code/multi-send-call-only.bin"),
     },
     NativeCodeUpdate {
         address: [
             0xba, 0x5e, 0xd0, 0x99, 0x63, 0x3d, 0x3b, 0x31, 0x3e, 0x4d, 0x5f, 0x7b, 0xdc, 0x13,
             0x05, 0xd3, 0xc2, 0x8b, 0xa5, 0xed,
         ],
-        code: OP_CODE_10,
+        // SHA256: fa1034b5da300033bb261de1e072881577a156922124d913753a8c950758cdea
+        code: include_bytes!("../assets/native-code/createx.bin"),
     },
     NativeCodeUpdate {
         address: [
             0xca, 0x11, 0xbd, 0xe0, 0x59, 0x77, 0xb3, 0x63, 0x11, 0x67, 0x02, 0x88, 0x62, 0xbe,
             0x2a, 0x17, 0x39, 0x76, 0xca, 0x11,
         ],
-        code: OP_CODE_11,
+        // SHA256: 2756d7c52baee85cacb504f6ee1df7aad6809ac8d94a4a111d76991f90d36d6e
+        code: include_bytes!("../assets/native-code/multicall3.bin"),
     },
     NativeCodeUpdate {
         address: [
             0xef, 0xc2, 0xc1, 0x44, 0x4e, 0xbc, 0xc4, 0xdb, 0x75, 0xe7, 0x61, 0x3d, 0x20, 0xc6,
             0xa6, 0x2f, 0xf6, 0x7a, 0x16, 0x7c,
         ],
-        code: OP_CODE_12,
+        // SHA256: 46ce0a80a81a08523313640038083c3941ebb67909ec13b6ba257b0d3dc4a1db
+        code: include_bytes!("../assets/native-code/sender-creator-v0.7.0.bin"),
     },
     NativeCodeUpdate {
         address: [
             0xfb, 0x1b, 0xff, 0xc9, 0xd7, 0x39, 0xb8, 0xd5, 0x20, 0xda, 0xf3, 0x7d, 0xf6, 0x66,
             0xda, 0x4c, 0x68, 0x71, 0x91, 0xea,
         ],
-        code: OP_CODE_13,
+        // SHA256: 382183ad763afbcc7f7728a6dbd6fd51b46843b0e1ebdc33a0def6e7939f4aa2
+        code: include_bytes!("../assets/native-code/safe-l2.bin"),
     },
 ];
 
@@ -199,161 +171,107 @@ pub fn code_updates(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tiny_keccak::{Hasher, Keccak};
-    fn digest(code: &[u8]) -> [u8; 32] {
-        let mut hash = Keccak::v256();
-        hash.update(code);
-        let mut result = [0; 32];
-        hash.finalize(&mut result);
-        result
-    }
+
     #[test]
-    fn pinned_asset_lengths_and_hashes_match_exports() {
-        assert_eq!(ASPEN_DPOS_CODE.len(), 2495);
-        assert_eq!(
-            digest(ASPEN_DPOS_CODE),
-            [
-                0x34, 0x1a, 0x61, 0xe5, 0x96, 0x2f, 0x0c, 0x71, 0x40, 0xdf, 0x26, 0xf7, 0x09, 0x0b,
-                0x4a, 0x25, 0xbd, 0xcd, 0xc7, 0xc2, 0x78, 0xfb, 0x5c, 0xba, 0x94, 0x93, 0xee, 0xbb,
-                0x34, 0x60, 0xfb, 0x31
-            ]
-        );
-        assert_eq!(CORNUS_DPOS_CODE.len(), 3000);
-        assert_eq!(
-            digest(CORNUS_DPOS_CODE),
-            [
-                0x7c, 0x17, 0xca, 0x5f, 0x75, 0xfb, 0xd5, 0x26, 0x45, 0x51, 0x59, 0x5c, 0x4d, 0x8c,
-                0x98, 0xad, 0x09, 0x46, 0x4c, 0xe9, 0x3f, 0xc7, 0x72, 0xcb, 0x52, 0x1b, 0x9d, 0xbb,
-                0x05, 0xe3, 0xe4, 0x47
-            ]
-        );
-        assert_eq!(OP_CODE_0.len(), 9152);
-        assert_eq!(
-            digest(OP_CODE_0),
-            [
-                0xc6, 0x7d, 0x16, 0x57, 0x86, 0x8a, 0xa5, 0x14, 0x6e, 0xaf, 0x24, 0xfb, 0x87, 0x9f,
-                0xb1, 0xfd, 0xec, 0x3d, 0x2d, 0x49, 0x3b, 0x36, 0x83, 0xa6, 0x1c, 0x9c, 0x2f, 0x4f,
-                0xb2, 0x85, 0x11, 0x31
-            ]
-        );
-        assert_eq!(OP_CODE_1.len(), 16035);
-        assert_eq!(
-            digest(OP_CODE_1),
-            [
-                0x8d, 0xb5, 0xff, 0x69, 0x58, 0x39, 0xd6, 0x55, 0x40, 0x7c, 0xc8, 0x49, 0x0b, 0xb7,
-                0xa5, 0xd8, 0x23, 0x37, 0xa8, 0x6a, 0x6b, 0x39, 0xc3, 0xf0, 0x25, 0x8a, 0xa6, 0xc3,
-                0xb5, 0x82, 0xfc, 0x58
-            ]
-        );
-        assert_eq!(OP_CODE_2.len(), 2731);
-        assert_eq!(
-            digest(OP_CODE_2),
-            [
-                0x2a, 0x30, 0x0e, 0x3f, 0xee, 0x0e, 0xee, 0x59, 0xe0, 0xa1, 0xb1, 0x84, 0xd1, 0x53,
-                0x1c, 0x4b, 0xea, 0x54, 0xb8, 0x43, 0xb2, 0x84, 0x26, 0xf2, 0x27, 0xd1, 0x21, 0x45,
-                0xe8, 0x91, 0x86, 0x63
-            ]
-        );
-        assert_eq!(OP_CODE_3.len(), 69);
-        assert_eq!(
-            digest(OP_CODE_3),
-            [
-                0x2f, 0xa8, 0x6a, 0xdd, 0x0a, 0xed, 0x31, 0xf3, 0x3a, 0x76, 0x2c, 0x9d, 0x88, 0xe8,
-                0x07, 0xc4, 0x75, 0xbd, 0x51, 0xd0, 0xf5, 0x2b, 0xd0, 0x95, 0x57, 0x54, 0xb2, 0x60,
-                0x8f, 0x7e, 0x49, 0x89
-            ]
-        );
-        assert_eq!(OP_CODE_4.len(), 23689);
-        assert_eq!(
-            digest(OP_CODE_4),
-            [
-                0xc9, 0x3c, 0x80, 0x6e, 0x73, 0x83, 0x00, 0xb5, 0x35, 0x7e, 0xcd, 0xc2, 0xe9, 0x71,
-                0xd6, 0x43, 0x8d, 0x34, 0xd8, 0xe4, 0xe1, 0x7b, 0x99, 0xb7, 0x58, 0xb1, 0xf9, 0xca,
-                0xc9, 0x1c, 0x8e, 0x70
-            ]
-        );
-        assert_eq!(OP_CODE_5.len(), 22958);
-        assert_eq!(
-            digest(OP_CODE_5),
-            [
-                0xbb, 0xa6, 0x88, 0xfb, 0xdb, 0x21, 0xad, 0x2b, 0xb5, 0x8b, 0xc3, 0x20, 0x63, 0x8b,
-                0x43, 0xd9, 0x4e, 0x7d, 0x10, 0x0f, 0x6f, 0x3e, 0xba, 0xab, 0x0a, 0x4e, 0x4d, 0xe6,
-                0x30, 0x4b, 0x1c, 0x2e
-            ]
-        );
-        assert_eq!(OP_CODE_6.len(), 528);
-        assert_eq!(
-            digest(OP_CODE_6),
-            [
-                0xae, 0x81, 0x80, 0x91, 0xea, 0xaf, 0x1b, 0x61, 0x75, 0xee, 0x41, 0x47, 0x23, 0x59,
-                0xa6, 0x89, 0xf3, 0x82, 0x3d, 0x09, 0x08, 0xa4, 0x1e, 0x2e, 0x5c, 0x4a, 0xd5, 0x08,
-                0xf2, 0xfc, 0x04, 0xa3
-            ]
-        );
-        assert_eq!(OP_CODE_7.len(), 69);
-        assert_eq!(
-            digest(OP_CODE_7),
-            [
-                0x2f, 0xa8, 0x6a, 0xdd, 0x0a, 0xed, 0x31, 0xf3, 0x3a, 0x76, 0x2c, 0x9d, 0x88, 0xe8,
-                0x07, 0xc4, 0x75, 0xbd, 0x51, 0xd0, 0xf5, 0x2b, 0xd0, 0x95, 0x57, 0x54, 0xb2, 0x60,
-                0x8f, 0x7e, 0x49, 0x89
-            ]
-        );
-        assert_eq!(OP_CODE_8.len(), 629);
-        assert_eq!(
-            digest(OP_CODE_8),
-            [
-                0x81, 0xdb, 0x0e, 0x4a, 0xfd, 0xf5, 0x17, 0x85, 0x83, 0x53, 0x7b, 0x58, 0xc5, 0xad,
-                0x40, 0x3b, 0xd4, 0x7a, 0x4a, 0xc7, 0xf9, 0xbd, 0xe2, 0x44, 0x2e, 0xf3, 0xe3, 0x41,
-                0xd4, 0x33, 0x12, 0x6a
-            ]
-        );
-        assert_eq!(OP_CODE_9.len(), 410);
-        assert_eq!(
-            digest(OP_CODE_9),
-            [
-                0xa9, 0x86, 0x5a, 0xc2, 0xd9, 0xc7, 0xa1, 0x59, 0x16, 0x19, 0xb1, 0x88, 0xc4, 0xd8,
-                0x81, 0x67, 0xb5, 0x0d, 0xf6, 0xcc, 0x0c, 0x53, 0x27, 0xfc, 0xbd, 0x1c, 0x8c, 0x75,
-                0xf7, 0xc0, 0x66, 0xad
-            ]
-        );
-        assert_eq!(OP_CODE_10.len(), 11838);
-        assert_eq!(
-            digest(OP_CODE_10),
-            [
-                0xbd, 0x8a, 0x7e, 0xa8, 0xcf, 0xca, 0x7b, 0x4e, 0x5f, 0x50, 0x41, 0xd7, 0xd4, 0xb1,
-                0x7b, 0xc3, 0x17, 0xc5, 0xce, 0x42, 0xcf, 0xbc, 0x42, 0x06, 0x6a, 0x00, 0xcf, 0x26,
-                0xb4, 0x3e, 0xb5, 0x3f
-            ]
-        );
-        assert_eq!(OP_CODE_11.len(), 3808);
-        assert_eq!(
-            digest(OP_CODE_11),
-            [
-                0xd5, 0xc1, 0x5d, 0xf6, 0x87, 0xb1, 0x6f, 0x2f, 0xf9, 0x92, 0xfc, 0x8d, 0x76, 0x7b,
-                0x42, 0x16, 0x32, 0x31, 0x84, 0xa2, 0xbb, 0xc6, 0xee, 0x2f, 0x9c, 0x39, 0x8c, 0x31,
-                0x8e, 0x77, 0x08, 0x91
-            ]
-        );
-        assert_eq!(OP_CODE_12.len(), 451);
-        assert_eq!(
-            digest(OP_CODE_12),
-            [
-                0x28, 0x3c, 0x9d, 0x14, 0x37, 0x8f, 0x5f, 0x4c, 0x4e, 0x24, 0x04, 0x5b, 0x87, 0xd6,
-                0x21, 0xd4, 0x84, 0x43, 0xfa, 0x5b, 0x4a, 0xf7, 0xdd, 0x71, 0x80, 0xa5, 0x99, 0xb3,
-                0x75, 0x6a, 0x76, 0x89
-            ]
-        );
-        assert_eq!(OP_CODE_13.len(), 23800);
-        assert_eq!(
-            digest(OP_CODE_13),
-            [
-                0x21, 0x84, 0x25, 0x97, 0x39, 0x0c, 0x4c, 0x6e, 0x3c, 0x12, 0x39, 0xe4, 0x34, 0xa6,
-                0x82, 0xb0, 0x54, 0xbd, 0x95, 0x48, 0xee, 0xe5, 0xe9, 0xb1, 0xd6, 0xa4, 0x48, 0x27,
-                0x31, 0x02, 0x3c, 0x0f
-            ]
-        );
+    fn update_addresses_and_code_match_go_exports() {
+        let expected = [
+            (
+                "00000000000000000000000000000000000000fe",
+                2495,
+                "341a61e5962f0c7140df26f7090b4a25bdcdc7c278fb5cba9493eebb3460fb31",
+            ),
+            (
+                "00000000000000000000000000000000000000fe",
+                3000,
+                "7c17ca5f75fbd5264551595c4d8c98ad09464ce93fc772cb521b9dbb05e3e447",
+            ),
+            (
+                "000000000022d473030f116ddee9f6b43ac78ba3",
+                9152,
+                "c67d1657868aa5146eaf24fb879fb1fdec3d2d493b3683a61c9c2f4fb2851131",
+            ),
+            (
+                "0000000071727de22e5e9d8baf0edac6f37da032",
+                16035,
+                "8db5ff695839d655407cc8490bb7a5d82337a86a6b39c3f0258aa6c3b582fc58",
+            ),
+            (
+                "13b0d85ccb8bf860b6b79af3029fca081ae9bef2",
+                2731,
+                "2a300e3fee0eee59e0a1b184d1531c4bea54b843b28426f227d12145e8918663",
+            ),
+            (
+                "4e59b44847b379578588920ca78fbf26c0b4956c",
+                69,
+                "2fa86add0aed31f33a762c9d88e807c475bd51d0f52bd0955754b2608f7e4989",
+            ),
+            (
+                "5ff137d4b0fdcd49dca30c7cf57e578a026d2789",
+                23689,
+                "c93c806e738300b5357ecdc2e971d6438d34d8e4e17b99b758b1f9cac91c8e70",
+            ),
+            (
+                "69f4d1788e39c87893c980c06edf4b7f686e2938",
+                22958,
+                "bba688fbdb21ad2bb58bc320638b43d94e7d100f6f3ebaab0a4e4de6304b1c2e",
+            ),
+            (
+                "7fc98430eaedbb6070b35b39d798725049088348",
+                528,
+                "ae818091eaaf1b6175ee41472359a689f3823d0908a41e2e5c4ad508f2fc04a3",
+            ),
+            (
+                "914d7fec6aac8cd542e72bca78b30650d45643d7",
+                69,
+                "2fa86add0aed31f33a762c9d88e807c475bd51d0f52bd0955754b2608f7e4989",
+            ),
+            (
+                "998739bfdaadde7c933b942a68053933098f9eda",
+                629,
+                "81db0e4afdf5178583537b58c5ad403bd47a4ac7f9bde2442ef3e341d433126a",
+            ),
+            (
+                "a1dabef33b3b82c7814b6d82a79e50f4ac44102b",
+                410,
+                "a9865ac2d9c7a1591619b188c4d88167b50df6cc0c5327fcbd1c8c75f7c066ad",
+            ),
+            (
+                "ba5ed099633d3b313e4d5f7bdc1305d3c28ba5ed",
+                11838,
+                "bd8a7ea8cfca7b4e5f5041d7d4b17bc317c5ce42cfbc42066a00cf26b43eb53f",
+            ),
+            (
+                "ca11bde05977b3631167028862be2a173976ca11",
+                3808,
+                "d5c15df687b16f2ff992fc8d767b4216323184a2bbc6ee2f9c398c318e770891",
+            ),
+            (
+                "efc2c1444ebcc4db75e7613d20c6a62ff67a167c",
+                451,
+                "283c9d14378f5f4c4e24045b87d621d48443fa5b4af7dd7180a599b3756a7689",
+            ),
+            (
+                "fb1bffc9d739b8d520daf37df666da4c687191ea",
+                23800,
+                "21842597390c4c6e3c1239e434a682b054bd9548eee5e9b1d6a4482731023c0f",
+            ),
+        ];
+        let updates = code_updates(20, 10, 20, true, true);
+        assert_eq!(updates.len(), expected.len());
+        for (update, (address, len, hash)) in updates.iter().zip(expected) {
+            assert_eq!(
+                ethereum_types::H160(update.address),
+                address.parse().unwrap()
+            );
+            assert_eq!(update.code.len(), len, "{address}");
+            assert_eq!(
+                crate::keccak256(update.code),
+                hash.parse().unwrap(),
+                "{address}"
+            );
+        }
     }
+
     #[test]
     fn aspen_only_installs_into_enabled_empty_dpos() {
         assert!(code_updates(9, 10, 20, true, true).is_empty());

@@ -15,7 +15,7 @@ pub mod pillar;
 pub mod time;
 pub mod transaction;
 
-pub use crypto::keccak256;
+pub use crypto::{keccak256, recover_address};
 pub use dag::DagBlock;
 pub use final_chain::{
     Account, BlockHeaderContext, DposTokenAmount, DposTokenAmountLengthError,

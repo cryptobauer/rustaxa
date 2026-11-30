@@ -52,15 +52,18 @@ fn pillar_block_hash_matches_cpp_solidity_hash_definition() {
 }
 
 #[test]
-fn validator_vote_count_change_rlp_round_trips_negative() {
+fn validator_vote_count_change_rlp_matches_signed_list_encoding() {
     let change = ValidatorVoteCountChange {
         address: H160::from_low_u64_be(9),
         vote_count_change: -123,
     };
 
-    let decoded = ValidatorVoteCountChange::decode_rlp(&change.encode_rlp()).unwrap();
-
-    assert_eq!(decoded, change);
+    let expected = hex_bytes("d7940000000000000000000000000000000000000009c17b");
+    assert_eq!(change.encode_rlp(), expected);
+    assert_eq!(
+        ValidatorVoteCountChange::decode_rlp(&expected).unwrap(),
+        change
+    );
 }
 
 #[test]

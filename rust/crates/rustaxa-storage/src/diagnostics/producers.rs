@@ -137,9 +137,12 @@ pub(super) fn report(
 
 fn find_period_anchor(period: &Rlp<'_>, hash: H256) -> Result<Option<Vec<u8>>> {
     let raw = period.at(DAG_BLOCKS_POS)?;
+    if raw.is_empty() {
+        return Ok(None);
+    }
     let bundle = FinalizedDagBlockBundleRlp::new(raw.as_raw());
-    for position in 0..dag_block_count(&raw)? {
-        let canonical = bundle.canonical_block_rlp(position)?;
+    for block in bundle.canonical_blocks()? {
+        let canonical = block?;
         if keccak256(&canonical) == hash {
             return Ok(Some(canonical));
         }

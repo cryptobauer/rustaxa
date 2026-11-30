@@ -23,7 +23,7 @@ use rustaxa_types::codec::rlp::pbft::SignedPbftBlockRlp;
 use rustaxa_types::dag::DagBlock;
 use rustaxa_types::final_chain::StoredFinalChainBlockHeader;
 use rustaxa_types::keccak256;
-use rustaxa_types::pillar::{PillarBlockData, RawPillarBlockData};
+use rustaxa_types::pillar::PillarBlockData;
 use rustaxa_types::{DposValidatorStake, PbftBlockMetadata};
 use rustaxa_vdf::vdf_sortition::decode_vdf_sortition_payload;
 use std::sync::Arc;

@@ -2,16 +2,18 @@
 //!
 //! The envelope mirrors the currently supported C++ `Transaction` RLP shape:
 //! `[nonce, gas_price, gas, receiver, value, data, v, r, s]`. It preserves the
-//! canonical bytes for hashing/storage, decodes deterministic transaction facts,
-//! and performs the same EIP-155 sender recovery contract used by legacy C++.
+//! received bytes for hashing and storage, decodes the transaction fields,
+//! and recovers the sender using the legacy or EIP-155 signing payload.
 //! Typed/EIP-2718 transactions are intentionally unsupported because the C++
 //! transaction class also rejects them in this code path.
 
+use crate::codec::rlp::list_item_count;
 use crate::crypto::{keccak256, recover_address};
 use anyhow::{Context, Result, ensure};
 use ethereum_types::{H160, H256, U256};
 use k256::ecdsa::SigningKey;
 use rlp::{Rlp, RlpStream};
+use std::borrow::Cow;
 
 const LEGACY_TRANSACTION_FIELDS: usize = 9;
 const TX_GAS: u64 = 21_000;
@@ -133,20 +135,27 @@ impl LegacyTransactionSigner {
 impl LegacyTransactionEnvelope {
     /// Decodes and inspects a regular signed legacy transaction.
     ///
-    /// Malformed RLP, invalid chain-id encodings, invalid receiver shape, and
-    /// arithmetic overflow return an error. Invalid signatures do not error;
-    /// they produce `sender = None` and `signature_valid = false`, matching the
-    /// legacy split between transaction construction and lazy sender recovery.
+    /// Requires one complete nine-field list. Trailing bytes, invalid fields,
+    /// and out-of-range chain IDs return an error. Recovery uses the original
+    /// encoding of the first six fields. An unrecoverable signature, including
+    /// a high-s signature, produces `sender = None` and `signature_valid = false`.
     pub fn decode(rlp_bytes: &[u8]) -> Result<Self> {
-        decode_legacy_transaction(rlp_bytes, SenderMode::Recover)
+        decode_legacy_transaction(Cow::Borrowed(rlp_bytes), SenderMode::Recover)
+    }
+
+    /// Decodes a signed transaction and moves its received bytes into the envelope.
+    /// Field validation, sender recovery, and errors match [`Self::decode`].
+    pub fn decode_owned(rlp_bytes: Vec<u8>) -> Result<Self> {
+        decode_legacy_transaction(Cow::Owned(rlp_bytes), SenderMode::Recover)
     }
 
     /// Decodes a legacy system transaction and assigns the Taraxa system sender.
     ///
-    /// System transactions share the same RLP field order as regular legacy
-    /// transactions but do not carry a recoverable user signature.
+    /// Requires the same complete nine-field list as regular transactions.
+    /// The caller selects this mode for a system transaction. Its sender comes
+    /// from the system account and requires no signature recovery.
     pub fn decode_system(rlp_bytes: &[u8]) -> Result<Self> {
-        decode_legacy_transaction(rlp_bytes, SenderMode::System)
+        decode_legacy_transaction(Cow::Borrowed(rlp_bytes), SenderMode::System)
     }
 
     /// Returns the total transaction cost `gas_price * gas + value`.
@@ -197,12 +206,12 @@ enum SenderMode {
 }
 
 fn decode_legacy_transaction(
-    rlp_bytes: &[u8],
+    rlp_bytes: Cow<'_, [u8]>,
     sender_mode: SenderMode,
 ) -> Result<LegacyTransactionEnvelope> {
-    let rlp = Rlp::new(rlp_bytes);
+    let rlp = Rlp::new(&rlp_bytes);
     ensure!(
-        rlp.item_count().context("legacy transaction RLP shape")? == LEGACY_TRANSACTION_FIELDS,
+        list_item_count(&rlp).context("legacy transaction RLP shape")? == LEGACY_TRANSACTION_FIELDS,
         "legacy transaction RLP must contain 9 fields"
     );
 
@@ -213,12 +222,9 @@ fn decode_legacy_transaction(
     let gas = rlp.val_at::<u64>(2).context("legacy transaction gas")?;
     let receiver = decode_receiver(&rlp)?;
     let value = rlp.val_at::<U256>(4).context("legacy transaction value")?;
-    let data = rlp
-        .at(5)
-        .context("legacy transaction data")?
-        .data()
-        .context("legacy transaction data bytes")?
-        .to_vec();
+    let data = rlp.at(5).context("legacy transaction data")?;
+    ensure!(data.is_data(), "legacy transaction data must be bytes");
+    let data = data.data().context("legacy transaction data")?;
     let v = rlp.val_at::<U256>(6).context("legacy transaction v")?;
     let r = decode_signature_scalar(&rlp, 7).context("legacy transaction r")?;
     let s = decode_signature_scalar(&rlp, 8).context("legacy transaction s")?;
@@ -232,16 +238,16 @@ fn decode_legacy_transaction(
         SenderMode::Recover => recover_sender(&rlp, v, r, s)?,
     };
 
-    let intrinsic_gas_covered = intrinsic_gas_covered(&data, receiver.is_none(), gas);
+    let intrinsic_gas_covered = intrinsic_gas_covered(data, receiver.is_none(), gas);
     Ok(LegacyTransactionEnvelope {
-        rlp: rlp_bytes.to_vec(),
-        hash: keccak256(rlp_bytes),
+        hash: keccak256(&rlp_bytes),
+        data: data.to_vec(),
+        rlp: rlp_bytes.into_owned(),
         nonce,
         gas_price,
         gas,
         receiver,
         value,
-        data,
         chain_id,
         sender,
         signature_valid,
@@ -251,27 +257,24 @@ fn decode_legacy_transaction(
 
 fn decode_receiver(rlp: &Rlp<'_>) -> Result<Option<H160>> {
     let receiver = rlp.at(3).context("legacy transaction receiver")?;
-    let bytes = receiver
-        .data()
-        .context("legacy transaction receiver bytes")?;
-    match bytes.len() {
-        0 => Ok(None),
-        20 => Ok(Some(H160::from_slice(bytes))),
-        _ => anyhow::bail!("legacy transaction receiver must be empty or 20 bytes"),
+    if receiver.is_empty() {
+        // The legacy optional receiver accepts both RLP empty values.
+        return Ok(None);
     }
+    Ok(Some(
+        receiver
+            .as_val()
+            .context("legacy transaction receiver address")?,
+    ))
 }
 
 fn decode_signature_scalar(rlp: &Rlp<'_>, field: usize) -> Result<U256> {
-    let bytes = rlp
-        .at(field)
-        .context("legacy transaction signature scalar")?
-        .data()
-        .context("legacy transaction signature scalar bytes")?;
-    ensure!(
-        bytes.len() <= 32,
-        "legacy transaction signature scalar exceeds 32 bytes"
-    );
-    Ok(U256::from_big_endian(bytes))
+    Ok(rlp.at(field)?.decoder().decode_value(|bytes| {
+        if bytes.len() > 32 {
+            return Err(rlp::DecoderError::RlpIsTooBig);
+        }
+        Ok(U256::from_big_endian(bytes))
+    })?)
 }
 
 fn chain_id_for_system(v: U256, r: U256, s: U256) -> Result<u64> {
@@ -281,8 +284,7 @@ fn chain_id_for_system(v: U256, r: U256, s: U256) -> Result<u64> {
         }
         return to_chain_id(v);
     }
-    let (chain_id, _) = chain_and_recovery_id(v)?;
-    optional_chain_id_to_u64(chain_id)
+    Ok(chain_and_recovery_id(v)?.0)
 }
 
 fn recover_sender(rlp: &Rlp<'_>, v: U256, r: U256, s: U256) -> Result<(u64, Option<H160>, bool)> {
@@ -297,63 +299,38 @@ fn recover_sender(rlp: &Rlp<'_>, v: U256, r: U256, s: U256) -> Result<(u64, Opti
     signature[64] = recovery_id;
     let hash = signature_hash(rlp, chain_id)?;
     let sender = recover_address(&signature, &hash);
-    Ok((
-        optional_chain_id_to_u64(chain_id)?,
-        sender,
-        sender.is_some(),
-    ))
+    Ok((chain_id, sender, sender.is_some()))
 }
 
-fn chain_and_recovery_id(v: U256) -> Result<(Option<U256>, u8)> {
+fn chain_and_recovery_id(v: U256) -> Result<(u64, u8)> {
     if v > U256::from(36u64) {
-        let chain_id = (v - U256::from(35u64)) / U256::from(2u64);
-        let recovery_id = v
-            .checked_sub(chain_id * U256::from(2u64) + U256::from(35u64))
-            .ok_or_else(|| anyhow::anyhow!("legacy transaction recovery id underflow"))?;
-        return Ok((Some(chain_id), u256_to_recovery_id(recovery_id)?));
+        let encoded = v - U256::from(35u64);
+        return Ok((to_chain_id(encoded >> 1)?, u8::from(encoded.bit(0))));
     }
-
     ensure!(
         v == U256::from(27u64) || v == U256::from(28u64),
         "legacy transaction recovery id is invalid"
     );
-    Ok((None, u256_to_recovery_id(v - U256::from(27u64))?))
+    Ok((0, u8::from(v == U256::from(28u64))))
 }
 
 fn to_chain_id(value: U256) -> Result<u64> {
     ensure!(
         !value.is_zero() && value <= U256::from(u64::MAX),
-        "legacy transaction chain id must be in (0, 2^64]"
+        "legacy transaction chain id must be in (0, 2^64)"
     );
     Ok(value.low_u64())
 }
 
-fn optional_chain_id_to_u64(value: Option<U256>) -> Result<u64> {
-    match value {
-        Some(value) => to_chain_id(value),
-        None => Ok(0),
-    }
-}
-
-fn u256_to_recovery_id(value: U256) -> Result<u8> {
-    ensure!(
-        value <= U256::from(3u64),
-        "legacy transaction recovery id out of range"
-    );
-    Ok(value.low_u32() as u8)
-}
-
-fn signature_hash(rlp: &Rlp<'_>, chain_id: Option<U256>) -> Result<H256> {
-    let mut stream = RlpStream::new_list(if chain_id.is_some() { 9 } else { 6 });
+fn signature_hash(rlp: &Rlp<'_>, chain_id: u64) -> Result<H256> {
+    let mut stream = RlpStream::new_list(if chain_id != 0 { 9 } else { 6 });
     for field in 0..6 {
-        stream.append_raw(
-            rlp.at(field)
-                .with_context(|| format!("legacy transaction field {field}"))?
-                .as_raw(),
-            1,
-        );
+        let item = rlp
+            .at(field)
+            .with_context(|| format!("legacy transaction field {field}"))?;
+        stream.append_raw(item.as_raw(), 1);
     }
-    if let Some(chain_id) = chain_id {
+    if chain_id != 0 {
         stream.append(&chain_id);
         stream.append(&U256::zero());
         stream.append(&U256::zero());

@@ -82,3 +82,25 @@ fn current_pillar_block_data_db_rejects_malformed_entries() {
 
     assert!(CurrentPillarBlockDataDb::decode_rlp(&malformed.out()).is_err());
 }
+
+#[test]
+fn raw_pillar_block_data_requires_complete_items() {
+    for invalid in [vec![], vec![0x81], vec![0xc0, 0xc0]] {
+        let raw = RawPillarBlockData {
+            pillar_block_rlp: invalid,
+            pillar_votes_bundle_rlp: vec![0xc0],
+        };
+        assert!(raw.encode_rlp().is_err());
+    }
+    for invalid in [&[0xc2, 0xc0, 0xc0, 0x01][..], &[0xc3, 0xc0, 0xc0, 0xb8]] {
+        assert!(RawPillarBlockData::decode_rlp(invalid).is_err());
+    }
+}
+
+#[test]
+fn current_pillar_block_data_rejects_an_incomplete_vote_count() {
+    let mut record = RlpStream::new_list(2);
+    record.append_raw(&pillar_fixture().encode_rlp(), 1);
+    record.append_raw(&[0xc1, 0xb8], 1);
+    assert!(CurrentPillarBlockDataDb::decode_rlp(&record.out()).is_err());
+}

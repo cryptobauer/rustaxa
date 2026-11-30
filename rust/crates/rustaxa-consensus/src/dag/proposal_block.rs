@@ -347,21 +347,22 @@ pub fn plan_dag_proposer_block_intent(
         pivot: input.pivot,
         level: input.level,
         timestamp: input.timestamp,
-        vdf: input.vdf_rlp.clone(),
-        tips: input.selected_tips.clone(),
-        transactions: input.transaction_hashes.clone(),
+        vdf: input.vdf_rlp,
+        tips: input.selected_tips,
+        transactions: input.transaction_hashes,
         signature: [0; 65],
         gas_estimation: input.block_gas_estimation,
     };
+    let signing_hash = block.signing_hash();
     DagProposerUnsignedBlockIntent {
-        pivot: input.pivot,
-        level: input.level,
-        timestamp: input.timestamp,
-        vdf_rlp: input.vdf_rlp,
-        selected_tips: input.selected_tips,
-        transaction_hashes: input.transaction_hashes,
-        block_gas_estimation: input.block_gas_estimation,
-        signing_hash: block.signing_hash(),
+        pivot: block.pivot,
+        level: block.level,
+        timestamp: block.timestamp,
+        vdf_rlp: block.vdf,
+        selected_tips: block.tips,
+        transaction_hashes: block.transactions,
+        block_gas_estimation: block.gas_estimation,
+        signing_hash,
     }
 }
 
@@ -394,28 +395,14 @@ pub fn finalize_dag_proposer_signed_block_intent(
         block.signing_hash() == input.intent.signing_hash,
         "DAG_PROPOSER_BLOCK_INTENT_SIGNING_HASH_MISMATCH"
     );
-    block
-        .recover_sender()
+    rustaxa_types::recover_address(&block.signature, &input.intent.signing_hash)
         .context("DAG_PROPOSER_SIGNATURE_RECOVERY")?;
-    let block_rlp = encode_dag_block_rlp(&block);
+    let block_rlp = rustaxa_types::codec::rlp::dag::encode_signed_dag_block(&block);
     let block_hash = keccak256(&block_rlp);
     Ok(DagProposerSignedBlockIntent {
         block_rlp,
         block_hash,
     })
-}
-
-fn encode_dag_block_rlp(block: &DagBlock) -> Vec<u8> {
-    let mut stream = RlpStream::new_list(8);
-    stream.append(&block.pivot);
-    stream.append(&block.level);
-    stream.append(&block.timestamp);
-    stream.append(&block.vdf);
-    stream.append_list(&block.tips);
-    stream.append_list(&block.transactions);
-    stream.append(&block.signature.as_ref());
-    stream.append(&block.gas_estimation);
-    stream.out().to_vec()
 }
 
 pub(super) fn exceeds_pbft_dag_count(

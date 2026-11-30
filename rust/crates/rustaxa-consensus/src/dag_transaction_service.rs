@@ -109,7 +109,7 @@ pub use queries::{
     DagAnchors, DagGhostPathRoot, DagGraphView, DagLevelHashes, DagNonFinalizedIndex,
     DagNonFinalizedSummary, DagRuntimeStatus,
 };
-pub(crate) use transaction::PublicTransactionFinalChainFacts;
+pub(crate) use transaction::{PublicTransactionFinalChainFacts, PublicTransactionRules};
 pub use transaction::{
     PublicTransactionSubmissionReport, PublicTransactionSubmissionRequest,
     TransactionGossipAccount, TransactionGossipEntry, TransactionPoolStatus,

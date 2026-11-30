@@ -12,17 +12,14 @@ pub(super) fn decode_dag_transaction_hashes(bundle_rlp: &Rlp<'_>) -> Result<Vec<
     );
     ensure_exact_list_items(bundle_rlp, 3, "PBFT_PERIOD_DATA_QUEUE_DAG_BUNDLE")?;
     validate_finalized_dag_bundle_shape(bundle_rlp)?;
-    let block_count = bundle_rlp
-        .at(2)
-        .context("PBFT_PERIOD_DATA_QUEUE_DAG_BLOCKS")?
-        .item_count()?;
     let bundle = FinalizedDagBlockBundleRlp::new(bundle_rlp.as_raw());
     let mut hashes = Vec::new();
-    for position in 0..block_count {
+    for canonical in bundle
+        .canonical_blocks()
+        .context("PBFT_PERIOD_DATA_QUEUE_DAG_BLOCKS")?
+    {
         let block = DagBlock::try_from(DagBlockRlp::new(
-            &bundle
-                .canonical_block_rlp(position)
-                .context("PBFT_PERIOD_DATA_QUEUE_DAG_BLOCK")?,
+            &canonical.context("PBFT_PERIOD_DATA_QUEUE_DAG_BLOCK")?,
         ))
         .context("PBFT_PERIOD_DATA_QUEUE_DAG_BLOCK")?;
         hashes.extend(block.transactions);

@@ -215,3 +215,86 @@ fn signs_the_legacy_coin_transaction_from_the_rpc_fixture() {
     assert_eq!(transaction.chain_id, input.chain_id);
     assert_eq!(transaction.nonce, input.nonce);
 }
+
+#[test]
+fn legacy_signed_bytes_match_cpp_transaction_hash_and_sender() {
+    // The first input is the EIP-155 example. C++ Transaction(raw, true)
+    // supplies the expected identities for both receiver shapes.
+    for (encoded, expected_hash) in [
+        (
+            concat!(
+                "f86c098504a817c8008252089435353535353535353535353535353535353535",
+                "35880de0b6b3a76400008025a028ef61340bd939bc2195fe537567866003e1a1",
+                "5d3c71ff63e1590620aa636276a067cbe9d8997f761aecb703304b3800ccf555",
+                "c9f3dc64214b297fb1966a3b6d83",
+            ),
+            "33469b22e9f636356c4160a87eb19df52b7412e8eac32a4a55ffe88ea8350788",
+        ),
+        (
+            concat!(
+                "f84b800182cf0880808026a0573ebad3699580529c7b8dfc79f7d8e26e18d4b0",
+                "aff292bb2d028957fb021f59a02848eb22b4eaa6b834428caab19ad820bd9222",
+                "d13c67dab9ac0843236186502d",
+            ),
+            "bba5934bebfa58b3a6df194281cec9cb0a0b43584434d90141ab51b667b5b303",
+        ),
+    ] {
+        let bytes: Vec<_> = (0..encoded.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&encoded[i..i + 2], 16).unwrap())
+            .collect();
+        let envelope = LegacyTransactionEnvelope::decode(&bytes).unwrap();
+        assert_eq!(envelope.hash, expected_hash.parse::<H256>().unwrap());
+        assert_eq!(
+            envelope.sender,
+            Some("9d8a62f656a8d1615c1294fd71e9cfb3e4855a4f".parse().unwrap())
+        );
+        assert_eq!(envelope.rlp, bytes);
+        let allocation = bytes.as_ptr();
+        let owned = LegacyTransactionEnvelope::decode_owned(bytes).unwrap();
+        assert_eq!(owned.rlp.as_ptr(), allocation);
+        assert_eq!(owned, envelope);
+    }
+}
+
+#[test]
+fn legacy_transaction_requires_complete_framing_and_scalar_fields() {
+    let raw = system_transaction_rlp(1);
+    let mut trailing = raw.clone();
+    trailing.push(0x80);
+    let mut incomplete_child = raw.clone();
+    incomplete_child[0] += 1;
+    incomplete_child.push(0x81);
+    for invalid in [trailing, incomplete_child] {
+        assert!(LegacyTransactionEnvelope::decode(&invalid).is_err());
+        assert!(LegacyTransactionEnvelope::decode_system(&invalid).is_err());
+    }
+
+    let original = Rlp::new(&raw);
+    for field in [3, 5, 7, 8] {
+        let mut list = RlpStream::new_list(9);
+        for i in 0..9 {
+            if i == field {
+                list.begin_list(1).append(&1u8);
+            } else {
+                list.append_raw(original.at(i).unwrap().as_raw(), 1);
+            }
+        }
+        let invalid = list.out();
+        assert!(LegacyTransactionEnvelope::decode(&invalid).is_err());
+        assert!(LegacyTransactionEnvelope::decode_system(&invalid).is_err());
+    }
+}
+
+#[test]
+fn recovery_id_preserves_legacy_and_eip155_chain_boundaries() {
+    assert_eq!(chain_and_recovery_id(27.into()).unwrap(), (0, 0));
+    assert_eq!(chain_and_recovery_id(28.into()).unwrap(), (0, 1));
+    for v in [26, 29, 35, 36] {
+        assert!(chain_and_recovery_id(v.into()).is_err());
+    }
+    let largest = U256::from(u64::MAX) * 2 + 35;
+    assert_eq!(chain_and_recovery_id(largest).unwrap(), (u64::MAX, 0));
+    assert_eq!(chain_and_recovery_id(largest + 1).unwrap(), (u64::MAX, 1));
+    assert!(chain_and_recovery_id(largest + 2).is_err());
+}

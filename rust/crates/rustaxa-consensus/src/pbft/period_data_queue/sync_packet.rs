@@ -88,8 +88,7 @@ pub(crate) fn decode_pbft_sync_packet_precheck(
     )?;
     let block = period_data.at(0)?;
     let declared_order_hash = block.val_at(2).context("PBFT_SYNC_PACKET_ORDER_HASH")?;
-    let calculated_order_hash = calculate_period_data_order_hash(&period_data)?;
-    let max_dag_level = max_period_data_dag_level(&period_data)?;
+    let (calculated_order_hash, max_dag_level) = period_data_dag_order(&period_data)?;
 
     Ok(DecodedPbftSyncPacketPrecheck {
         period_data: decoded,
@@ -99,26 +98,6 @@ pub(crate) fn decode_pbft_sync_packet_precheck(
         declared_order_hash,
         calculated_order_hash,
     })
-}
-
-fn max_period_data_dag_level(period_data: &Rlp<'_>) -> Result<u64> {
-    let dag_bundle = period_data.at(2).context("PBFT_SYNC_PACKET_DAG_BUNDLE")?;
-    if dag_bundle.is_empty() {
-        return Ok(0);
-    }
-    let blocks = dag_bundle.at(2).context("PBFT_SYNC_PACKET_DAG_BLOCKS")?;
-    let block_count = blocks.item_count().context("PBFT_SYNC_PACKET_DAG_BLOCKS")?;
-    let bundle = FinalizedDagBlockBundleRlp::new(dag_bundle.as_raw());
-    let mut max_level = 0;
-    for position in 0..block_count {
-        let canonical = bundle
-            .canonical_block_rlp(position)
-            .context("PBFT_SYNC_PACKET_DAG_BLOCK")?;
-        let block = DagBlock::try_from(DagBlockRlp::new(&canonical))
-            .context("PBFT_SYNC_PACKET_DAG_BLOCK")?;
-        max_level = max_level.max(block.level);
-    }
-    Ok(max_level)
 }
 
 fn decode_optimized_cert_vote_bundle(bundle: &Rlp<'_>, field: &str) -> Result<Vec<Vec<u8>>> {
@@ -167,31 +146,27 @@ fn decode_optimized_cert_vote_bundle(bundle: &Rlp<'_>, field: &str) -> Result<Ve
         .collect()
 }
 
-fn calculate_period_data_order_hash(period_data: &Rlp<'_>) -> Result<H256> {
+fn period_data_dag_order(period_data: &Rlp<'_>) -> Result<(H256, u64)> {
     let dag_bundle = period_data.at(2).context("PBFT_SYNC_PACKET_DAG_BUNDLE")?;
     if dag_bundle.is_empty() {
-        return Ok(H256::zero());
+        return Ok((H256::zero(), 0));
     }
-    let block_count = dag_bundle
-        .at(2)
-        .context("PBFT_SYNC_PACKET_DAG_BLOCKS")?
-        .item_count()
+    let blocks = FinalizedDagBlockBundleRlp::new(dag_bundle.as_raw())
+        .canonical_blocks()
         .context("PBFT_SYNC_PACKET_DAG_BLOCKS")?;
-    let bundle = FinalizedDagBlockBundleRlp::new(dag_bundle.as_raw());
-    let mut hashes = Vec::with_capacity(block_count);
-    for position in 0..block_count {
-        let canonical = bundle
-            .canonical_block_rlp(position)
-            .context("PBFT_SYNC_PACKET_DAG_BLOCK")?;
-        hashes.push(keccak256(&canonical));
-    }
-    if hashes.is_empty() {
-        return Ok(H256::zero());
+    if blocks.len() == 0 {
+        return Ok((H256::zero(), 0));
     }
     let mut order = RlpStream::new_list(1);
-    order.begin_list(hashes.len());
-    for hash in hashes {
-        order.append(&hash);
+    order.begin_list(blocks.len());
+    let mut max_level = 0;
+    for block in blocks {
+        let canonical = block.context("PBFT_SYNC_PACKET_DAG_BLOCK")?;
+        let level = Rlp::new(&canonical)
+            .val_at(1)
+            .context("PBFT_SYNC_PACKET_DAG_BLOCK")?;
+        max_level = max_level.max(level);
+        order.append(&keccak256(&canonical));
     }
-    Ok(keccak256(&order.out()))
+    Ok((keccak256(&order.out()), max_level))
 }

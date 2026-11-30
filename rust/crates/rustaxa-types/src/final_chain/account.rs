@@ -148,12 +148,12 @@ impl FinalChainNonce {
 
     /// Returns the nonce as `u64`, or `None` when it does not fit.
     pub fn as_u64(&self) -> Option<u64> {
-        self.0.clone().try_into().ok()
+        (&self.0).try_into().ok()
     }
 
     /// Returns the successor nonce. Big integer growth is unbounded.
     pub fn next(&self) -> Self {
-        Self(&self.0 + BigUint::from(1u8))
+        Self(&self.0 + 1u32)
     }
 
     /// Returns whether this nonce is zero.
@@ -170,39 +170,34 @@ impl From<u64> for FinalChainNonce {
 
 impl PartialEq<u64> for FinalChainNonce {
     fn eq(&self, other: &u64) -> bool {
-        self.0 == BigUint::from(*other)
+        self.as_u64() == Some(*other)
     }
 }
 
 impl PartialOrd<u64> for FinalChainNonce {
     fn partial_cmp(&self, other: &u64) -> Option<Ordering> {
-        Some(self.0.cmp(&BigUint::from(*other)))
+        Some(
+            self.as_u64()
+                .map_or(Ordering::Greater, |nonce| nonce.cmp(other)),
+        )
     }
 }
 
-/// Genesis account input passed from C++ configuration into the Rust final-chain domain.
-///
-/// Balances are stored as big-endian unsigned integer bytes so bridge code can
-/// preserve the exact C++ `u256` representation without assigning numeric
-/// semantics at the FFI boundary.
+/// Initial account address and balance used to construct the genesis snapshot.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct GenesisAccount {
     /// Account address bytes in canonical Ethereum/Taraxa address order.
     pub address: [u8; 20],
-    /// Initial account balance as an unsigned big-endian integer byte string.
+    /// Initial account balance.
     pub balance: FinalChainAccountBalance,
 }
 
-/// Final-chain account view returned to C++ callers through the bridge.
-///
-/// This is intentionally a data carrier rather than an EVM account object. It
-/// represents the fields currently needed by Rust-enabled DAG and final-chain
-/// tests while keeping storage roots, code hashes, and balances byte-exact.
+/// Account state at a finalized block, including its balance representation for snapshot writes.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Account {
     /// Account nonce.
     pub nonce: FinalChainNonce,
-    /// Account balance as an unsigned big-endian integer byte string.
+    /// Account balance and snapshot encoding.
     pub balance: FinalChainAccountBalance,
     /// State storage root hash bytes.
     pub storage_root_hash: [u8; 32],
@@ -236,6 +231,8 @@ mod nonce_tests {
             vec![1].into_iter().chain([0u8; 32]).collect::<Vec<_>>()
         );
         assert!(nonce.as_u64().is_none());
+        assert!(nonce > u64::MAX);
+        assert_ne!(nonce, u64::MAX);
     }
 
     #[test]

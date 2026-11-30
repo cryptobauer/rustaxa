@@ -1,6 +1,7 @@
 //! Reads finalized pillar blocks and decodes their vote bundles.
 
 use super::*;
+use crate::rlp_validation::{ensure_exact_list_items, ensure_single_rlp_value};
 
 impl ConsensusQueryApi {
     /// Returns stored pillar block data for a finalized pillar period.
@@ -32,23 +33,21 @@ pub(crate) fn finalized_pillar_data(
     }
 
     let period_rlp = Rlp::new(&period_data);
-    if period_rlp.item_count()? <= PILLAR_VOTES_POS_IN_PERIOD_DATA {
+    let field = "CONSENSUS_QUERY_PILLAR_PERIOD_DATA";
+    ensure_single_rlp_value(&period_rlp, &period_data, field)?;
+    let field_count = period_rlp.item_count()?;
+    ensure_exact_list_items(&period_rlp, field_count, field)?;
+    if field_count <= PILLAR_VOTES_POS_IN_PERIOD_DATA {
         return Ok(None);
     }
     let votes = period_rlp
         .at(PILLAR_VOTES_POS_IN_PERIOD_DATA)
         .context("CONSENSUS_QUERY_PILLAR_VOTES")?;
-    if votes.item_count()? == 0 {
+    if votes.is_list() && votes.is_empty() {
         return Ok(None);
     }
 
-    let block_data_rlp = RawPillarBlockData {
-        pillar_block_rlp,
-        pillar_votes_bundle_rlp: votes.as_raw().to_vec(),
-    }
-    .encode_rlp()
-    .context("CONSENSUS_QUERY_PILLAR_BLOCK_DATA_RLP")?;
-    let block_data = PillarBlockData::decode_rlp(&block_data_rlp)
+    let block_data = PillarBlockData::decode_rlp_parts(&pillar_block_rlp, votes.as_raw())
         .context("CONSENSUS_QUERY_PILLAR_BLOCK_DATA_DECODE")?;
 
     Ok(Some(block_data))

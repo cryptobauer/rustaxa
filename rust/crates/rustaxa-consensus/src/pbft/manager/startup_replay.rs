@@ -200,9 +200,8 @@ fn finalized_dag_hashes_from_period_data(period_data_rlp: &[u8]) -> Result<Vec<H
         return Ok(Vec::new());
     }
     let bundle = FinalizedDagBlockBundleRlp::new(dag_blocks_data.as_raw());
-    let mut hashes = Vec::with_capacity(dag_blocks_data.at(2)?.item_count()?);
-    for position in 0..dag_blocks_data.at(2)?.item_count()? {
-        hashes.push(keccak256(&bundle.canonical_block_rlp(position)?));
-    }
-    Ok(hashes)
+    bundle
+        .canonical_blocks()?
+        .map(|block| Ok(keccak256(&block?)))
+        .collect()
 }

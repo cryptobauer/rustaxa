@@ -1,6 +1,7 @@
 //! Pillar blocks, validator vote-count changes, and their canonical encodings.
 
 use super::{WORD_SIZE, u64_word, u256_word};
+use crate::codec::rlp::list_item_count;
 use crate::crypto::keccak256;
 use anyhow::{Context, Result, bail, ensure};
 use ethereum_types::{H160, H256, U256};
@@ -31,10 +32,15 @@ impl ValidatorVoteCountChange {
     /// Negative signed integers are encoded the same way as Aleth `RLPStream`:
     /// a one-item RLP list containing the absolute value.
     pub fn encode_rlp(&self) -> Vec<u8> {
-        let mut stream = RlpStream::new_list(2);
-        stream.append(&self.address);
-        append_signed_i32_rlp(&mut stream, self.vote_count_change);
+        let mut stream = RlpStream::new();
+        self.append_rlp(&mut stream);
         stream.out().to_vec()
+    }
+
+    fn append_rlp(&self, stream: &mut RlpStream) {
+        stream.begin_list(2);
+        stream.append(&self.address);
+        append_signed_i32_rlp(stream, self.vote_count_change);
     }
 
     /// Decodes `[address, vote_count_change]` from legacy pillar-block RLP.
@@ -84,7 +90,7 @@ impl PillarBlock {
         stream.append(&self.epoch);
         stream.begin_list(self.validator_vote_count_changes.len());
         for change in &self.validator_vote_count_changes {
-            stream.append_raw(&change.encode_rlp(), 1);
+            change.append_rlp(&mut stream);
         }
         stream.out().to_vec()
     }
@@ -96,12 +102,12 @@ impl PillarBlock {
     /// visible to future Rust callers.
     pub fn decode_rlp(bytes: &[u8]) -> Result<Self> {
         let rlp = Rlp::new(bytes);
-        if rlp.item_count()? != PILLAR_BLOCK_RLP_FIELDS {
+        if list_item_count(&rlp)? != PILLAR_BLOCK_RLP_FIELDS {
             bail!("pillar block RLP must contain exactly six items");
         }
 
         let changes_rlp = rlp.at(5)?;
-        let mut validator_vote_count_changes = Vec::with_capacity(changes_rlp.item_count()?);
+        let mut validator_vote_count_changes = Vec::with_capacity(list_item_count(&changes_rlp)?);
         for change_rlp in changes_rlp.iter() {
             validator_vote_count_changes.push(decode_vote_count_change_rlp(&change_rlp)?);
         }
@@ -269,7 +275,7 @@ fn append_signed_i32_rlp(stream: &mut RlpStream, value: i32) {
 fn decode_signed_i32_rlp(rlp: &Rlp<'_>) -> Result<i32> {
     if rlp.is_list() {
         ensure!(
-            rlp.item_count()? == 1,
+            list_item_count(rlp)? == 1,
             "negative signed RLP integer must be a one-item list"
         );
         let magnitude: u32 = rlp.val_at(0)?;
@@ -307,7 +313,7 @@ fn h160_word(word: &[u8]) -> Result<H160> {
 }
 
 fn decode_vote_count_change_rlp(rlp: &Rlp<'_>) -> Result<ValidatorVoteCountChange> {
-    if rlp.item_count()? != 2 {
+    if list_item_count(rlp)? != 2 {
         bail!("validator vote-count change RLP must contain exactly two items");
     }
     Ok(ValidatorVoteCountChange {

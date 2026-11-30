@@ -22,13 +22,7 @@ pub struct GenesisValidatorMetadata {
     pub endpoint: String,
 }
 
-/// Genesis validator input passed from configuration into Rust.
-///
-/// The address identifies the validator account, the VRF key is kept as raw
-/// bytes because DAG verification currently consumes the C++ VRF wrapper format
-/// through the bridge, `total_stake` is the effective genesis stake used by the
-/// initial Rust DPoS vote-count model, and `metadata` seeds the DPoS read model
-/// returned by `getValidator(address)`.
+/// Genesis validator identity, stake, and metadata used to initialize the DPoS snapshot.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct GenesisValidator {
     /// Validator account address bytes in canonical address order.

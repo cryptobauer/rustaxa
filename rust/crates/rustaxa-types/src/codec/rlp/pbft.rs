@@ -1,5 +1,6 @@
 //! Signed PBFT block linkage and proposer metadata from canonical RLP.
 
+use super::list_item_count;
 use crate::crypto::{keccak256, recover_address};
 use crate::pbft::{PbftBlockLink, PbftBlockMetadata};
 use anyhow::{Result, anyhow};
@@ -40,12 +41,7 @@ impl TryFrom<SignedPbftBlockRlp<'_>> for PbftBlockMetadata {
 }
 
 fn decode_signed_block_link_rlp(rlp: &Rlp<'_>) -> Result<PbftBlockLink> {
-    let item_count = rlp.item_count()?;
-    if item_count < 8 {
-        return Err(anyhow!(
-            "invalid signed PBFT block RLP: expected at least 8 fields, got {item_count}"
-        ));
-    }
+    signed_block_field_count(rlp)?;
 
     Ok(PbftBlockLink {
         block_hash: keccak256(rlp.as_raw()),
@@ -56,11 +52,11 @@ fn decode_signed_block_link_rlp(rlp: &Rlp<'_>) -> Result<PbftBlockLink> {
 }
 
 fn decode_signed_block_metadata_rlp(rlp: &Rlp<'_>) -> Result<PbftBlockMetadata> {
-    let item_count = rlp.item_count()?;
+    let item_count = signed_block_field_count(rlp)?;
     let author = recover_signed_block_author(rlp, item_count)
         .ok_or_else(|| anyhow!("could not recover PBFT block proposer"))?;
     let extra_data = if item_count == 9 {
-        rlp.at(PBFT_EXTRA_DATA_POS)?.data()?.to_vec()
+        rlp.val_at(PBFT_EXTRA_DATA_POS)?
     } else {
         Vec::new()
     };
@@ -73,13 +69,22 @@ fn decode_signed_block_metadata_rlp(rlp: &Rlp<'_>) -> Result<PbftBlockMetadata> 
     })
 }
 
+fn signed_block_field_count(rlp: &Rlp<'_>) -> Result<usize> {
+    let count = list_item_count(rlp)?;
+    if !matches!(count, 8 | 9) {
+        return Err(anyhow!(
+            "invalid signed PBFT block RLP: expected 8 or 9 fields, got {count}"
+        ));
+    }
+    Ok(count)
+}
+
 fn recover_signed_block_author(rlp: &Rlp<'_>, item_count: usize) -> Option<H160> {
-    if item_count < 8 {
+    let signature_field = rlp.at(item_count - 1).ok()?;
+    if !signature_field.is_data() {
         return None;
     }
-
-    let signature: Vec<u8> = rlp.val_at(item_count - 1).ok()?;
-    let signature = signature.as_slice().try_into().ok()?;
+    let signature = signature_field.data().ok()?.try_into().ok()?;
     let mut unsigned_stream = RlpStream::new_list(item_count - 1);
     for i in 0..item_count - 1 {
         unsigned_stream.append_raw(rlp.at(i).ok()?.as_raw(), 1);
@@ -167,6 +172,25 @@ mod tests {
             ethereum_types::H256::from_low_u64_be(11)
         );
         assert_eq!(link.period, 7);
+    }
+
+    #[test]
+    fn rejects_extended_or_trailing_signed_blocks_before_hashing() {
+        let signed =
+            signed_pbft_block_without_extra(&SigningKey::from_slice(&[9; 32]).unwrap(), 7, 11);
+        let mut extended = RlpStream::new_list(10);
+        for field in Rlp::new(&signed).iter() {
+            extended.append_raw(field.as_raw(), 1);
+        }
+        extended.append_empty_data();
+        extended.append_empty_data();
+        let mut trailing = signed;
+        trailing.push(0x80);
+        for bytes in [&trailing[..], &extended.out()] {
+            let block = SignedPbftBlockRlp::new(bytes);
+            assert!(PbftBlockLink::try_from(block).is_err());
+            assert!(PbftBlockMetadata::try_from(block).is_err());
+        }
     }
 
     #[test]

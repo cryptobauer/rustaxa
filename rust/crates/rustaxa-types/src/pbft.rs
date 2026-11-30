@@ -2,8 +2,8 @@ use ethereum_types::{H160, H256};
 
 /// Minimal deterministic PBFT block linkage data used by consensus state machines.
 ///
-/// This type intentionally contains only the fields needed to validate PBFT-chain continuity and recover anchors. Full
-/// PBFT block materialization remains at the C++ boundary until the block model itself is ported.
+/// The chain uses these fields to check continuity and recover anchors. Decoding a link
+/// checks block framing and extracts the hashes and period. It does not verify the signature.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PbftBlockLink {
     /// Canonical signed PBFT block hash.
@@ -18,8 +18,8 @@ pub struct PbftBlockLink {
 
 /// Minimal proposer metadata decoded from a signed PBFT block.
 ///
-/// This preserves the subset of PBFT block fields currently needed by FinalChain and consensus bridge code without
-/// coupling those consumers to the full C++ `PbftBlock` implementation.
+/// FinalChain uses the recovered author, period, timestamp and optional extra-data bytes.
+/// The historical eight-field block has no extra data.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PbftBlockMetadata {
     pub author: H160,

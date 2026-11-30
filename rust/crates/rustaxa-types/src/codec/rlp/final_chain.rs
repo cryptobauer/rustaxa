@@ -1,3 +1,6 @@
+//! Stored and public FinalChain header encodings and the Ethereum header hash.
+
+use crate::codec::rlp::list_item_count;
 use crate::codec::rlp::pbft::SignedPbftBlockRlp;
 use crate::crypto::keccak256;
 use crate::final_chain::{
@@ -6,7 +9,7 @@ use crate::final_chain::{
 };
 use crate::pbft::PbftBlockMetadata;
 use anyhow::Result;
-use ethereum_types::{H160, H256, U256};
+use ethereum_types::{H256, U256};
 use rlp::{Rlp, RlpStream};
 
 const STORED_HEADER_PARENT_HASH_POS: usize = 0;
@@ -21,6 +24,7 @@ const EMPTY_UNCLES_HASH: [u8; 32] = [
     0xd3, 0x12, 0x45, 0x1b, 0x94, 0x8a, 0x74, 0x13, 0xf0, 0xa1, 0x42, 0xfd, 0x40, 0xd4, 0x93, 0x47,
 ];
 
+/// Borrowed storage record. Decoding requires one list of seven fields and a 256-byte bloom.
 #[derive(Debug, Clone, Copy)]
 pub struct StoredBlockHeaderRlp<'a>(&'a [u8]);
 
@@ -120,15 +124,25 @@ impl StoredBlockHeaderRlpOwned {
 }
 
 fn decode_stored_block_header_rlp(rlp: &Rlp<'_>) -> Result<StoredFinalChainBlockHeader> {
+    anyhow::ensure!(
+        list_item_count(rlp)? == 7,
+        "FINAL_CHAIN_STORED_HEADER_FIELD_COUNT"
+    );
     Ok(StoredFinalChainBlockHeader {
         parent_hash: rlp.val_at(STORED_HEADER_PARENT_HASH_POS)?,
         state_root: rlp.val_at(STORED_HEADER_STATE_ROOT_POS)?,
         transactions_root: rlp.val_at(STORED_HEADER_TRANSACTIONS_ROOT_POS)?,
         receipts_root: rlp.val_at(STORED_HEADER_RECEIPTS_ROOT_POS)?,
-        log_bloom: FinalChainLogBloom::try_from(rlp.at(STORED_HEADER_LOG_BLOOM_POS)?.data()?)
-            .map_err(|error| {
+        log_bloom: {
+            let bloom = rlp.at(STORED_HEADER_LOG_BLOOM_POS)?;
+            anyhow::ensure!(
+                bloom.is_data(),
+                "FINAL_CHAIN_STORED_HEADER_LOG_BLOOM_EXPECTED_BYTES"
+            );
+            FinalChainLogBloom::try_from(bloom.data()?).map_err(|error| {
                 anyhow::anyhow!("FINAL_CHAIN_STORED_HEADER_LOG_BLOOM_INVALID_LENGTH: {error}")
-            })?,
+            })?
+        },
         gas_used: rlp.val_at::<u64>(STORED_HEADER_GAS_USED_POS)?.into(),
         total_reward: DposTokenAmount::from(rlp.val_at::<U256>(STORED_HEADER_TOTAL_REWARD_POS)?),
     })
@@ -176,24 +190,7 @@ pub fn decode_legacy_block_header(bytes: &[u8]) -> Result<FinalChainBlockHeader>
 
 /// Returns the byte length of the canonical Ethereum-style hash input.
 pub fn ethereum_block_header_size(header: &FinalChainBlockHeader) -> usize {
-    let stored = StoredFinalChainBlockHeader {
-        parent_hash: header.parent_hash,
-        state_root: header.state_root,
-        transactions_root: header.transactions_root,
-        receipts_root: header.receipts_root,
-        log_bloom: header.log_bloom.clone(),
-        gas_used: header.gas_used,
-        total_reward: header.total_reward,
-    };
-    encode_ethereum_header_hash_input(
-        &stored,
-        header.author,
-        header.number.as_u64(),
-        header.gas_limit.as_u64(),
-        header.timestamp,
-        &header.extra_data,
-    )
-    .len()
+    ethereum_header_hash_input(header).as_raw().len()
 }
 
 fn encode_legacy_block_header(header: &FinalChainBlockHeader) -> Vec<u8> {
@@ -229,76 +226,40 @@ impl TryFrom<LegacyBlockHeaderRlpInput<'_>> for LegacyBlockHeaderRlp {
         {
             anyhow::bail!("FINAL_CHAIN_BLOCK_NUMBER_METADATA_MISMATCH");
         }
-        let hash = ethereum_block_header_hash(
-            &stored_header,
-            pbft.as_ref(),
-            value.block_number,
-            value.block_gas_limit,
-            value.genesis_timestamp,
-        );
-
-        Ok(LegacyBlockHeaderRlp::from(&stored_header.materialize(
-            BlockHeaderContext {
-                hash,
-                pbft: pbft.as_ref(),
-                block_number: value.block_number,
-                block_gas_limit: value.block_gas_limit.into(),
-                genesis_timestamp: value.genesis_timestamp,
-            },
-        )))
+        let mut header = stored_header.materialize(BlockHeaderContext {
+            hash: H256::zero(),
+            pbft: pbft.as_ref(),
+            block_number: value.block_number,
+            block_gas_limit: value.block_gas_limit.into(),
+            genesis_timestamp: value.genesis_timestamp,
+        });
+        header.hash = keccak256(ethereum_header_hash_input(&header).as_raw());
+        Ok(LegacyBlockHeaderRlp::from(&header))
     }
 }
 
-fn ethereum_block_header_hash(
-    stored_header: &StoredFinalChainBlockHeader,
-    pbft: Option<&PbftBlockMetadata>,
-    block_number: FinalChainBlockNumber,
-    gas_limit: u64,
-    genesis_timestamp: u64,
-) -> H256 {
-    let author = pbft.map(|pbft| pbft.author).unwrap_or_default();
-    let timestamp = pbft.map(|pbft| pbft.timestamp).unwrap_or(genesis_timestamp);
-    let extra_data = pbft
-        .map(|pbft| pbft.extra_data.as_slice())
-        .unwrap_or_default();
-    keccak256(&encode_ethereum_header_hash_input(
-        stored_header,
-        author,
-        block_number.as_u64(),
-        gas_limit,
-        timestamp,
-        extra_data,
-    ))
-}
-
-fn encode_ethereum_header_hash_input(
-    stored_header: &StoredFinalChainBlockHeader,
-    author: H160,
-    number: u64,
-    gas_limit: u64,
-    timestamp: u64,
-    extra_data: &[u8],
-) -> Vec<u8> {
+// Ethereum hashes fifteen fields. The public Taraxa header also contains this hash and the reward.
+fn ethereum_header_hash_input(header: &FinalChainBlockHeader) -> RlpStream {
     let empty_uncles_hash = H256::from(EMPTY_UNCLES_HASH);
     let zero_hash = H256::zero();
     let zero_nonce = [0u8; 8];
     let mut stream = RlpStream::new_list(15);
-    stream.append(&stored_header.parent_hash);
+    stream.append(&header.parent_hash);
     stream.append(&empty_uncles_hash);
-    stream.append(&author);
-    stream.append(&stored_header.state_root);
-    stream.append(&stored_header.transactions_root);
-    stream.append(&stored_header.receipts_root);
-    stream.append(&stored_header.log_bloom.as_ref());
+    stream.append(&header.author);
+    stream.append(&header.state_root);
+    stream.append(&header.transactions_root);
+    stream.append(&header.receipts_root);
+    stream.append(&header.log_bloom.as_ref());
     stream.append(&U256::zero());
-    stream.append(&number);
-    stream.append(&gas_limit);
-    stream.append(&stored_header.gas_used.as_u64());
-    stream.append(&timestamp);
-    stream.append(&extra_data);
+    stream.append(&header.number.as_u64());
+    stream.append(&header.gas_limit.as_u64());
+    stream.append(&header.gas_used.as_u64());
+    stream.append(&header.timestamp);
+    stream.append(&header.extra_data.as_slice());
     stream.append(&zero_hash);
     stream.append(&zero_nonce.as_slice());
-    stream.out().to_vec()
+    stream
 }
 
 #[cfg(test)]
@@ -402,6 +363,8 @@ mod tests {
             1234,
         ))
         .unwrap();
+        let decoded = decode_legacy_block_header(full.as_bytes()).unwrap();
+        assert_eq!(ethereum_block_header_size(&decoded), 500);
         assert_eq!(
             full.hash().unwrap(),
             H256::from([
@@ -477,6 +440,48 @@ mod tests {
         let mut malformed = RlpStream::new_list(1);
         malformed.append(&H256::from_low_u64_be(1));
 
+        assert!(
+            StoredFinalChainBlockHeader::try_from(StoredBlockHeaderRlp::new(&malformed.out()))
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn rejects_unconsumed_bytes_inside_and_after_stored_header() {
+        let raw = header_data_rlp(5, U256::from(6u64));
+        let mut extra_field = RlpStream::new_list(8);
+        extra_field.append_raw(Rlp::new(&raw).data().unwrap(), 7);
+        extra_field.append_empty_data();
+        let mut trailing_item = raw;
+        trailing_item.push(0x80);
+
+        for malformed in [extra_field.out().to_vec(), trailing_item] {
+            assert!(
+                LegacyBlockHeaderRlp::try_from(LegacyBlockHeaderRlpInput::new(
+                    StoredBlockHeaderRlp::new(&malformed),
+                    1000,
+                    1234,
+                ))
+                .is_err()
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_list_in_stored_bloom_field() {
+        let raw = header_data_rlp(5, U256::from(6u64));
+        let fields = Rlp::new(&raw);
+        let mut malformed = RlpStream::new_list(7);
+        for (index, item) in fields.iter().enumerate() {
+            if index == STORED_HEADER_LOG_BLOOM_POS {
+                malformed.begin_list(256);
+                for _ in 0..256 {
+                    malformed.append_empty_data();
+                }
+            } else {
+                malformed.append_raw(item.as_raw(), 1);
+            }
+        }
         assert!(
             StoredFinalChainBlockHeader::try_from(StoredBlockHeaderRlp::new(&malformed.out()))
                 .is_err()

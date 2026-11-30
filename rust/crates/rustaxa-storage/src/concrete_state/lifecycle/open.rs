@@ -103,7 +103,7 @@ impl ConcreteStateLifecycle {
         genesis_catalog.sort_unstable();
         genesis_catalog.dedup();
         let catalog_rlp = encode_concrete_storage_catalog(genesis_catalog.iter().copied());
-        let catalog_hash = concrete_storage_slot_catalog_hash(genesis_catalog.iter().copied());
+        let catalog_hash = concrete_state_bytes_digest(&catalog_rlp);
         let committed = prepared.next_identity();
         let provenance = FinalChainConcreteStateProvenance {
             identity,
@@ -230,7 +230,7 @@ fn load_lifecycle(
 
     let catalog_rlp = required_default(db, CATALOG_KEY, "storage catalog")?;
     let catalog = decode_concrete_storage_catalog(&catalog_rlp).map_err(corrupt)?;
-    if concrete_storage_slot_catalog_hash(catalog.iter().copied()) != provenance.catalog_hash {
+    if concrete_state_bytes_digest(&catalog_rlp) != provenance.catalog_hash {
         return Err(corrupt("concrete lifecycle storage catalog hash mismatch"));
     }
 

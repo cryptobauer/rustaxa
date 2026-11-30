@@ -5,7 +5,7 @@ use num_bigint::BigUint;
 use rlp::RlpStream;
 use rustaxa_types::FinalChainNonce;
 use rustaxa_types::codec::rlp::concrete_lifecycle::{
-    concrete_state_bytes_digest, encode_concrete_execution_marker,
+    concrete_storage_slot_catalog_hash, encode_concrete_execution_marker,
 };
 use rustaxa_types::concrete_state::{ConcreteAccount, ConcreteAccountBalance, ConcreteStorageKey};
 

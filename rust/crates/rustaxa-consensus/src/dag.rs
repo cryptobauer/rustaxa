@@ -6,7 +6,7 @@
 
 use anyhow::{Context, Result, bail, ensure};
 use ethereum_types::H256;
-use rlp::{Rlp, RlpStream};
+use rlp::Rlp;
 use rustaxa_storage::{StatusField, Storage};
 use rustaxa_types::codec::rlp::dag::DagBlockRlp;
 use rustaxa_types::codec::rlp::pbft::SignedPbftBlockRlp;

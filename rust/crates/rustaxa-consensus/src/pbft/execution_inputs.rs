@@ -270,15 +270,20 @@ impl DagTransactionService {
                 return unavailable(PbftInputUnavailable::LocalLimit);
             }
             let bundle = FinalizedDagBlockBundleRlp::new(dag.as_raw());
-            let blocks = (0..count)
-                .map(|position| {
-                    let block_rlp = bundle.canonical_block_rlp(position)?;
-                    Ok(DagSyncBlockRlp {
-                        hash: keccak256(&block_rlp),
-                        block_rlp,
+            let blocks = if dag.is_empty() {
+                Vec::new()
+            } else {
+                bundle
+                    .canonical_blocks()?
+                    .map(|block| {
+                        let block_rlp = block?;
+                        Ok(DagSyncBlockRlp {
+                            hash: keccak256(&block_rlp),
+                            block_rlp,
+                        })
                     })
-                })
-                .collect::<Result<Vec<_>>>()?;
+                    .collect::<Result<Vec<_>>>()?
+            };
             let mut ordered = Vec::with_capacity(transactions.item_count()?);
             let mut by_hash = std::collections::HashMap::with_capacity(ordered.capacity());
             for tx in transactions.iter() {

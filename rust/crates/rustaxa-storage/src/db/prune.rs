@@ -69,14 +69,9 @@ fn finalized_period_index_keys(period_data: &[u8]) -> Result<FinalizedPeriodInde
     let dag_blocks = if dag_bundle.is_empty() {
         Vec::new()
     } else {
-        let compact_blocks = dag_bundle.at(2)?;
-        let bundle = FinalizedDagBlockBundleRlp::new(dag_bundle.as_raw());
-        (0..compact_blocks.item_count()?)
-            .map(|position| {
-                bundle
-                    .canonical_block_rlp(position)
-                    .map(|rlp| keccak256(&rlp).0)
-            })
+        FinalizedDagBlockBundleRlp::new(dag_bundle.as_raw())
+            .canonical_blocks()?
+            .map(|block| Ok(keccak256(&block?).0))
             .collect::<Result<Vec<_>>>()?
     };
     let transactions = (0..transactions.item_count()?)
