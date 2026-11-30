@@ -59,12 +59,14 @@ committed-event owners. Track shared C++ consumers until the last one moves.
   `graphql_ws_->run()` commented out, and the session processor returns the string
   `"unimplemented"`. A successful TCP connect alone cannot establish subscription support.
   [Plugin startup](../libraries/plugin/rpc/src/rpc.cpp) · [Session](../libraries/core_libs/network/graphql/src/ws_server.cpp)
-- Record the intended public contract with the task owner. For compatibility, reproduce the
-  agreed port and handshake behavior in Rust and remove the C++ dependency. If a working
-  GraphQL WS service is wanted, identify its client, subprotocol, operations and event fields.
-  Test initialization, one real operation, delivery, cancellation, errors, disconnect cleanup
-  and restart with that client. The `graphql-transport-ws` protocol is one explicit option.
-  Continue the metrics work while this decision is open. [Protocol specification](https://github.com/enisdenjo/graphql-ws/blob/master/PROTOCOL.md)
+- Defer a working GraphQL WebSocket service until a client needs it. The Rust daemon
+  preserves the configured TCP listener and baseline handshake behavior. GraphQL over HTTP
+  continues to serve the public schema.
+- If a client needs GraphQL over WebSocket, first agree on the client, subprotocol, supported
+  operations, and subscription event fields. Use the same schema and native data owners for
+  operations shared with HTTP. Test initialization, a real operation, event delivery,
+  cancellation, errors, disconnect cleanup, and restart with that client.
+  [Protocol specification](https://github.com/enisdenjo/graphql-ws/blob/master/PROTOCOL.md)
 
 ### 5. Prometheus scrape endpoint and collectors
 
