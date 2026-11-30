@@ -4,4 +4,5 @@ pub mod http;
 pub mod metrics;
 pub mod metrics_service;
 pub mod network_status;
+pub(crate) mod receipt;
 pub mod rpc;

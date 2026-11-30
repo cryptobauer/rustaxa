@@ -1,8 +1,12 @@
 //! JSON-RPC request validation, method dispatch, and response encoding for the public listeners.
 
 mod account;
+pub(crate) mod block;
+mod calls;
 mod methods;
 pub(crate) mod request;
+
+pub(crate) use account::parameters::number as legacy_number;
 
 use std::collections::HashMap;
 

@@ -152,6 +152,50 @@ impl From<&FinalChainBlockHeader> for LegacyBlockHeaderRlp {
     }
 }
 
+/// Decodes the legacy materialized header used by FinalChain public readers.
+pub fn decode_legacy_block_header(bytes: &[u8]) -> Result<FinalChainBlockHeader> {
+    let header = Rlp::new(bytes);
+    anyhow::ensure!(header.item_count()? == 13, "INVALID_LEGACY_BLOCK_HEADER");
+    let bloom: Vec<u8> = header.val_at(6)?;
+    Ok(FinalChainBlockHeader {
+        hash: header.val_at(0)?,
+        parent_hash: header.val_at(1)?,
+        author: header.val_at(2)?,
+        state_root: header.val_at(3)?,
+        transactions_root: header.val_at(4)?,
+        receipts_root: header.val_at(5)?,
+        log_bloom: FinalChainLogBloom::try_from(bloom.as_slice())?,
+        number: FinalChainBlockNumber::new(header.val_at(7)?),
+        gas_limit: header.val_at::<u64>(8)?.into(),
+        gas_used: header.val_at::<u64>(9)?.into(),
+        timestamp: header.val_at(10)?,
+        total_reward: DposTokenAmount::from(header.val_at::<U256>(11)?),
+        extra_data: header.val_at(12)?,
+    })
+}
+
+/// Returns the byte length of the canonical Ethereum-style hash input.
+pub fn ethereum_block_header_size(header: &FinalChainBlockHeader) -> usize {
+    let stored = StoredFinalChainBlockHeader {
+        parent_hash: header.parent_hash,
+        state_root: header.state_root,
+        transactions_root: header.transactions_root,
+        receipts_root: header.receipts_root,
+        log_bloom: header.log_bloom.clone(),
+        gas_used: header.gas_used,
+        total_reward: header.total_reward,
+    };
+    encode_ethereum_header_hash_input(
+        &stored,
+        header.author,
+        header.number.as_u64(),
+        header.gas_limit.as_u64(),
+        header.timestamp,
+        &header.extra_data,
+    )
+    .len()
+}
+
 fn encode_legacy_block_header(header: &FinalChainBlockHeader) -> Vec<u8> {
     let mut stream = RlpStream::new_list(13);
     stream.append(&header.hash);
