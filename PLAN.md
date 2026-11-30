@@ -231,6 +231,10 @@ Use it when changing an adapter or retiring a compatibility path. [Bridge and sh
 
 ## Validation and open work
 
+- [ ] **Move public listeners to Rust.** Migrate JSON-RPC HTTP, JSON-RPC WebSocket, GraphQL HTTP,
+  GraphQL WebSocket and Prometheus in separate caller-tested steps. Confirm the GraphQL WebSocket
+  contract before enabling a protocol. [Listener work items and acceptance checks](doc/public_listener_plan.md)
+
 Choose evidence by the affected contract. Rust tests can prove a private queue refactor. If that refactor
 can change finalized transaction order, also verify the order and resulting state root against independent
 replay or the applicable C++ reference. For a private storage layout change, verify that a supported existing
