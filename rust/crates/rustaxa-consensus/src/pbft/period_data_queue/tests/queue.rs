@@ -22,6 +22,7 @@ fn push(
             entry: PeriodDataQueueEntryRef {
                 period_data_rlp: vec![id as u8],
                 source_peer_id: [id as u8; 64],
+                sync_generation: id,
                 period,
                 block_hash: H256::from_low_u64_be(id),
                 prev_block_hash: H256::from_low_u64_be(id + 1000),
@@ -82,6 +83,7 @@ fn accepted_push_clears_existing_entries_when_chain_advances() {
             entry: PeriodDataQueueEntryRef {
                 period_data_rlp: vec![4],
                 source_peer_id: [4; 64],
+                sync_generation: 4,
                 period: 4,
                 block_hash: H256::from_low_u64_be(4),
                 prev_block_hash: H256::from_low_u64_be(1004),

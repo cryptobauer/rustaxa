@@ -1,0 +1,24 @@
+[package]
+name = "rustaxa-bootnode"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[[bin]]
+name = "taraxa-bootnode"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1"
+clap = { version = "4.5", default-features = false, features = ["std", "help", "usage", "error-context"] }
+getrandom = "0.3"
+hex = "0.4"
+libc = "0.2"
+rustaxa-network = { path = "../rustaxa-network" }
+rustaxa-types = { path = "../rustaxa-types" }
+secp256k1 = "0.30"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tempfile = "3"
+toml_edit = { version = "0.23.10", features = ["serde"] }
+zeroize = "1"

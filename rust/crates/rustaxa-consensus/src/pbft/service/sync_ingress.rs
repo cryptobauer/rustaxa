@@ -101,8 +101,7 @@ impl PbftService {
                 None,
             ));
         }
-        let mut packet = decoded.ok_or_else(|| anyhow::anyhow!("PBFT_SYNC_INGRESS_DECODE_LOST"))?;
-        packet.period_data.entry.source_peer_id = source_peer_id;
+        let packet = decoded.ok_or_else(|| anyhow::anyhow!("PBFT_SYNC_INGRESS_DECODE_LOST"))?;
         *self
             .sync_ingress
             .lock()
@@ -327,6 +326,7 @@ impl PbftService {
     ) -> Result<PeriodDataQueuePushOutcome> {
         let mut entry = session.packet.period_data.entry.clone();
         entry.source_peer_id = session.source.peer_id;
+        entry.sync_generation = session.source.generation;
         if let Some(votes) = weighted_previous_cert_votes {
             entry.previous_cert_vote_rlps = votes;
             entry.previous_cert_first_vote_has_weight = !entry.previous_cert_vote_rlps.is_empty();

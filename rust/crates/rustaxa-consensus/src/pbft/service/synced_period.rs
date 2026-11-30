@@ -9,7 +9,8 @@ use super::*;
 /// ordering, persistence, and finalization decisions remain in Rust.
 pub trait PbftProcessSyncedLeaves {
     fn wait_for_finalization(&self) -> Result<()>;
-    fn report_malicious_peer(&self, peer_id: [u8; 64]) -> Result<()>;
+    /// Reports the peer and sync generation that supplied the rejected data.
+    fn report_malicious_peer(&self, peer_id: [u8; 64], sync_generation: u64) -> Result<()>;
     /// Signs one exact native transaction digest while retaining private-key custody.
     fn sign_digest(&self, wallet_index: usize, digest: [u8; 32]) -> Result<Vec<u8>>;
 }
@@ -67,40 +68,14 @@ impl PbftService {
 
         let gas_price = U256::from_big_endian(&dag_transaction.transaction_gas_price_bid()?);
         let chain_id = self.process_synced_policy.chain_id;
-        let mut unsigned = RlpStream::new_list(if chain_id == 0 { 6 } else { 9 });
-        unsigned.append(&effect.nonce);
-        unsigned.append(&gas_price);
-        unsigned.append(&effect.gas_limit);
-        unsigned.append(&H160::from(effect.contract_address));
-        unsigned.append(&effect.value);
-        unsigned.append(&effect.call_data);
-        if chain_id != 0 {
-            unsigned.append(&U256::from(chain_id));
-            unsigned.append(&U256::zero());
-            unsigned.append(&U256::zero());
-        }
-        let mut digest = [0_u8; 32];
-        let mut hasher = Keccak::v256();
-        hasher.update(&unsigned.out());
-        hasher.finalize(&mut digest);
-
-        let signature = leaves.sign_digest(effect.wallet_index, digest)?;
-        ensure!(
-            signature.len() == 65 && signature[64] <= 3,
-            "PBFT_PROCESS_SYNCED_SLASHING_SIGNATURE_INVALID"
-        );
-        let mut signed = RlpStream::new_list(9);
-        signed.append(&effect.nonce);
-        signed.append(&gas_price);
-        signed.append(&effect.gas_limit);
-        signed.append(&H160::from(effect.contract_address));
-        signed.append(&effect.value);
-        signed.append(&effect.call_data);
-        let v = legacy_slashing_signature_v(chain_id, signature[64])?;
-        signed.append(&U256::from(v));
-        signed.append(&U256::from_big_endian(&signature[..32]));
-        signed.append(&U256::from_big_endian(&signature[32..64]));
-        let transaction_rlp = signed.out().to_vec();
+        let digest = effect.legacy_transaction_signing_hash(chain_id, gas_price);
+        let signature = leaves.sign_digest(effect.wallet_index, digest.0)?;
+        let signature = signature
+            .as_slice()
+            .try_into()
+            .ok()
+            .context("PBFT_PROCESS_SYNCED_SLASHING_SIGNATURE_INVALID")?;
+        let transaction_rlp = effect.encode_legacy_transaction(chain_id, gas_price, signature)?;
         let envelope = LegacyTransactionEnvelope::decode(&transaction_rlp).map_err(|error| {
             anyhow!("PBFT_PROCESS_SYNCED_SLASHING_TRANSACTION_DECODE: {error:#}")
         })?;
@@ -314,7 +289,7 @@ impl PbftService {
         }
         drop(operation);
         if step.plan.report_malicious_peer {
-            leaves.report_malicious_peer(popped.source_peer_id)?;
+            leaves.report_malicious_peer(popped.source_peer_id, popped.sync_generation)?;
         }
         if !step.can_continue {
             bail!(

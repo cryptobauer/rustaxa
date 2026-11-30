@@ -7,7 +7,7 @@ fn sync_ingress_successfully_enqueues_exact_period_child_and_peer() {
     let (path, storage) = temp_storage("pbft_sync_ingress_exact_enqueue");
     let service = PbftService::restore(storage.clone(), config(10)).unwrap();
     let final_chain = final_chain_with_pillar_voters(storage, &[]);
-    let (packet_rlp, period_data_rlp) = signed_period_one_sync_packet();
+    let (packet_rlp, period_data_rlp) = signed_period_one_sync_packet(H256::from_low_u64_be(3));
     let peer = [0x5a; 64];
 
     let step = service
@@ -17,7 +17,7 @@ fn sync_ingress_successfully_enqueues_exact_period_child_and_peer() {
             PbftSyncIngressSource {
                 payload_id: 41,
                 peer_id: peer,
-                generation: 0,
+                generation: 7,
             },
             Vec::new(),
         )
@@ -27,6 +27,7 @@ fn sync_ingress_successfully_enqueues_exact_period_child_and_peer() {
     let popped = service.pop_period_data_queue().unwrap();
     assert_eq!(popped.period_data_rlp, period_data_rlp);
     assert_eq!(popped.source_peer_id, peer);
+    assert_eq!(popped.sync_generation, 7);
     assert!(popped.cert_vote_rlps.is_empty());
 
     drop(final_chain);
@@ -39,7 +40,7 @@ fn malformed_begin_replaces_and_clears_a_stale_ingress_session() {
     let (path, storage) = temp_storage("pbft_sync_ingress_stale_replacement");
     let service = PbftService::restore(storage.clone(), config(10)).unwrap();
     let final_chain = final_chain_with_pillar_voters(storage, &[]);
-    let (packet_rlp, _) = signed_period_one_sync_packet();
+    let (packet_rlp, _) = signed_period_one_sync_packet(H256::from_low_u64_be(3));
     let packet = decode_pbft_sync_packet_precheck(&packet_rlp).unwrap();
     *service.sync_ingress.lock().unwrap() = Some(PbftSyncIngressSession {
         packet,

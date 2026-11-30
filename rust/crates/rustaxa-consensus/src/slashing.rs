@@ -25,7 +25,10 @@ const SLASHING_CONTRACT: [u8; 20] = [
 ];
 
 mod planner;
+mod transaction;
 mod verification;
+#[cfg(test)]
+pub(crate) use transaction::legacy_slashing_signature_v;
 #[cfg(test)]
 use verification::legacy_pbft_vote_hash;
 pub use verification::{

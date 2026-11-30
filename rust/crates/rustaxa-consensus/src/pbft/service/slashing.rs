@@ -3,20 +3,6 @@
 use super::*;
 use crate::pbft::vote_progress::PbftVoteProgressIntent;
 
-pub(super) fn legacy_slashing_signature_v(chain_id: u64, recovery_id: u8) -> Result<u64> {
-    ensure!(
-        recovery_id <= 3,
-        "PBFT_PROCESS_SYNCED_SLASHING_SIGNATURE_INVALID"
-    );
-    if chain_id == 0 {
-        return Ok(27 + u64::from(recovery_id));
-    }
-    chain_id
-        .checked_mul(2)
-        .and_then(|value| value.checked_add(35 + u64::from(recovery_id)))
-        .context("PBFT_PROCESS_SYNCED_SLASHING_CHAIN_ID_OVERFLOW")
-}
-
 pub(super) fn final_chain_nonce_as_u256(nonce: &rustaxa_types::FinalChainNonce) -> Result<U256> {
     let bytes = nonce.to_bytes();
     anyhow::ensure!(

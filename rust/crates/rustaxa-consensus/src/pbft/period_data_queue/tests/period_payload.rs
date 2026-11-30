@@ -15,6 +15,7 @@ fn encoded_push_derives_block_and_presence_facts_before_admission() {
 
     assert_eq!(request.entry.period_data_rlp, encoded);
     assert_eq!(request.entry.source_peer_id, [0x55; 64]);
+    assert_eq!(request.entry.sync_generation, 0);
     assert_eq!(request.entry.period, 1);
     assert_eq!(request.entry.prev_block_hash, H256::repeat_byte(0x11));
     assert_eq!(request.entry.pivot_hash, H256::repeat_byte(0x22));

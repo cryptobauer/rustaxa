@@ -169,9 +169,8 @@ pub(super) fn plan_pbft_sync_start(facts: NetworkPbftSyncStartFacts) -> NetworkP
     }
 }
 
-pub(super) fn plan_max_chain_peer_selection(
-    facts: NetworkPeerSelectionFacts,
-) -> NetworkPeerSelectionPlan {
+/// Selects the best serviceable peer from one immutable network snapshot.
+pub fn plan_max_chain_peer_selection(facts: NetworkPeerSelectionFacts) -> NetworkPeerSelectionPlan {
     let selected = select_serviceable_max_chain_peer(
         facts.candidates,
         facts.local_pbft_syncing_period,

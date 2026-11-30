@@ -127,12 +127,10 @@ impl PbftService {
     }
 
     pub(crate) fn sync_front_matches(&self, expected: &PeriodDataQueuePopPlan) -> bool {
-        self.certified_sync_front().is_some_and(|actual| {
-            actual.entry_period == expected.entry_period
-                && actual.source_peer_id == expected.source_peer_id
-                && actual.period_data_rlp == expected.period_data_rlp
-                && actual.cert_vote_rlps == expected.cert_vote_rlps
-        })
+        self.manager_state()
+            .period_data_queue
+            .certified_front_matches(expected)
+            .unwrap_or(false)
     }
 
     /// Removes the exact queue head after terminal rejection or paired publication.
@@ -141,17 +139,11 @@ impl PbftService {
         expected: &PeriodDataQueuePopPlan,
     ) -> Result<()> {
         let mut manager = self.manager_state();
-        let current = manager
+        let matches = manager
             .period_data_queue
-            .certified_front()
+            .certified_front_matches(expected)
             .context("PBFT_SYNC_CERTIFIED_FRONT_MISSING")?;
-        ensure!(
-            current.entry_period == expected.entry_period
-                && current.source_peer_id == expected.source_peer_id
-                && current.period_data_rlp == expected.period_data_rlp
-                && current.cert_vote_rlps == expected.cert_vote_rlps,
-            "PBFT_SYNC_CERTIFIED_FRONT_CHANGED"
-        );
+        ensure!(matches, "PBFT_SYNC_CERTIFIED_FRONT_CHANGED");
         manager.period_data_queue.pop()?;
         let syncing_period = manager
             .period_data_queue

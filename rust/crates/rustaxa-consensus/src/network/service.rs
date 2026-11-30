@@ -192,12 +192,13 @@ use pbft_vote_packets::pbft_vote_ingress_error_code;
 pub use pbft_vote_packets::{
     NetworkConsensusPacketRequest, NetworkPbftVoteAdmissionOutcome, NetworkPbftVoteIngressContext,
 };
+pub use peer_selection::plan_max_chain_peer_selection;
+use peer_selection::plan_pbft_sync_start;
 pub use peer_selection::{
     NetworkPbftSyncPeerCandidate, NetworkPbftSyncStartFacts, NetworkPbftSyncStartPlan,
     NetworkPeerSelectionFacts, NetworkPeerSelectionPlan, NetworkPendingDagBlocksRequestFacts,
     NetworkPendingDagBlocksRequestPlan,
 };
-use peer_selection::{plan_max_chain_peer_selection, plan_pbft_sync_start};
 use pillar_vote_packets::{
     MAX_PILLAR_VOTES_PER_BUNDLE_PACKET, PendingPillarVoteAdmissionContext, PillarVoteNetworkChunk,
     decode_single_wrapped_packet,

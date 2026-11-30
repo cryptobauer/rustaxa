@@ -93,10 +93,13 @@ pub struct GossipPillarVoteRequest {
     pub pillar_vote_rlp: Vec<u8>,
     pub rebroadcast: bool,
 }
+/// Transport request to report the peer that supplied rejected sync data.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ReportMaliciousPeerRequest {
     pub effect_id: ConsensusEffectId,
     pub peer_id: [u8; 64],
+    /// Generation that supplied the rejected data, or zero for legacy ingress.
+    pub sync_generation: u64,
     pub evidence_rlp: Vec<u8>,
 }
 

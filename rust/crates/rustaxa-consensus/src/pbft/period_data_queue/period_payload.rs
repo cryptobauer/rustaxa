@@ -185,6 +185,7 @@ pub(super) fn decode_encoded_period_data_queue_push_with_vote_validation(
         entry: PeriodDataQueueEntryRef {
             period_data_rlp: request.period_data_rlp,
             source_peer_id: request.source_peer_id,
+            sync_generation: 0,
             period: link.period,
             block_hash: link.block_hash,
             prev_block_hash: link.prev_block_hash,

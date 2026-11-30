@@ -118,6 +118,22 @@ impl PeerRegistry {
         }
     }
 
+    /// Removes only the named connection. A delayed close cannot remove its replacement.
+    pub(crate) fn disconnect_session(&self, source: &PeerRef) -> Result<bool, PeerRegistryError> {
+        let mut connected = self
+            .connected
+            .write()
+            .map_err(|_| PeerRegistryError::PoisonedLock)?;
+        let Entry::Occupied(entry) = connected.entry(source.node) else {
+            return Ok(false);
+        };
+        if entry.get().id != source.session {
+            return Ok(false);
+        }
+        entry.remove();
+        Ok(true)
+    }
+
     /// Returns the active session reference for `node`, if the peer is connected.
     pub fn connected(&self, node: NodeId) -> Result<Option<PeerRef>, PeerRegistryError> {
         Ok(self

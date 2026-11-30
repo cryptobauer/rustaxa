@@ -40,6 +40,8 @@ use transaction_payload::{decode_dag_transaction_hashes, decode_period_transacti
 /// Inputs/outputs:
 /// - `period_data_rlp`: canonical period-data RLP bytes for this entry.
 /// - `source_peer_id`: 64-byte canonical peer id that provided this payload.
+/// - `sync_generation`: sync generation that supplied this payload, or zero
+///   if the caller does not track a generation.
 /// - `period`: PBFT period carried by that payload.
 /// - `block_hash`: PBFT block hash carried by that payload.
 /// - `prev_block_hash`: previous PBFT block hash carried by that payload.
@@ -70,6 +72,7 @@ use transaction_payload::{decode_dag_transaction_hashes, decode_period_transacti
 pub struct PeriodDataQueueEntryRef {
     pub period_data_rlp: Vec<u8>,
     pub source_peer_id: [u8; 64],
+    pub sync_generation: u64,
     pub period: u64,
     pub block_hash: H256,
     pub prev_block_hash: H256,
@@ -163,6 +166,8 @@ pub struct PeriodDataQueuePushOutcome {
 /// - `period_data_rlp`: canonical period-data bytes returned for temporary C++
 ///   executor materialization after Rust pops the entry.
 /// - `source_peer_id`: 64-byte canonical peer id that supplied this payload.
+/// - `sync_generation`: generation of the source peer's sync request, or zero
+///   if the caller did not supply a generation.
 /// - `cert_vote_rlps`: canonical PBFT cert-vote payloads selected by Rust for
 ///   the popped block. They are either the next queued entry's previous-cert
 ///   payloads or the current last-block cert-vote payloads.
@@ -195,6 +200,7 @@ pub struct PeriodDataQueuePushOutcome {
 pub struct PeriodDataQueuePopPlan {
     pub period_data_rlp: Vec<u8>,
     pub source_peer_id: [u8; 64],
+    pub sync_generation: u64,
     pub entry_period: u64,
     pub block_hash: H256,
     pub prev_block_hash: H256,
@@ -246,33 +252,12 @@ impl PeriodDataQueue {
         self.period
     }
 
-    /// Returns the PBFT syncing period visible to network status.
-    ///
-    /// Inputs:
-    /// - `pbft_chain_size`: local PBFT chain size supplied by the PBFT chain
-    ///   compatibility executor.
-    ///
-    /// Outputs:
-    /// - The maximum of the Rust-owned queue period and the supplied PBFT chain
-    ///   size, preserving the legacy status-period calculation without making
-    ///   the PBFT manager read queue metadata as an authoritative mirror.
+    /// Returns the larger of the last queued period and the supplied chain size.
     pub fn syncing_period(&self, pbft_chain_size: u64) -> u64 {
         self.period.max(pbft_chain_size)
     }
 
-    /// Returns the PBFT block hash to use as the next chain-link fact.
-    ///
-    /// Inputs:
-    /// - `current_period`: current PBFT period supplied by the PBFT chain
-    ///   compatibility executor. PBFT-chain period remains authoritative at
-    ///   this boundary.
-    /// - `chain_last_hash`: last PBFT-chain block hash supplied by the PBFT
-    ///   chain compatibility executor.
-    ///
-    /// Outputs:
-    /// - The last queued PBFT block hash when Rust queue metadata proves the
-    ///   queued period is not stale for `current_period`.
-    /// - Otherwise `chain_last_hash`.
+    /// Returns the last queued hash if its period is current. Otherwise returns the chain hash.
     pub fn last_block_hash_or_chain(&self, current_period: u64, chain_last_hash: H256) -> H256 {
         self.entries
             .back()
@@ -423,6 +408,27 @@ impl PeriodDataQueue {
         ))
     }
 
+    pub(crate) fn certified_front_matches(
+        &self,
+        expected: &PeriodDataQueuePopPlan,
+    ) -> Option<bool> {
+        if self.size() == 0 {
+            return None;
+        }
+        let entry = self.entries.front()?;
+        let cert_votes = match self.entries.get(1) {
+            Some(next) => &next.previous_cert_vote_rlps,
+            None => &self.last_block_cert_vote_rlps,
+        };
+        Some(
+            entry.period == expected.entry_period
+                && entry.source_peer_id == expected.source_peer_id
+                && entry.sync_generation == expected.sync_generation
+                && entry.period_data_rlp == expected.period_data_rlp
+                && *cert_votes == expected.cert_vote_rlps,
+        )
+    }
+
     fn pop_plan(
         entry: PeriodDataQueueEntryRef,
         cert_vote_rlps: Vec<Vec<u8>>,
@@ -433,6 +439,7 @@ impl PeriodDataQueue {
         PeriodDataQueuePopPlan {
             period_data_rlp: entry.period_data_rlp,
             source_peer_id: entry.source_peer_id,
+            sync_generation: entry.sync_generation,
             entry_period: entry.period,
             block_hash: entry.block_hash,
             prev_block_hash: entry.prev_block_hash,

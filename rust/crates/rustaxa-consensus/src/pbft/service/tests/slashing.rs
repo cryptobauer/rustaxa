@@ -1,6 +1,7 @@
 //! Checks the legacy signature value and native slashing lifecycle.
 
 use super::*;
+use crate::slashing::legacy_slashing_signature_v;
 
 #[test]
 fn slashing_signature_v_preserves_unprotected_and_eip155_domains() {

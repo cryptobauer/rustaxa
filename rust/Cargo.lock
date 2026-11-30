@@ -3303,6 +3303,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "rustaxa-bootnode"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "getrandom 0.3.4",
+ "hex",
+ "libc",
+ "rustaxa-network",
+ "rustaxa-types",
+ "secp256k1 0.30.0",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "toml_edit",
+ "zeroize",
+]
+
+[[package]]
 name = "rustaxa-bridge"
 version = "0.1.0"
 dependencies = [
@@ -3399,6 +3418,7 @@ dependencies = [
  "rustaxa-config",
  "rustaxa-consensus",
  "rustaxa-evm",
+ "rustaxa-network",
  "rustaxa-storage",
  "rustaxa-types",
  "rustaxa-vdf",

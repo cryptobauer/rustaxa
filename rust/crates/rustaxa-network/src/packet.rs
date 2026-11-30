@@ -51,6 +51,23 @@ pub enum PacketType {
     Unknown = 254,
 }
 
+impl PacketType {
+    /// Returns whether the packet is relevant while the native owner is in deep PBFT sync.
+    pub fn allowed_during_deep_sync(self) -> bool {
+        matches!(
+            self,
+            Self::StatusPacket | Self::GetPbftSyncPacket | Self::PbftSyncPacket
+        )
+    }
+
+    pub(crate) fn is_priority_marker(self) -> bool {
+        matches!(
+            self,
+            Self::HighPriorityPackets | Self::MidPriorityPackets | Self::LowPriorityPackets
+        )
+    }
+}
+
 /// DAG fields required by scheduler dependencies. This does not validate the block.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct DagPacketOrder {

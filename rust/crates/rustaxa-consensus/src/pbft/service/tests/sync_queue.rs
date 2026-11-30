@@ -9,6 +9,7 @@ fn service_owns_period_data_queue_lifecycle() {
     let entry = PeriodDataQueueEntryRef {
         period_data_rlp: vec![0x11],
         source_peer_id: [0x01; 64],
+        sync_generation: 1,
         period: 1,
         block_hash: H256::repeat_byte(0x11),
         prev_block_hash: H256::repeat_byte(0x22),
@@ -71,6 +72,7 @@ fn service_owns_period_data_queue_lifecycle() {
     assert_eq!(advanced_snapshot.last_block_hash_or_chain, advanced_hash);
 
     let popped = service.pop_period_data_queue().expect("queue pop succeeds");
+    assert_eq!(popped.sync_generation, 1);
     assert_eq!(popped.cert_vote_rlps, vec![vec![0xd1]]);
     assert!(popped.use_last_block_cert_votes);
     assert_eq!(service.clean_old_period_data_queue(2), 0);
@@ -96,6 +98,7 @@ fn queue_drain_applies_native_stale_cleanup_before_returning_external_step() {
             entry: PeriodDataQueueEntryRef {
                 period_data_rlp: vec![0x11],
                 source_peer_id: [0x01; 64],
+                sync_generation: 0,
                 period: 1,
                 block_hash: stale_hash,
                 prev_block_hash: H256::repeat_byte(0x22),
@@ -143,14 +146,22 @@ fn queue_drain_applies_native_stale_cleanup_before_returning_external_step() {
     let _ = std::fs::remove_dir_all(path);
 }
 
-struct ProcessSyncedLeavesStub;
+#[derive(Default)]
+struct ProcessSyncedLeavesStub {
+    malicious_source: std::cell::Cell<Option<([u8; 64], u64)>>,
+}
 
 impl PbftProcessSyncedLeaves for ProcessSyncedLeavesStub {
     fn wait_for_finalization(&self) -> Result<()> {
         Ok(())
     }
 
-    fn report_malicious_peer(&self, _peer_id: [u8; 64]) -> Result<()> {
+    fn report_malicious_peer(&self, peer_id: [u8; 64], sync_generation: u64) -> Result<()> {
+        assert_eq!(
+            self.malicious_source
+                .replace(Some((peer_id, sync_generation))),
+            None
+        );
         Ok(())
     }
 
@@ -172,13 +183,87 @@ fn process_synced_blocks_completes_empty_native_queue_without_finalizer() {
             &dag,
             &final_chain,
             || anyhow::bail!("empty queue must not resolve account facts"),
-            &ProcessSyncedLeavesStub,
+            &ProcessSyncedLeavesStub::default(),
             |_| -> Result<bool> { panic!("empty queue must not finalize") },
         )
         .unwrap();
     assert_eq!(outcome.processed_entries, 0);
     assert_eq!(outcome.finalized_entries, 0);
     assert_eq!(outcome.rejected_entries, 0);
+
+    drop(final_chain);
+    drop(service);
+    drop(dag);
+    let _ = std::fs::remove_dir_all(path);
+}
+
+#[test]
+fn sync_ingress_certificate_rejection_reports_the_queued_generation() {
+    use super::sync_support::optimized_cert_bundle;
+
+    let (path, storage) = temp_storage("pbft_sync_cert_rejection_generation");
+    let service = PbftService::restore(storage.clone(), config(10)).unwrap();
+    let final_chain = final_chain_with_pillar_voters_and_delay(storage.clone(), &[], 1);
+    let dag = dag_service(storage);
+    service.complete_bootstrap();
+
+    let (_, period_data_rlp) = signed_period_one_sync_packet(H256::zero());
+    let block = Rlp::new(&period_data_rlp).at(0).unwrap();
+    let block = PbftBlockLink::try_from(SignedPbftBlockRlp::new(block.as_raw())).unwrap();
+    let vote = generated_vote_at_period(block.block_hash, 2);
+    let mut packet = RlpStream::new_list(3);
+    packet.append(&true);
+    packet.append_raw(&period_data_rlp, 1);
+    packet.append_raw(&optimized_cert_bundle(&[vote.vote_rlp]), 1);
+    let packet = packet.out();
+    let source = PbftSyncIngressSource {
+        payload_id: 41,
+        peer_id: [0x5a; 64],
+        generation: 7,
+    };
+    let enqueue = |source| {
+        let step = service
+            .begin_pbft_sync_ingress(&final_chain, &packet, source, Vec::new())
+            .unwrap();
+        assert_eq!(
+            step.action,
+            PbftSyncIngressAction::EnqueuedContinue,
+            "{}",
+            step.error_code
+        );
+    };
+    enqueue(source);
+    let old = service.certified_sync_front().unwrap();
+    service.clear_period_data_queue();
+    let replacement = PbftSyncIngressSource {
+        generation: 8,
+        ..source
+    };
+    enqueue(replacement);
+    assert!(!service.sync_front_matches(&old));
+    assert_eq!(
+        service
+            .acknowledge_synced_period(&old)
+            .unwrap_err()
+            .to_string(),
+        "PBFT_SYNC_CERTIFIED_FRONT_CHANGED"
+    );
+
+    let leaves = ProcessSyncedLeavesStub::default();
+    let outcome = service
+        .process_synced_pbft_blocks(
+            &dag,
+            &final_chain,
+            || anyhow::bail!("invalid certificate shape must not resolve account facts"),
+            &leaves,
+            |_| -> Result<bool> { panic!("invalid certificate must not finalize") },
+        )
+        .unwrap();
+    assert_eq!(outcome.rejected_entries, 1);
+    assert_eq!(
+        leaves.malicious_source.get(),
+        Some((replacement.peer_id, replacement.generation))
+    );
 
     drop(final_chain);
     drop(service);

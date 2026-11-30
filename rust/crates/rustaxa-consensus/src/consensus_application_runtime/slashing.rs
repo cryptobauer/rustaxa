@@ -42,12 +42,13 @@ where
         Ok(())
     }
 
-    fn report_malicious_peer(&self, peer_id: [u8; 64]) -> Result<()> {
+    fn report_malicious_peer(&self, peer_id: [u8; 64], sync_generation: u64) -> Result<()> {
         let id = self.runtime.next_effect(self.generation)?;
         let report = {
             let __scope_arg_0_0 = &ReportMaliciousPeerRequest {
                 effect_id: id,
                 peer_id,
+                sync_generation,
                 evidence_rlp: Vec::new(),
             };
             self.runtime

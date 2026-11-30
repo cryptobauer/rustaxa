@@ -6,6 +6,8 @@ pub mod publication_tests;
 
 mod network;
 mod query;
+/// Native socket host bound to the production application's protocol owners.
+pub mod socket_host;
 mod vrf;
 use anyhow::{Result, bail, ensure};
 use rustaxa_consensus::consensus_application_runtime::{OwnedDagGasReport, OwnedDagGasRequest};

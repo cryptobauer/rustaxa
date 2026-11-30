@@ -260,7 +260,10 @@ impl ConsensusApplicationRuntime {
                         if pbft.sync_front_matches(&selected.queue) {
                             pbft.clear_period_data_queue();
                             drop(operation);
-                            leaves.report_malicious_peer(selected.queue.source_peer_id)?;
+                            leaves.report_malicious_peer(
+                                selected.queue.source_peer_id,
+                                selected.queue.sync_generation,
+                            )?;
                         }
                     }
                     Ok(true) => self.observe_production_publication(

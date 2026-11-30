@@ -2,13 +2,13 @@
 
 use super::*;
 
-pub(super) fn signed_period_one_sync_packet() -> (Vec<u8>, Vec<u8>) {
+pub(super) fn signed_period_one_sync_packet(final_chain_hash: H256) -> (Vec<u8>, Vec<u8>) {
     let signing_key = SigningKey::from_slice(&[0x61; 32]).unwrap();
     let append_unsigned_fields = |stream: &mut RlpStream| {
         stream.append(&H256::zero());
         stream.append(&H256::from_low_u64_be(2));
         stream.append(&H256::zero());
-        stream.append(&H256::from_low_u64_be(3));
+        stream.append(&final_chain_hash);
         stream.append(&1_u64);
         stream.append(&7_u64);
         stream.begin_list(0);

@@ -199,9 +199,7 @@ pub use proposal_selection::{
 #[cfg(test)]
 use slashing::resolve_slashing_submitter_facts_with;
 pub use slashing::{PbftVoteAdmissionFacts, PbftVoteAdmissionWithSlashingResult};
-use slashing::{
-    final_chain_nonce_as_u256, legacy_slashing_signature_v, resolve_slashing_submitter_facts,
-};
+use slashing::{final_chain_nonce_as_u256, resolve_slashing_submitter_facts};
 use sync_cert_bundle::sync_cert_bundle_error_code;
 pub use sync_cert_bundle::{PbftSyncCertBundleAction, PbftSyncCertBundleStep};
 pub use sync_ingress::{PbftSyncIngressAction, PbftSyncIngressStep};

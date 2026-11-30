@@ -5,6 +5,7 @@ use std::sync::{
     atomic::{AtomicUsize, Ordering},
 };
 
+use bytes::Bytes;
 use rustaxa_arena::arena::{Arena, BorrowError, InsertError, SlotId, TryReserveError};
 use thiserror::Error;
 
@@ -25,7 +26,7 @@ pub struct PacketSource {
 
 /// Fixed-slot packet store with an independent bound on retained payload bytes.
 pub struct PacketStore {
-    arena: Arena<Box<[u8]>>,
+    arena: Arena<Bytes>,
     byte_limit: usize,
     retained_bytes: AtomicUsize,
 }
@@ -49,9 +50,30 @@ impl PacketStore {
         source: PacketSource,
         payload: &[u8],
     ) -> Result<NetworkEvent, StorePacketError> {
+        self.store_packet(source, payload.len(), || Bytes::copy_from_slice(payload))
+    }
+
+    /// Leases capacity and transfers the socket buffer into the packet store.
+    ///
+    /// The caller must supply a buffer whose backing allocation is bounded by
+    /// its payload size and transport framing overhead.
+    pub(crate) fn store_owned(
+        self: &Arc<Self>,
+        source: PacketSource,
+        payload: Bytes,
+    ) -> Result<NetworkEvent, StorePacketError> {
+        self.store_packet(source, payload.len(), || payload)
+    }
+
+    fn store_packet(
+        self: &Arc<Self>,
+        source: PacketSource,
+        length: usize,
+        payload: impl FnOnce() -> Bytes,
+    ) -> Result<NetworkEvent, StorePacketError> {
         let reservation = self.arena.try_reserve()?;
-        let bytes = ByteReservation::new(self.clone(), payload.len())?;
-        let slot = self.arena.insert(reservation, Box::from(payload))?;
+        let bytes = ByteReservation::new(self.clone(), length)?;
+        let slot = self.arena.insert(reservation, payload())?;
         Ok(NetworkEvent {
             source,
             slot,

@@ -1,6 +1,7 @@
 [workspace]
 members = [
     "crates/rustaxa-arena",
+    "crates/rustaxa-bootnode",
     "crates/rustaxa-config",
     "crates/rustaxa-bridge",
     "crates/rustaxa-consensus",
