@@ -234,6 +234,19 @@ impl Column {
         )
     }
 
+    /// Numeric columns use eight-byte little-endian keys on disk.
+    pub(crate) fn validate_key(&self, key: &[u8]) -> Result<()> {
+        if self.uses_uint64_comparator() && key.len() != size_of::<u64>() {
+            return Err(StorageError::Config(format!(
+                "Invalid {} key size: expected 8, got {}",
+                self.name(),
+                key.len()
+            ))
+            .into());
+        }
+        Ok(())
+    }
+
     /// Creates a ColumnFamilyDescriptor for this column.
     pub fn descriptor(&self, opts: &rocksdb::Options) -> rocksdb::ColumnFamilyDescriptor {
         let mut opts = opts.clone();
@@ -248,9 +261,14 @@ impl Column {
     /// interpretation on x64/ARM64. To match this sort order, we must decode as LE.
     fn uint64_comparator() -> ComparatorFn {
         Box::new(|a, b| {
-            let a_val = u64::from_le_bytes(a.try_into().unwrap());
-            let b_val = u64::from_le_bytes(b.try_into().unwrap());
-            a_val.cmp(&b_val)
+            // Place malformed keys before numeric keys so a damaged database
+            // still has a total order when RocksDB invokes this callback.
+            match (a.try_into(), b.try_into()) {
+                (Ok(a), Ok(b)) => u64::from_le_bytes(a).cmp(&u64::from_le_bytes(b)),
+                (Err(_), Ok(_)) => Ordering::Less,
+                (Ok(_), Err(_)) => Ordering::Greater,
+                (Err(_), Err(_)) => a.cmp(b),
+            }
         })
     }
 }
@@ -361,6 +379,9 @@ mod tests {
 
         assert_eq!(comparator(&lower, &higher), Ordering::Less);
         assert_eq!(comparator(&higher, &lower), Ordering::Greater);
+        assert_eq!(comparator(&[], &[1]), Ordering::Less);
+        assert_eq!(comparator(&[1], &lower), Ordering::Less);
+        assert_eq!(comparator(&higher, &[]), Ordering::Greater);
     }
 
     #[test]

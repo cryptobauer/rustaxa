@@ -64,11 +64,11 @@ const PBFT_OPTIMIZED_VOTE_PROOF_POS: usize = 0;
 const PBFT_OPTIMIZED_VOTE_SIGNATURE_POS: usize = 1;
 const FINAL_CHAIN_META_LAST_NUMBER: u32 = 1;
 
+use crate::transaction_storage::StoredTransactionLookupRequest;
 pub use crate::transaction_storage::{
     STORED_TRANSACTION_SOURCE_FINALIZED_REGULAR, STORED_TRANSACTION_SOURCE_FINALIZED_SYSTEM,
     STORED_TRANSACTION_SOURCE_MISSING, STORED_TRANSACTION_SOURCE_PENDING,
 };
-use crate::transaction_storage::{StoredTransactionLookupRequest, load_stored_transactions};
 
 mod dag;
 mod final_chain;

@@ -58,17 +58,7 @@ impl ConcreteStateRead for ConcreteStateWriter {
         &self,
         address: [u8; 20],
     ) -> Result<ConcreteRead<ConcreteAccountRecord>, ConcreteReadError> {
-        self.verify_prior_account(address)?;
-        match select_version(
-            &self.db,
-            "3",
-            account_version_prefix(address),
-            self.prior.period,
-        )? {
-            Some(value) if value.is_empty() => Ok(ConcreteRead::Tombstone),
-            Some(value) => decode_physical_account(&value).map(ConcreteRead::Present),
-            None => Ok(ConcreteRead::Absent),
-        }
+        self.verified_account(None, address)
     }
 
     fn storage(
@@ -295,6 +285,7 @@ impl ConcreteStateWriter {
 struct PreparedTrieStore<'a> {
     writer: &'a ConcreteStateWriter,
     prepared: Option<&'a PreparedConcreteState>,
+    phase_rows: Option<&'a BTreeMap<RowKey, Vec<u8>>>,
     identity: ConcreteStateIdentity,
     node_column: &'static str,
     value_column: &'static str,
@@ -302,13 +293,19 @@ struct PreparedTrieStore<'a> {
 }
 
 impl PreparedTrieStore<'_> {
+    fn prepared_row(&self, key: &RowKey) -> Option<&Vec<u8>> {
+        self.phase_rows
+            .and_then(|rows| rows.get(key))
+            .or_else(|| self.prepared.and_then(|prepared| prepared.rows.get(key)))
+    }
+
     fn value_for_prefix(&self, prefix: [u8; 32]) -> Result<Option<Vec<u8>>, ConcreteReadError> {
-        if let Some(prepared) = self.prepared {
-            let row = RowKey {
+        if self.phase_rows.is_some() || self.prepared.is_some() {
+            let key = RowKey {
                 column: self.value_column,
-                key: versioned_key(prefix, prepared.next.period).to_vec(),
+                key: versioned_key(prefix, self.identity.period).to_vec(),
             };
-            if let Some(value) = prepared.rows.get(&row) {
+            if let Some(value) = self.prepared_row(&key) {
                 return Ok(Some(value.clone()));
             }
         }
@@ -326,12 +323,12 @@ impl TrieWriteStore for PreparedTrieStore<'_> {
         if column != self.node_column {
             return Err(corrupt("trie requested an unexpected node column"));
         }
-        if let Some(prepared) = self.prepared {
+        if self.phase_rows.is_some() || self.prepared.is_some() {
             let row = RowKey {
                 column: self.node_column,
                 key: hash.to_vec(),
             };
-            if let Some(node) = prepared.rows.get(&row) {
+            if let Some(node) = self.prepared_row(&row) {
                 return Ok(Some(node.clone()));
             }
         }
@@ -461,18 +458,27 @@ fn normalize_code_insertions(
 }
 
 fn merge_prepared_row(
+    base: Option<&PreparedConcreteState>,
     rows: &mut BTreeMap<RowKey, Vec<u8>>,
     column: &'static str,
     key: Vec<u8>,
     value: Vec<u8>,
 ) -> Result<(), ConcreteReadError> {
     let row = RowKey { column, key };
-    match rows.insert(row, value.clone()) {
-        Some(previous) if matches!(column, "1" | "2" | "4") && previous != value => Err(corrupt(
-            "prepared content-addressed rows contain a key conflict",
-        )),
-        _ => Ok(()),
+    if matches!(column, "1" | "2" | "4")
+        && let Some(previous) = rows
+            .get(&row)
+            .or_else(|| base.and_then(|state| state.rows.get(&row)))
+    {
+        if previous != &value {
+            return Err(corrupt(
+                "prepared content-addressed rows contain a key conflict",
+            ));
+        }
+        return Ok(());
     }
+    rows.insert(row, value);
+    Ok(())
 }
 
 fn open_existing_database(path: &Path, read_only: bool) -> Result<DB, ConcreteReadError> {

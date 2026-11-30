@@ -6,6 +6,7 @@ impl DbReader for DBWithThreadMode<MultiThreaded> {
     type Slice<'a> = DBPinnableSlice<'a>;
 
     fn exist(&self, col: Column, key: &[u8]) -> Result<bool> {
+        col.validate_key(key)?;
         let handle = self.cf_handle(col.name()).ok_or_else(|| {
             StorageError::Config(format!("Missing column family: {}", col.name()))
         })?;
@@ -20,6 +21,7 @@ impl DbReader for DBWithThreadMode<MultiThreaded> {
     }
 
     fn get<'a>(&'a self, col: Column, key: &[u8]) -> Result<Option<Self::Slice<'a>>> {
+        col.validate_key(key)?;
         let handle = self.cf_handle(col.name()).ok_or_else(|| {
             StorageError::Config(format!("Missing column family: {}", col.name()))
         })?;
@@ -28,6 +30,7 @@ impl DbReader for DBWithThreadMode<MultiThreaded> {
     }
 
     fn get_at_or_before(&self, col: Column, key: &[u8]) -> Result<Option<KeyValueEntry>> {
+        col.validate_key(key)?;
         let handle = self.cf_handle(col.name()).ok_or_else(|| {
             StorageError::Config(format!("Missing column family: {}", col.name()))
         })?;
@@ -44,6 +47,7 @@ impl DbReader for DBWithThreadMode<MultiThreaded> {
     }
 
     fn get_at_or_after(&self, col: Column, key: &[u8]) -> Result<Option<KeyValueEntry>> {
+        col.validate_key(key)?;
         let handle = self.cf_handle(col.name()).ok_or_else(|| {
             StorageError::Config(format!("Missing column family: {}", col.name()))
         })?;
@@ -106,6 +110,7 @@ impl DbWriter for DBWithThreadMode<MultiThreaded> {
         key: &[u8],
         value: &[u8],
     ) -> Result<()> {
+        col.validate_key(key)?;
         let handle = self.cf_handle(col.name()).ok_or_else(|| {
             StorageError::Config(format!("Missing column family: {}", col.name()))
         })?;
@@ -114,6 +119,7 @@ impl DbWriter for DBWithThreadMode<MultiThreaded> {
     }
 
     fn batch_delete(&self, batch: &mut Self::Batch, col: Column, key: &[u8]) -> Result<()> {
+        col.validate_key(key)?;
         let handle = self.cf_handle(col.name()).ok_or_else(|| {
             StorageError::Config(format!("Missing column family: {}", col.name()))
         })?;
@@ -134,6 +140,7 @@ impl DbWriter for DBWithThreadMode<MultiThreaded> {
     }
 
     fn put(&self, col: Column, key: &[u8], value: &[u8]) -> Result<()> {
+        col.validate_key(key)?;
         let handle = self.cf_handle(col.name()).ok_or_else(|| {
             StorageError::Config(format!("Missing column family: {}", col.name()))
         })?;
@@ -142,6 +149,7 @@ impl DbWriter for DBWithThreadMode<MultiThreaded> {
     }
 
     fn delete(&self, col: Column, key: &[u8]) -> Result<()> {
+        col.validate_key(key)?;
         let handle = self.cf_handle(col.name()).ok_or_else(|| {
             StorageError::Config(format!("Missing column family: {}", col.name()))
         })?;

@@ -1,165 +1,14 @@
 use super::*;
-use crate::db::{DbIterator, DbWriter};
-use std::collections::{BTreeMap, HashMap};
-use std::sync::RwLock;
-
-enum MockBatchOp {
-    Put(Column, Vec<u8>, Vec<u8>),
-    Delete(Column, Vec<u8>),
-}
-
-type MemoryColumns = HashMap<String, BTreeMap<Vec<u8>, Vec<u8>>>;
-
-struct MockPbftStore {
-    data: RwLock<MemoryColumns>,
-}
-
-impl MockPbftStore {
-    fn new() -> Self {
-        MockPbftStore {
-            data: RwLock::new(HashMap::new()),
-        }
-    }
-
-    fn put(&self, col: Column, key: &[u8], value: &[u8]) {
-        let mut data = self.data.write().unwrap();
-        let cf = data.entry(col.name().to_string()).or_default();
-        cf.insert(key.to_vec(), value.to_vec());
-    }
-
-    fn delete(&self, col: Column, key: &[u8]) {
-        let mut data = self.data.write().unwrap();
-        if let Some(cf) = data.get_mut(col.name()) {
-            cf.remove(key);
-        }
-    }
-}
-
-impl DbReader for MockPbftStore {
-    type Slice<'a> = Vec<u8>;
-
-    fn exist(&self, col: Column, key: &[u8]) -> Result<bool> {
-        let data = self.data.read().unwrap();
-        if let Some(cf) = data.get(col.name()) {
-            Ok(cf.contains_key(key))
-        } else {
-            Ok(false)
-        }
-    }
-
-    fn get<'a>(&'a self, col: Column, key: &[u8]) -> Result<Option<Self::Slice<'a>>> {
-        let data = self.data.read().unwrap();
-        if let Some(cf) = data.get(col.name()) {
-            Ok(cf.get(key).cloned())
-        } else {
-            Ok(None)
-        }
-    }
-
-    fn get_at_or_before(&self, col: Column, key: &[u8]) -> Result<Option<(Box<[u8]>, Box<[u8]>)>> {
-        let data = self.data.read().unwrap();
-        let Some(cf) = data.get(col.name()) else {
-            return Ok(None);
-        };
-        let key = key.to_vec();
-        Ok(cf
-            .range(..=key)
-            .next_back()
-            .map(|(k, v)| (k.clone().into_boxed_slice(), v.clone().into_boxed_slice())))
-    }
-
-    fn get_at_or_after(&self, col: Column, key: &[u8]) -> Result<Option<(Box<[u8]>, Box<[u8]>)>> {
-        let data = self.data.read().unwrap();
-        let Some(cf) = data.get(col.name()) else {
-            return Ok(None);
-        };
-        let key = key.to_vec();
-        Ok(cf
-            .range(key..)
-            .next()
-            .map(|(k, v)| (k.clone().into_boxed_slice(), v.clone().into_boxed_slice())))
-    }
-
-    fn iter<'a>(&'a self, col: Column) -> DbIterator<'a> {
-        let data = self.data.read().unwrap();
-        if let Some(cf) = data.get(col.name()) {
-            let items: Vec<_> = cf
-                .iter()
-                .map(|(k, v)| Ok((k.clone().into_boxed_slice(), v.clone().into_boxed_slice())))
-                .collect();
-            Box::new(items.into_iter())
-        } else {
-            Box::new(std::iter::empty())
-        }
-    }
-
-    fn iter_rev<'a>(&'a self, col: Column) -> DbIterator<'a> {
-        let data = self.data.read().unwrap();
-        if let Some(cf) = data.get(col.name()) {
-            let items: Vec<_> = cf
-                .iter()
-                .rev()
-                .map(|(k, v)| Ok((k.clone().into_boxed_slice(), v.clone().into_boxed_slice())))
-                .collect();
-            Box::new(items.into_iter())
-        } else {
-            Box::new(std::iter::empty())
-        }
-    }
-}
-
-impl DbWriter for MockPbftStore {
-    type Batch = Vec<MockBatchOp>;
-
-    fn create_batch(&self) -> Self::Batch {
-        Vec::new()
-    }
-
-    fn batch_put(
-        &self,
-        batch: &mut Self::Batch,
-        col: Column,
-        key: &[u8],
-        value: &[u8],
-    ) -> Result<()> {
-        batch.push(MockBatchOp::Put(col, key.to_vec(), value.to_vec()));
-        Ok(())
-    }
-
-    fn batch_delete(&self, batch: &mut Self::Batch, col: Column, key: &[u8]) -> Result<()> {
-        batch.push(MockBatchOp::Delete(col, key.to_vec()));
-        Ok(())
-    }
-
-    fn commit_batch(&self, batch: Self::Batch) -> Result<()> {
-        for op in batch {
-            match op {
-                MockBatchOp::Put(col, key, value) => self.put(col, &key, &value),
-                MockBatchOp::Delete(col, key) => self.delete(col, &key),
-            }
-        }
-        Ok(())
-    }
-
-    fn put(&self, col: Column, key: &[u8], value: &[u8]) -> Result<()> {
-        MockPbftStore::put(self, col, key, value);
-        Ok(())
-    }
-
-    fn delete(&self, col: Column, key: &[u8]) -> Result<()> {
-        MockPbftStore::delete(self, col, key);
-        Ok(())
-    }
-}
+use crate::test_backend::MemoryStore;
 
 #[test]
 fn test_mock_period_store_exist() {
-    let db = MockPbftStore::new();
+    let db = MemoryStore::default();
     let hash = H256::from_low_u64_be(3);
 
     assert!(!db.exist(Column::PbftBlockPeriod, hash.as_bytes()).unwrap());
 
-    db.put(Column::PbftBlockPeriod, hash.as_bytes(), &[0xAA]);
+    db.seed(Column::PbftBlockPeriod, hash.as_bytes(), &[0xAA]);
 
     assert!(db.exist(Column::PbftBlockPeriod, hash.as_bytes()).unwrap());
     assert!(
@@ -170,49 +19,49 @@ fn test_mock_period_store_exist() {
 
 #[test]
 fn test_pbft_mgr_field() {
-    let db = Arc::new(MockPbftStore::new());
+    let db = Arc::new(MemoryStore::default());
     let repo = PbftRepository::new(db.clone());
 
     assert_eq!(repo.manager_field(0).unwrap(), None);
 
-    db.put(Column::PbftMgrRoundStep, &[0], &7u32.to_le_bytes());
+    db.seed(Column::PbftMgrRoundStep, &[0], &7u32.to_le_bytes());
     assert_eq!(repo.manager_field(0).unwrap(), Some(7));
 }
 
 #[test]
 fn test_pbft_mgr_status() {
-    let db = Arc::new(MockPbftStore::new());
+    let db = Arc::new(MemoryStore::default());
     let repo = PbftRepository::new(db.clone());
 
     assert_eq!(repo.manager_status(1).unwrap(), None);
 
-    db.put(Column::PbftMgrStatus, &[1], &[1]);
+    db.seed(Column::PbftMgrStatus, &[1], &[1]);
     assert_eq!(repo.manager_status(1).unwrap(), Some(true));
 }
 
 #[test]
 fn test_cert_voted_block_in_round_rlp() {
-    let db = Arc::new(MockPbftStore::new());
+    let db = Arc::new(MemoryStore::default());
     let repo = PbftRepository::new(db.clone());
     let value = vec![0xC2, 0x01, 0x02];
 
     assert!(repo.cert_voted_block_in_round_rlp().unwrap().is_none());
 
-    db.put(Column::CertVotedBlockInRound, &SINGLE_VALUE_KEY, &value);
+    db.seed(Column::CertVotedBlockInRound, &SINGLE_VALUE_KEY, &value);
     assert_eq!(repo.cert_voted_block_in_round_rlp().unwrap(), Some(value));
 }
 
 #[test]
 fn test_proposed_pbft_blocks_rlp() {
-    let db = Arc::new(MockPbftStore::new());
+    let db = Arc::new(MemoryStore::default());
     let repo = PbftRepository::new(db.clone());
 
-    db.put(
+    db.seed(
         Column::ProposedPbftBlocks,
         H256::from_low_u64_be(1).as_bytes(),
         &[0xAA],
     );
-    db.put(
+    db.seed(
         Column::ProposedPbftBlocks,
         H256::from_low_u64_be(2).as_bytes(),
         &[0xBB],
@@ -225,11 +74,11 @@ fn test_proposed_pbft_blocks_rlp() {
 
 #[test]
 fn test_proposed_pbft_block_batch_delete_waits_for_commit() {
-    let db = Arc::new(MockPbftStore::new());
+    let db = Arc::new(MemoryStore::default());
     let repo = PbftRepository::new(db.clone());
     let hash = H256::from_low_u64_be(3);
 
-    db.put(Column::ProposedPbftBlocks, hash.as_bytes(), &[0xCC]);
+    db.seed(Column::ProposedPbftBlocks, hash.as_bytes(), &[0xCC]);
 
     let mut batch = DbWriter::create_batch(db.as_ref());
     repo.remove_proposed_in_batch(&mut batch, hash).unwrap();
@@ -243,27 +92,27 @@ fn test_proposed_pbft_block_batch_delete_waits_for_commit() {
 
 #[test]
 fn test_pbft_head() {
-    let db = Arc::new(MockPbftStore::new());
+    let db = Arc::new(MemoryStore::default());
     let repo = PbftRepository::new(db.clone());
     let hash = H256::from_low_u64_be(9);
     let head = b"head-data".to_vec();
 
     assert_eq!(repo.head(hash).unwrap(), None);
-    db.put(Column::PbftHead, hash.as_bytes(), &head);
+    db.seed(Column::PbftHead, hash.as_bytes(), &head);
     assert_eq!(repo.head(hash).unwrap(), Some(head));
 }
 
 #[test]
 fn test_own_verified_votes_rlp() {
-    let db = Arc::new(MockPbftStore::new());
+    let db = Arc::new(MemoryStore::default());
     let repo = PbftRepository::new(db.clone());
 
-    db.put(
+    db.seed(
         Column::LatestRoundOwnVotes,
         H256::from_low_u64_be(11).as_bytes(),
         &[0xA1],
     );
-    db.put(
+    db.seed(
         Column::LatestRoundOwnVotes,
         H256::from_low_u64_be(12).as_bytes(),
         &[0xA2],
@@ -276,27 +125,35 @@ fn test_own_verified_votes_rlp() {
 
 #[test]
 fn own_verified_vote_records_reject_non_hash_key() {
-    let db = Arc::new(MockPbftStore::new());
+    let db = Arc::new(MemoryStore::default());
     let repo = PbftRepository::new(db.clone());
-    db.put(Column::LatestRoundOwnVotes, &[0x11; 31], &[0xA1]);
+    db.seed(Column::LatestRoundOwnVotes, &[0x11; 31], &[0xA1]);
 
     let error = repo.own_verified_vote_records().unwrap_err().to_string();
+    assert_eq!(
+        error,
+        repo.own_verified_vote_hashes().unwrap_err().to_string()
+    );
     assert!(error.contains("expected 32, got 31"));
 }
 
 #[test]
 fn extra_reward_vote_records_reject_non_hash_key() {
-    let db = Arc::new(MockPbftStore::new());
+    let db = Arc::new(MemoryStore::default());
     let repo = PbftRepository::new(db.clone());
-    db.put(Column::ExtraRewardVotes, &[0x22; 31], &[0xB1]);
+    db.seed(Column::ExtraRewardVotes, &[0x22; 31], &[0xB1]);
 
     let error = repo.extra_reward_vote_records().unwrap_err().to_string();
+    assert_eq!(
+        error,
+        repo.extra_reward_vote_hashes().unwrap_err().to_string()
+    );
     assert!(error.contains("expected 32, got 31"));
 }
 
 #[test]
 fn finalized_reward_vote_cursor_round_trips_through_batch() {
-    let db = Arc::new(MockPbftStore::new());
+    let db = Arc::new(MemoryStore::default());
     let repo = PbftRepository::new(db.clone());
     let cursor = StoredFinalizedRewardVoteCursor {
         period: 12,
@@ -316,12 +173,12 @@ fn finalized_reward_vote_cursor_round_trips_through_batch() {
 
 #[test]
 fn test_all_two_t_plus_one_votes_rlp() {
-    let db = Arc::new(MockPbftStore::new());
+    let db = Arc::new(MemoryStore::default());
     let repo = PbftRepository::new(db.clone());
 
     let mut soft_votes = rlp::RlpStream::new_list(1);
     soft_votes.append_raw(&[0xC1, 0xA1], 1);
-    db.put(
+    db.seed(
         Column::LatestRoundTwoTPlusOneVotes,
         &[TwoTPlusOneVotedBlockType::SoftVoted as u8],
         soft_votes.out().as_ref(),
@@ -330,7 +187,7 @@ fn test_all_two_t_plus_one_votes_rlp() {
     let mut cert_votes = rlp::RlpStream::new_list(2);
     cert_votes.append_raw(&[0xC1, 0xB1], 1);
     cert_votes.append_raw(&[0xC1, 0xB2], 1);
-    db.put(
+    db.seed(
         Column::LatestRoundTwoTPlusOneVotes,
         &[TwoTPlusOneVotedBlockType::CertVoted as u8],
         cert_votes.out().as_ref(),
@@ -345,15 +202,15 @@ fn test_all_two_t_plus_one_votes_rlp() {
 
 #[test]
 fn test_reward_votes_rlp() {
-    let db = Arc::new(MockPbftStore::new());
+    let db = Arc::new(MemoryStore::default());
     let repo = PbftRepository::new(db.clone());
 
-    db.put(
+    db.seed(
         Column::ExtraRewardVotes,
         H256::from_low_u64_be(21).as_bytes(),
         &[0xF1],
     );
-    db.put(
+    db.seed(
         Column::ExtraRewardVotes,
         H256::from_low_u64_be(22).as_bytes(),
         &[0xF2],
@@ -366,7 +223,7 @@ fn test_reward_votes_rlp() {
 
 #[test]
 fn test_vote_writes_wait_for_batch_commit() {
-    let db = Arc::new(MockPbftStore::new());
+    let db = Arc::new(MemoryStore::default());
     let repo = PbftRepository::new(db.clone());
     let own_hash = H256::from_low_u64_be(31);
     let reward_hash = H256::from_low_u64_be(32);
@@ -388,7 +245,7 @@ fn test_vote_writes_wait_for_batch_commit() {
 
 #[test]
 fn test_cert_voted_block_write_waits_for_batch_commit() {
-    let db = Arc::new(MockPbftStore::new());
+    let db = Arc::new(MemoryStore::default());
     let repo = PbftRepository::new(db.clone());
 
     let mut batch = DbWriter::create_batch(db.as_ref());
@@ -410,13 +267,13 @@ fn test_cert_voted_block_write_waits_for_batch_commit() {
 
 #[test]
 fn test_manager_transition_writes_wait_for_batch_commit() {
-    let db = Arc::new(MockPbftStore::new());
+    let db = Arc::new(MemoryStore::default());
     let repo = PbftRepository::new(db.clone());
 
-    db.put(Column::PbftMgrRoundStep, &[0], &1u32.to_le_bytes());
-    db.put(Column::PbftMgrRoundStep, &[1], &1u32.to_le_bytes());
-    db.put(Column::PbftMgrStatus, &[2], &[1]);
-    db.put(
+    db.seed(Column::PbftMgrRoundStep, &[0], &1u32.to_le_bytes());
+    db.seed(Column::PbftMgrRoundStep, &[1], &1u32.to_le_bytes());
+    db.seed(Column::PbftMgrStatus, &[2], &[1]);
+    db.seed(
         Column::CertVotedBlockInRound,
         &SINGLE_VALUE_KEY,
         &[0xC2, 0x01, 0x02],
@@ -452,12 +309,12 @@ fn test_manager_transition_writes_wait_for_batch_commit() {
 
 #[test]
 fn test_vote_deletes_wait_for_batch_commit() {
-    let db = Arc::new(MockPbftStore::new());
+    let db = Arc::new(MemoryStore::default());
     let repo = PbftRepository::new(db.clone());
     let own_hash = H256::from_low_u64_be(41);
     let reward_hash = H256::from_low_u64_be(42);
-    db.put(Column::LatestRoundOwnVotes, own_hash.as_bytes(), &[0xA1]);
-    db.put(Column::ExtraRewardVotes, reward_hash.as_bytes(), &[0xB1]);
+    db.seed(Column::LatestRoundOwnVotes, own_hash.as_bytes(), &[0xA1]);
+    db.seed(Column::ExtraRewardVotes, reward_hash.as_bytes(), &[0xB1]);
 
     let mut batch = DbWriter::create_batch(db.as_ref());
     repo.remove_own_verified_vote_in_batch(&mut batch, own_hash)
@@ -475,14 +332,34 @@ fn test_vote_deletes_wait_for_batch_commit() {
 }
 
 #[test]
+fn failed_vote_bundle_replacement_preserves_previous_bundle() {
+    let db = Arc::new(MemoryStore::rejecting_direct_put());
+    let repo = PbftRepository::new(db.clone());
+    let vote_type = TwoTPlusOneVotedBlockType::SoftVoted as u8;
+    let column = Column::LatestRoundTwoTPlusOneVotes;
+    let previous = [0xc1, 0x01];
+    db.seed(column, &[vote_type], &previous);
+
+    let error = repo
+        .replace_two_t_plus_one_votes(vote_type, &[0xc1, 0x02])
+        .unwrap_err();
+
+    assert_eq!(error.to_string(), "injected put failure");
+    assert_eq!(
+        db.get(column, &[vote_type]).unwrap(),
+        Some(previous.to_vec())
+    );
+}
+
+#[test]
 fn test_two_t_plus_one_batch_replaces_bundle() {
-    let db = Arc::new(MockPbftStore::new());
+    let db = Arc::new(MemoryStore::default());
     let repo = PbftRepository::new(db.clone());
     let vote_type = TwoTPlusOneVotedBlockType::SoftVoted as u8;
 
     let mut old_bundle = rlp::RlpStream::new_list(1);
     old_bundle.append_raw(&[0xC1, 0xA1], 1);
-    db.put(
+    db.seed(
         Column::LatestRoundTwoTPlusOneVotes,
         &[vote_type],
         old_bundle.out().as_ref(),

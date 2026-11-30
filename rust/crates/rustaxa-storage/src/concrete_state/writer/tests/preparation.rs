@@ -456,3 +456,64 @@ fn prepared_storage_proof_binds_overlay_and_rejects_stale_or_missing_nodes() {
     assert_eq!(snapshot(&writer), before);
     assert_eq!(current_identity(&writer.db).unwrap(), prior);
 }
+
+#[cfg(feature = "synthetic-fixtures")]
+#[test]
+fn fixture_commit_rejects_unpublished_versions_after_reopen() {
+    let database = TestDb::new();
+    let prior = genesis_with_period(0);
+    let next_period = prior.period.checked_next().unwrap();
+    let mutations = |address| ConcreteStateMutationBatch {
+        accounts: vec![ConcreteAccountMutation::Upsert {
+            address,
+            record: account(1, 2, None, None, 0),
+        }],
+        ..Default::default()
+    };
+    let writer = ConcreteStateWriter::open(&database.path, prior).unwrap();
+    let staged = writer.prepare(next_period, mutations([1; 20])).unwrap();
+    writer.persist_contents(&staged).unwrap();
+    drop(writer);
+    for address in [[1; 20], [2; 20]] {
+        let writer = ConcreteStateWriter::open(&database.path, prior).unwrap();
+        let retry = writer.prepare(next_period, mutations(address)).unwrap();
+        assert!(matches!(
+            writer.commit_reference_fixture(retry),
+            Err(ConcreteReadError::Corrupt(message)) if message.contains("unpublished version rows")
+        ));
+    }
+    let writer = ConcreteStateWriter::open(&database.path, prior).unwrap();
+    for (row, value) in staged.rows {
+        assert_eq!(writer.get(row.column, &row.key).unwrap(), Some(value));
+    }
+    assert_eq!(
+        writer
+            .get(
+                "3",
+                &versioned_key(account_version_prefix([2; 20]), next_period)
+            )
+            .unwrap(),
+        None
+    );
+}
+
+#[test]
+fn account_nonmembership_checks_the_selected_history_row() {
+    let database = TestDb::new();
+    let prior = genesis_with_period(0);
+    let address = [1; 20];
+    let writer = ConcreteStateWriter::open(&database.path, prior).unwrap();
+    assert_eq!(writer.account(address).unwrap(), ConcreteRead::Absent);
+    let cf = writer.db.cf_handle("3").unwrap();
+    let key = versioned_key(account_version_prefix(address), prior.period);
+    writer.db.put_cf(&cf, key, []).unwrap();
+    assert_eq!(writer.account(address).unwrap(), ConcreteRead::Tombstone);
+    writer
+        .db
+        .put_cf(&cf, key, account(0, 1, None, None, 0).physical_rlp)
+        .unwrap();
+    assert!(
+        matches!(writer.account(address), Err(ConcreteReadError::Corrupt(message))
+        if message.contains("non-membership conflicts"))
+    );
+}

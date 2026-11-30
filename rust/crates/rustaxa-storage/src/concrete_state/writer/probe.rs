@@ -244,7 +244,7 @@ impl ConcreteExecutionProbe {
     ) -> Result<(), ConcreteReadError> {
         let next =
             self.writer
-                .prepare_observer_phase(self.next_period, self.prepared.as_ref(), delta)?;
+                .prepare_observer_phase(self.next_period, self.prepared.as_mut(), delta)?;
         self.prepared = Some(next);
         Ok(())
     }

@@ -1,4 +1,4 @@
-use anyhow::{Result, anyhow};
+use anyhow::Result;
 use std::sync::Arc;
 
 use crate::Column;
@@ -28,31 +28,15 @@ impl<D: DbReader> PillarRepository<D> {
     /// Returns the newest serialized pillar block payload in storage.
     /// C++ mapping: `DbStorage::getLatestPillarBlock() const`.
     pub fn latest_rlp(&self) -> Result<Option<Vec<u8>>> {
-        let mut latest: Option<(u64, Vec<u8>)> = None;
-
-        for item in self.db.iter(Column::PillarBlock) {
+        // Pillar periods use the numeric column comparator. Ignore empty rows
+        // and invalid keys at the tip. Return any read error before the result.
+        for item in self.db.iter_rev(Column::PillarBlock) {
             let (key, value) = item?;
-            if key.len() != 8 {
-                continue;
-            }
-            let period = u64::from_le_bytes(
-                key.as_ref()
-                    .try_into()
-                    .map_err(|_| anyhow!("pillar block period key has invalid length"))?,
-            );
-            if value.is_empty() {
-                continue;
-            }
-            let should_replace = latest
-                .as_ref()
-                .map(|(candidate, _)| period > *candidate)
-                .unwrap_or(true);
-            if should_replace {
-                latest = Some((period, value.to_vec()));
+            if key.len() == 8 && !value.is_empty() {
+                return Ok(Some(value.into_vec()));
             }
         }
-
-        Ok(latest.map(|(_, value)| value))
+        Ok(None)
     }
 
     /// Returns serialized local pillar vote payload for current pillar state.
@@ -122,173 +106,83 @@ impl crate::Storage {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::db::DbIterator;
-    use std::collections::{BTreeMap, HashMap};
-    use std::sync::RwLock;
-
-    type MemoryColumns = HashMap<String, BTreeMap<Vec<u8>, Vec<u8>>>;
-
-    struct MockPillarStore {
-        data: RwLock<MemoryColumns>,
-    }
-
-    impl MockPillarStore {
-        fn new() -> Self {
-            MockPillarStore {
-                data: RwLock::new(HashMap::new()),
-            }
-        }
-
-        fn put(&self, col: Column, key: &[u8], value: &[u8]) {
-            let mut data = self.data.write().unwrap();
-            let cf = data.entry(col.name().to_string()).or_default();
-            cf.insert(key.to_vec(), value.to_vec());
-        }
-    }
-
-    impl DbReader for MockPillarStore {
-        type Slice<'a> = Vec<u8>;
-
-        fn exist(&self, col: Column, key: &[u8]) -> Result<bool> {
-            let data = self.data.read().unwrap();
-            if let Some(cf) = data.get(col.name()) {
-                Ok(cf.contains_key(key))
-            } else {
-                Ok(false)
-            }
-        }
-
-        fn get<'a>(&'a self, col: Column, key: &[u8]) -> Result<Option<Self::Slice<'a>>> {
-            let data = self.data.read().unwrap();
-            if let Some(cf) = data.get(col.name()) {
-                Ok(cf.get(key).cloned())
-            } else {
-                Ok(None)
-            }
-        }
-
-        fn get_at_or_before(
-            &self,
-            col: Column,
-            key: &[u8],
-        ) -> Result<Option<(Box<[u8]>, Box<[u8]>)>> {
-            let data = self.data.read().unwrap();
-            let Some(cf) = data.get(col.name()) else {
-                return Ok(None);
-            };
-            let key = key.to_vec();
-            Ok(cf
-                .range(..=key)
-                .next_back()
-                .map(|(k, v)| (k.clone().into_boxed_slice(), v.clone().into_boxed_slice())))
-        }
-
-        fn get_at_or_after(
-            &self,
-            col: Column,
-            key: &[u8],
-        ) -> Result<Option<(Box<[u8]>, Box<[u8]>)>> {
-            let data = self.data.read().unwrap();
-            let Some(cf) = data.get(col.name()) else {
-                return Ok(None);
-            };
-            let key = key.to_vec();
-            Ok(cf
-                .range(key..)
-                .next()
-                .map(|(k, v)| (k.clone().into_boxed_slice(), v.clone().into_boxed_slice())))
-        }
-
-        fn iter<'a>(&'a self, col: Column) -> DbIterator<'a> {
-            let data = self.data.read().unwrap();
-            if let Some(cf) = data.get(col.name()) {
-                let items: Vec<_> = cf
-                    .iter()
-                    .map(|(k, v)| Ok((k.clone().into_boxed_slice(), v.clone().into_boxed_slice())))
-                    .collect();
-                Box::new(items.into_iter())
-            } else {
-                Box::new(std::iter::empty())
-            }
-        }
-
-        fn iter_rev<'a>(&'a self, col: Column) -> DbIterator<'a> {
-            let data = self.data.read().unwrap();
-            if let Some(cf) = data.get(col.name()) {
-                let items: Vec<_> = cf
-                    .iter()
-                    .rev()
-                    .map(|(k, v)| Ok((k.clone().into_boxed_slice(), v.clone().into_boxed_slice())))
-                    .collect();
-                Box::new(items.into_iter())
-            } else {
-                Box::new(std::iter::empty())
-            }
-        }
-    }
+    use crate::test_backend::MemoryStore;
 
     #[test]
     fn test_pillar_block_rlp() {
-        let db = Arc::new(MockPillarStore::new());
+        let db = Arc::new(MemoryStore::default());
         let repo = PillarRepository::new(db.clone());
         let period = 8u64;
         let block = vec![0xCA, 0x01];
 
         assert_eq!(repo.rlp(period).unwrap(), None);
 
-        db.put(Column::PillarBlock, &period.to_le_bytes(), &block);
+        db.seed(Column::PillarBlock, &period.to_le_bytes(), &block);
         assert_eq!(repo.rlp(period).unwrap(), Some(block));
     }
 
     #[test]
     fn test_latest_pillar_block_rlp() {
-        let db = Arc::new(MockPillarStore::new());
+        let db = Arc::new(MemoryStore::default());
         let repo = PillarRepository::new(db.clone());
         assert_eq!(repo.latest_rlp().unwrap(), None);
 
-        db.put(Column::PillarBlock, &1u64.to_le_bytes(), &[0xA1]);
-        db.put(Column::PillarBlock, &5u64.to_le_bytes(), &[0xA5]);
-        db.put(Column::PillarBlock, &3u64.to_le_bytes(), &[0xA3]);
+        db.seed(Column::PillarBlock, &1u64.to_le_bytes(), &[0xA1]);
+        db.seed(Column::PillarBlock, &5u64.to_le_bytes(), &[0xA5]);
+        db.seed(Column::PillarBlock, &3u64.to_le_bytes(), &[0xA3]);
 
         assert_eq!(repo.latest_rlp().unwrap(), Some(vec![0xA5]));
     }
 
     #[test]
     fn latest_pillar_block_rlp_uses_numerically_correct_period_order() {
-        let db = Arc::new(MockPillarStore::new());
+        let db = Arc::new(MemoryStore::default());
         let repo = PillarRepository::new(db.clone());
         assert_eq!(repo.latest_rlp().unwrap(), None);
 
-        db.put(Column::PillarBlock, &254u64.to_le_bytes(), &[0xA0]);
-        db.put(Column::PillarBlock, &255u64.to_le_bytes(), &[0xA1]);
-        db.put(Column::PillarBlock, &256u64.to_le_bytes(), &[0xA2]);
+        db.seed(Column::PillarBlock, &254u64.to_le_bytes(), &[0xA0]);
+        db.seed(Column::PillarBlock, &255u64.to_le_bytes(), &[0xA1]);
+        db.seed(Column::PillarBlock, &256u64.to_le_bytes(), &[0xA2]);
         assert_eq!(repo.latest_rlp().unwrap(), Some(vec![0xA2]));
 
-        db.put(Column::PillarBlock, &4096u64.to_le_bytes(), &[0xA3]);
+        db.seed(Column::PillarBlock, &4096u64.to_le_bytes(), &[0xA3]);
         assert_eq!(repo.latest_rlp().unwrap(), Some(vec![0xA3]));
     }
 
     #[test]
+    fn reopened_pillar_tip_skips_empty_rows_in_numeric_order() {
+        let path = crate::test_paths::new_path("pillar-tip");
+        let config = crate::Config::new(path);
+        let storage = crate::Storage::new(config.clone()).unwrap();
+        for (period, bytes) in [(255, &[1][..]), (256, &[2]), (4096, &[])] {
+            storage.pillar().write(period, bytes).unwrap();
+        }
+        drop(storage);
+        let reopened = crate::Storage::new(config).unwrap();
+        assert_eq!(reopened.pillar().latest_rlp().unwrap(), Some(vec![2]));
+    }
+
+    #[test]
     fn test_own_pillar_block_vote_rlp() {
-        let db = Arc::new(MockPillarStore::new());
+        let db = Arc::new(MemoryStore::default());
         let repo = PillarRepository::new(db.clone());
         let vote = vec![0xD1, 0x11];
 
         assert_eq!(repo.own_vote_rlp().unwrap(), None);
 
-        db.put(Column::CurrentPillarBlockOwnVote, &SINGLE_VALUE_KEY, &vote);
+        db.seed(Column::CurrentPillarBlockOwnVote, &SINGLE_VALUE_KEY, &vote);
         assert_eq!(repo.own_vote_rlp().unwrap(), Some(vote));
     }
 
     #[test]
     fn test_current_pillar_block_data_rlp() {
-        let db = Arc::new(MockPillarStore::new());
+        let db = Arc::new(MemoryStore::default());
         let repo = PillarRepository::new(db.clone());
         let data = vec![0xC1, 0x42];
 
         assert_eq!(repo.current_data_rlp().unwrap(), None);
 
-        db.put(Column::CurrentPillarBlockData, &SINGLE_VALUE_KEY, &data);
+        db.seed(Column::CurrentPillarBlockData, &SINGLE_VALUE_KEY, &data);
         assert_eq!(repo.current_data_rlp().unwrap(), Some(data));
     }
 }

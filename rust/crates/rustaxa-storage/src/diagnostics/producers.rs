@@ -1,6 +1,11 @@
 //! Signature-based identification of DAG and PBFT block producers.
 
 use super::*;
+use rustaxa_types::codec::rlp::{
+    dag::{DagBlockRlp, FinalizedDagBlockBundleRlp},
+    pbft::SignedPbftBlockRlp,
+};
+use rustaxa_types::{DagBlock, PbftBlockMetadata};
 
 use super::recovery::{BlocksByHash, BlocksByLevel};
 
@@ -19,15 +24,10 @@ pub(super) fn report(
     if !target_anchor.is_zero() {
         println!("  a) Target anchor block: {target_anchor:?}");
         if let Some(blk) = all_nonfinalized.get(&target_anchor) {
-            // The block is stored as rustaxa_types::DagBlock — we need the raw RLP to recover sender
-            // Read raw bytes from DB instead
-            let raw = storage.dag().by_hash_rlp(target_anchor)?;
-            if !raw.is_empty() {
-                match recover_dag_block_sender(&raw) {
-                    Some(addr) => println!("     Sender (block producer): 0x{}", hex_encode(&addr)),
-                    None => println!("     ⚠ Could not recover sender from signature"),
-                }
-            }
+            let sender = blk
+                .recover_sender()
+                .context("invalid target DAG block signature")?;
+            println!("     Sender (block producer): {sender:#x}");
             println!("     Level: {}", blk.level);
             println!("     Pivot: {:?}", blk.pivot);
             println!(
@@ -41,8 +41,10 @@ pub(super) fn report(
         }
     }
 
-    // 2. Who proposed the PBFT block for period 25706949 (the collision-causing period)?
-    let collision_period = get_proposal_period_seek(storage, target_anchor_level)?;
+    // Inspect the period that the current level mapping selects.
+    let collision_period = storage
+        .dag()
+        .proposal_period_at_level(target_anchor_level)?;
     if let Some(cp) = collision_period {
         println!();
         println!("  b) PBFT block for collision-causing period {cp}:");
@@ -50,59 +52,43 @@ pub(super) fn report(
         if !pd_raw.is_empty() {
             let period_rlp = Rlp::new(&pd_raw);
             let pbft_rlp = period_rlp.at(PBFT_BLOCK_POS)?;
-            match recover_pbft_block_proposer(pbft_rlp.as_raw()) {
-                Some(addr) => println!("     Proposer: 0x{}", hex_encode(&addr)),
-                None => println!("     ⚠ Could not recover proposer from signature"),
-            }
+            let proposer =
+                PbftBlockMetadata::try_from(SignedPbftBlockRlp::new(pbft_rlp.as_raw()))?.author;
+            println!("     Proposer: {proposer:#x}");
             let (_, pivot_dag, period, ts) = decode_pbft_block_fields(pbft_rlp.as_raw())?;
             println!("     Period: {period}");
             println!("     Anchor (pivot DAG block): {pivot_dag:?}");
             println!("     Timestamp: {ts} ({})", format_timestamp(ts));
 
-            // Recover sender of the anchor DAG block for this period
-            // This anchor is at level 73779506, and its map entry collided with our target
             if !pivot_dag.is_zero() {
-                // Try non-finalized first, then check period data
-                let anchor_raw = storage.dag().by_hash_rlp(pivot_dag)?;
-                if !anchor_raw.is_empty() {
-                    match recover_dag_block_sender(&anchor_raw) {
-                        Some(addr) => {
-                            println!("     Anchor DAG block sender: 0x{}", hex_encode(&addr))
-                        }
-                        None => {
-                            println!("     ⚠ Could not recover anchor block sender from signature")
-                        }
+                let raw = match storage.dag().by_hash_rlp_optional(pivot_dag)? {
+                    Some(raw) => {
+                        anyhow::ensure!(
+                            keccak256(&raw) == pivot_dag,
+                            "indexed DAG block hash differs from the PBFT anchor {pivot_dag:?}"
+                        );
+                        Some(raw)
                     }
+                    None => find_period_anchor(&period_rlp, pivot_dag)?,
+                };
+                if let Some(raw) = raw {
+                    let block = DagBlock::try_from(DagBlockRlp::new(&raw))?;
+                    let sender = block
+                        .recover_sender()
+                        .context("invalid finalized anchor signature")?;
+                    println!("     Anchor DAG block sender: {sender:#x}");
                 } else {
-                    // The anchor is finalized — look in period data DAG blocks bundle
-                    let dag_bundle_rlp = period_rlp.at(DAG_BLOCKS_POS)?;
-                    let dag_count = dag_bundle_rlp.item_count().unwrap_or(0);
                     println!(
-                        "     Anchor is finalized — scanning {dag_count} DAG blocks in period data"
+                        "     Anchor DAG block {pivot_dag:?} missing from storage and period data"
                     );
-                    for i in 0..dag_count {
-                        if let Ok(dag_rlp) = dag_bundle_rlp.at(i) {
-                            let dag_hash = keccak256(dag_rlp.as_raw());
-                            if dag_hash == pivot_dag {
-                                match recover_dag_block_sender(dag_rlp.as_raw()) {
-                                    Some(addr) => println!(
-                                        "     Anchor DAG block sender: 0x{}",
-                                        hex_encode(&addr)
-                                    ),
-                                    None => {
-                                        println!("     ⚠ Could not recover anchor block sender")
-                                    }
-                                }
-                                break;
-                            }
-                        }
-                    }
                 }
             }
         }
 
         // 3. Who proposed PBFT block for the ORIGINAL (pre-collision) period?
-        let original_period = get_proposal_period_seek(storage, target_anchor_level + 1)?;
+        let original_period = storage
+            .dag()
+            .proposal_period_at_level(target_anchor_level + 1)?;
         if let Some(op) = original_period
             && op != cp
         {
@@ -112,10 +98,10 @@ pub(super) fn report(
             if !op_raw.is_empty() {
                 let op_period_rlp = Rlp::new(&op_raw);
                 let op_pbft_rlp = op_period_rlp.at(PBFT_BLOCK_POS)?;
-                match recover_pbft_block_proposer(op_pbft_rlp.as_raw()) {
-                    Some(addr) => println!("     Proposer: 0x{}", hex_encode(&addr)),
-                    None => println!("     ⚠ Could not recover proposer from signature"),
-                }
+                let proposer =
+                    PbftBlockMetadata::try_from(SignedPbftBlockRlp::new(op_pbft_rlp.as_raw()))?
+                        .author;
+                println!("     Proposer: {proposer:#x}");
                 let (_, pivot_dag, period, ts) = decode_pbft_block_fields(op_pbft_rlp.as_raw())?;
                 println!("     Period: {period}");
                 println!("     Anchor: {pivot_dag:?}");
@@ -133,26 +119,81 @@ pub(super) fn report(
             "  d) All {} block producers at level {target_anchor_level}:",
             blocks.len()
         );
-        for (hash, _blk) in blocks {
-            let raw = storage.dag().by_hash_rlp(*hash)?;
-            let sender = if !raw.is_empty() {
-                recover_dag_block_sender(&raw)
-            } else {
-                None
-            };
+        for (hash, block) in blocks {
+            let sender = block
+                .recover_sender()
+                .with_context(|| format!("invalid signature on DAG block {hash:?}"))?;
             let is_target = if *hash == target_anchor {
                 " ← TARGET ANCHOR"
             } else {
                 ""
             };
-            match sender {
-                Some(addr) => {
-                    println!("     {hash:?} → 0x{}{is_target}", hex_encode(&addr))
-                }
-                None => println!("     {hash:?} → ⚠ unknown sender{is_target}"),
-            }
+            println!("     {hash:?} → {sender:#x}{is_target}");
         }
     }
 
     Ok(())
+}
+
+fn find_period_anchor(period: &Rlp<'_>, hash: H256) -> Result<Option<Vec<u8>>> {
+    let raw = period.at(DAG_BLOCKS_POS)?;
+    let bundle = FinalizedDagBlockBundleRlp::new(raw.as_raw());
+    for position in 0..dag_block_count(&raw)? {
+        let canonical = bundle.canonical_block_rlp(position)?;
+        if keccak256(&canonical) == hash {
+            return Ok(Some(canonical));
+        }
+    }
+    Ok(None)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rlp::RlpStream;
+
+    #[test]
+    fn finds_last_anchor_from_compact_blocks_without_a_reverse_index() -> Result<()> {
+        let mut bundle = RlpStream::new_list(3);
+        bundle.begin_list(1).append(&H256::repeat_byte(3));
+        bundle.begin_list(4);
+        for _ in 0..4 {
+            bundle.begin_list(1).append(&0u8);
+        }
+        bundle.begin_list(4);
+        let mut expected = Vec::new();
+        for level in 1..=4 {
+            let block = DagBlock {
+                pivot: H256::zero(),
+                level,
+                timestamp: 42,
+                vdf: Vec::new(),
+                tips: Vec::new(),
+                transactions: vec![H256::repeat_byte(3)],
+                signature: [0; 65],
+                gas_estimation: 0,
+            };
+            expected = rustaxa_types::codec::rlp::dag::encode_signed_dag_block(&block);
+            bundle.begin_list(7);
+            for (index, field) in Rlp::new(&expected).iter().enumerate() {
+                if index != 5 {
+                    bundle.append_raw(field.as_raw(), 1);
+                }
+            }
+        }
+        let bundle = bundle.out();
+        assert_eq!(dag_block_count(&Rlp::new(&bundle))?, 4);
+        let mut period = RlpStream::new_list(3);
+        period
+            .append_empty_data()
+            .append_empty_data()
+            .append_raw(&bundle, 1);
+        let period = period.out();
+        assert_eq!(
+            find_period_anchor(&Rlp::new(&period), keccak256(&expected))?,
+            Some(expected)
+        );
+        assert_eq!(find_period_anchor(&Rlp::new(&period), H256::zero())?, None);
+        Ok(())
+    }
 }

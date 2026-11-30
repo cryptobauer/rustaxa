@@ -26,7 +26,7 @@ impl ConcreteStateLifecycle {
         let next_period = FinalChainBlockNumber::new(marker.period);
         let prepared = self.writer.prepare_observer_phase(
             next_period,
-            self.observer_prepared.as_ref(),
+            self.observer_prepared.as_mut(),
             delta,
         )?;
         let accounts = prepared

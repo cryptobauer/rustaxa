@@ -33,9 +33,9 @@ use super::writer::{
     PreparedConcreteState, PreparedConcreteView, REQUIRED_COLUMNS, RowKey, encode_descriptor,
 };
 
-const PROVENANCE_KEY: &[u8] = b"rustaxa_concrete_state_provenance_v1";
-const PENDING_KEY: &[u8] = b"rustaxa_concrete_execution_pending_v1";
-const CATALOG_KEY: &[u8] = b"rustaxa_concrete_storage_catalog_v1";
+pub(super) const PROVENANCE_KEY: &[u8] = b"rustaxa_concrete_state_provenance_v1";
+pub(super) const PENDING_KEY: &[u8] = b"rustaxa_concrete_execution_pending_v1";
+pub(super) const CATALOG_KEY: &[u8] = b"rustaxa_concrete_storage_catalog_v1";
 const DESCRIPTOR_KEY: &[u8] = b"last_committed_descriptor";
 
 /// Exact concrete database facts observed before or after one lifecycle step.
@@ -279,8 +279,6 @@ mod open;
 mod preparation;
 mod transition;
 
-use open::load_lifecycle_with;
-
 impl ConcreteStateLifecycle {
     /// Returns exact persisted lifecycle facts without changing marker or head.
     /// A prior marker write error makes durability ambiguous, so a poisoned
@@ -323,6 +321,17 @@ impl ConcreteStateLifecycle {
         super::writer::BorrowedConcreteExecutionProbe::from_owner(&self.writer)
     }
 
+    /// Returns the committed identity if no execution is pending.
+    pub(crate) fn clean_committed_identity(
+        &self,
+    ) -> Result<ConcreteStateIdentity, ConcreteReadError> {
+        self.ensure_usable()?;
+        if self.pending.is_some() {
+            return Err(corrupt("concrete execution is pending"));
+        }
+        Ok(concrete_identity(self.provenance.committed_state))
+    }
+
     /// Opens retained logical-proof access while pinning the durable descriptor.
     /// The caller must independently bind the historical identity to a finalized header.
     pub fn open_retained_checkpoint(
@@ -330,19 +339,20 @@ impl ConcreteStateLifecycle {
         historical: ConcreteStateIdentity,
     ) -> Result<super::reader::ConcreteCheckpointReaders, ConcreteReadError> {
         self.ensure_usable()?;
-        let owner = super::reader::ReadOwner::snapshot(self.writer.db.clone())?;
+        let snapshot = super::snapshot::OwnedSnapshot::new(self.writer.db.clone())?;
         let committed = concrete_identity(self.provenance.committed_state);
-        let loaded = load_lifecycle_with(
-            |key| owner.get(key),
-            self.provenance.identity.chain_id,
-            Some(committed),
-        )?;
-        if loaded.provenance_rlp != self.provenance_rlp
-            || loaded.catalog_rlp != self.catalog_rlp
-            || loaded.pending_rlp != self.pending_rlp
-        {
-            return Err(corrupt("concrete lifecycle snapshot metadata mismatch"));
+        let pending = self.pending.as_ref().map(|_| self.pending_rlp.as_slice());
+        // These exact bytes have already passed the lifecycle checks at open or commit.
+        for (key, expected) in [
+            (PROVENANCE_KEY, Some(self.provenance_rlp.as_slice())),
+            (CATALOG_KEY, Some(self.catalog_rlp.as_slice())),
+            (PENDING_KEY, pending),
+        ] {
+            if snapshot.get_pinned(key).map_err(io)?.as_deref() != expected {
+                return Err(corrupt("concrete lifecycle snapshot metadata mismatch"));
+            }
         }
+        let owner = super::reader::ReadOwner::Snapshot(snapshot);
         let retained = if historical == committed {
             vec![committed]
         } else {

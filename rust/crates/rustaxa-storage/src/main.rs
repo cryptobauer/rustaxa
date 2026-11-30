@@ -58,35 +58,33 @@ fn main() -> Result<()> {
 }
 
 fn check_dag_block_existence_inline(storage: &Storage, hash: H256) -> Result<()> {
-    let in_nonfinalized = storage.dag().exists(hash)?;
-    let in_period = storage.dag().period(hash);
-    match (in_nonfinalized, &in_period) {
-        (true, Ok((period, pos))) => {
-            println!("EXISTS (finalized period {period}, pos {pos})");
-        }
-        (true, Err(_)) => {
-            println!("EXISTS (non-finalized)");
-        }
-        (false, _) => {
-            println!("⚠ MISSING from database!");
-        }
+    if let Some((period, pos)) = storage
+        .dag()
+        .period_optional(hash)
+        .with_context(|| format!("invalid finalized DAG location for {hash:?}"))?
+    {
+        println!("EXISTS (finalized period {period}, pos {pos})");
+    } else if storage.dag().exists(hash)? {
+        println!("EXISTS (non-finalized)");
+    } else {
+        println!("⚠ MISSING from database!");
     }
     Ok(())
 }
 
 fn analyze_dag_block(storage: &Storage, hash: H256, indent: &str) -> Result<()> {
     println!("{indent}Hash: {hash:?}");
-    let in_nonfinalized = storage.dag().exists(hash)?;
-    let in_period = storage.dag().period(hash);
-    match (in_nonfinalized, &in_period) {
-        (true, Ok((period, pos))) => {
-            println!("{indent}Status: finalized (period {period}, pos {pos})")
-        }
-        (true, Err(_)) => println!("{indent}Status: non-finalized"),
-        (false, _) => {
-            println!("{indent}Status: ⚠ MISSING!");
-            return Ok(());
-        }
+    if let Some((period, pos)) = storage
+        .dag()
+        .period_optional(hash)
+        .with_context(|| format!("invalid finalized DAG location for {hash:?}"))?
+    {
+        println!("{indent}Status: finalized (period {period}, pos {pos})");
+    } else if storage.dag().exists(hash)? {
+        println!("{indent}Status: non-finalized");
+    } else {
+        println!("{indent}Status: ⚠ MISSING!");
+        return Ok(());
     }
     match storage.dag().by_hash(hash) {
         Ok(block) => {
@@ -101,7 +99,7 @@ fn analyze_dag_block(storage: &Storage, hash: H256, indent: &str) -> Result<()> 
                 println!("{indent}Pivot exists: {pivot_exists}");
             }
             // Check proposal period for this level (using Seek semantics like C++)
-            match get_proposal_period_seek(storage, block.level)? {
+            match storage.dag().proposal_period_at_level(block.level)? {
                 Some(pp) => println!(
                     "{indent}Proposal period for level {} (Seek): {pp}",
                     block.level
@@ -159,86 +157,20 @@ fn read_last_block_number(storage: &Storage) -> Result<u64> {
 }
 
 fn read_pbft_chain_head(storage: &Storage) -> Result<(u64, H256)> {
-    // PBFT head is stored in pbft_head with key = zero hash, value = JSON string
-    let zero_hash = H256::zero();
-    match storage.pbft().head(zero_hash)? {
-        Some(data) => {
-            let json_str = String::from_utf8_lossy(&data);
-            let size = extract_json_u64(&json_str, "size").unwrap_or(0);
-            let last_hash_str =
-                extract_json_string(&json_str, "last_pbft_block_hash").unwrap_or_default();
-            let last_hash = if last_hash_str.len() == 66 {
-                H256::from_slice(&hex_decode(&last_hash_str[2..]).unwrap_or_default())
-            } else if last_hash_str.len() == 64 {
-                H256::from_slice(&hex_decode(last_hash_str).unwrap_or_default())
-            } else {
-                H256::zero()
-            };
-            Ok((size, last_hash))
-        }
-        None => {
-            // Fallback: iterate pbft_head to find entries
-            eprintln!("  [debug] pbft_head: zero-hash key not found, iterating column...");
-            for res in storage.iter(Column::PbftHead) {
-                let (key, value) = res?;
-                let json_str = String::from_utf8_lossy(&value);
-                eprintln!(
-                    "  [debug] pbft_head key: {} bytes, value preview: {:.200}",
-                    key.len(),
-                    json_str
-                );
-                let size = extract_json_u64(&json_str, "size").unwrap_or(0);
-                if size > 0 {
-                    let last_hash_str =
-                        extract_json_string(&json_str, "last_pbft_block_hash").unwrap_or_default();
-                    let last_hash = if last_hash_str.len() == 66 {
-                        H256::from_slice(&hex_decode(&last_hash_str[2..]).unwrap_or_default())
-                    } else if last_hash_str.len() == 64 {
-                        H256::from_slice(&hex_decode(last_hash_str).unwrap_or_default())
-                    } else {
-                        H256::zero()
-                    };
-                    return Ok((size, last_hash));
-                }
-            }
-            Ok((0, H256::zero()))
-        }
-    }
-}
-
-fn extract_json_u64(json: &str, key: &str) -> Option<u64> {
-    let pattern = format!("\"{key}\"");
-    let key_pos = json.find(&pattern)?;
-    let after_key = &json[key_pos + pattern.len()..];
-    let colon_pos = after_key.find(':')?;
-    let rest = after_key[colon_pos + 1..].trim_start();
-    let end = rest
-        .find(|c: char| !c.is_ascii_digit())
-        .unwrap_or(rest.len());
-    rest[..end].parse().ok()
-}
-
-fn extract_json_string<'a>(json: &'a str, key: &str) -> Option<&'a str> {
-    let pattern = format!("\"{key}\"");
-    let key_pos = json.find(&pattern)?;
-    let after_key = &json[key_pos + pattern.len()..];
-    let colon_pos = after_key.find(':')?;
-    let rest = after_key[colon_pos + 1..].trim_start();
-    if rest.starts_with('"') {
-        let start = 1;
-        let end = rest[start..].find('"')? + start;
-        Some(&rest[start..end])
-    } else {
-        None
-    }
-}
-
-fn hex_decode(s: &str) -> Option<Vec<u8>> {
-    let mut bytes = Vec::with_capacity(s.len() / 2);
-    for i in (0..s.len()).step_by(2) {
-        bytes.push(u8::from_str_radix(&s[i..i + 2], 16).ok()?);
-    }
-    Some(bytes)
+    let Some(raw) = storage.pbft().head(H256::zero())? else {
+        return Ok((0, H256::zero()));
+    };
+    let head: serde_json::Value = serde_json::from_slice(&raw).context("invalid PBFT head JSON")?;
+    let size = head["size"].as_u64().context("invalid PBFT head size")?;
+    let hash = head["last_pbft_block_hash"]
+        .as_str()
+        .context("missing PBFT head hash")?;
+    let hash = hash.strip_prefix("0x").unwrap_or(hash);
+    anyhow::ensure!(
+        hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit()),
+        "invalid PBFT head hash"
+    );
+    Ok((size, hash.parse().context("invalid PBFT head hash")?))
 }
 
 fn hex_encode(bytes: &[u8]) -> String {
@@ -263,13 +195,7 @@ fn read_period_summary(storage: &Storage, p: u64) -> Result<Option<PeriodSummary
     let pbft_rlp = period_rlp.at(PBFT_BLOCK_POS)?;
     let (prev_hash, pivot_dag, period, timestamp) = decode_pbft_block_fields(pbft_rlp.as_raw())?;
     let dag_blocks_rlp = period_rlp.at(DAG_BLOCKS_POS)?;
-    let dag_count = if dag_blocks_rlp.is_empty() {
-        0
-    } else if dag_blocks_rlp.is_list() {
-        dag_blocks_rlp.item_count().unwrap_or(0)
-    } else {
-        0
-    };
+    let dag_count = dag_block_count(&dag_blocks_rlp)?;
     // Transactions at position 3
     let txn_count = if period_rlp.item_count().unwrap_or(0) > 3 {
         let txns_rlp = period_rlp.at(3)?;
@@ -291,79 +217,15 @@ fn read_period_summary(storage: &Storage, p: u64) -> Result<Option<PeriodSummary
     }))
 }
 
-/// Recover the Ethereum address from a 65-byte signature over a message hash.
-/// Replicates the C++ `dev::recover(sig, msg)` → `right160(sha3(pubkey))` pattern.
-fn ecrecover_address(sig: &[u8], msg: &H256) -> Option<[u8; 20]> {
-    use k256::ecdsa::{RecoveryId, Signature, VerifyingKey};
-    if sig.len() != 65 {
-        return None;
+fn dag_block_count(bundle: &Rlp<'_>) -> Result<usize> {
+    if bundle.is_empty() {
+        return Ok(0);
     }
-    let recovery_id = RecoveryId::try_from(sig[64] % 4).ok()?;
-    let signature = Signature::try_from(&sig[..64]).ok()?;
-    let recovered_key =
-        VerifyingKey::recover_from_prehash(msg.as_bytes(), &signature, recovery_id).ok()?;
-    let uncompressed = recovered_key.to_encoded_point(false);
-    // Skip the 0x04 prefix byte, hash the 64-byte public key
-    let pubkey_hash = keccak256(&uncompressed.as_bytes()[1..]);
-    let mut addr = [0u8; 20];
-    addr.copy_from_slice(&pubkey_hash.as_bytes()[12..]);
-    Some(addr)
-}
-
-/// Recover the sender address from a DagBlock's RLP-encoded data.
-/// DagBlock RLP: [pivot, level, timestamp, vdf, tips, trxs, sig(65), gas_estimation]
-/// The signing message is sha3 of RLP without the signature (fields 0-5 + 7).
-fn recover_dag_block_sender(block_rlp: &[u8]) -> Option<[u8; 20]> {
-    let rlp = Rlp::new(block_rlp);
-    let sig: Vec<u8> = rlp.val_at(6).ok()?;
-
-    // Reconstruct RLP without signature (positions 0-5 + 7)
-    let mut stream = rlp::RlpStream::new_list(7);
-    for i in [0usize, 1, 2, 3, 4, 5] {
-        stream.append_raw(rlp.at(i).ok()?.as_raw(), 1);
-    }
-    stream.append_raw(rlp.at(7).ok()?.as_raw(), 1);
-    let msg = keccak256(&stream.out());
-
-    ecrecover_address(&sig, &msg)
-}
-
-/// Recover the proposer address from a PbftBlock's RLP-encoded data.
-/// PbftBlock RLP: [prev_hash, pivot, order_hash, final_chain_hash, period, timestamp,
-///                 reward_votes, (extra_data?), signature]
-/// Signature is always the LAST field. Message is sha3 of RLP without the last field.
-fn recover_pbft_block_proposer(block_rlp: &[u8]) -> Option<[u8; 20]> {
-    let rlp = Rlp::new(block_rlp);
-    let item_count = rlp.item_count().ok()?;
-    if item_count < 8 {
-        return None;
-    }
-    // Signature is always the last field
-    let sig: Vec<u8> = rlp.val_at(item_count - 1).ok()?;
-
-    // Reconstruct RLP without the signature (all fields except last)
-    let mut stream = rlp::RlpStream::new_list(item_count - 1);
-    for i in 0..item_count - 1 {
-        stream.append_raw(rlp.at(i).ok()?.as_raw(), 1);
-    }
-    let msg = keccak256(&stream.out());
-
-    ecrecover_address(&sig, &msg)
-}
-
-/// Replicate C++ getProposalPeriodForDagLevel() using Seek (first key >= level).
-fn get_proposal_period_seek(storage: &Storage, level: u64) -> Result<Option<u64>> {
-    match storage.seek_forward(Column::ProposalPeriodLevelsMap, &level.to_le_bytes())? {
-        Some((_key, value)) => {
-            if value.len() != 8 {
-                return Ok(None);
-            }
-            let mut buf = [0u8; 8];
-            buf.copy_from_slice(&value);
-            Ok(Some(u64::from_le_bytes(buf)))
-        }
-        None => Ok(None),
-    }
+    anyhow::ensure!(
+        bundle.item_count()? == 3,
+        "invalid finalized DAG bundle field count"
+    );
+    Ok(bundle.at(2)?.item_count()?)
 }
 
 fn format_timestamp(ts: u64) -> String {
@@ -429,4 +291,31 @@ fn find_last_mapping_level(storage: &Storage, target_period: u64) -> Result<u64>
         }
     }
     Ok(best_level)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_legacy_head_and_rejects_invalid_hash_bytes() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let storage = Storage::new(Config::new(dir.path().into()))?;
+        let expected = H256::repeat_byte(0xa1);
+        for text in [format!("{expected:x}"), format!("{expected:#x}")] {
+            let head = serde_json::json!({"last_pbft_block_hash": text, "size": 21});
+            storage
+                .pbft()
+                .write_head(H256::zero(), &serde_json::to_vec(&head)?)?;
+            assert_eq!(read_pbft_chain_head(&storage)?, (21, expected));
+        }
+        for text in ["g".repeat(64), "a".to_owned() + &"é".repeat(31) + "a"] {
+            let head = serde_json::json!({"last_pbft_block_hash": text, "size": 21});
+            storage
+                .pbft()
+                .write_head(H256::zero(), &serde_json::to_vec(&head)?)?;
+            assert!(read_pbft_chain_head(&storage).is_err());
+        }
+        Ok(())
+    }
 }

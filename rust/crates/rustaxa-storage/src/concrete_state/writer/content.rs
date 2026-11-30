@@ -7,7 +7,8 @@ impl ConcreteStateWriter {
     /// the descriptor or writing provenance/catalog/publication metadata. Old
     /// roots and old version rows remain readable. This is staging only; a
     /// successful return is not a committed or published state generation.
-    pub fn persist_contents(
+    #[cfg(test)]
+    pub(super) fn persist_contents(
         &self,
         prepared: &PreparedConcreteState,
     ) -> Result<(), ConcreteReadError> {
@@ -29,6 +30,47 @@ impl ConcreteStateWriter {
         self.db.write(batch).map_err(io)?;
         self.persisted_sequence.set(Some(prepared.sequence));
         Ok(())
+    }
+
+    /// Writes the next descriptor and compatible rows in one synchronous batch
+    /// for a reference fixture. A database with lifecycle metadata must use
+    /// approved lifecycle publication instead.
+    #[cfg(feature = "synthetic-fixtures")]
+    pub fn commit_reference_fixture(
+        self,
+        prepared: PreparedConcreteState,
+    ) -> Result<(), ConcreteReadError> {
+        use super::super::lifecycle::{CATALOG_KEY, PENDING_KEY, PROVENANCE_KEY};
+        for key in [PROVENANCE_KEY, CATALOG_KEY, PENDING_KEY] {
+            if self.db.get(key).map_err(io)?.is_some() {
+                return Err(corrupt("a reference fixture cannot commit lifecycle state"));
+            }
+        }
+        // Older fixture writers could leave future rows under unrelated key prefixes.
+        // A retry must not publish those rows by advancing the descriptor.
+        for column in ["3", "5"] {
+            let handle = self
+                .db
+                .cf_handle(column)
+                .ok_or_else(|| corrupt("fixture version column is missing"))?;
+            for entry in self.db.iterator_cf(&handle, IteratorMode::Start) {
+                let (key, _) = entry.map_err(io)?;
+                if key.len() != 40 {
+                    return Err(corrupt("fixture contains an invalid version key"));
+                }
+                if key[32..] > self.prior.period.as_u64().to_be_bytes()[..] {
+                    return Err(corrupt(
+                        "fixture contains unpublished version rows; restore the fixture before retry",
+                    ));
+                }
+            }
+        }
+        let mut batch = WriteBatch::default();
+        self.append_prepared_contents(&prepared, &mut batch, false)?;
+        batch.put(DESCRIPTOR_KEY, encode_descriptor(prepared.next));
+        let mut options = rocksdb::WriteOptions::default();
+        options.set_sync(true);
+        self.db.write_opt(batch, &options).map_err(io)
     }
 
     pub(in crate::concrete_state) fn append_prepared_contents(
@@ -94,12 +136,7 @@ impl ConcreteStateWriter {
         address: [u8; 20],
     ) -> Result<ConcreteRead<ConcreteAccountRecord>, ConcreteReadError> {
         self.validate_prepared(prepared)?;
-        self.verify_account_at(Some(prepared), address)?;
-        match self.select_value_at(Some(prepared), "3", account_version_prefix(address))? {
-            Some(value) if value.is_empty() => Ok(ConcreteRead::Tombstone),
-            Some(value) => decode_physical_account(&value).map(ConcreteRead::Present),
-            None => Ok(ConcreteRead::Absent),
-        }
+        self.verified_account(Some(prepared), address)
     }
 
     /// Borrows an execution-only reader for an exact validated preparation.
@@ -186,17 +223,6 @@ impl ConcreteStateWriter {
         Ok(())
     }
 
-    pub(super) fn select_account_at(
-        &self,
-        prepared: Option<&PreparedConcreteState>,
-        address: [u8; 20],
-    ) -> Result<Option<ConcreteAccountRecord>, ConcreteReadError> {
-        match self.select_value_at(prepared, "3", account_version_prefix(address))? {
-            Some(value) if !value.is_empty() => decode_physical_account(&value).map(Some),
-            _ => Ok(None),
-        }
-    }
-
     pub(super) fn validate_prepared(
         &self,
         prepared: &PreparedConcreteState,
@@ -240,6 +266,7 @@ impl ConcreteStateWriter {
             return Ok(ConcreteStoragePath::NonMember);
         };
         let store = PreparedTrieStore {
+            phase_rows: None,
             writer: self,
             prepared: Some(prepared),
             identity: prepared.next,
@@ -285,6 +312,7 @@ impl ConcreteStateWriter {
             return Ok(ConcreteStoragePath::NonMember);
         };
         let store = PreparedTrieStore {
+            phase_rows: None,
             writer: self,
             prepared: None,
             identity: self.prior,
@@ -315,18 +343,25 @@ impl ConcreteStateWriter {
         }
     }
 
-    pub(super) fn verify_prior_account(&self, address: [u8; 20]) -> Result<(), ConcreteReadError> {
-        self.verify_account_at(None, address)
-    }
-
-    pub(super) fn verify_account_at(
+    pub(super) fn verified_account(
         &self,
         prepared: Option<&PreparedConcreteState>,
         address: [u8; 20],
-    ) -> Result<(), ConcreteReadError> {
+    ) -> Result<ConcreteRead<ConcreteAccountRecord>, ConcreteReadError> {
+        let identity = prepared.map_or(self.prior, |state| state.next);
+        self.verify_account_rows(prepared, None, identity, address)
+    }
+
+    pub(super) fn verify_account_rows(
+        &self,
+        prepared: Option<&PreparedConcreteState>,
+        phase_rows: Option<&BTreeMap<RowKey, Vec<u8>>>,
+        identity: ConcreteStateIdentity,
+        address: [u8; 20],
+    ) -> Result<ConcreteRead<ConcreteAccountRecord>, ConcreteReadError> {
         let path = account_version_prefix(address);
-        let identity = prepared.map_or(self.prior, |prepared| prepared.next);
         let store = PreparedTrieStore {
+            phase_rows,
             writer: self,
             prepared,
             identity,
@@ -343,16 +378,15 @@ impl ConcreteStateWriter {
             |path| path,
             TrieSchema::Account,
         )?;
-        let selected = store.value_for_prefix(path)?;
-        match (proof, selected) {
-            (PathProof::Member(proved), Some(selected)) if proved == selected => Ok(()),
-            (PathProof::Member(_), _) => Err(corrupt(
-                "prior account trie member differs from its physical version",
-            )),
-            (PathProof::NonMember, Some(selected)) if !selected.is_empty() => Err(corrupt(
-                "prior account non-membership conflicts with a live physical version",
-            )),
-            (PathProof::NonMember, _) => Ok(()),
+        match proof {
+            PathProof::Member(value) => decode_physical_account(&value).map(ConcreteRead::Present),
+            PathProof::NonMember => match store.value_for_prefix(path)? {
+                Some(value) if value.is_empty() => Ok(ConcreteRead::Tombstone),
+                Some(_) => Err(corrupt(
+                    "prior account non-membership conflicts with a live physical version",
+                )),
+                None => Ok(ConcreteRead::Absent),
+            },
         }
     }
 
@@ -377,6 +411,7 @@ impl ConcreteStateWriter {
         prefix: [u8; 32],
     ) -> Result<Option<Vec<u8>>, ConcreteReadError> {
         PreparedTrieStore {
+            phase_rows: None,
             writer: self,
             prepared,
             identity: prepared.map_or(self.prior, |prepared| prepared.next),

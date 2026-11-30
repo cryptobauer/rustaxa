@@ -1,6 +1,7 @@
 //! Atomic pruning of finalized light-node history and its reverse indexes.
 
 use super::*;
+use rustaxa_types::keccak256;
 
 const PBFT_BLOCK_POS_IN_PERIOD_DATA: usize = 0;
 const DAG_BLOCKS_POS_IN_PERIOD_DATA: usize = 2;
@@ -13,12 +14,37 @@ struct FinalizedPeriodIndexKeys {
     transactions: Vec<[u8; 32]>,
 }
 
-pub(super) fn keccak256(bytes: &[u8]) -> [u8; 32] {
-    let mut hasher = Keccak::v256();
-    let mut hash = [0_u8; 32];
-    hasher.update(bytes);
-    hasher.finalize(&mut hash);
-    hash
+/// Checks each list payload through its last byte. The RLP iterator treats
+/// an incomplete child as the end of a list, which would omit index keys.
+fn validate_period_rlp(bytes: &[u8]) -> Result<()> {
+    let root = rlp::Rlp::new(bytes);
+    anyhow::ensure!(
+        root.payload_info()?.total() == bytes.len(),
+        "LIGHT_HISTORY_PRUNE_TRAILING_PERIOD_DATA"
+    );
+    let mut siblings = Vec::new();
+    let mut remaining = root.data()?;
+    loop {
+        if remaining.is_empty() {
+            let Some(next) = siblings.pop() else {
+                return Ok(());
+            };
+            remaining = next;
+            continue;
+        }
+        let item = rlp::Rlp::new(remaining);
+        let info = item.payload_info()?;
+        // payload_info checks both length overflow and the available bytes.
+        let (child, rest) = remaining.split_at(info.total());
+        if item.is_list() && info.value_len != 0 {
+            if !rest.is_empty() {
+                siblings.push(rest);
+            }
+            remaining = &child[info.header_len..];
+        } else {
+            remaining = rest;
+        }
+    }
 }
 
 /// Extracts the exact reverse-index keys owned by one canonical `PeriodData` row.
@@ -27,6 +53,7 @@ pub(super) fn keccak256(bytes: &[u8]) -> [u8; 32] {
 /// reconstructs canonical DAG blocks from their compact finalized bundle before
 /// hashing. Malformed input fails before the caller commits its pruning batch.
 fn finalized_period_index_keys(period_data: &[u8]) -> Result<FinalizedPeriodIndexKeys> {
+    validate_period_rlp(period_data)?;
     let period_data = rlp::Rlp::new(period_data);
     let field_count = period_data.item_count()?;
     if field_count != 4 && field_count != 5 {
@@ -48,16 +75,20 @@ fn finalized_period_index_keys(period_data: &[u8]) -> Result<FinalizedPeriodInde
             .map(|position| {
                 bundle
                     .canonical_block_rlp(position)
-                    .map(|rlp| keccak256(&rlp))
+                    .map(|rlp| keccak256(&rlp).0)
             })
             .collect::<Result<Vec<_>>>()?
     };
     let transactions = (0..transactions.item_count()?)
-        .map(|position| transactions.at(position).map(|rlp| keccak256(rlp.as_raw())))
+        .map(|position| {
+            transactions
+                .at(position)
+                .map(|rlp| keccak256(rlp.as_raw()).0)
+        })
         .collect::<std::result::Result<Vec<_>, _>>()?;
 
     Ok(FinalizedPeriodIndexKeys {
-        pbft_block: keccak256(pbft_block.as_raw()),
+        pbft_block: keccak256(pbft_block.as_raw()).0,
         dag_blocks,
         transactions,
     })

@@ -104,20 +104,14 @@ fn transaction_storage_lookups(
             .location_rlp(*hash)
             .context("DAG_STORAGE_TRANSACTION_RLP_LOCATION_LOOKUP")?
         {
-            let location = Rlp::new(&location_rlp);
-            let period = location
-                .val_at::<u64>(0)
-                .context("DAG_STORAGE_TRANSACTION_RLP_LOCATION_PERIOD")?;
-            let position = location
-                .val_at::<u32>(1)
-                .context("DAG_STORAGE_TRANSACTION_RLP_LOCATION_POSITION")?;
-            let is_system = location
-                .item_count()
-                .context("DAG_STORAGE_TRANSACTION_RLP_LOCATION_SHAPE")?
-                == 3
-                && location
-                    .val_at::<bool>(2)
-                    .context("DAG_STORAGE_TRANSACTION_RLP_LOCATION_SYSTEM_FLAG")?;
+            let rustaxa_storage::StoredTransactionLocation {
+                period,
+                position,
+                is_system,
+            } = crate::transaction::storage::decode_location(
+                &location_rlp,
+                "DAG_STORAGE_TRANSACTION_RLP_LOCATION",
+            )?;
             let tx_rlp = if is_system {
                 transaction
                     .system_rlp(*hash)

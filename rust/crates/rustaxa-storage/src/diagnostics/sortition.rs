@@ -14,7 +14,9 @@ pub(super) fn report(
     println!();
     print_section("6d. VDF/SORTITION DATA FOR TARGET ANCHOR");
     if !target_anchor.is_zero() && target_anchor_level > 0 {
-        let propose_period = get_proposal_period_seek(storage, target_anchor_level)?;
+        let propose_period = storage
+            .dag()
+            .proposal_period_at_level(target_anchor_level)?;
         println!("  Proposal period for level {target_anchor_level} (Seek): {propose_period:?}");
 
         if let Some(pp) = propose_period {
@@ -79,7 +81,9 @@ pub(super) fn report(
             // BEFORE the finalization of period {pp} inserted the entry at exactly target_level.
             // If a map entry was added at key=target_level during finalization, the ORIGINAL
             // lookup when the block was created would have found the NEXT entry instead.
-            let seek_next = get_proposal_period_seek(storage, target_anchor_level + 1)?;
+            let seek_next = storage
+                .dag()
+                .proposal_period_at_level(target_anchor_level + 1)?;
             if let Some(next_pp) = seek_next {
                 println!();
                 println!(
@@ -140,7 +144,7 @@ pub(super) fn report(
         println!();
         println!("  Proposal period lookup for each non-finalized level (Seek semantics):");
         for (lvl, blocks) in blocks_by_level {
-            let pp = get_proposal_period_seek(storage, *lvl)?;
+            let pp = storage.dag().proposal_period_at_level(*lvl)?;
             let pp_str = match pp {
                 Some(p) => format!("period {p}"),
                 None => "⚠ NONE (Seek past end)".to_string(),

@@ -11,6 +11,7 @@ impl ConcreteStateWriter {
         use super::super::reader::ConcreteStorageInventoryError as Error;
         self.validate_prepared(prepared).map_err(Error::Read)?;
         let account_store = PreparedTrieStore {
+            phase_rows: None,
             writer: self,
             prepared: Some(prepared),
             identity: prepared.next,
@@ -51,6 +52,7 @@ impl ConcreteStateWriter {
                 continue;
             };
             let store = PreparedTrieStore {
+                phase_rows: None,
                 writer: self,
                 prepared: Some(prepared),
                 identity: prepared.next,
@@ -118,6 +120,7 @@ impl ConcreteStateWriter {
         };
         let accounts = inventory_account_trie(
             &PreparedTrieStore {
+                phase_rows: None,
                 writer: self,
                 prepared: Some(prepared),
                 identity: prepared.next,
@@ -142,6 +145,7 @@ impl ConcreteStateWriter {
             .unwrap();
         let storage = inventory_touched_storage_trie(
             &PreparedTrieStore {
+                phase_rows: None,
                 writer: self,
                 prepared: Some(prepared),
                 identity: prepared.next,

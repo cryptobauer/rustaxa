@@ -62,8 +62,59 @@ fn query_api_reads_transaction_view_from_storage() {
     assert_eq!(missing.source, STORED_TRANSACTION_SOURCE_MISSING);
     assert!(missing.transaction_rlp.is_empty());
 
+    storage
+        .transaction()
+        .write_location(pending_hash, 7, 1, false)
+        .unwrap();
+    let indexed_pending = api.transaction_by_hash(pending_hash.0).unwrap();
+    assert_eq!(indexed_pending.source, STORED_TRANSACTION_SOURCE_PENDING);
+    assert_eq!(indexed_pending.transaction_rlp, [0x11]);
+    assert!(indexed_pending.location_found);
+    assert_eq!(indexed_pending.block_number, 7);
+
+    storage
+        .transaction()
+        .write_location(missing_hash, 10, 1, false)
+        .unwrap();
+    let index_only = api.transaction_by_hash(missing_hash.0).unwrap();
+    assert!(!index_only.found);
+    assert_eq!(index_only.source, STORED_TRANSACTION_SOURCE_MISSING);
+    assert!(index_only.location_found);
+    assert_eq!(index_only.block_number, 10);
+
     drop(storage);
     let _ = std::fs::remove_dir_all(path);
+}
+
+#[test]
+fn transaction_query_reports_location_errors_from_the_original_lookup_stage() {
+    let (_path, storage) = test_storage("malformed_transaction_location");
+    let api = ConsensusQueryApi::new(storage.clone());
+    let hash = H256::from_low_u64_be(11);
+    let mut batch = storage.create_write_batch();
+    storage
+        .batch_put_raw(
+            &mut batch,
+            rustaxa_storage::Column::TrxPeriod,
+            hash.as_bytes(),
+            &[0xc3, 1, 2, 3],
+        )
+        .unwrap();
+    storage.commit_write_batch_with_sync(batch, false).unwrap();
+
+    let error = api.transaction_by_hash(hash.0).unwrap_err();
+    assert_eq!(error.to_string(), "CONSENSUS_QUERY_TRANSACTION_LOOKUP");
+    assert_eq!(
+        error.chain().nth(1).unwrap().to_string(),
+        "TRANSACTION_MANAGER_STORED_LOOKUP_LOCATION_SYSTEM_FLAG"
+    );
+
+    storage.transaction().write(hash, &[0x11]).unwrap();
+    let error = api.transaction_by_hash(hash.0).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "CONSENSUS_QUERY_TRANSACTION_LOCATION_SYSTEM_FLAG"
+    );
 }
 
 #[test]

@@ -3,24 +3,15 @@
 use super::*;
 
 impl ConsensusQueryApi {
-    fn transaction_location_by_hash(&self, hash: H256) -> Result<Option<TransactionLocationView>> {
-        let Some(location_rlp) = self.storage.transaction().location_rlp(hash)? else {
-            return Ok(None);
-        };
-        let location = Rlp::new(&location_rlp);
-        let period = location
-            .val_at::<u64>(0)
-            .context("CONSENSUS_QUERY_TRANSACTION_LOCATION_PERIOD")?;
-        let position = location
-            .val_at::<u32>(1)
-            .context("CONSENSUS_QUERY_TRANSACTION_LOCATION_POSITION")?;
-        let is_system = location
-            .item_count()
-            .context("CONSENSUS_QUERY_TRANSACTION_LOCATION_SHAPE")?
-            == 3
-            && location
-                .val_at::<bool>(2)
-                .context("CONSENSUS_QUERY_TRANSACTION_LOCATION_SYSTEM_FLAG")?;
+    fn transaction_location_view(
+        &self,
+        location: rustaxa_storage::StoredTransactionLocation,
+    ) -> Result<TransactionLocationView> {
+        let rustaxa_storage::StoredTransactionLocation {
+            period,
+            position,
+            is_system,
+        } = location;
         let block_hash = self
             .storage
             .final_chain()
@@ -28,12 +19,12 @@ impl ConsensusQueryApi {
             .map(|bytes| h256_bytes(&bytes).map(Into::into))
             .transpose()
             .context("CONSENSUS_QUERY_TRANSACTION_BLOCK_HASH")?;
-        Ok(Some(TransactionLocationView {
+        Ok(TransactionLocationView {
             period,
             position,
             is_system,
             block_hash,
-        }))
+        })
     }
 
     fn receipt_by_period_position(&self, period: u64, position: u32) -> Result<Option<Vec<u8>>> {
@@ -58,21 +49,30 @@ impl ConsensusQueryApi {
     /// does not materialize legacy C++ transaction objects or read receipts.
     pub fn transaction_by_hash(&self, hash: [u8; 32]) -> Result<TransactionView> {
         let requested_hash = H256::from(hash);
-        let mut lookups = load_stored_transactions(
+        let (lookup, mut location) = crate::transaction::storage::load_stored_transaction(
             &self.storage,
-            vec![StoredTransactionLookupRequest {
+            StoredTransactionLookupRequest {
                 input_index: 0,
                 hash: requested_hash,
-            }],
+            },
         )
         .context("CONSENSUS_QUERY_TRANSACTION_LOOKUP")?;
-        let Some(lookup) = lookups.pop() else {
-            return Ok(TransactionView::default());
-        };
-        if lookup.input_index != 0 || lookup.hash != requested_hash {
-            anyhow::bail!("CONSENSUS_QUERY_TRANSACTION_LOOKUP_MISMATCH");
+        if lookup.source == STORED_TRANSACTION_SOURCE_PENDING {
+            location = self
+                .storage
+                .transaction()
+                .location_rlp(requested_hash)?
+                .map(|bytes| {
+                    crate::transaction::storage::decode_location(
+                        &bytes,
+                        "CONSENSUS_QUERY_TRANSACTION_LOCATION",
+                    )
+                })
+                .transpose()?;
         }
-        let location = self.transaction_location_by_hash(requested_hash)?;
+        let location = location
+            .map(|location| self.transaction_location_view(location))
+            .transpose()?;
         let (
             location_found,
             block_number,

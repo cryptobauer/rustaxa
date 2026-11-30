@@ -70,10 +70,10 @@ impl ConcreteStateWriter {
     pub(in crate::concrete_state) fn prepare_observer_phase(
         &self,
         next_period: FinalChainBlockNumber,
-        base: Option<&PreparedConcreteState>,
+        base: Option<&mut PreparedConcreteState>,
         delta: ConcreteObserverPhaseDelta,
     ) -> Result<PreparedConcreteState, ConcreteReadError> {
-        self.validate_preparation_base(next_period, base, false)?;
+        self.validate_preparation_base(next_period, base.as_deref(), false)?;
         let mut account_changes = BTreeMap::new();
         for mutation in delta.accounts {
             if account_changes
@@ -149,11 +149,12 @@ impl ConcreteStateWriter {
     fn prepare_from_base(
         &self,
         next_period: FinalChainBlockNumber,
-        base: Option<&PreparedConcreteState>,
+        base_state: Option<&mut PreparedConcreteState>,
         mut account_changes: BTreeMap<[u8; 20], ConcreteAccountMutation>,
         storage_changes: OrderedStorageChanges,
         code_changes: BTreeMap<[u8; 32], Vec<u8>>,
     ) -> Result<PreparedConcreteState, ConcreteReadError> {
+        let base = base_state.as_deref();
         let sequence = self
             .sequence
             .get()
@@ -171,22 +172,26 @@ impl ConcreteStateWriter {
         }
 
         let storage_touched = storage_changes.keys().copied().collect::<BTreeSet<_>>();
-        let mut storage_owners =
-            base.map_or_else(BTreeSet::new, |prepared| prepared.storage_owners.clone());
-        storage_owners.extend(storage_touched.iter().copied());
         let touched_accounts = account_changes
             .keys()
             .copied()
             .chain(storage_changes.keys().copied())
             .collect::<BTreeSet<_>>();
+        let mut prior_accounts = BTreeMap::new();
         for address in touched_accounts {
-            self.verify_account_at(base, address)?;
+            if let ConcreteRead::Present(record) = self.verified_account(base, address)? {
+                prior_accounts.insert(address, record);
+            }
         }
 
         let base_identity = base.map_or(self.prior, |prepared| prepared.next);
-        let mut rows = base.map_or_else(BTreeMap::new, |prepared| prepared.rows.clone());
+        let mut rows = BTreeMap::new();
         for (address, slots) in storage_changes {
-            let prior_record = self.select_account_at(base, address)?;
+            let prior_record = prior_accounts.remove(&address);
+            let prior_storage_root = prior_record
+                .as_ref()
+                .and_then(|record| record.account.storage_root)
+                .unwrap_or_else(empty_trie_root);
             let explicit = account_changes.get(&address);
             let base_record = match explicit {
                 Some(ConcreteAccountMutation::Upsert { record, .. }) => {
@@ -194,13 +199,10 @@ impl ConcreteStateWriter {
                     Some(record.clone())
                 }
                 Some(ConcreteAccountMutation::Delete { .. }) => unreachable!("rejected above"),
-                None => prior_record.clone(),
+                None => prior_record,
             };
-            let prior_storage_root = prior_record
-                .as_ref()
-                .and_then(|record| record.account.storage_root)
-                .unwrap_or_else(empty_trie_root);
             let store = PreparedTrieStore {
+                phase_rows: None,
                 writer: self,
                 prepared: base,
                 identity: base_identity,
@@ -246,6 +248,7 @@ impl ConcreteStateWriter {
                 if changed {
                     any_changed = true;
                     merge_prepared_row(
+                        base,
                         &mut rows,
                         "5",
                         versioned_key(storage_version_prefix(address, key), next_period).to_vec(),
@@ -255,7 +258,7 @@ impl ConcreteStateWriter {
             }
             let commit = trie.commit()?;
             for (hash, node) in commit.nodes {
-                merge_prepared_row(&mut rows, "4", hash.to_vec(), node)?;
+                merge_prepared_row(base, &mut rows, "4", hash.to_vec(), node)?;
             }
             if explicit.is_some() || any_changed {
                 let root = (commit.root != empty_trie_root()).then_some(commit.root);
@@ -273,14 +276,15 @@ impl ConcreteStateWriter {
                 continue;
             }
             if let ConcreteAccountMutation::Upsert { record, .. } = mutation {
-                let prior_root = self
-                    .select_account_at(base, *address)?
+                let prior_root = prior_accounts
+                    .remove(address)
                     .and_then(|prior| prior.account.storage_root);
                 *record = replace_storage_root(record, prior_root)?;
             }
         }
 
         let main_store = PreparedTrieStore {
+            phase_rows: None,
             writer: self,
             prepared: base,
             identity: base_identity,
@@ -309,6 +313,7 @@ impl ConcreteStateWriter {
             if let Some(value) = value {
                 changed_account_addresses.push(address);
                 merge_prepared_row(
+                    base,
                     &mut rows,
                     "3",
                     versioned_key(path, next_period).to_vec(),
@@ -318,7 +323,7 @@ impl ConcreteStateWriter {
         }
         let main_commit = main.commit()?;
         for (hash, node) in main_commit.nodes {
-            merge_prepared_row(&mut rows, "2", hash.to_vec(), node)?;
+            merge_prepared_row(base, &mut rows, "2", hash.to_vec(), node)?;
         }
         for (code_hash, code) in code_changes {
             if let Some(existing) = self.code_at(base, code_hash)?
@@ -326,37 +331,36 @@ impl ConcreteStateWriter {
             {
                 return Err(corrupt("immutable code key already has different bytes"));
             }
-            merge_prepared_row(&mut rows, "1", code_hash.to_vec(), code)?;
+            merge_prepared_row(base, &mut rows, "1", code_hash.to_vec(), code)?;
         }
 
-        let mut prepared = PreparedConcreteState {
+        let next = ConcreteStateIdentity {
+            period: next_period,
+            state_root: main_commit.root,
+        };
+        let mut changed_accounts = Vec::with_capacity(changed_account_addresses.len());
+        for address in changed_account_addresses {
+            let account = self.verify_account_rows(base, Some(&rows), next, address)?;
+            changed_accounts.push((address, account));
+        }
+
+        // Keep the prior phase intact until every new row and proof passes validation.
+        let mut storage_owners = storage_touched;
+        if let Some(base) = base_state {
+            base.rows.extend(rows);
+            rows = std::mem::take(&mut base.rows);
+            base.storage_owners.extend(storage_owners);
+            storage_owners = std::mem::take(&mut base.storage_owners);
+        }
+        let prepared = PreparedConcreteState {
             prior: self.prior,
-            next: ConcreteStateIdentity {
-                period: next_period,
-                state_root: main_commit.root,
-            },
+            next,
             writer_id: self.writer_id,
             sequence,
-            changed_accounts: Vec::new(),
+            changed_accounts,
             storage_owners,
             rows,
         };
-        for address in changed_account_addresses {
-            self.verify_account_at(Some(&prepared), address)?;
-            let row = prepared
-                .rows
-                .get(&RowKey {
-                    column: "3",
-                    key: versioned_key(account_version_prefix(address), next_period).to_vec(),
-                })
-                .ok_or_else(|| corrupt("prepared account change has no physical row"))?;
-            let account = if row.is_empty() {
-                ConcreteRead::Tombstone
-            } else {
-                ConcreteRead::Present(decode_physical_account(row)?)
-            };
-            prepared.changed_accounts.push((address, account));
-        }
         self.sequence.set(sequence);
         Ok(prepared)
     }

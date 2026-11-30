@@ -64,7 +64,9 @@ pub use pbft::{StoredFinalizedRewardVoteCursor, StoredTwoTPlusOneVotesBundle};
 pub use period::PeriodRepository;
 pub use pillar::PillarRepository;
 pub use rustaxa_types::{FINAL_CHAIN_LOG_BLOOM_BYTES, FinalChainLogBloom};
-pub use transaction::TransactionRepository;
+pub use transaction::{StoredTransactionLocation, TransactionLocationError, TransactionRepository};
+#[cfg(test)]
+mod test_backend;
 #[cfg(test)]
 mod test_paths;
 

@@ -1,19 +1,18 @@
 //! Exact logical primary writes for one certified, paired publication.
 use super::*;
-use crate::{
-    CertifiedConcreteCommit, ConcreteLifecycleObservation, ConcreteStateLifecycle,
-    PreparedConcreteTransition,
-};
+use crate::{CertifiedConcreteCommit, ConcreteStateLifecycle, PreparedConcreteTransition};
 use crate::{Column, StorageWriteBatch, StoredFinalizedRewardVoteCursor};
 use anyhow::{Result, ensure};
 use rlp::{Rlp, RlpStream};
 use rocksdb::WriteBatchIteratorCf;
 use rustaxa_types::FinalChainBlockNumber;
 use rustaxa_types::codec::rlp::concrete_lifecycle::{
-    concrete_storage_slot_catalog_hash, decode_concrete_execution_marker,
+    concrete_state_bytes_digest, decode_concrete_execution_marker,
     decode_concrete_state_provenance, decode_concrete_storage_catalog,
-    encode_concrete_execution_marker, encode_concrete_state_provenance,
-    encode_concrete_storage_catalog,
+    encode_concrete_state_provenance,
+};
+use rustaxa_types::concrete_lifecycle::{
+    FinalChainConcreteIdentity, FinalChainConcreteStateProvenance,
 };
 use rustaxa_types::concrete_state::ConcreteStateIdentity;
 use std::collections::{BTreeMap, HashMap};
@@ -128,6 +127,7 @@ impl CertifiedPrimaryPlan {
                 .find(|c| c.name() == name)
                 .ok_or_else(|| anyhow::anyhow!("CERTIFIED_PRIMARY_COLUMN"))?;
             let key: Vec<u8> = raw.val_at(1)?;
+            column.validate_key(&key)?;
             ensure!(
                 column != Column::Status || key != PBFT_CERTIFIED_INTENT_KEY,
                 "CERTIFIED_PRIMARY_RESERVED_KEY"
@@ -204,7 +204,7 @@ impl Storage {
         }
         for column in Column::all() {
             let mut probe = self.create_write_batch();
-            self.batch_put_raw(&mut probe, *column, b"", b"")?;
+            self.batch_put_raw(&mut probe, *column, &[0; 8], b"")?;
             let mut id = Id(None);
             probe.iterate_cf(&mut id);
             ensure!(
@@ -306,13 +306,17 @@ impl ApplicationOwner {
 }
 
 /// Durable work written only after the application checks the full transition.
-/// This record is not independent certificate or execution authority.
+/// The record binds exact primary rows to the prior and next concrete provenance.
+/// Version 1 includes both catalogs. Version 2 uses the catalog hashes already
+/// present in the provenance. The lifecycle validates each hash at open or commit.
+/// The application supplies the independent certificate and execution authority.
 pub struct CertifiedPublicationIntent {
     binding: Vec<u8>,
-    prior: ConcreteLifecycleObservation,
+    prior: FinalChainConcreteStateProvenance,
     marker: Vec<u8>,
     provenance: Vec<u8>,
-    catalog: Vec<u8>,
+    // Only v1 stores the full catalogs. Both versions authenticate them through provenance.
+    legacy_catalogs: Option<(Vec<u8>, Vec<u8>)>,
     primary: CertifiedPrimaryPlan,
 }
 
@@ -356,9 +360,19 @@ impl CertifiedPublicationIntent {
     pub fn binding(&self) -> &[u8] {
         &self.binding
     }
-    pub fn prior(&self) -> &ConcreteLifecycleObservation {
-        &self.prior
+    /// Returns the database and chain bound to the prior concrete provenance.
+    pub fn prior_database_identity(&self) -> FinalChainConcreteIdentity {
+        self.prior.identity
     }
+
+    /// Returns the exact prior committed period and root used for recovery.
+    pub fn prior_committed(&self) -> ConcreteStateIdentity {
+        ConcreteStateIdentity {
+            period: FinalChainBlockNumber::new(self.prior.committed_state.period),
+            state_root: self.prior.committed_state.root,
+        }
+    }
+
     pub fn plan_hash(&self) -> Result<[u8; 32]> {
         Ok(decode_concrete_execution_marker(&self.marker)?.plan_hash)
     }
@@ -369,53 +383,62 @@ impl CertifiedPublicationIntent {
             state_root: p.committed_state.root,
         })
     }
+    /// Reconstructs the exact durable bytes, including the input format version.
     pub fn encode(&self) -> Vec<u8> {
-        let mut out = RlpStream::new_list(8);
-        out.append(&1_u8)
+        let legacy = self.legacy_catalogs.as_ref();
+        let mut out = RlpStream::new_list(if legacy.is_some() { 8 } else { 6 });
+        out.append(&if legacy.is_some() { 1_u8 } else { 2_u8 })
             .append(&self.binding)
-            .append(&self.prior.provenance_rlp)
-            .append(&self.prior.catalog_rlp)
-            .append(&self.marker)
-            .append(&self.provenance)
-            .append(&self.catalog)
-            .append(&self.primary.encode());
+            .append(&encode_concrete_state_provenance(&self.prior));
+        if let Some((prior, _)) = legacy {
+            out.append(prior);
+        }
+        out.append(&self.marker).append(&self.provenance);
+        if let Some((_, next)) = legacy {
+            out.append(next);
+        }
+        out.append(&self.primary.encode());
         out.out().to_vec()
     }
+
+    /// Accepts canonical v1 and v2 records of at most 32 MiB. Checks the
+    /// concrete transition lineage and every primary operation before recovery.
     pub fn decode(bytes: &[u8]) -> Result<Self> {
         ensure!(bytes.len() <= MAX_BYTES, "CERTIFIED_INTENT_BYTES");
         let raw = Rlp::new(bytes);
-        ensure!(
-            raw.is_list() && raw.item_count()? == 8 && raw.val_at::<u8>(0)? == 1,
-            "CERTIFIED_INTENT_VERSION"
-        );
+        let version: u8 = raw.val_at(0)?;
+        let (marker_index, primary_index) = match (version, raw.item_count()?) {
+            (1, 8) => (4, 7),
+            (2, 6) => (3, 5),
+            _ => anyhow::bail!("CERTIFIED_INTENT_VERSION"),
+        };
         let prior_raw: Vec<u8> = raw.val_at(2)?;
-        let prior_catalog: Vec<u8> = raw.val_at(3)?;
         let p = decode_concrete_state_provenance(&prior_raw)?;
-        let marker: Vec<u8> = raw.val_at(4)?;
+        let marker: Vec<u8> = raw.val_at(marker_index)?;
         let m = decode_concrete_execution_marker(&marker)?;
-        let provenance: Vec<u8> = raw.val_at(5)?;
+        let provenance: Vec<u8> = raw.val_at(marker_index + 1)?;
         let next = decode_concrete_state_provenance(&provenance)?;
-        let catalog: Vec<u8> = raw.val_at(6)?;
-        let old_slots = decode_concrete_storage_catalog(&prior_catalog)?;
-        let new_slots = decode_concrete_storage_catalog(&catalog)?;
         ensure!(
-            encode_concrete_state_provenance(&p) == prior_raw
-                && encode_concrete_execution_marker(&m) == marker
-                && encode_concrete_state_provenance(&next) == provenance
-                && p.catalog_hash == concrete_storage_slot_catalog_hash(old_slots.iter().copied())
-                && next.catalog_hash
-                    == concrete_storage_slot_catalog_hash(new_slots.iter().copied())
-                && p.committed_state.root != [0; 32]
+            p.committed_state.root != [0; 32]
                 && next.committed_state.root != [0; 32]
                 && next.projection_hash != [0; 32],
             "CERTIFIED_INTENT_PROVENANCE"
         );
-        ensure!(
-            encode_concrete_storage_catalog(old_slots.iter().copied()) == prior_catalog
-                && encode_concrete_storage_catalog(new_slots.iter().copied()) == catalog
-                && old_slots.iter().all(|s| new_slots.binary_search(s).is_ok()),
-            "CERTIFIED_INTENT_CATALOG"
-        );
+        let legacy_catalogs = if version == 1 {
+            let prior_catalog: Vec<u8> = raw.val_at(3)?;
+            let catalog: Vec<u8> = raw.val_at(6)?;
+            let old_slots = decode_concrete_storage_catalog(&prior_catalog)?;
+            let new_slots = decode_concrete_storage_catalog(&catalog)?;
+            ensure!(
+                p.catalog_hash == concrete_state_bytes_digest(&prior_catalog)
+                    && next.catalog_hash == concrete_state_bytes_digest(&catalog)
+                    && old_slots.iter().all(|s| new_slots.binary_search(s).is_ok()),
+                "CERTIFIED_INTENT_CATALOG"
+            );
+            Some((prior_catalog, catalog))
+        } else {
+            None
+        };
         ensure!(
             m.identity == p.identity
                 && next.identity == p.identity
@@ -431,21 +454,11 @@ impl CertifiedPublicationIntent {
         );
         let intent = Self {
             binding: raw.val_at(1)?,
-            prior: ConcreteLifecycleObservation {
-                identity: p.identity,
-                committed: ConcreteStateIdentity {
-                    period: FinalChainBlockNumber::new(p.committed_state.period),
-                    state_root: p.committed_state.root,
-                },
-                generation: p.generation,
-                provenance_rlp: prior_raw,
-                catalog_rlp: prior_catalog,
-                pending_marker_rlp: Vec::new(),
-            },
+            prior: p,
             marker,
             provenance,
-            catalog,
-            primary: CertifiedPrimaryPlan::decode(&raw.val_at::<Vec<u8>>(7)?)?,
+            legacy_catalogs,
+            primary: CertifiedPrimaryPlan::decode(&raw.val_at::<Vec<u8>>(primary_index)?)?,
         };
         ensure!(intent.encode() == bytes, "CERTIFIED_INTENT_NONCANONICAL");
         Ok(intent)

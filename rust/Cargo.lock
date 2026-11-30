@@ -3864,7 +3864,6 @@ dependencies = [
  "ethereum-types",
  "getrandom 0.3.4",
  "hex",
- "k256",
  "librocksdb-sys",
  "num-bigint",
  "parking_lot",
@@ -3875,7 +3874,6 @@ dependencies = [
  "sha2 0.10.9",
  "tempfile",
  "thiserror",
- "tiny-keccak",
 ]
 
 [[package]]

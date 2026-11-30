@@ -122,7 +122,10 @@ endif()
 
 target_include_directories(rustaxa-bridge INTERFACE
     "${BRIDGE_INCLUDE_DIR}" "${PROJECT_SOURCE_DIR}/libraries/core_libs/consensus/include")
-target_link_libraries(rustaxa-bridge INTERFACE ${RUSTAXA_BRIDGE_LINK_LIBRARIES})
+# Each Rust archive includes GMP objects. Link the selected archive before
+# Conan GMP to avoid duplicate definitions of its assembly entry points.
+set_target_properties(rustaxa-node-archive rustaxa-fixture-archive PROPERTIES
+    INTERFACE_LINK_LIBRARIES "${RUSTAXA_BRIDGE_LINK_LIBRARIES}")
 
 set_target_properties(rustaxa-application-host-bridge PROPERTIES
     IMPORTED_LOCATION "${RUST_APPLICATION_HOST_LIB}"

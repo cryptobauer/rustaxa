@@ -8,6 +8,33 @@ pub(crate) fn inventory_storage_trie<S: PhysicalTrieStore>(
     value_prefix: impl Fn([u8; 32]) -> [u8; 32] + Copy,
     limits: InventoryLimits,
 ) -> Result<Inventory, InventoryError> {
+    collect_storage_inventory(store, root, value_prefix, limits, None)
+}
+
+pub(crate) fn inventory_touched_storage_trie<S: PhysicalTrieStore>(
+    store: &S,
+    root: [u8; 32],
+    value_prefix: impl Fn([u8; 32]) -> [u8; 32] + Copy,
+    limits: InventoryLimits,
+) -> Result<AccountInventory, InventoryError> {
+    let mut hashed_nodes = std::collections::BTreeSet::new();
+    let inventory =
+        collect_storage_inventory(store, root, value_prefix, limits, Some(&mut hashed_nodes))?;
+    Ok(AccountInventory {
+        nodes_visited: inventory.nodes_visited,
+        value_bytes: inventory.value_bytes,
+        entries: inventory.entries,
+        hashed_nodes,
+    })
+}
+
+fn collect_storage_inventory<S: PhysicalTrieStore>(
+    store: &S,
+    root: [u8; 32],
+    value_prefix: impl Fn([u8; 32]) -> [u8; 32] + Copy,
+    limits: InventoryLimits,
+    mut hashed_nodes: Option<&mut std::collections::BTreeSet<[u8; 32]>>,
+) -> Result<Inventory, InventoryError> {
     if root == super::super::codec::empty_trie_root() {
         return Ok(Inventory {
             nodes_visited: 0,
@@ -18,8 +45,12 @@ pub(crate) fn inventory_storage_trie<S: PhysicalTrieStore>(
     let raw = store
         .node("4", root)?
         .ok_or_else(|| ConcreteReadError::HistoryUnavailable(store.identity()))?;
+    if let Some(hashes) = &mut hashed_nodes {
+        hashes.insert(root);
+    }
     let mut context = InventoryContext {
         store,
+        hashed_nodes,
         value_prefix,
         limits,
         nodes_visited: 0,
@@ -41,6 +72,7 @@ pub(crate) fn inventory_storage_trie<S: PhysicalTrieStore>(
 
 struct InventoryContext<'a, S, F> {
     store: &'a S,
+    hashed_nodes: Option<&'a mut std::collections::BTreeSet<[u8; 32]>>,
     value_prefix: F,
     limits: InventoryLimits,
     nodes_visited: u64,
@@ -105,6 +137,9 @@ impl<S: PhysicalTrieStore, F: Fn([u8; 32]) -> [u8; 32] + Copy> InventoryContext<
             .store
             .node("4", hash)?
             .ok_or_else(|| ConcreteReadError::HistoryUnavailable(self.store.identity()))?;
+        if let Some(hashes) = &mut self.hashed_nodes {
+            hashes.insert(hash);
+        }
         let canonical = self.node(&child, prefix, depth + 1)?;
         let computed = keccak256(&canonical);
         if computed != hash {

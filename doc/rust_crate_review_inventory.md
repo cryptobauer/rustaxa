@@ -1,0 +1,51 @@
+# Rust crate review inventory
+
+Use this inventory to review every workspace crate for correctness, cost, and maintainability. At revision `3b6b10f4e`, the workspace contains nine crates and 1,157 tracked Rust files. Earlier reviews provide evidence for specific decisions. Recheck those decisions when their callers, contracts, or costs have changed. [Previous crate review](rust_crate_refactor.md) · [Cleanup backlog](rewrite_cleanup_backlog.md)
+
+## Review queue
+
+The first review covers storage. The remaining queue lists shared types through application and native clients. The file counts include tracked tests, benchmarks, and build scripts. Each row names a place to start the review. A crate is complete when every tracked source file has a recorded disposition.
+
+| Crate | Rust files | First path to trace and result to preserve | Review status |
+| --- | ---: | --- | --- |
+| rustaxa-types | 32 | Follow a signed transaction through its codec to the hash used by a caller. Check canonical bytes and malformed inputs. | Queued |
+| rustaxa-vdf | 18 | Follow DAG sortition proof generation and verification. Check proof bytes, weight or difficulty, and cancellation where supported. | Queued |
+| rustaxa-config | 26 | Follow a setting from node arguments and operator files to the selected configuration used at startup. Check precedence and errors. | Queued |
+| rustaxa-pbft-voting | 12 | Follow a signed vote into validation. Check its decision, weight, and instruction to record a replay marker. | Queued |
+| rustaxa-storage | 91 | Follow a FinalChain publication through its batch write and reopen. Check stored bytes, atomicity, and historical reads. | [21 findings addressed](rust_storage_review.md#implementation-record) |
+| rustaxa-evm | 105 | Follow a reverting call through the driver and journal. Check gas, return data, and which state changes survive. | Queued |
+| rustaxa-consensus | 830 | Follow an incoming vote through admission to a scheduler effect. Review the remaining subsystems in module groups, including DAG, PBFT, FinalChain, transactions, network, and recovery. | Queued |
+| rustaxa-execution | 25 | Follow a certified period through execution and publication. Check receipt order, resulting state, and the next read. | Queued |
+| rustaxa-bridge | 18 | Follow a native query from its shim through CXX to its Rust owner and back. Check handle lifetime, presence flags, and error translation. | Queued |
+
+## Review checklist
+
+Apply these questions to each module group. Record a finding only when a source location, caller, or measurement supports it.
+
+| Look for | Questions to answer |
+| --- | --- |
+| Duplicate rules and work | Which callers implement the same rule or compute the same value? Do they agree on invalid inputs, fork rules, and error order? Can both call the existing owner? Keep independent test oracles. |
+| Algorithms and data structures | How does work grow with blocks, votes, accounts, or queue depth? Look for nested scans, repeated sorting, linear membership checks, and unbounded caches. Check ordering requirements before changing a collection. |
+| Allocation and I/O | Trace copies, clones, intermediate collections, encoding, hashing, database reads, and writes on frequent paths. Can a caller borrow, move, stream, or batch data while preserving lifetime and atomicity? |
+| Idiomatic Rust and clarity | Do ownership, slices, iterators, enums, pattern matching, and Result or Option express the operation directly? Check needless reference counting, interior mutability, boolean modes, and conversions. Prefer the form that makes control flow clear. |
+| Complexity and responsibility | Does each step have a distinct purpose? Trace forwarding methods, broad context structs, long parameter lists, deeply nested branches, and traits with one trivial implementation. Retain an abstraction when a caller or invariant needs it. |
+| Module and crate boundaries | Where does the behavior belong, and which callers need it? Consider a module move, crate split, or merger. Identify the owning type, changed imports, dependency direction, feature and native link effects, and the concrete benefit before moving code. |
+| API surface and dependencies | Check public exports, reexports, feature gates, dependency features, build scripts, and lint exemptions against production, test, replay, bench, and native consumers. Check external contracts before removing an apparently unused API. |
+| Types, bytes, and errors | Check units, integer widths, overflow, invariants, canonical bytes, and distinctions between absent, invalid, and empty data. Trace panics, discarded errors, and partial writes back to reachable inputs. |
+| Concurrency and recovery | Check lock scope and order, work done under locks, cancellation, retries, and cache publication. Can readers see partial state? Can the next operation safely proceed after a failure or restart? |
+| Unsafe Rust and FFI | Identify who owns each buffer or handle and how long it lives. Check unsafe preconditions, thread access, callback lifetime, generated signatures, and translation of errors across CXX. |
+| Tests and documentation | Do tests exercise real callers, failure paths, and independent expected results? Check duplicate fixtures, timing-dependent assertions, and stale comments. Keep examples and public contracts consistent with behavior. |
+
+## Coverage and findings
+
+1. At the start of a crate, record the revision and run `git ls-files -- rust/crates/<crate>` from the repository root. Group paths by module or target. Include manifests, build scripts, tests, benches, and the fixtures or generated inputs they consume. For a generated artifact, review its source and generation step.
+2. Under the crate's name below, list the exact files or directory groups, the caller, and the observable result. Mark each group pending, reviewed with no finding, or reviewed with finding IDs. For directory groups, name any pending exceptions. Trace one representative input through its consumer before proposing changes.
+3. Give each finding a stable ID. Record its location, evidence, impact, proposed action, and acceptance check. Rank findings by effect on callers, frequency, and confidence. For a suspected performance issue, identify the workload and metric. Use comparable before-and-after measurements for a speed or memory claim.
+4. Record the decision for each finding as fix, retain, or defer, with the reason. Link the change and check results for a fix, or the open question and next action for a deferral. Link a cross-crate finding from each affected group and identify one implementation owner.
+5. Before marking a crate reviewed, compare the coverage entries with its tracked paths and inspect changes since the review revision. Use the affected contract to select implementation checks, including the storage gate for storage changes. Review completion and fix delivery are tracked separately. [Rewrite validation strategy](rewrite_validation_strategy.md#choose-evidence-by-contract)
+
+### Review records
+
+| Crate | Reviewed revision | Coverage and decisions |
+| --- | --- | --- |
+| rustaxa-storage | `3b6b10f4e` | All 94 baseline files. [Storage findings, implementation, and checks](rust_storage_review.md) |

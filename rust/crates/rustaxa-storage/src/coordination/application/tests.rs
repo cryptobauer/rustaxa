@@ -201,7 +201,12 @@ fn ambiguous_backend_error_poison_blocks_all_following_writers() {
         .unwrap();
     let mut batch = storage.create_write_batch();
     storage
-        .batch_put_raw(&mut batch, Column::PeriodData, b"failed", b"not-published")
+        .batch_put_raw(
+            &mut batch,
+            Column::PeriodData,
+            &1_u64.to_le_bytes(),
+            b"not-published",
+        )
         .unwrap();
     storage
         .drop_column_for_application_scope_test(Column::PeriodData)

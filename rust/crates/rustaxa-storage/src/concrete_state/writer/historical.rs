@@ -48,7 +48,7 @@ impl ConcreteStateWriter {
         };
         // Authenticate one deterministic path so an empty batch cannot return a
         // caller-injected root without resolving and checking its physical node.
-        writer.verify_prior_account([0; 20])?;
+        writer.verified_account(None, [0; 20])?;
         Ok(writer)
     }
 }

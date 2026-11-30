@@ -1,162 +1,11 @@
 use super::*;
-use crate::db::DbIterator;
-use std::collections::{BTreeMap, HashMap};
-use std::sync::RwLock;
-
-type MemoryColumns = HashMap<String, BTreeMap<Vec<u8>, Vec<u8>>>;
-
-struct MockFinalChainStore {
-    data: RwLock<MemoryColumns>,
-}
-
-enum BatchOp {
-    Put(Column, Vec<u8>, Vec<u8>),
-    Delete(Column, Vec<u8>),
-}
-
-impl MockFinalChainStore {
-    fn new() -> Self {
-        MockFinalChainStore {
-            data: RwLock::new(HashMap::new()),
-        }
-    }
-
-    fn put(&self, col: Column, key: &[u8], value: &[u8]) {
-        let mut data = self.data.write().unwrap();
-        let cf = data.entry(col.name().to_string()).or_default();
-        cf.insert(key.to_vec(), value.to_vec());
-    }
-
-    fn delete(&self, col: Column, key: &[u8]) {
-        let mut data = self.data.write().unwrap();
-        if let Some(cf) = data.get_mut(col.name()) {
-            cf.remove(key);
-        }
-    }
-}
-
-impl DbReader for MockFinalChainStore {
-    type Slice<'a> = Vec<u8>;
-
-    fn exist(&self, col: Column, key: &[u8]) -> Result<bool> {
-        let data = self.data.read().unwrap();
-        if let Some(cf) = data.get(col.name()) {
-            Ok(cf.contains_key(key))
-        } else {
-            Ok(false)
-        }
-    }
-
-    fn get<'a>(&'a self, col: Column, key: &[u8]) -> Result<Option<Self::Slice<'a>>> {
-        let data = self.data.read().unwrap();
-        if let Some(cf) = data.get(col.name()) {
-            Ok(cf.get(key).cloned())
-        } else {
-            Ok(None)
-        }
-    }
-
-    fn get_at_or_before(&self, col: Column, key: &[u8]) -> Result<Option<(Box<[u8]>, Box<[u8]>)>> {
-        let data = self.data.read().unwrap();
-        let Some(cf) = data.get(col.name()) else {
-            return Ok(None);
-        };
-        let key = key.to_vec();
-        Ok(cf
-            .range(..=key)
-            .next_back()
-            .map(|(k, v)| (k.clone().into_boxed_slice(), v.clone().into_boxed_slice())))
-    }
-
-    fn get_at_or_after(&self, col: Column, key: &[u8]) -> Result<Option<(Box<[u8]>, Box<[u8]>)>> {
-        let data = self.data.read().unwrap();
-        let Some(cf) = data.get(col.name()) else {
-            return Ok(None);
-        };
-        let key = key.to_vec();
-        Ok(cf
-            .range(key..)
-            .next()
-            .map(|(k, v)| (k.clone().into_boxed_slice(), v.clone().into_boxed_slice())))
-    }
-
-    fn iter<'a>(&'a self, col: Column) -> DbIterator<'a> {
-        let data = self.data.read().unwrap();
-        if let Some(cf) = data.get(col.name()) {
-            let items: Vec<_> = cf
-                .iter()
-                .map(|(k, v)| Ok((k.clone().into_boxed_slice(), v.clone().into_boxed_slice())))
-                .collect();
-            Box::new(items.into_iter())
-        } else {
-            Box::new(std::iter::empty())
-        }
-    }
-
-    fn iter_rev<'a>(&'a self, col: Column) -> DbIterator<'a> {
-        let data = self.data.read().unwrap();
-        if let Some(cf) = data.get(col.name()) {
-            let items: Vec<_> = cf
-                .iter()
-                .rev()
-                .map(|(k, v)| Ok((k.clone().into_boxed_slice(), v.clone().into_boxed_slice())))
-                .collect();
-            Box::new(items.into_iter())
-        } else {
-            Box::new(std::iter::empty())
-        }
-    }
-}
-
-impl DbWriter for MockFinalChainStore {
-    type Batch = Vec<BatchOp>;
-
-    fn create_batch(&self) -> Self::Batch {
-        Vec::new()
-    }
-
-    fn batch_put(
-        &self,
-        batch: &mut Self::Batch,
-        col: Column,
-        key: &[u8],
-        value: &[u8],
-    ) -> Result<()> {
-        batch.push(BatchOp::Put(col, key.to_vec(), value.to_vec()));
-        Ok(())
-    }
-
-    fn batch_delete(&self, batch: &mut Self::Batch, col: Column, key: &[u8]) -> Result<()> {
-        batch.push(BatchOp::Delete(col, key.to_vec()));
-        Ok(())
-    }
-
-    fn commit_batch(&self, batch: Self::Batch) -> Result<()> {
-        for op in batch {
-            match op {
-                BatchOp::Put(col, key, value) => MockFinalChainStore::put(self, col, &key, &value),
-                BatchOp::Delete(col, key) => MockFinalChainStore::delete(self, col, &key),
-            }
-        }
-        Ok(())
-    }
-
-    fn put(&self, col: Column, key: &[u8], value: &[u8]) -> Result<()> {
-        MockFinalChainStore::put(self, col, key, value);
-        Ok(())
-    }
-
-    fn delete(&self, col: Column, key: &[u8]) -> Result<()> {
-        MockFinalChainStore::delete(self, col, key);
-        Ok(())
-    }
-}
+use crate::test_backend::MemoryStore;
 
 #[test]
 fn test_meta_value() {
-    let db = Arc::new(MockFinalChainStore::new());
+    let db = Arc::new(MemoryStore::default());
     let repo = FinalChainRepository::new(db.clone());
-    db.put(
+    db.seed(
         Column::FinalChainMeta,
         &1u32.to_le_bytes(),
         &77u64.to_le_bytes(),
@@ -168,21 +17,21 @@ fn test_meta_value() {
 
 #[test]
 fn retained_snapshot_scan_preserves_sparse_numeric_history_and_rejects_corrupt_keys() {
-    let db = Arc::new(MockFinalChainStore::new());
+    let db = Arc::new(MemoryStore::default());
     let repo = FinalChainRepository::new(db.clone());
     for period in [25_706_894, 1, 256, 255, 25_707_000, 0] {
-        db.put(
+        db.seed(
             Column::FinalChainMeta,
-            &FinalChainRepository::<MockFinalChainStore>::dpos_snapshot_key(period),
+            &FinalChainRepository::<MemoryStore>::dpos_snapshot_key(period),
             &period.to_le_bytes(),
         );
-        db.put(
+        db.seed(
             Column::FinalChainMeta,
-            &FinalChainRepository::<MockFinalChainStore>::account_snapshot_key(period),
+            &FinalChainRepository::<MemoryStore>::account_snapshot_key(period),
             &period.to_le_bytes(),
         );
     }
-    db.put(Column::FinalChainMeta, b"unrelated", b"metadata");
+    db.seed(Column::FinalChainMeta, b"unrelated", b"metadata");
     let expected = vec![1, 255, 256, 25_706_894];
     assert_eq!(
         repo.retained_dpos_snapshots_through(25_706_894)
@@ -210,11 +59,11 @@ fn retained_snapshot_scan_preserves_sparse_numeric_history_and_rejects_corrupt_k
         repo.retained_dpos_snapshots_through(25_706_894).unwrap()
     );
     let malformed = [
-        FinalChainRepository::<MockFinalChainStore>::DPOS_SNAPSHOT_KEY_PREFIX,
+        FinalChainRepository::<MemoryStore>::DPOS_SNAPSHOT_KEY_PREFIX,
         &[1, 2],
     ]
     .concat();
-    db.put(Column::FinalChainMeta, &malformed, b"corrupt");
+    db.seed(Column::FinalChainMeta, &malformed, b"corrupt");
     assert!(repo.retained_snapshot_rows_through(25_706_894).is_err());
     assert!(repo.retained_dpos_snapshots_through(25_706_894).is_err());
     assert!(repo.retained_account_snapshots_through(25_706_894).is_ok());
@@ -222,12 +71,12 @@ fn retained_snapshot_scan_preserves_sparse_numeric_history_and_rejects_corrupt_k
 
 #[test]
 fn test_dpos_snapshot_raw_uses_rust_prefixed_meta_key() {
-    let db = Arc::new(MockFinalChainStore::new());
+    let db = Arc::new(MemoryStore::default());
     let repo = FinalChainRepository::new(db.clone());
     let snapshot = vec![0xc0];
-    db.put(
+    db.seed(
         Column::FinalChainMeta,
-        &FinalChainRepository::<MockFinalChainStore>::dpos_snapshot_key(7),
+        &FinalChainRepository::<MemoryStore>::dpos_snapshot_key(7),
         &snapshot,
     );
 
@@ -237,12 +86,12 @@ fn test_dpos_snapshot_raw_uses_rust_prefixed_meta_key() {
 
 #[test]
 fn test_account_snapshot_raw_uses_rust_prefixed_meta_key() {
-    let db = Arc::new(MockFinalChainStore::new());
+    let db = Arc::new(MemoryStore::default());
     let repo = FinalChainRepository::new(db.clone());
     let snapshot = vec![0xc0];
-    db.put(
+    db.seed(
         Column::FinalChainMeta,
-        &FinalChainRepository::<MockFinalChainStore>::account_snapshot_key(7),
+        &FinalChainRepository::<MemoryStore>::account_snapshot_key(7),
         &snapshot,
     );
 
@@ -252,7 +101,7 @@ fn test_account_snapshot_raw_uses_rust_prefixed_meta_key() {
 
 #[test]
 fn test_external_evm_pending_publication_marker_round_trips_and_deletes() {
-    let db = Arc::new(MockFinalChainStore::new());
+    let db = Arc::new(MemoryStore::default());
     let repo = FinalChainRepository::new(db.clone());
 
     repo.write_external_evm_pending_publication(FinalChainExternalEvmPendingPublication {
@@ -270,9 +119,9 @@ fn test_external_evm_pending_publication_marker_round_trips_and_deletes() {
 
 #[test]
 fn test_block_header_raw() {
-    let db = Arc::new(MockFinalChainStore::new());
+    let db = Arc::new(MemoryStore::default());
     let repo = FinalChainRepository::new(db.clone());
-    db.put(
+    db.seed(
         Column::FinalChainBlkByNumber,
         &12u64.to_le_bytes(),
         b"header",
@@ -284,10 +133,10 @@ fn test_block_header_raw() {
 
 #[test]
 fn test_block_hash_by_number() {
-    let db = Arc::new(MockFinalChainStore::new());
+    let db = Arc::new(MemoryStore::default());
     let repo = FinalChainRepository::new(db.clone());
     let hash = vec![0xAB; 32];
-    db.put(
+    db.seed(
         Column::FinalChainBlkHashByNumber,
         &9u64.to_le_bytes(),
         &hash,
@@ -299,21 +148,21 @@ fn test_block_hash_by_number() {
 
 #[test]
 fn prune_block_indexes_removes_only_history_below_retained_block() {
-    let db = Arc::new(MockFinalChainStore::new());
+    let db = Arc::new(MemoryStore::default());
     let repo = FinalChainRepository::new(db.clone());
     for number in 0u64..=3 {
         let hash = H256::from_low_u64_be(number + 10);
-        db.put(
+        db.seed(
             Column::FinalChainBlkByNumber,
             &number.to_le_bytes(),
             &[number as u8],
         );
-        db.put(
+        db.seed(
             Column::FinalChainBlkHashByNumber,
             &number.to_le_bytes(),
             hash.as_bytes(),
         );
-        db.put(
+        db.seed(
             Column::FinalChainBlkNumberByHash,
             hash.as_bytes(),
             &number.to_le_bytes(),
@@ -334,10 +183,10 @@ fn prune_block_indexes_removes_only_history_below_retained_block() {
 
 #[test]
 fn test_block_number_by_hash() {
-    let db = Arc::new(MockFinalChainStore::new());
+    let db = Arc::new(MemoryStore::default());
     let repo = FinalChainRepository::new(db.clone());
     let hash = H256::from_low_u64_be(0x1234);
-    db.put(
+    db.seed(
         Column::FinalChainBlkNumberByHash,
         hash.as_bytes(),
         &44u64.to_le_bytes(),
@@ -349,10 +198,10 @@ fn test_block_number_by_hash() {
 
 #[test]
 fn test_log_blooms_chunk_raw() {
-    let db = Arc::new(MockFinalChainStore::new());
+    let db = Arc::new(MemoryStore::default());
     let repo = FinalChainRepository::new(db.clone());
     let chunk_id = H256::from_low_u64_be(0x3333);
-    db.put(
+    db.seed(
         Column::FinalChainLogBloomsIndex,
         chunk_id.as_bytes(),
         b"chunk",
@@ -398,7 +247,7 @@ fn test_log_bloom_chunk_codec_round_trips_and_rejects_malformed_entries() {
 
 #[test]
 fn test_write_conformance_lookup_rows_commits_expected_raw_indexes() {
-    let db = Arc::new(MockFinalChainStore::new());
+    let db = Arc::new(MemoryStore::default());
     let repo = FinalChainRepository::new(db.clone());
     let block_hash = H256::from_low_u64_be(0x6161);
     let receipt_hash = H256::from_low_u64_be(0x6262);
@@ -447,7 +296,7 @@ fn test_write_conformance_lookup_rows_commits_expected_raw_indexes() {
 
 #[test]
 fn block_publication_stays_private_until_commit() {
-    let db = Arc::new(MockFinalChainStore::new());
+    let db = Arc::new(MemoryStore::default());
     let repo = FinalChainRepository::new(db.clone());
     let block =
         || FinalChainBlockPublication::new(7, H256::from_low_u64_be(9), b"header", b"receipts");
@@ -475,7 +324,7 @@ fn block_publication_stays_private_until_commit() {
 
 #[test]
 fn test_external_evm_publication_batch_clears_marker_and_updates_indexes_before_last_number() {
-    let db = Arc::new(MockFinalChainStore::new());
+    let db = Arc::new(MemoryStore::default());
     let repo = FinalChainRepository::new(db.clone());
     let mut bloom = FinalChainLogBloom::ZERO;
     bloom.as_mut_bytes()[0] = 0x01;
@@ -552,7 +401,7 @@ fn test_external_evm_publication_batch_clears_marker_and_updates_indexes_before_
 
 #[test]
 fn system_transaction_index_rejects_missing_or_mismatched_payload() {
-    let db = Arc::new(MockFinalChainStore::new());
+    let db = Arc::new(MemoryStore::default());
     let repo = FinalChainRepository::new(db.clone());
     for (payload, expected) in [(&[][..], "empty"), (&[0xc0][..], "hash")] {
         let mut batch = db.create_batch();
@@ -575,10 +424,10 @@ fn system_transaction_index_rejects_missing_or_mismatched_payload() {
 
 #[test]
 fn test_receipt_by_trx_hash() {
-    let db = Arc::new(MockFinalChainStore::new());
+    let db = Arc::new(MemoryStore::default());
     let repo = FinalChainRepository::new(db.clone());
     let trx_hash = H256::from_low_u64_be(0x4444);
-    db.put(
+    db.seed(
         Column::FinalChainReceiptByTrxHash,
         trx_hash.as_bytes(),
         b"receipt",

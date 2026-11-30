@@ -178,14 +178,27 @@ impl<D: DbReader + DbWriter> DagRepository<D> {
             return Ok(());
         }
 
+        self.append_level_hashes(batch, updates)?;
+        self.write_status_counts_in_batch(batch, dag_blocks_count, dag_edge_count)
+    }
+
+    /// Merges sorted level indexes and counts all input edges, including repeated facts.
+    pub(super) fn append_level_hashes(
+        &self,
+        batch: &mut D::Batch,
+        updates: &[(H256, u64, u64)],
+    ) -> Result<u64> {
         let mut level_hashes = BTreeMap::<u64, BTreeSet<H256>>::new();
-        for (hash, level, _) in updates {
-            if !level_hashes.contains_key(level) {
-                level_hashes.insert(*level, self.hashes_at_level(*level)?.into_iter().collect());
-            }
-            if let Some(hashes) = level_hashes.get_mut(level) {
-                hashes.insert(*hash);
-            }
+        let mut edge_count_delta = 0_u64;
+        for (hash, level, tips) in updates {
+            let hashes = match level_hashes.entry(*level) {
+                std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
+                std::collections::btree_map::Entry::Vacant(entry) => {
+                    entry.insert(self.hashes_at_level(*level)?.into_iter().collect())
+                }
+            };
+            hashes.insert(*hash);
+            edge_count_delta = edge_count_delta.wrapping_add(tips.wrapping_add(1));
         }
 
         for (level, hashes) in level_hashes {
@@ -201,7 +214,7 @@ impl<D: DbReader + DbWriter> DagRepository<D> {
             )?;
         }
 
-        self.write_status_counts_in_batch(batch, dag_blocks_count, dag_edge_count)
+        Ok(edge_count_delta)
     }
 
     /// Appends a non-finalized DAG block payload delete to a caller-owned

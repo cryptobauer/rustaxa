@@ -358,17 +358,16 @@ impl<D: DbReader + DbWriter> FinalChainRepository<D> {
         batch: &mut D::Batch,
         update: FinalChainTransactionIndexUpdate<'_>,
     ) -> Result<()> {
-        let mut location = rlp::RlpStream::new_list(2 + usize::from(update.is_system));
-        location.append(&block_number);
-        location.append(&update.position);
-        if update.is_system {
-            location.append(&update.is_system);
-        }
+        let location = crate::StoredTransactionLocation {
+            period: block_number,
+            position: update.position,
+            is_system: update.is_system,
+        };
         self.db.batch_put(
             batch,
             Column::TrxPeriod,
             update.transaction_hash.as_bytes(),
-            location.out().as_ref(),
+            &rlp::encode(&location),
         )?;
         if let Some(transaction_rlp) = update.system_transaction_rlp {
             if !update.is_system {
@@ -377,12 +376,7 @@ impl<D: DbReader + DbWriter> FinalChainRepository<D> {
             if transaction_rlp.is_empty() {
                 bail!("system final-chain transaction cannot carry an empty canonical payload");
             }
-            use tiny_keccak::{Hasher, Keccak};
-            let mut hasher = Keccak::v256();
-            hasher.update(transaction_rlp);
-            let mut canonical_hash = [0u8; 32];
-            hasher.finalize(&mut canonical_hash);
-            if canonical_hash != update.transaction_hash.0 {
+            if rustaxa_types::keccak256(transaction_rlp) != update.transaction_hash {
                 bail!("system final-chain transaction payload hash does not match its index key");
             }
             self.db.batch_put(

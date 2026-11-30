@@ -115,11 +115,9 @@ pub(crate) fn verify_path<S: PhysicalTrieStore>(
 /// malformed dependency return an error and never expose the partially accumulated entries.
 mod account_inventory;
 mod storage_inventory;
-mod touched_storage;
 
 pub(crate) use account_inventory::{AccountInventory, inventory_account_trie};
-pub(crate) use storage_inventory::inventory_storage_trie;
-pub(crate) use touched_storage::inventory_touched_storage_trie;
+pub(crate) use storage_inventory::{inventory_storage_trie, inventory_touched_storage_trie};
 
 struct Context<'a, S, F> {
     store: &'a S,

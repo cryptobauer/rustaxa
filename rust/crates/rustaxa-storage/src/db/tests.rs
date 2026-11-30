@@ -1,5 +1,5 @@
-use super::prune::keccak256;
 use super::*;
+use rustaxa_types::keccak256;
 use std::fs;
 
 fn unique_temp_dir(name: &str) -> std::path::PathBuf {
@@ -229,9 +229,11 @@ fn raw_batch_delete_removes_status_value() {
 #[test]
 fn light_history_prune_is_atomic_idempotent_and_survives_reopen() {
     let (path, storage) = storage_at("light_history_prune");
-    let old_pbft_hash = keccak256(&[0xc0]);
+    let old_pbft_hash =
+        hex::decode("1dcc4de8dec75d7aab85b567b6ccd41ad312451b948a7413f0a142fd40d49347").unwrap();
     let old_transaction_rlp = [0x01];
-    let old_transaction_hash = keccak256(&old_transaction_rlp);
+    let old_transaction_hash =
+        hex::decode("5fe7f977e71dba2ea1a68e21057beebb9be2ac30c6410aa38d4f3fbe41dcffd2").unwrap();
     let retained_hash = [2_u8; 32];
     let malformed_retained_hash = [3_u8; 32];
     let mut batch = storage.create_write_batch();
@@ -548,3 +550,5 @@ fn offline_light_history_prune_rebuilds_receipt_index_from_retained_transactions
     drop(storage);
     let _ = fs::remove_dir_all(path);
 }
+
+mod database_options_and_integrity;

@@ -36,6 +36,11 @@ impl OwnedSnapshot {
         self.db.get_opt(key, &self.read_options())
     }
 
+    /// Borrows a default-column value at this sequence until the pin is dropped.
+    pub(super) fn get_pinned(&self, key: &[u8]) -> Result<Option<DBPinnableSlice<'_>>, Error> {
+        self.db.get_pinned_opt(key, &self.read_options())
+    }
+
     /// Reads a key in a column family of this database at the pinned sequence.
     pub(super) fn get_cf(
         &self,

@@ -172,15 +172,8 @@ impl<D: DbReader> PbftRepository<D> {
         let mut result = Vec::new();
         for item in self.db.iter(Column::LatestRoundOwnVotes) {
             let (key, value) = item?;
-            if key.len() != 32 {
-                return Err(StorageError::Read(format!(
-                    "Invalid latest_round_own_votes key size: expected 32, got {}",
-                    key.len()
-                ))
-                .into());
-            }
             result.push(StoredOwnVerifiedVote {
-                vote_hash: H256::from_slice(&key),
+                vote_hash: Self::vote_hash(Column::LatestRoundOwnVotes, &key)?,
                 vote_rlp: value.into_vec(),
             });
         }
@@ -190,11 +183,29 @@ impl<D: DbReader> PbftRepository<D> {
 
     /// Returns canonical hashes used as keys for all locally produced votes.
     pub fn own_verified_vote_hashes(&self) -> Result<Vec<H256>> {
-        Ok(self
-            .own_verified_vote_records()?
-            .into_iter()
-            .map(|record| record.vote_hash)
-            .collect())
+        self.vote_hashes(Column::LatestRoundOwnVotes)
+    }
+
+    fn vote_hashes(&self, column: Column) -> Result<Vec<H256>> {
+        let mut hashes = Vec::new();
+        for item in self.db.iter(column) {
+            let (key, _) = item?;
+            hashes.push(Self::vote_hash(column, &key)?);
+        }
+        hashes.sort_unstable();
+        Ok(hashes)
+    }
+
+    fn vote_hash(column: Column, key: &[u8]) -> Result<H256> {
+        if key.len() != 32 {
+            return Err(StorageError::Read(format!(
+                "Invalid {} key size: expected 32, got {}",
+                column.name(),
+                key.len()
+            ))
+            .into());
+        }
+        Ok(H256::from_slice(key))
     }
 
     /// Returns flattened votes from all stored 2t+1 vote bundles.
@@ -264,15 +275,8 @@ impl<D: DbReader> PbftRepository<D> {
         let mut result = Vec::new();
         for item in self.db.iter(Column::ExtraRewardVotes) {
             let (key, value) = item?;
-            if key.len() != 32 {
-                return Err(StorageError::Read(format!(
-                    "Invalid extra_reward_votes key size: expected 32, got {}",
-                    key.len()
-                ))
-                .into());
-            }
             result.push(StoredExtraRewardVote {
-                vote_hash: H256::from_slice(&key),
+                vote_hash: Self::vote_hash(Column::ExtraRewardVotes, &key)?,
                 vote_rlp: value.into_vec(),
             });
         }
@@ -282,11 +286,7 @@ impl<D: DbReader> PbftRepository<D> {
 
     /// Returns canonical keys for all extra reward votes in hash order.
     pub fn extra_reward_vote_hashes(&self) -> Result<Vec<H256>> {
-        Ok(self
-            .extra_reward_vote_records()?
-            .into_iter()
-            .map(|record| record.vote_hash)
-            .collect())
+        self.vote_hashes(Column::ExtraRewardVotes)
     }
 
     /// Loads the finalized reward-vote cursor from its dedicated durable row.

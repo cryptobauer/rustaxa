@@ -7,19 +7,15 @@ use rustaxa_types::concrete_state::{
     ConcreteStateIdentity, ConcreteStorageKey,
 };
 use rustaxa_types::{FinalChainBlockNumber, FinalChainNonce};
-use tiny_keccak::{Hasher, Keccak};
 
 /// Decodes the reference's two-field committed state descriptor.
 pub(crate) fn decode_descriptor(bytes: &[u8]) -> Result<ConcreteStateIdentity, ConcreteReadError> {
     let rlp = exact_rlp(bytes, "descriptor")?;
-    if !rlp.is_list() || rlp.item_count().map_err(corrupt)? != 2 {
+    if !exact_field_count(&rlp, 2) {
         return Err(corrupt("descriptor must be a two-field RLP list"));
     }
     let period = rlp.val_at::<u64>(0).map_err(corrupt)?;
-    let root = exact_hash(
-        rlp.at(1).map_err(corrupt)?.data().map_err(corrupt)?,
-        "descriptor root",
-    )?;
+    let root = exact_hash(field_data(&rlp, 1, "descriptor root")?, "descriptor root")?;
     Ok(ConcreteStateIdentity {
         period: FinalChainBlockNumber::new(period),
         state_root: root,
@@ -32,7 +28,7 @@ pub(crate) fn decode_descriptor(bytes: &[u8]) -> Result<ConcreteStateIdentity, C
 /// accepted as the Go decoder accepts them; their physical bytes remain intact.
 pub fn decode_physical_account(bytes: &[u8]) -> Result<ConcreteAccountRecord, ConcreteReadError> {
     let rlp = exact_rlp(bytes, "account")?;
-    if !rlp.is_list() || rlp.item_count().map_err(corrupt)? != 5 {
+    if !exact_field_count(&rlp, 5) {
         return Err(corrupt("account must be a five-field RLP list"));
     }
     let nonce_bytes = field_data(&rlp, 0, "nonce")?;
@@ -128,11 +124,7 @@ pub(crate) fn empty_code_hash() -> [u8; 32] {
 }
 
 pub(crate) fn keccak256(bytes: &[u8]) -> [u8; 32] {
-    let mut output = [0_u8; 32];
-    let mut hasher = Keccak::v256();
-    hasher.update(bytes);
-    hasher.finalize(&mut output);
-    output
+    rustaxa_types::keccak256(bytes).0
 }
 
 fn exact_rlp<'a>(bytes: &'a [u8], label: &str) -> Result<Rlp<'a>, ConcreteReadError> {
@@ -144,11 +136,24 @@ fn exact_rlp<'a>(bytes: &'a [u8], label: &str) -> Result<Rlp<'a>, ConcreteReadEr
     Ok(rlp)
 }
 
+fn exact_field_count(rlp: &Rlp<'_>, count: usize) -> bool {
+    // The RLP iterator stops at a malformed suffix as well as at the list end.
+    rlp.at_with_offset(count - 1)
+        .is_ok_and(|(last, offset)| offset + last.as_raw().len() == rlp.as_raw().len())
+}
+
 fn field_data<'a>(rlp: &Rlp<'a>, index: usize, label: &str) -> Result<&'a [u8], ConcreteReadError> {
-    rlp.at(index)
-        .map_err(corrupt)?
-        .data()
-        .map_err(|error| corrupt(format!("invalid account {label}: {error}")))
+    let field = rlp.at(index).map_err(corrupt)?;
+    if !field.is_data() {
+        return Err(corrupt(format!("{label} must be an RLP byte string")));
+    }
+    let data = field.data().map_err(corrupt)?;
+    if field.as_raw().first() == Some(&0x81) && data[0] < 0x80 {
+        return Err(corrupt(format!(
+            "{label} is not a canonical RLP byte string"
+        )));
+    }
+    Ok(data)
 }
 
 fn optional_hash(bytes: &[u8], label: &str) -> Result<Option<[u8; 32]>, ConcreteReadError> {

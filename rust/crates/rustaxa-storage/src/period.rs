@@ -139,175 +139,16 @@ impl<D: DbReader + DbWriter> PeriodRepository<D> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::db::{DbIterator, DbWriter};
-    use std::collections::{BTreeMap, HashMap};
-    use std::sync::RwLock;
-
-    type MemoryColumns = HashMap<String, BTreeMap<Vec<u8>, Vec<u8>>>;
-
-    struct MockPeriodStore {
-        data: RwLock<MemoryColumns>,
-    }
-
-    enum MockBatchOp {
-        Put(Column, Vec<u8>, Vec<u8>),
-        Delete(Column, Vec<u8>),
-    }
-
-    impl MockPeriodStore {
-        fn new() -> Self {
-            MockPeriodStore {
-                data: RwLock::new(HashMap::new()),
-            }
-        }
-
-        fn put(&self, col: Column, key: &[u8], value: &[u8]) {
-            let mut data = self.data.write().unwrap();
-            let cf = data.entry(col.name().to_string()).or_default();
-            cf.insert(key.to_vec(), value.to_vec());
-        }
-
-        fn delete(&self, col: Column, key: &[u8]) {
-            let mut data = self.data.write().unwrap();
-            if let Some(cf) = data.get_mut(col.name()) {
-                cf.remove(key);
-            }
-        }
-    }
-
-    impl DbReader for MockPeriodStore {
-        type Slice<'a> = Vec<u8>;
-
-        fn exist(&self, col: Column, key: &[u8]) -> Result<bool> {
-            let data = self.data.read().unwrap();
-            if let Some(cf) = data.get(col.name()) {
-                Ok(cf.contains_key(key))
-            } else {
-                Ok(false)
-            }
-        }
-
-        fn get<'a>(&'a self, col: Column, key: &[u8]) -> Result<Option<Self::Slice<'a>>> {
-            let data = self.data.read().unwrap();
-            if let Some(cf) = data.get(col.name()) {
-                Ok(cf.get(key).cloned())
-            } else {
-                Ok(None)
-            }
-        }
-
-        fn get_at_or_before(
-            &self,
-            col: Column,
-            key: &[u8],
-        ) -> Result<Option<(Box<[u8]>, Box<[u8]>)>> {
-            let data = self.data.read().unwrap();
-            let Some(cf) = data.get(col.name()) else {
-                return Ok(None);
-            };
-            let key = key.to_vec();
-            Ok(cf
-                .range(..=key)
-                .next_back()
-                .map(|(k, v)| (k.clone().into_boxed_slice(), v.clone().into_boxed_slice())))
-        }
-
-        fn get_at_or_after(
-            &self,
-            col: Column,
-            key: &[u8],
-        ) -> Result<Option<(Box<[u8]>, Box<[u8]>)>> {
-            let data = self.data.read().unwrap();
-            let Some(cf) = data.get(col.name()) else {
-                return Ok(None);
-            };
-            let key = key.to_vec();
-            Ok(cf
-                .range(key..)
-                .next()
-                .map(|(k, v)| (k.clone().into_boxed_slice(), v.clone().into_boxed_slice())))
-        }
-
-        fn iter<'a>(&'a self, col: Column) -> DbIterator<'a> {
-            let data = self.data.read().unwrap();
-            if let Some(cf) = data.get(col.name()) {
-                let items: Vec<_> = cf
-                    .iter()
-                    .map(|(k, v)| Ok((k.clone().into_boxed_slice(), v.clone().into_boxed_slice())))
-                    .collect();
-                Box::new(items.into_iter())
-            } else {
-                Box::new(std::iter::empty())
-            }
-        }
-
-        fn iter_rev<'a>(&'a self, col: Column) -> DbIterator<'a> {
-            let data = self.data.read().unwrap();
-            if let Some(cf) = data.get(col.name()) {
-                let items: Vec<_> = cf
-                    .iter()
-                    .rev()
-                    .map(|(k, v)| Ok((k.clone().into_boxed_slice(), v.clone().into_boxed_slice())))
-                    .collect();
-                Box::new(items.into_iter())
-            } else {
-                Box::new(std::iter::empty())
-            }
-        }
-    }
-
-    impl DbWriter for MockPeriodStore {
-        type Batch = Vec<MockBatchOp>;
-
-        fn create_batch(&self) -> Self::Batch {
-            Vec::new()
-        }
-
-        fn batch_put(
-            &self,
-            batch: &mut Self::Batch,
-            col: Column,
-            key: &[u8],
-            value: &[u8],
-        ) -> Result<()> {
-            batch.push(MockBatchOp::Put(col, key.to_vec(), value.to_vec()));
-            Ok(())
-        }
-
-        fn batch_delete(&self, batch: &mut Self::Batch, col: Column, key: &[u8]) -> Result<()> {
-            batch.push(MockBatchOp::Delete(col, key.to_vec()));
-            Ok(())
-        }
-
-        fn commit_batch(&self, batch: Self::Batch) -> Result<()> {
-            for op in batch {
-                match op {
-                    MockBatchOp::Put(col, key, value) => self.put(col, &key, &value),
-                    MockBatchOp::Delete(col, key) => self.delete(col, &key),
-                }
-            }
-            Ok(())
-        }
-
-        fn put(&self, col: Column, key: &[u8], value: &[u8]) -> Result<()> {
-            MockPeriodStore::put(self, col, key, value);
-            Ok(())
-        }
-
-        fn delete(&self, col: Column, key: &[u8]) -> Result<()> {
-            MockPeriodStore::delete(self, col, key);
-            Ok(())
-        }
-    }
+    use crate::test_backend::MemoryStore;
 
     #[test]
     fn test_period_data_raw_found() {
-        let db = Arc::new(MockPeriodStore::new());
+        let db = Arc::new(MemoryStore::default());
         let repo = PeriodRepository::new(db.clone());
 
         let period = 77u64;
         let expected = vec![0xC1, 0xAA, 0xBB];
-        db.put(Column::PeriodData, &period.to_le_bytes(), &expected);
+        db.seed(Column::PeriodData, &period.to_le_bytes(), &expected);
 
         let result = repo.data_raw(period).unwrap();
         assert_eq!(result, expected);
@@ -315,7 +156,7 @@ mod tests {
 
     #[test]
     fn test_period_data_raw_missing() {
-        let db = Arc::new(MockPeriodStore::new());
+        let db = Arc::new(MemoryStore::default());
         let repo = PeriodRepository::new(db);
 
         let result = repo.data_raw(11).unwrap();
@@ -324,7 +165,7 @@ mod tests {
 
     #[test]
     fn test_period_data_batch_write_waits_for_commit() {
-        let db = Arc::new(MockPeriodStore::new());
+        let db = Arc::new(MemoryStore::default());
         let repo = PeriodRepository::new(db.clone());
         let period = 78u64;
 
@@ -341,12 +182,12 @@ mod tests {
 
     #[test]
     fn test_block_receipt_found() {
-        let db = Arc::new(MockPeriodStore::new());
+        let db = Arc::new(MemoryStore::default());
         let repo = PeriodRepository::new(db.clone());
 
         let period = 88u64;
         let expected = vec![0xC2, 0xAA, 0xBB];
-        db.put(
+        db.seed(
             Column::FinalChainReceiptByPeriod,
             &period.to_le_bytes(),
             &expected,
@@ -358,7 +199,7 @@ mod tests {
 
     #[test]
     fn test_block_receipt_missing() {
-        let db = Arc::new(MockPeriodStore::new());
+        let db = Arc::new(MemoryStore::default());
         let repo = PeriodRepository::new(db);
 
         let result = repo.receipt(12).unwrap();
@@ -367,25 +208,23 @@ mod tests {
 
     #[test]
     fn test_mock_period_store_exist() {
-        let db = MockPeriodStore::new();
-        let hash = H256::from_low_u64_be(3);
+        let db = MemoryStore::default();
+        let key = 3u64.to_le_bytes();
 
-        assert!(!db.exist(Column::PeriodData, hash.as_bytes()).unwrap());
-
-        db.put(Column::PeriodData, hash.as_bytes(), &[0xAA]);
-
-        assert!(db.exist(Column::PeriodData, hash.as_bytes()).unwrap());
-        assert!(!db.exist(Column::PbftBlockPeriod, hash.as_bytes()).unwrap());
+        assert!(!db.exist(Column::PeriodData, &key).unwrap());
+        db.seed(Column::PeriodData, &key, &[0xAA]);
+        assert!(db.exist(Column::PeriodData, &key).unwrap());
+        assert!(!db.exist(Column::PbftBlockPeriod, &key).unwrap());
     }
 
     #[test]
     fn test_period_from_pbft_hash_found() {
-        let db = Arc::new(MockPeriodStore::new());
+        let db = Arc::new(MemoryStore::default());
         let repo = PeriodRepository::new(db.clone());
 
         let hash = H256::from_low_u64_be(42);
         let period = 1234u64;
-        db.put(
+        db.seed(
             Column::PbftBlockPeriod,
             hash.as_bytes(),
             &period.to_le_bytes(),
@@ -397,7 +236,7 @@ mod tests {
 
     #[test]
     fn test_period_from_pbft_hash_missing() {
-        let db = Arc::new(MockPeriodStore::new());
+        let db = Arc::new(MemoryStore::default());
         let repo = PeriodRepository::new(db);
 
         let result = repo.by_pbft_hash(H256::from_low_u64_be(1)).unwrap();
@@ -406,7 +245,7 @@ mod tests {
 
     #[test]
     fn test_pbft_period_batch_write_waits_for_commit() {
-        let db = Arc::new(MockPeriodStore::new());
+        let db = Arc::new(MemoryStore::default());
         let repo = PeriodRepository::new(db.clone());
         let hash = H256::from_low_u64_be(43);
 
@@ -423,11 +262,11 @@ mod tests {
 
     #[test]
     fn test_period_from_pbft_hash_invalid_length() {
-        let db = Arc::new(MockPeriodStore::new());
+        let db = Arc::new(MemoryStore::default());
         let repo = PeriodRepository::new(db.clone());
 
         let hash = H256::from_low_u64_be(2);
-        db.put(Column::PbftBlockPeriod, hash.as_bytes(), &[1, 2, 3]);
+        db.seed(Column::PbftBlockPeriod, hash.as_bytes(), &[1, 2, 3]);
 
         let err = repo.by_pbft_hash(hash).unwrap_err().to_string();
         assert!(err.contains("Invalid pbft_block_period value size"));

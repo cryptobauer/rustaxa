@@ -198,13 +198,9 @@ impl FinalChain {
                     !publication.transaction_rlp.is_empty(),
                     "FINAL_CHAIN_EVM_PUBLICATION_SYSTEM_TRANSACTION_PAYLOAD_MISSING"
                 );
-                use tiny_keccak::{Hasher, Keccak};
-                let mut hasher = Keccak::v256();
-                hasher.update(&publication.transaction_rlp);
-                let mut canonical_hash = [0u8; 32];
-                hasher.finalize(&mut canonical_hash);
                 anyhow::ensure!(
-                    canonical_hash == publication.transaction_hash,
+                    rustaxa_types::keccak256(&publication.transaction_rlp).0
+                        == publication.transaction_hash,
                     "FINAL_CHAIN_EVM_PUBLICATION_SYSTEM_TRANSACTION_HASH_MISMATCH"
                 );
             }

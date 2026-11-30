@@ -24,7 +24,7 @@ pub(super) fn report(storage: &Storage) -> Result<()> {
         recovery.target_anchor_level,
         &recovery.blocks_by_level,
         &all_nonfinalized,
-    );
+    )?;
     sortition::report(
         storage,
         recovery.target_anchor,
@@ -37,7 +37,7 @@ pub(super) fn report(storage: &Storage) -> Result<()> {
         chain.last_period,
         chain.last_anchor,
         &chain.target_anchors,
-        &recovery.nonfinalized,
+        &recovery.blocks_by_level,
     )?;
     summary::report(storage, &chain, recovery.total_nonfinalized, &levels)?;
     producers::report(

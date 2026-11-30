@@ -179,3 +179,15 @@ fn oversized_prior_value_is_refused_before_retention() {
         .unwrap();
     assert_eq!(prior.as_ref().len(), MAX_BYTES + 1);
 }
+
+#[test]
+fn decoded_numeric_primary_keys_require_eight_bytes() {
+    let mut encoded = RlpStream::new_list(1);
+    encoded
+        .begin_list(4)
+        .append(&Column::PeriodData.name())
+        .append(&[1u8].as_slice())
+        .begin_list(0)
+        .begin_list(0);
+    assert!(CertifiedPrimaryPlan::decode(&encoded.out()).is_err());
+}

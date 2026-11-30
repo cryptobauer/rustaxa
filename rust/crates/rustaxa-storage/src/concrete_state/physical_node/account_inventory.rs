@@ -39,7 +39,7 @@ pub(crate) fn inventory_account_trie<S: PhysicalTrieStore>(
     let canonical = context.node(&raw, &[], 0)?;
     if keccak256(&canonical) != root {
         return Err(
-            ConcreteReadError::Corrupt("physical storage trie root hash mismatch".into()).into(),
+            ConcreteReadError::Corrupt("physical account trie root hash mismatch".into()).into(),
         );
     }
     Ok(AccountInventory {

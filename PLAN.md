@@ -260,6 +260,8 @@ storage bridge tests. Verify current-head RPC through the running Rust-enabled n
   and its rebuild request reports `PRODUCTION_EXISTING_STATE_REQUIRED`.
   Track its rebuild assertions separately from fresh-startup acceptance. [Native rebuild fixture](tests/rust/consensus/test_concrete_root_rebuild.cpp)
 
+Use the [Rust crate review inventory](doc/rust_crate_review_inventory.md) for the crate-by-crate source review.
+
 Track new consensus work by the affected behavior, named client, or approved ownership change. Follow the [second-pass cleanup backlog](doc/rewrite_cleanup_backlog.md) for active cleanup work and the [first cleanup closeout](doc/rewrite_cleanup_plan.md) for baseline results.
 
 Two Rust build proposals remain open from the storage work. Evaluate link-time optimization and the RocksDB

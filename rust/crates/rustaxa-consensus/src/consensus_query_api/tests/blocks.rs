@@ -322,3 +322,47 @@ fn query_api_reads_finalized_dag_block_views_from_period_data() {
     drop(storage);
     let _ = std::fs::remove_dir_all(path);
 }
+
+#[test]
+fn empty_bloom_row_supports_lookup_and_publication_after_reopen() {
+    use rustaxa_storage::{Column, FinalChainBlockPublication, FinalChainLogBloomIndexUpdate};
+
+    let (path, storage) = test_storage("empty_bloom");
+    let chunk = final_chain_log_bloom_chunk_id(1, 0).unwrap();
+    let mut batch = storage.create_write_batch();
+    storage
+        .batch_put_raw(
+            &mut batch,
+            Column::FinalChainLogBloomsIndex,
+            chunk.as_bytes(),
+            &[],
+        )
+        .unwrap();
+    storage.commit_write_batch_with_sync(batch, true).unwrap();
+    drop(storage);
+
+    let storage = Arc::new(Storage::open_existing(Config::new(path.clone())).unwrap());
+    let api = ConsensusQueryApi::new(storage.clone());
+    let mut query = [0; 256];
+    query[0] = 1;
+    assert!(
+        api.final_chain_blocks_with_bloom(query, 0, 4)
+            .unwrap()
+            .is_empty()
+    );
+
+    storage
+        .final_chain()
+        .write_block(FinalChainBlockPublication {
+            log_bloom_index_update: Some(FinalChainLogBloomIndexUpdate {
+                block_number: 3,
+                bloom: &query.into(),
+            }),
+            ..FinalChainBlockPublication::new(3, H256::zero(), &stored_header_rlp(), &[])
+        })
+        .unwrap();
+    assert_eq!(api.final_chain_blocks_with_bloom(query, 0, 4).unwrap(), [3]);
+    drop(api);
+    drop(storage);
+    std::fs::remove_dir_all(path).unwrap();
+}

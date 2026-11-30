@@ -7,7 +7,7 @@
 
 use anyhow::{Context, Result};
 use ethereum_types::H256;
-use rustaxa_storage::{StatusField, Storage, StorageWriteBatch};
+use rustaxa_storage::{StatusField, Storage, StorageWriteBatch, StoredTransactionLocation};
 
 /// Stored transaction lookup missed every storage source.
 pub const STORED_TRANSACTION_SOURCE_MISSING: u8 = 0;
@@ -218,64 +218,77 @@ pub fn load_stored_transactions(
     storage: &Storage,
     requests: Vec<StoredTransactionLookupRequest>,
 ) -> Result<Vec<StoredTransactionLookup>> {
+    requests
+        .into_iter()
+        .map(|request| load_stored_transaction(storage, request).map(|(lookup, _)| lookup))
+        .collect()
+}
+
+/// Adds the finalized location when the payload lookup had to read the index.
+/// A pending payload takes precedence and skips the location read.
+pub(crate) fn load_stored_transaction(
+    storage: &Storage,
+    request: StoredTransactionLookupRequest,
+) -> Result<(StoredTransactionLookup, Option<StoredTransactionLocation>)> {
     let transaction = storage.transaction();
-    let mut out = Vec::with_capacity(requests.len());
-
-    for request in requests {
-        let (tx_rlp, source) = if let Some(tx_rlp) = transaction
-            .rlp(request.hash)
-            .context("TRANSACTION_MANAGER_STORED_LOOKUP_PENDING")?
-        {
-            (Some(tx_rlp), STORED_TRANSACTION_SOURCE_PENDING)
-        } else if let Some(location_rlp) = transaction
-            .location_rlp(request.hash)
-            .context("TRANSACTION_MANAGER_STORED_LOOKUP_LOCATION")?
-        {
-            let location = rlp::Rlp::new(&location_rlp);
-            let period = location
-                .val_at::<u64>(0)
-                .context("TRANSACTION_MANAGER_STORED_LOOKUP_LOCATION_PERIOD")?;
-            let position = location
-                .val_at::<u32>(1)
-                .context("TRANSACTION_MANAGER_STORED_LOOKUP_LOCATION_POSITION")?;
-            let is_system = location
-                .item_count()
-                .context("TRANSACTION_MANAGER_STORED_LOOKUP_LOCATION_SHAPE")?
-                == 3
-                && location
-                    .val_at::<bool>(2)
-                    .context("TRANSACTION_MANAGER_STORED_LOOKUP_LOCATION_SYSTEM_FLAG")?;
-
-            let tx_rlp = if is_system {
-                transaction
-                    .system_rlp(request.hash)
-                    .context("TRANSACTION_MANAGER_STORED_LOOKUP_SYSTEM")?
-                    .map(|tx_rlp| (tx_rlp, STORED_TRANSACTION_SOURCE_FINALIZED_SYSTEM))
-            } else {
-                transaction
-                    .by_period_position_rlp(period, position)
-                    .context("TRANSACTION_MANAGER_STORED_LOOKUP_FINALIZED")?
-                    .map(|tx_rlp| (tx_rlp, STORED_TRANSACTION_SOURCE_FINALIZED_REGULAR))
-            };
-
-            match tx_rlp {
-                Some((tx_rlp, source)) => (Some(tx_rlp), source),
-                None => (None, STORED_TRANSACTION_SOURCE_MISSING),
-            }
+    let mut location = None;
+    let (tx_rlp, source) = if let Some(tx_rlp) = transaction
+        .rlp(request.hash)
+        .context("TRANSACTION_MANAGER_STORED_LOOKUP_PENDING")?
+    {
+        (Some(tx_rlp), STORED_TRANSACTION_SOURCE_PENDING)
+    } else if let Some(location_rlp) = transaction
+        .location_rlp(request.hash)
+        .context("TRANSACTION_MANAGER_STORED_LOOKUP_LOCATION")?
+    {
+        let decoded = decode_location(&location_rlp, "TRANSACTION_MANAGER_STORED_LOOKUP_LOCATION")?;
+        let StoredTransactionLocation {
+            period,
+            position,
+            is_system,
+        } = decoded;
+        location = Some(decoded);
+        let tx_rlp = if is_system {
+            transaction
+                .system_rlp(request.hash)
+                .context("TRANSACTION_MANAGER_STORED_LOOKUP_SYSTEM")?
+                .map(|tx_rlp| (tx_rlp, STORED_TRANSACTION_SOURCE_FINALIZED_SYSTEM))
         } else {
-            (None, STORED_TRANSACTION_SOURCE_MISSING)
+            transaction
+                .by_period_position_rlp(period, position)
+                .context("TRANSACTION_MANAGER_STORED_LOOKUP_FINALIZED")?
+                .map(|tx_rlp| (tx_rlp, STORED_TRANSACTION_SOURCE_FINALIZED_REGULAR))
         };
 
-        out.push(StoredTransactionLookup {
+        match tx_rlp {
+            Some((tx_rlp, source)) => (Some(tx_rlp), source),
+            None => (None, STORED_TRANSACTION_SOURCE_MISSING),
+        }
+    } else {
+        (None, STORED_TRANSACTION_SOURCE_MISSING)
+    };
+
+    Ok((
+        StoredTransactionLookup {
             input_index: request.input_index,
             hash: request.hash,
             found: tx_rlp.is_some(),
             source,
             tx_rlp: tx_rlp.unwrap_or_default(),
-        });
-    }
+        },
+        location,
+    ))
+}
 
-    Ok(out)
+/// Preserves each caller's error label for the first invalid field.
+pub(crate) fn decode_location(
+    bytes: &[u8],
+    context: &'static str,
+) -> Result<StoredTransactionLocation> {
+    StoredTransactionLocation::decode(bytes).map_err(|error| {
+        let label = format!("{context}_{}", error.field);
+        anyhow::Error::new(error.source).context(label)
+    })
 }
 
 /// Loads non-finalized restart rows and removes stale finalized duplicates.

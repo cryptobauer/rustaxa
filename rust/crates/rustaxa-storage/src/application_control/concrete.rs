@@ -158,9 +158,8 @@ impl ApplicationConcreteState {
         let lifecycle = lifecycle
             .as_ref()
             .ok_or_else(|| anyhow::anyhow!("APPLICATION_CONCRETE_REOPEN_REQUIRED"))?;
-        let observation = lifecycle.observation()?;
         ensure!(
-            observation.committed == committed && observation.pending_marker_rlp.is_empty(),
+            lifecycle.clean_committed_identity()? == committed,
             "APPLICATION_CONCRETE_COMMITTED_IDENTITY_CHANGED"
         );
         read(&lifecycle.open_retained_checkpoint(requested)?)

@@ -250,3 +250,6 @@ mod retained_accounts;
 mod retained_storage;
 
 mod application;
+
+#[cfg(feature = "production_integration_test")]
+mod publication_recovery;

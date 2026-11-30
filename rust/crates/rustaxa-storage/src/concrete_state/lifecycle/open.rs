@@ -201,15 +201,7 @@ fn load_lifecycle(
     expected_chain_id: [u8; 32],
     expected_committed: Option<ConcreteStateIdentity>,
 ) -> Result<LoadedLifecycle, ConcreteReadError> {
-    load_lifecycle_with(|key| db.get(key), expected_chain_id, expected_committed)
-}
-
-pub(super) fn load_lifecycle_with(
-    get: impl Fn(&[u8]) -> Result<Option<Vec<u8>>, rocksdb::Error>,
-    expected_chain_id: [u8; 32],
-    expected_committed: Option<ConcreteStateIdentity>,
-) -> Result<LoadedLifecycle, ConcreteReadError> {
-    let descriptor_rlp = required_default(&get, DESCRIPTOR_KEY, "descriptor")?;
+    let descriptor_rlp = required_default(db, DESCRIPTOR_KEY, "descriptor")?;
     let committed = decode_descriptor(&descriptor_rlp)?;
     if encode_descriptor(committed) != descriptor_rlp {
         return Err(corrupt(
@@ -225,7 +217,7 @@ pub(super) fn load_lifecycle_with(
         });
     }
 
-    let provenance_rlp = required_default(&get, PROVENANCE_KEY, "provenance")?;
+    let provenance_rlp = required_default(db, PROVENANCE_KEY, "provenance")?;
     let provenance = decode_concrete_state_provenance(&provenance_rlp).map_err(corrupt)?;
     if provenance.identity.chain_id != expected_chain_id {
         return Err(corrupt("concrete lifecycle chain identity mismatch"));
@@ -236,13 +228,13 @@ pub(super) fn load_lifecycle_with(
         ));
     }
 
-    let catalog_rlp = required_default(&get, CATALOG_KEY, "storage catalog")?;
+    let catalog_rlp = required_default(db, CATALOG_KEY, "storage catalog")?;
     let catalog = decode_concrete_storage_catalog(&catalog_rlp).map_err(corrupt)?;
     if concrete_storage_slot_catalog_hash(catalog.iter().copied()) != provenance.catalog_hash {
         return Err(corrupt("concrete lifecycle storage catalog hash mismatch"));
     }
 
-    let (pending, pending_rlp) = match get(PENDING_KEY).map_err(io)? {
+    let (pending, pending_rlp) = match db.get(PENDING_KEY).map_err(io)? {
         None => (None, Vec::new()),
         Some(bytes) => {
             let marker = decode_concrete_execution_marker(&bytes).map_err(corrupt)?;
@@ -262,12 +254,8 @@ pub(super) fn load_lifecycle_with(
     })
 }
 
-fn required_default(
-    get: &impl Fn(&[u8]) -> Result<Option<Vec<u8>>, rocksdb::Error>,
-    key: &[u8],
-    label: &str,
-) -> Result<Vec<u8>, ConcreteReadError> {
-    get(key)
+fn required_default(db: &DB, key: &[u8], label: &str) -> Result<Vec<u8>, ConcreteReadError> {
+    db.get(key)
         .map_err(io)?
         .ok_or_else(|| corrupt(format!("concrete lifecycle {label} is missing")))
 }

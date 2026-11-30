@@ -274,20 +274,7 @@ impl PersistedApiFixture {
             .unwrap();
         let next = prepared.next_identity();
         assert_ne!(next.state_root, original.identity.state_root);
-        writer.persist_contents(&prepared).unwrap();
-        drop(writer);
-        let db = rocksdb::DB::open_cf(
-            &rocksdb::Options::default(),
-            &self.0,
-            ["1", "2", "3", "4", "5", "6", "7", "8"],
-        )
-        .unwrap();
-        let mut descriptor = rlp::RlpStream::new_list(2);
-        descriptor.append(&next.period.as_u64());
-        descriptor.append(&next.state_root.as_slice());
-        db.put(b"last_committed_descriptor", descriptor.out())
-            .unwrap();
-        db.flush().unwrap();
+        writer.commit_reference_fixture(prepared).unwrap();
         next
     }
 

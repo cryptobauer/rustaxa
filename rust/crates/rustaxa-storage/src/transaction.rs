@@ -8,6 +8,57 @@ use crate::db::{DbReader, DbWriter};
 
 const TRANSACTIONS_POS_IN_PERIOD_DATA: usize = 3;
 
+/// Location of a finalized transaction in the legacy `trx_period` index.
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+pub struct StoredTransactionLocation {
+    /// Finalized period containing the transaction.
+    pub period: u64,
+    /// Transaction position within that period.
+    pub position: u32,
+    /// True when the payload is stored in the system transaction column.
+    pub is_system: bool,
+}
+
+/// Identifies the first invalid field in a legacy transaction location.
+#[derive(Debug, thiserror::Error)]
+#[error("{field}: {source}")]
+pub struct TransactionLocationError {
+    /// Stable field name used in caller-specific error messages.
+    pub field: &'static str,
+    /// Original RLP error for the invalid field.
+    #[source]
+    pub source: rlp::DecoderError,
+}
+
+impl StoredTransactionLocation {
+    /// Reads period and position first. Only a three-item list carries a flag.
+    pub fn decode(bytes: &[u8]) -> Result<Self, TransactionLocationError> {
+        let location = rlp::Rlp::new(bytes);
+        let field_error = |field| move |source| TransactionLocationError { field, source };
+        let period = location.val_at(0).map_err(field_error("PERIOD"))?;
+        let position = location.val_at(1).map_err(field_error("POSITION"))?;
+        let is_system = location.item_count().map_err(field_error("SHAPE"))? == 3
+            && location.val_at(2).map_err(field_error("SYSTEM_FLAG"))?;
+        Ok(Self {
+            period,
+            position,
+            is_system,
+        })
+    }
+}
+
+impl rlp::Encodable for StoredTransactionLocation {
+    /// Writes the legacy two-field location, with a third field for a system transaction.
+    fn rlp_append(&self, stream: &mut rlp::RlpStream) {
+        stream.begin_list(2 + usize::from(self.is_system));
+        stream.append(&self.period);
+        stream.append(&self.position);
+        if self.is_system {
+            stream.append(&true);
+        }
+    }
+}
+
 pub struct TransactionRepository<D: DbReader> {
     db: Arc<D>,
 }
@@ -220,17 +271,16 @@ impl<D: DbReader + DbWriter> TransactionRepository<D> {
         position: u32,
         is_system: bool,
     ) -> Result<()> {
-        let mut stream = rlp::RlpStream::new_list(2 + usize::from(is_system));
-        stream.append(&period);
-        stream.append(&position);
-        if is_system {
-            stream.append(&is_system);
-        }
+        let location = StoredTransactionLocation {
+            period,
+            position,
+            is_system,
+        };
 
         self.db.put(
             Column::TrxPeriod,
             trx_hash.as_bytes(),
-            stream.out().as_ref(),
+            &rlp::encode(&location),
         )
     }
 
@@ -258,18 +308,17 @@ impl<D: DbReader + DbWriter> TransactionRepository<D> {
         position: u32,
         is_system: bool,
     ) -> Result<()> {
-        let mut stream = rlp::RlpStream::new_list(2 + usize::from(is_system));
-        stream.append(&period);
-        stream.append(&position);
-        if is_system {
-            stream.append(&is_system);
-        }
+        let location = StoredTransactionLocation {
+            period,
+            position,
+            is_system,
+        };
 
         self.db.batch_put(
             batch,
             Column::TrxPeriod,
             trx_hash.as_bytes(),
-            stream.out().as_ref(),
+            &rlp::encode(&location),
         )
     }
 

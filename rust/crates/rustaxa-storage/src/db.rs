@@ -27,7 +27,6 @@ use crate::PeriodRepository;
 use crate::PillarRepository;
 use crate::StorageError;
 use crate::TransactionRepository;
-use tiny_keccak::{Hasher, Keccak};
 
 mod prune;
 mod rocks_backend;
@@ -266,7 +265,7 @@ impl Storage {
         opts.create_missing_column_families(config.create_missing_column_families);
         opts.set_compression_type(config.compression);
         opts.set_max_total_wal_size(config.max_total_wal_size);
-        opts.set_write_buffer_size(config.db_write_buffer_size);
+        opts.set_db_write_buffer_size(config.db_write_buffer_size);
         opts.set_max_open_files(config.max_open_files);
 
         let descriptors = || {
@@ -436,6 +435,8 @@ impl Storage {
         let handle = self.db.raw.cf_handle(col.name()).ok_or_else(|| {
             StorageError::Config(format!("Missing column family: {}", col.name()))
         })?;
+        col.validate_key(from)?;
+        col.validate_key(to)?;
         batch.delete_range_cf(&handle, from, to);
         Ok(())
     }

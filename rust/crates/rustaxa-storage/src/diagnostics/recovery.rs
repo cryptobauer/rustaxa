@@ -8,7 +8,6 @@ pub(super) type BlocksByLevel = BTreeMap<u64, Vec<(H256, rustaxa_types::DagBlock
 pub(super) type BlocksByHash<'a> = HashMap<H256, &'a rustaxa_types::DagBlock>;
 
 pub(super) struct DagRecovery {
-    pub(super) nonfinalized: BTreeMap<u64, Vec<Vec<u8>>>,
     pub(super) total_nonfinalized: usize,
     pub(super) target_anchor: H256,
     pub(super) target_anchor_level: u64,
@@ -22,69 +21,54 @@ pub(super) fn report(
 ) -> Result<DagRecovery> {
     println!();
     print_section("6. NON-FINALIZED DAG BLOCKS");
-    let nonfinalized = storage.dag().non_finalized()?;
-    let total_nonfinalized: usize = nonfinalized.values().map(|v| v.len()).sum();
+    // The chain report lists candidate anchors in ascending hash order.
+    let target_anchor = target_anchors.first().copied().unwrap_or_default();
+    let mut target_anchor_level = 0;
+    let mut blocks_by_level = BlocksByLevel::new();
+    for row in storage.iter(Column::DagBlocks) {
+        let (key, value) = row?;
+        let hash = H256(
+            key.as_ref()
+                .try_into()
+                .context("invalid non-finalized DAG block key")?,
+        );
+        let block = rustaxa_types::DagBlock::try_from(
+            rustaxa_types::codec::rlp::dag::DagBlockRlp::new(&value),
+        )
+        .with_context(|| format!("invalid non-finalized DAG block {hash:?}"))?;
+        if hash == target_anchor {
+            target_anchor_level = block.level;
+        }
+        blocks_by_level
+            .entry(block.level)
+            .or_default()
+            .push((hash, block));
+    }
+    let total_nonfinalized = blocks_by_level.values().map(Vec::len).sum();
     println!("  Total non-finalized DAG blocks: {total_nonfinalized}");
-    if !nonfinalized.is_empty() {
-        let min_level = *nonfinalized.keys().next().unwrap();
-        let max_level = *nonfinalized.keys().last().unwrap();
+    if let (Some((min_level, _)), Some((max_level, _))) = (
+        blocks_by_level.first_key_value(),
+        blocks_by_level.last_key_value(),
+    ) {
         println!("  Level range: {min_level} .. {max_level}");
-        println!("  Number of levels with blocks: {}", nonfinalized.len());
-
-        let levels: Vec<_> = nonfinalized.keys().copied().collect();
-        let show_start = if levels.len() > 10 {
-            levels.len() - 10
-        } else {
-            0
-        };
+        println!("  Number of levels with blocks: {}", blocks_by_level.len());
         println!("  Recent levels:");
-        for &lvl in &levels[show_start..] {
-            let blocks = &nonfinalized[&lvl];
-            println!("    Level {lvl}: {} blocks", blocks.len());
+        for (level, blocks) in blocks_by_level
+            .iter()
+            .skip(blocks_by_level.len().saturating_sub(10))
+        {
+            println!("    Level {level}: {} blocks", blocks.len());
         }
     }
-
-    // Determine the last mapping boundary level
     let last_mapping_level = find_last_mapping_level(storage, last_period)?;
     println!(
-        "  Last proposal_period_levels_map boundary: level {} → period {last_period}",
-        last_mapping_level
+        "  Last proposal_period_levels_map boundary: level {last_mapping_level} → period {last_period}"
     );
-
     println!();
     print_section("6b. RECOVERY SIMULATION (recoverDag)");
-    // Simulate what recoverDag would do for each non-finalized block.
-    // getNonfinalizedDagBlocks iterates the dag_blocks column by hash key, groups by level.
-    // We need to iterate raw to get the hash keys in their actual DB order.
-    let target_anchor = if target_anchors.is_empty() {
-        H256::zero()
-    } else {
-        target_anchors[0]
-    };
-    let mut target_anchor_level = 0u64;
-
-    // Build a map: level → [(hash, DagBlock)] in hash-key iteration order
-    let mut blocks_by_level: std::collections::BTreeMap<u64, Vec<(H256, rustaxa_types::DagBlock)>> =
-        std::collections::BTreeMap::new();
-    for res in storage.iter(Column::DagBlocks) {
-        let (key, value) = res?;
-        let hash = H256::from_slice(&key);
-        match rustaxa_types::DagBlock::try_from(rustaxa_types::codec::rlp::dag::DagBlockRlp::new(
-            &value,
-        )) {
-            Ok(block) => {
-                if hash == target_anchor {
-                    target_anchor_level = block.level;
-                }
-                blocks_by_level
-                    .entry(block.level)
-                    .or_default()
-                    .push((hash, block));
-            }
-            Err(e) => eprintln!("  [debug] Failed to decode block {hash:?}: {e}"),
-        }
+    if target_anchors.len() > 1 {
+        println!("  Detailed analysis uses the lowest proposed anchor hash: {target_anchor:?}");
     }
-
     if !target_anchor.is_zero() && target_anchor_level > 0 {
         println!("  Target anchor {target_anchor:?}");
         println!("  Target anchor level: {target_anchor_level}");
@@ -101,14 +85,14 @@ pub(super) fn report(
                 let marker = if is_target { " ← TARGET ANCHOR" } else { "" };
 
                 // recoverDag check 1: is block "actually finalized"?
-                let period_entry = storage.dag().period(*hash);
+                let period_entry = storage.dag().period_optional(*hash)?;
                 let finalized_status = match &period_entry {
-                    Ok((p, _)) => format!("⚠ FINALIZED in period {p} (causes break!)"),
-                    Err(_) => "non-finalized ✓".to_string(),
+                    Some((p, _)) => format!("⚠ FINALIZED in period {p} (causes break!)"),
+                    None => "non-finalized ✓".to_string(),
                 };
 
                 // recoverDag check 2: proposal period exists? (uses Seek = first key >= level)
-                let proposal_period = get_proposal_period_seek(storage, block.level)?;
+                let proposal_period = storage.dag().proposal_period_at_level(block.level)?;
                 let pp_status = match proposal_period {
                     Some(pp) => format!("period {pp} ✓"),
                     None => "⚠ NO MAPPING (causes assert+break!)".to_string(),
@@ -171,7 +155,7 @@ pub(super) fn report(
 
         for (i, (hash, _block)) in blocks.iter().enumerate() {
             // Check 1: finalized?
-            if let Ok((p, _)) = storage.dag().period(*hash) {
+            if let Some((p, _)) = storage.dag().period_optional(*hash)? {
                 would_break = true;
                 break_reason = format!(
                     "block [{i}] {short} is finalized in period {p}",
@@ -181,7 +165,7 @@ pub(super) fn report(
                 break;
             }
             // Check 2: proposal period? (uses Seek = first key >= level, matching C++)
-            match get_proposal_period_seek(storage, *lvl)? {
+            match storage.dag().proposal_period_at_level(*lvl)? {
                 Some(_) => {} // OK
                 None => {
                     would_break = true;
@@ -218,12 +202,12 @@ pub(super) fn report(
             );
         } else if has_target {
             println!(
-                "    Level {lvl}: {count} blocks — ✓ all pass, target anchor included",
+                "    Level {lvl}: {count} blocks — finalized-index and proposal-period checks pass for the target anchor and its level",
                 count = blocks.len()
             );
         } else {
             println!(
-                "    Level {lvl}: {count} blocks — ✓ all pass",
+                "    Level {lvl}: {count} blocks — finalized-index and proposal-period checks pass",
                 count = blocks.len()
             );
         }
@@ -242,7 +226,6 @@ pub(super) fn report(
     }
 
     Ok(DagRecovery {
-        nonfinalized,
         total_nonfinalized,
         target_anchor,
         target_anchor_level,
@@ -257,7 +240,7 @@ pub(super) fn report_pivot(
     target_anchor_level: u64,
     blocks_by_level: &BlocksByLevel,
     all_nonfinalized: &BlocksByHash<'_>,
-) {
+) -> Result<()> {
     println!();
     print_section("6c. PIVOT CHAIN & pivotAndTipsAvailable ANALYSIS");
     // recoverDag() calls pivotAndTipsAvailable(blk) which needs the pivot and all tips
@@ -286,7 +269,7 @@ pub(super) fn report_pivot(
                     let pivot = b.pivot;
                     let _tips_count = b.tips.len();
                     let in_nonfinalized = all_nonfinalized.contains_key(&pivot);
-                    let in_finalized = storage.dag().period(pivot).is_ok();
+                    let in_finalized = storage.dag().period_optional(pivot)?.is_some();
                     let pivot_status = if pivot.is_zero() {
                         "genesis/null".to_string()
                     } else if in_nonfinalized {
@@ -304,7 +287,7 @@ pub(super) fn report_pivot(
                     // Check tips too
                     for (ti, tip) in b.tips.iter().enumerate() {
                         let tip_in_nf = all_nonfinalized.contains_key(tip);
-                        let tip_in_f = storage.dag().period(*tip).is_ok();
+                        let tip_in_f = storage.dag().period_optional(*tip)?.is_some();
                         let tip_status = if tip_in_nf {
                             "non-finalized ✓"
                         } else if tip_in_f {
@@ -324,7 +307,7 @@ pub(super) fn report_pivot(
                 }
                 None => {
                     // Not in non-finalized, check finalized
-                    let in_finalized = storage.dag().period(current).is_ok();
+                    let in_finalized = storage.dag().period_optional(current)?.is_some();
                     if in_finalized {
                         println!(
                             "    [{depth}] {current:?} → finalized ✓ (chain ends in finalized data)"
@@ -357,7 +340,7 @@ pub(super) fn report_pivot(
             .unwrap_or(H256::zero());
         if !target_pivot.is_zero() {
             let pivot_in_nonfinalized = all_nonfinalized.contains_key(&target_pivot);
-            let pivot_in_finalized = storage.dag().period(target_pivot).is_ok();
+            let pivot_in_finalized = storage.dag().period_optional(target_pivot)?.is_some();
             // Check the pivot's level — it must be processed BEFORE the target anchor's level
             let pivot_level = all_nonfinalized.get(&target_pivot).map(|b| b.level);
             println!("  Target anchor pivot: {target_pivot:?}");
@@ -380,4 +363,5 @@ pub(super) fn report_pivot(
             }
         }
     }
+    Ok(())
 }

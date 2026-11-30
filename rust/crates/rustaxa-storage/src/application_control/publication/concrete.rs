@@ -47,12 +47,13 @@ impl ApplicationConcreteState {
         let approval = concrete.approval();
         let intent = CertifiedPublicationIntent {
             binding,
-            prior: concrete.prior().clone(),
+            prior: decode_concrete_state_provenance(&concrete.prior().provenance_rlp)?,
             marker: approval.marker_rlp.clone(),
             provenance: approval.provenance_rlp.clone(),
-            catalog: approval.catalog_rlp.clone(),
+            legacy_catalogs: None,
             primary,
         };
+        ensure!(intent.binding.len() <= MAX_BYTES, "CERTIFIED_INTENT_BYTES");
         let encoded = intent.encode();
         CertifiedPublicationIntent::decode(&encoded)?;
         drop(intent.primary.batch(&self.owner.storage)?);
@@ -102,7 +103,7 @@ impl ApplicationConcreteState {
                 .as_ref()
                 .ok_or_else(|| anyhow::anyhow!("APPLICATION_CONCRETE_REOPEN_REQUIRED"))?
                 .observation()?
-                == prepared.intent.prior,
+                == *prepared.concrete.prior(),
             "CERTIFIED_STATE_CONCRETE_CHANGED"
         );
         let raw = prepared.intent.encode();
@@ -143,8 +144,7 @@ impl ApplicationConcreteState {
             let (successor, committed) = owned.commit_certified_retaining(prepared.concrete)?;
             ensure!(
                 committed.committed == prepared.intent.next_identity()?
-                    && committed.provenance_rlp == prepared.intent.provenance
-                    && committed.catalog_rlp == prepared.intent.catalog,
+                    && committed.provenance_rlp == prepared.intent.provenance,
                 "CERTIFIED_CONCRETE_COMMIT_MISMATCH"
             );
             ensure!(stop != 3, "CERTIFIED_TEST_AFTER_CONCRETE_COMMIT");
@@ -191,13 +191,18 @@ impl ApplicationOwner {
             "CERTIFIED_RECOVERY_INTENT_CHANGED"
         );
         let observed = lifecycle.observation()?;
-        let mut prior = observed.clone();
-        prior.pending_marker_rlp.clear();
-        let is_prior = prior == intent.prior;
-        let is_next = observed.identity == intent.prior.identity
-            && observed.committed == intent.next_identity()?
-            && observed.provenance_rlp == intent.provenance
-            && observed.catalog_rlp == intent.catalog
+        // Opening the lifecycle verifies the stored catalog against the exact
+        // canonical provenance. Legacy intents also carry both original images.
+        let is_prior = observed.provenance_rlp == encode_concrete_state_provenance(&intent.prior)
+            && intent
+                .legacy_catalogs
+                .as_ref()
+                .is_none_or(|(prior, _)| prior == &observed.catalog_rlp);
+        let is_next = observed.provenance_rlp == intent.provenance
+            && intent
+                .legacy_catalogs
+                .as_ref()
+                .is_none_or(|(_, next)| next == &observed.catalog_rlp)
             && observed.pending_marker_rlp.is_empty();
         ensure!(is_prior || is_next, "CERTIFIED_RECOVERY_CONCRETE_CONFLICT");
         ensure!(

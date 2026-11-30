@@ -132,6 +132,27 @@ fn verifies_pinned_go_branch_extension_and_nonmembership_fixture() {
         },
     )
     .unwrap();
+    let retained = inventory_touched_storage_trie(
+        &store,
+        root,
+        |path| path,
+        InventoryLimits {
+            max_nodes: 32,
+            max_leaves: 3,
+            max_value_bytes: expected_value_bytes,
+        },
+    )
+    .unwrap();
+    assert_eq!(retained.entries, inventory.entries);
+    assert_eq!(retained.nodes_visited, inventory.nodes_visited);
+    assert_eq!(retained.value_bytes, inventory.value_bytes);
+    assert_eq!(
+        retained.hashed_nodes,
+        std::collections::BTreeSet::from([
+            root,
+            decode_hex_32("1b174252b29aa58b9c5446f818d6a89f1987b3502d5ec8fc0bb0807433eaaf15"),
+        ])
+    );
     assert_eq!(inventory.entries, expected_entries);
     assert_eq!(inventory.value_bytes, expected_value_bytes);
     assert!(inventory.nodes_visited > inventory.entries.len() as u64);

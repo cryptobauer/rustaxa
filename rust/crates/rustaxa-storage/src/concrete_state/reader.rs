@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
+#[cfg(test)]
 use std::sync::Arc;
 
 use rocksdb::{
@@ -52,6 +53,7 @@ pub(super) enum ReadOwner {
 }
 
 impl ReadOwner {
+    #[cfg(test)]
     pub(super) fn snapshot(db: Arc<DB>) -> Result<Self, ConcreteReadError> {
         OwnedSnapshot::new(db).map(Self::Snapshot)
     }

@@ -69,8 +69,9 @@ fn corrupt_recovery_record(
                 }
             }
             let changed = changed.out();
-            let mut out = rlp::RlpStream::new_list(8);
-            for index in 0..8 {
+            let fields = intent.item_count()?;
+            let mut out = rlp::RlpStream::new_list(fields);
+            for index in 0..fields {
                 if index == 1 {
                     out.append(&changed.as_ref());
                 } else {

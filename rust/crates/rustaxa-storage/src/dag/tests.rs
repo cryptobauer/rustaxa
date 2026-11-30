@@ -1,160 +1,7 @@
 use super::*;
-use crate::db::{DbIterator, DbWriter};
+use crate::db::DbIterator;
+use crate::test_backend::MemoryStore;
 use rlp::RlpStream;
-use std::collections::{BTreeMap, HashMap};
-use std::sync::RwLock;
-
-// In-memory mock implementation
-type MemoryColumns = HashMap<String, BTreeMap<Vec<u8>, Vec<u8>>>;
-
-struct MockDagStore {
-    data: RwLock<MemoryColumns>,
-}
-
-enum MockBatchOp {
-    Put(Column, Vec<u8>, Vec<u8>),
-    Delete(Column, Vec<u8>),
-}
-
-impl MockDagStore {
-    fn new() -> Self {
-        MockDagStore {
-            data: RwLock::new(HashMap::new()),
-        }
-    }
-
-    fn put(&self, col: Column, key: &[u8], value: &[u8]) {
-        let mut data = self.data.write().unwrap();
-        let cf = data.entry(col.name().to_string()).or_default();
-        cf.insert(key.to_vec(), value.to_vec());
-    }
-
-    fn delete(&self, col: Column, key: &[u8]) {
-        let mut data = self.data.write().unwrap();
-        if let Some(cf) = data.get_mut(col.name()) {
-            cf.remove(key);
-        }
-    }
-}
-
-impl DbReader for MockDagStore {
-    type Slice<'a> = Vec<u8>;
-
-    fn exist(&self, col: Column, key: &[u8]) -> Result<bool> {
-        let data = self.data.read().unwrap();
-        if let Some(cf) = data.get(col.name()) {
-            Ok(cf.contains_key(key))
-        } else {
-            Ok(false)
-        }
-    }
-
-    fn get<'a>(&'a self, col: Column, key: &[u8]) -> Result<Option<Self::Slice<'a>>> {
-        let data = self.data.read().unwrap();
-        if let Some(cf) = data.get(col.name()) {
-            Ok(cf.get(key).cloned())
-        } else {
-            Ok(None)
-        }
-    }
-
-    fn get_at_or_before(&self, col: Column, key: &[u8]) -> Result<Option<(Box<[u8]>, Box<[u8]>)>> {
-        let data = self.data.read().unwrap();
-        let Some(cf) = data.get(col.name()) else {
-            return Ok(None);
-        };
-        let key = key.to_vec();
-        Ok(cf
-            .range(..=key)
-            .next_back()
-            .map(|(k, v)| (k.clone().into_boxed_slice(), v.clone().into_boxed_slice())))
-    }
-
-    fn get_at_or_after(&self, col: Column, key: &[u8]) -> Result<Option<(Box<[u8]>, Box<[u8]>)>> {
-        let data = self.data.read().unwrap();
-        let Some(cf) = data.get(col.name()) else {
-            return Ok(None);
-        };
-        let key = key.to_vec();
-        Ok(cf
-            .range(key..)
-            .next()
-            .map(|(k, v)| (k.clone().into_boxed_slice(), v.clone().into_boxed_slice())))
-    }
-
-    fn iter<'a>(&'a self, col: Column) -> DbIterator<'a> {
-        let data = self.data.read().unwrap();
-        if let Some(cf) = data.get(col.name()) {
-            // We need to clone the data because we can't manually keep the lock
-            let items: Vec<_> = cf
-                .iter()
-                .map(|(k, v)| Ok((k.clone().into_boxed_slice(), v.clone().into_boxed_slice())))
-                .collect();
-            Box::new(items.into_iter())
-        } else {
-            Box::new(std::iter::empty())
-        }
-    }
-
-    fn iter_rev<'a>(&'a self, col: Column) -> DbIterator<'a> {
-        let data = self.data.read().unwrap();
-        if let Some(cf) = data.get(col.name()) {
-            // We need to clone the data because we can't manually keep the lock
-            let items: Vec<_> = cf
-                .iter()
-                .rev()
-                .map(|(k, v)| Ok((k.clone().into_boxed_slice(), v.clone().into_boxed_slice())))
-                .collect();
-            Box::new(items.into_iter())
-        } else {
-            Box::new(std::iter::empty())
-        }
-    }
-}
-
-impl DbWriter for MockDagStore {
-    type Batch = Vec<MockBatchOp>;
-
-    fn create_batch(&self) -> Self::Batch {
-        Vec::new()
-    }
-
-    fn batch_put(
-        &self,
-        batch: &mut Self::Batch,
-        col: Column,
-        key: &[u8],
-        value: &[u8],
-    ) -> Result<()> {
-        batch.push(MockBatchOp::Put(col, key.to_vec(), value.to_vec()));
-        Ok(())
-    }
-
-    fn batch_delete(&self, batch: &mut Self::Batch, col: Column, key: &[u8]) -> Result<()> {
-        batch.push(MockBatchOp::Delete(col, key.to_vec()));
-        Ok(())
-    }
-
-    fn commit_batch(&self, batch: Self::Batch) -> Result<()> {
-        for op in batch {
-            match op {
-                MockBatchOp::Put(col, key, value) => self.put(col, &key, &value),
-                MockBatchOp::Delete(col, key) => self.delete(col, &key),
-            }
-        }
-        Ok(())
-    }
-
-    fn put(&self, col: Column, key: &[u8], value: &[u8]) -> Result<()> {
-        MockDagStore::put(self, col, key, value);
-        Ok(())
-    }
-
-    fn delete(&self, col: Column, key: &[u8]) -> Result<()> {
-        MockDagStore::delete(self, col, key);
-        Ok(())
-    }
-}
 
 struct ErrorDagStore;
 
@@ -215,7 +62,7 @@ fn create_compact_dag_block_rlp() -> Vec<u8> {
     stream.out().to_vec()
 }
 
-fn status_u64(db: &MockDagStore, field: StatusField) -> u64 {
+fn status_u64(db: &MemoryStore, field: StatusField) -> u64 {
     let bytes = db
         .get(Column::Status, &[field as u8])
         .unwrap()
@@ -227,13 +74,13 @@ fn status_u64(db: &MockDagStore, field: StatusField) -> u64 {
 
 #[test]
 fn test_dag_block_found() {
-    let db = Arc::new(MockDagStore::new());
+    let db = Arc::new(MemoryStore::default());
     let repo = DagRepository::new(db.clone());
 
     let block_hash = H256::random();
     let block_rlp = create_dummy_dag_block_rlp();
 
-    db.put(Column::DagBlocks, block_hash.as_bytes(), &block_rlp);
+    db.seed(Column::DagBlocks, block_hash.as_bytes(), &block_rlp);
 
     let result = repo.by_hash(block_hash);
     assert!(result.is_ok());
@@ -244,7 +91,7 @@ fn test_dag_block_found() {
 
 #[test]
 fn test_finalized_dag_block_bundle_reconstructs_full_rlp() {
-    let db = Arc::new(MockDagStore::new());
+    let db = Arc::new(MemoryStore::default());
     let repo = DagRepository::new(db.clone());
 
     let block_hash = H256::random();
@@ -255,7 +102,7 @@ fn test_finalized_dag_block_bundle_reconstructs_full_rlp() {
     let mut period_lookup = RlpStream::new_list(2);
     period_lookup.append(&period);
     period_lookup.append(&position);
-    db.put(
+    db.seed(
         Column::DagBlockPeriod,
         block_hash.as_bytes(),
         period_lookup.out().as_ref(),
@@ -280,7 +127,7 @@ fn test_finalized_dag_block_bundle_reconstructs_full_rlp() {
     period_data.begin_list(0);
     period_data.begin_list(0);
     period_data.append_raw(bundle.as_ref(), 1);
-    db.put(
+    db.seed(
         Column::PeriodData,
         &period.to_le_bytes(),
         period_data.out().as_ref(),
@@ -298,7 +145,7 @@ fn test_finalized_dag_block_bundle_reconstructs_full_rlp() {
 
 #[test]
 fn test_dag_block_not_found() {
-    let db = Arc::new(MockDagStore::new());
+    let db = Arc::new(MemoryStore::default());
     let repo = DagRepository::new(db.clone());
 
     let block_hash = H256::random();
@@ -313,12 +160,12 @@ fn test_dag_block_not_found() {
 
 #[test]
 fn test_mock_dag_store_exist() {
-    let db = MockDagStore::new();
+    let db = MemoryStore::default();
     let key = H256::from_low_u64_be(7);
 
     assert!(!db.exist(Column::DagBlocks, key.as_bytes()).unwrap());
 
-    db.put(Column::DagBlocks, key.as_bytes(), &[]);
+    db.seed(Column::DagBlocks, key.as_bytes(), &[]);
 
     assert!(db.exist(Column::DagBlocks, key.as_bytes()).unwrap());
     assert!(!db.exist(Column::DagBlockPeriod, key.as_bytes()).unwrap());
@@ -326,7 +173,7 @@ fn test_mock_dag_store_exist() {
 
 #[test]
 fn test_dag_block_period() {
-    let db = Arc::new(MockDagStore::new());
+    let db = Arc::new(MemoryStore::default());
     let repo = DagRepository::new(db.clone());
 
     let block_hash = H256::random();
@@ -338,7 +185,7 @@ fn test_dag_block_period() {
     stream.append(&position);
     let data = stream.out().to_vec();
 
-    db.put(Column::DagBlockPeriod, block_hash.as_bytes(), &data);
+    db.seed(Column::DagBlockPeriod, block_hash.as_bytes(), &data);
 
     let result = repo.period(block_hash);
     assert!(result.is_ok());
@@ -350,7 +197,7 @@ fn test_dag_block_period() {
 
 #[test]
 fn test_dag_block_period_batch_write_waits_for_commit() {
-    let db = Arc::new(MockDagStore::new());
+    let db = Arc::new(MemoryStore::default());
     let repo = DagRepository::new(db.clone());
 
     let block_hash = H256::random();
@@ -373,7 +220,7 @@ fn test_dag_block_period_batch_write_waits_for_commit() {
 
 #[test]
 fn test_dag_block_batch_write_waits_for_commit_and_removes() {
-    let db = Arc::new(MockDagStore::new());
+    let db = Arc::new(MemoryStore::default());
     let repo = DagRepository::new(db.clone());
 
     let block_hash = H256::random();
@@ -404,7 +251,7 @@ fn test_dag_block_batch_write_waits_for_commit_and_removes() {
 
 #[test]
 fn test_dag_counter_batch_merges_same_level_updates() {
-    let db = Arc::new(MockDagStore::new());
+    let db = Arc::new(MemoryStore::default());
     let repo = DagRepository::new(db.clone());
 
     let level = 11u64;
@@ -414,7 +261,7 @@ fn test_dag_counter_batch_merges_same_level_updates() {
 
     let mut existing_stream = RlpStream::new_list(1);
     existing_stream.append(&existing_hash);
-    db.put(
+    db.seed(
         Column::DagBlocksLevel,
         &level.to_le_bytes(),
         existing_stream.out().as_ref(),
@@ -439,7 +286,7 @@ fn test_dag_counter_batch_merges_same_level_updates() {
 
 #[test]
 fn test_dag_block_period_missing_optional() {
-    let db = Arc::new(MockDagStore::new());
+    let db = Arc::new(MemoryStore::default());
     let repo = DagRepository::new(db);
 
     let missing = repo.period_optional(H256::random()).unwrap();
@@ -448,7 +295,7 @@ fn test_dag_block_period_missing_optional() {
 
 #[test]
 fn test_blocks_by_level() {
-    let db = Arc::new(MockDagStore::new());
+    let db = Arc::new(MemoryStore::default());
     let repo = DagRepository::new(db.clone());
 
     let level = 5u64;
@@ -460,7 +307,7 @@ fn test_blocks_by_level() {
     }
     let data = stream.out().to_vec();
 
-    db.put(Column::DagBlocksLevel, &level.to_le_bytes(), &data);
+    db.seed(Column::DagBlocksLevel, &level.to_le_bytes(), &data);
 
     let result = repo.hashes_at_level(level);
     assert!(result.is_ok());
@@ -474,13 +321,13 @@ fn test_blocks_by_level() {
 
 #[test]
 fn test_last_blocks_level() {
-    let db = Arc::new(MockDagStore::new());
+    let db = Arc::new(MemoryStore::default());
     let repo = DagRepository::new(db.clone());
 
     // Insert levels 1, 5, 10
     let levels = vec![1u64, 5, 10];
     for l in levels {
-        db.put(Column::DagBlocksLevel, &l.to_le_bytes(), &[]);
+        db.seed(Column::DagBlocksLevel, &l.to_le_bytes(), &[]);
     }
 
     let result = repo.last_level();
@@ -490,7 +337,7 @@ fn test_last_blocks_level() {
 
 #[test]
 fn test_dag_blocks_at_level() {
-    let db = Arc::new(MockDagStore::new());
+    let db = Arc::new(MemoryStore::default());
     let repo = DagRepository::new(db.clone());
 
     // Level 10: 2 blocks
@@ -500,7 +347,7 @@ fn test_dag_blocks_at_level() {
     for h in &hashes10 {
         s10.append(h);
     }
-    db.put(Column::DagBlocksLevel, &level10.to_le_bytes(), &s10.out());
+    db.seed(Column::DagBlocksLevel, &level10.to_le_bytes(), &s10.out());
 
     // Level 11: 1 block
     let level11 = 11u64;
@@ -509,10 +356,9 @@ fn test_dag_blocks_at_level() {
     for h in &hashes11 {
         s11.append(h);
     }
-    db.put(Column::DagBlocksLevel, &level11.to_le_bytes(), &s11.out());
+    db.seed(Column::DagBlocksLevel, &level11.to_le_bytes(), &s11.out());
 
     // Level 12: 0 blocks (empty entry - implicitly handled by mock key not found or empty value)
-    // Note: Mock iterators work on BTreeMap which sorts by Key (bytes).
 
     // Fetch 3 levels starting from 10
     let result = repo.hashes_at_level_range(10, 3);
@@ -527,7 +373,7 @@ fn test_dag_blocks_at_level() {
 
 #[test]
 fn test_dag_block_in_db() {
-    let db = Arc::new(MockDagStore::new());
+    let db = Arc::new(MemoryStore::default());
     let repo = DagRepository::new(db.clone());
     let block_hash = H256::random();
     let block_hash_finalized = H256::random();
@@ -536,11 +382,11 @@ fn test_dag_block_in_db() {
     assert!(!repo.exists(block_hash).unwrap());
 
     // Add to DagBlocks (non-finalized)
-    db.put(Column::DagBlocks, block_hash.as_bytes(), &[]);
+    db.seed(Column::DagBlocks, block_hash.as_bytes(), &[]);
     assert!(repo.exists(block_hash).unwrap());
 
     // Add to DagBlockPeriod (finalized)
-    db.put(Column::DagBlockPeriod, block_hash_finalized.as_bytes(), &[]);
+    db.seed(Column::DagBlockPeriod, block_hash_finalized.as_bytes(), &[]);
     assert!(repo.exists(block_hash_finalized).unwrap());
 }
 
@@ -554,24 +400,24 @@ fn test_dag_block_in_db_propagates_exist_error() {
 
 #[test]
 fn test_proposal_period_for_dag_level() {
-    let db = Arc::new(MockDagStore::new());
+    let db = Arc::new(MemoryStore::default());
     let repo = DagRepository::new(db.clone());
 
     // Initially not set
     assert!(repo.proposal_period_at_level(10).unwrap().is_none());
 
     // Map is sparse and lookup should return first key >= requested level.
-    db.put(
+    db.seed(
         Column::ProposalPeriodLevelsMap,
         &100u64.to_le_bytes(),
         &0u64.to_le_bytes(),
     );
-    db.put(
+    db.seed(
         Column::ProposalPeriodLevelsMap,
         &103u64.to_le_bytes(),
         &1u64.to_le_bytes(),
     );
-    db.put(
+    db.seed(
         Column::ProposalPeriodLevelsMap,
         &106u64.to_le_bytes(),
         &3u64.to_le_bytes(),
@@ -588,7 +434,7 @@ fn test_proposal_period_for_dag_level() {
 
 #[test]
 fn test_proposal_period_batch_write_waits_for_commit() {
-    let db = Arc::new(MockDagStore::new());
+    let db = Arc::new(MemoryStore::default());
     let repo = DagRepository::new(db.clone());
 
     let mut batch = DbWriter::create_batch(db.as_ref());
@@ -606,7 +452,7 @@ fn test_proposal_period_batch_write_waits_for_commit() {
 
 #[test]
 fn test_nonfinalized_dag_blocks() {
-    let db = Arc::new(MockDagStore::new());
+    let db = Arc::new(MemoryStore::default());
     let repo = DagRepository::new(db.clone());
 
     // Create 2 blocks at same level
@@ -620,10 +466,39 @@ fn test_nonfinalized_dag_blocks() {
     // create_dummy_dag_block_rlp creates block with level 10.
     // We can use it directly.
 
-    db.put(Column::DagBlocks, block1_hash.as_bytes(), &block1);
-    db.put(Column::DagBlocks, block2_hash.as_bytes(), &block2);
+    db.seed(Column::DagBlocks, block1_hash.as_bytes(), &block1);
+    db.seed(Column::DagBlocks, block2_hash.as_bytes(), &block2);
 
     let result = repo.non_finalized().unwrap();
     assert_eq!(result.len(), 1); // 1 level
     assert_eq!(result.get(&10).unwrap().len(), 2);
+}
+
+#[test]
+fn finalization_counts_repeated_facts_and_deletes_expired_rows_at_commit() {
+    let db = Arc::new(MemoryStore::default());
+    let repo = DagRepository::new(db.clone());
+    let existing = H256::from_low_u64_be(2);
+    let added = H256::from_low_u64_be(1);
+    let expired = H256::from_low_u64_be(3);
+    repo.write(existing, 11, 1, &[0xc0]).unwrap();
+    db.seed(Column::DagBlocks, expired.as_bytes(), &[0xc0]);
+    db.seed(Column::Transactions, expired.as_bytes(), &[0x22]);
+    let mut batch = DbWriter::create_batch(db.as_ref());
+    repo.append_finalization_cleanup(
+        &mut batch,
+        &[(added, 11, 2), (added, 11, 2)],
+        &[expired],
+        &[expired],
+    )
+    .unwrap();
+    assert_eq!(repo.hashes_at_level(11).unwrap(), [existing]);
+    assert!(repo.exists(expired).unwrap());
+    assert!(db.exist(Column::Transactions, expired.as_bytes()).unwrap());
+    DbWriter::commit_batch(db.as_ref(), batch).unwrap();
+    assert_eq!(repo.hashes_at_level(11).unwrap(), [added, existing]);
+    assert_eq!(status_u64(&db, StatusField::DagBlkCount), 3);
+    assert_eq!(status_u64(&db, StatusField::DagEdgeCount), 8);
+    assert!(!repo.exists(expired).unwrap());
+    assert!(!db.exist(Column::Transactions, expired.as_bytes()).unwrap());
 }

@@ -1,8 +1,9 @@
 //! Database, finalized head, and recent PBFT proposals.
 
 use super::*;
+use std::collections::BTreeMap;
 
-pub(super) type ProposedBlocks = HashMap<u64, Vec<(H256, H256, H256, u64)>>;
+pub(super) type ProposedBlocks = BTreeMap<u64, Vec<(H256, H256, H256, u64)>>;
 
 pub(super) struct ChainReport {
     pub(super) last_period: u64,
@@ -122,7 +123,7 @@ pub(super) fn report(storage: &Storage) -> Result<ChainReport> {
     println!("  Total count: {}", proposed.len());
 
     // Aggregate by period and anchor
-    let mut by_period: HashMap<u64, Vec<(H256, H256, H256, u64)>> = HashMap::new();
+    let mut by_period = ProposedBlocks::new();
     let mut decode_errors = 0;
     for block_rlp in &proposed {
         match decode_pbft_block_fields(block_rlp) {
@@ -140,12 +141,9 @@ pub(super) fn report(storage: &Storage) -> Result<ChainReport> {
         println!("  Decode errors: {decode_errors}");
     }
 
-    let mut periods: Vec<_> = by_period.keys().copied().collect();
-    periods.sort();
     let mut target_anchors: Vec<H256> = Vec::new();
-    for period in &periods {
-        let blocks = &by_period[period];
-        let mut anchor_counts: HashMap<H256, usize> = HashMap::new();
+    for (period, blocks) in &by_period {
+        let mut anchor_counts = BTreeMap::<H256, usize>::new();
         for (_, pivot_dag, _, _) in blocks {
             *anchor_counts.entry(*pivot_dag).or_default() += 1;
         }

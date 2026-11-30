@@ -2,14 +2,14 @@
 
 use super::*;
 
-use std::collections::BTreeMap;
+use super::recovery::BlocksByLevel;
 
 pub(super) fn report(
     storage: &Storage,
     last_period: u64,
     last_anchor: H256,
     target_anchors: &[H256],
-    nonfinalized: &BTreeMap<u64, Vec<Vec<u8>>>,
+    nonfinalized: &BlocksByLevel,
 ) -> Result<Vec<u64>> {
     println!();
     print_section("7. DAG BLOCKS LEVEL INDEX (last 10 levels)");

@@ -42,16 +42,14 @@ pub fn zero_final_chain_log_bloom_chunk() -> FinalChainLogBloomChunk {
 
 /// Decodes a legacy FinalChain bloom-index chunk.
 ///
-/// Missing chunks are all-zero chunks. Present chunks must be an RLP list of
+/// Missing and empty rows both represent all-zero chunks in legacy stores.
+/// Nonempty rows must be an RLP list of
 /// exactly sixteen raw 256-byte blooms; malformed data is returned as an error
 /// so Rust-mode queries do not silently skip persisted facts.
 pub fn decode_final_chain_log_bloom_chunk(raw: Option<&[u8]>) -> Result<FinalChainLogBloomChunk> {
-    let Some(raw) = raw else {
+    let Some(raw) = raw.filter(|raw| !raw.is_empty()) else {
         return Ok(zero_final_chain_log_bloom_chunk());
     };
-    if raw.is_empty() {
-        return Ok(zero_final_chain_log_bloom_chunk());
-    }
 
     let rlp = rlp::Rlp::new(raw);
     let item_count = rlp.item_count()?;

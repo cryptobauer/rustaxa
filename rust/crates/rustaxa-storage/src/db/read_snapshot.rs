@@ -5,6 +5,7 @@ use super::*;
 impl StorageReadSnapshot<'_> {
     /// Returns the owned value at this snapshot's sequence, or a read error.
     pub fn get(&self, column: Column, key: &[u8]) -> Result<Option<Vec<u8>>> {
+        column.validate_key(key)?;
         let handle = self.db.cf_handle(column.name()).ok_or_else(|| {
             StorageError::Config(format!("Missing column family: {}", column.name()))
         })?;

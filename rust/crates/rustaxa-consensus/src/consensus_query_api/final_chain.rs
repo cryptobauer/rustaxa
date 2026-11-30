@@ -157,7 +157,7 @@ impl ConsensusQueryApi {
     /// Returns finalized block numbers whose indexed bloom contains `bloom`.
     ///
     /// The query follows the Rust FinalChain bloom-index traversal but keeps the
-    /// public facade storage-only: missing chunks decode as zero chunks,
+    /// public facade storage-only: missing and empty chunks decode as zero chunks,
     /// malformed chunks are errors, and the range is inclusive.
     pub fn final_chain_blocks_with_bloom(
         &self,

@@ -99,15 +99,15 @@ impl BoundConsensusApplication {
         let head = load_persisted_pbft_chain_head_identity(storage)?
             .context("PRODUCTION_RECOVERY_PBFT_HEAD")?;
         ensure!(
-            read_committed_identity(storage)? == intent.prior().committed
-                && head.size == intent.prior().committed.period.as_u64()
+            read_committed_identity(storage)? == intent.prior_committed()
+                && head.size == intent.prior_committed().period.as_u64()
                 && link.period == intent.next_identity()?.period.as_u64()
                 && link.prev_block_hash == head.last_pbft_block_hash,
             "PRODUCTION_RECOVERY_HEAD_LINEAGE"
         );
         let observed = concrete.observation()?;
         ensure!(
-            observed.identity == intent.prior().identity
+            observed.identity == intent.prior_database_identity()
                 && observed.identity.chain_id.as_slice()
                     == concrete_chain_config_identity(bootstrap.storage_genesis_hash),
             "PRODUCTION_RECOVERY_PAIRING"

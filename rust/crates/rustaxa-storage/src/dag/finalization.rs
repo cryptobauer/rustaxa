@@ -51,31 +51,7 @@ impl<D: DbReader + DbWriter> DagRepository<D> {
         expired_hashes: &[H256],
         expired_transaction_hashes: &[H256],
     ) -> Result<()> {
-        let mut level_hashes = BTreeMap::<u64, BTreeSet<H256>>::new();
-        let mut edge_count_delta = 0u64;
-
-        for (hash, level, tips_count) in counter_updates {
-            if !level_hashes.contains_key(level) {
-                level_hashes.insert(*level, self.hashes_at_level(*level)?.into_iter().collect());
-            }
-            if let Some(hashes) = level_hashes.get_mut(level) {
-                hashes.insert(*hash);
-            }
-            edge_count_delta = edge_count_delta.wrapping_add(tips_count.wrapping_add(1));
-        }
-
-        for (level, hashes) in level_hashes {
-            let mut stream = rlp::RlpStream::new_list(hashes.len());
-            for hash in hashes {
-                stream.append(&hash);
-            }
-            self.db.batch_put(
-                batch,
-                Column::DagBlocksLevel,
-                &level.to_le_bytes(),
-                stream.out().as_ref(),
-            )?;
-        }
+        let edge_count_delta = self.append_level_hashes(batch, counter_updates)?;
 
         if !counter_updates.is_empty() {
             let dag_blocks_count = self
@@ -85,18 +61,7 @@ impl<D: DbReader + DbWriter> DagRepository<D> {
                 .status_field(StatusField::DagEdgeCount as u8)?
                 .wrapping_add(edge_count_delta);
 
-            self.db.batch_put(
-                batch,
-                Column::Status,
-                &[StatusField::DagBlkCount as u8],
-                &dag_blocks_count.to_le_bytes(),
-            )?;
-            self.db.batch_put(
-                batch,
-                Column::Status,
-                &[StatusField::DagEdgeCount as u8],
-                &dag_edge_count.to_le_bytes(),
-            )?;
+            self.write_status_counts_in_batch(batch, dag_blocks_count, dag_edge_count)?;
         }
 
         for hash in expired_hashes {

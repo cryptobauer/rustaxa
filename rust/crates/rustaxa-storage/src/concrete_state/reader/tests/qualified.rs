@@ -32,6 +32,15 @@ fn account_commitment_preserves_physical_integers_and_normalizes_only_empty_hash
         )
     );
 
+    let short_hashes = decode_physical_account(&decode_hex("c701820002030480")).unwrap();
+    assert_eq!(short_hashes.account.storage_root.unwrap()[31], 3);
+    assert_eq!(short_hashes.account.code_hash.unwrap()[31], 4);
+    assert_eq!(
+        short_hashes.account.nonce,
+        rustaxa_types::FinalChainNonce::from_u64(1)
+    );
+    assert_eq!(short_hashes.account.balance.value().to_bytes_be(), [2]);
+
     let legacy = physical_account(&[1], &[0, 2], Some([3; 32]), Some([4; 32]), 0);
     let record = decode_physical_account(&legacy).unwrap();
     let commitment = account_commitment_rlp(&record).unwrap();
@@ -183,4 +192,51 @@ fn qualified_snapshot_fixture_has_verified_paths_and_bytes() {
         ethereum_types::H256(storage_trie_path(total_supply)),
         ethereum_types::H256(storage_trie_path(yield_key)),
     );
+}
+
+#[test]
+fn reader_rejects_list_fields_in_descriptor_and_account_rows() {
+    let period = FinalChainBlockNumber::new(1);
+    let address = [6; 20];
+    let path = account_version_prefix(address);
+    let bytes = physical_account(&[], &[], None, None, 0);
+    let canonical = decode_physical_account(&bytes).unwrap();
+    let (root, node) = physical_leaf(path, &account_commitment_rlp(&canonical).unwrap(), true);
+    let id = ConcreteStateIdentity {
+        period,
+        state_root: root,
+    };
+    let mut db = TestDb::new();
+    db.put_descriptor(id);
+    db.put("2", &root, &node);
+    let mut malformed = bytes;
+    malformed[3] = 0xc0;
+    db.put("3", &versioned_key(path, period), &malformed);
+    db.close();
+    let reader = ConcreteStateReader::open_read_only(&db.path, id).unwrap();
+    assert!(matches!(
+        reader.account(address),
+        Err(ConcreteReadError::Corrupt(_))
+    ));
+
+    let mut db = TestDb::new();
+    let mut desc = rlp::RlpStream::new_list(2);
+    desc.append(&period.as_u64()).begin_list(32);
+    for _ in 0..32 {
+        desc.append(&1u8);
+    }
+    db.db
+        .as_ref()
+        .unwrap()
+        .put(DESCRIPTOR_KEY, desc.out())
+        .unwrap();
+    db.close();
+    let id = ConcreteStateIdentity {
+        period,
+        state_root: [1; 32],
+    };
+    assert!(matches!(
+        ConcreteStateReader::open_read_only(&db.path, id),
+        Err(ConcreteReadError::Corrupt(_))
+    ));
 }

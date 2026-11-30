@@ -73,7 +73,7 @@ impl ConcreteTransitionWriter {
     ) -> Result<&PreparedConcreteState, ConcreteReadError> {
         let prepared =
             self.writer
-                .prepare_observer_phase(self.next_period, self.prepared.as_ref(), delta)?;
+                .prepare_observer_phase(self.next_period, self.prepared.as_mut(), delta)?;
         self.prepared = Some(prepared);
         self.latest()
     }

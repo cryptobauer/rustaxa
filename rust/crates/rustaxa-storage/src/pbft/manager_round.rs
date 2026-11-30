@@ -184,8 +184,6 @@ impl<D: DbReader + DbWriter> PbftRepository<D> {
         votes_bundle_rlp: &[u8],
     ) -> Result<()> {
         Self::validate_two_t_plus_one_vote_type(vote_type)?;
-        self.db
-            .delete(Column::LatestRoundTwoTPlusOneVotes, &[vote_type])?;
         self.db.put(
             Column::LatestRoundTwoTPlusOneVotes,
             &[vote_type],
@@ -201,7 +199,7 @@ impl<D: DbReader + DbWriter> PbftRepository<D> {
     /// - `votes_bundle_rlp`: RLP list containing weighted PBFT vote payloads.
     ///
     /// Outputs:
-    /// - Appends delete-then-put operations for the latest-round 2t+1 vote slot.
+    /// - Appends one put for the latest-round 2t+1 vote slot.
     ///
     /// Invariants and edge behavior:
     /// - The vote type must be one of the C++ discriminants `0..=3`.
@@ -214,8 +212,6 @@ impl<D: DbReader + DbWriter> PbftRepository<D> {
         votes_bundle_rlp: &[u8],
     ) -> Result<()> {
         Self::validate_two_t_plus_one_vote_type(vote_type)?;
-        self.db
-            .batch_delete(batch, Column::LatestRoundTwoTPlusOneVotes, &[vote_type])?;
         self.db.batch_put(
             batch,
             Column::LatestRoundTwoTPlusOneVotes,
