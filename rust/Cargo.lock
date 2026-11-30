@@ -3563,6 +3563,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bytes",
+ "ethereum-types",
  "flate2",
  "hex",
  "http-body-util",

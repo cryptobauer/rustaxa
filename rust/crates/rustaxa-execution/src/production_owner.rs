@@ -444,6 +444,7 @@ impl ProductionApplication {
 pub struct ProductionNetworkClient {
     owner: ProductionApplication,
 }
+#[derive(Clone)]
 pub struct ProductionQueryClient {
     owner: ProductionApplication,
 }
