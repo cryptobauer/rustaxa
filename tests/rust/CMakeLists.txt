@@ -4,7 +4,7 @@ add_subdirectory(storage)
 if(RUSTAXA_APP_OFFLINE_TEST)
     add_executable(rustaxa_offline_app_test production_owner_test.cpp)
     rustaxa_use_fixture(rustaxa_offline_app_test)
-    target_link_libraries(rustaxa_offline_app_test PRIVATE configuration_fixture)
+    target_link_libraries(rustaxa_offline_app_test PRIVATE configuration_fixture public_cpp_fixture)
     add_test(NAME rustaxa_offline_app
         COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/run_offline_app.sh" $<TARGET_FILE:rustaxa_offline_app_test>)
     add_test(NAME rustaxa_production_owner

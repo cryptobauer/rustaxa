@@ -1,12 +1,11 @@
 #pragma once
 
-#include "common/thread_pool.hpp"
-#include "network/ws_server.hpp"
-
 #ifndef RUSTAXA_ENABLE
 #include <libweb3jsonrpc/ModularServer.h>
 
+#include "common/thread_pool.hpp"
 #include "network/http_server.hpp"
+#include "network/ws_server.hpp"
 #endif
 #include "plugin/plugin.hpp"
 
@@ -53,9 +52,6 @@ class Rpc : public Plugin {
   std::shared_ptr<net::WsServer> jsonrpc_ws_;
   std::shared_ptr<net::WsServer> graphql_ws_;
   std::unique_ptr<JsonRpcServer> jsonrpc_api_;
-#else
-  std::shared_ptr<util::ThreadPool> graphql_thread_pool_;
-  std::shared_ptr<net::WsServer> graphql_ws_;
 #endif
 
   uint32_t threads_ = 0;

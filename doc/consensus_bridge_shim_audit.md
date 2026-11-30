@@ -107,8 +107,9 @@ stay in Rust.
 
 ## Non-Test C++ Bridge Consumers
 
-Rust owns the JSON-RPC, GraphQL HTTP and metrics sockets. The configured GraphQL WebSocket
-port remains in the legacy TCP-only listener until the socket dependency moves.
+The Rust daemon binds all public sockets in Rust. The GraphQL WebSocket port preserves the baseline TCP-only
+behavior. The C++ public API source and generated schema belong to `public_cpp_fixture` in Rust mode. Only
+`rpc_test` and `rustaxa_offline_app_test` link that library. The pure-C++ daemon keeps the original listeners.
 
 | Consumer path | Named client family | Removal condition |
 | --- | --- | --- |

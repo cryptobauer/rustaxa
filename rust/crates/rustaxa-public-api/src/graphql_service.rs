@@ -8,7 +8,7 @@ use http_body_util::Full;
 use hyper::Response;
 use rustaxa_execution::production_owner::socket_host::ProductionNetworkHost;
 use rustaxa_execution::ProductionApplication;
-use std::net::{IpAddr, SocketAddr};
+use std::net::{IpAddr, SocketAddr, TcpListener};
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -25,6 +25,7 @@ pub struct GraphqlSettings {
 /// Owns the enabled GraphQL sockets and their bounded daemon log queue.
 pub struct GraphqlService {
     _http: Option<Listener>,
+    _websocket: Option<TcpListener>,
     logs: Arc<http::Log>,
 }
 
@@ -43,7 +44,8 @@ impl GraphqlService {
         Self::start(settings, owner, network, metrics).map(Some)
     }
 
-    /// Binds the configured HTTP port. Bind or schema errors fail startup.
+    /// Binds the configured ports. The WebSocket port keeps its original
+    /// TCP-only behavior. HTTP bind or schema errors fail startup.
     fn start(
         settings: GraphqlSettings,
         owner: &ProductionApplication,
@@ -51,11 +53,15 @@ impl GraphqlService {
         metrics: Option<Arc<Metrics>>,
     ) -> anyhow::Result<Self> {
         let logs = Arc::new(http::Log::default());
-        if let (Some(http), Some(ws)) = (settings.http_port, settings.ws_port) {
-            if http != 0 && http == ws {
-                return Err(std::io::Error::from(std::io::ErrorKind::AddrInUse).into());
+        let websocket = settings.ws_port.and_then(|port| {
+            match crate::graphql_ws::bind(SocketAddr::new(settings.address, port)) {
+                Ok(socket) => Some(socket),
+                Err(error) => {
+                    eprintln!("Cannot listen on the GraphQL WebSocket port: {error}");
+                    None
+                }
             }
-        }
+        });
         let http = settings
             .http_port
             .map(|port| {
@@ -70,7 +76,11 @@ impl GraphqlService {
                 )
             })
             .transpose()?;
-        Ok(Self { _http: http, logs })
+        Ok(Self {
+            _http: http,
+            _websocket: websocket,
+            logs,
+        })
     }
 
     /// Transfers completed request records to the daemon logging sink.

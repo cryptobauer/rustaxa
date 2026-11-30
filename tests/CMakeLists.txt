@@ -138,6 +138,7 @@ add_executable(rpc_test rpc_test.cpp)
 target_link_libraries(rpc_test test_util)
 if(RUSTAXA_ENABLE)
     rustaxa_use_fixture(rpc_test)
+    target_link_libraries(rpc_test public_cpp_fixture)
 endif()
 add_test(rpc_test ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/rpc_test)
 

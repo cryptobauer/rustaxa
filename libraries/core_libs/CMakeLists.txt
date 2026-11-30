@@ -65,14 +65,21 @@ endif()
 
 file(GLOB_RECURSE NETWORK_HEADERS ${CMAKE_CURRENT_SOURCE_DIR}/network/*.hpp)
 file(GLOB_RECURSE NETWORK_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/network/*.cpp)
+set(PUBLIC_CPP_SOURCE_PATTERN "/network/(rpc/|graphql/|src/(http_server|subscriptions|ws_server)[.]cpp$)")
 if(RUSTAXA_ENABLE)
     list(FILTER NETWORK_SOURCES EXCLUDE REGEX "/network/src/(network[.]cpp$|tarcap/|threadpool/)")
+    set(PUBLIC_CPP_FIXTURE_SOURCES ${NETWORK_SOURCES})
+    list(FILTER PUBLIC_CPP_FIXTURE_SOURCES INCLUDE REGEX "${PUBLIC_CPP_SOURCE_PATTERN}")
+    list(FILTER NETWORK_SOURCES EXCLUDE REGEX "${PUBLIC_CPP_SOURCE_PATTERN}")
 else()
     list(FILTER NETWORK_SOURCES EXCLUDE REGEX "/network/shims/")
 endif()
 
-# GraphQL
 include(${PROJECT_SOURCE_DIR}/CMakeModules/cpp_graphql_gen.cmake)
+if(NOT RUSTAXA_ENABLE)
+    list(APPEND NETWORK_SOURCES ${GRAPHQL_GENERATED_SOURCES})
+    list(REMOVE_DUPLICATES NETWORK_SOURCES)
+endif()
 file(GLOB_RECURSE NETWORK_HEADERS ${CMAKE_CURRENT_SOURCE_DIR}/network/*.h)
 
 file(GLOB_RECURSE STORAGE_HEADERS ${CMAKE_CURRENT_SOURCE_DIR}/storage/*.hpp)
@@ -99,7 +106,6 @@ set(SOURCES
   ${NETWORK_SOURCES}
   ${STORAGE_SOURCES}
   ${NODE_SOURCES}
-  ${GRAPHQL_GENERATED_SOURCES}
   ${REWARDS_SOURCES}
 )
 
@@ -115,23 +121,42 @@ if(RUSTAXA_ENABLE)
 endif()
 target_include_directories(core_libs PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 
-# GraphQL
-target_include_directories(core_libs PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/network/graphql/gen)
-target_include_directories(core_libs PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/network/graphql/include)
-
 find_package(RocksDB REQUIRED)
 target_link_libraries(core_libs PUBLIC
   cli
   pbft_block
   taraxa-evm
-  metrics
-  Jsonrpccpp
   RocksDB::rocksdb
-
-  # GraphQL
-  cppgraphqlgen::graphqlservice
-  cppgraphqlgen::graphqljson
 )
+
+if(RUSTAXA_ENABLE)
+    # The legacy public formatters still serve the named C++ parity fixtures.
+    list(APPEND PUBLIC_CPP_FIXTURE_SOURCES ${GRAPHQL_GENERATED_SOURCES})
+    list(REMOVE_DUPLICATES PUBLIC_CPP_FIXTURE_SOURCES)
+    add_library(public_cpp_fixture STATIC EXCLUDE_FROM_ALL ${PUBLIC_CPP_FIXTURE_SOURCES})
+    target_include_directories(public_cpp_fixture PUBLIC
+        ${CMAKE_CURRENT_SOURCE_DIR}/network/graphql/gen
+        ${CMAKE_CURRENT_SOURCE_DIR}/network/graphql/include
+    )
+    target_link_libraries(public_cpp_fixture PUBLIC
+        core_libs
+        metrics
+        Jsonrpccpp
+        cppgraphqlgen::graphqlservice
+        cppgraphqlgen::graphqljson
+    )
+else()
+    target_include_directories(core_libs PUBLIC
+        ${CMAKE_CURRENT_SOURCE_DIR}/network/graphql/gen
+        ${CMAKE_CURRENT_SOURCE_DIR}/network/graphql/include
+    )
+    target_link_libraries(core_libs PUBLIC
+        metrics
+        Jsonrpccpp
+        cppgraphqlgen::graphqlservice
+        cppgraphqlgen::graphqljson
+    )
+endif()
 
 if(TCMALLOC_LIB)
     target_link_libraries(core_libs INTERFACE ${TCMALLOC_LIB}) # MUST BE LINKED LAST!!!

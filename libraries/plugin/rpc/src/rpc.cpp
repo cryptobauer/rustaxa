@@ -3,7 +3,6 @@
 #include <boost/program_options.hpp>
 
 #ifdef RUSTAXA_ENABLE
-#include "graphql/ws_server.hpp"
 #include "rustaxa-config/src/lib.rs.h"
 #else
 #include "graphql/http_processor.hpp"
@@ -55,15 +54,7 @@ void Rpc::addOptions(boost::program_options::options_description &opts) {
 }
 
 void Rpc::start() {
-#ifdef RUSTAXA_ENABLE
-  const auto& config = app()->getConfig().network.graphql;
-  if (config && config->ws_port) {
-    graphql_thread_pool_ = std::make_shared<util::ThreadPool>(config->threads_num);
-    graphql_ws_ = std::make_shared<net::GraphQlWsServer>(
-        graphql_thread_pool_->unsafe_get_io_context(),
-        boost::asio::ip::tcp::endpoint{config->address, *config->ws_port}, app()->getAddress(), nullptr);
-  }
-#else
+#ifndef RUSTAXA_ENABLE
   auto conf = app()->getConfig();
   if (threads_) {
     conf.network.rpc->threads_num = threads_;
@@ -223,12 +214,7 @@ void Rpc::start() {
 }
 
 void Rpc::shutdown() {
-#ifdef RUSTAXA_ENABLE
-  if (graphql_ws_) graphql_ws_->stop();
-  if (graphql_thread_pool_) graphql_thread_pool_->stop();
-  graphql_ws_.reset();
-  graphql_thread_pool_.reset();
-#else
+#ifndef RUSTAXA_ENABLE
   jsonrpc_api_ = nullptr;
 #endif
 }

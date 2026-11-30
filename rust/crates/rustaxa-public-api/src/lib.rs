@@ -2,6 +2,7 @@
 
 pub mod graphql;
 pub mod graphql_service;
+pub mod graphql_ws;
 pub mod http;
 pub mod metrics;
 pub mod metrics_service;
