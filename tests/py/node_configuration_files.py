@@ -90,13 +90,14 @@ def check_generation(args):
 
     genesis.unlink()
     first.unlink()
+    (root / "data/db/state_db").mkdir(parents=True)
     transient = "4" * 64
     invoke(args, root, "node-missing-genesis-and-wallet",
            ("--chain-id", "7777", "--node-secret", transient), config=False,
            paths=paths, success=False, diagnostic="PRODUCTION_PRIMARY_PATH_MISSING")
     assert load(genesis)["chain_id"] == 7777
     assert check_wallet(first)[0].hex() != transient
-    assert not (root / "data/db/db").exists() and not (root / "data/db/state_db").exists()
+    assert not (root / "data/db/db").exists() and not any((root / "data/db/state_db").iterdir())
 
 
 def check_existing(args):

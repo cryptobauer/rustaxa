@@ -131,7 +131,7 @@ fn create_production_application(
 ) -> Result<Box<BridgeConsensusApplication>> {
     let (selected, concrete_path, keys) = startup.into_parts();
     Ok(Box::new(BridgeConsensusApplication(
-        ApplicationBackend::Production(ProductionApplication::open_existing(
+        ApplicationBackend::Production(ProductionApplication::open(
             ProductionBootstrapConfig {
                 selected: std::sync::Arc::from(selected),
                 concrete_path,

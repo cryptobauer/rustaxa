@@ -149,5 +149,77 @@ fn hydrate_account(
     })
 }
 
+mod mutations;
+
+impl FinalChain {
+    /// Creates a period-zero checkpoint from the selected allocations, validators and forks.
+    /// The concrete database path must be unused.
+    pub(crate) fn create_genesis_checkpoint(
+        input: &crate::consensus_application::ConsensusFinalChainConfig,
+        ficus: FinalChainBlockNumber,
+        path: &std::path::Path,
+        chain: [u8; 32],
+    ) -> Result<(rustaxa_storage::ConcreteStateLifecycle, Vec<u8>)> {
+        anyhow::ensure!(
+            !input.rewards.fix_redelegate_block_num.is_genesis()
+                || input.rewards.redelegations.is_empty(),
+            "genesis cannot correct redelegations from an earlier block"
+        );
+        for validator in &input.genesis_validators {
+            anyhow::ensure!(
+                validator.metadata.endpoint.len() <= 50
+                    && validator.metadata.description.len() <= 100
+                    && validator.metadata.commission <= 10_000,
+                "invalid genesis validator registration"
+            );
+            let stake =
+                validator
+                    .delegations
+                    .iter()
+                    .try_fold(U256::zero(), |sum, (_, amount)| {
+                        let amount = DposTokenAmount::try_from_be_slice(amount)?.as_u256();
+                        anyhow::ensure!(
+                            amount >= input.genesis_dpos.minimum_deposit.as_u256(),
+                            "genesis delegation below minimum deposit"
+                        );
+                        sum.checked_add(amount)
+                            .ok_or_else(|| anyhow::anyhow!("genesis validator stake overflow"))
+                    })?;
+            anyhow::ensure!(
+                stake <= input.genesis_dpos.validator_maximum_stake.as_u256(),
+                "genesis validator maximum stake exceeded"
+            );
+        }
+        let mut genesis = Self::prepare_genesis(
+            input.block_gas_limit,
+            input.genesis_timestamp,
+            H256::zero(),
+            true,
+            input.genesis_accounts.clone(),
+            input.genesis_validators.clone(),
+            &input.genesis_dpos,
+            input.rewards.clone(),
+            ficus,
+            false,
+        )?;
+        let native = &mut genesis.genesis_dpos_snapshot;
+        native.validator_row_authority = fresh_validator_rows(native, &genesis.rewards_config);
+        let (batch, catalog) = mutations::genesis_mutations(
+            &genesis.genesis_accounts,
+            native,
+            &genesis.rewards_config,
+        )?;
+        let concrete = rustaxa_storage::ConcreteStateLifecycle::create_fresh_exclusive(
+            path, chain, batch, catalog,
+        )?;
+        // Restore checks the native snapshot against the configured balance encoding.
+        // The concrete checkpoint owns contract code and authenticated account metadata.
+        Ok((
+            concrete,
+            encode_account_snapshot_rlp(&genesis.genesis_accounts),
+        ))
+    }
+}
+
 #[cfg(test)]
 mod tests;

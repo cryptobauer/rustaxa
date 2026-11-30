@@ -210,7 +210,7 @@ impl FinalChain {
         if self.aspen_part_two_active(current_block_number) {
             let total_supply_before = match dynamic_total_supply {
                 Some(total_supply) => total_supply,
-                None => self.initial_aspen_part_two_supply(snapshot)?,
+                None => Self::initial_aspen_part_two_supply(&self.rewards_config, snapshot)?,
             };
             let current_yield = self.aspen_current_yield(total_supply_before)?;
             let block_reward = self.aspen_dynamic_block_reward(
@@ -257,14 +257,13 @@ impl FinalChain {
     }
 
     pub(super) fn initial_aspen_part_two_supply(
-        &self,
+        config: &FinalChainRewardsConfig,
         snapshot: &DposSnapshot,
     ) -> Result<DposTokenAmount, anyhow::Error> {
-        let genesis_balance_sum = self
-            .rewards_config
+        let genesis_balance_sum = config
             .genesis_balance_sum
             .ok_or_else(|| anyhow::anyhow!("Aspen genesis balance sum is unavailable"))?;
-        let generated_rewards = self.rewards_config.aspen_generated_rewards;
+        let generated_rewards = config.aspen_generated_rewards;
         let minted_tokens = snapshot
             .aspen_supply_state
             .minted_tokens()
@@ -275,7 +274,7 @@ impl FinalChain {
             .and_then(|total| total.checked_add(minted_tokens))
             .ok_or_else(|| anyhow::anyhow!("Aspen initial total supply overflow"))?;
         anyhow::ensure!(
-            initial_supply.as_u256() <= self.rewards_config.aspen_max_supply.as_u256(),
+            initial_supply.as_u256() <= config.aspen_max_supply.as_u256(),
             "Aspen maximum supply is below current total supply"
         );
         Ok(initial_supply)
@@ -284,10 +283,12 @@ impl FinalChain {
     /// Go's genesis path persists only the low 64 bits of the uint256 curve.
     /// Its zero divisor yields zero, and multiplication wraps at 256 bits.
     /// No reward is minted at genesis; ordinary reward checks remain separate.
-    pub(super) fn aspen_genesis_yield(&self, total_supply: DposTokenAmount) -> AspenYield {
+    pub(super) fn aspen_genesis_yield(
+        config: &FinalChainRewardsConfig,
+        total_supply: DposTokenAmount,
+    ) -> AspenYield {
         let supply = total_supply.as_u256();
-        let numerator = self
-            .rewards_config
+        let numerator = config
             .aspen_max_supply
             .as_u256()
             .overflowing_sub(supply)

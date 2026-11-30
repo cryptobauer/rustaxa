@@ -271,12 +271,29 @@ impl ProductionApplication {
             )
     }
 
+    /// Opens the selected chain. An unused storage root receives a genesis pair.
+    /// Partial stores follow the existing qualification checks and fail startup.
+    pub fn open<'a>(
+        config: ProductionBootstrapConfig,
+        keys: impl ExactSizeIterator<Item = &'a [u8]>,
+    ) -> Result<Self> {
+        Self::open_selected(config, keys, true)
+    }
+
     /// Restores an existing chain and takes custody of its ordered VRF keys.
     /// Each borrowed key must match the selected wallet identity. A mismatch
     /// fails startup before the owner opens storage.
     pub fn open_existing<'a>(
         config: ProductionBootstrapConfig,
         keys: impl ExactSizeIterator<Item = &'a [u8]>,
+    ) -> Result<Self> {
+        Self::open_selected(config, keys, false)
+    }
+
+    fn open_selected<'a>(
+        config: ProductionBootstrapConfig,
+        keys: impl ExactSizeIterator<Item = &'a [u8]>,
+        initialize_if_empty: bool,
     ) -> Result<Self> {
         let vrf =
             vrf::ProductionVrfKeys::bind(&config.selected.bootstrap().signing_identities, keys)?;
@@ -288,7 +305,16 @@ impl ProductionApplication {
             bootstrap.schema_major != 0,
             "CONSENSUS_APPLICATION_SCHEMA_MAJOR_ZERO"
         );
-        let primary_path = bootstrap.storage_path.join("db");
+        let storage_path = bootstrap.storage_path.clone();
+        let genesis_hash = bootstrap.storage_genesis_hash;
+        let primary_path = storage_path.join("db");
+        if initialize_if_empty && !primary_path.exists() && !config.concrete_path.exists() {
+            ensure!(
+                config.concrete_path == storage_path.join("state_db"),
+                "PRODUCTION_CONCRETE_PATH_MISMATCH"
+            );
+            bootstrap.initialize_fresh()?;
+        }
         ensure!(primary_path.is_dir(), "PRODUCTION_PRIMARY_PATH_MISSING");
         ensure!(
             config.concrete_path.is_dir(),
@@ -300,13 +326,11 @@ impl ProductionApplication {
         );
         let mut hash = Keccak::v256();
         hash.update(b"rustaxa-final-chain-concrete-chain-identity-v1");
-        hash.update(bootstrap.storage_genesis_hash.as_bytes());
+        hash.update(genesis_hash.as_bytes());
         let mut chain = [0; 32];
         hash.finalize(&mut chain);
         let inspected = ConcreteStateLifecycle::inspect_existing(&config.concrete_path, chain)?;
-        let storage = Arc::new(Storage::open_existing(Config::new(
-            bootstrap.storage_path.clone(),
-        ))?);
+        let storage = Arc::new(Storage::open_existing(Config::new(storage_path))?);
         let owner = Arc::new(storage.claim_application_owner()?);
         let mut lifecycle =
             ConcreteStateLifecycle::open(&config.concrete_path, chain, inspected.committed)?;

@@ -403,3 +403,70 @@ fn dag_proposer_inputs(
         })
         .collect()
 }
+
+impl ConsensusApplicationBootstrap {
+    /// Initializes a pair of stores under an absent or empty storage directory.
+    /// Builds both databases beside the destination and installs the pair with
+    /// one rename. An existing nonempty directory cannot be replaced.
+    pub fn initialize_fresh(mut self) -> Result<()> {
+        use std::fs;
+        let destination = self.storage_path.clone();
+        let parent = destination
+            .parent()
+            .context("production storage root has no parent")?;
+        match fs::symlink_metadata(&destination) {
+            Ok(meta) => {
+                ensure!(
+                    meta.is_dir() && fs::read_dir(&destination)?.next().is_none(),
+                    "PRODUCTION_STORAGE_ROOT_IN_USE"
+                );
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e.into()),
+        }
+        fs::create_dir_all(parent)?;
+        let staging = tempfile::Builder::new()
+            .prefix(".genesis-")
+            .tempdir_in(parent)?;
+        self.storage_path = staging.path().to_owned();
+        let chain = concrete_chain_config_identity(self.storage_genesis_hash)
+            .try_into()
+            .map_err(|_| anyhow::anyhow!("invalid concrete chain identity width"))?;
+        let (concrete, accounts) = FinalChain::create_genesis_checkpoint(
+            &self.final_chain,
+            self.consensus.pbft.ficus_activation_period.into(),
+            &staging.path().join("state_db"),
+            chain,
+        )?;
+        let observed = concrete.observation()?;
+        self.final_chain.state_api_committed_root = H256(observed.committed.state_root);
+        self.final_chain.state_api_committed_period = 0;
+        let app = self.bootstrap()?;
+        app.final_chain
+            .verify_or_initialize_concrete_state_pairing(observed.identity)?;
+        let store = app.storage.final_chain();
+        let header = store
+            .block_header_raw(0)?
+            .context("missing genesis header")?;
+        let hash = store
+            .block_hash_by_number(0)?
+            .context("missing genesis hash")?;
+        let native = store
+            .dpos_snapshot_raw(0)?
+            .context("missing genesis DPoS snapshot")?;
+        store.write_block_header_with_snapshots(
+            0,
+            H256::from_slice(&hash),
+            &header,
+            &RlpStream::new_list(0).out(),
+            Some(&native),
+            Some(&accounts),
+        )?;
+        drop(app);
+        drop(concrete);
+        fs::File::open(staging.path())?.sync_all()?;
+        fs::rename(staging.path(), &destination)?;
+        fs::File::open(parent)?.sync_all()?;
+        Ok(())
+    }
+}

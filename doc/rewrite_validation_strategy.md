@@ -227,8 +227,8 @@ intersection, or otherwise high-risk rewrite changes.
   ```
 
   This target runs the FinalChain differential and the Python concrete-root recovery test. The Python scenarios
-  require fresh bootstrap and `--rebuild-db`. The current Rust production entry point requires existing qualified
-  stores and rejects rebuild mode. Record this coverage gap for work that changes bootstrap or migration.
+  require fresh bootstrap and `--rebuild-db`. The Rust production entry point supports fresh bootstrap and rejects
+  explicit rebuild mode. Record this coverage gap for work that changes bootstrap or migration.
   For restart of an existing qualified pair, follow the [EVM cutover validation](evm_cutover_validation.md).
 
 - Pure C++ validation on `cpp-reference` for upstream sync work or C++ intersection changes. Use the repository

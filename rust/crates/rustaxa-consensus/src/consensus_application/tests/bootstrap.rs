@@ -352,3 +352,47 @@ fn native_bootstrap_failure_publishes_no_root_or_dag_mapping() {
     drop(storage);
     let _ = std::fs::remove_dir_all(path);
 }
+
+#[test]
+fn fresh_stores_share_genesis_and_reject_reinitialization() {
+    let parent = tempfile::tempdir().unwrap();
+    let destination = parent.path().join("storage");
+    let config = bootstrap(destination.clone());
+    let identity: [u8; 32] = concrete_chain_config_identity(config.storage_genesis_hash)
+        .try_into()
+        .unwrap();
+    config.initialize_fresh().unwrap();
+    let inspect = || {
+        rustaxa_storage::ConcreteStateLifecycle::inspect_existing(
+            destination.join("state_db"),
+            identity,
+        )
+        .unwrap()
+    };
+    let original = inspect();
+    let application = bootstrap(destination.clone()).bootstrap().unwrap();
+    assert_eq!(
+        application
+            .final_chain
+            .committed_state_descriptor()
+            .unwrap()
+            .state_root,
+        original.committed.state_root
+    );
+    assert!(
+        application
+            .storage
+            .final_chain()
+            .account_snapshot_raw(0)
+            .unwrap()
+            .is_some()
+    );
+    drop(application);
+    assert!(bootstrap(destination.clone()).initialize_fresh().is_err());
+    let detached = parent.path().join("detached");
+    std::fs::rename(destination.join("state_db"), &detached).unwrap();
+    assert!(bootstrap(destination.clone()).initialize_fresh().is_err());
+    assert!(!destination.join("state_db").exists());
+    std::fs::rename(detached, destination.join("state_db")).unwrap();
+    assert_eq!(original, inspect());
+}

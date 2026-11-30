@@ -386,7 +386,7 @@ mod tests {
         .unwrap()
         .expect("node startup");
         let (selected, concrete_path, _) = resolved.take_production_startup().unwrap().into_parts();
-        let actual = application_bootstrap_from_selected(&selected).unwrap();
+        let mut actual = application_bootstrap_from_selected(&selected).unwrap();
         assert_eq!(concrete_path, Path::new("data/db/state_db"));
         assert_eq!(actual.storage_path, Path::new("data/db"));
         assert_eq!((actual.schema_major, actual.schema_minor), (1, 2));
@@ -421,5 +421,23 @@ mod tests {
         );
         assert_eq!(actual.consensus.signing_identities.len(), 1);
         assert_eq!(actual.consensus.signing_identities[0].wallet_index, 0);
+        actual.storage_path = work.path().join("db");
+        actual.initialize_fresh().unwrap();
+        let storage = rustaxa_storage::Storage::open_existing(rustaxa_storage::Config::new(
+            work.path().join("db"),
+        ))
+        .unwrap();
+        // Block zero returned by the pure C++ daemon for qualified_devnet_genesis.json.
+        assert_eq!(
+            storage
+                .final_chain()
+                .block_hash_by_number(0)
+                .unwrap()
+                .unwrap(),
+            "3148d326cd411389616088eafdfff6189eb31d7e8c2940592dcbdcbe4330d7ac"
+                .parse::<H256>()
+                .unwrap()
+                .as_bytes()
+        );
     }
 }

@@ -224,6 +224,9 @@ fn configured_chain(storage: Arc<Storage>, oracle: &Value) -> FinalChain {
             ..Default::default()
         },
         FinalChainRewardsConfig {
+            aspen_part_one_period: 0.into(),
+            magnolia_period: 0.into(),
+            cornus_period: 0.into(),
             cornus_delegation_locking_period: 1,
             dpos_delegation_locking_period: 1,
             cacti_delegation_locking_period: 1,
@@ -389,4 +392,27 @@ fn rejects_root_nonce_code_and_pending_without_partial_mutation() {
     drop(chain);
     drop(storage);
     std::fs::remove_dir_all(path).unwrap();
+}
+
+#[test]
+fn fresh_concrete_root_matches_go_genesis() {
+    let oracle = fixture();
+    let path = tempfile::tempdir().unwrap();
+    let storage = Arc::new(Storage::new(Config::new(path.path().join("primary"))).unwrap());
+    let chain = configured_chain(storage, &oracle);
+    let accounts = chain.account_snapshot_map_at_block(0.into()).unwrap();
+    let dpos = chain.dpos_snapshot_at_finalized_block(0.into()).unwrap();
+    let (batch, catalog) =
+        mutations::genesis_mutations(&accounts, &dpos, &chain.rewards_config).unwrap();
+    let concrete = rustaxa_storage::ConcreteStateLifecycle::create_fresh_exclusive(
+        path.path().join("state_db"),
+        [1; 32],
+        batch,
+        catalog,
+    )
+    .unwrap();
+    assert_eq!(
+        concrete.observation().unwrap().committed.state_root,
+        fixture_reader(&oracle).identity.state_root
+    );
 }

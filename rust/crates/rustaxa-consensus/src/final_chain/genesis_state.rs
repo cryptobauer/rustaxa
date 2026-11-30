@@ -10,3 +10,21 @@ pub(super) struct PreparedFinalChainGenesis {
     pub(super) rewards_config: FinalChainRewardsConfig,
     pub(super) dag_vdf_sortition_max_vote_count: u64,
 }
+
+pub(super) fn fresh_validator_rows(
+    snapshot: &DposSnapshot,
+    rewards: &FinalChainRewardsConfig,
+) -> ValidatorRowAuthority {
+    let shape = if rewards.magnolia_period.is_genesis() {
+        ValidatorRowShape::Extended
+    } else {
+        ValidatorRowShape::LegacyV1
+    };
+    ValidatorRowAuthority::Complete(
+        snapshot
+            .total_stakes
+            .keys()
+            .map(|address| (*address, shape))
+            .collect(),
+    )
+}

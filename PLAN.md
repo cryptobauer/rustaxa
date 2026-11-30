@@ -242,10 +242,9 @@ storage bridge tests. Verify current-head RPC through the running Rust-enabled n
 
 - [x] **Move node configuration to Rust.** The packaged daemon uses Rust-owned TOML and CLI resolution.
   A release restart verified the same qualified stores, genesis, wallets, services and finalized block. [Node configuration milestones](doc/node_configuration_plan.md)
-- [ ] **Fresh production startup.** Define how a new Rust node initializes its primary and concrete stores from
-  the selected genesis in an empty data directory. Verify through the release daemon that current-height RPC
-  returns the expected genesis block and account balance before and after restart. Verify that startup rejects
-  a partial or mismatched pair and preserves the existing data.
+- [x] **Fresh production startup.** Ordinary startup creates both stores from the selected genesis when the storage
+  directory is absent or empty. A partial or mismatched pair fails qualification. The release daemon returned the
+  reference genesis block and account balance on first start and restart. [Release restart test](tests/py/node_configuration_restart.py)
 - **Production rebuild is deferred.** Keep the current rejection of explicit rebuild mode. Retain the native
   fixture and its assertions for markerless-history rejection, timestamped backup of both stores, and creation
   of a fresh pair. The fixture now seeds the pair. Its markerless open reports `PRODUCTION_REQUIRED_STATUS_MISSING`

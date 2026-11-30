@@ -8,6 +8,7 @@ production_integration_test = ["rustaxa-storage/production_integration_test"]
 synthetic-fixtures = ["rustaxa-storage/synthetic-fixtures"]
 
 [dependencies]
+tempfile = "3"
 rustaxa-pbft-voting = { path = "../rustaxa-pbft-voting" }
 rustaxa-config = { path = "../rustaxa-config" }
 anyhow = "1.0.100"
@@ -25,6 +26,5 @@ tiny-keccak = { version = "2.0", features = ["keccak"] }
 triehash = "0.8.4"
 
 [dev-dependencies]
-tempfile = "3"
 flate2 = "1.1"
 rocksdb = { version = "0.24.0", default-features = false, features = ["lz4"] }

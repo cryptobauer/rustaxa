@@ -15,7 +15,7 @@ import tempfile
 from types import SimpleNamespace
 
 from node_configuration_restart import (
-    configure_namespace, copy_seed, digest, dump, load, observe, observe_paths, redact, wait_for_rpc,
+    GENESIS, configure_namespace, copy_seed, digest, dump, load, observe, observe_paths, redact, run_case, wait_for_rpc,
 )
 
 REPO = Path(__file__).resolve().parents[2]
@@ -96,25 +96,34 @@ def cli(args):
 
 def removal(args, name, flags, *, success=False, removed=(), marker=None, invalid=False):
     node = args.work / name
-    copy_seed(args.seed, node, "toml")
+    secrets = copy_seed(args.seed, node, "toml")
     markers = {}
     for root in ("selected", "unselected"):
         for parent in ("db", "net"):
             relative = f"{root}/{parent}"
+            if name == "destroy-node" and relative == "selected/net":
+                continue
             path = node / relative
             path.mkdir(parents=True)
             (path / "sentinel").write_text(relative)
             markers[relative] = path / "sentinel"
     for child in ("db", "net"):
+        if f"selected/{child}" not in markers:
+            continue
         (node / "selected" / child / "other-root").symlink_to(node / "unselected" / child, target_is_directory=True)
     if invalid:
         (node / "config.toml").write_text("[network\n")
     inputs = ["--config", "config.toml", "--genesis", "genesis.json", "--wallet", "wallet.json", "--data-dir",
               "selected"]
-    command(args, name, [args.daemon, *inputs, *flags], node, success=success, marker=marker)
+    if name == "destroy-node":
+        shutil.copyfile(GENESIS, node / "genesis.json")
+        run_case(SimpleNamespace(**vars(args), format="toml", chain_selector=None), node, name,
+                 secrets, data="selected", genesis=True, overrides=flags)
+    else:
+        command(args, name, [args.daemon, *inputs, *flags], node, success=success, marker=marker)
     for relative, path in markers.items():
         if relative in removed:
-            if path.parent.exists():
+            if path.exists() or (name != "destroy-node" and path.parent.exists()):
                 raise RuntimeError(f"{name} did not remove {relative}")
         elif path.read_text() != relative:
             raise RuntimeError(f"{name} changed {relative}")
@@ -132,7 +141,7 @@ def maintenance(args):
         removal(args, name + "-config", ["--command", "config", flag], success=True, removed=[target])
         removal(args, name + "-invalid-input", ["--command", "config", flag], invalid=True)
         removal(args, name + "-incompatible", [flag, "--rebuild-db"], marker="PRODUCTION_EXISTING_STATE_REQUIRED")
-    removal(args, "destroy-node", ["--destroy-db"], removed=["selected/db"], marker="PRODUCTION_PRIMARY_PATH_MISSING")
+    removal(args, "destroy-node", ["--destroy-db"], removed=["selected/db"])
 
 
 def daemon_pid(wrapper, binary):

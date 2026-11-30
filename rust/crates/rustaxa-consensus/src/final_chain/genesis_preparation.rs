@@ -14,6 +14,7 @@ impl FinalChain {
         genesis_dpos_config: &GenesisDposConfig,
         rewards_config: FinalChainRewardsConfig,
         ficus_activation_period: FinalChainBlockNumber,
+        legacy_empty_self_delegation: bool,
     ) -> Result<PreparedFinalChainGenesis> {
         let mut rewards_config = rewards_config;
         let genesis_accounts: HashMap<[u8; 20], Account> = genesis_accounts
@@ -104,7 +105,9 @@ impl FinalChain {
             .iter()
             .map(|(address, _, _, stake, _, delegations)| {
                 let mut validator_delegations = BTreeMap::new();
-                if delegations.is_empty() {
+                if delegations.is_empty()
+                    && (legacy_empty_self_delegation || !stake.as_u256().is_zero())
+                {
                     validator_delegations.insert(*address, stake.clone());
                 } else {
                     for (delegator, amount) in delegations {
@@ -226,7 +229,7 @@ impl FinalChain {
         let dag_vdf_sortition_max_vote_count =
             dpos_vdf_sortition_max_vote_count(genesis_dpos_config)?;
         let native_configuration_seed = native_configuration_input.finish(&rewards_config);
-        let genesis_dpos_snapshot = DposSnapshot {
+        let mut genesis_dpos_snapshot = DposSnapshot {
             total_stakes: genesis_dpos_total_stakes,
             commission_rewards: BTreeMap::new(),
             delegator_rewards: BTreeMap::new(),
@@ -256,6 +259,14 @@ impl FinalChain {
             redelegate_same_validator_history_complete: true,
             redelegate_same_validator_corruption: BTreeSet::new(),
         };
+        if rewards_config.aspen_part_two_period.is_genesis() {
+            let supply =
+                Self::initial_aspen_part_two_supply(&rewards_config, &genesis_dpos_snapshot)?;
+            genesis_dpos_snapshot.aspen_supply_state = AspenSupplyState::Migrated {
+                total_supply: StoredDposTokenAmount::canonical_after_mutation(supply),
+                current_yield: Self::aspen_genesis_yield(&rewards_config, supply),
+            };
+        }
         Ok(PreparedFinalChainGenesis {
             native_configuration_seed,
             genesis_accounts,

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check restart of the height-four fixture through the release HTTP listener."""
+"""Check genesis startup, restart and store qualification through the release HTTP listener."""
 
 import argparse
 import fcntl
@@ -27,6 +27,7 @@ CHAIN_ID = "0x34b"
 PORTS = {"p2p": 10002, "http": 7777, "ws": 8777, "graphql": 9777, "graphql_ws": 6777, "metrics": 8888}
 STORE_PATHS = (Path("data/db/db"), Path("data/db/state_db"))
 TOML = Path(__file__).parent / "fixtures/node_configuration/qualified_devnet.toml"
+GENESIS = TOML.with_name("qualified_devnet_genesis.json")
 WORD = re.compile(r"0x[0-9a-f]{64}")
 
 
@@ -138,8 +139,9 @@ def wait_for_rpc(process):
     raise RuntimeError("Daemon did not serve HTTP JSON-RPC")
 
 
-def observe(height):
-    if height != HEIGHT or rpc("eth_chainId") != CHAIN_ID:
+def observe(height, *, genesis=False):
+    expected_height, expected_balance, count = ("0x0", "0xa", 0) if genesis else (HEIGHT, BALANCE, 3)
+    if height != expected_height or rpc("eth_chainId") != CHAIN_ID:
         raise RuntimeError("Wrong finalized height or chain ID")
     result = {"chain_id": CHAIN_ID, "height": height, "coinbase": rpc("eth_coinbase"), "blocks": {}}
     for tag in ("latest", height):
@@ -147,12 +149,14 @@ def observe(height):
         balance = rpc("eth_getBalance", RECIPIENT, tag)
         transactions = block["transactions"]
         if (
-            block["number"] != HEIGHT
-            or balance != BALANCE
-            or len(transactions) != 3
+            block["number"] != expected_height
+            or balance != expected_balance
+            or len(transactions) != count
             or any(not WORD.fullmatch(word) for word in [block["hash"], block["stateRoot"], *transactions])
         ):
             raise RuntimeError(f"Wrong finalized block or balance at {tag}")
+        if genesis and block["hash"] != "0x3148d326cd411389616088eafdfff6189eb31d7e8c2940592dcbdcbe4330d7ac":
+            raise RuntimeError("Genesis block differs from the pure C++ reference")
         result["blocks"][tag] = {
             "hash": block["hash"],
             "state_root": block["stateRoot"],
@@ -165,9 +169,10 @@ def observe(height):
     return result
 
 
-def observe_paths(process, node, work, seed):
+def observe_paths(process, node, work, seed, data="data"):
+    paths = [Path(data) / path.relative_to("data") for path in STORE_PATHS]
     descriptors = Path(f"/proc/{process.pid}/fd")
-    stores = {str(path): [] for path in STORE_PATHS}
+    stores = {str(path): [] for path in paths}
     for fd in descriptors.iterdir():
         if fd.name in {"0", "1", "2"}:
             continue
@@ -177,7 +182,7 @@ def observe_paths(process, node, work, seed):
             continue
         if target.is_relative_to(seed) or (target.is_relative_to(work) and not target.is_relative_to(node)):
             raise RuntimeError(f"Daemon opened a file outside its operator copy: {target}")
-        for path in STORE_PATHS:
+        for path in paths:
             store = node / path
             if target.is_relative_to(store):
                 stores[str(path)].append(str(target.relative_to(store)))
@@ -231,7 +236,7 @@ def compare_public_host(args, node, secrets):
         raise RuntimeError("App's public host settings differ from the reference")
 
 
-def run_case(args, node, name, secrets, *, data="data", reject=None, wallets=("wallet.json",), overrides=()):
+def run_case(args, node, name, secrets, *, data="data", genesis=False, reject=None, wallets=("wallet.json",), overrides=()):
     config = f"config.{args.format}"
     inputs = [config, "genesis.json", *wallets]
     before = {name: digest(node / name) for name in inputs}
@@ -245,8 +250,8 @@ def run_case(args, node, name, secrets, *, data="data", reject=None, wallets=("w
             process = subprocess.Popen(command, cwd=node, stdout=output, stderr=subprocess.STDOUT)
             try:
                 if reject is None:
-                    record["rpc"] = observe(wait_for_rpc(process))
-                    record["store_files"] = observe_paths(process, node, args.work, args.seed)
+                    record["rpc"] = observe(wait_for_rpc(process), genesis=genesis)
+                    record["store_files"] = observe_paths(process, node, args.work, args.seed, data)
                     record["listeners"] = observe_listeners()
                     if overrides:
                         cmdline = Path(f"/proc/{process.pid}/cmdline").read_bytes()
@@ -331,9 +336,30 @@ def main():
                 raise RuntimeError(f"{field} differs from the reference")
     if args.fixture:
         compare_public_host(args, node, secrets)
-    wrong = args.work / "wrong-data"
-    wrong_secrets = copy_seed(args.seed, wrong, args.format)
-    run_case(args, wrong, "wrong-data", wrong_secrets, data="wrong-data", reject="PRODUCTION_PRIMARY_PATH_MISSING")
+    fresh = args.work / "fresh"
+    fresh_secrets = copy_seed(args.seed, fresh, args.format)
+    shutil.copyfile(GENESIS, fresh / "genesis.json")
+    (fresh / "new-data").mkdir()
+    genesis = run_case(args, fresh, "first-start", fresh_secrets, data="new-data", genesis=True)
+    restart = run_case(args, fresh, "genesis-restart", fresh_secrets, data="new-data", genesis=True)
+    if genesis["rpc"] != restart["rpc"] or genesis["changed_inputs"] or restart["changed_inputs"]:
+        raise RuntimeError("Genesis RPC results or operator inputs changed")
+    primary = fresh / "new-data/db/db"
+    primary.rename(fresh / "detached-primary")
+    run_case(args, fresh, "missing-primary", fresh_secrets, data="new-data", reject="PRODUCTION_PRIMARY_PATH_MISSING")
+    if primary.exists():
+        raise RuntimeError("Startup replaced the missing primary store")
+    (fresh / "detached-primary").rename(primary)
+    concrete = fresh / "new-data/db/state_db"
+    concrete.rename(fresh / "genesis-state")
+    run_case(args, fresh, "second-genesis-pair", fresh_secrets, data="other-data", genesis=True)
+    (fresh / "other-data/db/state_db").rename(concrete)
+    run_case(args, fresh, "mismatched-pair", fresh_secrets, data="new-data", reject="PRODUCTION_CONCRETE_PAIRING_MISMATCH")
+    concrete.rename(fresh / "other-data/db/state_db")
+    (fresh / "genesis-state").rename(concrete)
+    restored = run_case(args, fresh, "restored-pair", fresh_secrets, data="new-data", genesis=True)
+    if restored["rpc"] != genesis["rpc"]:
+        raise RuntimeError("Rejected startup changed the original genesis pair")
     missing = args.work / "missing-store"
     missing_secrets = copy_seed(args.seed, missing, args.format)
     (missing / STORE_PATHS[1]).rename(missing / "detached-state")

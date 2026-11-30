@@ -66,7 +66,7 @@ impl SelectedProductionConfig {
             final_chain_state_api_committed_period: 0,
             final_chain_state_api_committed_root: [0; 32],
             final_chain_bridge_contract_address: genesis.forks.bridge_address,
-            final_chain_genesis_accounts: accounts(genesis),
+            final_chain_genesis_accounts: accounts(genesis)?,
             final_chain_genesis_validators: validators(genesis),
             final_chain_genesis_dpos_config: dpos_config(genesis),
             final_chain_rewards_config: rewards(genesis),
@@ -138,21 +138,23 @@ fn pbft(genesis: &Genesis, node: &NodeSettings, version: &StartupVersion) -> Pbf
     }
 }
 
-fn accounts(genesis: &Genesis) -> Vec<GenesisAccount> {
+fn accounts(genesis: &Genesis) -> Result<Vec<GenesisAccount>> {
     let mut balances = genesis.initial_balances.clone();
     for validator in &genesis.dpos.validators {
         for (&delegator, &stake) in &validator.delegations {
             let balance = balances.entry(delegator).or_default();
-            *balance = balance.overflowing_sub(stake).0;
+            *balance = balance.checked_sub(stake).with_context(|| {
+                format!("genesis delegation exceeds the balance of {delegator:#x}")
+            })?;
         }
     }
-    balances
+    Ok(balances
         .into_iter()
         .map(|(address, balance)| GenesisAccount {
             address: address.0,
             balance: balance.to_big_endian().to_vec(),
         })
-        .collect()
+        .collect())
 }
 
 fn validators(genesis: &Genesis) -> Vec<GenesisValidator> {

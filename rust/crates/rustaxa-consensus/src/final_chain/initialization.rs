@@ -142,6 +142,7 @@ impl FinalChain {
             genesis_dpos_config,
             rewards_config,
             ficus_activation_period,
+            false,
         )?
         .native_configuration_seed)
     }
@@ -165,6 +166,26 @@ impl FinalChain {
         rewards_config: FinalChainRewardsConfig,
         ficus_activation_period: FinalChainBlockNumber,
     ) -> Result<Self> {
+        // Early Rust stores recorded a zero self-delegation for an unstaked validator.
+        // Reconstruct that encoding only when the stored genesis snapshot contains it.
+        let unstaked = genesis_validators
+            .iter()
+            .find(|v| v.delegations.is_empty() && v.total_stake.iter().all(|&byte| byte == 0));
+        let legacy_empty_self_delegation = if let Some(validator) = unstaked {
+            storage
+                .final_chain()
+                .dpos_snapshot_raw(0)?
+                .map(|bytes| decode_dpos_snapshot_rlp(&bytes))
+                .transpose()?
+                .is_some_and(|snapshot| {
+                    snapshot
+                        .delegations
+                        .get(&validator.address)
+                        .is_some_and(|delegations| delegations.contains_key(&validator.address))
+                })
+        } else {
+            false
+        };
         let PreparedFinalChainGenesis {
             native_configuration_seed,
             genesis_accounts,
@@ -182,6 +203,7 @@ impl FinalChain {
             &genesis_dpos_config,
             rewards_config,
             ficus_activation_period,
+            legacy_empty_self_delegation,
         )?;
         let (rewards_stats_runtime_head, rewards_stats_runtime) =
             rewards_stats_runtime_from_storage(&storage, &rewards_config, true)?;
@@ -202,27 +224,10 @@ impl FinalChain {
             existing_head,
             existing_genesis_snapshot,
         )?;
-        let genesis_validator_row_authority = if !owned_fresh_genesis {
-            ValidatorRowAuthority::CompatibilityOnly
-        } else {
-            ValidatorRowAuthority::Complete(
-                genesis_dpos_snapshot
-                    .total_stakes
-                    .keys()
-                    .map(|address| {
-                        (
-                            *address,
-                            if rewards_config.magnolia_period.is_genesis() {
-                                ValidatorRowShape::Extended
-                            } else {
-                                ValidatorRowShape::LegacyV1
-                            },
-                        )
-                    })
-                    .collect(),
-            )
-        };
-        genesis_dpos_snapshot.validator_row_authority = genesis_validator_row_authority;
+        if owned_fresh_genesis {
+            genesis_dpos_snapshot.validator_row_authority =
+                fresh_validator_rows(&genesis_dpos_snapshot, &rewards_config);
+        }
         let final_chain = FinalChain {
             native_configuration_seed,
             correction_policy: FinalChainCorrectionPolicy::Fixed(
@@ -273,20 +278,6 @@ impl FinalChain {
                 genesis_dpos_snapshot,
             )])),
         };
-        if final_chain.rewards_config.aspen_part_two_period == FinalChainBlockNumber::GENESIS {
-            let mut snapshots = final_chain
-                .dpos_snapshots
-                .lock()
-                .map_err(|_| anyhow::anyhow!("final-chain DPoS snapshot lock poisoned"))?;
-            let genesis = snapshots
-                .get_mut(&FinalChainBlockNumber::GENESIS)
-                .ok_or_else(|| anyhow::anyhow!("genesis DPoS snapshot is unavailable"))?;
-            let supply = final_chain.initial_aspen_part_two_supply(genesis)?;
-            genesis.aspen_supply_state = AspenSupplyState::Migrated {
-                total_supply: StoredDposTokenAmount::canonical_after_mutation(supply),
-                current_yield: final_chain.aspen_genesis_yield(supply),
-            };
-        }
         final_chain.ensure_genesis_header()?;
         let head = final_chain.last_block_number_typed()?;
         let [accounts, dpos] = if head.is_genesis() {
