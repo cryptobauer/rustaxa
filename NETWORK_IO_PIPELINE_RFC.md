@@ -7,19 +7,19 @@ and open the payload when a decision needs its contents. A packet from a closed 
 discarded without decoding a transaction or examining a vote. A packet from a live session still needs
 the checks for its packet family. Queue admission alone says nothing about protocol validity.
 
-The node already routes transaction packets to a native Rust owner. The arena and ingress worker on
-this branch are a separate experiment. This proposal preserves tarcap versions, encodings, peer-visible
-outcomes, and the single Rust production composition. Stage boundaries below describe decisions. Several
-decisions can run in one function on one thread.
+The current pipeline stores inbound tarcap payloads in Rust. The C++ host still owns the socket and
+session, and the C++ priority queue still schedules packet handles. Native Rust owners make protocol
+decisions. This proposal preserves tarcap versions, encodings, peer-visible outcomes, and the single
+Rust production composition.
 
 ## Implementation order
 
 1. Build the Rust packet pipeline behind the existing C++ P2P host. Start with transaction ingress
    and verify admission, cleanup, and two-node propagation. Migrate the remaining tarcap packet
    families incrementally. Retire each superseded C++ handler and queue route after parity checks.
-2. Once the pipeline handles the validator's tarcap traffic through the existing host, use that
-   tested session and packet interface to implement the Rust P2P host. Replay the pipeline tests
-   against the new host so that transport changes have a known reference.
+2. Replace the production P2P stack with the Reth-based Rust host, direct Rust ingress, and direct
+   Rust egress described below. Replay the pipeline tests against the pure-C++ reference and the new
+   host.
 
 ## Current paths
 
@@ -107,43 +107,133 @@ a Rust-enabled two-node transaction propagation test for the first cutover. Exte
 family at a time. Keep failed inputs and their capability versions for replay.
 [Validation strategy](doc/rewrite_validation_strategy.md) and [network integration tests](tests/network_test.cpp).
 
-## Replace the C++ P2P host
+## Replace the production P2P stack
 
-Include P2P in the Rust networking rewrite. Migrate it as a separate transport component inside the
-node. The long-term goal is to retire the production C++ host, tarcap handlers, queues, and transport
-adapters as their last callers move. Node RPC, GraphQL, and subscription delivery have separate
-consumers and can migrate independently. Keep the pure-C++ reference available for interoperability tests.
+Use Reth as the Rust networking foundation. The production path runs from the Rust socket through
+RLPx, the Rust session registry and packet scheduler, and the existing native Rust handler. The
+Rust application sends typed effects to a Rust executor and the Rust session writes the frames.
+Packet bytes, handles, scheduling, sends, and disconnects stay in Rust. The network CXX interface serves node construction, lifecycle, and public queries. Keep the
+pure-C++ build as the interoperability reference.
 
-The natural boundary is a **negotiated tarcap session**. The host owns discovery, node identity,
-sockets, RLPx handshake and framing, capability negotiation, and physical send and disconnect.
-It emits session-open, packet, and session-close events. A packet carries the session identity,
-negotiated version, capability-relative message ID, and owned encoded payload. The pipeline decides
-tarcap readiness and admission and calls the Rust domain owner. Outbound work names the intended
-session. The host checks that session before it sends. Pool handles stay local to the pipeline.
-This lets a fixed-peer transport test run without consensus and a pipeline test run without sockets.
-Both components can use the same Rust process.
+The boundary between transport and the packet pipeline is a negotiated tarcap session. The
+host emits session open, packet, and session close events. A packet carries owned encoded
+bytes, the peer and session identities, the negotiated version, and the capability-relative
+message ID. The scheduler assigns the source packet ID. It checks session identity and readiness
+before dispatch, including the initial status path. It preserves the current priority and ordering
+rules and bounds queued slots and retained bytes. The effect executor checks the target session
+again before any session-scoped effect. Pool handles stay in the pipeline.
 
-**Feasibility.** Rust implementations exist for encrypted devp2p streams and UDP discovery.
-Evaluate these components independently. Taraxa puts a chain ID in discovery pings and checks it on
-receipt. The C++ host also selects the highest mutually supported capability version and assigns
-message offsets. A successful encrypted connection alone proves neither discovery compatibility nor
-correct tarcap routing. Library selection depends on mixed-peer results and the cost of maintaining
-Taraxa-specific behavior. [Taraxa discovery](libraries/aleth/libp2p/NodeTable.cpp),
-[capability negotiation](libraries/aleth/libp2p/Host.cpp),
-[Reth encrypted stream](https://reth.rs/docs/reth_ecies/stream/struct.ECIESStream.html),
-and [Reth discovery](https://reth.rs/docs/reth_discv4/index.html).
+### Milestones and acceptance
 
-| Migration step | Evidence needed before retiring C++ |
+| Milestone | Deliverable and acceptance |
 | --- | --- |
-| Fixed-peer sessions | Dial and accept a reference C++ peer using known endpoints. Verify node identity, negotiation of each supported tarcap version, message offsets, and a status exchange in both directions. Exercise disconnect and reconnect. This isolates session compatibility from discovery. |
-| Discovery and bootnode | Exchange discovery traffic with a C++ bootnode in both implementation directions. Verify same-chain discovery, different-chain rejection, advertised endpoints, and peer state across restart. The standalone bootnode drives discovery with an empty capability list, so it can migrate independently of transaction ingress. |
-| Validator integration | Send a transaction through a mixed Rust/C++ pair and verify peer visibility. Exercise sync, gossip, session replacement, and shutdown. Check configured boot, trusted and required peers, peer limits, NAT behavior, and node identity across restart before replacing the validator host. |
-| C++ retirement | For each migrated packet family, remove its production handler and queue route once its Rust caller passes parity. Check the daemon and bootnode link dependencies after both switch. Retire the old host dependency and temporary adapters from production when no consumer needs them. Track remaining RPC and subscription callers separately. |
+| **1. Put the Reth transport in the workspace** | Pin the selected Reth revision and record the source and maintenance plan for the compatibility patch. The v1.8.3 loopback prototype passed both connection directions on tarcap v5 and v6, including 500-byte compression and 15 MiB fragmentation boundaries. Reproduce those tests in the workspace. Preserve Reth's EIP-8 dial path and support legacy auth and ack for Aleth-initiated sessions. Preserve the authenticated frame metadata used by Taraxa's LZ4 and reassembly. Check identity, offsets, bidirectional status, reconnect, and bounded framing in the workspace harness. |
+| **2. Prove the first production path in both directions** | Connect Rust sessions directly to the existing Rust packet pipeline and native transaction owner. Implement the Rust scheduler and Rust effect delivery needed by this slice. On equivalent clean fixtures, send the same signed transaction from a C++ reference peer to the Rust validator, compare admission and ordered effects, and verify peer visibility through an actual Rust socket send. Check a rejected packet and a subsequent valid packet. Verify that ingress and egress emit zero C++ packet callbacks for this path. |
+| **3. Complete validator ingress and egress** | Move every registered v5 and v6 family and all outbound producers onto the Rust scheduler, session registry, and effect executor. Preserve status readiness, stale-session rejection, transaction and DAG ordering, PBFT sync barriers, vote relay, acknowledgments, and send-dependent effects. Use the live registration tables and the old scheduler as the inventory. Verify mixed-peer v5 and v6 gossip and sync, Rust-to-Rust operation, backpressure, reconnect, and shutdown with queued work. |
+| **4. Migrate discovery and the bootnode** | Use Reth discovery components where their codec and peer management APIs fit. Implement Taraxa's signed ping with the chain ID and keep the existing cross-chain rejection. Verify discovery between Rust and C++ in both directions, advertised endpoints, boot and trusted peers, peer limits, and persisted identity across restart. Run the Rust bootnode against a C++ validator and the Rust validator against a C++ bootnode. |
+| **5. Switch production and retire the C++ path** | Ship the complete Rust host under the existing Rust production composition. Remove superseded CXX packet APIs, C++ ingress hooks, scheduler and transport adapters from the Rust-enabled path. Verify daemon and bootnode dependencies, bridge inventory, zero C++ packet callbacks, and the pure-C++ reference build. Run the affected Rust, mixed-peer, and node integration suites. |
 
-Begin the P2P phase with the fixed-peer interoperability test. Once the Rust host can exchange a
-status packet with a reference peer, use the accepted pipeline cases to check transport integration.
+The prototype proved encrypted transport and byte equality through the C++ echo peer. Milestone 2
+adds native admission and transport effects as the acceptance criteria for the first real caller.
 [Validator host construction](libraries/core_libs/network/src/network.cpp),
-[bootnode](programs/taraxa-bootnode/main.cpp), and [existing P2P tests](tests/p2p_test.cpp).
+[bootnode](programs/taraxa-bootnode/main.cpp), [P2P tests](tests/p2p_test.cpp),
+and [Taraxa discovery codec](libraries/aleth/libp2p/NodeTable.h).
+
+### Lean-squad execution
+
+Use the **lean-squad** skill. One integration lead owns the serial production cutover and accepts
+each milestone. The lead delegates independent, bounded work to subagents with fresh context
+(`fork_turns="none"` where available). Check agent capacity and actual model routing before
+delegation. Give each agent the base revision, owned paths, contract, exclusions, exact checks,
+and the consumer of its result.
+
+- A `rust-engineer` with GPT-6.2-Sol owns the Reth patch and Rust transport harness for the lead.
+- A `code-mapper` with GPT-6.2-Sol maps the current scheduling rules and outbound callers. A
+  `cpp-pro` with GPT-6.2-Sol owns the independent C++ reference harness and parity fixtures.
+- After the first transaction proof, assign independent discovery and remaining packet-family
+  work to Rust implementers with disjoint files. The lead integrates each result.
+- A `reviewer` with GPT-6.2-Astra independently reviews handshake and framing compatibility,
+  session replacement, buffer lifetime, and ordered effects before the corresponding cutover.
+  Give the reviewer the revision, expected behavior, diff, and focused test results.
+
+Use the smallest real-caller test first, then expand validation for the affected contracts.
+Save commands, output, exit status, and failed inputs in the persistent
+`/home/devbox/artifacts/rustaxa-network/` task directory. At each milestone record the accepted
+result, revision, changed paths, review status, open blockers, and next command.
+
+## Remaining P2P work after the local cutover
+
+At `81f75647c`, the local mixed-peer matrix passed 48 byte-identical exchanges over eight sessions.
+The task record also covers native socket sends, two Rust peers reaching the same finalized PBFT
+hash, mixed discovery, and restart from a Rust peer cache. Use
+`/home/devbox/artifacts/rustaxa-network/reth-pipeline-9478158/checkpoint.md` as the baseline.
+Keep new commands, exit statuses, logs, revisions, and failed inputs under the same task directory
+in a separate run directory. Record the review status, remaining gaps, and next command.
+
+1. **Recover missing pillar votes during finalization.** The native period-data builder checks
+   the vote threshold and can return `PBFT_APPLICATION_FINALIZATION_PILLAR_VOTES`. The Rust
+   socket host already exposes `request_pillar_votes`, selects an eligible peer through the
+   egress planner, and routes bundle replies to native admission. Trace the missing-votes result
+   through the running validator and connect it to this route. Keep the threshold and block-hash
+   checks. Start a validator one bundle short, observe the requested vote period and pillar hash
+   on a real peer socket, and withhold the reply long enough to verify that finalization waits.
+   Send an insufficient reply and then valid votes. Verify admission and finalization of the
+   expected block exactly once. Trigger the request through consensus in this test.
+   [Period-data builder](rust/crates/rustaxa-consensus/src/pbft/application_finalization/period_data.rs)
+   · [Rust host request](rust/crates/rustaxa-execution/src/production_owner/socket_host/queries.rs)
+   · [C++ reference trigger](libraries/core_libs/consensus/src/pillar_chain/pillar_chain_manager.cpp)
+
+2. **Retry bootstrap DNS after startup.** Both the validator and standalone bootnode discard
+   unresolved seed names during startup. Retain the configured name, node ID, port, and trust
+   setting. Retry at a bounded rate without blocking packet handling, and stop retries on shutdown.
+   Start the production validator with an empty cache and a single seed whose name initially
+   fails to resolve. Change the resolver answer while the same process runs. Observe a fresh UDP
+   proof and a same-chain peer session. Keep a wrong-chain control. Exercise late resolution in
+   the standalone bootnode through its UDP discovery interface as well.
+   [Validator seed construction](rust/crates/rustaxa-bridge/src/production_ffi.rs)
+   · [Bootnode seed resolution](rust/crates/rustaxa-bootnode/src/seeds.rs)
+
+3. **Decide two compatibility requirements separately before implementation.**
+   - **Ethereum Node Records (ENR).** EIP-868 defines record exchange as a discovery v4
+     extension. Aleth handles ENR requests after endpoint proof. The saved mixed discovery
+     matrix passed same-chain lookup in both directions without Rust ENR exchange. Identify
+     supported client versions and the discovery operations each needs. Record which operations
+     succeed without ENR and any reproducible failing exchange. If required, scope the request
+     and response directions, record validation, and Taraxa chain checks for the affected peers.
+     [EIP-868](https://eips.ethereum.org/EIPS/eip-868) · [Aleth NodeTable](libraries/aleth/libp2p/NodeTable.cpp)
+
+     **Decision.** Defer ENR exchange in the Rust validator and bootnode. After UDP endpoint
+     proof, the C++ reference answers an incoming ENR request with a signed node record.
+     Rust ignores the request. The source review found no outgoing ENR request in the Taraxa
+     validator or bootnode. The mixed UDP checks passed bootstrap and lookup in both directions.
+     A direct probe confirmed the response difference. Historical use by operator tools is
+     unverified. Reopen this decision when a named supported peer or operator tool needs the
+     signed record for a documented operation. Record the client version, operation, and
+     reference and Rust results. See the ENR wire evidence in the task record under
+     `remaining-p2p-81f75647/enr/decision.md`.
+   - **Legacy peer cache.** The Rust validator reads a sibling cache with a `.rust` suffix.
+     Rust checks chain and local identity and requires fresh endpoint proof. The Aleth cache
+     lacks a chain ID. Establish whether supported in-place upgrades promise reconnection
+     from learned routes with configured seeds offline. Use a cache written by a reference node
+     and the same validator identity. Record recovery with a reachable seed and with only the
+     legacy cache available. If import is required, keep the legacy file intact, treat entries
+     as untrusted candidates, and verify same-chain proof before use. Record the decision,
+     evidence, affected versions, and any unresolved release-owner question for each item.
+     [Rust peer cache](rust/crates/rustaxa-network/src/discovery/persistence.rs)
+
+4. **Repeat local regressions and specify release checks.** Run the focused validator tests
+   first. Repeat Rust/C++ tarcap v5 and v6 in both connection directions, compression,
+   fragmentation, reconnect, and rejection followed by valid traffic. Check Rust/Rust consensus,
+   same-chain discovery, cross-chain rejection, pure-C++ operation, and zero C++ packet callbacks
+   in Rust production. Use the saved `m5-wire-final`, `m5-app-single-host`, and
+   `m5-pure-final-focused` commands as starting points. Record the actual binaries and revisions.
+   Define two pending release checks with a workload, duration, pass criteria, and evidence owner.
+   For public-network interoperability, name the target network and supported peer versions,
+   and check bootstrap, session negotiation, sync progress, and recovery after reconnect.
+   For load, exercise the production socket path with concurrent peers, bursts, and a slow peer.
+   Measure throughput, tail latency, peak retained bytes, control traffic progress, and shutdown
+   cleanup against recorded limits or an agreed baseline. The existing single-thread queue
+   benchmark supplies no production socket measurements.
 
 ## Wider scope and open decisions
 

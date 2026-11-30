@@ -242,6 +242,11 @@ storage bridge tests. Verify current-head RPC through the running Rust-enabled n
 
 - [x] **Move node configuration to Rust.** The packaged daemon uses Rust-owned TOML and CLI resolution.
   A release restart verified the same qualified stores, genesis, wallets, services and finalized block. [Node configuration milestones](doc/node_configuration_plan.md)
+- [ ] **Complete validator P2P recovery and release checks.** Connect missing pillar votes to native
+  bundle recovery and retry unresolved bootstrap names after startup. Decide ENR exchange and legacy
+  peer-cache import from supported peer and upgrade requirements. Repeat the mixed-peer regressions
+  and define the public-network and production socket load checks. Keep tarcap v5/v6, the single
+  `RUSTAXA_ENABLE` composition, and the pure-C++ reference. [P2P work items and acceptance checks](NETWORK_IO_PIPELINE_RFC.md#remaining-p2p-work-after-the-local-cutover)
 - [x] **Fresh production startup.** Ordinary startup creates both stores from the selected genesis when the storage
   directory is absent or empty. A partial or mismatched pair fails qualification. The release daemon returned the
   reference genesis block and account balance on first start and restart. [Release restart test](tests/py/node_configuration_restart.py)
