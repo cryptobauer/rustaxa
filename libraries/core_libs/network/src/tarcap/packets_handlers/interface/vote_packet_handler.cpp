@@ -1,42 +1,25 @@
 #include "network/tarcap/packets_handlers/interface/vote_packet_handler.hpp"
 
-#ifndef RUSTAXA_ENABLE
 #include "network/tarcap/packets/latest/vote_packet.hpp"
 #include "network/tarcap/packets/latest/votes_bundle_packet.hpp"
 #include "vote/votes_bundle_rlp.hpp"
-#endif
 
 namespace taraxa::network::tarcap {
 
 IVotePacketHandler::IVotePacketHandler(const FullNodeConfig &conf, std::shared_ptr<PeersState> peers_state,
                                        std::shared_ptr<TimePeriodPacketsStats> packets_stats,
-#ifndef RUSTAXA_ENABLE
                                        std::shared_ptr<PbftManager> pbft_mgr, net::ConsensusQueryClient pbft_chain,
                                        std::shared_ptr<VoteManager> vote_mgr,
                                        std::shared_ptr<SlashingManager> slashing_manager,
-#else
-                                       network::ConsensusLiveStatusProvider consensus_status,
-                                       net::ConsensusQueryClient pbft_chain,
-                                       network::ConsensusNetworkApiShared consensus_network_api,
-#endif
                                        const addr_t &node_addr, const std::string &logs_prefix)
     :
-#ifdef RUSTAXA_ENABLE
-      RustConsensusTransportPacketHandler(conf, std::move(peers_state), std::move(packets_stats), std::move(pbft_chain),
-                                          std::move(consensus_status), std::move(consensus_network_api), node_addr,
-                                          logs_prefix)
-#else
       ExtVotesPacketHandler(conf, std::move(peers_state), std::move(packets_stats),
-#ifndef RUSTAXA_ENABLE
                             std::move(pbft_mgr), std::move(pbft_chain), std::move(vote_mgr),
                             std::move(slashing_manager),
-#endif
                             node_addr, logs_prefix)
-#endif
 {
 }
 
-#ifndef RUSTAXA_ENABLE
 void IVotePacketHandler::onNewPbftVote(const std::shared_ptr<PbftVote> &vote, const std::shared_ptr<PbftBlock> &block,
                                        bool rebroadcast) {
   for (const auto &peer : peers_state_->getAllPeers()) {
@@ -146,6 +129,5 @@ void IVotePacketHandler::sendPbftVotesBundle(const std::shared_ptr<TaraxaPeer> &
     }
   }
 }
-#endif
 
 }  // namespace taraxa::network::tarcap

@@ -1,0 +1,309 @@
+#include "network/network.hpp"
+
+#include <algorithm>
+#include <mutex>
+#include <stdexcept>
+#include <utility>
+
+#include "config/config.hpp"
+#include "consensus/consensus_application.hpp"
+#include "logger/logger.hpp"
+#include "rust/cxx.h"
+#include "rustaxa-bridge/src/production_ffi.rs.h"
+
+namespace taraxa {
+namespace {
+
+dev::Public asPublicKey(const std::array<uint8_t, 64>& peer_id) {
+  return dev::Public(peer_id.data(), dev::Public::ConstructFromPointer);
+}
+
+struct PeerMaximum {
+  uint64_t value = 1;
+  dev::Public peer_id;
+
+  void update(uint64_t candidate, const dev::Public& candidate_peer) {
+    if (candidate > value) {
+      value = candidate;
+      peer_id = candidate_peer;
+    }
+  }
+};
+
+}  // namespace
+
+struct Network::Impl {
+  Impl(const FullNodeConfig& config, const SharedConsensusApplication& application)
+      : application(application),
+        node_id(config.getFirstWallet().node_pk),
+        info_log(logger::createLogger(logger::Verbosity::Info, "NETWORK", config.getFirstWallet().node_addr)),
+        warning_log(logger::createLogger(logger::Verbosity::Warning, "NETWORK", config.getFirstWallet().node_addr)) {}
+
+  std::weak_ptr<ConsensusApplication> application;
+  const dev::Public node_id;
+  logger::Logger info_log;
+  logger::Logger warning_log;
+  rustaxa::ProductionNetworkStartup settings{};
+  std::vector<dev::Secret> fixture_keys;
+  std::shared_ptr<const rustaxa::BridgeProductionNetwork> network() const {
+    std::lock_guard lock(mutex);
+    return host;
+  }
+
+  std::mutex observation_mutex;
+  mutable std::mutex mutex;
+  std::shared_ptr<const rustaxa::BridgeProductionNetwork> host;
+  bool isolated = false;
+};
+
+Network::Network(const FullNodeConfig& config, SharedConsensusApplication application)
+    : impl_(std::make_unique<Impl>(config, application)) {
+  if (!application) {
+    throw std::invalid_argument("Network requires a native application");
+  }
+
+  const auto& network = config.network;
+  const auto& ddos = network.ddos_protection;
+  auto& settings = impl_->settings;
+  settings.listen_ip = rust::String(network.listen_ip);
+  settings.listen_port = network.listen_port;
+  settings.network_file = rust::String(config.net_file_path().string());
+  settings.max_peers = network.max_peer_count;
+  settings.transaction_interval_ms = network.transaction_interval_ms;
+  settings.peer_blacklist_timeout_sec = network.peer_blacklist_timeout;
+  settings.disable_peer_blacklist = network.disable_peer_blacklist;
+  settings.transaction_cache_size = config.transactions_pool_size;
+  settings.chain_id = config.genesis.chain_id;
+  settings.vote_accepting_periods = ddos.vote_accepting_periods;
+  settings.vote_accepting_rounds = ddos.vote_accepting_rounds;
+  settings.vote_accepting_steps = ddos.vote_accepting_steps;
+  settings.sync_level_size = network.sync_level_size;
+  settings.queue_limit = ddos.max_packets_queue_size;
+  settings.peer_queue_limit = ddos.peer_max_packets_queue_size_limit;
+  settings.peer_time_limit_us = ddos.peer_max_packets_processing_time_us.count();
+  settings.peer_time_window_ms = ddos.packets_stats_time_period_ms.count();
+  settings.queue_limit_time_ms = ddos.queue_limit_time.count();
+  settings.disconnect_interval_ms = ddos.peer_disconnect_interval.count();
+  settings.discovery_enabled = true;
+  settings.public_observations = true;
+  settings.advertised_ip = rust::String(network.public_ip);
+  settings.ideal_peer_count = network.ideal_peer_count;
+  for (const auto& peer : network.trusted_nodes) {
+    settings.trusted_nodes.push_back({peer.asArray()});
+  }
+  for (const auto& seed : network.boot_nodes) {
+    const dev::Public peer_id(seed.id);
+    if (std::ranges::any_of(config.wallets, [&peer_id](const auto& wallet) { return peer_id == wallet.node_pk; })) {
+      continue;
+    }
+    LOG(impl_->info_log) << "Adding boot node:" << seed.ip << ":" << seed.port;
+    settings.boot_peers.push_back(
+        {peer_id.asArray(), rust::String(seed.ip), seed.port, network.trusted_nodes.contains(peer_id)});
+  }
+
+  if (!application->hostKeys()) {
+    impl_->fixture_keys.reserve(config.wallets.size());
+    for (const auto& wallet : config.wallets) {
+      impl_->fixture_keys.push_back(wallet.node_secret);
+    }
+  }
+}
+
+Network::~Network() = default;
+
+void Network::start() { start(false); }
+
+void Network::startIsolated() { start(true); }
+
+void Network::start(bool isolated) {
+  std::lock_guard lock(impl_->mutex);
+  if (impl_->host) {
+    if (impl_->isolated != isolated || !impl_->host->is_running()) {
+      throw std::logic_error("Network host must stop before it can start again");
+    }
+    return;
+  }
+  const auto application = impl_->application.lock();
+  if (!application) {
+    throw std::logic_error("Network application has expired");
+  }
+  const auto& host_keys = application->hostKeys();
+  const auto& keys = host_keys ? host_keys->keys_ : impl_->fixture_keys;
+  if (keys.empty() || dev::toPublic(keys.front()) != impl_->node_id) {
+    throw std::invalid_argument("Network key does not match the configured node identity");
+  }
+  auto settings = impl_->settings;
+  if (isolated) {
+    settings.listen_ip = rust::String("127.0.0.1");
+    settings.listen_port = 0;
+    settings.discovery_enabled = false;
+  }
+  settings.wallets.reserve(keys.size());
+  for (const auto& key : keys) {
+    settings.wallets.push_back({key.makeInsecure().asArray()});
+  }
+  settings.secret = keys.front().makeInsecure().asArray();
+  auto owner = std::make_shared<rust::Box<rustaxa::BridgeProductionNetwork>>(
+      rustaxa::start_production_network(application->service(), std::move(settings)));
+  impl_->host = std::shared_ptr<const rustaxa::BridgeProductionNetwork>(owner, &**owner);
+  impl_->isolated = isolated;
+  LOG(impl_->info_log) << "Started node " << impl_->node_id << ", listening on port " << impl_->host->listen_port();
+}
+
+void Network::stop() {
+  std::shared_ptr<const rustaxa::BridgeProductionNetwork> host;
+  {
+    std::lock_guard lock(impl_->mutex);
+    host.swap(impl_->host);
+  }
+  if (host) {
+    host->stop_and_join();
+    publishObservations(*host);
+  }
+}
+
+void Network::requestStop() const {
+  if (const auto host = impl_->network()) host->request_stop();
+}
+
+void Network::publishObservations() {
+  if (const auto host = impl_->network()) publishObservations(*host);
+}
+
+void Network::publishObservations(const rustaxa::BridgeProductionNetwork& host) {
+  const auto application = impl_->application.lock();
+  if (!application) return;
+  std::lock_guard lock(impl_->observation_mutex);
+  rust::Vec<rustaxa::ProductionNetworkObservation> observations;
+  try {
+    observations = host.take_observations();
+  } catch (const rust::Error& error) {
+    LOG(impl_->warning_log) << "Unable to read network observations: " << error.what();
+    return;
+  }
+  for (const auto& entry : observations) {
+    try {
+      const auto& block = entry.committed_block_rlp;
+      if (block.empty()) {
+        application->publishTransactionObserved(
+            trx_hash_t(entry.transaction_hash.data(), trx_hash_t::ConstructFromPointer));
+      } else {
+        application->publishDagBlockObserved(std::make_shared<DagBlock>(dev::bytes(block.begin(), block.end())));
+      }
+    } catch (const std::exception& error) {
+      LOG(impl_->warning_log) << "Unable to publish network observation: " << error.what();
+    }
+  }
+}
+
+std::shared_ptr<const rustaxa::BridgeProductionNetwork> Network::nativeNetwork() const {
+  auto host = impl_->network();
+  if (!host || !host->is_running()) {
+    throw std::logic_error("Network host is stopped");
+  }
+  return host;
+}
+
+bool Network::isStarted() const {
+  const auto host = impl_->network();
+  return host && host->is_running();
+}
+
+uint16_t Network::listenPort() const {
+  const auto host = impl_->network();
+  return host && host->is_running() ? host->listen_port() : 0;
+}
+
+dev::Public Network::getNodeId() const { return impl_->node_id; }
+
+std::vector<NetworkNode> Network::getAllNodes() const {
+  std::vector<NetworkNode> result;
+  if (const auto host = impl_->network()) {
+    const auto nodes = host->nodes();
+    result.reserve(nodes.size());
+    for (const auto& node : nodes) {
+      result.push_back({asPublicKey(node.peer_id), std::string(node.address), node.udp_port, node.tcp_port});
+    }
+  }
+  return result;
+}
+
+size_t Network::getPeerCount() const {
+  const auto host = impl_->network();
+  return host ? host->ready_peers() : 0;
+}
+
+unsigned Network::getNodeCount() const {
+  const auto host = impl_->network();
+  return host ? static_cast<unsigned>(host->nodes().size()) : 0;
+}
+
+Json::Value Network::getStatus() const {
+  PeerMaximum max_round;
+  PeerMaximum max_chain_size;
+  PeerMaximum max_dag_level;
+  Json::Value result;
+  auto& peers = result["peers"] = Json::Value(Json::arrayValue);
+  if (const auto host = impl_->network()) {
+    for (const auto& peer : host->peers()) {
+      const auto peer_id = asPublicKey(peer.peer_id);
+      Json::Value status;
+      status["node_id"] = peer_id.toString();
+      status["net_version"] = Json::UInt64(peer.lane);
+      status["dag_level"] = Json::UInt64(peer.dag_level);
+      status["pbft_size"] = Json::UInt64(peer.chain_size);
+      status["dag_synced"] = !peer.syncing;
+      peers.append(std::move(status));
+      max_round.update(peer.round, peer_id);
+      max_chain_size.update(peer.chain_size, peer_id);
+      max_dag_level.update(peer.dag_level, peer_id);
+    }
+    if (const auto sync_peer = asPublicKey(host->sync_peer_id())) {
+      result["syncing_from_node_id"] = sync_peer.toString();
+    }
+  }
+  result["peer_max_pbft_round"] = Json::UInt64(max_round.value);
+  result["peer_max_pbft_chain_size"] = Json::UInt64(max_chain_size.value);
+  result["peer_max_node_dag_level"] = Json::UInt64(max_dag_level.value);
+  result["peer_max_pbft_round_node_id"] = max_round.peer_id.toString();
+  result["peer_max_pbft_chain_size_node_id"] = max_chain_size.peer_id.toString();
+  result["peer_max_node_dag_level_node_id"] = max_dag_level.peer_id.toString();
+  return result;
+}
+
+bool Network::pbft_syncing() const {
+  const auto host = impl_->network();
+  return host && host->syncing();
+}
+
+uint64_t Network::syncTimeSeconds() const {
+  const auto host = impl_->network();
+  return host ? host->sync_time_seconds() : 0;
+}
+
+std::optional<uint64_t> Network::maxPeerChainSize() const {
+  if (const auto host = impl_->network()) {
+    const auto peer = host->best_peer();
+    if (peer.session_id != 0) {
+      return peer.chain_size;
+    }
+  }
+  return std::nullopt;
+}
+
+bool Network::packetQueueOverLimit() const {
+  const auto host = impl_->network();
+  return host && host->queued_packets() > impl_->settings.queue_limit;
+}
+
+void Network::requestPillarBlockVotesBundle(PbftPeriod period, const blk_hash_t& pillar_block_hash) {
+  if (const auto host = impl_->network()) {
+    try {
+      host->request_pillar_votes(period, pillar_block_hash.asArray());
+    } catch (const rust::Error& error) {
+      LOG(impl_->warning_log) << "Pillar vote request failed: " << error.what();
+    }
+  }
+}
+
+}  // namespace taraxa

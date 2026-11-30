@@ -39,10 +39,6 @@ class PriorityQueue {
    */
   bool empty() const;
 
-#ifdef RUSTAXA_ENABLE
-  /** Releases pending packets while the scheduler lock is held. */
-  void clearPending();
-#endif
 
   /**
    * @brief Updates blocking dependencies at the start of packet processing

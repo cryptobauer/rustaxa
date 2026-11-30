@@ -34,7 +34,6 @@
 #include "app/production_consensus_application.hpp"
 #include "consensus/consensus_application.hpp"
 #include "consensus/consensus_host_ports.hpp"
-#include "network/consensus_network_api.hpp"
 #include "network/consensus_query.hpp"
 #endif
 #ifndef RUSTAXA_ENABLE
@@ -115,7 +114,7 @@ void App::initSelected(FullNodeConfig settings, const h256& genesis_hash,
 }
 #endif
 
-void App::initHost(const h256& genesis_hash) {
+void App::initHost([[maybe_unused]] const h256& genesis_hash) {
   const auto &node_addr = conf_.getFirstWallet().node_addr;
 
   LOG_OBJECTS_CREATE("FULLND");
@@ -240,70 +239,12 @@ void App::initHost(const h256& genesis_hash) {
   dag_block_proposer_ = std::make_shared<DagBlockProposer>(conf_, dag_mgr_, trx_mgr_, final_chain_, db_, key_manager_);
 #endif
 
-  network_ = std::make_shared<Network>(
-      conf_, genesis_hash, conf_.net_file_path().string(),
-#ifndef RUSTAXA_ENABLE
-      db_,
-#endif
-#ifndef RUSTAXA_ENABLE
-      pbft_mgr_,
-#else
-      [application = std::weak_ptr<ConsensusApplication>(consensus_application_)] {
-        const auto root = application.lock();
-        if (!root) {
-          throw std::runtime_error("CONSENSUS_APPLICATION_EXPIRED");
-        }
-        const auto runtime = root->runtimeStatus();
-        return network::ConsensusLiveStatus{
-            runtime.period,         runtime.round,           runtime.step,
-            runtime.syncing_period, runtime.sync_queue_size, runtime.syncQueueEmpty(),
-        };
-      },
-      [application = std::weak_ptr<ConsensusApplication>(consensus_application_)] {
-        const auto root = application.lock();
-        if (!root) {
-          throw std::runtime_error("CONSENSUS_APPLICATION_EXPIRED");
-        }
-        const auto status = root->runtimeStatus();
-        return network::ConsensusVoteStatus{status.total_eligible_votes, status.current_node_votes};
-      },
-#endif
 #ifdef RUSTAXA_ENABLE
-      consensus_application_->queryClient(),
+  network_ = std::make_shared<Network>(conf_, consensus_application_);
 #else
-      pbft_chain_,
-#endif
-#ifndef RUSTAXA_ENABLE
-      vote_mgr_,
-#endif
-#ifndef RUSTAXA_ENABLE
-      dag_mgr_, trx_mgr_,
-#endif
-#ifndef RUSTAXA_ENABLE
-      std::move(slashing_manager),
-#endif
-#ifndef RUSTAXA_ENABLE
-      pillar_chain_mgr_,
-#endif
-#ifdef RUSTAXA_ENABLE
-      consensus_application_,
-      std::make_shared<network::ConsensusNetworkApi>(
-          consensus_application_,
-          network::ConsensusNetworkObservers{
-              [application = consensus_application_](const std::vector<uint8_t> &canonical_block_rlp) {
-                try {
-                  application->publishDagBlockObserved(
-                      std::make_shared<DagBlock>(dev::bytes{canonical_block_rlp.begin(), canonical_block_rlp.end()}));
-                } catch (const std::exception &) {
-                  // Public notifications are best-effort and must not roll back native
-                  // admission when an external materializer rejects canonical bytes.
-                }
-              },
-              [application = consensus_application_](const trx_hash_t &hash) {
-                application->publishTransactionObserved(hash);
-              }}));
-#else
-      final_chain_);
+  network_ = std::make_shared<Network>(conf_, genesis_hash, conf_.net_file_path().string(), db_, pbft_mgr_,
+                                       pbft_chain_, vote_mgr_, dag_mgr_, trx_mgr_, std::move(slashing_manager),
+                                       pillar_chain_mgr_, final_chain_);
 #endif
 }
 
@@ -363,18 +304,31 @@ void App::start() {
     return;
   }
 
+#ifdef RUSTAXA_ENABLE
+  try {
+    network_->start();
+  } catch (...) {
+    stopped_.store(true);
+    throw;
+  }
+#endif
+
   for (auto &plugin : active_plugins_) {
     LOG(log_nf_) << "Starting plugin " << plugin.first;
     plugin.second->start();
   }
 
+#ifndef RUSTAXA_ENABLE
   network_->start();
+#endif
 #ifndef RUSTAXA_ENABLE
   dag_block_proposer_->setNetwork(network_);
   dag_block_proposer_->start();
 #endif
 
 #ifdef RUSTAXA_ENABLE
+  network_observer_.post_loop({20}, [network = network_] { network->publishObservations(); });
+  network_observer_.start();
   startConsensus();
 #else
   pbft_mgr_->start();
@@ -439,16 +393,7 @@ void App::setupMetricsUpdaters() {
   auto network_metrics = metrics_->getMetrics<metrics::NetworkMetrics>();
   network_metrics->setPeersCountUpdater([network = network_]() { return network->getPeerCount(); });
   network_metrics->setDiscoveredPeersCountUpdater([network = network_]() { return network->getNodeCount(); });
-#ifndef RUSTAXA_ENABLE
   network_metrics->setSyncingDurationUpdater([network = network_]() { return network->syncTimeSeconds(); });
-#else
-  network_metrics->setSyncingDurationUpdater([query = consensus_application_->queryClient()]() {
-    const auto now =
-        std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
-            .count();
-    return (*query)->consensus_query_pbft_sync_status(now).elapsed_ms / 1000;
-  });
-#endif
 
   auto transaction_queue_metrics = metrics_->getMetrics<metrics::TransactionQueueMetrics>();
 #ifndef RUSTAXA_ENABLE
@@ -517,8 +462,18 @@ void App::close() {
 #endif
 #ifdef RUSTAXA_ENABLE
   config_update_executor_.stop();
-  if (consensus_process_) {
-    stopConsensus();
+  {
+    const std::scoped_lock lock(consensus_network_lifecycle_);
+    if (network_) {
+      network_->requestStop();
+    }
+    network_observer_.stop();
+    if (consensus_process_) {
+      consensus_process_->stop();
+    }
+    if (network_) {
+      network_->stop();
+    }
   }
 #else
   if (first_close && pbft_mgr_) {
@@ -608,8 +563,20 @@ void App::startConsensus() {
   if (!consensus_process_) {
     throw std::logic_error("CONSENSUS_PROCESS_UNINITIALIZED");
   }
-  consensus_process_->attachNetwork(network_);
-  consensus_process_->start();
+  const std::scoped_lock lock(consensus_network_lifecycle_);
+  if (stopped_.load() || !network_) {
+    throw std::logic_error("CONSENSUS_NETWORK_UNAVAILABLE");
+  }
+  consensus_process_->startWithRustNetwork(network_->nativeNetwork());
+}
+
+void App::startOfflineConsensus() {
+  const std::scoped_lock lock(consensus_network_lifecycle_);
+  if (!consensus_process_ || !network_ || !stopped_.load()) {
+    throw std::logic_error("OFFLINE_CONSENSUS_UNAVAILABLE");
+  }
+  network_->startIsolated();
+  consensus_process_->startWithRustNetwork(network_->nativeNetwork());
 }
 
 bool App::consensusRunCompleted() const {
@@ -617,6 +584,7 @@ bool App::consensusRunCompleted() const {
 }
 
 void App::stopConsensus() {
+  const std::scoped_lock lock(consensus_network_lifecycle_);
   if (consensus_process_) {
     consensus_process_->stop();
   }

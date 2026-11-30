@@ -7,10 +7,12 @@
 #include <future>
 #include <iostream>
 #include <thread>
+#include <unordered_set>
 #include <vector>
 
 #include "app/app.hpp"
 #include "common/init.hpp"
+#include "common/encoding_rlp.hpp"
 #include "common/lazy.hpp"
 #include "config/config.hpp"
 #include "dag/dag.hpp"
@@ -23,18 +25,20 @@
 #include <libp2p/Session.h>
 
 #include "consensus/consensus_host_ports.hpp"
-#include "network/consensus_network_api.hpp"
+#include "network/consensus_query.hpp"
 #include "network/tarcap/packets/latest/get_pillar_votes_bundle_packet.hpp"
 #include "network/tarcap/packets/latest/pillar_vote_packet.hpp"
 #include "network/tarcap/packets/latest/pillar_votes_bundle_packet.hpp"
+#include "network/tarcap/packets/latest/status_packet.hpp"
 #include "network/tarcap/packets/latest/transaction_packet.hpp"
 #include "network/tarcap/packets/latest/vote_packet.hpp"
 #include "network/tarcap/packets/latest/votes_bundle_packet.hpp"
+#include "network_transport_reference/reference_tarcap_peer.hpp"
 #include "rust/consensus/seeded_application.hpp"
 #endif
+#ifndef RUSTAXA_ENABLE
 #include "network/tarcap/packets/latest/pbft_sync_packet.hpp"
 #include "network/tarcap/packets_handlers/interface/pillar_vote_packet_handler.hpp"
-#ifndef RUSTAXA_ENABLE
 #include "network/tarcap/packets_handlers/latest/dag_block_packet_handler.hpp"
 #include "network/tarcap/packets_handlers/latest/get_dag_sync_packet_handler.hpp"
 #include "network/tarcap/packets_handlers/latest/get_next_votes_bundle_packet_handler.hpp"
@@ -70,64 +74,42 @@ struct NetworkTest : public NodesTest {
     return configs;
   }
 #ifdef RUSTAXA_ENABLE
-  static void sendPacket(Network& sender, const Network& receiver, network::SubprotocolPacketType packet_type,
-                         dev::bytes packet_rlp) {
-    sender.host_->send(receiver.getNodeId(), network::tarcap::TARAXA_CAPABILITY_NAME, packet_type,
-                       std::move(packet_rlp));
-  }
-
-  static void sendTransactionPacket(Network& sender, const Network& receiver, dev::bytes packet_rlp) {
-    sendPacket(sender, receiver, network::SubprotocolPacketType::kTransactionPacket, std::move(packet_rlp));
-  }
-
-  static void closeConnection(Network& sender, const Network& receiver) {
-    sender.host_->disconnect(receiver.getNodeId(), dev::p2p::UserReason);
-  }
-
-  static std::pair<uint32_t, uint64_t> transactionSource(Network& receiver, const dev::p2p::NodeID& node_id) {
-    const auto& [lane, capability] = *receiver.tarcaps_.begin();
-    const auto& peers = capability->getPeersState();
-    const std::shared_lock lock(peers->peers_mutex_);
-    return {lane, peers->sessions_.at(node_id).id};
-  }
-
-  static std::unique_lock<std::mutex> lockTransactionLane(Network& receiver, uint32_t lane) {
-    return receiver.rust_consensus_network_api_->lockTransportLane(lane);
-  }
-
-  static std::shared_ptr<network::tarcap::TaraxaPeer> peerForVersion(const Network& receiver, uint32_t version,
-                                                                     const dev::p2p::NodeID& node_id) {
-    return receiver.tarcaps_.at(version)->getPeersState()->getPeer(node_id);
-  }
-
-  static bool peerIsMalicious(const Network& receiver, const dev::p2p::NodeID& node_id) {
-    return receiver.tarcaps_.begin()->second->getPeersState()->is_peer_malicious(node_id);
-  }
-
-  static network::PbftSyncRequestOutcome probePbftSyncRequest(network::ConsensusNetworkApi& api, uint32_t version,
-                                                              const std::array<uint8_t, 64>& peer_id,
-                                                              const dev::bytes& bytes, uint64_t source_id,
-                                                              const network::PbftSyncRequestExecutor& executor) {
-    auto packet = api.retainIngressPacket(version, network::kGetPbftSyncPacket, peer_id, 0, bytes);
-    if (!packet) {
-      throw std::runtime_error("Unable to retain the PBFT sync test request");
+  static std::shared_ptr<const rustaxa::BridgeProductionNetwork> startRustNetwork(const FullNodeConfig& config,
+                                                                      const ConsensusApplication& application,
+                                                                      bool discovery = false) {
+    rustaxa::ProductionNetworkStartup settings{};
+    settings.listen_ip = rust::String(config.network.listen_ip);
+    settings.listen_port = config.network.listen_port;
+    settings.network_file = rust::String(config.net_file_path().string());
+    settings.secret = config.getFirstWallet().node_secret.makeInsecure().asArray();
+    settings.max_peers = config.network.max_peer_count;
+    settings.transaction_interval_ms = config.network.transaction_interval_ms;
+    settings.peer_blacklist_timeout_sec = config.network.peer_blacklist_timeout;
+    settings.disable_peer_blacklist = config.network.disable_peer_blacklist;
+    settings.transaction_cache_size = config.transactions_pool_size;
+    settings.chain_id = config.genesis.chain_id;
+    for (const auto& wallet : config.wallets) {
+      settings.wallets.push_back({wallet.node_secret.makeInsecure().asArray()});
     }
-    packet->setSourceId(source_id);
-    return api.servePbftSyncRequest(*packet, peer_id, [] { return true; }, executor).value();
-  }
-
-  static network::ConsensusNetworkApi& networkApi(Network& receiver) { return *receiver.rust_consensus_network_api_; }
-
-  static std::optional<uint64_t> queueTransactionPacket(Network& receiver, const dev::p2p::NodeID& node_id,
-                                                        uint32_t lane, uint64_t session_id, const dev::bytes& encoded) {
-    network::threadpool::PacketData packet(network::SubprotocolPacketType::kTransactionPacket, node_id, {});
-    packet.retained_ingress_ = receiver.rust_consensus_network_api_->retainIngressPacket(
-        lane, network::SubprotocolPacketType::kTransactionPacket, node_id.asArray(), session_id, encoded);
-    if (!packet.retained_ingress_) {
-      return {};
+    settings.vote_accepting_periods = config.network.ddos_protection.vote_accepting_periods;
+    settings.vote_accepting_rounds = config.network.ddos_protection.vote_accepting_rounds;
+    settings.vote_accepting_steps = config.network.ddos_protection.vote_accepting_steps;
+    settings.sync_level_size = config.network.sync_level_size;
+    settings.queue_limit = config.network.ddos_protection.max_packets_queue_size;
+    settings.discovery_enabled = discovery;
+    settings.advertised_ip = rust::String(config.network.public_ip);
+    settings.ideal_peer_count = config.network.ideal_peer_count;
+    for (const auto& seed : config.network.boot_nodes) {
+      const auto id = dev::Public(seed.id);
+      settings.boot_peers.push_back(
+          {id.asArray(), rust::String(seed.ip), seed.port, config.network.trusted_nodes.contains(id)});
     }
-    return receiver.packets_tp_->push({lane, std::move(packet)});
+    for (const auto& id : config.network.trusted_nodes) settings.trusted_nodes.push_back({id.asArray()});
+    auto owner = std::make_shared<rust::Box<rustaxa::BridgeProductionNetwork>>(
+        rustaxa::start_production_network(application.service(), std::move(settings)));
+    return {owner, &**owner};
   }
+
 #endif
 };
 
@@ -152,20 +134,8 @@ TEST(ConsensusHostPortsTest, processClocksExposeMonotonicAndUnixDomains) {
 TEST_F(NetworkTest, pillar_vote_rebroadcast_resends_vote_known_to_peer) {
   class TestPillarVotePacketHandler final : public network::tarcap::IPillarVotePacketHandler {
    public:
-    explicit TestPillarVotePacketHandler(std::shared_ptr<network::tarcap::PeersState> peers_state
-#ifdef RUSTAXA_ENABLE
-                                         ,
-                                         network::ConsensusNetworkApiShared consensus_network_api
-#endif
-                                         )
-        : IPillarVotePacketHandler({}, std::move(peers_state), {},
-#ifndef RUSTAXA_ENABLE
-                                   {},
-#else
-                                   std::move(consensus_network_api), 0,
-#endif
-                                   {}, "") {
-    }
+    explicit TestPillarVotePacketHandler(std::shared_ptr<network::tarcap::PeersState> peers_state)
+        : IPillarVotePacketHandler({}, std::move(peers_state), {}, {}, {}, "") {}
 
     void sendPillarVote(const std::shared_ptr<network::tarcap::TaraxaPeer>& peer,
                         const std::shared_ptr<PillarVote>&) override {
@@ -185,14 +155,7 @@ TEST_F(NetworkTest, pillar_vote_rebroadcast_resends_vote_known_to_peer) {
 
   const auto vote = std::make_shared<PillarVote>(secret_t::random(), PbftPeriod{1}, blk_hash_t{123});
   ASSERT_TRUE(peer->markPillarVoteAsKnown(vote->getHash()));
-#ifdef RUSTAXA_ENABLE
-  const auto node_cfgs = make_node_cfgs(1, 1, 5);
-  const auto nodes = create_nodes(node_cfgs, true);
-  auto consensus_network_api = std::make_shared<network::ConsensusNetworkApi>(nodes.front()->getConsensusApplication());
-  TestPillarVotePacketHandler handler(std::move(peers_state), std::move(consensus_network_api));
-#else
   TestPillarVotePacketHandler handler(std::move(peers_state));
-#endif
 
   handler.onNewPillarVote(vote, false);
   EXPECT_TRUE(handler.sent_to.empty());
@@ -208,9 +171,12 @@ TEST_F(NetworkTest, pillar_vote_rebroadcast_resends_vote_known_to_peer) {
 // connections even with boot nodes down
 TEST_F(NetworkTest, save_network) {
   auto node_cfgs = make_app_node_cfgs(3, 0, 20);
-  std::filesystem::remove_all(node_cfgs[0].net_file_path());
-  std::filesystem::remove_all(node_cfgs[1].net_file_path());
-  std::filesystem::remove_all(node_cfgs[2].net_file_path());
+  for (const auto& config : node_cfgs) {
+    std::filesystem::remove(config.net_file_path());
+#ifdef RUSTAXA_ENABLE
+    std::filesystem::remove(config.net_file_path().string() + ".rust");
+#endif
+  }
 
   {
     auto nodes = launch_nodes(node_cfgs);
@@ -225,7 +191,11 @@ TEST_F(NetworkTest, save_network) {
     });
   }
 
+#ifdef RUSTAXA_ENABLE
+  auto nodes = launch_nodes({node_cfgs[1], node_cfgs[2]});
+#else
   auto nodes = launch_nodes({node_cfgs[0], node_cfgs[1]});
+#endif
   const auto& node1 = nodes[0];
   const auto& node2 = nodes[1];
 
@@ -733,6 +703,18 @@ TEST_F(NetworkTest, rust_mode_transaction_proposal_and_peer_sync_use_native_appl
   auto nodes = launch_nodes(make_app_node_cfgs(2, 1, 20));
   ASSERT_TRUE(wait_connect(nodes));
 
+  struct DagObservations {
+    std::mutex mutex;
+    std::unordered_set<trx_hash_t> transactions;
+  };
+  const auto observed = std::make_shared<DagObservations>();
+  const auto executor = std::make_shared<util::ThreadPool>(1);
+  nodes[1]->getConsensusApplication()->dagBlockObserved().subscribe(
+      [observed](const std::shared_ptr<DagBlock>& block) {
+        std::lock_guard lock(observed->mutex);
+        observed->transactions.insert(block->getTrxs().begin(), block->getTrxs().end());
+      },
+      executor);
   TransactionClient client(nodes[0]);
   const auto submitted = client.coinTransfer(addr(), 1, true);
   ASSERT_EQ(submitted.stage, TransactionClient::TransactionStage::executed);
@@ -741,326 +723,326 @@ TEST_F(NetworkTest, rust_mode_transaction_proposal_and_peer_sync_use_native_appl
 
   EXPECT_HAPPENS({60s, 100ms}, [&](auto& ctx) {
     const auto transaction = (*peer_query)->consensus_query_transaction_by_hash(transaction_hash.asArray());
-    WAIT_EXPECT_TRUE(ctx, transaction.found && transaction.location_found)
+    std::lock_guard lock(observed->mutex);
+    WAIT_EXPECT_TRUE(ctx, (transaction.found && transaction.location_found &&
+                           observed->transactions.contains(transaction_hash)));
   });
+  executor->stop();
 }
 
-TEST_F(NetworkTest, rust_mode_transaction_packet_reaches_peer_admission) {
-  auto configs = make_app_node_cfgs(2, 0, 20);
-  configs[1].network.peer_blacklist_timeout = 1;
-  auto nodes = launch_nodes(configs);
-  ASSERT_TRUE(wait_connect(nodes));
-  const auto sender = nodes[0]->getNetwork();
-  const auto receiver = nodes[1]->getNetwork();
-  const auto sending_peer = receiver->getPeer(sender->getNodeId());
-  ASSERT_TRUE(sending_peer);
-  const auto query = nodes[1]->getConsensusApplication()->queryClient();
-  ASSERT_TRUE(query);
-
-  const addr_t destination("3333333333333333333333333333333333333333");
-  const auto signed_transaction = [&](uint64_t nonce) {
-    return std::make_shared<Transaction>(nonce, 1, 1000000000, TEST_TX_GAS_LIMIT, dev::bytes{},
-                                         nodes[0]->getSecretKey(), destination, configs[0].genesis.chain_id);
-  };
-  const auto transaction = signed_transaction(1);
-  const auto hash = transaction->getHash();
-  ASSERT_EQ((*query)->consensus_query_live_transaction_status().queue_size, 0);
-  ASSERT_FALSE(sending_peer->isTransactionKnown(hash));
-  sendTransactionPacket(*sender, *receiver, util::rlp_enc(network::tarcap::TransactionPacket{{transaction}, {}}));
-
-  EXPECT_HAPPENS({10s, 20ms}, [&](auto& ctx) {
-    const auto status = (*query)->consensus_query_live_transaction_status();
-    WAIT_EXPECT_TRUE(ctx, (status.queue_size == 1 && sending_peer->isTransactionKnown(hash)))
-  });
-
-  sendTransactionPacket(*sender, *receiver, {0xc0});
-  EXPECT_HAPPENS({10s, 20ms},
-                 [&](auto& ctx) { WAIT_EXPECT_NE(ctx, receiver->getPeer(sender->getNodeId()), sending_peer) });
-  EXPECT_HAPPENS({30s, 50ms}, [&](auto& ctx) {
-    const auto current = receiver->getPeer(sender->getNodeId());
-    WAIT_EXPECT_TRUE(ctx, (current && current != sending_peer && sender->getPeer(receiver->getNodeId())))
-  });
-  const auto replacement = receiver->getPeer(sender->getNodeId());
-  ASSERT_TRUE(replacement);
-  ASSERT_NE(replacement, sending_peer);
-
-  const auto next = signed_transaction(2);
-  const auto next_hash = next->getHash();
-  ASSERT_FALSE(replacement->isTransactionKnown(next_hash));
-  sendTransactionPacket(*sender, *receiver, util::rlp_enc(network::tarcap::TransactionPacket{{next}, {}}));
-  EXPECT_HAPPENS({10s, 20ms}, [&](auto& ctx) {
-    const auto status = (*query)->consensus_query_live_transaction_status();
-    WAIT_EXPECT_TRUE(ctx, (status.queue_size == 2 && replacement->isTransactionKnown(next_hash)))
-  });
-}
-
-TEST_F(NetworkTest, rust_mode_queued_transactions_do_not_reach_replacement_session) {
-  auto configs = make_app_node_cfgs(2, 0, 20);
-  auto nodes = launch_nodes(configs);
-  ASSERT_TRUE(wait_connect(nodes));
-  const auto sender = nodes[0]->getNetwork();
-  const auto receiver = nodes[1]->getNetwork();
-  const auto sender_id = sender->getNodeId();
-  const auto old_peer = receiver->getPeer(sender_id);
-  ASSERT_TRUE(old_peer);
-  const auto [lane, old_session] = transactionSource(*receiver, sender_id);
-  auto lane_lock = lockTransactionLane(*receiver, lane);
-
-  const auto transaction = std::make_shared<Transaction>(1, 1, 1000000000, TEST_TX_GAS_LIMIT, dev::bytes{},
-                                                         nodes[0]->getSecretKey(), addr(), configs[0].genesis.chain_id);
-  const auto encoded = util::rlp_enc(network::tarcap::TransactionPacket{{transaction}, {}});
-  ASSERT_TRUE(queueTransactionPacket(*receiver, sender_id, lane, old_session, encoded));
-  ASSERT_TRUE(queueTransactionPacket(*receiver, sender_id, lane, old_session, {0xc0}));
-
-  closeConnection(*sender, *receiver);
-  EXPECT_HAPPENS({30s, 50ms}, [&](auto& ctx) {
-    const auto current = receiver->getPeer(sender_id);
-    WAIT_EXPECT_TRUE(ctx, (current && current != old_peer && sender->getPeer(receiver->getNodeId())))
-  });
-  const auto replacement = receiver->getPeer(sender_id);
-  ASSERT_TRUE(replacement);
-  ASSERT_NE(replacement, old_peer);
-  const auto [new_lane, new_session] = transactionSource(*receiver, sender_id);
-  ASSERT_EQ(new_lane, lane);
-  ASSERT_NE(old_session, new_session);
-  lane_lock.unlock();
-
-  const auto active = std::make_shared<Transaction>(1, 2, 1000000000, TEST_TX_GAS_LIMIT, dev::bytes{},
-                                                    nodes[0]->getSecretKey(), addr(), configs[0].genesis.chain_id);
-  const auto query = nodes[1]->getConsensusApplication()->queryClient();
-  ASSERT_TRUE(query);
-  sendTransactionPacket(*sender, *receiver, util::rlp_enc(network::tarcap::TransactionPacket{{active}, {}}));
-  EXPECT_HAPPENS({10s, 20ms}, [&](auto& ctx) {
-    const auto status = (*query)->consensus_query_live_transaction_status();
-    WAIT_EXPECT_TRUE(ctx, (status.queue_size == 1 && replacement->isTransactionKnown(active->getHash())))
-  });
-  EXPECT_FALSE(old_peer->isTransactionKnown(transaction->getHash()));
-  EXPECT_FALSE(replacement->isTransactionKnown(transaction->getHash()));
-  EXPECT_EQ(receiver->getPeer(sender_id), replacement);
-}
-
-TEST_F(NetworkTest, rust_mode_retained_control_packets_reject_malformed_input) {
-  for (const auto packet_type :
-       {network::SubprotocolPacketType::kStatusPacket, network::SubprotocolPacketType::kGetNextVotesSyncPacket,
-        network::SubprotocolPacketType::kGetPillarVotesBundlePacket, network::SubprotocolPacketType::kGetPbftSyncPacket,
-        network::SubprotocolPacketType::kGetDagSyncPacket, network::SubprotocolPacketType::kDagSyncPacket,
-        network::SubprotocolPacketType::kVotePacket, network::SubprotocolPacketType::kVotesBundlePacket,
-        network::SubprotocolPacketType::kPillarVotePacket, network::SubprotocolPacketType::kPillarVotesBundlePacket,
-        network::SubprotocolPacketType::kDagBlockPacket}) {
-    SCOPED_TRACE(static_cast<unsigned>(packet_type));
-    auto nodes = launch_nodes(make_app_node_cfgs(2, 0, 20));
-    ASSERT_TRUE(wait_connect(nodes));
-    auto sender = nodes[0]->getNetwork();
-    auto receiver = nodes[1]->getNetwork();
-    const auto sender_id = sender->getNodeId();
-    const auto peer = receiver->getPeer(sender_id);
-    ASSERT_TRUE(peer);
-
-    sendPacket(*sender, *receiver, packet_type, {0xc0});
-    ASSERT_HAPPENS({10s, 20ms}, [&](auto& ctx) { WAIT_EXPECT_NE(ctx, receiver->getPeer(sender_id), peer) });
-    sender.reset();
-    receiver.reset();
-    nodes.clear();
+TEST_F(NetworkTest, rust_mode_cpp_reference_peers_observe_transaction_gossip) {
+  for (const auto version : {5, 6}) {
+    constexpr auto path = "rust_socket";
+    SCOPED_TRACE(testing::Message() << version << " " << path);
+    std::cout << "TRANSACTION_WIRE_CASE path=" << path << " version=" << version << std::endl;
     CleanupDirs();
+    auto configs = make_node_cfgs(3, 0, 20);
+    auto& config = configs[1];
+    config.network.boot_nodes.clear();
+    config.network.peer_blacklist_timeout = 1;
+    const TestConfig selected(config);
+    prepareApplicationFixture(selected);
+    const auto receiver = std::static_pointer_cast<App>(create_node(config, true));
+    const auto receiver_network = receiver->getNetwork();
+    const auto receiver_id = receiver_network->getNodeId();
+    const auto port = receiver_network->listenPort();
+    const auto query = receiver->getConsensusApplication()->queryClient();
+    ASSERT_TRUE(query);
+    struct Observations {
+      std::mutex mutex;
+      std::vector<trx_hash_t> hashes;
+    };
+    const auto observed = std::make_shared<Observations>();
+    const auto executor = std::make_shared<util::ThreadPool>(1);
+    receiver->getConsensusApplication()->transactionObserved().subscribe(
+        [observed](const trx_hash_t& hash) {
+          std::lock_guard lock(observed->mutex);
+          observed->hashes.push_back(hash);
+        },
+        executor);
+
+    const auto status = util::rlp_enc(network::tarcap::StatusPacket{
+        PbftPeriod{0}, PbftRound{1}, 0, false,
+        network::tarcap::StatusPacket::InitialData{config.genesis.chain_id, config.genesis.genesisHash(), 1, 0, 0,
+                                                   false, PbftPeriod{0}}});
+    ReferenceTarcapPeer source(configs[0].getFirstWallet().node_secret, configs[0].network.listen_port, version,
+                               receiver_id, port, status);
+    ReferenceTarcapPeer observer(configs[2].getFirstWallet().node_secret, configs[2].network.listen_port, version,
+                                 receiver_id, port, status);
+    const auto poll = [&] {
+      source.poll();
+      observer.poll();
+    };
+    const auto ready = [&] {
+      poll();
+      return source.connected() && observer.connected() && receiver_network->getPeerCount() == 2;
+    };
+    ASSERT_HAPPENS({15s, 20ms}, [&](auto& ctx) { WAIT_EXPECT_TRUE(ctx, ready()); });
+
+    const auto sign = [&](uint64_t nonce) {
+      return std::make_shared<Transaction>(nonce, 1, 1000000000, TEST_TX_GAS_LIMIT, dev::bytes{},
+                                           configs[0].getFirstWallet().node_secret,
+                                           addr_t("3333333333333333333333333333333333333333"), config.genesis.chain_id);
+    };
+    const auto first = sign(1);
+    const auto next = sign(2);
+    const std::vector<trx_hash_t> extra_hashes{
+        trx_hash_t("1111111111111111111111111111111111111111111111111111111111111111"),
+        trx_hash_t("2222222222222222222222222222222222222222222222222222222222222222")};
+    const auto check = [&](const auto& transaction, size_t expected_queue_size) {
+      const auto input = util::rlp_enc(network::tarcap::TransactionPacket{{transaction}, extra_hashes});
+      const auto expected = util::rlp_enc(network::tarcap::TransactionPacket{{transaction}, {}});
+      std::cout << "TRANSACTION_WIRE_INPUT path=" << path << " version=" << version << " rlp=" << dev::toHex(input)
+                << '\n';
+      ASSERT_TRUE(source.send(network::kTransactionPacket, input));
+      bool received = false;
+      bool source_echo = false;
+      ASSERT_HAPPENS({15s, 20ms}, [&](auto& ctx) {
+        poll();
+        for (const auto& packet : observer.takePackets()) {
+          if (packet.type == network::kTransactionPacket && packet.rlp == expected) {
+            received = true;
+          }
+        }
+        for (const auto& packet : source.takePackets()) {
+          if (packet.type == network::kTransactionPacket && dev::RLP(packet.rlp)[0].itemCount() == 1 &&
+              dev::RLP(packet.rlp)[0][0].data().toBytes() == transaction->rlp()) {
+            source_echo = true;
+          }
+        }
+        const auto queue_size = (*query)->consensus_query_live_transaction_status().queue_size;
+        std::lock_guard lock(observed->mutex);
+        WAIT_EXPECT_TRUE(ctx, (received && queue_size == expected_queue_size &&
+                               observed->hashes.size() == expected_queue_size &&
+                               observed->hashes.back() == transaction->getHash()));
+      });
+      EXPECT_FALSE(source_echo);
+      std::cout << "TRANSACTION_WIRE_OUTPUT path=" << path << " version=" << version << " rlp=" << dev::toHex(expected)
+                << '\n';
+    };
+    ASSERT_EQ((*query)->consensus_query_live_transaction_status().queue_size, 0);
+    ASSERT_NO_FATAL_FAILURE(check(first, 1));
+    const auto disconnects = source.disconnectCount();
+    std::cout << "TRANSACTION_WIRE_INPUT path=" << path << " version=" << version << " rlp=c0\n";
+    ASSERT_TRUE(source.send(network::kTransactionPacket, {0xc0}));
+    ASSERT_HAPPENS({10s, 20ms}, [&](auto& ctx) {
+      poll();
+      WAIT_EXPECT_GT(ctx, source.disconnectCount(), disconnects);
+    });
+    ASSERT_EQ((*query)->consensus_query_live_transaction_status().queue_size, 1);
+    std::this_thread::sleep_for(2100ms);
+    source.reconnect();
+    ASSERT_HAPPENS({15s, 20ms}, [&](auto& ctx) { WAIT_EXPECT_TRUE(ctx, ready()); });
+    ASSERT_NO_FATAL_FAILURE(check(next, 2));
+    ASSERT_TRUE(source.send(network::kGetDagSyncPacket, {0xc2, 0x80, 0xc0}));
+    const dev::bytes expected_sync{0xc4, 0x80, 0x80, 0xc0, 0xc0};
+    bool received_sync = false;
+    ASSERT_HAPPENS({10s, 20ms}, [&](auto& ctx) {
+      poll();
+      for (const auto& packet : source.takePackets()) {
+        received_sync |= packet.type == network::kDagSyncPacket && packet.rlp == expected_sync;
+      }
+      WAIT_EXPECT_TRUE(ctx, received_sync);
+    });
+    std::cout << "RUST_DAG_SYNC_WIRE version=" << version << " rlp=" << dev::toHex(expected_sync) << std::endl;
+    receiver->stopConsensus();
+    receiver_network->stop();
+    executor->stop();
+    EXPECT_THROW(receiver->startConsensus(), std::logic_error);
   }
 }
 
-TEST_F(NetworkTest, rust_mode_invalid_pillar_vote_request_reports_and_disconnects) {
-  auto nodes = launch_nodes(make_app_node_cfgs(2, 0, 20));
-  ASSERT_TRUE(wait_connect(nodes));
-  const auto sender = nodes[0]->getNetwork();
-  const auto receiver = nodes[1]->getNetwork();
-  const auto sender_id = sender->getNodeId();
-  const auto peer = receiver->getPeer(sender_id);
-  ASSERT_TRUE(peer);
-  ASSERT_FALSE(peerIsMalicious(*receiver, sender_id));
-
-  const auto encoded = util::rlp_enc(network::tarcap::GetPillarVotesBundlePacket{PbftPeriod{0}, blk_hash_t{1}});
-  sendPacket(*sender, *receiver, network::kGetPillarVotesBundlePacket, encoded);
-  ASSERT_HAPPENS({10s, 20ms}, [&](auto& ctx) { WAIT_EXPECT_NE(ctx, receiver->getPeer(sender_id), peer) });
-  EXPECT_TRUE(peerIsMalicious(*receiver, sender_id));
-}
-
-TEST_F(NetworkTest, rust_mode_malformed_proposal_bundle_disconnects_sync_source) {
-  auto nodes = launch_nodes(make_app_node_cfgs(2, 0, 20));
-  ASSERT_TRUE(wait_connect(nodes));
-  const auto sender = nodes[0]->getNetwork();
-  const auto receiver = nodes[1]->getNetwork();
-  const auto sender_id = sender->getNodeId();
-  const auto peer = receiver->getPeer(sender_id);
-  ASSERT_TRUE(peer);
-
-  const auto sync = networkApi(*receiver).beginPbftSync(
-      {.start = true,
-       .now_ms = static_cast<uint64_t>(
-           std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
-               .count()),
-       .candidates = {
-           {.peer_id = sender_id.asArray(), .pbft_chain_size = 2, .peer_dag_synced = true, .dag_sync_allowed = true}}});
-  ASSERT_TRUE(sync.started) << sync.error_code;
-  ASSERT_FALSE(sync.deep_syncing);
-  sendPacket(*sender, *receiver, network::kPbftBlocksBundlePacket, {0xc1, 0x80});
-  ASSERT_HAPPENS({10s, 20ms}, [&](auto& ctx) { WAIT_EXPECT_NE(ctx, receiver->getPeer(sender_id), peer) });
-  EXPECT_TRUE(peerIsMalicious(*receiver, sender_id));
-}
-
-TEST_F(NetworkTest, rust_mode_v5_peer_passes_status_and_admits_transaction) {
-  class VersionFivePeer final : public dev::p2p::CapabilityFace {
-   public:
-    explicit VersionFivePeer(dev::bytes status) : status_(std::move(status)) {}
-
-    std::string name() const override { return network::tarcap::TARAXA_CAPABILITY_NAME; }
-    unsigned version() const override { return 5; }
-    unsigned messageCount() const override { return network::kPacketCount; }
-    std::string packetTypeToString(unsigned id) const override {
-      return network::convertPacketTypeToString(static_cast<network::SubprotocolPacketType>(id));
-    }
-    void onConnect(std::weak_ptr<dev::p2p::Session> session, dev::u256 const&) override {
-      if (const auto connection = session.lock()) {
-        connection->send(name(), network::kStatusPacket, dev::bytes(status_));
-      }
-    }
-    void onDisconnect(const dev::p2p::NodeID&) override {}
-    void interpretCapabilityPacket(std::weak_ptr<dev::p2p::Session>, unsigned, dev::RLP const&) override {}
-
-   private:
-    dev::bytes status_;
-  };
-
-  const auto configs = make_app_node_cfgs(2, 0, 20);
-  const auto receiver = create_node(configs[1], true);
-  const auto receiver_network = receiver->getNetwork();
-  auto status = networkApi(*receiver_network).buildStatusPacket({.initial = true});
-  ASSERT_EQ(status.status, 0);
-  ASSERT_FALSE(status.packet_rlp.empty());
-  dev::p2p::TaraxaNetworkConfig taraxa_config;
-  taraxa_config.chain_id = configs[0].genesis.chain_id;
-  const auto sender = dev::p2p::Host::make(
-      "Taraxa v5 test peer",
-      [capability = std::make_shared<VersionFivePeer>(std::move(status.packet_rlp))](auto) {
-        return dev::p2p::Host::CapabilityList{capability};
-      },
-      dev::KeyPair(configs[0].getFirstWallet().node_secret),
-      dev::p2p::NetworkConfig("127.0.0.1", configs[0].network.listen_port, false, true), taraxa_config);
-  util::ThreadPool poller(1, true);
-  poller.post_loop({10}, [sender] { sender->do_work(); });
-  sender->addNode(dev::p2p::Node(receiver_network->getNodeId(),
-                                 dev::p2p::NodeIPEndpoint(bi::make_address("127.0.0.1"), configs[1].network.listen_port,
-                                                          configs[1].network.listen_port)));
-  ASSERT_HAPPENS({15s, 20ms},
-                 [&](auto& ctx) { WAIT_EXPECT_TRUE(ctx, peerForVersion(*receiver_network, 5, sender->id())) });
-  ASSERT_FALSE(peerForVersion(*receiver_network, 6, sender->id()));
-  const auto peer = peerForVersion(*receiver_network, 5, sender->id());
-  ASSERT_TRUE(peer);
+TEST_F(NetworkTest, rust_socket_peers_gossip_a_native_transaction) {
+  auto configs = make_node_cfgs(2, 0, 20);
+  const auto producer = openSeededApplication(configs[0]);
+  const auto consumer = openSeededApplication(configs[1]);
+  configs[1].network.boot_nodes.clear();
+  const auto receiving_host = startRustNetwork(configs[1], *consumer, true);
+  configs[0].network.boot_nodes = {{configs[1].getFirstWallet().node_pk.toString(), "127.0.0.1",
+                                   receiving_host->listen_port()}};
+  const auto sending_host = startRustNetwork(configs[0], *producer, true);
+  ASSERT_HAPPENS({10s, 20ms}, [&](auto& ctx) {
+    WAIT_EXPECT_EQ(ctx, sending_host->ready_peers(), 1);
+    WAIT_EXPECT_EQ(ctx, receiving_host->ready_peers(), 1);
+  });
+  ConsensusProcess producer_process(producer, configs[0]);
+  ConsensusProcess consumer_process(consumer, configs[1]);
+  producer_process.startWithRustNetwork(sending_host);
+  consumer_process.startWithRustNetwork(receiving_host);
   const auto transaction = std::make_shared<Transaction>(
       1, 1, 1000000000, TEST_TX_GAS_LIMIT, dev::bytes{}, configs[0].getFirstWallet().node_secret,
       addr_t("3333333333333333333333333333333333333333"), configs[0].genesis.chain_id);
-  const auto encoded = util::rlp_enc(network::tarcap::TransactionPacket{{transaction}, {}});
-  sender->send(receiver_network->getNodeId(), network::tarcap::TARAXA_CAPABILITY_NAME, network::kTransactionPacket,
-               encoded);
-  const auto query = receiver->getConsensusApplication()->queryClient();
-  ASSERT_TRUE(query);
-  EXPECT_HAPPENS({10s, 20ms}, [&](auto& ctx) {
-    const auto result = (*query)->consensus_query_live_transaction_status();
-    WAIT_EXPECT_TRUE(ctx, (result.queue_size == 1 && peer->isTransactionKnown(transaction->getHash())))
+  ASSERT_TRUE(producer->submitTransaction(transaction, configs[0]).accepted);
+  const auto query = consumer->queryClient();
+  ASSERT_HAPPENS({10s, 20ms}, [&](auto& ctx) {
+    WAIT_EXPECT_EQ(ctx, (*query)->consensus_query_live_transaction_status().queue_size, 1);
   });
 }
 
-TEST_F(NetworkTest, rust_mode_retained_transaction_packet_reports_ordered_effects) {
-  const auto configs = make_app_node_cfgs(2, 0, 20);
-  auto nodes = launch_nodes(configs);
-  ASSERT_TRUE(wait_connect(nodes));
-  const auto sender = nodes[0]->getNetwork();
-  const auto receiver = nodes[1]->getNetwork();
-  const auto [lane, session_id] = transactionSource(*receiver, sender->getNodeId());
-  const auto query = nodes[1]->getConsensusApplication()->queryClient();
-  ASSERT_TRUE(query);
-  const addr_t destination("3333333333333333333333333333333333333333");
-  const auto signed_transaction = [&](uint64_t nonce) {
-    return std::make_shared<Transaction>(nonce, 1, 1000000000, TEST_TX_GAS_LIMIT, dev::bytes{},
-                                         nodes[0]->getSecretKey(), destination, configs[0].genesis.chain_id);
-  };
-  const trx_hash_t first_extra("1111111111111111111111111111111111111111111111111111111111111111");
-  const trx_hash_t second_extra("2222222222222222222222222222222222222222222222222222222222222222");
-  const auto first = signed_transaction(1);
-  const auto next = signed_transaction(2);
-  ASSERT_EQ((*query)->consensus_query_live_transaction_status().queue_size, 0);
-
-  const auto check = [&](const char* label, uint64_t source_id, const dev::bytes& encoded, uint8_t expected_status,
-                         const std::vector<trx_hash_t>& expected_hashes, size_t expected_queue_size) {
-    std::vector<network::ConsensusTransportEffect> effects;
-    const network::ConsensusTransportExecutor executor{[&](const network::ConsensusTransportEffect& effect) {
-      effects.push_back(effect);
-      return network::ConsensusTransportExecutionResult{};
-    }};
-    std::cout << "RETAINED_PROBE " << label << " source_id=" << source_id << " rlp=" << dev::toHex(encoded) << '\n';
-    auto& network_api = networkApi(*receiver);
-    auto packet = network_api.retainIngressPacket(lane, network::kTransactionPacket, sender->getNodeId().asArray(),
-                                                  session_id, encoded);
-    ASSERT_TRUE(packet);
-    packet->setSourceId(source_id);
-    const auto outcome = network_api.ingestTransactionPacket(*packet, [] { return true; }, executor);
-    ASSERT_TRUE(outcome);
-    const auto& report = *outcome;
-    const auto queue_size = (*query)->consensus_query_live_transaction_status().queue_size;
-    std::cout << "RETAINED_REPORT " << label << " status=" << static_cast<unsigned>(report.status)
-              << " admitted=" << report.admitted_transaction_count << " queued_effects=" << report.queued_effect_count
-              << " queue_size=" << queue_size << " error=" << report.error_code << '\n';
-    for (const auto& effect : effects) {
-      std::cout << "RETAINED_EFFECT " << label << " id=" << effect.effect_id
-                << " source_id=" << effect.source_payload_id << " lane=" << effect.transport_lane
-                << " kind=" << static_cast<unsigned>(effect.kind)
-                << " object_kind=" << static_cast<unsigned>(effect.object_kind)
-                << " object_hash=" << dev::toHex(effect.object_hash) << '\n';
-    }
-    EXPECT_EQ(report.status, expected_status);
-    EXPECT_EQ(report.admitted_transaction_count, expected_hashes.empty() ? 0 : 1);
-    EXPECT_EQ(report.queued_effect_count, expected_hashes.size());
-    EXPECT_EQ(queue_size, expected_queue_size);
-    EXPECT_EQ(report.error_code, expected_status == 24 ? "NETWORK_TRANSACTION_PACKET_MALFORMED" : "");
-    ASSERT_EQ(effects.size(), expected_hashes.size());
-    for (size_t index = 0; index < effects.size(); ++index) {
-      const auto& effect = effects[index];
-      EXPECT_GT(effect.effect_id, 0);
-      if (index != 0) {
-        EXPECT_LT(effects[index - 1].effect_id, effect.effect_id);
-      }
-      EXPECT_EQ(effect.kind, 2);
-      EXPECT_EQ(effect.object_kind, 2);
-      EXPECT_EQ(effect.source_payload_id, source_id);
-      EXPECT_EQ(effect.peer_id, sender->getNodeId().asArray());
-      EXPECT_EQ(effect.object_hash, expected_hashes[index].asArray());
-    }
-  };
-  check("valid", 10001, util::rlp_enc(network::tarcap::TransactionPacket{{first}, {first_extra, second_extra}}), 0,
-        {first->getHash(), first_extra, second_extra}, 1);
-  check("malformed", 10002, {0xc0}, 24, {}, 1);
-  check("next_valid", 10003, util::rlp_enc(network::tarcap::TransactionPacket{{next}, {first_extra, second_extra}}), 0,
-        {next->getHash(), first_extra, second_extra}, 2);
+TEST_F(NetworkTest, rust_socket_disconnects_malformed_packet_sources) {
+  for (const auto kind : {network::kStatusPacket, network::kGetNextVotesSyncPacket,
+                          network::kGetPillarVotesBundlePacket, network::kGetPbftSyncPacket,
+                          network::kGetDagSyncPacket, network::kDagSyncPacket, network::kVotePacket,
+                          network::kVotesBundlePacket, network::kPillarVotePacket,
+                          network::kPillarVotesBundlePacket, network::kDagBlockPacket}) {
+    SCOPED_TRACE(static_cast<unsigned>(kind));
+    CleanupDirs();
+    const auto configs = make_node_cfgs(2, 0, 20);
+    const auto& config = configs[1];
+    const auto application = openSeededApplication(config);
+    const auto host = startRustNetwork(config, *application);
+    const auto status = util::rlp_enc(network::tarcap::StatusPacket{
+        PbftPeriod{0}, PbftRound{1}, 0, false,
+        network::tarcap::StatusPacket::InitialData{config.genesis.chain_id, config.genesis.genesisHash(), 1, 0, 0,
+                                                   false, PbftPeriod{0}}});
+    ReferenceTarcapPeer source(configs[0].getFirstWallet().node_secret, configs[0].network.listen_port, 6,
+                               config.getFirstWallet().node_pk, host->listen_port(), status);
+    ASSERT_HAPPENS({10s, 20ms}, [&](auto& ctx) {
+      source.poll();
+      WAIT_EXPECT_EQ(ctx, host->ready_peers(), 1);
+    });
+    ASSERT_TRUE(source.send(kind, {0xc0}));
+    ASSERT_HAPPENS({10s, 20ms}, [&](auto& ctx) {
+      source.poll();
+      WAIT_EXPECT_GT(ctx, source.disconnectCount(), 0);
+    });
+  }
 }
 
-TEST_F(NetworkTest, rust_mode_transaction_pressure_preserves_control_capacity) {
-  auto config = make_app_node_cfgs(1, 0, 20).front();
-  auto node = create_node(config, false /*start*/);
-  network::ConsensusNetworkApi network_api(node->getConsensusApplication());
-  std::vector<std::unique_ptr<network::RetainedIngressPacket>> transactions;
-  const dev::bytes payload{0xc0};
-  constexpr std::array<uint8_t, 64> peer_id{};
-  for (size_t attempt = 0; attempt < 128; ++attempt) {
-    auto packet = network_api.retainIngressPacket(6, network::kTransactionPacket, peer_id, 1, payload);
-    ASSERT_TRUE(packet);
-    transactions.push_back(std::move(packet));
+TEST_F(NetworkTest, rust_socket_syncs_finalized_pbft_from_rust_peer) {
+  auto configs = make_node_cfgs(2, 1, 20);
+  configs[0].network.boot_nodes.clear();
+  const auto producer = openSeededApplication(configs[0]);
+  const auto producer_host = startRustNetwork(configs[0], *producer, true);
+  ConsensusProcess producer_process(producer, configs[0]);
+  producer_process.startWithRustNetwork(producer_host);
+  const auto producer_query = producer->queryClient();
+  ASSERT_HAPPENS({30s, 50ms}, [&](auto& ctx) {
+    WAIT_EXPECT_GE(ctx, net::consensusPbftProgress(producer_query).finalized_period, 2);
+  });
+  producer_process.stop();
+  const auto period = net::consensusPbftProgress(producer_query).finalized_period;
+  const auto expected = (*producer_query)->consensus_query_pbft_block_hash_by_period(period);
+  ASSERT_TRUE(expected.found);
+
+  const auto receiver = openSeededApplication(configs[1]);
+  configs[1].network.boot_nodes = {{configs[0].getFirstWallet().node_pk.toString(), "127.0.0.1",
+                                   producer_host->listen_port()}};
+  const auto receiver_host = startRustNetwork(configs[1], *receiver, true);
+  ConsensusProcess receiver_process(receiver, configs[1]);
+  receiver_process.startWithRustNetwork(receiver_host);
+  const auto receiver_query = receiver->queryClient();
+  ASSERT_HAPPENS({45s, 50ms}, [&](auto& ctx) {
+    WAIT_EXPECT_EQ(ctx, net::consensusPbftProgress(receiver_query).finalized_period, period);
+  });
+  const auto actual = (*receiver_query)->consensus_query_pbft_block_hash_by_period(period);
+  ASSERT_TRUE(actual.found);
+  EXPECT_EQ(actual.hash, expected.hash);
+}
+
+TEST_F(NetworkTest, rust_socket_gossips_persisted_votes_to_cpp_peers) {
+  const auto configs = make_node_cfgs(3, 1, 20);
+  const auto& config = configs[0];
+  const auto producer = openSeededApplication(config);
+  const auto host = startRustNetwork(config, *producer);
+  const auto status = util::rlp_enc(network::tarcap::StatusPacket{
+      PbftPeriod{0}, PbftRound{1}, 0, false,
+      network::tarcap::StatusPacket::InitialData{config.genesis.chain_id, config.genesis.genesisHash(), 1, 0, 0, false,
+                                                 PbftPeriod{0}}});
+  const auto key = config.getFirstWallet().node_pk;
+  ReferenceTarcapPeer v5(configs[1].getFirstWallet().node_secret, configs[1].network.listen_port, 5, key,
+                         host->listen_port(), status);
+  ReferenceTarcapPeer v6(configs[2].getFirstWallet().node_secret, configs[2].network.listen_port, 6, key,
+                         host->listen_port(), status);
+  const auto poll = [&] {
+    v5.poll();
+    v6.poll();
+  };
+  ASSERT_HAPPENS({10s, 20ms}, [&](auto& ctx) {
+    poll();
+    WAIT_EXPECT_EQ(ctx, host->ready_peers(), 2);
+  });
+  ConsensusProcess process(producer, config);
+  process.startWithRustNetwork(host);
+  std::array<bool, 2> saw_vote{};
+  ASSERT_HAPPENS({30s, 20ms}, [&](auto& ctx) {
+    poll();
+    for (auto [index, peer] : {std::pair{0, &v5}, {1, &v6}}) {
+      for (const auto& packet : peer->takePackets()) {
+        saw_vote[index] |= packet.type == network::kVotePacket;
+      }
+    }
+    WAIT_EXPECT_TRUE(ctx, (saw_vote[0] && saw_vote[1]));
+  });
+}
+
+TEST_F(NetworkTest, rust_socket_validators_connect_from_discovery) {
+  auto configs = make_node_cfgs(2, 0, 20);
+  const auto receiving = openSeededApplication(configs[1]);
+  configs[1].network.boot_nodes.clear();
+  configs[1].network.public_ip = "127.0.0.1";
+  const auto receiving_host = startRustNetwork(configs[1], *receiving, true);
+
+  const auto sending = openSeededApplication(configs[0]);
+  const auto& receiver_id = configs[1].getFirstWallet().node_pk;
+  configs[0].network.boot_nodes = {{receiver_id.toString(), "127.0.0.1", receiving_host->listen_port()}};
+  configs[0].network.trusted_nodes.insert(receiver_id);
+  const auto sending_host = startRustNetwork(configs[0], *sending, true);
+  ASSERT_HAPPENS({12s, 20ms}, [&](auto& ctx) {
+    WAIT_EXPECT_EQ(ctx, sending_host->ready_peers(), 1);
+    WAIT_EXPECT_EQ(ctx, receiving_host->ready_peers(), 1);
+  });
+  const auto nodes = sending_host->nodes();
+  ASSERT_EQ(nodes.size(), 1);
+  EXPECT_EQ(nodes[0].peer_id, receiver_id.asArray());
+  EXPECT_EQ(std::string(nodes[0].address), "127.0.0.1");
+  EXPECT_EQ(nodes[0].tcp_port, receiving_host->listen_port());
+  EXPECT_EQ(nodes[0].udp_port, receiving_host->listen_port());
+}
+
+TEST_F(NetworkTest, rust_socket_validators_discover_via_cpp_bootnode) {
+  auto configs = make_node_cfgs(3, 0, 20);
+  const auto& boot = configs[2];
+  dev::p2p::NetworkConfig network_config("127.0.0.1", boot.network.listen_port, false, true);
+  dev::p2p::TaraxaNetworkConfig taraxa_config;
+  taraxa_config.is_boot_node = true;
+  taraxa_config.chain_id = boot.genesis.chain_id;
+  const auto reference = dev::p2p::Host::make(
+      "Reference bootnode", [](auto) { return dev::p2p::Host::CapabilityList{}; },
+      dev::KeyPair(boot.getFirstWallet().node_secret), network_config, taraxa_config);
+  util::ThreadPool discovery(1, true);
+  discovery.post_loop({10}, [reference] { reference->do_discov(); });
+  for (auto& config : configs) {
+    config.network.boot_nodes = {{reference->id().toString(), "127.0.0.1", boot.network.listen_port}};
+    config.network.public_ip = "127.0.0.1";
   }
-  EXPECT_FALSE(network_api.retainIngressPacket(6, network::kTransactionPacket, peer_id, 1, payload));
-  EXPECT_TRUE(network_api.retainIngressPacket(6, network::kStatusPacket, peer_id, 1, payload));
-  EXPECT_TRUE(network_api.retainIngressPacket(6, network::kGetNextVotesSyncPacket, peer_id, 1, payload));
-  EXPECT_TRUE(network_api.retainIngressPacket(6, network::kGetPillarVotesBundlePacket, peer_id, 1, payload));
-  bool malformed = false;
-  EXPECT_FALSE(network_api.retainIngressPacket(6, network::kGetNextVotesSyncPacket, peer_id, 1,
-                                               dev::bytes(1024 * 1024 + 1), &malformed));
-  EXPECT_TRUE(malformed);
-  transactions.clear();
-  EXPECT_TRUE(network_api.retainIngressPacket(6, network::kTransactionPacket, peer_id, 1, payload));
+  const auto first = openSeededApplication(configs[0]);
+  const auto second = openSeededApplication(configs[1]);
+  const auto first_host = startRustNetwork(configs[0], *first, true);
+  const auto second_host = startRustNetwork(configs[1], *second, true);
+  ASSERT_HAPPENS({35s, 50ms}, [&](auto& ctx) {
+    WAIT_EXPECT_EQ(ctx, first_host->ready_peers(), 1);
+    WAIT_EXPECT_EQ(ctx, second_host->ready_peers(), 1);
+  });
+}
+
+TEST_F(NetworkTest, rust_mode_app_can_retry_after_listen_port_is_released) {
+  const auto config = make_app_node_cfgs(1, 0, 20).front();
+  const auto node = std::static_pointer_cast<App>(create_node(config, false));
+  boost::asio::io_context context;
+  boost::asio::ip::tcp::acceptor occupied(
+      context, {boost::asio::ip::make_address(config.network.listen_ip), config.network.listen_port});
+  EXPECT_THROW(node->start(), rust::Error);
+  EXPECT_FALSE(node->getNetwork()->isStarted());
+  occupied.close();
+  ASSERT_NO_THROW(node->start());
+  EXPECT_TRUE(node->getNetwork()->isStarted());
+  node->stopConsensus();
+  const auto previous_host = node->getNetwork()->nativeNetwork();
+  node->getNetwork()->stop();
+  EXPECT_FALSE(previous_host->is_running());
+  ASSERT_NO_THROW(node->getNetwork()->start());
+  EXPECT_EQ(node->getNetwork()->listenPort(), config.network.listen_port);
 }
 
 TEST_F(NetworkTest, rust_mode_app_teardown_preserves_escaped_consensus_root_queries) {
@@ -2417,173 +2399,6 @@ TEST_F(NetworkTest, peer_cache_test) {
   }
 }
 
-#endif
-
-#ifdef RUSTAXA_ENABLE
-TEST_F(NetworkTest, consensus_effect_execution_is_source_scoped_and_exactly_acknowledged) {
-  auto conf = make_node_cfgs(1, 1, 5, /*enable_rpc_http=*/true).front();
-  conf.db_path = data_dir / "consensus_network_api";
-  auto consensus_service = openSeededApplication(conf);
-  auto network_api = std::make_shared<network::ConsensusNetworkApi>(consensus_service);
-
-  std::array<uint8_t, 64> peer_id{};
-  peer_id.fill(0x71);
-  const std::vector<uint8_t> invalid_request_rlp{0xC3, 0x82, 0x03, 0xE8};  // [1000]
-  std::vector<std::string> executed;
-  std::vector<uint8_t> report_reasons;
-  const auto outcome = probePbftSyncRequest(*network_api, 6, peer_id, invalid_request_rlp, 73,
-                                            network::PbftSyncRequestExecutor{
-                                                .send_packet =
-                                                    [&executed](uint32_t, const std::vector<uint8_t>&) {
-                                                      executed.emplace_back("send");
-                                                      return true;
-                                                    },
-                                                .clear_peer_syncing = [&executed] { executed.emplace_back("clear"); },
-                                                .report_peer =
-                                                    [&executed, &report_reasons](uint8_t reason) {
-                                                      executed.emplace_back("report");
-                                                      report_reasons.push_back(reason);
-                                                    },
-                                                .disconnect_peer = [&executed] { executed.emplace_back("disconnect"); },
-                                            });
-
-  EXPECT_EQ(outcome.status, 13);
-  EXPECT_EQ(outcome.error_code, "NETWORK_PBFT_SYNC_HEIGHT_AHEAD");
-  EXPECT_EQ(outcome.queued_effect_count, 2);
-  EXPECT_EQ(executed, (std::vector<std::string>{"report", "disconnect"}));
-  EXPECT_EQ(report_reasons, (std::vector<uint8_t>{3}));
-  // The facade owns the root required by direct ingress even after the caller releases its copy.
-  consensus_service.reset();
-
-  std::array<uint8_t, 64> ingress_peer_id{};
-  ingress_peer_id.fill(0x5a);
-  const auto sync = network_api->beginPbftSync({
-      .start = true,
-      .now_ms = 100,
-      .candidates =
-          {{.peer_id = ingress_peer_id, .pbft_chain_size = 8, .peer_dag_synced = true, .dag_sync_allowed = true}},
-  });
-  ASSERT_TRUE(sync.started) << sync.error_code;
-  const auto malformed_sync_payload =
-      network_api->retainIngressPacket(6, network::kPbftSyncPacket, ingress_peer_id, 0, dev::bytes{0xc1, 0x80});
-  ASSERT_TRUE(malformed_sync_payload);
-  malformed_sync_payload->setSourceId(74);
-  const auto malformed_sync_packet =
-      network_api
-          ->admitPbftSyncPacket(
-              *malformed_sync_payload, 74, ingress_peer_id, {},
-              network::PbftSyncIngressExecutor{[](const network::PbftSyncSlashingTransaction&) { return false; }},
-              sync.generation, [] { return true; })
-          .value();
-  EXPECT_EQ(malformed_sync_packet.action, network::PbftSyncIngressAction::kMalicious);
-  EXPECT_EQ(malformed_sync_packet.error_code, "NETWORK_PBFT_SYNC_PACKET_MALFORMED");
-
-  const network::ConsensusTransportExecutor no_transport{
-      .execute =
-          [](const network::ConsensusTransportEffect&) {
-            ADD_FAILURE() << "Malformed canonical packet unexpectedly queued a transport effect";
-            return network::ConsensusTransportExecutionResult{};
-          },
-  };
-  const network::ConsensusTransportExecutor successful_transport{
-      .execute = [](const network::ConsensusTransportEffect&) { return network::ConsensusTransportExecutionResult{}; },
-  };
-
-  const auto pbft_vote = genDummyVote(PbftVoteTypes::soft_vote, 1, 1, 2, blk_hash_t{0x31});
-  const auto pillar_vote = std::make_shared<PillarVote>(secret_t::random(), PbftPeriod{1}, blk_hash_t{0x32});
-  const auto cpp_packet_bytes = [](const auto& packet) {
-    const auto bytes = network::tarcap::encodePacketRlp(packet);
-    return std::vector<uint8_t>(bytes.begin(), bytes.end());
-  };
-  const auto expect_normal_native_classification = [](const network::ConsensusPacketOutcome& outcome) {
-    EXPECT_FALSE(outcome.malicious);
-    EXPECT_EQ(outcome.error_code.find("MALFORMED"), std::string::npos) << outcome.error_code;
-  };
-
-  const network::VotePacketFacts vote_facts{
-      .current_period = 1,
-      .current_round = 1,
-      .current_step = 2,
-      .max_future_period_delta = 10,
-      .max_future_round_delta = 10,
-      .max_future_step_delta = 10,
-  };
-  const auto probe_vote = [&](network::SubprotocolPacketType type, uint64_t source_id, const dev::bytes& bytes,
-                              const network::VotePacketFacts& facts,
-                              const network::ConsensusTransportExecutor& executor) {
-    auto packet = network_api->retainIngressPacket(6, type, ingress_peer_id, 0, bytes);
-    if (!packet) {
-      throw std::runtime_error("Unable to retain the vote test packet");
-    }
-    packet->setSourceId(source_id);
-    return network_api->ingestVotePacket(*packet, type, facts, conf, [] { return true; }, executor).value();
-  };
-  expect_normal_native_classification(probe_vote(network::kVotePacket, 81,
-                                                 cpp_packet_bytes(network::tarcap::VotePacket{pbft_vote, std::nullopt}),
-                                                 vote_facts, successful_transport));
-  expect_normal_native_classification(
-      probe_vote(network::kVotesBundlePacket, 82,
-                 cpp_packet_bytes(network::tarcap::VotesBundlePacket{OptimizedPbftVotesBundle{{pbft_vote}}}),
-                 vote_facts, successful_transport));
-  expect_normal_native_classification(probe_vote(network::kPillarVotePacket, 83,
-                                                 cpp_packet_bytes(network::tarcap::PillarVotePacket{pillar_vote}),
-                                                 vote_facts, successful_transport));
-  expect_normal_native_classification(
-      probe_vote(network::kPillarVotesBundlePacket, 84,
-                 cpp_packet_bytes(network::tarcap::PillarVotesBundlePacket{OptimizedPillarVotesBundle{{pillar_vote}}}),
-                 vote_facts, successful_transport));
-
-  const dev::bytes malformed_vote_packet{0xc1, 0x80};
-  const auto malformed_vote = probe_vote(network::kVotePacket, 77, malformed_vote_packet, {}, no_transport);
-  EXPECT_TRUE(malformed_vote.malicious);
-  EXPECT_EQ(malformed_vote.error_code, "NETWORK_PBFT_VOTE_PACKET_MALFORMED");
-  const auto malformed_vote_bundle =
-      probe_vote(network::kVotesBundlePacket, 78, malformed_vote_packet, {}, no_transport);
-  EXPECT_TRUE(malformed_vote_bundle.malicious);
-  EXPECT_EQ(malformed_vote_bundle.error_code, "NETWORK_PBFT_VOTES_BUNDLE_PACKET_MALFORMED");
-  const auto malformed_pillar_vote =
-      probe_vote(network::kPillarVotePacket, 79, malformed_vote_packet, {}, no_transport);
-  EXPECT_TRUE(malformed_pillar_vote.malicious);
-  EXPECT_EQ(malformed_pillar_vote.error_code, "PILLAR_VOTE_INGRESS_MALFORMED_RLP");
-  const auto malformed_pillar_vote_bundle =
-      probe_vote(network::kPillarVotesBundlePacket, 80, malformed_vote_packet, {}, no_transport);
-  EXPECT_TRUE(malformed_pillar_vote_bundle.malicious);
-  EXPECT_EQ(malformed_pillar_vote_bundle.error_code, "NETWORK_PILLAR_VOTES_BUNDLE_PACKET_MALFORMED");
-
-  std::promise<void> first_executor_entered;
-  std::promise<void> release_first_executor;
-  std::promise<void> second_executor_entered;
-  auto release_first = release_first_executor.get_future().share();
-  auto first = std::async(std::launch::async, [&] {
-    return probePbftSyncRequest(*network_api, 6, peer_id, invalid_request_rlp, 75,
-                                network::PbftSyncRequestExecutor{
-                                    .send_packet = {},
-                                    .clear_peer_syncing = {},
-                                    .report_peer =
-                                        [&](uint8_t) {
-                                          first_executor_entered.set_value();
-                                          release_first.wait();
-                                        },
-                                    .disconnect_peer = [] {},
-                                });
-  });
-  first_executor_entered.get_future().wait();
-  auto second = std::async(std::launch::async, [&] {
-    return probePbftSyncRequest(*network_api, 6, peer_id, invalid_request_rlp, 76,
-                                network::PbftSyncRequestExecutor{
-                                    .send_packet = {},
-                                    .clear_peer_syncing = {},
-                                    .report_peer = [&](uint8_t) { second_executor_entered.set_value(); },
-                                    .disconnect_peer = [] {},
-                                });
-  });
-  auto second_entered = second_executor_entered.get_future();
-  EXPECT_EQ(second_entered.wait_for(100ms), std::future_status::timeout);
-  release_first_executor.set_value();
-  EXPECT_EQ(second_entered.wait_for(5s), std::future_status::ready);
-  EXPECT_EQ(first.get().queued_effect_count, 2);
-  EXPECT_EQ(second.get().queued_effect_count, 2);
-}
 #endif
 
 #ifndef RUSTAXA_ENABLE

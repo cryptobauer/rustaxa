@@ -5,23 +5,14 @@
 #include "common/types.hpp"
 #include "config/config.hpp"
 #include "logger/logger.hpp"
-#ifdef RUSTAXA_ENABLE
-#include "network/consensus_query.hpp"
-#else
 #include "pbft/pbft_chain.hpp"
-#endif
-#ifdef RUSTAXA_ENABLE
-#include "network/consensus_network_api.hpp"
-#endif
 #include "network/tarcap/tarcap_version.hpp"
 
 namespace taraxa {
-#ifndef RUSTAXA_ENABLE
 class PbftManager;
 class VoteManager;
 class DagManager;
 class TransactionManager;
-#endif
 }  // namespace taraxa
 
 namespace taraxa::network::threadpool {
@@ -37,17 +28,10 @@ class TimePeriodPacketsStats;
 class NodeStats {
  public:
   NodeStats(
-#ifndef RUSTAXA_ENABLE
       std::shared_ptr<PbftSyncingState> pbft_syncing_state,
-#endif
       net::ConsensusQueryClient pbft_chain,
-#ifdef RUSTAXA_ENABLE
-            network::ConsensusLiveStatusProvider consensus_status,
-            network::ConsensusVoteStatusProvider consensus_vote_status,
-#else
             std::shared_ptr<PbftManager> pbft_mgr, std::shared_ptr<VoteManager> vote_mgr,
             std::shared_ptr<DagManager> dag_mgr, std::shared_ptr<TransactionManager> trx_mgr,
-#endif
             std::shared_ptr<TimePeriodPacketsStats> packets_stats,
             std::shared_ptr<const threadpool::PacketsThreadPool> thread_pool, const FullNodeConfig& config);
 
@@ -58,19 +42,12 @@ class NodeStats {
       std::map<network::tarcap::TarcapVersion, std::shared_ptr<network::tarcap::TaraxaPeer>> peers) const;
 
  private:
-#ifndef RUSTAXA_ENABLE
   std::shared_ptr<PbftSyncingState> pbft_syncing_state_;
-#endif
   net::ConsensusQueryClient pbft_chain_;
-#ifdef RUSTAXA_ENABLE
-  network::ConsensusLiveStatusProvider consensus_status_;
-  network::ConsensusVoteStatusProvider consensus_vote_status_;
-#else
   std::shared_ptr<PbftManager> pbft_mgr_;
   std::shared_ptr<DagManager> dag_mgr_;
   std::shared_ptr<VoteManager> vote_mgr_;
   std::shared_ptr<TransactionManager> trx_mgr_;
-#endif
   std::shared_ptr<TimePeriodPacketsStats> packets_stats_;
   std::shared_ptr<const threadpool::PacketsThreadPool> thread_pool_;
 

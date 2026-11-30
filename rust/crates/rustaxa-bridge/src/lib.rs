@@ -10,8 +10,6 @@ mod dag_transaction_service;
 mod ffi;
 #[cfg(feature = "production_integration_test")]
 mod historical_fixture;
-mod network;
-mod network_ffi;
 mod query;
 mod storage_admin;
 

@@ -24,7 +24,6 @@
 #include "consensus/consensus_application.hpp"
 #include "libdevcore/RLP.h"
 #include "libdevcrypto/Common.h"
-#include "network/consensus_network_api.hpp"
 #include "network/rpc/Debug.h"
 #include "network/rpc/eth/Eth.h"
 #include "node_configuration_oracle.hpp"
@@ -35,9 +34,9 @@
 #include "transaction/transaction.hpp"
 
 namespace {
-// Only a qualified production owner can create the network client.
+// Exercise the bounded application query after the qualified owner opens.
 void check_production_owner(const taraxa::ConsensusApplication& owner) {
-  static_cast<void>(rustaxa::create_consensus_network_api(owner.service()));
+  static_cast<void>(rustaxa::create_consensus_query_api(owner.service()));
 }
 
 void require_task_path(const std::filesystem::path& root, const std::filesystem::path& path) {
@@ -52,7 +51,6 @@ void require_task_path(const std::filesystem::path& root, const std::filesystem:
 rust::String check_common_clients(const rustaxa::BridgeConsensusApplication& application,
                                   const taraxa::FullNodeConfig& config) {
   auto query = rustaxa::create_consensus_query_api(application);
-  auto network = rustaxa::create_consensus_network_api(application);
   if (query->consensus_query_final_chain_last_block_number() != 0 ||
       query->consensus_query_live_transaction_status().queue_size != 0)
     throw std::runtime_error("COMMON_CLIENT_INITIAL_STATE_MISMATCH");
@@ -76,7 +74,7 @@ rust::String check_common_clients(const rustaxa::BridgeConsensusApplication& app
   const taraxa::Transaction excess_gas(0, 1, price, policy.trx_max_gas_limit + 1, {},
                                        config.getFirstWallet().node_secret, config.getFirstWallet().node_addr,
                                        config.genesis.chain_id);
-  const auto invalid = rustaxa::consensus_network_submit_transaction(*network, request(excess_gas));
+  const auto invalid = rustaxa::consensus_application_submit_transaction(application, request(excess_gas));
   if (invalid.accepted || invalid.transaction_observed || std::string(invalid.message) != "invalid gas" ||
       query->consensus_query_live_transaction_status().queue_size != 0)
     throw std::runtime_error("COMMON_CLIENT_EXCESS_GAS_NOT_REJECTED");
@@ -84,31 +82,12 @@ rust::String check_common_clients(const rustaxa::BridgeConsensusApplication& app
   if (!admitted.accepted || !admitted.transaction_observed ||
       query->consensus_query_live_transaction_status().queue_size != 1)
     throw std::runtime_error("COMMON_CLIENT_TRANSACTION_NOT_ADMITTED");
-  rustaxa::consensus_network_submit_transaction(*network, request(transaction));
-  if (rustaxa::consensus_network_transaction_gas_price_bid(*network) !=
-      query->consensus_query_live_transaction_status().gas_price_bid)
-    throw std::runtime_error("COMMON_CLIENT_GAS_BID_MISMATCH");
-  network->consensus_network_drain_work(0, 0, false, 1);
+  const auto duplicate = rustaxa::consensus_application_submit_transaction(application, request(transaction));
+  if (duplicate.accepted || duplicate.transaction_observed)
+    throw std::runtime_error("COMMON_CLIENT_DUPLICATE_TRANSACTION_ADMITTED");
   if (query->consensus_query_live_transaction_status().queue_size != 1 ||
       query->consensus_query_final_chain_last_block_number() != 0)
     throw std::runtime_error("COMMON_CLIENT_DUPLICATE_OR_HEAD_MISMATCH");
-  const taraxa::Transaction next(1, 1, price, 21000, {}, config.getFirstWallet().node_secret,
-                                 config.getFirstWallet().node_addr, config.genesis.chain_id);
-  dev::RLPStream packet(2);
-  packet.appendList(2).appendRaw(transaction.rlp()).appendRaw(next.rlp());
-  packet.appendList(0);
-  rustaxa::NetworkTransactionPacketRequest incoming{};
-  incoming.source_payload_id = 1;
-  incoming.peer_id.back() = 2;
-  for (const auto byte : packet.out()) incoming.packet_rlp.push_back(byte);
-  const auto received = rustaxa::consensus_network_ingest_transaction_packet(*network, std::move(incoming));
-  if (!received.decision.payload_accepted || received.decision.queued_effect_count != 2 ||
-      received.transactions.size() != 2 || received.transactions[0].submission.accepted ||
-      received.transactions[0].observe_transaction || !received.transactions[1].submission.accepted ||
-      !received.transactions[1].observe_transaction ||
-      received.transactions[1].submission.transaction_hash != next.getHash().asArray() ||
-      query->consensus_query_live_transaction_status().queue_size != 2)
-    throw std::runtime_error("COMMON_CLIENT_PACKET_ADMISSION_MISMATCH");
   const auto prune = rustaxa::consensus_application_prune_light_history(application, {10, 0, true, 5});
   if (prune.changed || prune.rebuilt_secondary_indexes || prune.end_period_exclusive != 10 ||
       prune.first_retained_dag_level != 0)
@@ -168,7 +147,7 @@ std::string publish_head_rpc_fixture_block(const std::shared_ptr<taraxa::App>& a
   }
   rustaxa::production_fixture_live_step(owner->service(), taraxa::selectFixtureConfig(cli),
                                         {AppFixtureLiveStep::RetainCertificate, {}, vrf, false, std::move(inputs)});
-  app->startConsensus();
+  app->startOfflineConsensus();
   const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
   while ((*query)->consensus_query_final_chain_last_block_number() < period &&
          std::chrono::steady_clock::now() < deadline) {
@@ -319,7 +298,7 @@ rust::String check_app_interrupted_recovery(const taraxa::cli::Config& cli, cons
                     .empty();
       };
       if (has_vote()) throw std::runtime_error("APP_TEST_PILLAR_VOTE_WRITTEN_BEFORE_RECOVERY");
-      app->startConsensus();
+      app->startOfflineConsensus();
       const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
       while (!has_vote() && std::chrono::steady_clock::now() < deadline)
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
@@ -435,7 +414,7 @@ rust::String check_actual_app(const taraxa::cli::Config& cli, const std::array<s
          vrf,
          system,
          std::move(inputs)});
-    app->startConsensus();
+    app->startOfflineConsensus();
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
     if (repropose) {
       while (!has_reproposal(owner) && std::chrono::steady_clock::now() < deadline)
@@ -458,20 +437,13 @@ rust::String check_actual_app(const taraxa::cli::Config& cli, const std::array<s
       if (!admitted.accepted || !admitted.transaction_observed ||
           admitted.transaction_hash != next_transaction.getHash().asArray())
         throw std::runtime_error("APP_TEST_SUBMISSION_ACROSS_PUBLICATION_REJECTED");
-      taraxa::network::ConsensusNetworkApi network(owner);
-      taraxa::network::PbftSyncSlashingTransaction effect;
-      effect.nonce.back() = 7;
-      effect.contract_address.back() = 0xee;
-      effect.gas_limit = 80'000;
-      effect.call_data = {1, 2, 3, 4};
       const auto pool = (*query)->consensus_query_live_transaction_status();
       const auto bid =
           dev::fromBigEndian<taraxa::val_t>(taraxa::bytes(pool.gas_price_bid.begin(), pool.gas_price_bid.end()));
-      const taraxa::addr_t contract(effect.contract_address.data(), taraxa::addr_t::ConstructFromPointer);
       const auto expected = std::make_shared<taraxa::Transaction>(
-          7, 0, bid, effect.gas_limit, effect.call_data, wallet.node_secret, contract, config.genesis.chain_id);
-      if (!network.executePbftSyncSlashingTransaction(effect, config))
-        throw std::runtime_error("APP_TEST_SLASHING_SUBMISSION_REJECTED");
+          7, 0, bid, 80'000, dev::bytes{1, 2, 3, 4}, wallet.node_secret, taraxa::addr_t(0xee), config.genesis.chain_id);
+      if (!owner->submitTransaction(expected, config).accepted)
+        throw std::runtime_error("APP_TEST_SYSTEM_TRANSACTION_SUBMISSION_REJECTED");
       const auto duplicate = owner->submitTransaction(expected, config);
       if (duplicate.accepted || duplicate.transaction_observed || duplicate.transaction_hash != expected->getHash() ||
           duplicate.message.find("already in transactions pool") == std::string::npos ||
@@ -563,7 +535,7 @@ rust::String check_actual_app(const taraxa::cli::Config& cli, const std::array<s
 void check_concurrent_lifecycle(const taraxa::cli::Config& cli) {
   auto app = std::make_shared<taraxa::App>();
   taraxa::initializeFixtureApp(*app, cli);
-  const auto start = [&] { app->startConsensus(); };
+  const auto start = [&] { app->startOfflineConsensus(); };
   const auto stop = [&] { app->stopConsensus(); };
   const auto run_pair = [&](const auto& second) {
     std::barrier ready(2);

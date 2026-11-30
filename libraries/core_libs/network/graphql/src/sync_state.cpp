@@ -3,7 +3,9 @@
 
 #include <exception>
 
+#ifndef RUSTAXA_ENABLE
 #include "network/tarcap/packets_handlers/latest/pbft_sync_packet_handler.hpp"
+#endif
 
 namespace graphql::taraxa {
 

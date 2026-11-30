@@ -65,14 +65,14 @@ if(NOT RUSTAXA_ENABLE)
 endif()
 
 add_executable(network_test network_test.cpp)
-target_link_libraries(network_test test_util)
+target_link_libraries(network_test test_util p2p)
 if(RUSTAXA_ENABLE)
     rustaxa_use_fixture(network_test)
 endif()
 add_test(network_test ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/network_test)
 
 add_executable(p2p_test p2p_test.cpp)
-target_link_libraries(p2p_test test_util)
+target_link_libraries(p2p_test test_util p2p)
 add_test(p2p_test ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/p2p_test)
 
 if(NOT RUSTAXA_ENABLE)
@@ -121,9 +121,11 @@ if(NOT RUSTAXA_ENABLE)
     add_test(rewards_stats_test ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/rewards_stats_test)
 endif()
 
-add_executable(tarcap_threadpool_test tarcap_threadpool_test.cpp)
-target_link_libraries(tarcap_threadpool_test test_util)
-add_test(tarcap_threadpool_test ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/tarcap_threadpool_test)
+if(NOT RUSTAXA_ENABLE)
+    add_executable(tarcap_threadpool_test tarcap_threadpool_test.cpp)
+    target_link_libraries(tarcap_threadpool_test test_util)
+    add_test(tarcap_threadpool_test ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/tarcap_threadpool_test)
+endif()
 
 if(NOT RUSTAXA_ENABLE)
     # Preserve untouched pure-C++ implementation and its tests.

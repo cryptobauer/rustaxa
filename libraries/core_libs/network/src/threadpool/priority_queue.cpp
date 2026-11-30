@@ -122,13 +122,6 @@ bool PriorityQueue::empty() const {
   return std::all_of(packets_queues_.cbegin(), packets_queues_.cend(), [](const auto& queue) { return queue.empty(); });
 }
 
-#ifdef RUSTAXA_ENABLE
-void PriorityQueue::clearPending() {
-  for (auto& queue : packets_queues_) {
-    queue.clear();
-  }
-}
-#endif
 
 void PriorityQueue::updateDependenciesStart(const PacketData& packet) {
   assert(act_total_workers_count_ < MAX_TOTAL_WORKERS_COUNT);
@@ -223,11 +216,6 @@ bool PriorityQueue::updateBlockingDependencies(const PacketData& packet, bool un
     }
 
     case SubprotocolPacketType::kDagBlockPacket: {
-#ifdef RUSTAXA_ENABLE
-      if (!packet.hasDagOrder()) {
-        break;
-      }
-#endif
       if (!unblock_processing) {
         blocked_packets_mask_.setDagBlockLevelBeingProcessed(packet);
         blocked_packets_mask_.setDagBlockBeingProcessed(packet);

@@ -9,14 +9,7 @@
 #include "network/tarcap/taraxa_peer.hpp"
 
 namespace taraxa {
-#ifdef RUSTAXA_ENABLE
-namespace core_tests {
-struct NetworkTest;
-}
-#endif
-#ifndef RUSTAXA_ENABLE
 class PbftManager;
-#endif
 }  // namespace taraxa
 
 namespace taraxa::network::tarcap {
@@ -49,27 +42,6 @@ class PeersState {
   size_t getPeersCount() const;
   std::shared_ptr<TaraxaPeer> addPendingPeer(const dev::p2p::NodeID& node_id, const std::string& address);
   void erasePeer(const dev::p2p::NodeID& node_id);
-#ifdef RUSTAXA_ENABLE
-  /** Registers a pending peer and binds it to this transport connection. */
-  bool addPendingSession(const std::shared_ptr<dev::p2p::Session>& session, const std::string& address);
-  /** Erases the peer only when the close belongs to the current connection. */
-  std::optional<uint64_t> eraseSession(const std::weak_ptr<dev::p2p::Session>& session,
-                                       const dev::p2p::NodeID& node_id);
-  /** Returns the receipt generation for the current transport connection. */
-  std::optional<uint64_t> packetSessionId(const std::shared_ptr<dev::p2p::Session>& session);
-  /** Returns the current peer state. Only status may use a pending session. */
-  std::shared_ptr<TaraxaPeer> packetSessionPeer(const dev::p2p::NodeID& node_id, uint64_t session_id,
-                                                SubprotocolPacketType packet_type);
-  /** Promotes only the session that sent the accepted initial status. */
-  bool markSessionReady(const dev::p2p::NodeID& node_id, uint64_t session_id, const std::shared_ptr<TaraxaPeer>& peer);
-  /** Returns an exact live connection for session-scoped sends. */
-  std::shared_ptr<dev::p2p::Session> readySessionConnection(const dev::p2p::NodeID& node_id, uint64_t session_id);
-  /** Applies the penalty only if the source still identifies the current connection. */
-  bool disconnectSession(const dev::p2p::NodeID& node_id, uint64_t session_id, dev::p2p::DisconnectReason reason,
-                         bool malicious);
-  /** Records a fault only for the exact active connection. */
-  bool markSessionMalicious(const dev::p2p::NodeID& node_id, uint64_t session_id);
-#endif
   std::shared_ptr<TaraxaPeer> setPeerAsReadyToSendMessages(dev::p2p::NodeID const& node_id,
                                                            std::shared_ptr<TaraxaPeer> peer);
 
@@ -95,11 +67,9 @@ class PeersState {
    * @param filter_func
    * @return TaraxaPeer shared_ptr with max chain size
    */
-#ifndef RUSTAXA_ENABLE
   std::shared_ptr<TaraxaPeer> getMaxChainPeer(
       const std::shared_ptr<PbftManager> pbft_mgr, std::function<bool(const std::shared_ptr<TaraxaPeer>&)> filter_func =
                                                        [](const std::shared_ptr<TaraxaPeer>&) { return true; });
-#endif
 
  private:
   /**
@@ -116,15 +86,6 @@ class PeersState {
   PeersMap peers_;
   PeersMap pending_peers_;
 
-#ifdef RUSTAXA_ENABLE
-  friend struct core_tests::NetworkTest;
-  struct SessionEntry {
-    std::weak_ptr<dev::p2p::Session> connection;
-    uint64_t id;
-  };
-  std::unordered_map<dev::p2p::NodeID, SessionEntry> sessions_;
-  inline static std::atomic<uint64_t> next_session_id_{1};
-#endif
 
   ThreadSafeMap<dev::p2p::NodeID, std::chrono::steady_clock::time_point> malicious_peers_;
   const FullNodeConfig kConf;

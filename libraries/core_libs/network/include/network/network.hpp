@@ -15,17 +15,9 @@
 #include "network/tarcap/taraxa_capability.hpp"
 #include "network/tarcap/tarcap_version.hpp"
 #include "transaction/transaction.hpp"
-#ifdef RUSTAXA_ENABLE
-#include "network/consensus_network_api.hpp"
-#endif
 
 namespace taraxa {
 
-#ifdef RUSTAXA_ENABLE
-namespace core_tests {
-struct NetworkTest;
-}
-#endif
 
 namespace network::tarcap {
 class TimePeriodPacketsStats;
@@ -35,38 +27,20 @@ class NodeStats;
 class PbftBlock;
 class PbftVote;
 class PillarVote;
-#ifndef RUSTAXA_ENABLE
 class SlashingManager;
-#endif
 
 class PacketHandler;
 
 class Network {
-#ifdef RUSTAXA_ENABLE
-  friend struct core_tests::NetworkTest;
-#endif
  public:
   Network(const FullNodeConfig &config, const h256 &genesis_hash, const std::filesystem::path &network_file_path,
-#ifndef RUSTAXA_ENABLE
           std::shared_ptr<DbStorage> db,
-#endif
-#ifdef RUSTAXA_ENABLE
-          network::ConsensusLiveStatusProvider consensus_status,
-          network::ConsensusVoteStatusProvider consensus_vote_status,
-#else
           std::shared_ptr<PbftManager> pbft_mgr,
-#endif
           net::ConsensusQueryClient pbft_chain,
-#ifndef RUSTAXA_ENABLE
           std::shared_ptr<VoteManager> vote_mgr, std::shared_ptr<DagManager> dag_mgr,
           std::shared_ptr<TransactionManager> trx_mgr, std::shared_ptr<SlashingManager> slashing_manager,
           std::shared_ptr<pillar_chain::PillarChainManager> pillar_chain_mgr,
-#endif
-#ifdef RUSTAXA_ENABLE
-          SharedConsensusApplication consensus_application, network::ConsensusNetworkApiShared consensus_network_api
-#else
           std::shared_ptr<final_chain::FinalChain> final_chain
-#endif
   );
 
   ~Network();
@@ -89,29 +63,13 @@ class Network {
   Json::Value getStatus();
   bool pbft_syncing();
   uint64_t syncTimeSeconds() const;
-#ifndef RUSTAXA_ENABLE
   void setSyncStatePeriod(PbftPeriod period);
-#endif
 
-#ifdef RUSTAXA_ENABLE
-  /** Routes canonical application vote bytes through each tarcap lane's native exact-target egress operation. */
-  void gossipVoteBytes(const std::vector<uint8_t> &vote_rlp, const std::vector<uint8_t> &proposed_block_rlp,
-                       bool rebroadcast, uint64_t source_payload_id);
-  /** Routes a canonical optimized vote bundle through native filtering and chunking. */
-  void gossipVotesBundleBytes(const std::vector<uint8_t> &votes_bundle_rlp, bool rebroadcast,
-                              uint64_t source_payload_id);
-  /** Routes canonical pillar-vote bytes through native exact-target egress. */
-  void gossipPillarVoteBytes(const std::vector<uint8_t> &pillar_vote_rlp, bool rebroadcast, uint64_t source_payload_id);
-  /** Routes a canonical DAG block through native transaction lookup and packet construction. */
-  void gossipDagBlockBytes(const std::vector<uint8_t> &block_rlp, const std::array<uint8_t, 32> &block_hash,
-                           uint64_t source_payload_id);
-#else
   void gossipDagBlock(const std::shared_ptr<DagBlock> &block, bool proposed, const SharedTransactions &trxs);
   void gossipVote(const std::shared_ptr<PbftVote> &vote, const std::shared_ptr<PbftBlock> &block,
                   bool rebroadcast = false);
   void gossipVotesBundle(const std::vector<std::shared_ptr<PbftVote>> &votes, bool rebroadcast = false);
   void gossipPillarBlockVote(const std::shared_ptr<PillarVote> &vote, bool rebroadcast = false);
-#endif
   void handleMaliciousSyncPeer(const dev::p2p::NodeID &id);
   std::shared_ptr<network::tarcap::TaraxaPeer> getMaxChainPeer() const;
 
@@ -149,9 +107,7 @@ class Network {
    * legacy transaction-pool argument.
    */
   void registerPeriodicEvents(
-#ifndef RUSTAXA_ENABLE
       std::shared_ptr<TransactionManager> trx_mgr
-#endif
   );
 
   void addBootNodes(bool initial = false);
@@ -166,23 +122,11 @@ class Network {
   // Node stats
   std::shared_ptr<network::tarcap::NodeStats> node_stats_;
 
-#ifndef RUSTAXA_ENABLE
   // Untouched pure-C++ synchronization state.
   std::shared_ptr<network::tarcap::PbftSyncingState> pbft_syncing_state_;
-#else
-  // Client-oriented query boundary for public sync status and statistics.
-  net::ConsensusQueryClient consensus_query_;
-#endif
 
-#ifdef RUSTAXA_ENABLE
-  // Narrow read-only live status callback; App retains the sole root/executor ownership.
-  network::ConsensusLiveStatusProvider consensus_status_;
-  // Expensive vote diagnostics sampled only by NodeStats.
-  network::ConsensusVoteStatusProvider consensus_vote_status_;
-#else
   // Untouched pure-C++ PBFT manager.
   std::shared_ptr<PbftManager> pbft_mgr_;
-#endif
 
   util::ThreadPool tp_;
   std::shared_ptr<dev::p2p::Host> host_;
@@ -198,9 +142,6 @@ class Network {
   // Threadpool for periodic and delayed events
   util::ThreadPool periodic_events_tp_;
 
-#ifdef RUSTAXA_ENABLE
-  network::ConsensusNetworkApiShared rust_consensus_network_api_;
-#endif
 
   LOG_OBJECTS_DEFINE
 };

@@ -5,11 +5,7 @@ namespace taraxa::network::threadpool {
 
 namespace {
 auto peerOrderKey(const PacketData& packet) {
-#ifdef RUSTAXA_ENABLE
-  return std::pair{packet.from_node_id_, packet.retained_ingress_ ? packet.retained_ingress_->session_id : 0};
-#else
   return packet.from_node_id_;
-#endif
 }
 }  // namespace
 
@@ -100,20 +96,10 @@ dev::RLP PacketsBlockingMask::dagBlockFromDagPacket(const PacketData& packet_dat
 }
 
 sig_t PacketsBlockingMask::dagBlockSignature(const PacketData& packet) const {
-#ifdef RUSTAXA_ENABLE
-  if (packet.retained_ingress_) {
-    return sig_t(packet.retained_ingress_->dag_order->signature.data(), sig_t::ConstructFromPointer);
-  }
-#endif
   return DagBlock::extract_signature_from_rlp(dagBlockFromDagPacket(packet));
 }
 
 level_t PacketsBlockingMask::dagBlockLevel(const PacketData& packet) const {
-#ifdef RUSTAXA_ENABLE
-  if (packet.retained_ingress_) {
-    return packet.retained_ingress_->dag_order->level;
-  }
-#endif
   return DagBlock::extract_dag_level_from_rlp(dagBlockFromDagPacket(packet));
 }
 
@@ -238,12 +224,7 @@ bool PacketsBlockingMask::isPacketBlocked(const PacketData& packet_data) const {
   // Custom blocks for specific packet types...
   // Check if DagBlockPacket is blocked by processing some dag blocks with <= dag level
   if (packet_data.type_ == SubprotocolPacketType::kDagBlockPacket) {
-#ifdef RUSTAXA_ENABLE
-    if (packet_data.hasDagOrder() &&
-        (isDagBlockPacketBlockedByLevel(packet_data) || isDagBlockPacketBlockedBySameDagBlock(packet_data))) {
-#else
     if (isDagBlockPacketBlockedByLevel(packet_data) || isDagBlockPacketBlockedBySameDagBlock(packet_data)) {
-#endif
       return true;
     }
   } else if (packet_data.type_ == SubprotocolPacketType::kPbftBlocksBundlePacket) {

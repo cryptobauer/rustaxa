@@ -1,58 +1,33 @@
 #include "network/tarcap/stats/node_stats.hpp"
 
 #include "config/version.hpp"
-#ifndef RUSTAXA_ENABLE
 #include "dag/dag_manager.hpp"
-#endif
 #include "libp2p/Common.h"
-#ifdef RUSTAXA_ENABLE
-#include "network/consensus_query.hpp"
-#endif
-#ifndef RUSTAXA_ENABLE
 #include "network/tarcap/shared_states/pbft_syncing_state.hpp"
-#endif
 #include "network/tarcap/stats/time_period_packets_stats.hpp"
 #include "network/tarcap/taraxa_peer.hpp"
 #include "network/threadpool/tarcap_thread_pool.hpp"
 #include "vote/vrf_sortition.hpp"
-#ifndef RUSTAXA_ENABLE
 #include "pbft/pbft_manager.hpp"
-#endif
-#ifndef RUSTAXA_ENABLE
 #include "transaction/transaction_manager.hpp"
 #include "vote_manager/vote_manager.hpp"
-#endif
 
 namespace taraxa::network::tarcap {
 
 NodeStats::NodeStats(
-#ifndef RUSTAXA_ENABLE
     std::shared_ptr<PbftSyncingState> pbft_syncing_state,
-#endif
     net::ConsensusQueryClient pbft_chain,
-#ifdef RUSTAXA_ENABLE
-                     network::ConsensusLiveStatusProvider consensus_status,
-                     network::ConsensusVoteStatusProvider consensus_vote_status,
-#else
                      std::shared_ptr<PbftManager> pbft_mgr, std::shared_ptr<VoteManager> vote_mgr,
                      std::shared_ptr<DagManager> dag_mgr, std::shared_ptr<TransactionManager> trx_mgr,
-#endif
                      std::shared_ptr<TimePeriodPacketsStats> packets_stats,
                      std::shared_ptr<const threadpool::PacketsThreadPool> thread_pool, const FullNodeConfig &config)
     :
-#ifndef RUSTAXA_ENABLE
       pbft_syncing_state_(std::move(pbft_syncing_state)),
-#endif
       pbft_chain_(std::move(pbft_chain)),
-#ifdef RUSTAXA_ENABLE
-      consensus_status_(std::move(consensus_status)),
-      consensus_vote_status_(std::move(consensus_vote_status)),
-#else
       pbft_mgr_(std::move(pbft_mgr)),
       dag_mgr_(std::move(dag_mgr)),
       vote_mgr_(std::move(vote_mgr)),
       trx_mgr_(std::move(trx_mgr)),
-#endif
       packets_stats_(std::move(packets_stats)),
       thread_pool_(std::move(thread_pool)),
       node_addresses_("") {
@@ -67,15 +42,7 @@ uint64_t NodeStats::syncTimeSeconds() const { return syncing_duration_seconds; }
 
 void NodeStats::logNodeStats(const std::vector<std::shared_ptr<network::tarcap::TaraxaPeer>> &all_peers,
                              const std::vector<std::string> &nodes) {
-#ifdef RUSTAXA_ENABLE
-  const auto now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
-                          std::chrono::steady_clock::now().time_since_epoch())
-                          .count();
-  const auto native_sync_status = (*pbft_chain_)->consensus_query_pbft_sync_status(now_ms);
-  const bool is_pbft_syncing = native_sync_status.active;
-#else
   const bool is_pbft_syncing = pbft_syncing_state_->isPbftSyncing();
-#endif
 
   dev::p2p::NodeID max_pbft_round_node_id;
   dev::p2p::NodeID max_pbft_chain_node_id;
@@ -113,61 +80,24 @@ void NodeStats::logNodeStats(const std::vector<std::shared_ptr<network::tarcap::
   }
 
   // Local dag info...
-#ifdef RUSTAXA_ENABLE
-  const auto live_dag_status = (*pbft_chain_)->consensus_query_live_dag_status();
-  const auto live_transaction_status = (*pbft_chain_)->consensus_query_live_transaction_status();
-  const auto local_max_level_in_dag = live_dag_status.max_level;
-#else
   const auto local_max_level_in_dag = dag_mgr_->getMaxLevel();
-#endif
 
   // Local pbft info...
-#ifdef RUSTAXA_ENABLE
-  const auto live_status = consensus_status_();
-  const auto local_pbft_round = live_status.round;
-  const auto local_pbft_period = live_status.period;
-  const auto progress = net::consensusPbftProgress(pbft_chain_);
-  const auto local_chain_size = progress.finalized_period;
-  const auto local_chain_size_without_empty_blocks = progress.non_empty_finalized_periods;
-#else
   const auto [local_pbft_round, local_pbft_period] = pbft_mgr_->getPbftRoundAndPeriod();
   const auto local_chain_size = pbft_chain_->getPbftChainSize();
   const auto local_chain_size_without_empty_blocks = pbft_chain_->getPbftChainSizeExcludingEmptyPbftBlocks();
-#endif
 
-#ifdef RUSTAXA_ENABLE
-  const auto vote_status = consensus_vote_status_();
-#endif
   const auto local_dpos_total_votes_count =
-#ifdef RUSTAXA_ENABLE
-      vote_status.total_dpos_votes;
-#else
       pbft_mgr_->getCurrentDposTotalVotesCount();
-#endif
   uint64_t local_dpos_node_votes_count = 0;
-#ifdef RUSTAXA_ENABLE
-  if (const auto votes_count = vote_status.node_dpos_votes) {
-#else
   if (const auto votes_count = pbft_mgr_->getCurrentNodeVotesCount()) {
-#endif
     local_dpos_node_votes_count = *votes_count;
   }
-#ifdef RUSTAXA_ENABLE
-  const auto threshold =
-      (*pbft_chain_)
-          ->consensus_query_pbft_vote_threshold(local_pbft_period - 1, static_cast<uint8_t>(PbftVoteTypes::cert_vote));
-  const auto local_twotplusone = threshold.has_threshold ? std::optional<uint64_t>{threshold.threshold} : std::nullopt;
-#else
   const auto local_twotplusone = vote_mgr_->getPbftTwoTPlusOne(local_pbft_period - 1, PbftVoteTypes::cert_vote);
-#endif
 
   // Syncing period...
   const auto local_pbft_sync_period =
-#ifdef RUSTAXA_ENABLE
-      live_status.syncing_period;
-#else
       pbft_mgr_->pbftSyncingPeriod();
-#endif
 
   // Decide if making progress...
   const auto pbft_consensus_rounds_advanced =
@@ -222,26 +152,8 @@ void NodeStats::logNodeStats(const std::vector<std::shared_ptr<network::tarcap::
     // Syncing...
     const auto percent_synced = (local_pbft_sync_period * 100) / peer_max_pbft_chain_size;
     const auto syncing_time_sec =
-#ifdef RUSTAXA_ENABLE
-        native_sync_status.elapsed_ms / 1000;
-#else
         syncTimeSeconds();
-#endif
-#ifdef RUSTAXA_ENABLE
-    std::shared_ptr<TaraxaPeer> syncing_peer;
-    if (native_sync_status.has_peer) {
-      const dev::p2p::NodeID syncing_peer_id(native_sync_status.peer_id.data(),
-                                             dev::p2p::NodeID::ConstructFromPointer);
-      const auto match = std::find_if(all_peers.begin(), all_peers.end(), [&syncing_peer_id](const auto &candidate) {
-        return candidate->getId() == syncing_peer_id;
-      });
-      if (match != all_peers.end()) {
-        syncing_peer = *match;
-      }
-    }
-#else
     const auto syncing_peer = pbft_syncing_state_->syncingPeer();
-#endif
 
     LOG(log_nf_) << "Syncing for " << syncing_time_sec << " seconds, " << percent_synced << "% synced";
     LOG(log_nf_) << "Currently syncing from node " << (syncing_peer ? syncing_peer->getId().abridged() : "None");
@@ -269,22 +181,11 @@ void NodeStats::logNodeStats(const std::vector<std::shared_ptr<network::tarcap::
   LOG(log_nf_) << "Node eligible vote count:        " << std::to_string(local_dpos_node_votes_count);
 
   LOG(log_dg_) << "****** Memory structures sizes ******";
-#ifdef RUSTAXA_ENABLE
-  LOG(log_dg_) << "Verified votes size:             " << (*pbft_chain_)->consensus_query_verified_vote_count();
-#else
   LOG(log_dg_) << "Verified votes size:             " << vote_mgr_->getVerifiedVotesSize();
-#endif
   LOG(log_dg_) << "Non finalized txs size:          " <<
-#ifdef RUSTAXA_ENABLE
-      live_transaction_status.non_finalized_size;
-  LOG(log_dg_) << "Txs pool size:                   " << live_transaction_status.queue_size;
-  const auto non_finalized_blocks_levels = live_dag_status.non_finalized_levels;
-  const auto non_finalized_blocks_size = live_dag_status.non_finalized_blocks;
-#else
       trx_mgr_->getNonfinalizedTrxSize();
   LOG(log_dg_) << "Txs pool size:                   " << trx_mgr_->getTransactionPoolSize();
   const auto [non_finalized_blocks_levels, non_finalized_blocks_size] = dag_mgr_->getNonFinalizedBlocksSize();
-#endif
   LOG(log_dg_) << "Non finalized dag blocks levels: " << non_finalized_blocks_levels;
   LOG(log_dg_) << "Non finalized dag blocks size:   " << non_finalized_blocks_size;
 
@@ -384,32 +285,10 @@ Json::Value NodeStats::getStatus(
     }
   }
 
-#ifdef RUSTAXA_ENABLE
-  const auto now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
-                          std::chrono::steady_clock::now().time_since_epoch())
-                          .count();
-  const auto sync = (*pbft_chain_)->consensus_query_pbft_sync_status(now_ms);
-  if (sync.active && sync.has_peer) {
-    res["syncing_from_node_id"] =
-        dev::p2p::NodeID(sync.peer_id.data(), dev::p2p::NodeID::ConstructFromPointer).toString();
-  }
-#else
-#ifdef RUSTAXA_ENABLE
-  const auto now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
-                          std::chrono::steady_clock::now().time_since_epoch())
-                          .count();
-  const auto sync = (*pbft_chain_)->consensus_query_pbft_sync_status(now_ms);
-  if (sync.active && sync.has_peer) {
-    res["syncing_from_node_id"] =
-        dev::p2p::NodeID(sync.peer_id.data(), dev::p2p::NodeID::ConstructFromPointer).toString();
-  }
-#else
   if (const auto syncing_peer = pbft_syncing_state_->syncingPeer();
       syncing_peer && pbft_syncing_state_->isPbftSyncing()) {
     res["syncing_from_node_id"] = syncing_peer->getId().toString();
   }
-#endif
-#endif
 
   res["peer_max_pbft_round"] = Json::UInt64(peer_max_pbft_round);
   res["peer_max_pbft_chain_size"] = Json::UInt64(peer_max_pbft_chain_size);

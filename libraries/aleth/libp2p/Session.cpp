@@ -242,11 +242,7 @@ void Session::drop(DisconnectReason _reason) {
   }
   if (!immediate_disconnect_reason_) {
     for (auto& [_, cap] : m_capabilities) {
-#ifdef RUSTAXA_ENABLE
-      cap.ref->onSessionDisconnect(weak_from_this(), id());
-#else
       cap.ref->onDisconnect(id());
-#endif
     }
   }
   auto& socket = m_socket->ref();

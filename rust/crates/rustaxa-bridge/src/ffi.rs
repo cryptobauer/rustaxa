@@ -1,4 +1,4 @@
-//! Public query ABI and shared client dispatch. The generated header includes the application and network APIs.
+//! Public query ABI and shared client dispatch. The generated header includes the application API.
 
 pub use crate::dag_transaction_service::BridgeConsensusApplication;
 use crate::query::create_consensus_query_api;
@@ -24,23 +24,16 @@ pub(crate) enum QueryBackend {
     Production(rustaxa_execution::production_owner::ProductionQueryClient),
 }
 
-pub struct BridgeConsensusNetworkApi(
-    pub(crate) rustaxa_execution::production_owner::ProductionNetworkClient,
-    pub(crate) crate::consensus_host_ports::IngressStores,
-);
-
 pub mod rustaxa_ffi {
     pub use super::declarations::*;
     pub use crate::application_ffi::declarations::*;
     pub use crate::application_ffi::declarations::{DagHash, PublicTransactionSubmissionReport};
-    pub use crate::network_ffi::declarations::*;
 }
 
 #[cxx::bridge(namespace = "rustaxa")]
 pub mod declarations {
     unsafe extern "C++" {
         include!("rustaxa-bridge/src/application_ffi.rs.h");
-        include!("rustaxa-bridge/src/network_ffi.rs.h");
         type BridgeConsensusApplication = crate::ffi::BridgeConsensusApplication;
         type DagHash = crate::application_ffi::declarations::DagHash;
     }
@@ -101,29 +94,6 @@ pub mod declarations {
         gas_price_bid: [u8; 32],
         transactions_dropped: bool,
         non_proposable_over_limit: bool,
-    }
-
-    /// Elapsed times use the caller’s monotonic clock. Reading status does not advance the inactivity timer.
-    struct PbftSyncStatusView {
-        active: bool,
-        deep_syncing: bool,
-        generation: u64,
-        has_peer: bool,
-        peer_id: [u8; 64],
-        has_last_peer: bool,
-        last_peer_id: [u8; 64],
-        target_chain_size: u64,
-        current_period: u64,
-        request_period: u64,
-        started_at_ms: u64,
-        last_activity_ms: u64,
-        elapsed_ms: u64,
-        inactive_for_ms: u64,
-        start_count: u64,
-        stop_count: u64,
-        inactivity_count: u64,
-        disconnect_count: u64,
-        last_stop_reason: u8,
     }
 
     /// Public/query sortition params-change view for Test RPC compatibility.
@@ -295,7 +265,6 @@ pub mod declarations {
             self: &BridgeConsensusQueryApi,
             period: u64,
         ) -> Result<HashLookup>;
-        pub fn consensus_query_verified_vote_count(self: &BridgeConsensusQueryApi) -> Result<u64>;
         pub fn consensus_query_pbft_vote_threshold(
             self: &BridgeConsensusQueryApi,
             period: u64,
@@ -363,10 +332,6 @@ pub mod declarations {
         pub fn consensus_query_live_transaction_status(
             self: &BridgeConsensusQueryApi,
         ) -> Result<LiveTransactionStatusView>;
-        pub fn consensus_query_pbft_sync_status(
-            self: &BridgeConsensusQueryApi,
-            now_ms: u64,
-        ) -> Result<PbftSyncStatusView>;
         pub fn consensus_query_sortition_params_change_by_period(
             self: &BridgeConsensusQueryApi,
             period: u64,

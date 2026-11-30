@@ -4,6 +4,7 @@
 #include <boost/program_options/options_description.hpp>
 #include <boost/program_options/variables_map.hpp>
 #include <memory>
+#include <mutex>
 
 #include "cli/config.hpp"
 #include "common/app_base.hpp"
@@ -64,8 +65,10 @@ class App : public std::enable_shared_from_this<App>, public AppBase {
 #ifdef RUSTAXA_ENABLE
   /** Returns the application-owned native consensus task root for Rust-mode fixtures and named executors. */
   std::shared_ptr<ConsensusApplication> getConsensusApplication() const { return consensus_application_; }
-  /** Starts only the App-owned native consensus process. */
+  /** Starts native consensus with the running network. */
   void startConsensus();
+  /** Runs an initialized application fixture with an isolated loopback host. */
+  void startOfflineConsensus();
   /** Stops only the App-owned native consensus process and joins its worker. */
   void stopConsensus();
   bool consensusRunCompleted() const;
@@ -145,6 +148,8 @@ class App : public std::enable_shared_from_this<App>, public AppBase {
 #ifdef RUSTAXA_ENABLE
   std::shared_ptr<ConsensusApplication> consensus_application_;
   std::unique_ptr<ConsensusProcess> consensus_process_;
+  std::mutex consensus_network_lifecycle_;
+  util::ThreadPool network_observer_{1, false};
   std::shared_ptr<SelectedHostLogging> selected_logging_;
   void updateSelectedLogging();
 #endif

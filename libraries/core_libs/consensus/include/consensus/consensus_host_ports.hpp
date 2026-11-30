@@ -1,5 +1,9 @@
 #pragma once
 
+namespace rustaxa {
+struct BridgeProductionNetwork;
+}
+
 #include <cstdint>
 #include <memory>
 
@@ -85,37 +89,6 @@ class ConsensusSignerPort final {
 };
 
 /**
- * Physical tarcap leaf for canonical native consensus egress.
- *
- * The port may decode canonical payloads only to satisfy the existing network
- * packet API. It owns no routing policy, peer selection, rebroadcast counters,
- * consensus queues, or protocol state. An unavailable network is reported as
- * an exact failed effect.
- */
-class ConsensusTransportPort final {
- public:
-  ConsensusTransportPort();
-  ~ConsensusTransportPort();
-
-  ConsensusTransportPort(const ConsensusTransportPort&) = delete;
-  ConsensusTransportPort(ConsensusTransportPort&&) = delete;
-  ConsensusTransportPort& operator=(const ConsensusTransportPort&) = delete;
-  ConsensusTransportPort& operator=(ConsensusTransportPort&&) = delete;
-
-  rustaxa::HostTransportReport consensusGossipVote(const rustaxa::HostGossipVoteRequest& request) const;
-  rustaxa::HostTransportReport consensusGossipVoteBundle(const rustaxa::HostGossipVoteBundleRequest& request) const;
-  rustaxa::HostTransportReport consensusGossipPillarVote(const rustaxa::HostGossipPillarVoteRequest& request) const;
-  rustaxa::HostTransportReport consensusGossipDagBlock(const rustaxa::HostGossipDagBlockRequest& request) const;
-  rustaxa::HostTransportStatus consensusTransportStatus() const;
-  rustaxa::HostTransportReport consensusReportMaliciousPeer(const rustaxa::HostMaliciousPeerRequest& request) const;
-
- private:
-  friend class ConsensusProcess;
-  class Impl;
-  std::unique_ptr<Impl> impl_;
-};
-
-/**
  * App-owned process shell for the production Rust consensus scheduler.
  *
  * This type owns one worker thread plus the exact host ports above. It
@@ -134,10 +107,8 @@ class ConsensusProcess final {
   ConsensusProcess& operator=(const ConsensusProcess&) = delete;
   ConsensusProcess& operator=(ConsensusProcess&&) = delete;
 
-  /** Attaches the non-owning physical transport used by subsequent effects. */
-  void attachNetwork(std::weak_ptr<Network> network);
-  /** Starts one blocking native runner thread; concurrent starts are linearized and idempotent. */
-  void start();
+  /** Starts the scheduler with the Rust socket host. */
+  void startWithRustNetwork(std::shared_ptr<const rustaxa::BridgeProductionNetwork> network);
   /** Requests stop and joins the worker; concurrent lifecycle transitions are linearized. */
   void stop() noexcept;
   bool completed() const;

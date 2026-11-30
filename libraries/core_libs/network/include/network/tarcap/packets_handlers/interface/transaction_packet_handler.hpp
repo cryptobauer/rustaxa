@@ -1,27 +1,16 @@
 #pragma once
 
-#ifdef RUSTAXA_ENABLE
-#include "network/tarcap/packets_handlers/rust/consensus_transport_packet_handler.hpp"
-#else
 #include "network/tarcap/packets_handlers/latest/common/packet_handler.hpp"
 #include "transaction/transaction.hpp"
-#endif
 
 namespace taraxa::network::tarcap {
 
 class ITransactionPacketHandler : public
-#ifdef RUSTAXA_ENABLE
-                                  RustConsensusTransportPacketHandler
-#else
                                   PacketHandler
-#endif
 {
  public:
   ITransactionPacketHandler(const FullNodeConfig& conf, std::shared_ptr<PeersState> peers_state,
                             std::shared_ptr<TimePeriodPacketsStats> packets_stats,
-#ifdef RUSTAXA_ENABLE
-                            network::ConsensusNetworkApiShared consensus_network_api,
-#endif
                             const addr_t& node_addr, const std::string& logs_prefix);
 
   /**
@@ -30,10 +19,6 @@ class ITransactionPacketHandler : public
    *
    * @param transactions to be sent
    */
-#ifdef RUSTAXA_ENABLE
-  /** Requests one bounded native transaction-gossip plan and executes only its physical send/known effects. */
-  virtual void periodicSendTransactions() = 0;
-#else
   void periodicSendTransactions(std::vector<SharedTransactions>&& transactions);
 
   /**
@@ -67,7 +52,6 @@ class ITransactionPacketHandler : public
   std::pair<uint32_t, std::pair<SharedTransactions, std::vector<trx_hash_t> > > transactionsToSendToPeer(
       std::shared_ptr<TaraxaPeer> peer, const std::vector<SharedTransactions>& transactions,
       uint32_t account_start_index);
-#endif
 };
 
 }  // namespace taraxa::network::tarcap

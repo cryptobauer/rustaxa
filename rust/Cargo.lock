@@ -3337,6 +3337,7 @@ dependencies = [
  "rustaxa-types",
  "serde_json",
  "tempfile",
+ "zeroize",
 ]
 
 [[package]]

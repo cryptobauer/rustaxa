@@ -14,7 +14,6 @@ lz4_flex = { version = "0.14.2", default-features = false, features = ["std", "s
 num_enum = "0.7.6"
 reth-ecies.workspace = true
 rlp = "0.6.1"
-rtrb = "0.3.4"
 rustaxa-arena = { version = "0.1.0", path = "../rustaxa-arena" }
 rustaxa-types = { version = "0.1.0", path = "../rustaxa-types" }
 secp256k1 = { version = "0.30", features = ["global-context", "recovery"] }
@@ -22,3 +21,4 @@ thiserror = "2.0.18"
 
 [dev-dependencies]
 hex = "0.4.3"
+rtrb = "0.3.4"

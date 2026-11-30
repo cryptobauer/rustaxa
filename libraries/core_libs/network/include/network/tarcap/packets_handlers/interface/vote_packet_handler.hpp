@@ -1,36 +1,19 @@
 #pragma once
 
-#ifdef RUSTAXA_ENABLE
-#include "network/tarcap/packets_handlers/rust/consensus_transport_packet_handler.hpp"
-#include "network/tarcap/tarcap_version.hpp"
-#include "pbft/pbft_block.hpp"
-#include "vote/pbft_vote.hpp"
-#else
 #include "network/tarcap/packets_handlers/latest/common/ext_votes_packet_handler.hpp"
-#endif
 
 namespace taraxa::network::tarcap {
 
 class IVotePacketHandler : public
-#ifdef RUSTAXA_ENABLE
-                           RustConsensusTransportPacketHandler
-#else
                            ExtVotesPacketHandler
-#endif
 {
  public:
   IVotePacketHandler(const FullNodeConfig& conf, std::shared_ptr<PeersState> peers_state,
                      std::shared_ptr<TimePeriodPacketsStats> packets_stats,
-#ifndef RUSTAXA_ENABLE
                      std::shared_ptr<PbftManager> pbft_mgr, net::ConsensusQueryClient pbft_chain,
                      std::shared_ptr<VoteManager> vote_mgr, std::shared_ptr<SlashingManager> slashing_manager,
-#else
-                     network::ConsensusLiveStatusProvider consensus_status, net::ConsensusQueryClient pbft_chain,
-                     network::ConsensusNetworkApiShared consensus_network_api,
-#endif
                      const addr_t& node_addr, const std::string& logs_prefix);
 
-#ifndef RUSTAXA_ENABLE
   /**
    * @brief Sends pbft vote to connected peers
    *
@@ -68,7 +51,6 @@ class IVotePacketHandler : public
    */
   virtual void sendPbftVotesBundle(const std::shared_ptr<TaraxaPeer>& peer,
                                    std::vector<std::shared_ptr<PbftVote>>&& votes);
-#endif
 };
 
 }  // namespace taraxa::network::tarcap

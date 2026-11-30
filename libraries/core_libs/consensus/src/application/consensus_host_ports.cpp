@@ -59,13 +59,6 @@ rust::Vec<uint8_t> toRustBytes(const dev::bytes& bytes) {
 
 dev::bytes fromRustBytes(const rust::Vec<uint8_t>& bytes) { return {bytes.begin(), bytes.end()}; }
 
-rustaxa::HostTransportReport successfulTransportReport(const rustaxa::HostEffectId& effect_id) {
-  rustaxa::HostTransportReport report{};
-  report.effect_id = effect_id;
-  report.succeeded = true;
-  return report;
-}
-
 class ConsensusObserverExecutor;
 
 }  // namespace
@@ -151,108 +144,6 @@ rustaxa::HostSignReport ConsensusSignerPort::consensusSignDigest(const rustaxa::
   report.signature = toRustBytes(dev::sign(keys[request.wallet_index], digest).asBytes());
   report.succeeded = true;
   return report;
-}
-
-class ConsensusTransportPort::Impl final {
- public:
-  std::shared_ptr<Network> network() const {
-    const std::scoped_lock lock(mutex);
-    return network_.lock();
-  }
-
-  void attach(std::weak_ptr<Network> network) {
-    const std::scoped_lock lock(mutex);
-    network_ = std::move(network);
-  }
-
- private:
-  mutable std::mutex mutex;
-  std::weak_ptr<Network> network_;
-};
-
-ConsensusTransportPort::ConsensusTransportPort() : impl_(std::make_unique<Impl>()) {}
-ConsensusTransportPort::~ConsensusTransportPort() = default;
-
-rustaxa::HostTransportReport ConsensusTransportPort::consensusGossipVote(
-    const rustaxa::HostGossipVoteRequest& request) const {
-  const auto network = impl_->network();
-  if (!network) {
-    return failedReport<rustaxa::HostTransportReport>(request.effect_id, "TRANSPORT_UNAVAILABLE");
-  }
-  try {
-    network->gossipVoteBytes(std::vector<uint8_t>(request.vote_rlp.begin(), request.vote_rlp.end()),
-                             std::vector<uint8_t>(request.proposed_block_rlp.begin(), request.proposed_block_rlp.end()),
-                             request.rebroadcast, request.effect_id.sequence);
-    return successfulTransportReport(request.effect_id);
-  } catch (const std::exception&) {
-    return failedReport<rustaxa::HostTransportReport>(request.effect_id, "GOSSIP_VOTE_FAILED");
-  }
-}
-
-rustaxa::HostTransportReport ConsensusTransportPort::consensusGossipVoteBundle(
-    const rustaxa::HostGossipVoteBundleRequest& request) const {
-  const auto network = impl_->network();
-  if (!network) {
-    return failedReport<rustaxa::HostTransportReport>(request.effect_id, "TRANSPORT_UNAVAILABLE");
-  }
-  try {
-    network->gossipVotesBundleBytes(
-        std::vector<uint8_t>(request.votes_bundle_rlp.begin(), request.votes_bundle_rlp.end()), request.rebroadcast,
-        request.effect_id.sequence);
-    return successfulTransportReport(request.effect_id);
-  } catch (const std::exception& error) {
-    const auto detail = std::string("GOSSIP_VOTE_BUNDLE_FAILED: ") + error.what();
-    return failedReport<rustaxa::HostTransportReport>(request.effect_id, detail.c_str());
-  }
-}
-
-rustaxa::HostTransportReport ConsensusTransportPort::consensusGossipPillarVote(
-    const rustaxa::HostGossipPillarVoteRequest& request) const {
-  const auto network = impl_->network();
-  if (!network) {
-    return failedReport<rustaxa::HostTransportReport>(request.effect_id, "TRANSPORT_UNAVAILABLE");
-  }
-  try {
-    network->gossipPillarVoteBytes(std::vector<uint8_t>(request.pillar_vote_rlp.begin(), request.pillar_vote_rlp.end()),
-                                   request.rebroadcast, request.effect_id.sequence);
-    return successfulTransportReport(request.effect_id);
-  } catch (const std::exception&) {
-    return failedReport<rustaxa::HostTransportReport>(request.effect_id, "GOSSIP_PILLAR_VOTE_FAILED");
-  }
-}
-
-rustaxa::HostTransportReport ConsensusTransportPort::consensusGossipDagBlock(
-    const rustaxa::HostGossipDagBlockRequest& request) const {
-  const auto network = impl_->network();
-  if (!network) {
-    return failedReport<rustaxa::HostTransportReport>(request.effect_id, "TRANSPORT_UNAVAILABLE");
-  }
-  try {
-    network->gossipDagBlockBytes(std::vector<uint8_t>(request.block_rlp.begin(), request.block_rlp.end()),
-                                 request.block_hash, request.effect_id.sequence);
-    return successfulTransportReport(request.effect_id);
-  } catch (const std::exception&) {
-    return failedReport<rustaxa::HostTransportReport>(request.effect_id, "GOSSIP_DAG_BLOCK_FAILED");
-  }
-}
-
-rustaxa::HostTransportStatus ConsensusTransportPort::consensusTransportStatus() const {
-  rustaxa::HostTransportStatus status{};
-  if (const auto network = impl_->network()) {
-    status.available = true;
-    status.packet_queue_over_limit = network->packetQueueOverLimit();
-  }
-  return status;
-}
-
-rustaxa::HostTransportReport ConsensusTransportPort::consensusReportMaliciousPeer(
-    const rustaxa::HostMaliciousPeerRequest& request) const {
-  const auto network = impl_->network();
-  if (!network) {
-    return failedReport<rustaxa::HostTransportReport>(request.effect_id, "TRANSPORT_UNAVAILABLE");
-  }
-  network->handleMaliciousSyncPeer(dev::p2p::NodeID(request.peer_id.data(), dev::p2p::NodeID::ConstructFromPointer));
-  return successfulTransportReport(request.effect_id);
 }
 
 namespace {
@@ -353,7 +244,6 @@ class ConsensusProcess::Impl final {
   std::shared_ptr<ConsensusApplication> application;
   ConsensusProcessPort process;
   ConsensusSignerPort signer;
-  ConsensusTransportPort transport;
   // Serializes complete public start/stop transitions, including joins. The
   // worker never acquires this mutex, so stop may retain it while joining.
   std::mutex lifecycle_mutex;
@@ -370,11 +260,7 @@ ConsensusProcess::ConsensusProcess(std::shared_ptr<ConsensusApplication> applica
 
 ConsensusProcess::~ConsensusProcess() { stop(); }
 
-void ConsensusProcess::attachNetwork(std::weak_ptr<Network> network) {
-  impl_->transport.impl_->attach(std::move(network));
-}
-
-void ConsensusProcess::start() {
+void ConsensusProcess::startWithRustNetwork(std::shared_ptr<const rustaxa::BridgeProductionNetwork> network) {
   const std::scoped_lock lifecycle_lock(impl_->lifecycle_mutex);
   std::thread finished_worker;
   {
@@ -395,11 +281,11 @@ void ConsensusProcess::start() {
   impl_->completed = false;
   impl_->state = Impl::LifecycleState::kRunning;
   try {
-    impl_->worker = std::thread([impl = impl_.get()] {
+    impl_->worker = std::thread([impl = impl_.get(), network = std::move(network)] {
       bool completed = false;
       try {
-        const auto result = rustaxa::consensus_application_run(impl->application->service(), impl->process,
-                                                               impl->signer, impl->transport);
+        const auto result = rustaxa::consensus_application_run_with_rust_network(
+            impl->application->service(), impl->process, impl->signer, *network);
         constexpr uint8_t kRunCompleted = 1;
         completed = result.reason == kRunCompleted;
       } catch (const std::exception& error) {

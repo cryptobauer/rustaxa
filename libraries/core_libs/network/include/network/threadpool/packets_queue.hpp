@@ -60,10 +60,6 @@ class PacketsQueue {
    */
   bool empty() const;
 
-#ifdef RUSTAXA_ENABLE
-  /** Releases queued packet ownership. In-flight worker counts stay intact. */
-  void clear();
-#endif
 
   /**
    * @note This method is thread-safe

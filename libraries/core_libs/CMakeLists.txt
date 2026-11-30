@@ -66,70 +66,9 @@ endif()
 file(GLOB_RECURSE NETWORK_HEADERS ${CMAKE_CURRENT_SOURCE_DIR}/network/*.hpp)
 file(GLOB_RECURSE NETWORK_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/network/*.cpp)
 if(RUSTAXA_ENABLE)
-    # PBFT sync lifecycle is application-owned in Rust mode. The legacy shared
-    # state remains source-selected only for the untouched pure-C++ composition.
-    list(FILTER NETWORK_SOURCES EXCLUDE REGEX
-         "/network/src/tarcap/shared_states/pbft_syncing_state\\.cpp$")
-
-    # Rust packet adapters inherit only the transport leaf base. The three
-    # manager-shaped compatibility bases remain available solely to the
-    # untouched pure-C++ handler hierarchy.
-    list(FILTER NETWORK_SOURCES EXCLUDE REGEX
-         "/network/src/tarcap/packets_handlers/latest/common/ext_syncing_packet_handler\\.cpp$")
-    list(FILTER NETWORK_SOURCES EXCLUDE REGEX
-         "/network/src/tarcap/packets_handlers/latest/common/ext_votes_packet_handler\\.cpp$")
-    list(FILTER NETWORK_SOURCES EXCLUDE REGEX
-         "/network/src/tarcap/packets_handlers/latest/common/ext_pillar_vote_packet_handler\\.cpp$")
-    list(FILTER NETWORK_SOURCES EXCLUDE REGEX
-         "/network/src/tarcap/packets_handlers/latest/vote_packet_handler\\.cpp$")
-    list(FILTER NETWORK_SOURCES EXCLUDE REGEX
-         "/network/src/tarcap/packets_handlers/latest/votes_bundle_packet_handler\\.cpp$")
-    list(FILTER NETWORK_SOURCES EXCLUDE REGEX
-         "/network/src/tarcap/packets_handlers/latest/pillar_vote_packet_handler\\.cpp$")
-    list(FILTER NETWORK_SOURCES EXCLUDE REGEX
-         "/network/src/tarcap/packets_handlers/latest/pillar_votes_bundle_packet_handler\\.cpp$")
-
-    # Native packet admission owns decoding, verification, queue mutation, and
-    # egress selection. Keep the untouched manager-based handlers only in the
-    # pure-C++ reference composition.
-    list(FILTER NETWORK_SOURCES EXCLUDE REGEX
-         "/network/src/tarcap/packets_handlers/latest/transaction_packet_handler\\.cpp$")
-    list(FILTER NETWORK_SOURCES EXCLUDE REGEX
-         "/network/src/tarcap/packets_handlers/latest/get_dag_sync_packet_handler\\.cpp$")
-    list(FILTER NETWORK_SOURCES EXCLUDE REGEX
-         "/network/src/tarcap/packets_handlers/latest/dag_block_packet_handler\\.cpp$")
-    list(FILTER NETWORK_SOURCES EXCLUDE REGEX
-         "/network/src/tarcap/packets_handlers/latest/dag_sync_packet_handler\\.cpp$")
-    # Native PBFT sync egress owns request validation, storage reads, reward-vote
-    # attachment, and proposed-block selection. Keep the untouched latest and v5
-    # handler implementations only in pure C++ reference builds.
-    list(FILTER NETWORK_SOURCES EXCLUDE REGEX
-         "/network/src/tarcap/packets_handlers/latest/get_pbft_sync_packet_handler\\.cpp$")
-    list(FILTER NETWORK_SOURCES EXCLUDE REGEX
-         "/network/src/tarcap/packets_handlers/latest/pbft_blocks_bundle_packet_handler\\.cpp$")
-    list(FILTER NETWORK_SOURCES EXCLUDE REGEX
-         "/network/src/tarcap/packets_handlers/latest/pbft_sync_packet_handler\\.cpp$")
-    list(FILTER NETWORK_SOURCES EXCLUDE REGEX
-         "/network/src/tarcap/packets_handlers/v4/get_pbft_sync_packet_handler\\.cpp$")
-    list(FILTER NETWORK_SOURCES EXCLUDE REGEX
-         "/network/src/tarcap/packets_handlers/latest/get_next_votes_bundle_packet_handler\\.cpp$")
-    list(FILTER NETWORK_SOURCES EXCLUDE REGEX
-         "/network/src/tarcap/packets_handlers/interface/get_pillar_votes_bundle_packet_handler\\.cpp$")
-    list(FILTER NETWORK_HEADERS EXCLUDE REGEX
-         "/network/include/network/tarcap/packets_handlers/interface/get_pillar_votes_bundle_packet_handler\\.hpp$")
-    list(FILTER NETWORK_SOURCES EXCLUDE REGEX
-         "/network/src/tarcap/packets_handlers/latest/get_pillar_votes_bundle_packet_handler\\.cpp$")
-    list(FILTER NETWORK_HEADERS EXCLUDE REGEX
-         "/network/include/network/tarcap/packets_handlers/latest/get_pillar_votes_bundle_packet_handler\\.hpp$")
-    # Status and sync coordination are standalone native adapters in Rust mode.
-    # Keep the untouched interface/latest status implementations pure-C++ only.
-    list(FILTER NETWORK_SOURCES EXCLUDE REGEX
-         "/network/src/tarcap/packets_handlers/interface/sync_packet_handler\\.cpp$")
-    list(FILTER NETWORK_SOURCES EXCLUDE REGEX
-         "/network/src/tarcap/packets_handlers/latest/status_packet_handler\\.cpp$")
+    list(FILTER NETWORK_SOURCES EXCLUDE REGEX "/network/src/(network[.]cpp$|tarcap/|threadpool/)")
 else()
-    list(FILTER NETWORK_HEADERS EXCLUDE REGEX "/network/include/network/tarcap/packets_handlers/rust/")
-    list(FILTER NETWORK_SOURCES EXCLUDE REGEX "/network/src/tarcap/packets_handlers/rust/")
+    list(FILTER NETWORK_SOURCES EXCLUDE REGEX "/network/shims/")
 endif()
 
 # GraphQL
@@ -171,6 +110,9 @@ target_include_directories(core_libs PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/network/
 target_include_directories(core_libs PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/node/include)
 target_include_directories(core_libs PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/storage/include)
 target_include_directories(core_libs PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/rewards/include)
+if(RUSTAXA_ENABLE)
+    target_include_directories(core_libs BEFORE PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/network/shims/network_shim/include)
+endif()
 target_include_directories(core_libs PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 
 # GraphQL
@@ -182,7 +124,6 @@ target_link_libraries(core_libs PUBLIC
   cli
   pbft_block
   taraxa-evm
-  p2p
   metrics
   Jsonrpccpp
   RocksDB::rocksdb
@@ -198,6 +139,8 @@ endif()
 
 if(RUSTAXA_ENABLE)
     target_link_libraries(core_libs PUBLIC rustaxa-bridge RocksDB::rocksdb)
+else()
+    target_link_libraries(core_libs PUBLIC p2p)
 endif()
 
 install(TARGETS core_libs

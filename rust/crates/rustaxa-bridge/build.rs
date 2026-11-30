@@ -5,7 +5,6 @@ fn main() {
     cxx_build::bridges([
         "src/ffi.rs",
         "src/application_ffi.rs",
-        "src/network_ffi.rs",
         "src/production_ffi.rs",
     ])
     .include("../../../libraries/core_libs/consensus/include")
@@ -51,5 +50,4 @@ fn main() {
         "cargo:rerun-if-changed=../../../libraries/core_libs/consensus/include/consensus/consensus_host_ports.hpp"
     );
     println!("cargo:rerun-if-changed=src/application_ffi.rs");
-    println!("cargo:rerun-if-changed=src/network_ffi.rs");
 }

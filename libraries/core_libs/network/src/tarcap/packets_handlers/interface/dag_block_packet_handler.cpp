@@ -4,40 +4,22 @@ namespace taraxa::network::tarcap {
 
 IDagBlockPacketHandler::IDagBlockPacketHandler(const FullNodeConfig &conf, std::shared_ptr<PeersState> peers_state,
                                                std::shared_ptr<TimePeriodPacketsStats> packets_stats,
-#ifndef RUSTAXA_ENABLE
                                                std::shared_ptr<PbftSyncingState> pbft_syncing_state,
-#endif
                                                net::ConsensusQueryClient pbft_chain,
-#ifndef RUSTAXA_ENABLE
                                                std::shared_ptr<PbftManager> pbft_mgr,
                                                std::shared_ptr<DagManager> dag_mgr,
                                                std::shared_ptr<DbStorage> db,  // RUSTAXA_NETWORK_COMPAT_LEGACY_ONLY:
                                                                                // legacy DAG handler.
-#else
-                                               network::ConsensusLiveStatusProvider consensus_status,
-                                               network::ConsensusNetworkApiShared consensus_network_api,
-#endif
                                                const addr_t &node_addr, const std::string &logs_prefix)
     :
-#ifdef RUSTAXA_ENABLE
-      RustConsensusTransportPacketHandler(conf, std::move(peers_state), std::move(packets_stats), std::move(pbft_chain),
-                                          std::move(consensus_status), std::move(consensus_network_api), node_addr,
-                                          logs_prefix)
-#else
       ExtSyncingPacketHandler(conf, std::move(peers_state), std::move(packets_stats),
-#ifndef RUSTAXA_ENABLE
                               std::move(pbft_syncing_state),
-#endif
                               std::move(pbft_chain),
-#ifndef RUSTAXA_ENABLE
                               std::move(pbft_mgr), std::move(dag_mgr), std::move(db),
-#endif
                               node_addr, logs_prefix)
-#endif
 {
 }
 
-#ifndef RUSTAXA_ENABLE
 void IDagBlockPacketHandler::onNewBlockVerified(const std::shared_ptr<DagBlock> &block, bool proposed,
                                                 const SharedTransactions &trxs) {
   // If node is pbft syncing and block is not proposed by us, this is an old block that has been verified - no block
@@ -91,7 +73,6 @@ void IDagBlockPacketHandler::onNewBlockVerified(const std::shared_ptr<DagBlock> 
   LOG(log_dg_) << "Send DagBlock " << block->getHash() << " to peers: " << peer_and_transactions_to_log;
   LOG(log_tr_) << "Sent block to " << peers_to_send.size() << " peers";
 }
-#endif
 
 void IDagBlockPacketHandler::requestDagBlocks(std::shared_ptr<TaraxaPeer> peer) { requestPendingDagBlocks(peer); }
 

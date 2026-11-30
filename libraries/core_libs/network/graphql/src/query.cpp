@@ -611,11 +611,15 @@ SyncStateReader makeQuerySyncStateReader(
     if (!net) {
       return std::nullopt;
     }
+#ifdef RUSTAXA_ENABLE
+    return net->maxPeerChainSize();
+#else
     const auto peer = net->getMaxChainPeer();
     if (!peer) {
       return std::nullopt;
     }
     return peer->pbft_chain_size_.load();
+#endif
   };
   return reader;
 }

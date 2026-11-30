@@ -38,10 +38,6 @@ class CapabilityFace {
   /// Guaranteed to be called last after any interpretCapabilityPacket for this
   /// peer.
   virtual void onDisconnect(NodeID const& _nodeID) = 0;
-#ifdef RUSTAXA_ENABLE
-  /// Supplies connection ownership even when the session is being destroyed.
-  virtual void onSessionDisconnect(const std::weak_ptr<Session>&, const NodeID& node_id) { onDisconnect(node_id); }
-#endif
 };
 
 }  // namespace p2p

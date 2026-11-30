@@ -22,60 +22,46 @@ flags, and shim directories are not supported classifications.
 | Client family | Named clients | Retained C++ ownership | Narrowing or deletion condition |
 | --- | --- | --- | --- |
 | Application bootstrap/process host | `App`, Rust-mode fixtures, and `ConsensusApplication` host ports | Root construction, clocks, interruptible wait/stop, worker joining, and best-effort public event dispatch | Delete a leaf when native infrastructure owns that physical operation; never add manager orchestration or a service locator. |
-| Tarcap transport | `Network`, latest/v5 packet handlers, and `TaraxaCapability` | Immutable peer/socket facts, packet sealing, physical send/disconnect, known-cache mutation, and lane scheduling | Retain only operation-shaped canonical ingress/egress and exact transport reports. |
+| Network lifecycle | `Network` facade, App, metrics, RPC and GraphQL | Host startup, stop, public queries and post-commit notifications | Remove when the C++ node shell moves to Rust. |
 | Concrete EVM/StateAPI fixture | Historical StateAPI tests in `rust_consensus_tests` | `ExternalEvmStateOwner` holds one `StateAPI` and serializes execution, queries, pruning, and descriptor access for fixture coverage | Move these assertions to the production execution owner or pure-C++ reference tests before removing the fixture and its host port. |
 | Signing | App-owned node-wallet adapter | Node digest-key custody and digest signing | Retain only exact requests/reports; Rust owns selection and sequencing. |
 | Public submission | RPC and GraphQL mutation adapters | Protocol formatting, error-text mapping, and best-effort event delivery | Keep one operation-shaped application-root submission; no caller-supplied consensus/account facts. |
 | Public reads | RPC, GraphQL, debug/Test RPC, stats, and light plugin | Client formatting and bounded response assembly | Keep bounded DTO reads; never expose private services, locks, queues, cursors, or mutable objects. |
 | Admin/conformance | Light-history pruning and storage differential fixtures | Named root operation invocation and transcript formatting | Keep only exact admin tasks and the versioned historical-fixture transcript; never expose storage handles/batches. |
-| Pure-C++ reference | All-Rust-disabled `cpp-reference` composition | Complete untouched legacy behavior | Retain while upstream synchronization requires the pure-C++ parity gate. |
+| Pure-C++ reference | All-Rust-disabled `cpp-reference` composition | Legacy C++ network and consensus behavior | Retain while upstream synchronization requires the pure-C++ parity gate. |
 
 ## Checked Surface Budgets
 
 The bridge inventory guard recomputes these values and rejects count or exact-set drift. Bridge lines count Rust source
-under `rustaxa-bridge`; shim lines count consensus shim C/C++ source; non-test consumers are exact repository paths that
+under `rustaxa-bridge/src`; shim lines count consensus shim C/C++ source; non-test consumers are exact repository paths that
 include a generated bridge header.
 
 | Metric | Exact budget |
 | --- | ---: |
-| `bridge_lines` | 3881 |
+| `bridge_lines` | 2442 |
 | `shim_lines` | 0 |
-| `cxx_functions` | 70 |
-| `cxx_callbacks` | 14 |
-| `cxx_carriers` | 86 |
-| `cxx_handles` | 8 |
+| `cxx_functions` | 57 |
+| `cxx_callbacks` | 8 |
+| `cxx_carriers` | 54 |
+| `cxx_handles` | 6 |
 | `shim_directories` | 0 |
 | `granular_flags` | 0 |
 | `partial_service_factories` | 0 |
 | `compatibility_constructor_calls` | 0 |
 | `non_test_cpp_consumers` | 14 |
 
-The temporary `BridgeIngressPacket` handoff has a net allowance of 135 bridge lines and one opaque handle.
-The audited functions retain the payload, report the receive result and DAG ordering fields, and bind the scheduler ID.
-The C++ scheduler owns the handle until dispatch or cancellation. The inventory guard counts the full surface
-and applies the allowance only to the historical growth check while this handle exists. Remove the allowance
-when the scheduler moves to Rust and the CXX handle is deleted.
-
-The release daemon links the production bridge. The Rust execution owner holds the VRF keys and verifies each
-proof against the selected public identity. The host signs ordinary digests. It also runs the clock, transport,
-and public event callbacks. Public transaction callers supply signed bytes. Rust derives admission policy at the
-observed head. Tarcap consumes terminal vote-packet results and executes ordered slashing and transport work.
-
-Named fixture targets use a separate Cargo build and generated headers. Native network and public account tests
-open seeded production pairs. The historical fixture still exercises the storage transcript and StateAPI recovery,
-including an ambiguous discard and an epoch mismatch. Two reverse calls read the committed descriptor and discard
-staged state. StateAPI execution and prune assertions run against the fixture owner. The light plugin continues to
-retain concrete state and prune consensus history through the production Rust storage owner.
+The native network startup bridge exposes the TCP/UDP host lifetime, bounded peer
+snapshots and committed public observations. Encoded packets and transport effects
+stay in Rust.
 
 ## CXX Box Factory Inventory
 
 | Factory | Classification | Named client or owner | Delete or narrow when |
 | --- | --- | --- | --- |
-| `create_consensus_network_api` | Supported boundary | Tarcap transport | Delete when no C++ transport client remains. |
-| `retain_ingress_packet` | Supported boundary | Tarcap receive callback via `ConsensusNetworkApi` | Delete when the Rust host lends bytes directly to the Rust packet store. |
 | `create_consensus_query_api` | Supported boundary | RPC, GraphQL, debug/Test RPC, stats, light plugin | Delete when public formatting no longer crosses CXX. |
 | `create_consensus_application` | Supported boundary | Historical Rust-mode fixtures and the storage conformance runner | Delete after their parity tests use the production owner or the pure C++ reference. |
 | `create_production_application` | Supported boundary | `App` production bootstrap and its offline tests | Keep while the C++ entry point opens the qualified Rust application. |
+| `start_production_network` | Supported boundary | Rust network loopback proof and `Network` construction | Delete when the node starts the Rust network directly. This factory carries configuration and the node key. |
 
 ## Partial-Service Factory Inventory
 
@@ -102,8 +88,6 @@ retain concrete state and prune consensus history through the production Rust st
 | `rust/crates/rustaxa-bridge/src/dag_transaction_service.rs` | Application bootstrap and public transaction submission | App, RPC, GraphQL, fixtures | Bootstrap/application boundary | Delete when bootstrap/submission no longer crosses CXX. |
 | `rust/crates/rustaxa-bridge/src/ffi.rs` | Query declarations and shared generated header | All C++ bridge clients | External boundary | Delete each declaration with its exact last caller. |
 | `rust/crates/rustaxa-bridge/src/historical_fixture.rs` | Historical factory, storage transcript and two StateAPI recovery calls | Storage and StateAPI fixtures | External boundary | Delete as replacement parity tests take over. |
-| `rust/crates/rustaxa-bridge/src/network_ffi.rs` | Network handle, packets and transport effects | Network/tarcap and host ingress | External boundary | Remove when transport no longer uses the CXX client. |
-| `rust/crates/rustaxa-bridge/src/network.rs` | Canonical packet operations and typed transport effects/reports | Network/tarcap | External boundary | Keep canonical payloads, immutable peer facts, exact effects, and reports only. |
 | `rust/crates/rustaxa-bridge/src/production_ffi.rs` | Open qualified state from the consumed startup input | Rust-selected daemon startup and offline fixtures | Bootstrap/application boundary | Remove when the daemon can open the Rust owner directly. |
 | `rust/crates/rustaxa-bridge/src/query.rs` | Bounded consensus query DTOs | Public-read clients | Public-client boundary | Delete a DTO with its last formatter; never expose private runtime state. |
 | `rust/crates/rustaxa-bridge/src/storage_admin.rs` | Light history pruning | Light plugin and storage tests | External boundary | Keep exact tasks only; never expose storage authority. |
@@ -113,12 +97,10 @@ retain concrete state and prune consensus history through the production Rust st
 | Handle | Implementing module | Named consumers | Classification | Delete or narrow when |
 | --- | --- | --- | --- | --- |
 | `BridgeConsensusApplication` | `dag_transaction_service.rs` | App bootstrap/process, network/query clients, RPC/GraphQL submission | Bootstrap/application boundary | Delete when application bootstrap and remaining root tasks no longer cross CXX. |
-| `BridgeConsensusNetworkApi` | `network.rs` | `Network` and tarcap handler families | External boundary | Delete when physical transport no longer requires CXX. |
-| `BridgeIngressPacket` | `consensus_host_ports/ingress.rs` | Tarcap receive callback and priority scheduler | Temporary transport boundary | Delete when Rust owns the ingress scheduler. Dropping it retires the Rust slot and byte reservation. |
+| `BridgeProductionNetwork` | `production_ffi.rs` | Rust network loopback proof and `Network` lifecycle | Lifecycle and query boundary | Delete when the Rust node owns startup and its public query clients. |
 | `BridgeConsensusQueryApi` | `query.rs` | RPC, GraphQL, debug/Test RPC, stats, light plugin | Public-client boundary | Delete when those client formatters move native. |
 | `ConsensusProcessPort` | `application_host_ffi.rs` | App-owned consensus process shell | Physical executor | Delete when clocks/wait/stop/join/public observation move native. |
 | `ConsensusSignerPort` | `application_host_ffi.rs` | App-owned wallet adapter | Physical executor | Delete when key custody/signing moves native. |
-| `ConsensusTransportPort` | `application_host_ffi.rs` | App/tarcap transport adapter | Physical executor | Delete when packet transport moves native. |
 | `HistoricalState` | `historical_fixture.rs` | Historical StateAPI recovery fixture | Physical executor | Delete with the descriptor and discard parity fixture. |
 
 
@@ -134,11 +116,11 @@ retain concrete state and prune consensus history through the production Rust st
 | `libraries/core_libs/network/graphql/include/graphql/types/dag_block.hpp` | Public reads | Delete include when GraphQL DAG formatting moves native. |
 | `libraries/core_libs/network/graphql/src/query.cpp` | Public reads | Delete include when GraphQL query assembly moves native. |
 | `libraries/core_libs/network/include/network/consensus_query.hpp` | Public reads | Delete include when the C++ query adapter moves native. |
+| `libraries/core_libs/network/shims/network_shim/src/network.cpp` | Host lifecycle, metrics, RPC and GraphQL | Delete when the native node shell owns these operations. |
 | `libraries/core_libs/network/rpc/Debug.cpp` | Public reads/debug trace | Delete include when debug formatting/tracing moves native. |
 | `libraries/core_libs/network/rpc/Taraxa.cpp` | Public reads | Delete include when Taraxa RPC formatting moves native. |
 | `libraries/core_libs/network/rpc/Test.cpp` | Public reads/submission | Delete include when Test RPC formatting/mutation moves native. |
 | `libraries/core_libs/network/rpc/eth/Eth.h` | Public reads/submission | Delete include when Ethereum RPC formatting/mutation moves native. |
-| `libraries/core_libs/network/src/consensus_network_api.cpp` | Tarcap transport | Delete include when physical transport no longer crosses CXX. |
 | `libraries/plugin/rpc/src/rpc.cpp` | Public reads/submission | Delete include when RPC plugin wiring moves native. |
 
 
@@ -147,13 +129,18 @@ retain concrete state and prune consensus history through the production Rust st
 | Shim directory | Current role | Named consumers | Classification | Removal or narrowing condition |
 | --- | --- | --- | --- | --- |
 
+The validator network facade is in `libraries/core_libs/network/shims/network_shim`. It is the C++ lifecycle and
+public query client for App, metrics, RPC and GraphQL. Remove it when those callers
+use the Rust host directly. The facade carries configuration, peer snapshots and
+post-commit notifications.
+
 ## Guarded Exceptions
 
 - The rustaxa-config host view supplies the Rust daemon settings to App, Network, RPC, and logging. The
   `HostStartup` handle transfers a public view, ordered node keys to the private C++ peer and signing capability, and the consumed `ProductionStartup` to the Rust execution owner. Remove the host
   view and node-key transfer when those consumers can use the native settings and signing
   operations directly. The Rust-only WalletConfig constructor supplies public identities to App.
-  Network takes wallet zero from the capability for dev::p2p::Host. Delete the constructor
+  The native network startup uses wallet zero for the RLPx and discovery identity. Delete the constructor
   when App accepts native identities and the Network hook when P2P accepts a signer.
   The release resolver retains VRF input in Rust through application startup.
 - C++ configuration projection lives in `tests/rust/consensus`. The historical StateAPI
@@ -199,8 +186,8 @@ table. Delete its row in the same change that deletes the surface.
 ## Reduction review at `14468cd6d`
 
 At the start of the review, the guard counted 4,490 Rust bridge lines, 72 functions exported from Rust, 120 carriers and seven opaque handles.
-Its zero shim-line result applies to the consensus shim directory. The network facade alone has 1,192 C++
-implementation lines and a 655-line header. The 30 Rust-mode tarcap handler headers and sources add 1,771 lines.
+Its zero shim-line result applied to the consensus shim directory. At that revision the network facade had 1,192 C++
+implementation lines and a 655-line header. The 30 Rust-mode tarcap handler headers and sources added 1,771 lines.
 The guard also excludes the rustaxa-config crate and counts direct generated-header consumers only. Track release
 exports, test-only exports, reverse C++ calls and handwritten adapter lines on both sides when measuring a change.
 

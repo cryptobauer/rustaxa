@@ -10,127 +10,53 @@
 
 #include "config/version.hpp"
 #include "network/tarcap/packets_handlers/interface/dag_block_packet_handler.hpp"
-#ifndef RUSTAXA_ENABLE
 #include "network/tarcap/packets_handlers/interface/get_pillar_votes_bundle_packet_handler.hpp"
-#endif
 #include "network/tarcap/packets_handlers/interface/pillar_vote_packet_handler.hpp"
 #include "network/tarcap/packets_handlers/interface/sync_packet_handler.hpp"
 #include "network/tarcap/packets_handlers/interface/transaction_packet_handler.hpp"
 #include "network/tarcap/packets_handlers/interface/vote_packet_handler.hpp"
-#ifdef RUSTAXA_ENABLE
-#include "consensus/consensus_application.hpp"
-#include "network/tarcap/packets_handlers/rust/dag_block_packet_handler.hpp"
-#include "network/tarcap/packets_handlers/rust/pillar_vote_packet_handler.hpp"
-#include "network/tarcap/packets_handlers/rust/vote_packet_handler.hpp"
-#include "network/tarcap/packets_handlers/rust/votes_bundle_packet_handler.hpp"
-#endif
-#ifndef RUSTAXA_ENABLE
 #include "network/tarcap/shared_states/pbft_syncing_state.hpp"
-#endif
 #include "network/tarcap/stats/node_stats.hpp"
 #include "network/tarcap/stats/time_period_packets_stats.hpp"
 #include "network/tarcap/taraxa_capability.hpp"
-#ifndef RUSTAXA_ENABLE
 #include "pbft/pbft_manager.hpp"
-#endif
 
 namespace taraxa {
 
-#ifdef RUSTAXA_ENABLE
-namespace {
-network::ConsensusPeerCandidate toNetworkSyncPeerCandidate(const std::shared_ptr<network::tarcap::TaraxaPeer> &peer) {
-  network::ConsensusPeerCandidate candidate{};
-  candidate.peer_id = peer->getId().asArray();
-  candidate.pbft_chain_size = peer->pbft_chain_size_.load();
-  candidate.dag_level = peer->dag_level_.load();
-  candidate.is_light_node = peer->peer_light_node.load();
-  candidate.light_node_history = peer->peer_light_node_history.load();
-  candidate.peer_dag_synced = peer->peer_dag_synced_.load();
-  candidate.peer_dag_syncing = peer->peer_dag_syncing_.load();
-  candidate.dag_sync_allowed = peer->dagSyncingAllowed();
-  return candidate;
-}
-
-}  // namespace
-
-#endif
 
 Network::Network(const FullNodeConfig &config, const h256 &genesis_hash, const std::filesystem::path &network_file_path,
-#ifndef RUSTAXA_ENABLE
                  std::shared_ptr<DbStorage> db,
-#endif
-#ifdef RUSTAXA_ENABLE
-                 network::ConsensusLiveStatusProvider consensus_status,
-                 network::ConsensusVoteStatusProvider consensus_vote_status,
-#else
                  std::shared_ptr<PbftManager> pbft_mgr,
-#endif
                  net::ConsensusQueryClient pbft_chain,
-#ifndef RUSTAXA_ENABLE
                  std::shared_ptr<VoteManager> vote_mgr, std::shared_ptr<DagManager> dag_mgr,
                  std::shared_ptr<TransactionManager> trx_mgr, std::shared_ptr<SlashingManager> slashing_manager,
                  std::shared_ptr<pillar_chain::PillarChainManager> pillar_chain_mgr,
-#endif
-#ifdef RUSTAXA_ENABLE
-                 SharedConsensusApplication consensus_application,
-                 network::ConsensusNetworkApiShared consensus_network_api
-#else
                  std::shared_ptr<final_chain::FinalChain> final_chain
-#endif
                  )
     : kConf(config),
       all_packets_stats_(nullptr),
       node_stats_(nullptr),
-#ifndef RUSTAXA_ENABLE
       pbft_syncing_state_(std::make_shared<network::tarcap::PbftSyncingState>(config.network.deep_syncing_threshold)),
-#else
-      consensus_query_(pbft_chain),
-#endif
-#ifdef RUSTAXA_ENABLE
-      consensus_status_(std::move(consensus_status)),
-      consensus_vote_status_(std::move(consensus_vote_status)),
-#else
       pbft_mgr_(pbft_mgr),
-#endif
       tp_(config.network.num_threads, false),
       packets_tp_(std::make_shared<network::threadpool::PacketsThreadPool>(
           config.network.packets_processing_threads,
-#ifdef RUSTAXA_ENABLE
-          [status = consensus_status_]() { return status().sync_queue_empty; },
-#else
           [pbft_mgr]() { return pbft_mgr->periodDataQueueEmpty(); },
-#endif
           kConf.getFirstWallet().node_addr)),
       periodic_events_tp_(kPeriodicEventsThreadCount, false) {
   auto const &node_addr = kConf.getFirstWallet().node_addr;
   LOG_OBJECTS_CREATE("NETWORK");
   LOG(log_nf_) << "Read Network Config: " << std::endl << config.network << std::endl;
 
-#ifdef RUSTAXA_ENABLE
-  rust_consensus_network_api_ = std::move(consensus_network_api);
-  if (!rust_consensus_network_api_) {
-    throw std::invalid_argument("Rust consensus network API must be provided");
-  }
-#endif
 
   all_packets_stats_ = std::make_shared<network::tarcap::TimePeriodPacketsStats>(
       kConf.network.ddos_protection.packets_stats_time_period_ms, node_addr);
 
   node_stats_ = std::make_shared<network::tarcap::NodeStats>(
-#ifndef RUSTAXA_ENABLE
       pbft_syncing_state_,
-#endif
       pbft_chain,
-#ifdef RUSTAXA_ENABLE
-      consensus_status_, consensus_vote_status_,
-#else
       pbft_mgr,
-#endif
-#ifndef RUSTAXA_ENABLE
       vote_mgr, dag_mgr, trx_mgr, all_packets_stats_, packets_tp_, kConf);
-#else
-      all_packets_stats_, packets_tp_, kConf);
-#endif
 
   // TODO make all these properties configurable
   dev::p2p::NetworkConfig net_conf;
@@ -162,26 +88,12 @@ Network::Network(const FullNodeConfig &config, const h256 &genesis_hash, const s
     // Register latest version of taraxa capability
     auto latest_tarcap = std::make_shared<network::tarcap::TaraxaCapability>(
         TARAXA_NET_VERSION, config, genesis_hash, host, packets_tp_, all_packets_stats_,
-#ifndef RUSTAXA_ENABLE
         pbft_syncing_state_,
-#endif
-#ifndef RUSTAXA_ENABLE
         db,
-#endif
-#ifdef RUSTAXA_ENABLE
-        consensus_status_,
-#else
         pbft_mgr,
-#endif
         pbft_chain,
-#ifndef RUSTAXA_ENABLE
         vote_mgr, dag_mgr, trx_mgr, slashing_manager, pillar_chain_mgr,
-#endif
-#ifdef RUSTAXA_ENABLE
-        consensus_application, rust_consensus_network_api_
-#else
         final_chain
-#endif
     );
     capabilities.emplace_back(latest_tarcap);
 
@@ -189,39 +101,19 @@ Network::Network(const FullNodeConfig &config, const h256 &genesis_hash, const s
     assert(TARAXA_NET_VERSION - 1 == 5);
     auto v5_tarcap = std::make_shared<network::tarcap::TaraxaCapability>(
         TARAXA_NET_VERSION - 1, config, genesis_hash, host, packets_tp_, all_packets_stats_,
-#ifndef RUSTAXA_ENABLE
         pbft_syncing_state_,
-#endif
-#ifndef RUSTAXA_ENABLE
         db,
-#endif
-#ifdef RUSTAXA_ENABLE
-        consensus_status_,
-#else
         pbft_mgr,
-#endif
         pbft_chain,
-#ifndef RUSTAXA_ENABLE
         vote_mgr, dag_mgr, trx_mgr, slashing_manager, pillar_chain_mgr,
-#endif
-#ifdef RUSTAXA_ENABLE
-        consensus_application, rust_consensus_network_api_,
-#else
         final_chain,
-#endif
         network::tarcap::TaraxaCapability::kInitV5VersionHandlers);
     capabilities.emplace_back(v5_tarcap);
 
     return capabilities;
   };
 
-#ifdef RUSTAXA_ENABLE
-  const auto &primary_key = consensus_application && consensus_application->hostKeys()
-                                ? consensus_application->hostKeys()->keys_.at(0)
-                                : kConf.getFirstWallet().node_secret;
-#else
   const auto &primary_key = kConf.getFirstWallet().node_secret;
-#endif
   host_ = dev::p2p::Host::make(net_version, constructCapabilities, dev::KeyPair(primary_key),
                                net_conf, taraxa_net_conf, network_file_path);
   for (const auto &cap : host_->getSupportedCapabilities()) {
@@ -234,9 +126,7 @@ Network::Network(const FullNodeConfig &config, const h256 &genesis_hash, const s
 
   // Register periodic events. Must be called after full init of tarcaps
   registerPeriodicEvents(
-#ifndef RUSTAXA_ENABLE
       trx_mgr
-#endif
   );
 
   for (uint i = 0; i < tp_.capacity(); ++i) {
@@ -287,35 +177,17 @@ Json::Value Network::getStatus() {
 }
 
 bool Network::pbft_syncing() {
-#ifdef RUSTAXA_ENABLE
-  const auto now =
-      std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
-          .count();
-  return (*consensus_query_)->consensus_query_pbft_sync_status(now).active;
-#else
   return pbft_syncing_state_->isPbftSyncing();
-#endif
 }
 
 uint64_t Network::syncTimeSeconds() const {
-#ifdef RUSTAXA_ENABLE
-  const auto now =
-      std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
-          .count();
-  return (*consensus_query_)->consensus_query_pbft_sync_status(now).elapsed_ms / 1000;
-#else
   return node_stats_->syncTimeSeconds();
-#endif
 }
 
-#ifndef RUSTAXA_ENABLE
 void Network::setSyncStatePeriod(PbftPeriod period) { pbft_syncing_state_->setSyncStatePeriod(period); }
-#endif
 
 void Network::registerPeriodicEvents(
-#ifndef RUSTAXA_ENABLE
     std::shared_ptr<TransactionManager> trx_mgr
-#endif
 ) {
   auto getAllPeers = [this]() {
     std::vector<std::shared_ptr<network::tarcap::TaraxaPeer>> all_peers;
@@ -330,19 +202,13 @@ void Network::registerPeriodicEvents(
 
   // Send new transactions
   auto sendTxs = [this
-#ifndef RUSTAXA_ENABLE
                   ,
                   trx_mgr = std::move(trx_mgr)
-#endif
   ]() {
     for (auto &tarcap : tarcaps_) {
       auto tx_packet_handler = tarcap.second->getSpecificHandler<network::tarcap::ITransactionPacketHandler>(
           network::SubprotocolPacketType::kTransactionPacket);
-#ifdef RUSTAXA_ENABLE
-      tx_packet_handler->periodicSendTransactions();
-#else
       tx_packet_handler->periodicSendTransactions(trx_mgr->getAllPoolTrxs());
-#endif
     }
   };
   periodic_events_tp_.post_loop({kConf.network.transaction_interval_ms}, sendTxs);
@@ -447,48 +313,6 @@ void Network::addBootNodes(bool initial) {
   }
 }
 
-#ifdef RUSTAXA_ENABLE
-void Network::gossipVoteBytes(const std::vector<uint8_t> &vote_rlp, const std::vector<uint8_t> &proposed_block_rlp,
-                              bool rebroadcast, uint64_t source_payload_id) {
-  for (const auto &tarcap : tarcaps_) {
-    const auto outcome =
-        tarcap.second->gossipCanonicalVote(vote_rlp, proposed_block_rlp, rebroadcast, source_payload_id);
-    if (outcome.status != 0) {
-      throw std::runtime_error("Native PBFT vote egress failed: " + outcome.error_code);
-    }
-  }
-}
-
-void Network::gossipVotesBundleBytes(const std::vector<uint8_t> &votes_bundle_rlp, bool rebroadcast,
-                                     uint64_t source_payload_id) {
-  for (const auto &tarcap : tarcaps_) {
-    const auto outcome = tarcap.second->gossipCanonicalVotesBundle(votes_bundle_rlp, rebroadcast, source_payload_id);
-    if (outcome.status != 0) {
-      throw std::runtime_error("Native PBFT vote-bundle egress failed: " + outcome.error_code);
-    }
-  }
-}
-
-void Network::gossipPillarVoteBytes(const std::vector<uint8_t> &pillar_vote_rlp, bool rebroadcast,
-                                    uint64_t source_payload_id) {
-  for (const auto &tarcap : tarcaps_) {
-    const auto outcome = tarcap.second->gossipCanonicalPillarVote(pillar_vote_rlp, rebroadcast, source_payload_id);
-    if (outcome.status != 0) {
-      throw std::runtime_error("Native pillar-vote egress failed: " + outcome.error_code);
-    }
-  }
-}
-
-void Network::gossipDagBlockBytes(const std::vector<uint8_t> &block_rlp, const std::array<uint8_t, 32> &block_hash,
-                                  uint64_t source_payload_id) {
-  for (const auto &tarcap : tarcaps_) {
-    const auto outcome = tarcap.second->gossipCanonicalDagBlock(block_rlp, block_hash, source_payload_id);
-    if (outcome.status != 0) {
-      throw std::runtime_error("Native DAG-block egress failed: " + outcome.error_code);
-    }
-  }
-}
-#else
 void Network::gossipDagBlock(const std::shared_ptr<DagBlock> &block, bool proposed, const SharedTransactions &trxs) {
   for (const auto &tarcap : tarcaps_) {
     auto dag_block_packet_handler = tarcap.second->getSpecificHandler<network::tarcap::IDagBlockPacketHandler>(
@@ -521,7 +345,6 @@ void Network::gossipPillarBlockVote(const std::shared_ptr<PillarVote> &vote, boo
     pillar_vote_packet_handler->onNewPillarVote(vote, rebroadcast);
   }
 }
-#endif
 
 void Network::handleMaliciousSyncPeer(const dev::p2p::NodeID &node_id) {
   for (const auto &tarcap : tarcaps_) {
@@ -536,30 +359,7 @@ void Network::handleMaliciousSyncPeer(const dev::p2p::NodeID &node_id) {
 }
 
 std::shared_ptr<network::tarcap::TaraxaPeer> Network::getMaxChainPeer() const {
-#ifdef RUSTAXA_ENABLE
-  std::vector<network::ConsensusPeerCandidate> candidates;
-  for (const auto &tarcap : tarcaps_) {
-    for (const auto &peer_entry : tarcap.second->getPeersState()->getAllPeers()) {
-      candidates.push_back(toNetworkSyncPeerCandidate(peer_entry.second));
-    }
-  }
 
-  const auto selected_peer =
-      rust_consensus_network_api_->selectMaxChainPeer(consensus_status_().syncing_period, candidates);
-  if (!selected_peer) {
-    return nullptr;
-  }
-
-  const auto selected_peer_id = dev::p2p::NodeID(selected_peer->data(), dev::p2p::NodeID::ConstructFromPointer);
-  for (const auto &tarcap : tarcaps_) {
-    if (auto peer = tarcap.second->getPeersState()->getPeer(selected_peer_id); peer) {
-      return peer;
-    }
-  }
-  return nullptr;
-#endif
-
-#ifndef RUSTAXA_ENABLE
   std::shared_ptr<network::tarcap::TaraxaPeer> max_chain_peer{nullptr};
 
   for (const auto &tarcap : tarcaps_) {
@@ -576,54 +376,10 @@ std::shared_ptr<network::tarcap::TaraxaPeer> Network::getMaxChainPeer() const {
   }
 
   return max_chain_peer;
-#endif
 }
 
 void Network::requestPillarBlockVotesBundle(taraxa::PbftPeriod period, const taraxa::blk_hash_t &pillar_block_hash) {
-#ifdef RUSTAXA_ENABLE
-  const auto outcome = rust_consensus_network_api_->requestPillarVotesBundle(
-      consensus_status_().syncing_period, period, pillar_block_hash.asArray(),
-      [this](const auto &) {
-        std::vector<network::ConsensusEgressPeerSnapshot> snapshots;
-        for (const auto &[lane, tarcap] : tarcaps_) {
-          for (const auto &peer_entry : tarcap->getPeersState()->getAllPeers()) {
-            const auto candidate = toNetworkSyncPeerCandidate(peer_entry.second);
-            snapshots.push_back(network::ConsensusEgressPeerSnapshot{static_cast<uint32_t>(lane),
-                                                                     candidate.peer_id,
-                                                                     peer_entry.second->syncing_.load(),
-                                                                     {},
-                                                                     candidate.pbft_chain_size,
-                                                                     candidate.dag_level,
-                                                                     candidate.is_light_node,
-                                                                     candidate.light_node_history});
-          }
-        }
-        return snapshots;
-      },
-      network::ConsensusTransportExecutor{[this](const network::ConsensusTransportEffect &effect) {
-        constexpr uint8_t kSendPacketEffect = 0;
-        if (effect.kind != kSendPacketEffect ||
-            effect.packet_kind != static_cast<uint32_t>(network::SubprotocolPacketType::kGetPillarVotesBundlePacket)) {
-          return network::ConsensusTransportExecutionResult{false, "Unexpected native pillar-vote transport effect"};
-        }
-        const auto tarcap = tarcaps_.find(static_cast<network::tarcap::TarcapVersion>(effect.transport_lane));
-        if (tarcap == tarcaps_.end()) {
-          return network::ConsensusTransportExecutionResult{false, "Selected transport lane is unavailable"};
-        }
-        const auto peer_id = dev::p2p::NodeID(effect.peer_id.data(), dev::p2p::NodeID::ConstructFromPointer);
-        if (!tarcap->second->getPeersState()->getPeer(peer_id) ||
-            !tarcap->second->sendCanonicalPillarVotesBundleRequest(peer_id, effect.payload_bytes)) {
-          return network::ConsensusTransportExecutionResult{false, "Selected pillar-vote peer send failed"};
-        }
-        return network::ConsensusTransportExecutionResult{};
-      }});
-  if (outcome.status != 0) {
-    LOG(log_dg_) << "Native pillar-vote request produced no successful transport work: " << outcome.error_code;
-  }
-  return;
-#endif
 
-#ifndef RUSTAXA_ENABLE
   // Max peer among all tarcaps
   const auto max_peer = getMaxChainPeer();
   for (const auto &tarcap : tarcaps_) {
@@ -642,7 +398,6 @@ void Network::requestPillarBlockVotesBundle(taraxa::PbftPeriod period, const tar
             network::SubprotocolPacketType::kGetPillarVotesBundlePacket);
     get_pillar_votes_bundle_packet_handler->requestPillarVotesBundle(period, pillar_block_hash, peer);
   }
-#endif
 }
 
 // METHODS USED IN TESTS ONLY

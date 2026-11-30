@@ -21,8 +21,6 @@ target_link_libraries(rust_consensus_tests
     test_util
     vote
     GTest::gtest_main
-    gmp::gmp
-    mpfr::mpfr
 )
 
 if(UNIX AND NOT APPLE)

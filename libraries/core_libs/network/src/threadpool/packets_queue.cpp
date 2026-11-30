@@ -35,12 +35,6 @@ std::optional<std::pair<tarcap::TarcapVersion, PacketData>> PacketsQueue::pop(
   return {};
 }
 
-#ifdef RUSTAXA_ENABLE
-void PacketsQueue::clear() {
-  packets_.clear();
-  act_packets_count_ = 0;
-}
-#endif
 
 void PacketsQueue::setMaxWorkersCount(size_t max_workers_count) { kMaxWorkersCount_ = max_workers_count; }
 

@@ -3,17 +3,17 @@
 //! Its dedicated translation unit keeps storage and query leaf links from
 //! retaining callbacks implemented only by the C++ application shell.
 
-use crate::consensus_host_ports::consensus_application_run;
+use crate::consensus_host_ports::consensus_application_run_with_rust_network;
 use crate::dag_transaction_service::BridgeConsensusApplication;
-use crate::ffi::BridgeConsensusNetworkApi;
+use crate::production_ffi::BridgeProductionNetwork;
 
-unsafe impl cxx::ExternType for BridgeConsensusApplication {
-    type Id = cxx::type_id!("rustaxa::BridgeConsensusApplication");
+unsafe impl cxx::ExternType for BridgeProductionNetwork {
+    type Id = cxx::type_id!("rustaxa::BridgeProductionNetwork");
     type Kind = cxx::kind::Opaque;
 }
 
-unsafe impl cxx::ExternType for BridgeConsensusNetworkApi {
-    type Id = cxx::type_id!("rustaxa::BridgeConsensusNetworkApi");
+unsafe impl cxx::ExternType for BridgeConsensusApplication {
+    type Id = cxx::type_id!("rustaxa::BridgeConsensusApplication");
     type Kind = cxx::kind::Opaque;
 }
 
@@ -47,48 +47,6 @@ pub mod application_host_ffi {
         signature: Vec<u8>,
         error_code: String,
     }
-    /// Gossips one canonical vote and its optional proposed PBFT block.
-    struct HostGossipVoteRequest {
-        effect_id: HostEffectId,
-        vote_rlp: Vec<u8>,
-        proposed_block_rlp: Vec<u8>,
-        rebroadcast: bool,
-    }
-    /// Gossips one canonical PBFT vote bundle.
-    struct HostGossipVoteBundleRequest {
-        effect_id: HostEffectId,
-        votes_bundle_rlp: Vec<u8>,
-        rebroadcast: bool,
-    }
-    /// Gossips one canonical signed pillar-chain vote.
-    struct HostGossipPillarVoteRequest {
-        effect_id: HostEffectId,
-        pillar_vote_rlp: Vec<u8>,
-        rebroadcast: bool,
-    }
-    /// Publishes one locally committed canonical DAG block by hash.
-    struct HostGossipDagBlockRequest {
-        effect_id: HostEffectId,
-        block_hash: [u8; 32],
-        block_rlp: Vec<u8>,
-    }
-    /// Reports a malicious peer and canonical evidence to the network leaf.
-    struct HostMaliciousPeerRequest {
-        effect_id: HostEffectId,
-        peer_id: [u8; 64],
-        evidence_rlp: Vec<u8>,
-    }
-    /// Common acknowledgement for one operation-specific transport request.
-    struct HostTransportReport {
-        effect_id: HostEffectId,
-        succeeded: bool,
-        error_code: String,
-    }
-    /// Current physical transport availability and packet-queue pressure.
-    struct HostTransportStatus {
-        available: bool,
-        packet_queue_over_limit: bool,
-    }
     /// Post-commit public observation emitted by native consensus.
     struct HostConsensusObservationRequest {
         effect_id: HostEffectId,
@@ -112,6 +70,9 @@ pub mod application_host_ffi {
     unsafe extern "C++" {
         include!("consensus/consensus_host_ports.hpp");
         include!("rustaxa-bridge/src/ffi.rs.h");
+        include!("rustaxa-bridge/src/production_ffi.rs.h");
+
+        type BridgeProductionNetwork = crate::production_ffi::BridgeProductionNetwork;
 
         type BridgeConsensusApplication =
             crate::dag_transaction_service::BridgeConsensusApplication;
@@ -119,16 +80,10 @@ pub mod application_host_ffi {
         type HostValidatorVoteCount = crate::ffi::rustaxa_ffi::HostValidatorVoteCount;
         type PublicTransactionSubmissionReport =
             crate::ffi::rustaxa_ffi::PublicTransactionSubmissionReport;
-        type NetworkTransactionPacketReport =
-            crate::ffi::rustaxa_ffi::NetworkTransactionPacketReport;
-        type BridgeConsensusNetworkApi = crate::ffi::BridgeConsensusNetworkApi;
-
         #[namespace = "taraxa"]
         type ConsensusProcessPort;
         #[namespace = "taraxa"]
         type ConsensusSignerPort;
-        #[namespace = "taraxa"]
-        type ConsensusTransportPort;
 
         #[cxx_name = "consensusNowMillis"]
         fn consensus_now_millis(self: &ConsensusProcessPort) -> u64;
@@ -147,33 +102,6 @@ pub mod application_host_ffi {
             self: &ConsensusSignerPort,
             request: &HostSignRequest,
         ) -> Result<HostSignReport>;
-        #[cxx_name = "consensusGossipVote"]
-        fn consensus_gossip_vote(
-            self: &ConsensusTransportPort,
-            request: &HostGossipVoteRequest,
-        ) -> Result<HostTransportReport>;
-        #[cxx_name = "consensusGossipVoteBundle"]
-        fn consensus_gossip_vote_bundle(
-            self: &ConsensusTransportPort,
-            request: &HostGossipVoteBundleRequest,
-        ) -> Result<HostTransportReport>;
-        #[cxx_name = "consensusGossipPillarVote"]
-        fn consensus_gossip_pillar_vote(
-            self: &ConsensusTransportPort,
-            request: &HostGossipPillarVoteRequest,
-        ) -> Result<HostTransportReport>;
-        #[cxx_name = "consensusGossipDagBlock"]
-        fn consensus_gossip_dag_block(
-            self: &ConsensusTransportPort,
-            request: &HostGossipDagBlockRequest,
-        ) -> Result<HostTransportReport>;
-        #[cxx_name = "consensusTransportStatus"]
-        fn consensus_transport_status(self: &ConsensusTransportPort) -> HostTransportStatus;
-        #[cxx_name = "consensusReportMaliciousPeer"]
-        fn consensus_report_malicious_peer(
-            self: &ConsensusTransportPort,
-            request: &HostMaliciousPeerRequest,
-        ) -> Result<HostTransportReport>;
         #[cxx_name = "consensusObserve"]
         fn consensus_observe(
             self: &ConsensusProcessPort,
@@ -183,16 +111,12 @@ pub mod application_host_ffi {
     }
 
     extern "Rust" {
-        /// Runs the production Rust consensus scheduler on the calling thread.
-        ///
-        /// The call rejects a historical application and borrows the process,
-        /// signer, and transport ports until the scheduler stops or completes.
-        pub fn consensus_application_run(
+        /// Runs one native consensus scheduler generation with an active Rust host.
+        pub fn consensus_application_run_with_rust_network(
             application: &BridgeConsensusApplication,
             process: &ConsensusProcessPort,
             signer: &ConsensusSignerPort,
-            transport: &ConsensusTransportPort,
+            network: &BridgeProductionNetwork,
         ) -> Result<ConsensusRunExit>;
-
     }
 }

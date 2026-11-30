@@ -1,6 +1,6 @@
 # Publish only the modules compiled by rustaxa-bridge/build.rs. Old Cargo build
 # directories can still contain headers for retired modules or feature sets.
-set(modules ffi application_ffi application_host_ffi network_ffi production_ffi)
+set(modules ffi application_ffi application_host_ffi production_ffi)
 if(FIXTURE)
     list(APPEND modules historical_fixture)
 endif()

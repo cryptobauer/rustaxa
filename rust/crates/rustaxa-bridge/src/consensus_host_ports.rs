@@ -1,24 +1,15 @@
 //! Thin CXX adapters for the blocking native consensus application runner.
 //! This sole host caller converts exact carriers without retaining CXX references or secret keys.
 
-mod ingress;
-
-pub(crate) use ingress::{
-    consensus_network_ingest_dag_block_packet, consensus_network_ingest_dag_sync_packet,
-    consensus_network_ingest_transaction_packet, consensus_network_submit_transaction,
-    consensus_network_transaction_gas_price_bid, retain_ingress_packet, set_ingress_packet_id,
-    BridgeIngressPacket, IngressStores,
-};
-
 use crate::application_host_bridge::application_host_ffi::*;
 use crate::dag_transaction_service::BridgeConsensusApplication;
 use crate::ffi::rustaxa_ffi::HostConsensusLiveStatus;
+use crate::production_ffi::BridgeProductionNetwork;
 use anyhow::{bail, Result};
 use rustaxa_consensus::{
     ConsensusEffectId, ConsensusProcessPort as NativeProcessPort, ConsensusRunReason,
-    ConsensusSignReport, ConsensusSignRequest, ConsensusTransportReport, ConsensusWaitOutcome,
-    ConsensusWaitReport, ConsensusWaitRequest, GossipDagBlockRequest, GossipPillarVoteRequest,
-    GossipVoteBundleRequest, GossipVoteRequest, ReportMaliciousPeerRequest,
+    ConsensusSignReport, ConsensusSignRequest, ConsensusWaitOutcome, ConsensusWaitReport,
+    ConsensusWaitRequest,
 };
 
 struct ProcessPortAdapter<'a>(&'a ConsensusProcessPort);
@@ -54,14 +45,6 @@ fn to_native_effect_id(id: HostEffectId) -> ConsensusEffectId {
     ConsensusEffectId {
         generation: id.generation,
         sequence: id.sequence,
-    }
-}
-
-fn to_native_transport_report(report: HostTransportReport) -> ConsensusTransportReport {
-    ConsensusTransportReport {
-        effect_id: to_native_effect_id(report.effect_id),
-        succeeded: report.succeeded,
-        error_code: report.error_code,
     }
 }
 
@@ -112,111 +95,33 @@ fn sign_digest(
     })
 }
 
-struct TransportPortAdapter<'a>(&'a ConsensusTransportPort);
-
-impl rustaxa_consensus::ConsensusTransportPort for TransportPortAdapter<'_> {
-    fn gossip_vote(&self, request: &GossipVoteRequest) -> Result<ConsensusTransportReport> {
-        let report = self.0.consensus_gossip_vote(&HostGossipVoteRequest {
-            effect_id: to_ffi_effect_id(request.effect_id),
-            vote_rlp: request.vote_rlp.clone(),
-            proposed_block_rlp: request.proposed_block_rlp.clone(),
-            rebroadcast: request.rebroadcast,
-        })?;
-        Ok(to_native_transport_report(report))
-    }
-
-    fn gossip_vote_bundle(
-        &self,
-        request: &GossipVoteBundleRequest,
-    ) -> Result<ConsensusTransportReport> {
-        let report = self
-            .0
-            .consensus_gossip_vote_bundle(&HostGossipVoteBundleRequest {
-                effect_id: to_ffi_effect_id(request.effect_id),
-                votes_bundle_rlp: request.votes_bundle_rlp.clone(),
-                rebroadcast: request.rebroadcast,
-            })?;
-        Ok(to_native_transport_report(report))
-    }
-
-    fn gossip_pillar_vote(
-        &self,
-        request: &GossipPillarVoteRequest,
-    ) -> Result<ConsensusTransportReport> {
-        let report = self
-            .0
-            .consensus_gossip_pillar_vote(&HostGossipPillarVoteRequest {
-                effect_id: to_ffi_effect_id(request.effect_id),
-                pillar_vote_rlp: request.pillar_vote_rlp.clone(),
-                rebroadcast: request.rebroadcast,
-            })?;
-        Ok(to_native_transport_report(report))
-    }
-
-    fn gossip_dag_block(
-        &self,
-        request: &GossipDagBlockRequest,
-    ) -> Result<ConsensusTransportReport> {
-        let report = self
-            .0
-            .consensus_gossip_dag_block(&HostGossipDagBlockRequest {
-                effect_id: to_ffi_effect_id(request.effect_id),
-                block_hash: request.block_hash,
-                block_rlp: request.block_rlp.clone(),
-            })?;
-        Ok(to_native_transport_report(report))
-    }
-
-    fn transport_status(&self) -> rustaxa_consensus::ConsensusTransportStatus {
-        let status = self.0.consensus_transport_status();
-        rustaxa_consensus::ConsensusTransportStatus {
-            available: status.available,
-            packet_queue_over_limit: status.packet_queue_over_limit,
-        }
-    }
-
-    fn report_malicious_peer(
-        &self,
-        request: &ReportMaliciousPeerRequest,
-    ) -> Result<ConsensusTransportReport> {
-        let report = self
-            .0
-            .consensus_report_malicious_peer(&HostMaliciousPeerRequest {
-                effect_id: to_ffi_effect_id(request.effect_id),
-                peer_id: request.peer_id,
-                evidence_rlp: request.evidence_rlp.clone(),
-            })?;
-        Ok(to_native_transport_report(report))
-    }
-}
-
-/// Runs one production scheduler generation with borrowed host ports.
-///
-/// Returns the generation and exit reason when the scheduler stops. A
-/// historical application or a scheduler error produces a bridge error.
-pub fn consensus_application_run(
+/// Runs the real consensus scheduler with native transport and the process lifecycle ports.
+pub fn consensus_application_run_with_rust_network(
     application: &BridgeConsensusApplication,
     process: &ConsensusProcessPort,
     signer: &ConsensusSignerPort,
-    transport: &ConsensusTransportPort,
+    network: &BridgeProductionNetwork,
 ) -> Result<ConsensusRunExit> {
     let process = ProcessPortAdapter(process);
-    let transport = TransportPortAdapter(transport);
     let exit = application.0.production()?.run(
         &process,
         |request| sign_digest(signer, request),
-        &transport,
+        network.host(),
         &process,
     )?;
+    Ok(run_exit(exit))
+}
+
+fn run_exit(exit: rustaxa_consensus::ConsensusRunExit) -> ConsensusRunExit {
     let reason = match exit.reason {
         ConsensusRunReason::Stopped => 0,
         ConsensusRunReason::Completed => 1,
     };
-    Ok(ConsensusRunExit {
+    ConsensusRunExit {
         generation: exit.generation,
         reason,
         error_code: String::new(),
-    })
+    }
 }
 
 /// Returns the application-root hot PBFT status without an executor snapshot.

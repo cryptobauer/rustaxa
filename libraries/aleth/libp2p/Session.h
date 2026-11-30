@@ -65,10 +65,6 @@ struct Session final : std::enable_shared_from_this<Session> {
     ba::post(m_socket->ref().get_executor(), [this, _ = shared_from_this()] { ping_(); });
   }
 
-#ifdef RUSTAXA_ENABLE
-  /// Returns whether this connection can still deliver application packets.
-  bool acceptsPackets() const { return !muted_.load(); }
-#endif
 
   bool isConnected() const { return m_socket->ref().is_open(); }
 

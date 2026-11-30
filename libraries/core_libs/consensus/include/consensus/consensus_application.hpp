@@ -22,11 +22,8 @@ struct FullNodeConfig;
 class DagBlock;
 class ConsensusSignerPort;
 class Network;
-namespace network {
-class ConsensusNetworkApi;
-}
 
-/** Private node keys for the C++ peer host, digest signer, and slashing executor. */
+/** Private node keys for Rust network startup and digest signing. */
 class HostNodeKeys final {
  public:
   explicit HostNodeKeys(std::vector<dev::Secret> keys) : keys_(std::move(keys)) {}
@@ -34,7 +31,6 @@ class HostNodeKeys final {
  private:
   friend class ConsensusSignerPort;
   friend class Network;
-  friend class network::ConsensusNetworkApi;
   const std::vector<dev::Secret> keys_;
 };
 
