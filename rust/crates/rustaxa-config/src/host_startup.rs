@@ -254,23 +254,24 @@ struct ProcessSecrets<'a, Argument: AsMut<[u8]>> {
 
 impl<Argument: AsMut<[u8]>> Drop for ProcessSecrets<'_, Argument> {
     fn drop(&mut self) {
-        let mut secret_value = false;
+        let mut secret_values = false;
         for argument in self.arguments.iter_mut() {
             let bytes = argument.as_mut();
             if self.clear_all {
                 bytes.zeroize();
                 continue;
             }
-            if secret_value && !bytes.starts_with(b"--") {
-                bytes.zeroize();
-                secret_value = false;
-                continue;
-            }
-            secret_value = matches!(&*bytes, b"--node-secret" | b"--vrf-secret");
-            for prefix in [b"--node-secret=".as_slice(), b"--vrf-secret="] {
-                if bytes.starts_with(prefix) {
-                    bytes[prefix.len()..].zeroize();
+            if bytes.starts_with(b"--") {
+                let mut fields = bytes.splitn_mut(2, |byte| *byte == b'=');
+                secret_values = matches!(
+                    fields.next().as_deref(),
+                    Some(b"--node-secret" | b"--vrf-secret")
+                );
+                if secret_values && let Some(value) = fields.next() {
+                    value.zeroize();
                 }
+            } else if secret_values {
+                bytes.zeroize();
             }
         }
     }

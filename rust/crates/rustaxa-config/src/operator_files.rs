@@ -4,8 +4,9 @@
 mod writes;
 
 use crate::arguments::StartArgs;
-use crate::genesis::{Genesis, presets};
+use crate::genesis::Genesis;
 use crate::node_settings::{NodePaths, NodeSettings};
+use crate::presets;
 use crate::wallet::{Wallet, WalletOverrides};
 use anyhow::{Context, Result, ensure};
 use serde_json::Value;
@@ -44,7 +45,7 @@ pub(super) fn prepare(
     paths.config_modified = config.modified();
     let text = match &config.bytes {
         Some(bytes) => std::str::from_utf8(bytes).context("node TOML requires UTF-8")?,
-        None => crate::node_profiles::template(chain),
+        None => presets::node_template(chain),
     };
     let settings = NodeSettings::from_document(text, flags, &mut paths, hardware_threads)?;
     let config_update = if explicit {
@@ -71,21 +72,16 @@ pub(super) fn prepare(
     writes.add(config, config_update)?;
 
     let input = InputFile::read(&paths.genesis)?;
-    let mut document: Value = match &input.bytes {
-        Some(bytes) => serde_json::from_slice(bytes)
-            .with_context(|| format!("cannot decode genesis at {}", paths.genesis.display()))?,
-        None => presets::genesis(chain)?,
-    };
-    let genesis = Genesis::from_document(&document)?;
-    let mut changed = input.bytes.is_none();
-    if explicit {
-        let mut preset = presets::genesis(genesis.chain_id)?;
-        if document["hardforks"] != preset["hardforks"] {
-            document["hardforks"] = preset["hardforks"].take();
-            changed = true;
-        }
-    }
-    let update = if changed {
+    let document: Option<Value> = input
+        .bytes
+        .as_ref()
+        .map(|bytes| {
+            serde_json::from_slice(bytes)
+                .with_context(|| format!("cannot decode genesis at {}", paths.genesis.display()))
+        })
+        .transpose()?;
+    let (genesis, changed) = Genesis::prepare(document, chain)?;
+    let update = if let Some(document) = changed.filter(|_| input.bytes.is_none() || explicit) {
         let mut bytes = serde_json::to_vec_pretty(&document)?;
         bytes.push(b'\n');
         Some(Zeroizing::new(bytes))

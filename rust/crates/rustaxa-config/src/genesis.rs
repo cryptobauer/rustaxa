@@ -2,12 +2,12 @@
 
 pub(super) mod forks;
 mod input;
-pub(super) mod presets;
+use crate::presets;
 
 use anyhow::{Context, Result, ensure};
 use ethereum_types::{H160, H256, U256};
 use forks::ForkSchedule;
-use input::{amount, bytes, field_bytes, integer};
+use input::{amount, bytes, dag_gas_estimation, field_bytes, integer};
 use rustaxa_types::codec::rlp::dag::encode_signed_dag_block;
 use rustaxa_types::codec::rlp::genesis::{
     GenesisDpos, GenesisValidator, StorageGenesis, encode_default_genesis_vdf,
@@ -64,19 +64,34 @@ impl Genesis {
             .with_context(|| format!("cannot open genesis at {}", path.display()))?;
         let input: Value = serde_json::from_reader(file)
             .with_context(|| format!("cannot decode genesis at {}", path.display()))?;
-        Self::from_document(&input)
+        Ok(Self::prepare(Some(input), presets::MAINNET)?.0)
     }
 
-    /// Select the file's chain, verify its signature, and validate its fork schedule.
-    pub(super) fn from_document(input: &Value) -> Result<Self> {
-        let selected = Self::select(input)?;
+    /// Validate the selected genesis and return the document if it was generated or its forks changed.
+    /// An existing document supplies the chain ID. Only the embedded preset supplies its fork schedule.
+    pub(super) fn prepare(
+        input: Option<Value>,
+        generation_chain: u64,
+    ) -> Result<(Self, Option<Value>)> {
+        let (chain, document, changed) = match input {
+            Some(mut document) => {
+                let chain = u64::from(integer::<u32>(&document["chain_id"], "chain_id")?);
+                let mut preset = presets::genesis(chain)?;
+                let changed = document["hardforks"] != preset["hardforks"];
+                if changed {
+                    document["hardforks"] = preset["hardforks"].take();
+                }
+                (chain, document, changed)
+            }
+            None => (generation_chain, presets::genesis(generation_chain)?, true),
+        };
+        let selected = Self::decode(&document, chain)?;
         selected.validate()?;
-        Ok(selected)
+        Ok((selected, changed.then_some(document)))
     }
 
-    fn select(input: &Value) -> Result<Self> {
-        let chain_id = integer(&input["chain_id"], "chain_id")?;
-        let forks = ForkSchedule::for_chain(chain_id)?;
+    fn decode(input: &Value, chain_id: u64) -> Result<Self> {
+        let forks = ForkSchedule::decode(&input["hardforks"])?;
         let dag_block = decode_genesis_block(&input["dag_genesis_block"])?;
         let gas = &input["gas_price"];
         let gas_price = [
@@ -168,7 +183,7 @@ fn decode_genesis_block(block: &Value) -> Result<DagBlock> {
         // The production genesis inputs specify no DAG transactions.
         transactions: Vec::new(),
         signature: field_bytes(&block["sig"], "dag_genesis_block.sig")?,
-        gas_estimation: 0,
+        gas_estimation: dag_gas_estimation(&block["gas_estimation"])?,
     };
     for field in ["trxs", "transactions"] {
         ensure!(
@@ -257,8 +272,13 @@ fn decode_dpos(input: &Value, lambda_ms: u32) -> Result<GenesisDpos> {
             })
         })
         .collect::<Result<_>>()?;
-    let block_time_ms = 2 * u64::from(lambda_ms) + 700;
-    let blocks_per_year = (365 * 24 * 60 * 60 * 1000 / block_time_ms) as u32;
+    // The storage identity commits to the legacy uint32_t block time and annual block count.
+    let block_time_ms = lambda_ms.wrapping_mul(2).wrapping_add(700);
+    ensure!(
+        block_time_ms != 0,
+        "pbft.lambda_ms produces a zero block time"
+    );
+    let blocks_per_year = (365_u64 * 24 * 60 * 60 * 1000 / u64::from(block_time_ms)) as u32;
     Ok(GenesisDpos {
         eligibility_balance_threshold: amount(
             &input["eligibility_balance_threshold"],

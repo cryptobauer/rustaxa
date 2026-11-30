@@ -6,10 +6,10 @@ mod host_startup;
 mod logging;
 mod maintenance;
 mod network;
-mod node_profiles;
 mod node_settings;
 mod operator_files;
 mod passwd_home;
+mod presets;
 mod services;
 mod startup_snapshot;
 mod toml_rows;
@@ -79,6 +79,10 @@ impl SelectedProductionConfig {
 }
 
 #[cfg(feature = "legacy_cxx")]
+#[allow(
+    clippy::clone_on_copy,
+    reason = "CXX generates field-wise Clone implementations"
+)]
 #[cxx::bridge(namespace = "rustaxa")]
 mod ffi {
     /// Version and database schema of the daemon that opens the selected stores.

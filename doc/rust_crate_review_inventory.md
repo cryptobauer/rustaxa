@@ -10,11 +10,11 @@ The first review covers storage. The remaining queue lists shared types through 
 | --- | ---: | --- | --- |
 | rustaxa-types | 32 | Follow a signed transaction through its codec to the hash used by a caller. Check canonical bytes and malformed inputs. | [Reviewed, three protocol decisions open](rust_types_review.md#protocol-decisions-for-separate-review) |
 | rustaxa-vdf | 18 | Follow DAG sortition proof generation and verification. Check proof bytes, weight or difficulty, and cancellation where supported. | [Reviewed, compatibility decisions recorded](rust_vdf_review.md#compatibility-decisions) |
-| rustaxa-config | 26 | Follow a setting from node arguments and operator files to the selected configuration used at startup. Check precedence and errors. | Queued |
+| rustaxa-config | 26 | Follow a setting from node arguments and operator files to the selected configuration used at startup. Check precedence and errors. | [Reviewed, PBFT timing follow-up](rust_config_review.md#consensus-follow-up) |
 | rustaxa-pbft-voting | 12 | Follow a signed vote into validation. Check its decision, weight, and instruction to record a replay marker. | Queued |
 | rustaxa-storage | 91 | Follow a FinalChain publication through its batch write and reopen. Check stored bytes, atomicity, and historical reads. | [21 findings addressed](rust_storage_review.md#implementation-record) |
 | rustaxa-evm | 105 | Follow a reverting call through the driver and journal. Check gas, return data, and which state changes survive. | Queued |
-| rustaxa-consensus | 830 | Follow an incoming vote through admission to a scheduler effect. Review the remaining subsystems in module groups, including DAG, PBFT, FinalChain, transactions, network, and recovery. | Queued |
+| rustaxa-consensus | 830 | Follow an incoming vote through admission to a scheduler effect. Review the remaining subsystems in module groups, including DAG, PBFT, FinalChain, transactions, network, and recovery. | Queued, including [C09 on PBFT deadlines](rust_config_review.md#consensus-follow-up) |
 | rustaxa-execution | 25 | Follow a certified period through execution and publication. Check receipt order, resulting state, and the next read. | Queued |
 | rustaxa-bridge | 18 | Follow a native query from its shim through CXX to its Rust owner and back. Check handle lifetime, presence flags, and error translation. | Queued |
 
@@ -51,3 +51,4 @@ Apply these questions to each module group. Record a finding only when a source 
 | rustaxa-storage | `3b6b10f4e` | All 94 baseline files. [Storage findings, implementation, and checks](rust_storage_review.md) |
 | rustaxa-types | `65035efec` | All 50 baseline files. [Types findings, caller changes, and checks](rust_types_review.md) |
 | rustaxa-vdf | `2934e9830` | All 19 baseline files. [VDF findings, caller changes, and checks](rust_vdf_review.md) |
+| rustaxa-config | `d26e54cb7` | All 32 baseline files. [Config findings, compatibility and checks](rust_config_review.md) |

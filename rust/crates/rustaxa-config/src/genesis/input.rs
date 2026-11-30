@@ -48,3 +48,18 @@ pub(super) fn field_bytes<const N: usize>(value: &Value, name: &str) -> Result<[
         .ok_or_else(|| anyhow!("missing or invalid {name}"))?;
     bytes(word, name)
 }
+
+/// Read the legacy JSON unsigned gas estimate. A missing or null field means zero.
+/// Booleans map to zero or one. Nonnegative real numbers truncate toward zero.
+pub(super) fn dag_gas_estimation(value: &Value) -> Result<u64> {
+    let estimate = match value {
+        Value::Null => Some(0),
+        Value::Bool(flag) => Some(u64::from(*flag)),
+        Value::Number(number) if number.is_f64() => number
+            .as_f64()
+            .filter(|value| (0.0..(u64::MAX as f64)).contains(value))
+            .map(|value| value as u64),
+        _ => value.as_u64(),
+    };
+    estimate.context("invalid dag_genesis_block.gas_estimation")
+}

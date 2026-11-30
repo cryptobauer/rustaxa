@@ -1,7 +1,6 @@
-//! Select the whole fork schedule from the preset for the file's chain ID.
+//! Decode the selected preset's fork schedule and validate activation boundaries.
 
 use super::input::{amount, field_bytes, integer};
-use super::presets;
 use anyhow::{Context, Result, ensure};
 use ethereum_types::U256;
 use serde_json::Value;
@@ -26,7 +25,6 @@ pub(crate) struct ForkSchedule {
     pub cornus_delegation_locking_period: u64,
     pub cornus_dag_gas_limit: u64,
     pub cornus_pbft_gas_limit: u64,
-    pub soleirolia: u64,
     pub transaction_min_gas_price: u64,
     pub transaction_max_gas: u64,
     pub cacti: Cacti,
@@ -41,8 +39,6 @@ pub(crate) struct Cacti {
     pub lambda_default: u64,
     pub lambda_change_interval: u64,
     pub lambda_change: u64,
-    pub propagation_min: u32,
-    pub propagation_max: u32,
     pub consensus_delay: u64,
     pub delegation_locking_period: u64,
     pub jail_time: u32,
@@ -55,12 +51,7 @@ pub(crate) struct Redelegation {
 }
 
 impl ForkSchedule {
-    pub(super) fn for_chain(chain_id: u64) -> Result<Self> {
-        let preset = presets::genesis(chain_id)?;
-        Self::decode(&preset["hardforks"])
-    }
-
-    fn decode(forks: &Value) -> Result<Self> {
+    pub(super) fn decode(forks: &Value) -> Result<Self> {
         let magnolia = &forks["magnolia_hf"];
         let aspen = &forks["aspen_hf"];
         let ficus = &forks["ficus_hf"];
@@ -88,6 +79,15 @@ impl ForkSchedule {
                 })
             })
             .collect::<Result<_>>()?;
+        // Validate both bounds even though the PBFT startup snapshot uses a fixed deadline.
+        integer::<u32>(
+            &cacti["block_propagation_min"],
+            "cacti_hf.block_propagation_min",
+        )?;
+        integer::<u32>(
+            &cacti["block_propagation_max"],
+            "cacti_hf.block_propagation_max",
+        )?;
         Ok(Self {
             fix_redelegate: activation(forks, "fix_redelegate_block_num"),
             fix_claim_all: activation(forks, "fix_claim_all_block_num"),
@@ -114,7 +114,6 @@ impl ForkSchedule {
             )?,
             cornus_dag_gas_limit: integer(&cornus["dag_gas_limit"], "cornus_hf.dag_gas_limit")?,
             cornus_pbft_gas_limit: integer(&cornus["pbft_gas_limit"], "cornus_hf.pbft_gas_limit")?,
-            soleirolia: activation(soleirolia, "block_num"),
             transaction_min_gas_price: integer(
                 &soleirolia["trx_min_gas_price"],
                 "soleirolia_hf.trx_min_gas_price",
@@ -133,14 +132,6 @@ impl ForkSchedule {
                     "cacti_hf.lambda_change_interval",
                 )?,
                 lambda_change: integer(&cacti["lambda_change"], "cacti_hf.lambda_change")?,
-                propagation_min: integer(
-                    &cacti["block_propagation_min"],
-                    "cacti_hf.block_propagation_min",
-                )?,
-                propagation_max: integer(
-                    &cacti["block_propagation_max"],
-                    "cacti_hf.block_propagation_max",
-                )?,
                 consensus_delay: integer(&cacti["consensus_delay"], "cacti_hf.consensus_delay")?,
                 delegation_locking_period: integer(
                     &cacti["delegation_locking_period"],

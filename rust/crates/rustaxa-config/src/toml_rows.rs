@@ -26,13 +26,13 @@ pub(super) fn row_at(rows: &mut Item, index: usize) -> Result<&mut Item> {
 /// Removes surplus entries when a CLI option replaces the complete list.
 pub(super) fn truncate(rows: &mut Item, length: usize) -> Result<()> {
     if let Some(tables) = rows.as_array_of_tables_mut() {
-        while tables.len() > length {
-            tables.remove(length);
+        for index in (length..tables.len()).rev() {
+            tables.remove(index);
         }
     } else {
         let array = rows.as_array_mut().context("expected TOML rows")?;
-        while array.len() > length {
-            array.remove(length);
+        for index in (length..array.len()).rev() {
+            array.remove(index);
         }
     }
     Ok(())

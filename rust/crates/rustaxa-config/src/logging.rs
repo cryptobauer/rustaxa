@@ -79,47 +79,22 @@ impl LoggingOverrides {
         if self.channels.is_empty() {
             return Ok(());
         }
-        ensure!(
-            !settings.configurations.is_empty(),
-            "log channels require a logging profile"
-        );
+        let profile = settings
+            .configurations
+            .first()
+            .context("log channels require a logging profile")?;
+        let mut channels = profile.channels.clone();
+        self.apply_channels(&mut channels);
         let rows = &mut document["logging"]["configurations"][0]["channels"];
-        let mut length = if self.replace {
-            0
-        } else {
-            rows.as_array_of_tables()
-                .map_or_else(|| rows.as_array().map_or(0, |a| a.len()), |a| a.len())
-        };
-        for selected in &self.channels {
-            let mut found = false;
-            let level = match selected
-                .verbosity
-                .context("missing CLI channel verbosity")?
-            {
-                LogLevel::Silent => "SILENT",
-                LogLevel::Error => "ERROR",
-                LogLevel::Warning => "WARNING",
-                LogLevel::Info => "INFO",
-                LogLevel::Debug => "DEBUG",
-                LogLevel::Trace => "TRACE",
-            };
-            for index in 0..length {
-                let row = row_at(rows, index)?;
-                if row.get("name").and_then(toml_edit::Item::as_str) == Some(selected.name.as_str())
-                {
-                    set_scalar(&mut row["verbosity"], level);
-                    found = true;
-                }
-            }
-            if !found {
-                let row = row_at(rows, length)?;
-                set_scalar(&mut row["name"], selected.name.as_str());
-                set_scalar(&mut row["verbosity"], level);
-                length += 1;
+        for (index, channel) in channels.iter().enumerate() {
+            let row = row_at(rows, index)?;
+            set_scalar(&mut row["name"], channel.name.as_str());
+            if let Some(level) = channel.verbosity {
+                set_scalar(&mut row["verbosity"], level.as_str());
             }
         }
         if self.replace {
-            truncate(rows, length)?;
+            truncate(rows, channels.len())?;
         }
         Ok(())
     }
@@ -134,18 +109,30 @@ impl LoggingOverrides {
                 .first_mut()
                 .context("log channels require a logging profile")?
                 .channels;
-            if self.replace {
-                channels.clear();
-            }
-            for selected in &self.channels {
-                channels.retain(|channel| channel.name != selected.name);
-                channels.push(LogChannel {
-                    name: selected.name.clone(),
-                    verbosity: selected.verbosity,
-                });
-            }
+            self.apply_channels(channels);
         }
         Ok(())
+    }
+
+    /// Updates every matching row in place. A new name takes its first CLI position
+    /// and a repeated name takes its last CLI level.
+    fn apply_channels(&self, channels: &mut Vec<LogChannel>) {
+        if self.replace {
+            channels.clear();
+        }
+        for selected in &self.channels {
+            let mut found = false;
+            for channel in channels
+                .iter_mut()
+                .filter(|channel| channel.name == selected.name)
+            {
+                channel.verbosity = selected.verbosity;
+                found = true;
+            }
+            if !found {
+                channels.push(selected.clone());
+            }
+        }
     }
 }
 
@@ -153,7 +140,7 @@ impl LoggingOverrides {
 /// inputs are replaced. Boost parses formatter expressions when it opens a sink.
 fn validate_logging(settings: &LoggingSettings) -> Result<()> {
     if let Some(path) = &settings.log_path {
-        let path = path_string(path)?;
+        let path = path.to_str().context("logging.log_path requires UTF-8")?;
         ensure!(
             !path.is_empty() && !path.contains('\0'),
             "invalid logging.log_path"
@@ -167,9 +154,12 @@ fn validate_logging(settings: &LoggingSettings) -> Result<()> {
                 ..
             } = sink
             {
-                let name = path_string(file_name)?;
+                let name = file_name
+                    .to_str()
+                    .context("logging file_name requires UTF-8")?;
                 ensure!(
-                    file_name.file_name().is_some() && !name.ends_with('/') && !name.contains('\0'),
+                    !matches!(name.rsplit('/').next(), Some("" | "." | ".."))
+                        && !name.contains('\0'),
                     "logging file_name requires a file path"
                 );
                 let mut time = time_based_rotation.split(',');
@@ -422,7 +412,7 @@ channels = [{ name = "ONLY" }]
         let check = |input: &str| {
             validate_logging(&toml_edit::de::from_str::<Document>(input).unwrap().logging)
         };
-        for name in ["", ".", "..", "/", "logs/", "node\\u0000.log"] {
+        for name in ["", ".", "..", "/", "logs/", "logs/.", "node\\u0000.log"] {
             assert!(
                 check(&DOCUMENT.replace("node.log", name)).is_err(),
                 "{name}"
@@ -485,6 +475,56 @@ channels = [{ name = "ONLY" }]
         assert_eq!(reparsed.logging.configurations[0].channels.len(), 1);
         assert_eq!(reparsed.logging.configurations[0].channels[0].name, "NEW");
         assert_eq!(reparsed.logging.configurations[1].channels[0].name, "ONLY");
+    }
+
+    #[test]
+    fn live_channels_match_the_saved_profile_after_restart() {
+        #[derive(Deserialize)]
+        struct Document {
+            logging: LoggingSettings,
+        }
+        let input = DOCUMENT.replace(
+            r#"channels = [{ name = "OLD" }, { name = "HTTP", verbosity = "SILENT" }]"#,
+            r#"channels = [{ name = "HTTP" }, { name = "OLD" }, { name = "HTTP", verbosity = "SILENT" }]"#,
+        );
+        for (flag, expected) in [
+            (
+                "--log-channels-append",
+                vec![("HTTP", 4), ("OLD", 1), ("HTTP", 4), ("NEW", 2)],
+            ),
+            ("--log-channels", vec![("HTTP", 4), ("NEW", 2)]),
+        ] {
+            let mut overrides = LoggingOverrides::default();
+            overrides
+                .parse_option("--log-configurations", &["standard"])
+                .unwrap();
+            overrides
+                .parse_option(flag, &["HTTP:DEBUG", "NEW:INFO", "HTTP:TRACE"])
+                .unwrap();
+            let settings: Document = toml_edit::de::from_str(&input).unwrap();
+            let mut document = input.parse().unwrap();
+            overrides.persist(&mut document, &settings.logging).unwrap();
+
+            let mut reload = LoggingReload {
+                config: PathBuf::new(),
+                data: PathBuf::new(),
+                overrides,
+                modified: UNIX_EPOCH,
+                pending: None,
+            };
+            let live = reload.project(settings.logging).unwrap();
+            reload.overrides = LoggingOverrides::default();
+            let saved: Document = toml_edit::de::from_str(&document.to_string()).unwrap();
+            let restarted = reload.project(saved.logging).unwrap();
+            for logging in [live, restarted] {
+                let channels: Vec<_> = logging.profiles[0]
+                    .channels
+                    .iter()
+                    .map(|channel| (channel.name.as_str(), channel.verbosity))
+                    .collect();
+                assert_eq!(channels, expected, "{flag}");
+            }
+        }
     }
 
     #[test]

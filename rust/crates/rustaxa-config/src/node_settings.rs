@@ -234,7 +234,21 @@ impl TryFrom<i8> for LogLevel {
     }
 }
 
-#[derive(Debug, Deserialize)]
+impl LogLevel {
+    /// Returns the operator TOML spelling for an explicit logging edit.
+    pub(super) fn as_str(self) -> &'static str {
+        match self {
+            Self::Silent => "SILENT",
+            Self::Error => "ERROR",
+            Self::Warning => "WARNING",
+            Self::Info => "INFO",
+            Self::Debug => "DEBUG",
+            Self::Trace => "TRACE",
+        }
+    }
+}
+
+#[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct LogChannel {
     pub name: String,

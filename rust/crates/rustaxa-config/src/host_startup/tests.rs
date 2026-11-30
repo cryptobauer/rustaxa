@@ -51,6 +51,33 @@ fn rejected_process_invocation_clears_attached_and_separate_key_bytes() {
 }
 
 #[test]
+fn rejected_multivalue_key_options_erase_all_their_operands() {
+    let mut words = [
+        "--node-secret",
+        "first",
+        "second",
+        "--vrf-secret=third",
+        "fourth",
+        "--wallet",
+        "file",
+    ]
+    .map(|word| word.as_bytes().to_vec());
+    let error = resolve_process_arguments(&mut words, "{}", 4, version())
+        .err()
+        .unwrap();
+    assert_eq!(error.to_string(), "--node-secret requires one value");
+    for index in [1, 2, 4] {
+        assert!(words[index].iter().all(|byte| *byte == 0));
+    }
+    assert!(
+        words[3][b"--vrf-secret=".len()..]
+            .iter()
+            .all(|byte| *byte == 0)
+    );
+    assert_eq!(words[6], b"file");
+}
+
+#[test]
 fn config_command_commits_files_and_node_command_alone_yields_startup() {
     let directory = tempfile::tempdir().unwrap();
     let path = |file: &str| directory.path().join(file);
@@ -82,6 +109,17 @@ fn config_command_commits_files_and_node_command_alone_yields_startup() {
     assert!(!path("data/db").exists());
     let mut node = invoke("node").unwrap();
     assert_eq!(node.host_settings().wallets.len(), 1);
+    #[cfg(feature = "legacy_cxx")]
+    {
+        let mut startup = invoke("node").unwrap();
+        let mut key = [0; 32];
+        assert!(startup.take_node_key(0, &mut key[..31]).is_err());
+        assert!(startup.take_node_key(1, &mut key).is_err());
+        startup.take_node_key(0, &mut key).unwrap();
+        assert_eq!(key, [0x55; 32]);
+        assert!(startup.take_node_key(0, &mut key).is_err());
+        assert!(startup.take_node_keys().is_err());
+    }
     let keys = node.take_node_keys().unwrap();
     assert_eq!(keys.len(), 1);
     assert!(keys[0].iter().all(|&byte| byte == 0x55));
@@ -104,7 +142,7 @@ fn cargo_rejects_explicit_light_without_writes_or_removals() {
     std::fs::write(db.join("sentinel"), b"store").unwrap();
     std::fs::write(net.join("sentinel"), b"peers").unwrap();
     let template =
-        crate::node_profiles::template(crate::genesis::presets::named_chain("devnet").unwrap());
+        crate::presets::node_template(crate::presets::named_chain("devnet").unwrap());
     let run = |options: &[&str]| {
         let mut words = vec![
             "--command=config".into(),
@@ -151,7 +189,7 @@ fn cargo_accepts_disabled_light_settings_without_activating_a_plugin() {
     let wallet = directory.path().join("wallet.json");
     let data = directory.path().join("data");
     let template =
-        crate::node_profiles::template(crate::genesis::presets::named_chain("devnet").unwrap());
+        crate::presets::node_template(crate::presets::named_chain("devnet").unwrap());
     std::fs::write(&config, format!("is_light_node = false\n{template}")).unwrap();
     let mut words = [
         format!("--config={}", config.display()),
