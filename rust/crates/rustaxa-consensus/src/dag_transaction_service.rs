@@ -20,8 +20,8 @@ use crate::dag::{
     DAG_VERIFY_DPOS_STATUS_NOT_CHECKED, DagBlockStorageLookup, DagDposAuthorizationFacts,
     DagHashStorageLookup, DagNonFinalizedSyncStoragePayload, DagPersistenceCounters,
     DagPivotTipsValidation, DagSyncBlockRlp, DagTransactionStorageLookup,
-    DagVdfSortitionBlockInput, dag_block_transaction_hashes, dag_manager_block_from_rlp,
-    plan_non_finalized_transaction_query, verify_dag_vdf_sortition_from_block,
+    dag_block_transaction_hashes, dag_manager_block_from_rlp, plan_non_finalized_transaction_query,
+    verify_decoded_block_sortition,
 };
 use crate::final_chain::FinalChain;
 use crate::sortition::{

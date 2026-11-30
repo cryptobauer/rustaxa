@@ -1,25 +1,14 @@
-use rug::Integer;
-use rustaxa_vdf::hash::HashToPrime;
-use rustaxa_vdf::puzzle::RswPuzzle;
+use rustaxa_vdf::prover::{CancellationToken, WesolowskiProver};
 use rustaxa_vdf::vdf::WesolowskiVdf;
+use rustaxa_vdf::verifier::WesolowskiVerifier;
 
 #[test]
-fn test_basic_functionality() {
-    // Test HashToPrime
-    let h2p = HashToPrime::new(64);
-    let input = Integer::from(42);
-    let result = h2p.hash_to_prime(&input);
-    assert!(result.is_ok());
-
-    // Test RswPuzzle
-    let puzzle = RswPuzzle::new(8, &[1, 2, 3], &[7, 11]);
-    assert_eq!(puzzle.time_bits(), 8);
-    assert_eq!(*puzzle.iterations(), Integer::from(256)); // 2^8
-
-    // Test WesolowskiVdf
-    let vdf = WesolowskiVdf::new(64, 8, vec![1, 2, 3], vec![7, 11]);
-    assert_eq!(*vdf.iterations(), Integer::from(256));
-
-    let hash_result = vdf.hash_to_prime(&Integer::from(123));
-    assert!(hash_result.is_ok());
+fn proof_and_output_match_the_cpp_prover() {
+    // Case 1 in submodules/taraxa-vdf/test/test_ProverWesolowski.cpp.
+    let modulus = 799_979_478_482_341_u64.to_be_bytes();
+    let vdf = WesolowskiVdf::new(20, 8, vec![97], modulus.to_vec());
+    let solution = WesolowskiProver::new(&vdf).prove(&CancellationToken::new());
+    assert_eq!(solution.first, [0x02, 0x87, 0x00, 0xfd, 0x0f, 0xe4, 0x72]);
+    assert_eq!(solution.second, [0x02, 0xcf, 0x7a, 0x16, 0x91, 0xd0, 0xfa]);
+    assert!(WesolowskiVerifier::new(&vdf).verify(&solution));
 }

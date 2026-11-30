@@ -90,12 +90,18 @@ pub fn encode_vdf_sortition_payload(payload: &VdfSortitionPayload) -> Vec<u8> {
 
 /// Decodes a legacy VdfSortition payload while preserving wire shape checks.
 pub fn decode_vdf_sortition_payload(payload: &[u8]) -> Result<VdfSortitionPayload> {
-    sortition::decode_legacy_vdf_sortition(payload).map(|payload| VdfSortitionPayload {
-        vrf_proof: payload.vrf_proof,
-        vdf_solution_proof: payload.vdf_proof,
-        vdf_solution_output: payload.vdf_output,
-        difficulty: payload.difficulty,
-    })
+    Ok(sortition::decode_legacy_vdf_sortition(payload)?.into())
+}
+
+impl From<sortition::LegacyVdfSortition> for VdfSortitionPayload {
+    fn from(payload: sortition::LegacyVdfSortition) -> Self {
+        Self {
+            vrf_proof: payload.vrf_proof,
+            vdf_solution_proof: payload.vdf_proof,
+            vdf_solution_output: payload.vdf_output,
+            difficulty: payload.difficulty,
+        }
+    }
 }
 
 /// Converts a VRF output into legacy threshold using the same vote normalization.
@@ -103,7 +109,7 @@ pub fn threshold_from_vrf_output(vrf_output: &[u8], vote_count: u16) -> Result<u
     let output = vrf_output
         .try_into()
         .map_err(|_| anyhow::anyhow!("VRF output must be {VRF_OUTPUT_BYTES} bytes"))?;
-    Ok(legacy_threshold_from_output(&output, vote_count))
+    Ok(legacy_threshold_from_output(output, vote_count))
 }
 
 /// Normalizes vote counts before threshold conversion.
@@ -158,7 +164,7 @@ pub fn prove_vdf_sortition(
         return Ok(VdfSortitionProofOutcome::Cancelled);
     };
     Ok(VdfSortitionProofOutcome::Completed(VdfSortitionPayload {
-        vrf_proof,
+        vrf_proof: *vrf_proof,
         vdf_solution_proof: solution.first,
         vdf_solution_output: solution.second,
         difficulty,
@@ -215,6 +221,10 @@ pub fn verify_with_normalized_votes(
     modulus: &[u8],
 ) -> Result<VdfSortitionVerifyResult> {
     ensure!(!modulus.is_empty(), "VDF modulus cannot be empty");
+    ensure!(
+        modulus.iter().any(|&byte| byte != 0),
+        "VDF modulus cannot be zero"
+    );
     let vrf_threshold = threshold_from_vrf_output(vrf_output, vote_count)?;
     let expected_difficulty = calculate_vdf_sortition_difficulty(config, vrf_threshold)?;
     let status = if payload.difficulty == expected_difficulty
@@ -337,23 +347,18 @@ mod tests {
         let normalized = normalize_vote_count(1, 1).unwrap();
         assert_eq!(normalized, 1000);
 
-        let threshold = threshold_from_vrf_output(&[0x34, 0x12].repeat(32), normalized).unwrap();
-        let expected_vdf_difficulty =
-            calculate_vdf_sortition_difficulty(config, threshold).unwrap();
-
-        let legacy = sortition::calculate_legacy_difficulty(
-            LegacySortitionParams {
-                vrf_threshold_upper: config.threshold_upper,
-                vdf_difficulty_min: config.difficulty_min,
-                vdf_difficulty_max: config.difficulty_max,
-                vdf_difficulty_stale: config.difficulty_stale,
-                vdf_lambda_bound: config.lambda_bound,
-            },
-            threshold,
-        )
-        .unwrap();
-
-        assert_eq!(expected_vdf_difficulty, legacy);
+        // With one vote the first two bytes give the little-endian threshold.
+        // The legacy bucket width is floor(1535 / 6) = 255.
+        let mut output = [0; VRF_OUTPUT_BYTES];
+        for (first, difficulty) in [(0, 5), (25, 5), (26, 6), (153, 11), (154, 9)] {
+            output[0] = first;
+            let threshold = threshold_from_vrf_output(&output, 1).unwrap();
+            assert_eq!(threshold, u16::from(first));
+            assert_eq!(
+                calculate_vdf_sortition_difficulty(config, threshold).unwrap(),
+                difficulty
+            );
+        }
     }
 
     #[test]
@@ -401,7 +406,7 @@ mod tests {
     }
 
     #[test]
-    fn vdf_sortition_verify_rejects_empty_modulus_for_explicit_modulus_path() {
+    fn vdf_sortition_verify_rejects_empty_and_zero_moduli() {
         let (payload, vrf_output, _, vdf_input) = build_fixture_payload();
         let config = verify_config();
 
@@ -411,5 +416,16 @@ mod tests {
                 .to_string();
 
         assert!(err.contains("VDF modulus cannot be empty"));
+        let err = verify_vdf_sortition_with_modulus(
+            &payload,
+            &vdf_input,
+            config,
+            &vrf_output,
+            1,
+            1,
+            &[0, 0],
+        )
+        .unwrap_err();
+        assert_eq!(err.to_string(), "VDF modulus cannot be zero");
     }
 }

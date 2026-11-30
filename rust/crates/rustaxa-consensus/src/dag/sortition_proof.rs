@@ -95,49 +95,28 @@ pub fn verify_dag_vdf_sortition(
 ) -> Result<DagVdfSortitionVerification> {
     let block = DagBlock::try_from(DagBlockRlp::new(&input.block_rlp))
         .context("decode canonical DAG block RLP for VDF verification")?;
-    let payload = decode_vdf_sortition_payload(&block.vdf)
+    let payload = sortition::decode_legacy_vdf_sortition(&block.vdf)
         .context("decode DAG block VDF sortition payload")?;
 
-    let verify_embedded_vrf = !(input.vrf_public_key.is_empty() && input.vrf_input.is_empty());
-    ensure!(
-        !(verify_embedded_vrf && (input.vrf_public_key.is_empty() || input.vrf_input.is_empty())),
-        "embedded VRF verification requires both vrf_public_key and vrf_input"
-    );
-
-    if verify_embedded_vrf {
+    if !input.vrf_public_key.is_empty() || !input.vrf_input.is_empty() {
         ensure!(
-            input.vrf_public_key.len() == 32,
-            "embedded VRF public key must be 32 bytes"
+            !input.vrf_public_key.is_empty() && !input.vrf_input.is_empty(),
+            "embedded VRF verification requires both vrf_public_key and vrf_input"
         );
-        let mut public_key = [0_u8; 32];
-        public_key.copy_from_slice(&input.vrf_public_key);
-        let result = sortition::verify_legacy_vdf_sortition(
-            LegacySortitionParams {
-                vrf_threshold_upper: input.sortition_params.vrf.threshold_upper,
-                vdf_difficulty_min: input.sortition_params.vdf.difficulty_min,
-                vdf_difficulty_max: input.sortition_params.vdf.difficulty_max,
-                vdf_difficulty_stale: input.sortition_params.vdf.difficulty_stale,
-                vdf_lambda_bound: input.sortition_params.vdf.lambda_bound,
-            },
-            &public_key,
-            &block.vdf,
+        let public_key = input
+            .vrf_public_key
+            .as_slice()
+            .try_into()
+            .map_err(|_| anyhow::anyhow!("embedded VRF public key must be 32 bytes"))?;
+        return verify_embedded_sortition(
+            &payload,
+            public_key,
             &input.vrf_input,
             &input.vdf_input,
+            input.sortition_params,
             input.sender_eligible_vote_count,
             input.vdf_sortition_max_vote_count,
-        )?;
-
-        let vdf_status = if result.status == sortition::LEGACY_SORTITION_STATUS_VALID {
-            DAG_VERIFY_VDF_STATUS_VALID
-        } else {
-            DAG_VERIFY_VDF_STATUS_INVALID
-        };
-
-        return Ok(DagVdfSortitionVerification {
-            vdf_status,
-            difficulty: result.actual_difficulty,
-            expected_difficulty: result.expected_difficulty,
-        });
+        );
     }
 
     let votes = normalized_vdf_vote_count(
@@ -154,7 +133,7 @@ pub fn verify_dag_vdf_sortition(
         "VDF threshold upper must cover the difficulty range"
     );
     let result = vdf_sortition::verify_with_normalized_votes(
-        &payload,
+        &payload.into(),
         &input.vdf_input,
         vdf_sortition::VdfSortitionVerifyConfig {
             threshold_upper: params.vrf.threshold_upper,
@@ -174,6 +153,35 @@ pub fn verify_dag_vdf_sortition(
             DAG_VERIFY_VDF_STATUS_INVALID
         },
         difficulty: result.difficulty,
+        expected_difficulty: result.expected_difficulty,
+    })
+}
+
+fn verify_embedded_sortition(
+    payload: &sortition::LegacyVdfSortition,
+    public_key: &[u8; 32],
+    vrf_input: &[u8],
+    vdf_input: &[u8],
+    params: crate::sortition::SortitionParams,
+    votes: u64,
+    max_votes: u64,
+) -> Result<DagVdfSortitionVerification> {
+    let result = sortition::verify_decoded_legacy_vdf_sortition(
+        params.into(),
+        public_key,
+        payload,
+        vrf_input,
+        vdf_input,
+        votes,
+        max_votes,
+    )?;
+    Ok(DagVdfSortitionVerification {
+        vdf_status: if result.ok {
+            DAG_VERIFY_VDF_STATUS_VALID
+        } else {
+            DAG_VERIFY_VDF_STATUS_INVALID
+        },
+        difficulty: result.actual_difficulty,
         expected_difficulty: result.expected_difficulty,
     })
 }
@@ -226,19 +234,35 @@ pub fn verify_dag_vdf_sortition_from_block(
         block.level
     );
 
-    let vrf_input = construct_dag_vrf_input(input.block_level, input.proposal_period_hash);
-    let vdf_input = construct_dag_vdf_message(block.pivot, &block.transactions);
+    let payload = sortition::decode_legacy_vdf_sortition(&block.vdf)
+        .context("decode DAG block VDF sortition payload")?;
+    verify_decoded_block_sortition(
+        &block,
+        &payload,
+        input.proposal_period_hash,
+        &input.vrf_public_key,
+        input.sortition_params,
+        input.sender_eligible_vote_count,
+        input.vdf_sortition_max_vote_count,
+    )
+}
 
-    verify_dag_vdf_sortition(DagVdfSortitionInput {
-        block_rlp: input.block_rlp,
-        vdf_input,
-        sortition_params: input.sortition_params,
-        vrf_output: [0_u8; 64],
-        vrf_public_key: input.vrf_public_key.to_vec(),
-        vrf_input,
-        sender_eligible_vote_count: input.sender_eligible_vote_count,
-        vdf_sortition_max_vote_count: input.vdf_sortition_max_vote_count,
-    })
+/// Builds the sortition messages from a decoded block and verifies its embedded proof.
+/// The caller has already checked the block level against the verification request.
+pub(crate) fn verify_decoded_block_sortition(
+    block: &DagBlock,
+    payload: &sortition::LegacyVdfSortition,
+    proposal_period_hash: H256,
+    public_key: &[u8; 32],
+    params: crate::sortition::SortitionParams,
+    votes: u64,
+    max_votes: u64,
+) -> Result<DagVdfSortitionVerification> {
+    let vrf_input = construct_dag_vrf_input(block.level, proposal_period_hash);
+    let vdf_input = construct_dag_vdf_message(block.pivot, &block.transactions);
+    verify_embedded_sortition(
+        payload, public_key, &vrf_input, &vdf_input, params, votes, max_votes,
+    )
 }
 
 fn decode_dag_vdf_sortition_payload(block_rlp: &[u8]) -> Result<DagVdfSortitionPayload> {

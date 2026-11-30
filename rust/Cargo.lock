@@ -3895,8 +3895,6 @@ dependencies = [
  "anyhow",
  "criterion 0.5.1",
  "proptest",
- "rand 0.8.5",
- "rand_chacha 0.3.1",
  "rayon",
  "rlp 0.6.1",
  "rug",

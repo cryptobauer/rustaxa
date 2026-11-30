@@ -6,12 +6,10 @@ edition = "2024"
 [dependencies]
 anyhow = "1.0.100"
 rlp = "0.6"
-rug = "1.27.0"
+rug = { version = "1.27.0", default-features = false, features = ["integer", "float", "rand", "std"] }
 zeroize = "1"
 
 [dev-dependencies]
-rand = "0.8"
-rand_chacha = "0.3"
 criterion = "0.5"
 proptest = "1.0"
 rayon = "1.7"

@@ -1,6 +1,7 @@
 //! Verification of a Wesolowski proof and its output.
 
 use crate::vdf::{Solution, WesolowskiVdf};
+use rug::{Integer, integer::Order};
 
 /// Verifies proofs against one fixed puzzle and hash-to-prime bound.
 pub struct WesolowskiVerifier<'a> {
@@ -13,20 +14,10 @@ impl<'a> WesolowskiVerifier<'a> {
         WesolowskiVerifier { vdf }
     }
 
-    /// Verifies a Wesolowski VDF solution
+    /// Verifies the unsigned proof and output against the puzzle.
     ///
-    /// This implements the Wesolowski verification algorithm:
-    /// 1. Parse solution components (pi, y) from byte arrays
-    /// 2. Validate that pi and y are in valid range [1, N-1]
-    /// 3. Compute prime p = Hash(x || y)
-    /// 4. Compute r = 2^T mod p
-    /// 5. Verify that y = x^r * pi^p mod N
-    ///
-    /// # Arguments
-    /// * `solution` - The VDF solution containing proof (pi) and output (y)
-    ///
-    /// # Returns
-    /// * `true` if the solution is valid, `false` otherwise
+    /// Both values must be in the range from one to the modulus minus one.
+    /// Leading zero bytes do not affect either value.
     pub fn verify(&self, solution: &Solution) -> bool {
         self.verify_bytes(&solution.first, &solution.second)
     }
@@ -35,49 +26,44 @@ impl<'a> WesolowskiVerifier<'a> {
     ///
     /// Returns false for invalid values, a failed hash, or a proof mismatch.
     pub(crate) fn verify_bytes(&self, proof: &[u8], output: &[u8]) -> bool {
-        let modulus = self.vdf.modulus(); // N
-        let base = self.vdf.base(); // x
-        let iterations = self.vdf.iterations(); // T
-
-        let pi = rug::Integer::from_digits(proof, rug::integer::Order::MsfBe);
-        let sigma = rug::Integer::from_digits(output, rug::integer::Order::MsfBe);
-
-        // Check that sigma (y) and pi are not zero and within valid range
-        if sigma.is_zero() || pi.is_zero() || sigma >= *modulus || pi >= *modulus {
+        let modulus = self.vdf.modulus();
+        let Some(proof) = decode_residue(proof, modulus) else {
             return false;
-        }
-
-        let p = match self.vdf.challenge_prime(&sigma) {
-            Ok(prime) => prime,
-            Err(_) => return false, // Hash-to-prime failed
+        };
+        let Some(output) = decode_residue(output, modulus) else {
+            return false;
+        };
+        let Ok(prime) = self.vdf.challenge_prime(&output) else {
+            return false;
         };
 
-        // Compute r = 2^T mod p
-        let r = match rug::Integer::from(2).pow_mod(iterations, &p) {
-            Ok(result) => result,
-            Err(_) => return false, // Modular exponentiation failed
+        // The verifier checks output = base^(2^iterations mod prime) * proof^prime mod N.
+        let Ok(remainder) = Integer::from(2).pow_mod(self.vdf.iterations(), &prime) else {
+            return false;
         };
-
-        // Compute x^r mod N (use reference to avoid cloning)
-        let x_r = match rug::Integer::from(base).pow_mod(&r, modulus) {
-            Ok(result) => result,
-            Err(_) => return false, // Modular exponentiation failed
+        let Some(base_power) = self.vdf.base().pow_mod_ref(&remainder, modulus) else {
+            return false;
         };
-
-        // Compute pi^p mod N
-        let pi_p = match pi.pow_mod(&p, modulus) {
-            Ok(result) => result,
-            Err(_) => return false, // Modular exponentiation failed
+        let Ok(mut product) = proof.pow_mod(&prime, modulus) else {
+            return false;
         };
-
-        // Compute h = (x^r * pi^p) mod N - use more efficient approach
-        let mut h = x_r;
-        h *= pi_p;
-        h %= modulus;
-
-        // Verification: check if y == h
-        sigma == h
+        product *= Integer::from(base_power);
+        product %= modulus;
+        product == output
     }
+}
+
+fn decode_residue(bytes: &[u8], modulus: &Integer) -> Option<Integer> {
+    // Preserve zero padding while limiting GMP imports to the modulus width.
+    let excess = bytes
+        .len()
+        .saturating_sub(modulus.significant_digits::<u8>());
+    let (padding, digits) = bytes.split_at(excess);
+    if padding.iter().any(|&byte| byte != 0) {
+        return None;
+    }
+    let value = Integer::from_digits(digits, Order::MsfBe);
+    (!value.is_zero() && &value < modulus).then_some(value)
 }
 
 #[cfg(test)]
@@ -85,6 +71,18 @@ mod tests {
     use crate::prover::{CancellationToken, WesolowskiProver};
 
     use super::*;
+
+    #[test]
+    fn verifies_padded_residues_and_rejects_values_outside_the_modulus() {
+        // For base 2, two squarings give 16. The quotient proof is one.
+        let vdf = WesolowskiVdf::new(128, 1, vec![2], vec![1, 1]);
+        let verifier = WesolowskiVerifier::new(&vdf);
+        assert!(verifier.verify_bytes(&[0, 0, 1], &[0, 0, 16]));
+        assert!(!verifier.verify_bytes(&[1, 1], &[16]));
+        assert!(!verifier.verify_bytes(&[1, 2], &[16]));
+        assert!(!verifier.verify_bytes(&[1, 0, 1], &[16]));
+        assert!(!verifier.verify_bytes(&[1], &[1, 0, 16]));
+    }
 
     #[test]
     fn test_verifier_basic() {

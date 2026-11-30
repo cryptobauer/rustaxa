@@ -21,24 +21,34 @@ impl<'a> WesolowskiProver<'a> {
     /// Both fields are empty if cancellation is observed or challenge
     /// generation fails.
     pub fn prove(&self, cancelled: &CancellationToken) -> Solution {
-        self.prove_solution(cancelled).unwrap_or(Solution {
-            first: Vec::new(),
-            second: Vec::new(),
-        })
+        self.prove_solution(cancelled)
+            .ok()
+            .flatten()
+            .unwrap_or(Solution {
+                first: Vec::new(),
+                second: Vec::new(),
+            })
     }
 
-    fn prove_solution(&self, cancelled: &CancellationToken) -> Option<Solution> {
+    /// Returns no solution when the worker observes cancellation. A challenge
+    /// generation error remains distinct even if the token is signalled later.
+    pub(crate) fn prove_solution(
+        &self,
+        cancelled: &CancellationToken,
+    ) -> Result<Option<Solution>, String> {
         let modulus = self.vdf.modulus();
         let base = self.vdf.base();
         let iterations = self.vdf.iterations();
 
         let mut output = base.clone();
-        run_iterations(iterations, cancelled, || square_mod(&mut output, modulus))?;
-        let prime = self.vdf.challenge_prime(&output).ok()?;
+        if !run_iterations(iterations, cancelled, || square_mod(&mut output, modulus)) {
+            return Ok(None);
+        }
+        let prime = self.vdf.challenge_prime(&output)?;
 
         let mut remainder = Integer::from(1);
         let mut proof = Integer::from(1);
-        run_iterations(iterations, cancelled, || {
+        if !run_iterations(iterations, cancelled, || {
             square_mod(&mut proof, modulus);
             remainder <<= 1;
             if remainder >= prime {
@@ -46,12 +56,14 @@ impl<'a> WesolowskiProver<'a> {
                 proof *= base;
                 proof %= modulus;
             }
-        })?;
+        }) {
+            return Ok(None);
+        }
 
-        Some(Solution {
+        Ok(Some(Solution {
             first: proof.to_digits::<u8>(Order::MsfBe),
             second: output.to_digits::<u8>(Order::MsfBe),
-        })
+        }))
     }
 }
 
@@ -64,32 +76,42 @@ fn run_iterations(
     iterations: &Integer,
     cancelled: &CancellationToken,
     mut step: impl FnMut(),
-) -> Option<()> {
-    if let Some(count) = iterations.to_u64() {
-        let check_interval = (count / 100).clamp(1, 10_000);
-        for index in 1..=count {
-            if index % check_interval == 0 && cancelled.is_cancelled() {
-                return None;
-            }
+) -> bool {
+    let mut run_chunk = |count| {
+        if cancelled.is_cancelled() {
+            return false;
+        }
+        for _ in 0..count {
             step();
+        }
+        true
+    };
+
+    if let Some(mut remaining) = iterations.to_u64() {
+        let interval = (remaining / 100).clamp(1, 10_000);
+        while remaining > 0 {
+            let count = remaining.min(interval);
+            if !run_chunk(count) {
+                return false;
+            }
+            remaining -= count;
         }
     } else {
-        const CHECK_INTERVAL: u64 = 100_000;
-        let mut index = Integer::from(1);
-        let mut check_counter = 0;
-        while &index <= iterations {
-            check_counter += 1;
-            if check_counter == CHECK_INTERVAL {
-                check_counter = 0;
-                if cancelled.is_cancelled() {
-                    return None;
-                }
+        const INTERVAL: u64 = 100_000;
+        let mut remaining = iterations.clone();
+        while remaining >= INTERVAL {
+            if !run_chunk(INTERVAL) {
+                return false;
             }
-            step();
-            index += 1;
+            remaining -= INTERVAL;
+        }
+        if !run_chunk(remaining.to_u64_wrapping()) {
+            return false;
         }
     }
-    Some(())
+
+    // Observe a signal from the last chunk before hashing or returning a proof.
+    !cancelled.is_cancelled()
 }
 
 /// Owned cancellation signal shared by VDF job owners and proof workers.
@@ -129,22 +151,36 @@ impl CancellationToken {
 
 #[cfg(test)]
 mod tests {
-    use crate::prover::WesolowskiProver;
-
     use super::*;
 
     #[test]
     fn large_iteration_count_observes_cancellation_at_the_existing_interval() {
         let cancellation = CancellationToken::new();
-        cancellation.cancel();
         let iterations = Integer::from(1) << 64;
         let mut steps = 0;
+        assert!(!run_iterations(&iterations, &cancellation, || {
+            steps += 1;
+            if steps == 1 {
+                cancellation.cancel();
+            }
+        }));
+        assert_eq!(steps, 100_000);
 
-        assert_eq!(
-            run_iterations(&iterations, &cancellation, || steps += 1),
-            None
-        );
-        assert_eq!(steps, 99_999);
+        assert!(!run_iterations(&iterations, &cancellation, || steps += 1));
+        assert_eq!(steps, 100_000);
+    }
+
+    #[test]
+    fn cancellation_in_final_partial_chunk_stops_the_next_phase() {
+        let cancellation = CancellationToken::new();
+        let mut steps = 0;
+        assert!(!run_iterations(&Integer::from(203), &cancellation, || {
+            steps += 1;
+            if steps == 203 {
+                cancellation.cancel();
+            }
+        }));
+        assert_eq!(steps, 203);
     }
 
     #[test]

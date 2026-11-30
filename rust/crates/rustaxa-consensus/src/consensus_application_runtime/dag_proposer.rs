@@ -218,8 +218,8 @@ impl ConsensusApplicationRuntime {
             step = {
                 if owner_generation.is_some() {
                     use rustaxa_vdf::sortition::{
-                        LEGACY_SORTITION_STATUS_VALID, LegacySortitionParams,
-                        decode_legacy_vdf_sortition, verify_legacy_vdf_sortition,
+                        LEGACY_SORTITION_STATUS_VALID, decode_legacy_vdf_sortition,
+                        verify_decoded_legacy_vdf_sortition,
                     };
                     let proof = decode_legacy_vdf_sortition(&vdf_rlp)?;
                     ensure!(
@@ -227,17 +227,10 @@ impl ConsensusApplicationRuntime {
                             && proof.difficulty == step.vdf_difficulty,
                         "PRODUCTION_DAG_VDF_RESULT_MISMATCH"
                     );
-                    let params = step.sortition_params;
-                    let verified = verify_legacy_vdf_sortition(
-                        LegacySortitionParams {
-                            vrf_threshold_upper: params.vrf.threshold_upper,
-                            vdf_difficulty_min: params.vdf.difficulty_min,
-                            vdf_difficulty_max: params.vdf.difficulty_max,
-                            vdf_difficulty_stale: params.vdf.difficulty_stale,
-                            vdf_lambda_bound: params.vdf.lambda_bound,
-                        },
+                    let verified = verify_decoded_legacy_vdf_sortition(
+                        step.sortition_params.into(),
                         &vrf_public_key,
-                        &vdf_rlp,
+                        &proof,
                         &step.vrf_input,
                         &step.vdf_message,
                         step.vote_count,

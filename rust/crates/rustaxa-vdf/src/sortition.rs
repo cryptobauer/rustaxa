@@ -14,7 +14,7 @@ use crate::vrf::{
     normalized_vote_count, proof_array, prove as prove_vrf, public_key_from_secret,
     threshold_from_output, verify_output,
 };
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use rlp::{Rlp, RlpStream};
 
 /// Legacy VDF/VRF sortition verification succeeded.
@@ -149,7 +149,7 @@ pub fn decode_legacy_vdf_sortition(payload: &[u8]) -> Result<LegacyVdfSortition>
         "legacy VDF sortition must have four RLP fields"
     );
     Ok(LegacyVdfSortition {
-        vrf_proof: proof_array(rlp.at(0)?.data()?)?,
+        vrf_proof: *proof_array(rlp.at(0)?.data()?)?,
         vdf_proof: rlp.val_at(1)?,
         vdf_output: rlp.val_at(2)?,
         difficulty: rlp.val_at(3)?,
@@ -178,7 +178,8 @@ pub fn calculate_legacy_difficulty(params: LegacySortitionParams, threshold: u16
             bucket_width != 0,
             "VDF difficulty bucket width cannot be zero"
         );
-        Ok(params.vdf_difficulty_min + (corrected_threshold / bucket_width) as u16)
+        // C++ computes the sum before assigning it to the uint16_t difficulty.
+        Ok((u32::from(params.vdf_difficulty_min) + corrected_threshold / bucket_width) as u16)
     }
 }
 
@@ -216,6 +217,28 @@ pub fn verify_legacy_vdf_sortition(
             ));
         }
     };
+    verify_decoded_legacy_vdf_sortition(
+        params,
+        public_key,
+        &sortition,
+        vrf_input,
+        vdf_input,
+        vote_count,
+        total_vote_count,
+    )
+}
+
+/// Verifies the VRF proof, difficulty, and VDF proof of a decoded payload.
+/// Returns invalid proofs as status data and invalid runtime parameters as errors.
+pub fn verify_decoded_legacy_vdf_sortition(
+    params: LegacySortitionParams,
+    public_key: &[u8; VRF_PUBLIC_KEY_BYTES],
+    sortition: &LegacyVdfSortition,
+    vrf_input: &[u8],
+    vdf_input: &[u8],
+    vote_count: u64,
+    total_vote_count: u64,
+) -> Result<LegacyVdfSortitionVerification> {
     let normalized_votes = normalized_vote_count(vote_count, total_vote_count)?;
     let Some(vrf_output) = verify_output(public_key, &sortition.vrf_proof, vrf_input)? else {
         return Ok(verification_failure(
@@ -327,16 +350,22 @@ pub(crate) fn prove_sortition_vdf(
     input: &[u8],
     cancellation: &CancellationToken,
 ) -> Result<Option<Solution>> {
+    if cancellation.is_cancelled() {
+        return Ok(None);
+    }
     let vdf = WesolowskiVdf::from_bytes(
         u32::from(lambda_bound),
         u32::from(difficulty),
         input,
         LEGACY_ASCII_HEX_MODULUS,
     );
-    let solution = WesolowskiProver::new(&vdf).prove(cancellation);
-    if solution.first.is_empty() && solution.second.is_empty() && cancellation.is_cancelled() {
+    let Some(solution) = WesolowskiProver::new(&vdf)
+        .prove_solution(cancellation)
+        .map_err(anyhow::Error::msg)
+        .context("VDF prover returned an empty proof or output")?
+    else {
         return Ok(None);
-    }
+    };
     ensure!(
         !solution.first.is_empty() && !solution.second.is_empty(),
         "VDF prover returned an empty proof or output"
@@ -402,6 +431,22 @@ mod tests {
             vdf_difficulty_stale: 9,
             vdf_lambda_bound: 64,
         }
+    }
+
+    #[test]
+    fn difficulty_uses_legacy_bucket_width_and_u16_result() {
+        let params = LegacySortitionParams {
+            vrf_threshold_upper: 31,
+            vdf_difficulty_min: u16::MAX - 2,
+            vdf_difficulty_max: u16::MAX,
+            ..params()
+        };
+        assert_eq!(calculate_legacy_difficulty(params, 2).unwrap(), u16::MAX);
+        assert_eq!(calculate_legacy_difficulty(params, 3).unwrap(), 0);
+        assert_eq!(
+            calculate_legacy_difficulty(params, 4).unwrap(),
+            params.vdf_difficulty_stale
+        );
     }
 
     #[test]

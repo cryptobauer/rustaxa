@@ -161,8 +161,10 @@ impl Drop for NativeVdfExecutor {
             .jobs
             .get_mut()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        for (_, job) in jobs.jobs.drain() {
+        for job in jobs.jobs.values() {
             job.cancellation.cancel();
+        }
+        for (_, job) in jobs.jobs.drain() {
             let _ = join_worker(job);
         }
     }
@@ -222,7 +224,7 @@ mod tests {
     }
 
     #[test]
-    fn native_executor_rejects_invalid_request_before_spawning() {
+    fn native_executor_rejects_zero_lambda_and_reports_worker_proof_errors() {
         let executor = NativeVdfExecutor::new();
         let mut invalid = request(1);
         invalid.lambda_bound = 0;

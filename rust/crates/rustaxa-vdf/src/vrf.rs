@@ -184,8 +184,9 @@ pub fn verify_output(
 
 /// Converts a VRF proof to its output without strict public-key verification.
 ///
-/// This preserves C++ `getVrfOutput(..., strict = false)` behavior and should
-/// only be used by compatibility callers that deliberately want proof hashing.
+/// Returns an error for an incorrect length or a proof that the native library
+/// cannot decode. Compatibility callers use this function to hash a proof
+/// without checking its public key or message.
 pub fn proof_to_hash(proof: &[u8]) -> Result<[u8; VRF_OUTPUT_BYTES]> {
     initialize_vrf()?;
     let proof = proof_array(proof)?;
@@ -197,7 +198,8 @@ pub fn proof_to_hash(proof: &[u8]) -> Result<[u8; VRF_OUTPUT_BYTES]> {
     Ok(output)
 }
 
-/// Computes the legacy little-endian VRF threshold for one or more votes.
+/// Computes the legacy little-endian VRF threshold. Counts of zero or one
+/// use the first 16 bits of the output.
 ///
 /// Inputs:
 /// - `output`: verified or compatibility-derived VRF output bytes.
@@ -209,22 +211,16 @@ pub fn proof_to_hash(proof: &[u8]) -> Result<[u8; VRF_OUTPUT_BYTES]> {
 pub fn threshold_from_output(output: &[u8; VRF_OUTPUT_BYTES], vote_count: u16) -> u16 {
     const MINSTD_RAND_MULTIPLIER: u16 = 48271;
 
-    let mut threshold = (u16::from(output[1]) << 8) | u16::from(output[0]);
-    if vote_count > 1 {
-        let mut min_threshold = threshold;
-        let mut threshold_candidate = threshold;
-        for _ in 1..vote_count {
-            threshold_candidate = threshold_candidate.wrapping_mul(MINSTD_RAND_MULTIPLIER);
-            if threshold_candidate < min_threshold {
-                min_threshold = threshold_candidate;
-            }
-        }
-        threshold = min_threshold;
+    let mut candidate = u16::from_le_bytes([output[0], output[1]]);
+    let mut minimum = candidate;
+    for _ in 1..vote_count {
+        candidate = candidate.wrapping_mul(MINSTD_RAND_MULTIPLIER);
+        minimum = minimum.min(candidate);
     }
-    threshold
+    minimum
 }
 
-pub(crate) fn public_key_array(public_key: &[u8]) -> Result<[u8; VRF_PUBLIC_KEY_BYTES]> {
+fn public_key_array(public_key: &[u8]) -> Result<&[u8; VRF_PUBLIC_KEY_BYTES]> {
     public_key
         .try_into()
         .map_err(|_| anyhow::anyhow!("VRF public key must be {VRF_PUBLIC_KEY_BYTES} bytes"))
@@ -236,7 +232,7 @@ fn secret_key_array(secret_key: &[u8]) -> Result<&[u8; VRF_SECRET_KEY_BYTES]> {
         .map_err(|_| anyhow::anyhow!("VRF secret key must be {VRF_SECRET_KEY_BYTES} bytes"))
 }
 
-pub(crate) fn proof_array(proof: &[u8]) -> Result<[u8; VRF_PROOF_BYTES]> {
+pub(crate) fn proof_array(proof: &[u8]) -> Result<&[u8; VRF_PROOF_BYTES]> {
     proof
         .try_into()
         .map_err(|_| anyhow::anyhow!("VRF proof must be {VRF_PROOF_BYTES} bytes"))
@@ -264,23 +260,46 @@ mod tests {
     ];
 
     #[test]
-    fn vrf_roundtrip_verifies_and_derives_output() {
-        let message = b"rustaxa-vrf";
-        let public_key = public_key_from_secret(&SECRET_KEY).unwrap();
+    fn empty_message_matches_vendored_vrf_vector() {
+        // First vector in taraxa-vrf/test/default/vrf.c.
+        const SEED: [u8; 32] = [
+            0x9d, 0x61, 0xb1, 0x9d, 0xef, 0xfd, 0x5a, 0x60, 0xba, 0x84, 0x4a, 0xf4, 0x92, 0xec,
+            0x2c, 0xc4, 0x44, 0x49, 0xc5, 0x69, 0x7b, 0x32, 0x69, 0x19, 0x70, 0x3b, 0xac, 0x03,
+            0x1c, 0xae, 0x7f, 0x60,
+        ];
+        const PUBLIC_KEY: [u8; VRF_PUBLIC_KEY_BYTES] = [
+            0xd7, 0x5a, 0x98, 0x01, 0x82, 0xb1, 0x0a, 0xb7, 0xd5, 0x4b, 0xfe, 0xd3, 0xc9, 0x64,
+            0x07, 0x3a, 0x0e, 0xe1, 0x72, 0xf3, 0xda, 0xa6, 0x23, 0x25, 0xaf, 0x02, 0x1a, 0x68,
+            0xf7, 0x07, 0x51, 0x1a,
+        ];
+        const PROOF: [u8; VRF_PROOF_BYTES] = [
+            0xb6, 0xb4, 0x69, 0x9f, 0x87, 0xd5, 0x61, 0x26, 0xc9, 0x11, 0x7a, 0x7d, 0xa5, 0x5b,
+            0xd0, 0x08, 0x52, 0x46, 0xf4, 0xc5, 0x6d, 0xbc, 0x95, 0xd2, 0x01, 0x72, 0x61, 0x2e,
+            0x9d, 0x38, 0xe8, 0xd7, 0xca, 0x65, 0xe5, 0x73, 0xa1, 0x26, 0xed, 0x88, 0xd4, 0xe3,
+            0x0a, 0x46, 0xf8, 0x0a, 0x66, 0x68, 0x54, 0xd6, 0x75, 0xcf, 0x3b, 0xa8, 0x1d, 0xe0,
+            0xde, 0x04, 0x3c, 0x37, 0x74, 0xf0, 0x61, 0x56, 0x0f, 0x55, 0xed, 0xc2, 0x56, 0xa7,
+            0x87, 0xaf, 0xe7, 0x01, 0x67, 0x7c, 0x0f, 0x60, 0x29, 0x00,
+        ];
+        const OUTPUT: [u8; VRF_OUTPUT_BYTES] = [
+            0x5b, 0x49, 0xb5, 0x54, 0xd0, 0x5c, 0x0c, 0xd5, 0xa5, 0x32, 0x53, 0x76, 0xb3, 0x38,
+            0x7d, 0xe5, 0x9d, 0x92, 0x4f, 0xd1, 0xe1, 0x3d, 0xed, 0x44, 0x64, 0x8a, 0xb3, 0x3c,
+            0x21, 0x34, 0x9a, 0x60, 0x3f, 0x25, 0xb8, 0x4e, 0xc5, 0xed, 0x88, 0x79, 0x95, 0xb3,
+            0x3d, 0xa5, 0xe3, 0xbf, 0xcb, 0x87, 0xcd, 0x2f, 0x64, 0x52, 0x1c, 0x4c, 0x62, 0xcf,
+            0x82, 0x5c, 0xff, 0xab, 0xbe, 0x5d, 0x31, 0xcc,
+        ];
+
+        let (public_key, secret) = keypair_from_seed(&SEED).unwrap();
+        assert_eq!(public_key, PUBLIC_KEY);
         assert!(is_valid_public_key(&public_key).unwrap());
-
-        let proof = prove(&SECRET_KEY, message).unwrap();
-        let strict_output = verify_output(&public_key, &proof, message)
-            .unwrap()
-            .unwrap();
-        let compatibility_output = proof_to_hash(&proof).unwrap();
-
-        assert_eq!(strict_output, compatibility_output);
-        assert!(
-            verify_output(&public_key, &proof, b"other")
-                .unwrap()
-                .is_none()
+        assert_eq!(prove(secret.as_slice(), b"").unwrap(), PROOF);
+        assert_eq!(
+            verify_output(&public_key, &PROOF, b"").unwrap(),
+            Some(OUTPUT)
         );
+        assert!(verify_output(&public_key[..31], &PROOF, b"").is_err());
+        assert!(verify_output(&public_key, &PROOF[..79], b"").is_err());
+        assert_eq!(proof_to_hash(&PROOF).unwrap(), OUTPUT);
+        assert_eq!(verify_output(&public_key, &PROOF, b"other").unwrap(), None);
     }
 
     #[test]
@@ -336,17 +355,9 @@ mod tests {
         output[0] = 0x34;
         output[1] = 0x12;
 
+        assert_eq!(threshold_from_output(&output, 0), 0x1234);
         assert_eq!(threshold_from_output(&output, 1), 0x1234);
-        assert_eq!(
-            threshold_from_output(&output, 3),
-            [
-                0x1234_u16,
-                0x1234_u16.wrapping_mul(48271),
-                0x1234_u16.wrapping_mul(48271).wrapping_mul(48271)
-            ]
-            .into_iter()
-            .min()
-            .unwrap()
-        );
+        assert_eq!(threshold_from_output(&output, 3), 0x1234);
+        assert_eq!(threshold_from_output(&output, 6), 0x080c);
     }
 }

@@ -73,6 +73,18 @@ pub struct SortitionParams {
     pub vdf: VdfParams,
 }
 
+impl From<SortitionParams> for rustaxa_vdf::sortition::LegacySortitionParams {
+    fn from(params: SortitionParams) -> Self {
+        Self {
+            vrf_threshold_upper: params.vrf.threshold_upper,
+            vdf_difficulty_min: params.vdf.difficulty_min,
+            vdf_difficulty_max: params.vdf.difficulty_max,
+            vdf_difficulty_stale: params.vdf.difficulty_stale,
+            vdf_lambda_bound: params.vdf.lambda_bound,
+        }
+    }
+}
+
 /// Runtime sortition configuration.
 ///
 /// The manager uses the interval settings to decide which non-empty PBFT

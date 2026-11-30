@@ -12,7 +12,7 @@ use rustaxa_types::codec::rlp::dag::DagBlockRlp;
 use rustaxa_types::codec::rlp::pbft::SignedPbftBlockRlp;
 use rustaxa_types::dag::DagBlock;
 use rustaxa_types::pbft::PbftBlockLink;
-use rustaxa_vdf::sortition::{self, LegacySortitionParams};
+use rustaxa_vdf::sortition;
 use rustaxa_vdf::{vdf_sortition, vrf};
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -126,6 +126,7 @@ pub use references::{
 };
 use rustaxa_types::keccak256;
 use rustaxa_vdf::vdf_sortition::decode_vdf_sortition_payload;
+pub(crate) use sortition_proof::verify_decoded_block_sortition;
 pub use sortition_proof::{
     DagVdfSortitionBlockInput, DagVdfSortitionInput, DagVdfSortitionPayload,
     DagVdfSortitionVerification, construct_dag_vdf_message, construct_dag_vrf_input,

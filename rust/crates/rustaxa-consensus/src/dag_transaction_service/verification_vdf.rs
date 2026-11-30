@@ -19,8 +19,12 @@ impl DagTransactionService {
             keccak256_bytes(&request.block_rlp) == snapshot.fingerprint,
             "DAG_VERIFY_SESSION_VDF_REQUEST_FINGERPRINT_MISMATCH"
         );
-        let decoded_block = dag_manager_block_from_rlp(&request.block_rlp);
-        if let Ok(block) = decoded_block.as_ref() {
+        let decoded_block =
+            DagBlock::try_from(DagBlockRlp::new(&request.block_rlp)).and_then(|block| {
+                let payload = rustaxa_vdf::sortition::decode_legacy_vdf_sortition(&block.vdf)?;
+                Ok((block, payload))
+            });
+        if let Ok((block, _)) = decoded_block.as_ref() {
             ensure!(
                 block.level == request.block_level,
                 "DAG_VERIFY_SESSION_VDF_REQUEST_LEVEL_MISMATCH"
@@ -31,16 +35,16 @@ impl DagTransactionService {
             .lock()?
             .params_for_period_from_storage(snapshot.proposal_period)
             .context("DAG_VERIFY_SESSION_VDF_SORTITION_PARAMS")?;
-        let vdf_status = match decoded_block.and_then(|_| {
-            verify_dag_vdf_sortition_from_block(DagVdfSortitionBlockInput {
-                block_rlp: request.block_rlp,
-                block_level: request.block_level,
-                proposal_period_hash: request.proposal_period_hash,
-                vrf_public_key: snapshot.vrf_public_key,
+        let vdf_status = match decoded_block.and_then(|(block, payload)| {
+            verify_decoded_block_sortition(
+                &block,
+                &payload,
+                request.proposal_period_hash,
+                &snapshot.vrf_public_key,
                 sortition_params,
-                sender_eligible_vote_count: snapshot.vote_count,
-                vdf_sortition_max_vote_count: snapshot.max_vote_count,
-            })
+                snapshot.vote_count,
+                snapshot.max_vote_count,
+            )
         }) {
             Ok(result) => result.vdf_status,
             Err(_) => crate::dag::DAG_VERIFY_VDF_STATUS_INVALID,
