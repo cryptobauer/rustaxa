@@ -1,11 +1,13 @@
 //! Bind validated native configuration to a qualified Rust application.
 use anyhow::Result;
+use std::sync::{Arc, Mutex};
+
 use rustaxa_execution::production_owner::socket_host::{
-    NetworkObservation, NetworkPeerStatus, ProductionNetworkHost, ProductionNetworkSettings,
-    ValidatorDiscovery,
+    NetworkObservation, ProductionNetworkHost, ProductionNetworkSettings, ValidatorDiscovery,
 };
-use rustaxa_execution::{ProductionApplication, ProductionBootstrapConfig};
+use rustaxa_execution::ProductionApplication;
 use rustaxa_network::host::{HostConfig, PressureConfig};
+use rustaxa_public_api::metrics_service::MetricsService;
 use rustaxa_types::ethereum::NodeId;
 
 use crate::dag_transaction_service::{ApplicationBackend, BridgeConsensusApplication};
@@ -135,70 +137,60 @@ fn production_fixture_live_step(
 fn create_production_application(
     startup: Box<rustaxa_config::ProductionStartup>,
 ) -> Result<Box<BridgeConsensusApplication>> {
-    let (selected, concrete_path, keys) = startup.into_parts();
+    let owner = ProductionApplication::open_startup(*startup)?;
     Ok(Box::new(BridgeConsensusApplication(
-        ApplicationBackend::Production(ProductionApplication::open(
-            ProductionBootstrapConfig {
-                selected: std::sync::Arc::from(selected),
-                concrete_path,
-            },
-            keys.iter().map(|key| key.as_slice()),
-        )?),
+        ApplicationBackend::Production(owner),
     )))
 }
 
 /// Bound TCP host lifetime. The bridge exposes startup and scalar state only.
-pub struct BridgeProductionNetwork(ProductionNetworkHost);
+pub struct BridgeProductionNetwork {
+    host: Arc<ProductionNetworkHost>,
+    metrics: Mutex<Option<MetricsService>>,
+}
 
 impl BridgeProductionNetwork {
     pub(crate) fn host(&self) -> &ProductionNetworkHost {
-        &self.0
+        &self.host
     }
 
     fn listen_port(&self) -> u16 {
-        self.0.address().port()
+        self.host.address().port()
     }
 
     fn ready_peers(&self) -> usize {
-        self.0.ready_peers()
+        self.host.ready_peers()
     }
 
     fn is_running(&self) -> bool {
-        self.0.is_running()
+        self.host.is_running()
     }
 
     fn request_stop(&self) {
-        self.0.request_stop();
+        drop(self.metrics.lock().expect("metrics lifetime").take());
+        self.host.request_stop();
     }
 
     fn stop_and_join(&self) {
-        self.0.stop_and_join();
+        self.request_stop();
+        self.host.stop_and_join();
     }
 
     fn queued_packets(&self) -> Result<usize> {
-        self.0.queued_packets()
+        self.host.queued_packets()
     }
 
     fn syncing(&self) -> Result<bool> {
-        Ok(self.0.sync_status()?.active)
+        Ok(self.host.sync_status()?.active)
     }
 
     fn sync_time_seconds(&self) -> Result<u64> {
-        Ok(self.0.sync_status()?.elapsed_ms / 1000)
-    }
-
-    fn sync_peer_id(&self) -> Result<[u8; 64]> {
-        let sync = self.0.sync_status()?;
-        Ok(if sync.active && sync.has_peer {
-            sync.peer_id
-        } else {
-            [0; 64]
-        })
+        Ok(self.host.sync_status()?.elapsed_ms / 1000)
     }
 
     fn nodes(&self) -> Result<Vec<ffi::ProductionDiscoveredNode>> {
         Ok(self
-            .0
+            .host
             .nodes()?
             .into_iter()
             .map(|peer| ffi::ProductionDiscoveredNode {
@@ -210,13 +202,25 @@ impl BridgeProductionNetwork {
             .collect())
     }
 
-    fn peers(&self) -> Result<Vec<ffi::ProductionNetworkPeer>> {
-        Ok(self.0.peers()?.into_iter().map(network_peer).collect())
+    fn network_status_json(&self) -> Result<String> {
+        Ok(rustaxa_public_api::network_status::network_status(Some(&self.host))?.to_string())
+    }
+
+    fn report_request(&self, request: &[u8], ip: &[u8], websocket: bool, elapsed_us: u64) {
+        if let Some(metrics) = self.metrics.lock().expect("metrics lifetime").as_ref() {
+            metrics.report_request(request, ip, websocket, elapsed_us);
+        }
+    }
+
+    pub(crate) fn observe_finalization(&self, number: u64, hash: [u8; 32]) {
+        if let Some(metrics) = self.metrics.lock().expect("metrics lifetime").as_ref() {
+            metrics.observe_finalization(number, hash);
+        }
     }
 
     fn take_observations(&self) -> Result<Vec<ffi::ProductionNetworkObservation>> {
         Ok(self
-            .0
+            .host
             .take_observations()?
             .into_iter()
             .map(|event| match event {
@@ -232,33 +236,10 @@ impl BridgeProductionNetwork {
             .collect())
     }
 
-    fn best_peer(&self) -> Result<ffi::ProductionNetworkPeer> {
-        Ok(self.0.best_peer()?.map_or_else(
-            || ffi::ProductionNetworkPeer {
-                peer_id: [0; 64],
-                session_id: 0,
-                lane: 0,
-                address: String::new(),
-                chain_size: 0,
-                dag_level: 0,
-                round: 0,
-                syncing: false,
-            },
-            network_peer,
-        ))
-    }
-}
-
-fn network_peer(status: NetworkPeerStatus) -> ffi::ProductionNetworkPeer {
-    ffi::ProductionNetworkPeer {
-        peer_id: status.peer.node.0 .0,
-        session_id: status.peer.session.0,
-        lane: status.lane,
-        address: status.address.to_string(),
-        chain_size: status.chain_size,
-        dag_level: status.dag_level,
-        round: status.round,
-        syncing: status.syncing,
+    fn best_peer_chain_size(&self, height: &mut u64) -> Result<bool> {
+        let peer = self.host.best_peer()?;
+        *height = peer.as_ref().map_or(0, |peer| peer.chain_size);
+        Ok(peer.is_some())
     }
 }
 
@@ -274,46 +255,57 @@ fn start_production_network(
     } else {
         None
     };
-    Ok(Box::new(BridgeProductionNetwork(
-        ProductionNetworkHost::start(
-            owner,
-            ProductionNetworkSettings {
-                socket: HostConfig {
-                    listen: SocketAddr::new(listen_ip, settings.listen_port),
-                    secret: settings.secret,
-                    max_peers: usize::from(settings.max_peers),
-                },
-                transaction_interval: Duration::from_millis(u64::from(
-                    settings.transaction_interval_ms,
-                )),
-                peer_blacklist_timeout: Duration::from_secs(u64::from(
-                    settings.peer_blacklist_timeout_sec,
-                )),
-                disable_peer_blacklist: settings.disable_peer_blacklist,
-                transaction_cache_size: settings.transaction_cache_size as usize,
-                chain_id: settings.chain_id,
-                wallet_secrets: settings
-                    .wallets
-                    .into_iter()
-                    .map(|wallet| zeroize::Zeroizing::new(wallet.secret))
-                    .collect(),
-                vote_accepting_periods: settings.vote_accepting_periods,
-                vote_accepting_rounds: settings.vote_accepting_rounds,
-                vote_accepting_steps: settings.vote_accepting_steps,
-                sync_level_size: settings.sync_level_size,
-                pressure: PressureConfig {
-                    queue_limit: usize::try_from(settings.queue_limit)?,
-                    peer_queue_limit: usize::try_from(settings.peer_queue_limit)?,
-                    peer_time_limit: Duration::from_micros(settings.peer_time_limit_us),
-                    peer_time_window: Duration::from_millis(settings.peer_time_window_ms),
-                    queue_limit_time: Duration::from_millis(settings.queue_limit_time_ms),
-                    disconnect_interval: Duration::from_millis(settings.disconnect_interval_ms),
-                },
-                discovery,
-                public_observations: settings.public_observations,
+    let host = Arc::new(ProductionNetworkHost::start(
+        owner,
+        ProductionNetworkSettings {
+            socket: HostConfig {
+                listen: SocketAddr::new(listen_ip, settings.listen_port),
+                secret: settings.secret,
+                max_peers: usize::from(settings.max_peers),
             },
-        )?,
-    )))
+            transaction_interval: Duration::from_millis(u64::from(
+                settings.transaction_interval_ms,
+            )),
+            peer_blacklist_timeout: Duration::from_secs(u64::from(
+                settings.peer_blacklist_timeout_sec,
+            )),
+            disable_peer_blacklist: settings.disable_peer_blacklist,
+            transaction_cache_size: settings.transaction_cache_size as usize,
+            chain_id: settings.chain_id,
+            wallet_secrets: settings
+                .wallets
+                .into_iter()
+                .map(|wallet| zeroize::Zeroizing::new(wallet.secret))
+                .collect(),
+            vote_accepting_periods: settings.vote_accepting_periods,
+            vote_accepting_rounds: settings.vote_accepting_rounds,
+            vote_accepting_steps: settings.vote_accepting_steps,
+            sync_level_size: settings.sync_level_size,
+            pressure: PressureConfig {
+                queue_limit: usize::try_from(settings.queue_limit)?,
+                peer_queue_limit: usize::try_from(settings.peer_queue_limit)?,
+                peer_time_limit: Duration::from_micros(settings.peer_time_limit_us),
+                peer_time_window: Duration::from_millis(settings.peer_time_window_ms),
+                queue_limit_time: Duration::from_millis(settings.queue_limit_time_ms),
+                disconnect_interval: Duration::from_millis(settings.disconnect_interval_ms),
+            },
+            discovery,
+            public_observations: settings.public_observations,
+        },
+    )?);
+    let metrics = MetricsService::bind_configured(
+        settings.metrics_enabled.then_some((
+            &settings.metrics_address,
+            settings.metrics_port,
+            settings.metrics_interval_ms,
+        )),
+        owner,
+        &host,
+    )?;
+    Ok(Box::new(BridgeProductionNetwork {
+        host,
+        metrics: Mutex::new(metrics),
+    }))
 }
 
 fn validator_discovery(
@@ -388,6 +380,10 @@ mod ffi {
         boot_peers: Vec<ProductionNetworkSeed>,
         trusted_nodes: Vec<ProductionNetworkNodeId>,
         network_file: String,
+        metrics_enabled: bool,
+        metrics_address: String,
+        metrics_port: u16,
+        metrics_interval_ms: u16,
     }
 
     struct ProductionNetworkKey {
@@ -410,17 +406,6 @@ mod ffi {
         address: String,
         udp_port: u16,
         tcp_port: u16,
-    }
-
-    struct ProductionNetworkPeer {
-        peer_id: [u8; 64],
-        session_id: u64,
-        lane: u32,
-        address: String,
-        chain_size: u64,
-        dag_level: u64,
-        round: u64,
-        syncing: bool,
     }
 
     struct ProductionNetworkObservation {
@@ -485,6 +470,14 @@ mod ffi {
     }
     extern "Rust" {
         type BridgeProductionNetwork;
+        fn report_request(
+            self: &BridgeProductionNetwork,
+            request: &[u8],
+            ip: &[u8],
+            websocket: bool,
+            elapsed_us: u64,
+        );
+
         fn start_production_network(
             application: &BridgeConsensusApplication,
             settings: ProductionNetworkStartup,
@@ -497,13 +490,12 @@ mod ffi {
         fn queued_packets(self: &BridgeProductionNetwork) -> Result<usize>;
         fn syncing(self: &BridgeProductionNetwork) -> Result<bool>;
         fn sync_time_seconds(self: &BridgeProductionNetwork) -> Result<u64>;
-        fn sync_peer_id(self: &BridgeProductionNetwork) -> Result<[u8; 64]>;
         fn nodes(self: &BridgeProductionNetwork) -> Result<Vec<ProductionDiscoveredNode>>;
-        fn peers(self: &BridgeProductionNetwork) -> Result<Vec<ProductionNetworkPeer>>;
+        fn network_status_json(self: &BridgeProductionNetwork) -> Result<String>;
         fn take_observations(
             self: &BridgeProductionNetwork,
         ) -> Result<Vec<ProductionNetworkObservation>>;
-        fn best_peer(self: &BridgeProductionNetwork) -> Result<ProductionNetworkPeer>;
+        fn best_peer_chain_size(self: &BridgeProductionNetwork, height: &mut u64) -> Result<bool>;
         #[cfg(feature = "production_integration_test")]
         fn production_fixture_disk_step(
             source: UniquePtr<NativeSelectedProductionConfig>,

@@ -80,7 +80,11 @@ class PillarChainManager;
 }  // namespace pillar_chain
 
 namespace metrics {
+#ifdef RUSTAXA_ENABLE
+class JsonRpcMetrics;
+#else
 class MetricsService;
+#endif
 }
 
 class AppBase {
@@ -117,7 +121,11 @@ class AppBase {
 #ifndef RUSTAXA_ENABLE
   virtual std::shared_ptr<final_chain::FinalChain> getFinalChain() const = 0;
 #endif
+#ifdef RUSTAXA_ENABLE
+  virtual std::shared_ptr<metrics::JsonRpcMetrics> getRpcMetrics() const = 0;
+#else
   virtual std::shared_ptr<metrics::MetricsService> getMetrics() const = 0;
+#endif
 #ifndef RUSTAXA_ENABLE
   // used only in pure-C++ reference tests
   virtual std::shared_ptr<DagBlockProposer> getDagBlockProposer() const = 0;

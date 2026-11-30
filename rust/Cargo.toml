@@ -6,6 +6,7 @@ members = [
     "crates/rustaxa-bridge",
     "crates/rustaxa-consensus",
     "crates/rustaxa-pbft-voting",
+    "crates/rustaxa-public-api",
     "crates/rustaxa-evm",
     "crates/rustaxa-execution",
     "crates/rustaxa-network",

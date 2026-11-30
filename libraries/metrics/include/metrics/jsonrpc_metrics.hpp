@@ -1,5 +1,30 @@
 #pragma once
 
+#ifdef RUSTAXA_ENABLE
+#include <cstdint>
+#include <functional>
+#include <string>
+#include <utility>
+
+namespace taraxa::metrics {
+
+/** Reports raw request duration to the native registry during listener migration. */
+class JsonRpcMetrics {
+ public:
+  using Reporter = std::function<void(const std::string&, const std::string&, bool, uint64_t)>;
+
+  explicit JsonRpcMetrics(Reporter reporter) : reporter_(std::move(reporter)) {}
+
+  void report(const std::string& request, const std::string& ip, const std::string& connection, uint64_t duration) {
+    reporter_(request, ip, connection == "WebSocket", duration);
+  }
+
+ private:
+  Reporter reporter_;
+};
+
+}  // namespace taraxa::metrics
+#else
 #include "metrics/metrics_group.hpp"
 
 namespace taraxa::metrics {
@@ -46,3 +71,4 @@ class JsonRpcMetrics : public MetricsGroup {
 };
 
 }  // namespace taraxa::metrics
+#endif

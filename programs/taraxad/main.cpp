@@ -2,6 +2,11 @@
 
 #include "app/app.hpp"
 #ifdef RUSTAXA_ENABLE
+#include <pthread.h>
+#include <signal.h>
+
+#include <system_error>
+
 #include "app/production_consensus_application.hpp"
 #else
 #include "cli/config.hpp"
@@ -15,6 +20,16 @@
 using namespace taraxa;
 
 int main(int argc, char* argv[]) {
+#ifdef RUSTAXA_ENABLE
+  sigset_t stop_signals;
+  sigemptyset(&stop_signals);
+  sigaddset(&stop_signals, SIGINT);
+  sigaddset(&stop_signals, SIGTERM);
+  if (const int error = pthread_sigmask(SIG_BLOCK, &stop_signals, nullptr)) {
+    std::cerr << "Cannot block stop signals: " << std::generic_category().message(error) << std::endl;
+    return 1;
+  }
+#endif
   static_init();
 
 #ifndef RUSTAXA_ENABLE
@@ -48,10 +63,19 @@ int main(int argc, char* argv[]) {
 
       if (app->isStarted()) {
         std::cout << "Taraxa node started" << std::endl;
+#ifdef RUSTAXA_ENABLE
+        // Consume the stop signal in this thread. App joins native workers here.
+        int signal = 0;
+        if (const int error = sigwait(&stop_signals, &signal)) {
+          throw std::system_error(error, std::generic_category(), "Cannot wait for stop signal");
+        }
+        app->close();
+#else
         // TODO graceful shutdown
         std::mutex mu;
         std::unique_lock l(mu);
         std::condition_variable().wait(l);
+#endif
       }
     }
     std::cout << "Taraxa Node exited ..." << std::endl;

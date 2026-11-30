@@ -282,6 +282,19 @@ impl ProductionApplication {
         Self::open_selected(config, keys, true)
     }
 
+    /// Opens the selected chain and takes custody of its ordered VRF keys.
+    /// An unused storage root receives a genesis pair.
+    pub fn open_startup(startup: rustaxa_config::ProductionStartup) -> Result<Self> {
+        let (selected, concrete_path, keys) = startup.into_parts();
+        Self::open(
+            ProductionBootstrapConfig {
+                selected: Arc::from(selected),
+                concrete_path,
+            },
+            keys.iter().map(|key| key.as_slice()),
+        )
+    }
+
     /// Restores an existing chain and takes custody of its ordered VRF keys.
     /// Each borrowed key must match the selected wallet identity. A mismatch
     /// fails startup before the owner opens storage.

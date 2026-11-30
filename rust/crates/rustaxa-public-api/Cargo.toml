@@ -1,0 +1,19 @@
+[package]
+name = "rustaxa-public-api"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+anyhow = "1"
+bytes = "1"
+flate2 = "1"
+hex = "0.4"
+http-body-util = "0.1"
+httpdate = "1"
+hyper = { version = "1", features = ["http1", "server"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+rustaxa-types = { path = "../rustaxa-types" }
+rustaxa-execution = { path = "../rustaxa-execution" }
+socket2 = "0.6"
+serde_json = "1"
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "sync", "time"] }

@@ -38,6 +38,10 @@ class WsSession : public std::enable_shared_from_this<WsSession> {
 
   // Start the asynchronous operation
   void run();
+#ifdef RUSTAXA_ENABLE
+  /** Wakes a worker blocked on this socket. */
+  void interrupt();
+#endif
   void close(bool normal = true);
   bool is_closed() const;
 

@@ -4,7 +4,9 @@
 
 #include "graphql/http_processor.hpp"
 #include "graphql/ws_server.hpp"
+#ifndef RUSTAXA_ENABLE
 #include "metrics/metrics_service.hpp"
+#endif
 #ifdef RUSTAXA_ENABLE
 #include "network/consensus_query.hpp"
 #include "rustaxa-config/src/lib.rs.h"
@@ -107,8 +109,12 @@ void Rpc::start() {
   if (threads_) {
     conf.network.rpc->threads_num = threads_;
   }
+#ifdef RUSTAXA_ENABLE
+  auto jsonrpc_metrics = app()->getRpcMetrics();
+#else
   std::shared_ptr<metrics::JsonRpcMetrics> jsonrpc_metrics;
   if (app()->getMetrics()) jsonrpc_metrics = app()->getMetrics()->getMetrics<metrics::JsonRpcMetrics>();
+#endif
   net::LiveStatusReader live_status_reader = [app = app()] { return net::collectLiveStatusSnapshot(app); };
 
 #ifdef RUSTAXA_ENABLE
@@ -425,6 +431,16 @@ void Rpc::start() {
 }
 
 void Rpc::shutdown() {
+#ifdef RUSTAXA_ENABLE
+  if (jsonrpc_ws_) jsonrpc_ws_->stop();
+  if (graphql_ws_) graphql_ws_->stop();
+  if (rpc_thread_pool_) rpc_thread_pool_->stop();
+  if (graphql_thread_pool_) graphql_thread_pool_->stop();
+  if (jsonrpc_http_) jsonrpc_http_->stop();
+  if (graphql_http_) graphql_http_->stop();
+  jsonrpc_ws_.reset();
+  graphql_ws_.reset();
+#endif
   jsonrpc_api_ = nullptr;  // TODO remove this line - we should not care about destroying objects explicitly, the
                            // lifecycle of objects should be as declarative as possible (RAII).
                            // This line is needed because jsonrpc_api_ indirectly refers to App (produces

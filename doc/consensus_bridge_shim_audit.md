@@ -38,11 +38,11 @@ include a generated bridge header.
 
 | Metric | Exact budget |
 | --- | ---: |
-| `bridge_lines` | 2417 |
+| `bridge_lines` | 2412 |
 | `shim_lines` | 0 |
 | `cxx_functions` | 56 |
 | `cxx_callbacks` | 8 |
-| `cxx_carriers` | 54 |
+| `cxx_carriers` | 53 |
 | `cxx_handles` | 6 |
 | `shim_directories` | 0 |
 | `granular_flags` | 0 |
@@ -51,7 +51,7 @@ include a generated bridge header.
 | `non_test_cpp_consumers` | 14 |
 
 The native network startup bridge exposes the TCP/UDP host lifetime, bounded peer
-snapshots and committed public observations. Encoded packets and transport effects
+snapshots committed public observations and a temporary request-duration reporter. Encoded packets and transport effects
 stay in Rust.
 
 ## CXX Box Factory Inventory
@@ -88,7 +88,7 @@ stay in Rust.
 | `rust/crates/rustaxa-bridge/src/dag_transaction_service.rs` | Application bootstrap and public transaction submission | App, RPC, GraphQL, fixtures | Bootstrap/application boundary | Delete when bootstrap/submission no longer crosses CXX. |
 | `rust/crates/rustaxa-bridge/src/ffi.rs` | Query declarations and shared generated header | All C++ bridge clients | External boundary | Delete each declaration with its exact last caller. |
 | `rust/crates/rustaxa-bridge/src/historical_fixture.rs` | Historical factory, storage transcript and two StateAPI recovery calls | Storage and StateAPI fixtures | External boundary | Delete as replacement parity tests take over. |
-| `rust/crates/rustaxa-bridge/src/production_ffi.rs` | Open qualified state from the consumed startup input | Rust-selected daemon startup and offline fixtures | Bootstrap/application boundary | Remove when the daemon can open the Rust owner directly. |
+| `rust/crates/rustaxa-bridge/src/production_ffi.rs` | Open qualified state and bind the native host and metrics listener | Rust-selected daemon startup and offline fixtures | Bootstrap/application boundary | Remove when the daemon can open the Rust owner directly. |
 | `rust/crates/rustaxa-bridge/src/query.rs` | Bounded consensus query DTOs | Public-read clients | Public-client boundary | Delete a DTO with its last formatter; never expose private runtime state. |
 | `rust/crates/rustaxa-bridge/src/storage_admin.rs` | Light history pruning | Light plugin and storage tests | External boundary | Keep exact tasks only; never expose storage authority. |
 

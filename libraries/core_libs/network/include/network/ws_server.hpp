@@ -23,6 +23,10 @@ class WsServer : public std::enable_shared_from_this<WsServer>, public jsonrpc::
 
   // Start accepting incoming connections
   void run();
+#ifdef RUSTAXA_ENABLE
+  /** Stops accepts and interrupts blocking I/O before the pool is joined. */
+  void stop();
+#endif
   void newEthBlock(const ::taraxa::final_chain::BlockHeader& payload, const TransactionHashes& trx_hashes);
   void newLogs(const ::taraxa::final_chain::BlockHeader& payload, TransactionHashes trx_hashes,
                const TransactionReceipts& receipts);

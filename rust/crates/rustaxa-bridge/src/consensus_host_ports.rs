@@ -12,7 +12,7 @@ use rustaxa_consensus::{
     ConsensusWaitRequest,
 };
 
-struct ProcessPortAdapter<'a>(&'a ConsensusProcessPort);
+struct ProcessPortAdapter<'a>(&'a ConsensusProcessPort, &'a BridgeProductionNetwork);
 
 impl rustaxa_consensus::ConsensusObserverPort for ProcessPortAdapter<'_> {
     fn observe(
@@ -26,6 +26,9 @@ impl rustaxa_consensus::ConsensusObserverPort for ProcessPortAdapter<'_> {
             hash: request.hash,
             canonical_rlp: request.canonical_rlp.clone(),
         })?;
+        if report.succeeded && request.kind == 4 {
+            self.1.observe_finalization(request.period, request.hash);
+        }
         Ok(rustaxa_consensus::ConsensusObservationReport {
             effect_id: to_native_effect_id(report.effect_id),
             succeeded: report.succeeded,
@@ -102,7 +105,7 @@ pub fn consensus_application_run_with_rust_network(
     signer: &ConsensusSignerPort,
     network: &BridgeProductionNetwork,
 ) -> Result<ConsensusRunExit> {
-    let process = ProcessPortAdapter(process);
+    let process = ProcessPortAdapter(process, network);
     let exit = application.0.production()?.run(
         &process,
         |request| sign_digest(signer, request),

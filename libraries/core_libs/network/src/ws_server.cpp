@@ -237,7 +237,26 @@ WsServer::~WsServer() {
   sessions_.clear();
 }
 
+#ifdef RUSTAXA_ENABLE
+void WsSession::interrupt() {
+  beast::error_code ignored;
+  ws_.next_layer().socket().shutdown(tcp::socket::shutdown_both, ignored);
+}
+
+void WsServer::stop() {
+  boost::unique_lock<boost::shared_mutex> lock(sessions_mtx_);
+  stopped_ = true;
+  beast::error_code ignored;
+  acceptor_.close(ignored);
+  for (const auto& session : sessions_) session->interrupt();
+}
+#endif
+
 void WsServer::do_accept() {
+#ifdef RUSTAXA_ENABLE
+  boost::unique_lock<boost::shared_mutex> lock(sessions_mtx_);
+  if (stopped_) return;
+#endif
   // The new connection gets its own strand
   acceptor_.async_accept(ioc_, beast::bind_front_handler(&WsServer::on_accept, shared_from_this()));
 }
@@ -250,6 +269,9 @@ void WsServer::on_accept(beast::error_code ec, tcp::socket socket) {
     }
   } else {
     boost::unique_lock<boost::shared_mutex> lock(sessions_mtx_);
+#ifdef RUSTAXA_ENABLE
+    if (stopped_) return;
+#endif
     // Remove any close sessions
     auto session = sessions_.begin();
     while (session != sessions_.end()) {
@@ -261,7 +283,13 @@ void WsServer::on_accept(beast::error_code ec, tcp::socket socket) {
     }
     // Create the session and run it
     sessions_.push_back(createSession(std::move(socket)));
+#ifdef RUSTAXA_ENABLE
+    auto next = sessions_.back();
+    lock.unlock();
+    next->run();
+#else
     sessions_.back()->run();
+#endif
   }
 
   // Accept another connection

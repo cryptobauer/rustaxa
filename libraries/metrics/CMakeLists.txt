@@ -1,3 +1,9 @@
+if(RUSTAXA_ENABLE)
+    add_library(metrics INTERFACE)
+    target_include_directories(metrics INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+    return()
+endif()
+
 set(HEADERS
     include/metrics/metrics_group.hpp
     include/metrics/metrics_service.hpp

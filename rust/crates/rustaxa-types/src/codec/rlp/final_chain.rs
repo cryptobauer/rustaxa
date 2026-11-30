@@ -48,6 +48,12 @@ impl LegacyBlockHeaderRlp {
     }
 }
 
+/// Reads the timestamp in a materialized FinalChain header. Invalid RLP
+/// and a missing timestamp return an error.
+pub fn legacy_block_timestamp(header: &[u8]) -> Result<u64> {
+    Ok(Rlp::new(header).val_at(10)?)
+}
+
 #[derive(Debug, Clone, Copy)]
 pub struct LegacyBlockHeaderRlpInput<'a> {
     stored_header: StoredBlockHeaderRlp<'a>,

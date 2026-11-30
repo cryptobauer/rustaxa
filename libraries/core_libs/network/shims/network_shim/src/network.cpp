@@ -7,7 +7,9 @@
 
 #include "config/config.hpp"
 #include "consensus/consensus_application.hpp"
+#include "common/jsoncpp.hpp"
 #include "logger/logger.hpp"
+#include "metrics/jsonrpc_metrics.hpp"
 #include "rust/cxx.h"
 #include "rustaxa-bridge/src/production_ffi.rs.h"
 
@@ -17,18 +19,6 @@ namespace {
 dev::Public asPublicKey(const std::array<uint8_t, 64>& peer_id) {
   return dev::Public(peer_id.data(), dev::Public::ConstructFromPointer);
 }
-
-struct PeerMaximum {
-  uint64_t value = 1;
-  dev::Public peer_id;
-
-  void update(uint64_t candidate, const dev::Public& candidate_peer) {
-    if (candidate > value) {
-      value = candidate;
-      peer_id = candidate_peer;
-    }
-  }
-};
 
 }  // namespace
 
@@ -88,6 +78,12 @@ Network::Network(const FullNodeConfig& config, SharedConsensusApplication applic
   settings.public_observations = true;
   settings.advertised_ip = rust::String(network.public_ip);
   settings.ideal_peer_count = network.ideal_peer_count;
+  if (const auto& metrics = network.prometheus) {
+    settings.metrics_enabled = true;
+    settings.metrics_address = rust::String(metrics->address);
+    settings.metrics_port = metrics->listen_port;
+    settings.metrics_interval_ms = metrics->polling_interval_ms;
+  }
   for (const auto& peer : network.trusted_nodes) {
     settings.trusted_nodes.push_back({peer.asArray()});
   }
@@ -137,6 +133,7 @@ void Network::start(bool isolated) {
     settings.listen_ip = rust::String("127.0.0.1");
     settings.listen_port = 0;
     settings.discovery_enabled = false;
+    settings.metrics_enabled = false;
   }
   settings.wallets.reserve(keys.size());
   for (const auto& key : keys) {
@@ -204,6 +201,19 @@ std::shared_ptr<const rustaxa::BridgeProductionNetwork> Network::nativeNetwork()
   return host;
 }
 
+std::shared_ptr<metrics::JsonRpcMetrics> Network::rpcMetrics() const {
+  std::weak_ptr<const rustaxa::BridgeProductionNetwork> network = impl_->network();
+  return std::make_shared<metrics::JsonRpcMetrics>(
+      [network](const std::string& request, const std::string& ip, bool websocket, uint64_t elapsed_us) {
+        if (auto host = network.lock()) {
+          const rust::Slice<const uint8_t> request_bytes(
+              reinterpret_cast<const uint8_t*>(request.data()), request.size());
+          const rust::Slice<const uint8_t> ip_bytes(reinterpret_cast<const uint8_t*>(ip.data()), ip.size());
+          host->report_request(request_bytes, ip_bytes, websocket, elapsed_us);
+        }
+      });
+}
+
 bool Network::isStarted() const {
   const auto host = impl_->network();
   return host && host->is_running();
@@ -239,35 +249,17 @@ unsigned Network::getNodeCount() const {
 }
 
 Json::Value Network::getStatus() const {
-  PeerMaximum max_round;
-  PeerMaximum max_chain_size;
-  PeerMaximum max_dag_level;
-  Json::Value result;
-  auto& peers = result["peers"] = Json::Value(Json::arrayValue);
   if (const auto host = impl_->network()) {
-    for (const auto& peer : host->peers()) {
-      const auto peer_id = asPublicKey(peer.peer_id);
-      Json::Value status;
-      status["node_id"] = peer_id.toString();
-      status["net_version"] = Json::UInt64(peer.lane);
-      status["dag_level"] = Json::UInt64(peer.dag_level);
-      status["pbft_size"] = Json::UInt64(peer.chain_size);
-      status["dag_synced"] = !peer.syncing;
-      peers.append(std::move(status));
-      max_round.update(peer.round, peer_id);
-      max_chain_size.update(peer.chain_size, peer_id);
-      max_dag_level.update(peer.dag_level, peer_id);
-    }
-    if (const auto sync_peer = asPublicKey(host->sync_peer_id())) {
-      result["syncing_from_node_id"] = sync_peer.toString();
-    }
+    return util::parse_json(std::string(host->network_status_json()));
   }
-  result["peer_max_pbft_round"] = Json::UInt64(max_round.value);
-  result["peer_max_pbft_chain_size"] = Json::UInt64(max_chain_size.value);
-  result["peer_max_node_dag_level"] = Json::UInt64(max_dag_level.value);
-  result["peer_max_pbft_round_node_id"] = max_round.peer_id.toString();
-  result["peer_max_pbft_chain_size_node_id"] = max_chain_size.peer_id.toString();
-  result["peer_max_node_dag_level_node_id"] = max_dag_level.peer_id.toString();
+  Json::Value result;
+  result["peers"] = Json::Value(Json::arrayValue);
+  result["peer_max_pbft_round"] = Json::UInt64(1);
+  result["peer_max_pbft_chain_size"] = Json::UInt64(1);
+  result["peer_max_node_dag_level"] = Json::UInt64(1);
+  result["peer_max_pbft_round_node_id"] = dev::Public().toString();
+  result["peer_max_pbft_chain_size_node_id"] = dev::Public().toString();
+  result["peer_max_node_dag_level_node_id"] = dev::Public().toString();
   return result;
 }
 
@@ -283,9 +275,9 @@ uint64_t Network::syncTimeSeconds() const {
 
 std::optional<uint64_t> Network::maxPeerChainSize() const {
   if (const auto host = impl_->network()) {
-    const auto peer = host->best_peer();
-    if (peer.session_id != 0) {
-      return peer.chain_size;
+    uint64_t chain_size = 0;
+    if (host->best_peer_chain_size(chain_size)) {
+      return chain_size;
     }
   }
   return std::nullopt;

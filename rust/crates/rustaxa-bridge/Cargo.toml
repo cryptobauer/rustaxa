@@ -11,6 +11,7 @@ rustaxa-execution = { path = "../rustaxa-execution" }
 rustaxa-config = { path = "../rustaxa-config" }
 cxx = "1.0"
 zeroize = "1"
+rustaxa-public-api = { path = "../rustaxa-public-api" }
 rustaxa-network = { path = "../rustaxa-network" }
 rustaxa-consensus = { path = "../rustaxa-consensus" }
 rustaxa-storage = { path = "../rustaxa-storage" }

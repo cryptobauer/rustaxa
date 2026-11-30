@@ -25,10 +25,12 @@
 #ifndef RUSTAXA_ENABLE
 #include "key_manager/key_manager.hpp"
 #endif
+#ifndef RUSTAXA_ENABLE
 #include "metrics/metrics_service.hpp"
 #include "metrics/network_metrics.hpp"
 #include "metrics/pbft_metrics.hpp"
 #include "metrics/transaction_queue_metrics.hpp"
+#endif
 #include "network/network.hpp"
 #ifdef RUSTAXA_ENABLE
 #include "app/production_consensus_application.hpp"
@@ -181,6 +183,7 @@ void App::initHost([[maybe_unused]] const h256& genesis_hash) {
   }
   LOG(log_nf_) << "DB initialized ...";
 
+#ifndef RUSTAXA_ENABLE
   if (conf_.network.prometheus) {
     auto &config = *conf_.network.prometheus;
     LOG(log_nf_) << "Prometheus: server started at " << config.address << ":" << config.listen_port
@@ -190,6 +193,7 @@ void App::initHost([[maybe_unused]] const h256& genesis_hash) {
   } else {
     LOG(log_nf_) << "Prometheus: config values aren't specified. Metrics collecting is disabled";
   }
+#endif
 
 #ifdef RUSTAXA_ENABLE
   consensus_process_ = std::make_unique<ConsensusProcess>(consensus_application_, conf_);
@@ -307,6 +311,7 @@ void App::start() {
 #ifdef RUSTAXA_ENABLE
   try {
     network_->start();
+    startMetrics();
   } catch (...) {
     stopped_.store(true);
     throw;
@@ -334,10 +339,12 @@ void App::start() {
   pbft_mgr_->start();
 #endif
 
+#ifndef RUSTAXA_ENABLE
   if (metrics_) {
     setupMetricsUpdaters();
     metrics_->start();
   }
+#endif
   started_ = true;
 #ifdef RUSTAXA_ENABLE
   scheduleLoggingConfigUpdate();
@@ -389,6 +396,19 @@ void App::scheduleLoggingConfigUpdate() {
 #endif
 }
 
+#ifdef RUSTAXA_ENABLE
+void App::startMetrics() {
+  if (!conf_.network.prometheus) {
+    LOG(log_nf_) << "Prometheus: config values aren't specified. Metrics collecting is disabled";
+    return;
+  }
+
+  const auto& config = *conf_.network.prometheus;
+  rpc_metrics_ = network_->rpcMetrics();
+  LOG(log_nf_) << "Prometheus: server started at " << config.address << ":" << config.listen_port
+               << ". Polling interval is " << config.polling_interval_ms << "ms";
+}
+#else
 void App::setupMetricsUpdaters() {
   auto network_metrics = metrics_->getMetrics<metrics::NetworkMetrics>();
   network_metrics->setPeersCountUpdater([network = network_]() { return network->getPeerCount(); });
@@ -396,51 +416,17 @@ void App::setupMetricsUpdaters() {
   network_metrics->setSyncingDurationUpdater([network = network_]() { return network->syncTimeSeconds(); });
 
   auto transaction_queue_metrics = metrics_->getMetrics<metrics::TransactionQueueMetrics>();
-#ifndef RUSTAXA_ENABLE
   transaction_queue_metrics->setTransactionsCountUpdater(
       [trx_mgr = trx_mgr_]() { return trx_mgr->getTransactionPoolSize(); });
   transaction_queue_metrics->setGasPriceUpdater(
       [gas_pricer = gas_pricer_]() { return gas_pricer->bid().convert_to<double>(); });
-#else
-  transaction_queue_metrics->setTransactionsCountUpdater([query = consensus_application_->queryClient()]() {
-    return (*query)->consensus_query_live_transaction_status().queue_size;
-  });
-  transaction_queue_metrics->setGasPriceUpdater([query = consensus_application_->queryClient()]() {
-    const auto gas_price = (*query)->consensus_query_live_transaction_status().gas_price_bid;
-    return dev::fromBigEndian<dev::u256>(gas_price).convert_to<double>();
-  });
-#endif
 
   auto pbft_metrics = metrics_->getMetrics<metrics::PbftMetrics>();
-#ifdef RUSTAXA_ENABLE
-  pbft_metrics->setPeriodUpdater(
-      [application = consensus_application_]() { return application->runtimeStatus().period; });
-  pbft_metrics->setRoundUpdater(
-      [application = consensus_application_]() { return application->runtimeStatus().round; });
-  pbft_metrics->setStepUpdater([application = consensus_application_]() { return application->runtimeStatus().step; });
-  pbft_metrics->setVotesCountUpdater(
-      [application = consensus_application_]() { return application->currentNodeVotesCount().value_or(0); });
-#else
   pbft_metrics->setPeriodUpdater([pbft_mgr = pbft_mgr_]() { return pbft_mgr->getPbftPeriod(); });
   pbft_metrics->setRoundUpdater([pbft_mgr = pbft_mgr_]() { return pbft_mgr->getPbftRound(); });
   pbft_metrics->setStepUpdater([pbft_mgr = pbft_mgr_]() { return pbft_mgr->getPbftStep(); });
   pbft_metrics->setVotesCountUpdater(
       [pbft_mgr = pbft_mgr_]() { return pbft_mgr->getCurrentNodeVotesCount().value_or(0); });
-#endif
-#ifdef RUSTAXA_ENABLE
-  consensus_application_->finalizedBlockObserved().subscribe(
-      [pbft_metrics, query = consensus_application_->queryClient()](const FinalizedBlockObservation &observation) {
-        const auto view = (*query)->consensus_query_final_chain_block_by_number(observation.period);
-        if (!view.found || view.hash != observation.block_hash.asArray()) return;
-        const auto header_bytes = dev::bytes(view.header_rlp.begin(), view.header_rlp.end());
-        const auto header = final_chain::BlockHeader::fromRLP(dev::RLP(header_bytes));
-        pbft_metrics->setBlockNumber(observation.period);
-        pbft_metrics->setBlockTransactionsCount(
-            (*query)->consensus_query_transaction_count_by_block({false, observation.period, {}}));
-        pbft_metrics->setBlockTimestamp(header->timestamp);
-      },
-      subscription_pool_);
-#else
   final_chain_->block_finalized_.subscribe(
       [pbft_metrics](const std::shared_ptr<final_chain::FinalizationResult> &res) {
         pbft_metrics->setBlockNumber(res->final_chain_blk->number);
@@ -448,8 +434,8 @@ void App::setupMetricsUpdaters() {
         pbft_metrics->setBlockTimestamp(res->final_chain_blk->timestamp);
       },
       subscription_pool_);
-#endif
 }
+#endif
 
 void App::close() {
   bool was_running = false;
@@ -462,6 +448,11 @@ void App::close() {
 #endif
 #ifdef RUSTAXA_ENABLE
   config_update_executor_.stop();
+  if (first_close) {
+    for (auto& entry : active_plugins_) {
+      entry.second->shutdown();
+    }
+  }
   {
     const std::scoped_lock lock(consensus_network_lifecycle_);
     if (network_) {
