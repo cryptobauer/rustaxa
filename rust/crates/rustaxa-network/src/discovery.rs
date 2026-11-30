@@ -7,11 +7,12 @@
 mod codec;
 mod persistence;
 mod receive;
+mod seeds;
 #[cfg(test)]
 mod tests;
 
 use std::{
-    collections::{BinaryHeap, HashMap, hash_map::Entry},
+    collections::{BinaryHeap, HashMap, HashSet, hash_map::Entry},
     io::{self, ErrorKind},
     net::{IpAddr, SocketAddr, UdpSocket},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
@@ -26,6 +27,8 @@ use crate::transport::node_id;
 #[cfg(test)]
 use self::codec::Packet;
 use self::codec::{MAX_PACKET_SIZE, PROTOCOL_VERSION, Payload};
+pub use self::seeds::DiscoverySeed;
+use self::seeds::SeedResolver;
 
 const WORK_LIMIT: usize = 32;
 const REQUEST_TTL: Duration = Duration::from_secs(60);
@@ -150,6 +153,8 @@ pub struct Discovery {
     allow_local: bool,
     max_peers: usize,
     records: HashMap<NodeId, PeerState>,
+    seed_slots: HashSet<NodeId>,
+    seed_resolver: Option<SeedResolver>,
     maintain_at: Instant,
     lookup_at: Instant,
 }
@@ -198,6 +203,8 @@ impl Discovery {
             allow_local: config.allow_local_discovery,
             max_peers: config.max_peers,
             records: HashMap::new(),
+            seed_slots: HashSet::new(),
+            seed_resolver: None,
             maintain_at: now,
             lookup_at: now,
         };
@@ -254,7 +261,15 @@ impl Discovery {
     }
 
     fn register_candidate(&mut self, node: NodeId, candidate: Route) -> bool {
-        let at_limit = self.records.len() >= self.max_peers;
+        let at_limit = self.records.len() >= self.max_peers
+            || (self.seed_slots.len() >= self.max_peers - self.records.len()
+                && !self.seed_slots.contains(&node)
+                && self
+                    .seed_slots
+                    .iter()
+                    .filter(|seed| !self.records.contains_key(seed))
+                    .count()
+                    >= self.max_peers - self.records.len());
         match self.records.entry(node) {
             Entry::Occupied(mut entry) => {
                 let state = entry.get_mut();
@@ -395,11 +410,13 @@ impl Discovery {
     }
 
     fn valid_peer(&self, peer: DiscoveryPeer) -> bool {
+        self.valid_node(peer.node) && self.valid_endpoint(peer.endpoint)
+    }
+
+    fn valid_node(&self, node: NodeId) -> bool {
         let mut public_key = [4; 65];
-        public_key[1..].copy_from_slice(peer.node.0.as_bytes());
-        peer.node != self.node
-            && self.valid_endpoint(peer.endpoint)
-            && PublicKey::from_slice(&public_key).is_ok()
+        public_key[1..].copy_from_slice(node.0.as_bytes());
+        node != self.node && PublicKey::from_slice(&public_key).is_ok()
     }
 
     fn valid_endpoint(&self, endpoint: DiscoveryEndpoint) -> bool {
@@ -407,24 +424,7 @@ impl Discovery {
     }
 
     fn valid_address(&self, address: IpAddr) -> bool {
-        let address = address.to_canonical();
-        if address.is_unspecified() || address.is_multicast() {
-            return false;
-        }
-        match address {
-            IpAddr::V4(ip) => {
-                !ip.is_broadcast()
-                    && (self.allow_local
-                        || !(ip.is_private() || ip.is_loopback() || ip.is_link_local()))
-            }
-            IpAddr::V6(ip) => {
-                self.local_addr.is_ipv6()
-                    && (self.allow_local
-                        || !(ip.is_unique_local()
-                            || ip.is_loopback()
-                            || ip.is_unicast_link_local()))
-            }
-        }
+        valid_address(address, self.allow_local, self.local_addr.is_ipv6())
     }
 
     fn send(&self, destination: SocketAddr, payload: &Payload) -> io::Result<Option<B256>> {
@@ -435,6 +435,24 @@ impl Discovery {
             destination,
             payload,
         )
+    }
+}
+
+fn valid_address(address: IpAddr, allow_local: bool, listen_ipv6: bool) -> bool {
+    let address = address.to_canonical();
+    if address.is_unspecified() || address.is_multicast() {
+        return false;
+    }
+    match address {
+        IpAddr::V4(ip) => {
+            !ip.is_broadcast()
+                && (allow_local || !(ip.is_private() || ip.is_loopback() || ip.is_link_local()))
+        }
+        IpAddr::V6(ip) => {
+            listen_ipv6
+                && (allow_local
+                    || !(ip.is_unique_local() || ip.is_loopback() || ip.is_unicast_link_local()))
+        }
     }
 }
 

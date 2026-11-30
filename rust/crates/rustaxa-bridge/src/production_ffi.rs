@@ -268,13 +268,13 @@ fn network_peer(status: NetworkPeerStatus) -> ffi::ProductionNetworkPeer {
 
 fn start_production_network(
     application: &BridgeConsensusApplication,
-    settings: ffi::ProductionNetworkStartup,
+    mut settings: ffi::ProductionNetworkStartup,
 ) -> Result<Box<BridgeProductionNetwork>> {
     use std::{net::SocketAddr, time::Duration};
     let owner = application.0.production()?;
     let listen_ip = settings.listen_ip.parse()?;
     let discovery = if settings.discovery_enabled {
-        Some(validator_discovery(&settings, listen_ip)?)
+        Some(validator_discovery(&mut settings, listen_ip)?)
     } else {
         None
     };
@@ -321,11 +321,10 @@ fn start_production_network(
 }
 
 fn validator_discovery(
-    settings: &ffi::ProductionNetworkStartup,
+    settings: &mut ffi::ProductionNetworkStartup,
     listen_ip: std::net::IpAddr,
 ) -> Result<ValidatorDiscovery> {
-    use rustaxa_network::discovery::{DiscoveryEndpoint, DiscoveryPeer};
-    use std::net::ToSocketAddrs;
+    use rustaxa_network::discovery::DiscoverySeed;
     let advertised_ip = if settings.advertised_ip.is_empty() {
         if listen_ip.is_ipv4() {
             std::net::Ipv4Addr::UNSPECIFIED.into()
@@ -335,34 +334,19 @@ fn validator_discovery(
     } else {
         settings.advertised_ip.parse()?
     };
-    let mut seeds = Vec::new();
-    for seed in &settings.boot_peers {
-        match (seed.address.as_str(), seed.port).to_socket_addrs() {
-            Ok(addresses) => {
-                if let Some(address) = addresses
-                    .into_iter()
-                    .find(|address| address.is_ipv4() == listen_ip.is_ipv4())
-                {
-                    seeds.push((
-                        DiscoveryPeer {
-                            node: NodeId::new(seed.peer_id),
-                            endpoint: DiscoveryEndpoint {
-                                address: address.ip(),
-                                udp_port: seed.port,
-                                tcp_port: seed.port,
-                            },
-                        },
-                        seed.trusted,
-                    ));
-                }
-            }
-            Err(error) => eprintln!("Unable to resolve boot peer {}: {error}", seed.address),
-        }
-    }
     Ok(ValidatorDiscovery {
         advertised_ip,
         ideal_peers: usize::from(settings.ideal_peer_count),
-        seeds,
+        seeds: settings
+            .boot_peers
+            .drain(..)
+            .map(|seed| DiscoverySeed {
+                node: NodeId::new(seed.peer_id),
+                address: seed.address,
+                port: seed.port,
+                trusted: seed.trusted,
+            })
+            .collect(),
         trusted: settings
             .trusted_nodes
             .iter()

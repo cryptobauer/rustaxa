@@ -1,9 +1,7 @@
-//! Select and resolve bootstrap peers from the node's chain profiles.
-
-use std::net::{IpAddr, ToSocketAddrs};
+//! Select bootstrap peers from the node's chain profiles.
 
 use anyhow::{Context, Result};
-use rustaxa_network::discovery::{DiscoveryEndpoint, DiscoveryPeer};
+use rustaxa_network::discovery::DiscoverySeed;
 use rustaxa_types::ethereum::NodeId;
 use serde::Deserialize;
 
@@ -38,14 +36,9 @@ fn configured(chain_id: u32) -> Result<Vec<Seed>> {
     Ok(parsed.network.boot_nodes)
 }
 
-/// Resolves configured seeds that the local socket can reach. Skip the local
-/// identity and unavailable DNS entries. A bad configured identity is an error.
-pub(super) fn resolve(
-    chain_id: u32,
-    local_node: NodeId,
-    listen_ip: IpAddr,
-    verbosity: u8,
-) -> Result<Vec<DiscoveryPeer>> {
+/// Returns the configured seed names and identities for one chain. Skip the
+/// local identity. A malformed hexadecimal identity is an error.
+pub(super) fn for_chain(chain_id: u32, local_node: NodeId) -> Result<Vec<DiscoverySeed>> {
     let mut peers = Vec::new();
     for seed in configured(chain_id)? {
         let mut bytes = [0; 64];
@@ -55,28 +48,12 @@ pub(super) fn resolve(
         if node == local_node {
             continue;
         }
-        let address = (seed.ip.as_str(), seed.port)
-            .to_socket_addrs()
-            .ok()
-            .and_then(|mut addresses| {
-                addresses.find(|address| address.is_ipv4() == listen_ip.is_ipv4())
-            });
-        if let Some(address) = address {
-            peers.push(DiscoveryPeer {
-                node,
-                endpoint: DiscoveryEndpoint {
-                    address: address.ip(),
-                    udp_port: address.port(),
-                    tcp_port: address.port(),
-                },
-            });
-        } else if verbosity > 0 {
-            eprintln!(
-                "taraxa-bootnode: no {} address for discovery seed {}",
-                if listen_ip.is_ipv4() { "IPv4" } else { "IPv6" },
-                seed.ip
-            );
-        }
+        peers.push(DiscoverySeed {
+            node,
+            address: seed.ip,
+            port: seed.port,
+            trusted: false,
+        });
     }
     Ok(peers)
 }

@@ -28,6 +28,7 @@ impl Discovery {
     /// Invalid, oversized, and expired datagrams are discarded. Returns local
     /// socket errors. Call regularly to exchange packets and refresh peers.
     pub fn poll(&mut self) -> io::Result<()> {
+        self.poll_seeds();
         let now = Instant::now();
         let unix_time = unix_time()?;
         let mut datagram = [0; MAX_PACKET_SIZE + 1];

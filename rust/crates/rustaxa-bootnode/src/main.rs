@@ -62,12 +62,7 @@ fn print_version() -> Result<()> {
 fn run(options: Options) -> Result<()> {
     let secret = identity::load(options.wallet.as_deref())?;
     let bind_addr = SocketAddr::new(options.listen_ip, options.listen_port);
-    let boot_peers = seeds::resolve(
-        options.chain_id,
-        node_id(&secret),
-        options.listen_ip,
-        options.log_verbosity,
-    )?;
+    let seeds = seeds::for_chain(options.chain_id, node_id(&secret))?;
     let auto_address = match options.listen_ip {
         IpAddr::V4(_) => std::net::Ipv4Addr::UNSPECIFIED.into(),
         IpAddr::V6(_) => std::net::Ipv6Addr::UNSPECIFIED.into(),
@@ -82,10 +77,11 @@ fn run(options: Options) -> Result<()> {
         chain_id: options.chain_id,
         allow_local_discovery: !options.deny_local_discovery,
         max_peers: MAX_DISCOVERY_PEERS,
-        boot_peers,
+        boot_peers: Vec::new(),
         trusted_peers: Vec::new(),
     };
     let mut discovery = Discovery::bind(config, secret)
+        .and_then(|discovery| discovery.with_seed_resolution(seeds, options.log_verbosity > 0))
         .with_context(|| format!("start discovery on {bind_addr}"))?;
 
     let endpoint = discovery.advertised_endpoint().udp_addr();
