@@ -5,24 +5,23 @@ use super::*;
 #[test]
 fn guarded_vote_refusal_precedes_vrf_and_final_chain_reads() {
     use crate::pbft::execution_guard::{PbftExecutionRefusal, tests::Owner};
-    use crate::pbft_vote_generation::PbftVoteGenerationPublicInput;
+    use crate::pbft_vote_generation::{PbftVoteGenerationPublicInput, prepare_pbft_vote_vrf};
     let (service, final_chain) = service_with_test_chain(1, NODE_SECRET);
     let owner = Owner::new(1, usize::MAX);
     let service = service.with_offline_execution_guard(owner.guard()).unwrap();
-    let request = PbftVoteVrfRequest {
-        input: PbftVoteGenerationPublicInput {
-            wallet_index: 0,
-            block_hash: owner.request.snapshot().link().block_hash,
-            vote_type: PbftVoteType::Soft,
-            period: 10,
-            round: 1,
-            step: 2,
-            voter: H160::zero(),
-            voter_public_key: [0; 64],
-            vrf_public_key: [0; 32],
-        },
-        message: vec![],
-    };
+    let wallet = proposer_sortition_request(NODE_SECRET, 10, 1, 1);
+    let request = prepare_pbft_vote_vrf(PbftVoteGenerationPublicInput {
+        wallet_index: 0,
+        block_hash: owner.request.snapshot().link().block_hash,
+        vote_type: PbftVoteType::Soft,
+        period: 10,
+        round: 1,
+        step: 2,
+        voter: wallet.expected_voter,
+        voter_public_key: wallet.voter_public_key,
+        vrf_public_key: wallet.expected_vrf_public_key,
+    })
+    .unwrap();
     let before = service.manager_state().state.snapshot();
     let refusal = service
         .prepare_state_vote_signing_guarded(

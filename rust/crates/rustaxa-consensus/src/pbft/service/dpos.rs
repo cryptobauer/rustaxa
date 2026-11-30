@@ -16,24 +16,22 @@ impl PbftService {
     ) -> Result<PbftProposerSortitionResult> {
         let request = prepare_and_validate_pbft_proposer_sortition_request(request)?;
         let dpos_period = request
-            .request
-            .pbft_period
+            .pbft_period()
             .checked_sub(1)
             .ok_or_else(|| anyhow::anyhow!("PBFT_PROPOSER_SORTITION_PERIOD_UNDERFLOW"))?;
 
-        let voter_dpos_vote_count = match final_chain
-            .pbft_dpos_eligible_vote_count(dpos_period, request.request.expected_voter.0)
-        {
-            Ok(Some(votes)) => votes,
-            Ok(None) => {
-                return Ok(PbftProposerSortitionResult::rejected(
-                    crate::pbft_vote_validation::PbftProposerSortitionStatus::FutureDposState,
-                ));
-            }
-            Err(err) => {
-                anyhow::bail!("PBFT_FINAL_CHAIN_ADDRESS_FACT_UNAVAILABLE: {err}")
-            }
-        };
+        let voter_dpos_vote_count =
+            match final_chain.pbft_dpos_eligible_vote_count(dpos_period, request.voter().0) {
+                Ok(Some(votes)) => votes,
+                Ok(None) => {
+                    return Ok(PbftProposerSortitionResult::rejected(
+                        crate::pbft_vote_validation::PbftProposerSortitionStatus::FutureDposState,
+                    ));
+                }
+                Err(err) => {
+                    anyhow::bail!("PBFT_FINAL_CHAIN_ADDRESS_FACT_UNAVAILABLE: {err}")
+                }
+            };
 
         if voter_dpos_vote_count == 0 {
             return Ok(PbftProposerSortitionResult::rejected(
@@ -72,12 +70,11 @@ impl PbftService {
             .try_into()
             .map_err(|_| anyhow::anyhow!("PBFT_PROPOSER_SORTITION_INVALID_VRF_PROOF_LENGTH"))?;
         let dpos_period = request
-            .input
-            .pbft_period
+            .pbft_period()
             .checked_sub(1)
             .ok_or_else(|| anyhow::anyhow!("PBFT_PROPOSER_SORTITION_PERIOD_UNDERFLOW"))?;
         let voter = final_chain
-            .pbft_dpos_eligible_vote_count(dpos_period, request.input.voter.0)?
+            .pbft_dpos_eligible_vote_count(dpos_period, request.voter().0)?
             .ok_or_else(|| anyhow::anyhow!("PBFT_FINAL_CHAIN_ADDRESS_FACT_FUTURE_PERIOD"))?;
         let total = if voter == 0 {
             0

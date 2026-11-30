@@ -1,6 +1,8 @@
 //! Generate and sign canonical PBFT votes from supplied wallet and stake facts.
 //! The staged API accepts a VRF proof and signature from the caller.
 
+use std::fmt;
+
 use anyhow::{Context, Result, anyhow};
 use ethereum_types::{H160, H256};
 use k256::ecdsa::SigningKey;
@@ -11,16 +13,15 @@ use rustaxa_vdf::vrf::{
 
 use super::PbftVoteType;
 use super::validation::{
-    calculate_pbft_vote_weight, legacy_pbft_vote_signed_hash, legacy_pbft_vote_signing_hash,
-    legacy_vrf_message_rlp, pbft_vote_sortition_threshold,
+    calculate_pbft_vote_weight, legacy_pbft_vote_rlp, legacy_pbft_vote_signed_hash,
+    legacy_pbft_vote_signing_hash, legacy_vrf_message_rlp, pbft_vote_sortition_threshold,
 };
-use rustaxa_types::keccak256;
+use rustaxa_types::{address_from_public_key, keccak256, recover_public_key};
 
 /// Status for a local PBFT vote generation attempt.
 ///
-/// Statuses are returned in the generation result instead of bridge errors for
-/// expected consensus outcomes such as zero local stake or zero sortition
-/// weight. Bridge/internal errors remain reserved for malformed call shapes.
+/// The result records expected outcomes, including zero stake and zero sortition
+/// weight. Cryptographic failures and invalid stake facts return an error.
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
 pub enum PbftVoteGenerationStatus {
     /// The vote payload was generated and accepted.
@@ -40,7 +41,7 @@ pub enum PbftVoteGenerationStatus {
 }
 
 impl PbftVoteGenerationStatus {
-    /// Stable numeric status used by the CXX bridge.
+    /// Returns the stable numeric status.
     #[must_use]
     pub const fn as_u8(self) -> u8 {
         match self {
@@ -57,13 +58,10 @@ impl PbftVoteGenerationStatus {
 
 /// Caller-supplied facts for local PBFT vote generation.
 ///
-/// Inputs:
-/// - `block_hash`, `vote_type`, `period`, `round`, and `step` define the vote.
-/// - `node_secret` signs `PbftVote::sha3(false)`.
-/// - `vrf_secret` creates the PBFT sortition proof for `[period, round, step]`.
-/// - Expected voter/VRF public facts let Rust catch wallet mismatch before
-///   returning a payload to the C++ sidecar layer.
-#[derive(Debug, Clone, Eq, PartialEq)]
+/// The node key signs the block hash and the encoded sortition. The VRF key
+/// proves the period, round, and step. Generation checks both wallet identities.
+/// Debug output omits both secrets.
+#[derive(Clone, Eq, PartialEq)]
 pub struct PbftVoteGenerationInput {
     pub block_hash: H256,
     pub vote_type: PbftVoteType,
@@ -74,6 +72,21 @@ pub struct PbftVoteGenerationInput {
     pub vrf_secret: [u8; VRF_SECRET_KEY_BYTES],
     pub expected_voter: H160,
     pub expected_vrf_public_key: [u8; VRF_PUBLIC_KEY_BYTES],
+}
+
+impl fmt::Debug for PbftVoteGenerationInput {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("PbftVoteGenerationInput")
+            .field("block_hash", &self.block_hash)
+            .field("vote_type", &self.vote_type)
+            .field("period", &self.period)
+            .field("round", &self.round)
+            .field("step", &self.step)
+            .field("expected_voter", &self.expected_voter)
+            .field("expected_vrf_public_key", &self.expected_vrf_public_key)
+            .finish_non_exhaustive()
+    }
 }
 
 /// Secret-free identity and consensus coordinates for staged vote generation.
@@ -97,20 +110,39 @@ pub struct PbftVoteGenerationPublicInput {
 /// First staged request containing the exact message the host must prove.
 #[derive(Debug, Clone, Eq, PartialEq)]
 pub struct PbftVoteVrfRequest {
-    pub input: PbftVoteGenerationPublicInput,
-    pub message: Vec<u8>,
+    input: PbftVoteGenerationPublicInput,
+    message: Vec<u8>,
 }
 
-/// Secret-free signing stage produced after native VRF verification/sortition.
+impl PbftVoteVrfRequest {
+    /// Returns the identity and vote coordinates used to prepare the message.
+    pub fn input(&self) -> &PbftVoteGenerationPublicInput {
+        &self.input
+    }
+
+    /// Returns the RLP message for the host VRF operation.
+    pub fn message(&self) -> &[u8] {
+        &self.message
+    }
+}
+
+/// Verified sortition facts and the digest for the host signature.
+/// Preparation returns this request only for a selected vote with positive weight.
 #[derive(Debug, Clone, Eq, PartialEq)]
 pub struct PbftVoteSigningRequest {
-    pub input: PbftVoteGenerationPublicInput,
-    pub vrf_proof: [u8; VRF_PROOF_BYTES],
-    pub vrf_output: [u8; VRF_OUTPUT_BYTES],
-    pub signing_hash: H256,
-    pub has_weight: bool,
-    pub weight: u64,
+    input: PbftVoteGenerationPublicInput,
+    vrf_proof: [u8; VRF_PROOF_BYTES],
+    vrf_output: [u8; VRF_OUTPUT_BYTES],
+    signing_hash: H256,
+    weight: u64,
     vrf_sortition_rlp: Vec<u8>,
+}
+
+impl PbftVoteSigningRequest {
+    /// Returns the digest that the selected voter must sign.
+    pub fn signing_hash(&self) -> H256 {
+        self.signing_hash
+    }
 }
 
 /// Optional DPoS facts required when generating a weighted storage payload.
@@ -124,6 +156,29 @@ pub struct PbftVoteWeightFacts {
     pub total_dpos_vote_count: u64,
     pub committee_size: u64,
     pub number_of_proposers: u64,
+}
+
+impl PbftVoteWeightFacts {
+    fn vote_weight(
+        self,
+        vote_type: PbftVoteType,
+        output: &[u8; VRF_OUTPUT_BYTES],
+        voter_key: &[u8; 64],
+    ) -> Result<u64> {
+        let threshold = pbft_vote_sortition_threshold(
+            self.total_dpos_vote_count,
+            vote_type,
+            self.committee_size,
+            self.number_of_proposers,
+        )?;
+        calculate_pbft_vote_weight(
+            self.voter_dpos_vote_count,
+            self.total_dpos_vote_count,
+            threshold,
+            output,
+            voter_key,
+        )
+    }
 }
 
 /// Canonical Rust-generated PBFT vote payload and derived facts.
@@ -153,11 +208,20 @@ pub struct PbftGeneratedVote {
     pub vote_rlp: Vec<u8>,
 }
 
+impl PbftGeneratedVote {
+    fn reject_weight(mut self, status: PbftVoteGenerationStatus, error_code: &'static str) -> Self {
+        self.status = status;
+        self.error_code = error_code;
+        self.accepted = false;
+        self.vote_rlp = Vec::new();
+        self
+    }
+}
+
 /// Generates a signed canonical PBFT vote without embedded weight.
 ///
-/// This is side-effect free. Invalid consensus inputs are returned as
-/// non-accepted statuses; malformed cryptographic secret shapes are bridge
-/// errors because they indicate caller misuse of the API.
+/// An invalid vote type or wallet mismatch returns a rejected vote.
+/// A cryptographic failure returns an error.
 pub fn generate_pbft_vote(input: PbftVoteGenerationInput) -> Result<PbftGeneratedVote> {
     generate_pbft_vote_inner(input, None)
 }
@@ -209,16 +273,8 @@ pub fn prepare_pbft_vote_signing(
     if facts.voter_dpos_vote_count == 0 || facts.total_dpos_vote_count == 0 {
         return Ok(None);
     }
-    let threshold = pbft_vote_sortition_threshold(
-        facts.total_dpos_vote_count,
+    let weight = facts.vote_weight(
         request.input.vote_type,
-        facts.committee_size,
-        facts.number_of_proposers,
-    )?;
-    let weight = calculate_pbft_vote_weight(
-        facts.voter_dpos_vote_count,
-        facts.total_dpos_vote_count,
-        threshold,
         &vrf_output,
         &request.input.voter_public_key,
     )?;
@@ -237,7 +293,6 @@ pub fn prepare_pbft_vote_signing(
         vrf_proof,
         vrf_output,
         signing_hash,
-        has_weight: true,
         weight,
         vrf_sortition_rlp,
     }))
@@ -254,26 +309,27 @@ pub fn complete_pbft_vote_signing(
     let signature: [u8; 65] = signature
         .try_into()
         .map_err(|_| anyhow!("PBFT_VOTE_GENERATION_INVALID_SIGNATURE_LENGTH"))?;
+    anyhow::ensure!(
+        recover_public_key(&signature, &request.signing_hash)
+            == Some(request.input.voter_public_key),
+        "PBFT_VOTE_GENERATION_SIGNATURE_IDENTITY_MISMATCH"
+    );
+    let vote_hash = legacy_pbft_vote_signed_hash(
+        request.input.block_hash,
+        &request.vrf_sortition_rlp,
+        &signature,
+    );
     let vote_rlp = legacy_pbft_vote_rlp(
         request.input.block_hash,
         &request.vrf_sortition_rlp,
         &signature,
-        request.has_weight,
-        request.weight,
-    );
-    let inspection = super::validation::inspect_canonical_pbft_vote(&vote_rlp)?;
-    anyhow::ensure!(
-        inspection.signature_valid
-            && inspection.recovered_public_key == request.input.voter_public_key
-            && inspection.recovered_voter == request.input.voter
-            && inspection.signing_hash == request.signing_hash,
-        "PBFT_VOTE_GENERATION_SIGNATURE_IDENTITY_MISMATCH"
+        Some(request.weight),
     );
     Ok(PbftGeneratedVote {
         status: PbftVoteGenerationStatus::Generated,
         error_code: "",
         accepted: true,
-        vote_hash: inspection.vote_hash,
+        vote_hash,
         signing_hash: request.signing_hash,
         block_hash: request.input.block_hash,
         voter: request.input.voter,
@@ -285,7 +341,7 @@ pub fn complete_pbft_vote_signing(
         round: request.input.round,
         step: request.input.step,
         vote_type: request.input.vote_type,
-        has_weight: request.has_weight,
+        has_weight: true,
         weight: request.weight,
         vote_rlp,
     })
@@ -334,75 +390,12 @@ fn generate_pbft_vote_inner(
         legacy_vrf_sortition_rlp(input.period, input.round, input.step, &vrf_proof);
     let signing_hash = legacy_pbft_vote_signing_hash(input.block_hash, &vrf_sortition_rlp);
     let signature = sign_hash(&signing_key, signing_hash)?;
-    let vote_hash = legacy_pbft_vote_signed_hash(input.block_hash, &vrf_sortition_rlp, &signature);
-
-    let (has_weight, weight) = if let Some(facts) = weight_facts {
-        if facts.voter_dpos_vote_count == 0 {
-            return Ok(rejected_with_facts(
-                PbftVoteGenerationStatus::ZeroStake,
-                "PBFT_VOTE_GENERATION_ZERO_STAKE",
-                input,
-                voter,
-                voter_public_key,
-                vrf_public_key,
-                vrf_proof,
-                vrf_output,
-                signing_hash,
-                vote_hash,
-            ));
-        }
-        if facts.total_dpos_vote_count == 0 {
-            return Ok(rejected_with_facts(
-                PbftVoteGenerationStatus::ZeroTotalDpos,
-                "PBFT_VOTE_GENERATION_ZERO_TOTAL_DPOS",
-                input,
-                voter,
-                voter_public_key,
-                vrf_public_key,
-                vrf_proof,
-                vrf_output,
-                signing_hash,
-                vote_hash,
-            ));
-        }
-
-        let threshold = pbft_vote_sortition_threshold(
-            facts.total_dpos_vote_count,
-            input.vote_type,
-            facts.committee_size,
-            facts.number_of_proposers,
-        )?;
-        let weight = calculate_pbft_vote_weight(
-            facts.voter_dpos_vote_count,
-            facts.total_dpos_vote_count,
-            threshold,
-            &vrf_output,
-            &voter_public_key,
-        )?;
-        if weight == 0 {
-            return Ok(rejected_with_facts(
-                PbftVoteGenerationStatus::ZeroWeight,
-                "PBFT_VOTE_GENERATION_ZERO_WEIGHT",
-                input,
-                voter,
-                voter_public_key,
-                vrf_public_key,
-                vrf_proof,
-                vrf_output,
-                signing_hash,
-                vote_hash,
-            ));
-        }
-        (true, weight)
-    } else {
-        (false, 0)
-    };
-
-    Ok(PbftGeneratedVote {
+    let signed_rlp = legacy_pbft_vote_rlp(input.block_hash, &vrf_sortition_rlp, &signature, None);
+    let mut vote = PbftGeneratedVote {
         status: PbftVoteGenerationStatus::Generated,
         error_code: "",
         accepted: true,
-        vote_hash,
+        vote_hash: keccak256(&signed_rlp),
         signing_hash,
         block_hash: input.block_hash,
         voter,
@@ -414,16 +407,41 @@ fn generate_pbft_vote_inner(
         round: input.round,
         step: input.step,
         vote_type: input.vote_type,
-        has_weight,
-        weight,
-        vote_rlp: legacy_pbft_vote_rlp(
-            input.block_hash,
-            &vrf_sortition_rlp,
-            &signature,
-            has_weight,
-            weight,
-        ),
-    })
+        has_weight: false,
+        weight: 0,
+        vote_rlp: signed_rlp,
+    };
+    let Some(facts) = weight_facts else {
+        return Ok(vote);
+    };
+    if facts.voter_dpos_vote_count == 0 {
+        return Ok(vote.reject_weight(
+            PbftVoteGenerationStatus::ZeroStake,
+            "PBFT_VOTE_GENERATION_ZERO_STAKE",
+        ));
+    }
+    if facts.total_dpos_vote_count == 0 {
+        return Ok(vote.reject_weight(
+            PbftVoteGenerationStatus::ZeroTotalDpos,
+            "PBFT_VOTE_GENERATION_ZERO_TOTAL_DPOS",
+        ));
+    }
+    let weight = facts.vote_weight(input.vote_type, &vrf_output, &voter_public_key)?;
+    if weight == 0 {
+        return Ok(vote.reject_weight(
+            PbftVoteGenerationStatus::ZeroWeight,
+            "PBFT_VOTE_GENERATION_ZERO_WEIGHT",
+        ));
+    }
+    vote.has_weight = true;
+    vote.weight = weight;
+    vote.vote_rlp = legacy_pbft_vote_rlp(
+        input.block_hash,
+        &vrf_sortition_rlp,
+        &signature,
+        Some(weight),
+    );
+    Ok(vote)
 }
 
 fn rejected(
@@ -431,45 +449,18 @@ fn rejected(
     error_code: &'static str,
     input: PbftVoteGenerationInput,
 ) -> PbftGeneratedVote {
-    rejected_with_facts(
-        status,
-        error_code,
-        input,
-        H160::zero(),
-        [0; 64],
-        [0; VRF_PUBLIC_KEY_BYTES],
-        [0; VRF_PROOF_BYTES],
-        [0; VRF_OUTPUT_BYTES],
-        H256::zero(),
-        H256::zero(),
-    )
-}
-
-#[allow(clippy::too_many_arguments)]
-fn rejected_with_facts(
-    status: PbftVoteGenerationStatus,
-    error_code: &'static str,
-    input: PbftVoteGenerationInput,
-    voter: H160,
-    voter_public_key: [u8; 64],
-    vrf_public_key: [u8; VRF_PUBLIC_KEY_BYTES],
-    vrf_proof: [u8; VRF_PROOF_BYTES],
-    vrf_output: [u8; VRF_OUTPUT_BYTES],
-    signing_hash: H256,
-    vote_hash: H256,
-) -> PbftGeneratedVote {
     PbftGeneratedVote {
         status,
         error_code,
         accepted: false,
-        vote_hash,
-        signing_hash,
+        vote_hash: H256::zero(),
+        signing_hash: H256::zero(),
         block_hash: input.block_hash,
-        voter,
-        voter_public_key,
-        vrf_public_key,
-        vrf_proof,
-        vrf_output,
+        voter: H160::zero(),
+        voter_public_key: [0; 64],
+        vrf_public_key: [0; VRF_PUBLIC_KEY_BYTES],
+        vrf_proof: [0; VRF_PROOF_BYTES],
+        vrf_output: [0; VRF_OUTPUT_BYTES],
         period: input.period,
         round: input.round,
         step: input.step,
@@ -494,23 +485,6 @@ fn legacy_vrf_sortition_rlp(
     stream.out().to_vec()
 }
 
-fn legacy_pbft_vote_rlp(
-    block_hash: H256,
-    vrf_sortition_rlp: &[u8],
-    signature: &[u8; 65],
-    has_weight: bool,
-    weight: u64,
-) -> Vec<u8> {
-    let mut stream = RlpStream::new_list(if has_weight { 4 } else { 3 });
-    stream.append(&block_hash);
-    stream.append(&vrf_sortition_rlp);
-    stream.append(&signature.as_slice());
-    if has_weight {
-        stream.append(&weight);
-    }
-    stream.out().to_vec()
-}
-
 fn sign_hash(signing_key: &SigningKey, signing_hash: H256) -> Result<[u8; 65]> {
     let (signature, recovery_id) = signing_key
         .sign_prehash_recoverable(signing_hash.as_bytes())
@@ -527,11 +501,6 @@ fn public_key_from_signing_key(signing_key: &SigningKey) -> [u8; 64] {
     let mut out = [0_u8; 64];
     out.copy_from_slice(&encoded.as_bytes()[1..]);
     out
-}
-
-fn address_from_public_key(public_key: &[u8; 64]) -> H160 {
-    let public_key_hash = keccak256(public_key);
-    H160::from_slice(&public_key_hash.as_bytes()[12..])
 }
 
 #[cfg(test)]

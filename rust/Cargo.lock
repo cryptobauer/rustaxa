@@ -3820,12 +3820,13 @@ name = "rustaxa-pbft-voting"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "cc",
  "ethereum-types",
+ "gmp-mpfr-sys",
  "k256",
  "rlp 0.6.1",
  "rustaxa-types",
  "rustaxa-vdf",
- "tiny-keccak",
 ]
 
 [[package]]

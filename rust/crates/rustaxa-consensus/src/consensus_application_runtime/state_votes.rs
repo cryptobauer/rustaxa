@@ -16,12 +16,12 @@ impl ConsensusApplicationRuntime {
         vrf: PbftVoteVrfRequest,
         signer: &S,
     ) -> Result<Option<PbftGeneratedVote>> {
-        let wallet_index = vrf.input.wallet_index;
+        let wallet_index = vrf.input().wallet_index;
         let effect_id = self.next_effect_in_scope(generation)?;
         let report = signer.prove_vrf(&ConsensusVrfRequest {
             effect_id,
             wallet_index,
-            message: vrf.message.clone(),
+            message: vrf.message().to_vec(),
         })?;
         self.validate_report_in_scope(effect_id, report.effect_id)?;
         let proof = Self::checked_vrf_report(report)?;
@@ -32,7 +32,7 @@ impl ConsensusApplicationRuntime {
         let report = signer.sign_digest(&ConsensusSignRequest {
             effect_id,
             wallet_index,
-            digest: signing.signing_hash.0,
+            digest: signing.signing_hash().0,
         })?;
         self.validate_report_in_scope(effect_id, report.effect_id)?;
         Ok(Some(complete_pbft_vote_signing(

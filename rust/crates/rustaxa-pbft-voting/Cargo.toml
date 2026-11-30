@@ -5,11 +5,12 @@ edition = "2024"
 
 [dependencies]
 anyhow = "1.0.100"
-ethereum-types = { version = "0.16.0", features = ["rlp"] }
-k256 = { version = "0.13", features = ["ecdsa"] }
+ethereum-types = { version = "0.16.0", default-features = false, features = ["rlp", "std"] }
+k256 = { version = "0.13", default-features = false, features = ["ecdsa", "precomputed-tables", "std"] }
 rlp = "0.6"
 rustaxa-types = { path = "../rustaxa-types" }
 rustaxa-vdf = { path = "../rustaxa-vdf" }
+gmp-mpfr-sys = { version = "1", default-features = false, features = ["mpfr"] }
 
-[dev-dependencies]
-tiny-keccak = { version = "2.0", features = ["keccak"] }
+[build-dependencies]
+cc = "1"

@@ -22,13 +22,25 @@ pub fn keccak256(bytes: &[u8]) -> H256 {
 /// from 0 through 3. Returns `None` for high-s signatures, invalid scalars,
 /// invalid recovery IDs, or failed public key recovery.
 pub fn recover_address(signature: &[u8; 65], digest: &H256) -> Option<H160> {
+    recover_public_key(signature, digest).map(|key| address_from_public_key(&key))
+}
+
+/// Recovers the uncompressed secp256k1 key without its SEC1 prefix.
+///
+/// Uses the same signature format and rejection rules as [`recover_address`].
+pub fn recover_public_key(signature: &[u8; 65], digest: &H256) -> Option<[u8; 64]> {
     let recovery_id = RecoveryId::try_from(signature[64]).ok()?;
     let signature = Signature::try_from(&signature[..64]).ok()?;
     let public_key =
         VerifyingKey::recover_from_prehash(digest.as_bytes(), &signature, recovery_id).ok()?;
     let uncompressed = public_key.to_encoded_point(false);
-    let public_key_hash = keccak256(&uncompressed.as_bytes()[1..]);
-    Some(H160::from_slice(&public_key_hash.as_bytes()[12..]))
+    uncompressed.as_bytes()[1..].try_into().ok()
+}
+
+/// Derives the Ethereum address from the 64 coordinate bytes of an uncompressed key.
+pub fn address_from_public_key(public_key: &[u8; 64]) -> H160 {
+    let hash = keccak256(public_key);
+    H160::from_slice(&hash.as_bytes()[12..])
 }
 
 #[cfg(test)]

@@ -2,101 +2,158 @@
 
 use super::*;
 
-/// Inspects canonical legacy PBFT vote bytes without external state access.
-///
-/// Malformed peer-controlled payloads and invalid signatures are returned as
-/// inspection statuses rather than errors. The only `Err` cases are internal
-/// invariants that would indicate a code bug in the inspection implementation.
+/// Inspects a legacy PBFT vote and recovers its signer without external state.
+/// Malformed data and invalid signatures return distinct inspection statuses.
 pub fn inspect_canonical_pbft_vote(vote_rlp: &[u8]) -> Result<PbftCanonicalVoteInspection> {
-    match decode_canonical_pbft_vote(vote_rlp) {
-        Ok(decoded) => Ok(decoded),
-        Err(_) => Ok(PbftCanonicalVoteInspection {
-            status: PbftCanonicalVoteInspectionStatus::MalformedRlp,
-            error_code: "PBFT_CANONICAL_VOTE_MALFORMED_RLP",
-            vote_hash: H256::zero(),
-            signing_hash: H256::zero(),
-            block_hash: H256::zero(),
-            period: 0,
-            round: 0,
-            step: 0,
-            vote_type: PbftVoteType::Invalid,
-            recovered_public_key: [0; RECOVERED_PUBLIC_KEY_BYTES],
-            recovered_voter: H160::zero(),
-            signature_valid: false,
-            vrf_proof: [0; VRF_PROOF_BYTES],
-            has_embedded_weight: false,
-            embedded_weight: 0,
-        }),
+    Ok(match inspect_signed_vote_fields(vote_rlp) {
+        Ok(fields) => fields.inspection,
+        Err(_) => malformed_inspection(),
+    })
+}
+
+fn malformed_inspection() -> PbftCanonicalVoteInspection {
+    PbftCanonicalVoteInspection {
+        status: PbftCanonicalVoteInspectionStatus::MalformedRlp,
+        error_code: "PBFT_CANONICAL_VOTE_MALFORMED_RLP",
+        vote_hash: H256::zero(),
+        signing_hash: H256::zero(),
+        block_hash: H256::zero(),
+        period: 0,
+        round: 0,
+        step: 0,
+        vote_type: PbftVoteType::Invalid,
+        recovered_public_key: [0; RECOVERED_PUBLIC_KEY_BYTES],
+        recovered_voter: H160::zero(),
+        signature_valid: false,
+        vrf_proof: [0; VRF_PROOF_BYTES],
+        has_embedded_weight: false,
+        embedded_weight: 0,
     }
 }
 
-fn decode_canonical_pbft_vote(vote_rlp: &[u8]) -> Result<PbftCanonicalVoteInspection> {
+/// Carries the original signed fields alongside their inspection for payload encoders.
+pub(crate) struct InspectedSignedVoteFields<'a> {
+    pub(crate) inspection: PbftCanonicalVoteInspection,
+    pub(crate) vrf_sortition_rlp: &'a [u8],
+    pub(crate) signature: &'a [u8; SIGNATURE_BYTES],
+}
+
+/// Returns a payload error for an invalid outer field. Invalid nested sortition
+/// or weight produces a malformed inspection, as required by the payload builders.
+pub(crate) fn inspect_signed_vote_fields(vote_rlp: &[u8]) -> Result<InspectedSignedVoteFields<'_>> {
+    let fields = decode_vote_for_bundle(vote_rlp)?;
+    let inspection = if fields.well_formed {
+        fields.inspect_signature()
+    } else {
+        malformed_inspection()
+    };
+    Ok(InspectedSignedVoteFields {
+        inspection,
+        vrf_sortition_rlp: fields.vrf_sortition_rlp,
+        signature: fields.signature,
+    })
+}
+
+/// Decoded payload fields used by bundle encoders. The signed hash excludes weight.
+/// These fields contain no claim about signature validity.
+pub(crate) struct BundleVoteFields<'a> {
+    pub(crate) vote_hash: H256,
+    pub(crate) block_hash: H256,
+    pub(crate) period: u64,
+    pub(crate) round: u64,
+    pub(crate) step: u64,
+    pub(crate) vrf_proof: [u8; VRF_PROOF_BYTES],
+    pub(crate) embedded_weight: Option<u64>,
+    pub(crate) signature: &'a [u8; SIGNATURE_BYTES],
+    vrf_sortition_rlp: &'a [u8],
+    well_formed: bool,
+}
+
+/// Decodes signed fields and computes the bundle key without recovering a signer.
+/// Invalid outer fields return payload errors. Legacy bundle checks see zero
+/// metadata and an absent weight for invalid nested sortition or weight.
+pub(crate) fn decode_vote_for_bundle(vote_rlp: &[u8]) -> Result<BundleVoteFields<'_>> {
     let vote = Rlp::new(vote_rlp);
     let item_count = vote.item_count()?;
     ensure!(
         item_count == 3 || item_count == 4,
-        "PBFT vote RLP must contain block_hash, vrf_sortition, signature and optional weight"
+        "PBFT vote payload must contain block_hash, vrf_sortition, signature and optional weight"
     );
-
-    let block_hash: H256 = vote.val_at(0)?;
-    let vrf_sortition_rlp = vote.val_at::<Vec<u8>>(1)?;
-    let signature = vote.val_at::<Vec<u8>>(2)?;
-    ensure!(
-        signature.len() == SIGNATURE_BYTES,
-        "PBFT vote signature must be exactly {SIGNATURE_BYTES} bytes"
-    );
-    let signature: [u8; SIGNATURE_BYTES] = signature
-        .try_into()
-        .map_err(|_| anyhow!("PBFT vote signature length checked above"))?;
-
-    let sortition = decode_legacy_vrf_sortition(&vrf_sortition_rlp)?;
-    let signing_hash = legacy_pbft_vote_signing_hash(block_hash, &vrf_sortition_rlp);
-    let vote_hash = legacy_pbft_vote_signed_hash(block_hash, &vrf_sortition_rlp, &signature);
-    let embedded_weight = if item_count == 4 {
-        Some(vote.val_at(3)?)
-    } else {
-        None
+    let block_hash = vote.val_at(0)?;
+    let vrf_sortition_rlp = byte_string(&vote.at(1)?)?;
+    let signature = byte_string(&vote.at(2)?)?.try_into().map_err(|_| {
+        anyhow!("PBFT vote payload signature must be exactly {SIGNATURE_BYTES} bytes")
+    })?;
+    let sortition = decode_legacy_vrf_sortition(vrf_sortition_rlp);
+    let weight = (item_count == 4).then(|| vote.val_at(3)).transpose();
+    let mut fields = BundleVoteFields {
+        vote_hash: H256::zero(),
+        block_hash: H256::zero(),
+        period: 0,
+        round: 0,
+        step: 0,
+        vrf_proof: [0; VRF_PROOF_BYTES],
+        embedded_weight: None,
+        signature,
+        vrf_sortition_rlp,
+        well_formed: false,
     };
+    if let (Ok(sortition), Ok(weight)) = (sortition, weight) {
+        fields.vote_hash = legacy_pbft_vote_signed_hash(block_hash, vrf_sortition_rlp, signature);
+        fields.block_hash = block_hash;
+        fields.period = sortition.period;
+        fields.round = sortition.round;
+        fields.step = sortition.step;
+        fields.vrf_proof = sortition.proof;
+        fields.embedded_weight = weight;
+        fields.well_formed = true;
+    }
+    Ok(fields)
+}
 
-    let Some((recovered_public_key, recovered_voter)) =
-        recover_vote_public_key_and_address(&signing_hash, &signature)
-    else {
-        return Ok(PbftCanonicalVoteInspection {
-            status: PbftCanonicalVoteInspectionStatus::InvalidSignature,
-            error_code: "PBFT_CANONICAL_VOTE_INVALID_SIGNATURE",
-            vote_hash,
+fn byte_string<'a>(item: &Rlp<'a>) -> Result<&'a [u8], rlp::DecoderError> {
+    // data() also accepts lists and redundant single-byte headers. Apply the
+    // same scalar checks as Vec<u8>::decode before borrowing the payload.
+    item.decoder().decode_value(|_| Ok(()))?;
+    item.data()
+}
+
+impl BundleVoteFields<'_> {
+    fn inspect_signature(&self) -> PbftCanonicalVoteInspection {
+        let signing_hash = legacy_pbft_vote_signing_hash(self.block_hash, self.vrf_sortition_rlp);
+        let recovered = rustaxa_types::recover_public_key(self.signature, &signing_hash);
+        let (status, error_code, recovered_public_key, recovered_voter) = match recovered {
+            Some(key) => (
+                PbftCanonicalVoteInspectionStatus::Valid,
+                "",
+                key,
+                rustaxa_types::address_from_public_key(&key),
+            ),
+            None => (
+                PbftCanonicalVoteInspectionStatus::InvalidSignature,
+                "PBFT_CANONICAL_VOTE_INVALID_SIGNATURE",
+                [0; RECOVERED_PUBLIC_KEY_BYTES],
+                H160::zero(),
+            ),
+        };
+        PbftCanonicalVoteInspection {
+            status,
+            error_code,
+            vote_hash: self.vote_hash,
             signing_hash,
-            block_hash,
-            period: sortition.period,
-            round: sortition.round,
-            step: sortition.step,
-            vote_type: sortition.vote_type,
-            recovered_public_key: [0; RECOVERED_PUBLIC_KEY_BYTES],
-            recovered_voter: H160::zero(),
-            signature_valid: false,
-            vrf_proof: sortition.proof,
-            has_embedded_weight: embedded_weight.is_some(),
-            embedded_weight: embedded_weight.unwrap_or_default(),
-        });
-    };
-
-    Ok(PbftCanonicalVoteInspection {
-        status: PbftCanonicalVoteInspectionStatus::Valid,
-        error_code: "",
-        vote_hash,
-        signing_hash,
-        block_hash,
-        period: sortition.period,
-        round: sortition.round,
-        step: sortition.step,
-        vote_type: sortition.vote_type,
-        recovered_public_key,
-        recovered_voter,
-        signature_valid: true,
-        vrf_proof: sortition.proof,
-        has_embedded_weight: embedded_weight.is_some(),
-        embedded_weight: embedded_weight.unwrap_or_default(),
-    })
+            block_hash: self.block_hash,
+            period: self.period,
+            round: self.round,
+            step: self.step,
+            vote_type: PbftVoteType::from_step(self.step),
+            recovered_public_key,
+            recovered_voter,
+            signature_valid: recovered.is_some(),
+            vrf_proof: self.vrf_proof,
+            has_embedded_weight: self.embedded_weight.is_some(),
+            embedded_weight: self.embedded_weight.unwrap_or_default(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
@@ -104,7 +161,6 @@ struct LegacyVrfSortition {
     period: u64,
     round: u64,
     step: u64,
-    vote_type: PbftVoteType,
     proof: [u8; VRF_PROOF_BYTES],
 }
 
@@ -118,20 +174,15 @@ fn decode_legacy_vrf_sortition(vrf_sortition_rlp: &[u8]) -> Result<LegacyVrfSort
     let period = sortition.val_at(0)?;
     let round = sortition.val_at(1)?;
     let step = sortition.val_at(2)?;
-    let proof = sortition.val_at::<Vec<u8>>(3)?;
-    ensure!(
-        proof.len() == VRF_PROOF_BYTES,
-        "PBFT VRF proof must be exactly {VRF_PROOF_BYTES} bytes"
-    );
+    let proof = byte_string(&sortition.at(3)?)?
+        .try_into()
+        .map_err(|_| anyhow!("PBFT VRF proof must be exactly {VRF_PROOF_BYTES} bytes"))?;
 
     Ok(LegacyVrfSortition {
         period,
         round,
         step,
-        vote_type: PbftVoteType::from_step(step),
-        proof: proof
-            .try_into()
-            .map_err(|_| anyhow!("PBFT VRF proof length checked above"))?,
+        proof,
     })
 }
 
@@ -156,11 +207,36 @@ pub(crate) fn legacy_pbft_vote_signed_hash(
     vrf_sortition_rlp: &[u8],
     signature: &[u8; SIGNATURE_BYTES],
 ) -> H256 {
-    let mut stream = RlpStream::new_list(3);
+    keccak256(&signed_vote_stream(block_hash, vrf_sortition_rlp, signature, None).out())
+}
+
+/// Encodes the signed vote for transport, or with its weight for persistence.
+/// The sortition bytes are embedded unchanged in an RLP byte string.
+pub(crate) fn legacy_pbft_vote_rlp(
+    block_hash: H256,
+    vrf_sortition_rlp: &[u8],
+    signature: &[u8; SIGNATURE_BYTES],
+    weight: Option<u64>,
+) -> Vec<u8> {
+    signed_vote_stream(block_hash, vrf_sortition_rlp, signature, weight)
+        .out()
+        .to_vec()
+}
+
+fn signed_vote_stream(
+    block_hash: H256,
+    vrf_sortition_rlp: &[u8],
+    signature: &[u8; SIGNATURE_BYTES],
+    weight: Option<u64>,
+) -> RlpStream {
+    let mut stream = RlpStream::new_list(if weight.is_some() { 4 } else { 3 });
     stream.append(&block_hash);
     stream.append(&vrf_sortition_rlp);
     stream.append(&signature.as_slice());
-    keccak256(&stream.out())
+    if let Some(weight) = weight {
+        stream.append(&weight);
+    }
+    stream
 }
 
 /// Encodes the legacy PBFT VRF message `[period, round, step]`.
@@ -172,24 +248,4 @@ pub(crate) fn legacy_vrf_message_rlp(period: u64, round: u64, step: u64) -> Vec<
     stream.append(&round);
     stream.append(&step);
     stream.out().to_vec()
-}
-
-fn recover_vote_public_key_and_address(
-    signing_hash: &H256,
-    signature: &[u8; SIGNATURE_BYTES],
-) -> Option<([u8; RECOVERED_PUBLIC_KEY_BYTES], H160)> {
-    use k256::ecdsa::{RecoveryId, Signature, VerifyingKey};
-
-    let recovery_id = RecoveryId::try_from(signature[64]).ok()?;
-    let signature = Signature::try_from(&signature[..SIGNATURE_BYTES - 1]).ok()?;
-    let recovered_key =
-        VerifyingKey::recover_from_prehash(signing_hash.as_bytes(), &signature, recovery_id)
-            .ok()?;
-    let uncompressed = recovered_key.to_encoded_point(false);
-    let public_key_bytes = &uncompressed.as_bytes()[1..];
-    let mut recovered_public_key = [0_u8; RECOVERED_PUBLIC_KEY_BYTES];
-    recovered_public_key.copy_from_slice(public_key_bytes);
-    let public_key_hash = keccak256(public_key_bytes);
-    let recovered_voter = H160::from_slice(&public_key_hash.as_bytes()[12..]);
-    Some((recovered_public_key, recovered_voter))
 }

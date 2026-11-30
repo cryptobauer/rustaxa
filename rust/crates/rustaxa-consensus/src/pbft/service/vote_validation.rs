@@ -3,14 +3,6 @@
 use super::*;
 
 impl PbftService {
-    const fn empty_replay_outcome() -> PbftVoteRuntimeReplayOutcome {
-        PbftVoteRuntimeReplayOutcome {
-            should_mark: false,
-            inserted: false,
-            already_present: false,
-        }
-    }
-
     /// Validates one canonical PBFT vote through Rust-owned FinalChain composition.
     ///
     /// The validation flow preserves bridge-compatible status precedence:
@@ -34,12 +26,11 @@ impl PbftService {
         PbftVoteRuntimeReplayOutcome,
         Option<Vec<u8>>,
     )> {
-        let (validation, replay) = self.validate_verified_vote_with_final_chain_internal(
-            final_chain,
-            canonical_vote_rlp,
-            request,
-            true,
-        )?;
+        let validation = self.validate_vote_bytes(final_chain, canonical_vote_rlp, request)?;
+        let replay = self
+            .verified_votes()
+            .lock()?
+            .record_validation_replay(&validation);
         let weighted_vote_rlp = (validation.accepted && validation.weight_calculated)
             .then(|| {
                 build_weighted_pbft_vote_payload(canonical_vote_rlp, validation.calculated_weight)
@@ -192,12 +183,7 @@ impl PbftService {
         let qualify = |payload: &[u8],
                        inspection: &crate::pbft_vote_validation::PbftCanonicalVoteInspection|
          -> Result<u64> {
-            let (checked, _) = self.validate_verified_vote_with_final_chain_internal(
-                final_chain,
-                payload,
-                facts,
-                false,
-            )?;
+            let checked = self.validate_vote_bytes(final_chain, payload, facts)?;
             ensure!(
                 checked.accepted
                     && checked.weight_calculated
@@ -249,14 +235,26 @@ impl PbftService {
         Ok(())
     }
 
-    pub(super) fn validate_verified_vote_with_final_chain_internal(
+    pub(super) fn validate_vote_bytes(
         &self,
         final_chain: &FinalChain,
         canonical_vote_rlp: &[u8],
         request: PbftVoteAdmissionValidationRequest,
-        record_replay: bool,
-    ) -> Result<(PbftCanonicalVoteValidation, PbftVoteRuntimeReplayOutcome)> {
-        let inspection = inspect_canonical_pbft_vote(canonical_vote_rlp)?;
+    ) -> Result<PbftCanonicalVoteValidation> {
+        self.validate_inspected_vote(
+            final_chain,
+            &mut InspectedPbftVote::from_rlp(canonical_vote_rlp)?,
+            request,
+        )
+    }
+
+    pub(super) fn validate_inspected_vote(
+        &self,
+        final_chain: &FinalChain,
+        vote: &mut InspectedPbftVote,
+        request: PbftVoteAdmissionValidationRequest,
+    ) -> Result<PbftCanonicalVoteValidation> {
+        let inspection = vote.inspection();
         let mut facts = PbftVoteValidationExternalFacts {
             voter_dpos_ready: false,
             voter_dpos_vote_count: 0,
@@ -274,37 +272,14 @@ impl PbftService {
             preverified_weight: request.preverified_weight,
         };
 
-        let mut validation = validate_canonical_pbft_vote(canonical_vote_rlp, facts)?;
         if inspection.status != PbftCanonicalVoteInspectionStatus::Valid
             || request.has_preverified_weight
         {
-            let replay = record_replay
-                .then(|| {
-                    self.verified_votes()
-                        .lock()
-                        .map(|mut votes| votes.record_validation_replay(&validation))
-                })
-                .transpose()?;
-            return Ok((
-                validation,
-                replay.unwrap_or_else(Self::empty_replay_outcome),
-            ));
+            return vote.validate(facts);
         }
-
         let Some(dpos_period) = inspection.period.checked_sub(1) else {
             facts.unknown_error = true;
-            let validation = validate_canonical_pbft_vote(canonical_vote_rlp, facts)?;
-            let replay = record_replay
-                .then(|| {
-                    self.verified_votes()
-                        .lock()
-                        .map(|mut votes| votes.record_validation_replay(&validation))
-                })
-                .transpose()?;
-            return Ok((
-                validation,
-                replay.unwrap_or_else(Self::empty_replay_outcome),
-            ));
+            return vote.validate(facts);
         };
 
         let voter = inspection.recovered_voter.0;
@@ -316,35 +291,22 @@ impl PbftService {
             Ok(None) => facts.future_dpos_state = true,
             Err(_) => facts.unknown_error = true,
         }
-        validation = validate_canonical_pbft_vote(canonical_vote_rlp, facts)?;
-        if validation.rejected || facts.future_dpos_state || facts.unknown_error {
-            let replay = record_replay
-                .then(|| {
-                    self.verified_votes()
-                        .lock()
-                        .map(|mut votes| votes.record_validation_replay(&validation))
-                })
-                .transpose()?;
-            return Ok((
-                validation,
-                replay.unwrap_or_else(Self::empty_replay_outcome),
-            ));
+        let validation = vote.validate(facts)?;
+        if validation.rejected {
+            return Ok(validation);
         }
 
-        let mut key_lookup_error = false;
         let cached_key = if self.strict_ingress {
             None
         } else {
             self.verified_votes().lock()?.validation_vrf_key(voter)
         };
         if let Some(key) = cached_key {
-            facts.vrf_key_ready = true;
             facts.has_vrf_key = true;
             facts.vrf_public_key = key;
         } else {
             match final_chain.pbft_vrf_key_with_fallback(dpos_period, voter) {
                 Ok(Some(key)) => {
-                    facts.vrf_key_ready = true;
                     facts.has_vrf_key = true;
                     facts.vrf_public_key = key;
                     if !self.strict_ingress {
@@ -354,29 +316,15 @@ impl PbftService {
                     }
                 }
                 Ok(None) => {}
-                Err(_) => key_lookup_error = true,
+                Err(_) => facts.unknown_error = true,
             }
         }
 
-        if key_lookup_error {
-            facts.unknown_error = true;
-        } else {
-            facts.vrf_key_ready = true;
-        }
+        facts.vrf_key_ready = !facts.unknown_error;
 
-        validation = validate_canonical_pbft_vote(canonical_vote_rlp, facts)?;
-        if validation.rejected || facts.unknown_error {
-            let replay = record_replay
-                .then(|| {
-                    self.verified_votes()
-                        .lock()
-                        .map(|mut votes| votes.record_validation_replay(&validation))
-                })
-                .transpose()?;
-            return Ok((
-                validation,
-                replay.unwrap_or_else(Self::empty_replay_outcome),
-            ));
+        let validation = vote.validate(facts)?;
+        if validation.rejected {
+            return Ok(validation);
         }
 
         match final_chain.pbft_dpos_eligible_total_vote_count(dpos_period) {
@@ -388,17 +336,6 @@ impl PbftService {
             Err(_) => facts.unknown_error = true,
         }
 
-        validation = validate_canonical_pbft_vote(canonical_vote_rlp, facts)?;
-        let replay = record_replay
-            .then(|| {
-                self.verified_votes()
-                    .lock()
-                    .map(|mut votes| votes.record_validation_replay(&validation))
-            })
-            .transpose()?;
-        Ok((
-            validation,
-            replay.unwrap_or_else(Self::empty_replay_outcome),
-        ))
+        vote.validate(facts)
     }
 }

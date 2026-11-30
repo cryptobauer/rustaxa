@@ -24,6 +24,19 @@ fn runtime_owns_replay_cache_and_thresholds() {
 }
 
 #[test]
+fn zero_capacity_replay_reports_each_insert_before_eviction() {
+    let mut runtime = PbftVoteAdmissionRuntime::new_with_replay_cache(0, 1);
+    let vote = validation(&vote_rlp_for([0x41; 32], 11, 2, 3, NODE_SECRET));
+    for _ in 0..2 {
+        let replay = runtime.record_validation_replay(&vote);
+        assert!(replay.should_mark);
+        assert!(replay.inserted);
+        assert!(!replay.already_present);
+        assert!(!runtime.replay_contains(vote.vote_hash));
+    }
+}
+
+#[test]
 fn runtime_cleanup_plan_counts_and_directly_prunes_stale_payloads() {
     let old = vote_rlp_for([0x41; 32], 11, 2, 3, NODE_SECRET);
     let kept = vote_rlp_for([0x42; 32], 12, 2, 3, NODE_SECRET_TWO);

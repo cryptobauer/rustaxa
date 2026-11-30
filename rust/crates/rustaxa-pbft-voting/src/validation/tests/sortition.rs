@@ -50,19 +50,35 @@ fn validates_and_generates_deterministic_local_proposer_sortition() {
 #[test]
 fn staged_public_proposer_sortition_matches_secret_path() {
     let legacy = proposer_sortition_request();
-    let request = prepare_public_proposer_vrf(PbftPublicProposerSortitionInput {
+    let input = PbftPublicProposerSortitionInput {
         wallet_index: 3,
         pbft_period: legacy.pbft_period,
         pbft_round: legacy.pbft_round,
         vrf_public_key: legacy.expected_vrf_public_key,
         voter_public_key: legacy.voter_public_key,
         voter: legacy.expected_voter,
-    })
-    .unwrap();
-    let proof = vrf::prove(&VRF_SECRET_KEY, &request.message).unwrap();
-    let result = complete_public_proposer_sortition(request, proof, 10, 10, 20).unwrap();
-    assert_eq!(result.status, PbftProposerSortitionStatus::Valid);
-    assert!(result.accepted);
+    };
+    let request = prepare_public_proposer_vrf(input).unwrap();
+    let proof = vrf::prove(&VRF_SECRET_KEY, request.message()).unwrap();
+    for (stake, total, expected) in [
+        (10, 10, PbftProposerSortitionStatus::Valid),
+        (10, 10_000, PbftProposerSortitionStatus::ZeroWeight),
+        (0, 0, PbftProposerSortitionStatus::ZeroStake),
+        (10, 0, PbftProposerSortitionStatus::ZeroTotalDpos),
+    ] {
+        let local = generate_and_validate_proposer_sortition(legacy.clone(), stake, total).unwrap();
+        // An invalid proof must not mask a rejection on stake.
+        let host_proof = if stake == 0 || total == 0 {
+            [0; VRF_PROOF_BYTES]
+        } else {
+            proof
+        };
+        let public =
+            complete_public_proposer_sortition(request.clone(), host_proof, stake, total, 20)
+                .unwrap();
+        assert_eq!(public, local);
+        assert_eq!(public.status, expected);
+    }
 }
 
 #[test]
@@ -105,4 +121,60 @@ fn rejects_zero_proposer_count_during_request_prevalidation() {
         err.to_string()
             .contains("PBFT_PROPOSER_SORTITION_ZERO_PROPOSER_COUNT")
     );
+}
+
+#[test]
+fn weight_handles_zero_and_full_probabilities() {
+    let weight = |stake, total, threshold| {
+        calculate_pbft_vote_weight(stake, total, threshold, &[0; VRF_OUTPUT_BYTES], &[0; 64])
+    };
+
+    assert_eq!(weight(0, 0, 0).unwrap(), 0);
+    assert!(weight(1, 0, 0).is_err());
+    assert_eq!(weight(3, 3, 0).unwrap(), 0);
+    assert_eq!(weight(3, 3, 3).unwrap(), 3);
+    assert_eq!(weight(3, u64::MAX, u64::MAX - 1).unwrap(), 3);
+}
+
+#[test]
+fn binomial_weight_matches_native_cdf_boundaries() {
+    use crate::validation::sortition::binomial_weight;
+
+    // C++ VrfPbftSortition::getBinominalDistribution. The first two samples
+    // round to F(0) = 0.25. The third is one double above that boundary.
+    for (sample, weight) in [
+        (
+            "4000000000000000000000000000000000000000000000000000000000000000",
+            0,
+        ),
+        (
+            "4000000000000200000000000000000000000000000000000000000000000000",
+            0,
+        ),
+        (
+            "4000000000000400000000000000000000000000000000000000000000000000",
+            1,
+        ),
+    ] {
+        assert_eq!(
+            binomial_weight(2, 0.5, &sample.parse().unwrap()).unwrap(),
+            weight
+        );
+    }
+    // C++ compares rounded CDF values, including zeros and ones in the tails.
+    assert_eq!(binomial_weight(2000, 0.5, &H256::zero()).unwrap(), 0);
+    assert_eq!(
+        binomial_weight(2000, 0.5, &H256::repeat_byte(0xff)).unwrap(),
+        1185
+    );
+    assert_eq!(binomial_weight(3, 1.0, &H256::zero()).unwrap(), 0);
+}
+
+#[test]
+fn proposer_debug_omits_secret() {
+    let request = proposer_sortition_request();
+    let secret = format!("{:?}", request.vrf_secret);
+    assert!(!format!("{request:?}").contains(&secret));
+    let prepared = prepare_and_validate_pbft_proposer_sortition_request(request).unwrap();
+    assert!(!format!("{prepared:?}").contains(&secret));
 }

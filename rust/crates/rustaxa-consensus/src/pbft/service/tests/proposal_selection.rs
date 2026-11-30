@@ -42,7 +42,7 @@ fn local_proposal_selection_composes_vote_block_and_ranking() -> Result<()> {
         service.number_of_proposers,
     )?;
     assert!(vote.has_weight && vote.weight > 0);
-    let (vote_validation, _) = service.validate_verified_vote_with_final_chain_internal(
+    let vote_validation = service.validate_vote_bytes(
         &final_chain,
         &vote.vote_rlp,
         PbftVoteAdmissionValidationRequest {
@@ -52,7 +52,6 @@ fn local_proposal_selection_composes_vote_block_and_ranking() -> Result<()> {
             has_preverified_weight: false,
             preverified_weight: 0,
         },
-        false,
     )?;
     assert!(vote_validation.accepted, "{vote_validation:?}");
 

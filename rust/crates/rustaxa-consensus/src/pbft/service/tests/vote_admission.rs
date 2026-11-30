@@ -142,13 +142,8 @@ fn ordinary_vote_admission_does_not_resolve_slashing_accounts() {
     );
     let vote = generated_vote_at_period(H256::repeat_byte(0x75), 12);
     let request = vote_validation_request(true, 40);
-    let (validation, _) = service
-        .validate_verified_vote_with_final_chain_internal(
-            &final_chain,
-            &vote.vote_rlp,
-            request,
-            false,
-        )
+    let validation = service
+        .validate_vote_bytes(&final_chain, &vote.vote_rlp, request)
         .unwrap();
     let resolver_called = Cell::new(false);
 
@@ -200,12 +195,11 @@ fn conflicting_vote_admission_resolves_slashing_accounts_exactly_once() {
         .unwrap();
     assert!(initial.validation.accepted);
 
-    let (validation, _) = service
-        .validate_verified_vote_with_final_chain_internal(
+    let validation = service
+        .validate_vote_bytes(
             &final_chain,
             &conflicting.vote_rlp,
             vote_validation_request(true, 40),
-            false,
         )
         .unwrap();
     let resolver_calls = Cell::new(0_u32);
@@ -263,6 +257,30 @@ fn network_root_admits_an_ordinary_vote_without_slashing_account_facts() {
     assert!(result.validation.accepted);
     assert!(result.transaction.transition_published);
     assert!(result.slashing_transaction_effect.is_none());
+}
+
+#[test]
+fn network_vote_with_wrong_vrf_key_records_rejection_without_weight() {
+    let (_path, storage) = temp_storage("pbft_service_wrong_vote_vrf_key");
+    let service = PbftService::restore(storage.clone(), config(0)).unwrap();
+    let voter = voter_from_secret(&NODE_SECRET);
+    let (other_key, _) = vrf::keypair_from_seed(&[0x21; 32]).unwrap();
+    let final_chain = final_chain_with_vote_validator(storage, voter, other_key, 5_000);
+    let vote = generated_vote_at_period(H256::repeat_byte(0x76), 1);
+
+    let result = service
+        .admit_network_verified_vote(&final_chain, &vote.vote_rlp, &[])
+        .unwrap();
+
+    assert_eq!(
+        result.validation.status,
+        PbftVoteValidationStatus::InvalidVrfProof
+    );
+    assert!(result.validation.signature_valid);
+    assert!(!result.validation.vrf_valid);
+    assert!(!result.validation.weight_calculated);
+    assert!(result.transaction.outcome.replay.inserted);
+    assert!(result.transaction.outcome.storage_vote.is_none());
 }
 
 #[test]

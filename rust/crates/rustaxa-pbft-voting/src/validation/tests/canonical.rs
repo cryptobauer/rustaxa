@@ -79,26 +79,23 @@ fn canonical_validation_accepts_strict_vrf_and_calculates_weight() {
     );
     let vrf_public_key = vrf::public_key_from_secret(&VRF_SECRET_KEY).unwrap();
 
-    let validation = validate_canonical_pbft_vote(
-        &vote_rlp,
-        PbftVoteValidationExternalFacts {
-            voter_dpos_ready: true,
-            voter_dpos_vote_count: 70,
-            total_dpos_ready: true,
-            total_dpos_vote_count: 100,
-            future_dpos_state: false,
-            unknown_error: false,
-            vrf_key_ready: true,
-            has_vrf_key: true,
-            vrf_public_key,
-            strict_vrf: true,
-            committee_size: 100,
-            number_of_proposers: 20,
-            has_preverified_weight: false,
-            preverified_weight: 0,
-        },
-    )
-    .unwrap();
+    let facts = PbftVoteValidationExternalFacts {
+        voter_dpos_ready: true,
+        voter_dpos_vote_count: 70,
+        total_dpos_ready: true,
+        total_dpos_vote_count: 100,
+        future_dpos_state: false,
+        unknown_error: false,
+        vrf_key_ready: true,
+        has_vrf_key: true,
+        vrf_public_key,
+        strict_vrf: true,
+        committee_size: 100,
+        number_of_proposers: 20,
+        has_preverified_weight: false,
+        preverified_weight: 0,
+    };
+    let validation = validate_canonical_pbft_vote(&vote_rlp, facts).unwrap();
 
     assert_eq!(validation.status, PbftVoteValidationStatus::Valid);
     assert!(validation.accepted);
@@ -106,6 +103,20 @@ fn canonical_validation_accepts_strict_vrf_and_calculates_weight() {
     assert_eq!(validation.sortition_threshold, 100);
     assert_eq!(validation.calculated_weight, 70);
     assert_eq!(validation.recovered_voter, signer_address(&signing_key));
+
+    let zero_sidecar = validate_canonical_pbft_vote(
+        &vote_rlp,
+        PbftVoteValidationExternalFacts {
+            has_preverified_weight: true,
+            preverified_weight: 0,
+            ..facts
+        },
+    )
+    .unwrap();
+    assert_eq!(zero_sidecar.status, PbftVoteValidationStatus::Pending);
+    assert!(
+        !zero_sidecar.accepted && !zero_sidecar.rejected && !zero_sidecar.mark_validated_replay
+    );
 }
 
 #[test]
@@ -139,13 +150,30 @@ fn canonical_proof_transplant_keeps_historical_sampling_distinct() {
     assert!(inspection.signature_valid);
     assert_eq!(inspection.round, 5);
     assert_eq!(inspection.recovered_voter, signer_address(&signing_key));
-    let sampled = validate_canonical_pbft_vote(&transplanted, facts(false, false, false)).unwrap();
+    let mut inspected = InspectedPbftVote::from_rlp(&transplanted).unwrap();
+    let sampled = inspected.validate(facts(false, false, false)).unwrap();
     assert!(sampled.accepted);
     assert!(sampled.weight_calculated);
     assert_eq!(sampled.calculated_weight, 70);
-    let strict = validate_canonical_pbft_vote(&transplanted, facts(true, false, false)).unwrap();
+    let strict = inspected.validate(facts(true, false, false)).unwrap();
     assert_eq!(strict.status, PbftVoteValidationStatus::InvalidVrfProof);
     assert!(strict.rejected && strict.mark_validated_replay);
+    assert!(!strict.vrf_valid);
+    assert_eq!(
+        inspected.validate(facts(false, false, false)).unwrap(),
+        sampled
+    );
+    let mut inspected = InspectedPbftVote::from_rlp(&valid).unwrap();
+    let mut wrong_key = facts(true, false, false);
+    wrong_key.vrf_public_key = [0; VRF_PUBLIC_KEY_BYTES];
+    assert_eq!(
+        inspected.validate(facts(true, false, false)).unwrap(),
+        control
+    );
+    assert_eq!(
+        inspected.validate(wrong_key).unwrap().status,
+        PbftVoteValidationStatus::InvalidVrfProof
+    );
     let unavailable = validate_canonical_pbft_vote(&valid, facts(true, true, false)).unwrap();
     assert_eq!(
         unavailable.status,
@@ -192,4 +220,39 @@ fn canonical_vote_inspection_reports_peer_data_failures_as_statuses() {
         PbftCanonicalVoteInspectionStatus::InvalidSignature
     );
     assert!(!invalid_signature.signature_valid);
+}
+
+#[test]
+fn inspection_preserves_legacy_framing_and_byte_string_checks() {
+    let signing_key = SigningKey::from_slice(&[0x21; 32]).unwrap();
+    let canonical = signed_pbft_vote(
+        &signing_key,
+        H256::repeat_byte(0x55),
+        4,
+        3,
+        2,
+        &VRF_SECRET_KEY,
+    );
+    let inspection = inspect_canonical_pbft_vote(&canonical).unwrap();
+    let mut trailing = canonical.clone();
+    trailing.push(0x80);
+    let with_weight = inspect_canonical_pbft_vote(&trailing).unwrap();
+    assert_eq!(
+        with_weight,
+        PbftCanonicalVoteInspection {
+            has_embedded_weight: true,
+            ..inspection
+        }
+    );
+
+    let vote = Rlp::new(&canonical);
+    for encoded in [&[0xc0][..], &[0x81, 0x01]] {
+        let mut invalid = RlpStream::new_list(3);
+        invalid.append_raw(vote.at(0).unwrap().as_raw(), 1);
+        invalid.append_raw(encoded, 1);
+        invalid.append_raw(vote.at(2).unwrap().as_raw(), 1);
+        let error = inspect_signed_vote_fields(&invalid.out()).err().unwrap();
+        let expected = Rlp::new(encoded).as_val::<Vec<u8>>().unwrap_err();
+        assert_eq!(error.downcast_ref::<rlp::DecoderError>(), Some(&expected));
+    }
 }

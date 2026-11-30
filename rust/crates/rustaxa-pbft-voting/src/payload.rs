@@ -1,19 +1,14 @@
-//! PBFT vote payload construction for storage and slashing effects.
-//!
-//! This module owns legacy-compatible PBFT vote RLP construction for effects
-//! that still execute outside Rust. Callers provide canonical signed vote bytes
-//! plus explicit weights when persistence requires `PbftVote::rlp(true, true)`.
-//! Rust validates and re-encodes the storage/slashing payloads without owning
-//! live C++ `PbftVote` objects, storage batches, or slashing transaction
-//! submission.
+//! Encodes PBFT vote payloads for persistence, slashing, and network egress.
+//! Storage includes the caller-supplied weight. The signed vote hash excludes it.
 
-use anyhow::{Result, anyhow, ensure};
+use anyhow::{Result, ensure};
 use ethereum_types::H256;
 use rlp::{Rlp, RlpStream};
 
-use super::validation::inspect_canonical_pbft_vote;
-
-const SIGNATURE_BYTES: usize = 65;
+use super::validation::{
+    InspectedSignedVoteFields, decode_vote_for_bundle, inspect_signed_vote_fields,
+    legacy_pbft_vote_rlp,
+};
 
 /// Rust-built PBFT vote payload for a downstream executor.
 ///
@@ -71,27 +66,51 @@ pub fn build_weighted_pbft_vote_payload(
     canonical_vote_rlp: &[u8],
     weight: u64,
 ) -> Result<PbftVotePayloadRecord> {
+    let fields = inspect_vote_for_storage(canonical_vote_rlp, weight)?;
+    Ok(payload_record(&fields, Some(weight)))
+}
+
+/// Builds weighted storage bytes and unweighted slashing bytes for the same admitted vote.
+///
+/// Both records use the signed vote hash. A supplied weight replaces any embedded
+/// weight. A zero supplied weight, malformed vote, or invalid signature returns an error.
+pub fn build_pbft_vote_admission_payloads(
+    canonical_vote_rlp: &[u8],
+    weight: u64,
+) -> Result<(PbftVotePayloadRecord, PbftVotePayloadRecord)> {
+    let fields = inspect_vote_for_storage(canonical_vote_rlp, weight)?;
+    Ok((
+        payload_record(&fields, Some(weight)),
+        payload_record(&fields, None),
+    ))
+}
+
+fn inspect_vote_for_storage(vote_rlp: &[u8], weight: u64) -> Result<InspectedSignedVoteFields<'_>> {
     ensure!(
         weight > 0,
         "PBFT weighted vote payload requires non-zero weight"
     );
-    let fields = decode_signed_vote_fields(canonical_vote_rlp)?;
-    let inspection = inspect_canonical_pbft_vote(canonical_vote_rlp)?;
+    let fields = inspect_signed_vote_fields(vote_rlp)?;
     ensure!(
-        inspection.signature_valid,
+        fields.inspection.signature_valid,
         "PBFT weighted vote payload requires a valid signature"
     );
+    Ok(fields)
+}
 
-    let mut stream = RlpStream::new_list(4);
-    stream.append(&fields.block_hash);
-    stream.append(&fields.vrf_sortition_rlp);
-    stream.append(&fields.signature.as_slice());
-    stream.append(&weight);
-
-    Ok(PbftVotePayloadRecord {
-        hash: inspection.vote_hash,
-        vote_rlp: stream.out().to_vec(),
-    })
+fn payload_record(
+    fields: &InspectedSignedVoteFields<'_>,
+    weight: Option<u64>,
+) -> PbftVotePayloadRecord {
+    PbftVotePayloadRecord {
+        hash: fields.inspection.vote_hash,
+        vote_rlp: legacy_pbft_vote_rlp(
+            fields.inspection.block_hash,
+            fields.vrf_sortition_rlp,
+            fields.signature,
+            weight,
+        ),
+    }
 }
 
 /// Builds the unweighted PBFT vote payload used by slashing calldata.
@@ -110,22 +129,12 @@ pub fn build_weighted_pbft_vote_payload(
 pub fn build_slashing_pbft_vote_payload(
     canonical_vote_rlp: &[u8],
 ) -> Result<PbftVotePayloadRecord> {
-    let fields = decode_signed_vote_fields(canonical_vote_rlp)?;
-    let inspection = inspect_canonical_pbft_vote(canonical_vote_rlp)?;
+    let fields = inspect_signed_vote_fields(canonical_vote_rlp)?;
     ensure!(
-        inspection.signature_valid,
+        fields.inspection.signature_valid,
         "PBFT slashing payload requires a valid signature"
     );
-
-    let mut stream = RlpStream::new_list(3);
-    stream.append(&fields.block_hash);
-    stream.append(&fields.vrf_sortition_rlp);
-    stream.append(&fields.signature.as_slice());
-
-    Ok(PbftVotePayloadRecord {
-        hash: inspection.vote_hash,
-        vote_rlp: stream.out().to_vec(),
-    })
+    Ok(payload_record(&fields, None))
 }
 
 /// Builds a legacy latest-round `2t+1` vote bundle from weighted vote records.
@@ -143,6 +152,7 @@ pub fn build_slashing_pbft_vote_payload(
 /// - Empty bundles are rejected because legacy persistence expects at least one
 ///   vote and derives metadata from the first record.
 /// - Each record must decode as a four-field weighted PBFT vote payload.
+///   The caller supplies records with signatures verified during admission or restore.
 pub fn build_weighted_pbft_vote_bundle(records: &[PbftVotePayloadRecord]) -> Result<Vec<u8>> {
     ensure!(
         !records.is_empty(),
@@ -172,6 +182,7 @@ pub fn build_weighted_pbft_vote_bundle(records: &[PbftVotePayloadRecord]) -> Res
 /// Invariants and edge behavior:
 /// - Empty bundles are rejected because legacy optimized bundle decoding
 ///   expects shared metadata derived from at least one vote.
+/// - The caller supplies records with previously verified signatures.
 /// - Every record must be a canonical signed payload whose canonical hash
 ///   matches the record key. An embedded storage weight is accepted but not
 ///   required because network ingress retains unweighted canonical bytes.
@@ -190,37 +201,30 @@ pub fn build_optimized_pbft_vote_bundle(
     );
 
     let mut vote_hashes = Vec::with_capacity(records.len());
-    let mut optimized_votes = Vec::with_capacity(records.len());
-    for record in records {
-        let fields = decode_signed_vote_fields(&record.vote_rlp)?;
-        let inspection = inspect_canonical_pbft_vote(&record.vote_rlp)?;
-        ensure!(
-            inspection.vote_hash == record.hash,
-            "PBFT optimized vote payload hash mismatches record key"
-        );
-        ensure!(
-            inspection.block_hash == block_hash
-                && inspection.period == period
-                && inspection.round == round
-                && inspection.step == step,
-            "PBFT optimized vote bundle payload mismatches requested metadata"
-        );
-
-        let mut vote_stream = RlpStream::new_list(2);
-        vote_stream.append(&inspection.vrf_proof.as_slice());
-        vote_stream.append(&fields.signature.as_slice());
-        optimized_votes.push(vote_stream.out().to_vec());
-        vote_hashes.push(record.hash);
-    }
-
     let mut stream = RlpStream::new_list(5);
     stream.append(&block_hash);
     stream.append(&period);
     stream.append(&round);
     stream.append(&step);
-    stream.begin_list(optimized_votes.len());
-    for vote_rlp in optimized_votes {
-        stream.append_raw(&vote_rlp, 1);
+    stream.begin_list(records.len());
+    for record in records {
+        let fields = decode_vote_for_bundle(&record.vote_rlp)?;
+        ensure!(
+            fields.vote_hash == record.hash,
+            "PBFT optimized vote payload hash mismatches record key"
+        );
+        ensure!(
+            fields.block_hash == block_hash
+                && fields.period == period
+                && fields.round == round
+                && fields.step == step,
+            "PBFT optimized vote bundle payload mismatches requested metadata"
+        );
+
+        stream.begin_list(2);
+        stream.append(&fields.vrf_proof.as_slice());
+        stream.append(&fields.signature.as_slice());
+        vote_hashes.push(record.hash);
     }
 
     Ok(PbftOptimizedVoteBundlePayload {
@@ -233,52 +237,22 @@ pub fn build_optimized_pbft_vote_bundle(
     })
 }
 
-#[derive(Debug, Clone, Eq, PartialEq)]
-struct SignedVoteFields {
-    block_hash: H256,
-    vrf_sortition_rlp: Vec<u8>,
-    signature: [u8; SIGNATURE_BYTES],
-}
-
-fn decode_signed_vote_fields(vote_rlp: &[u8]) -> Result<SignedVoteFields> {
-    let vote = Rlp::new(vote_rlp);
-    let item_count = vote.item_count()?;
-    ensure!(
-        item_count == 3 || item_count == 4,
-        "PBFT vote payload must contain block_hash, vrf_sortition, signature and optional weight"
-    );
-
-    let block_hash: H256 = vote.val_at(0)?;
-    let vrf_sortition_rlp = vote.val_at::<Vec<u8>>(1)?;
-    let signature = vote.val_at::<Vec<u8>>(2)?;
-    ensure!(
-        signature.len() == SIGNATURE_BYTES,
-        "PBFT vote payload signature must be exactly {SIGNATURE_BYTES} bytes"
-    );
-    let signature = signature
-        .try_into()
-        .map_err(|_| anyhow!("PBFT vote signature length checked above"))?;
-
-    Ok(SignedVoteFields {
-        block_hash,
-        vrf_sortition_rlp,
-        signature,
-    })
-}
-
 fn ensure_weighted_vote_payload(record: &PbftVotePayloadRecord) -> Result<()> {
     let vote = Rlp::new(&record.vote_rlp);
     ensure!(
         vote.item_count()? == 4,
         "PBFT storage vote payload must include weight"
     );
-    let inspection = inspect_canonical_pbft_vote(&record.vote_rlp)?;
+    // A malformed stored vote has the zero inspection hash and no weight.
+    let (hash, weight) = decode_vote_for_bundle(&record.vote_rlp)
+        .map(|vote| (vote.vote_hash, vote.embedded_weight))
+        .unwrap_or_default();
     ensure!(
-        inspection.vote_hash == record.hash,
+        hash == record.hash,
         "PBFT storage vote payload hash mismatches record key"
     );
     ensure!(
-        inspection.has_embedded_weight && inspection.embedded_weight > 0,
+        weight.unwrap_or_default() > 0,
         "PBFT storage vote payload requires non-zero embedded weight"
     );
     Ok(())
@@ -291,28 +265,9 @@ mod tests {
     use crate::generation::{
         PbftVoteGenerationInput, PbftVoteGenerationStatus, generate_pbft_vote,
     };
-    use k256::ecdsa::SigningKey;
+    use crate::test_keys::{NODE_SECRET, VRF_SECRET};
+    use crate::validation::inspect_canonical_pbft_vote;
     use rustaxa_vdf::vrf;
-    use tiny_keccak::{Hasher, Keccak};
-
-    const NODE_SECRET: [u8; 32] = [0x42; 32];
-    const VRF_SECRET: [u8; 64] = [
-        0x90, 0xf5, 0x9a, 0x7e, 0xe7, 0xa3, 0x92, 0xc8, 0x11, 0xc5, 0xd2, 0x99, 0xb5, 0x57, 0xa4,
-        0xe0, 0x9e, 0x61, 0x0d, 0xe7, 0xd1, 0x09, 0xd6, 0xb3, 0xfc, 0xb1, 0x9a, 0xb8, 0xd5, 0x1c,
-        0x9a, 0x0d, 0x93, 0x1f, 0x5e, 0x7d, 0xb0, 0x7c, 0x99, 0x69, 0xe4, 0x38, 0xdb, 0x7e, 0x28,
-        0x7e, 0xab, 0xba, 0xac, 0xa4, 0x9c, 0xa4, 0x14, 0xf5, 0xf3, 0xa4, 0x02, 0xea, 0x69, 0x97,
-        0xad, 0xe4, 0x00, 0x81,
-    ];
-
-    fn voter_from_secret(secret: &[u8; 32]) -> [u8; 20] {
-        let key = SigningKey::from_slice(secret).unwrap();
-        let public_key = key.verifying_key().to_encoded_point(false);
-        let mut output = [0_u8; 32];
-        let mut hasher = Keccak::v256();
-        hasher.update(&public_key.as_bytes()[1..]);
-        hasher.finalize(&mut output);
-        output[12..].try_into().unwrap()
-    }
 
     fn vote_rlp(block_hash: [u8; 32]) -> Vec<u8> {
         vote_rlp_with(block_hash, 12, 2, 3)
@@ -327,7 +282,7 @@ mod tests {
             step,
             node_secret: NODE_SECRET,
             vrf_secret: VRF_SECRET,
-            expected_voter: voter_from_secret(&NODE_SECRET).into(),
+            expected_voter: "17c5185167401ed00cf5f5b2fc97d9bbfdb7d025".parse().unwrap(),
             expected_vrf_public_key: vrf::public_key_from_secret(&VRF_SECRET).unwrap(),
         })
         .unwrap();
@@ -362,6 +317,19 @@ mod tests {
     }
 
     #[test]
+    fn admission_payloads_replace_embedded_weight_and_preserve_the_signed_bytes() {
+        let canonical = vote_rlp([9; 32]);
+        let old = build_weighted_pbft_vote_payload(&canonical, 11).unwrap();
+        let expected = build_weighted_pbft_vote_payload(&canonical, 42).unwrap();
+        for input in [&canonical, &old.vote_rlp] {
+            let (storage, slashing) = build_pbft_vote_admission_payloads(input, 42).unwrap();
+            assert_eq!(storage, expected);
+            assert_eq!(slashing.hash, expected.hash);
+            assert_eq!(slashing.vote_rlp, canonical);
+        }
+    }
+
+    #[test]
     fn weighted_bundle_uses_raw_vote_items_in_order() {
         let first = build_weighted_pbft_vote_payload(&vote_rlp([1; 32]), 10).unwrap();
         let second = build_weighted_pbft_vote_payload(&vote_rlp([2; 32]), 20).unwrap();
@@ -376,8 +344,23 @@ mod tests {
 
     #[test]
     fn optimized_bundle_uses_shared_header_and_compact_vote_items() {
-        let first = build_weighted_pbft_vote_payload(&vote_rlp([3; 32]), 10).unwrap();
-        let second = build_weighted_pbft_vote_payload(&vote_rlp([3; 32]), 20).unwrap();
+        let canonical = vote_rlp([3; 32]);
+        let first = build_weighted_pbft_vote_payload(&canonical, 10).unwrap();
+        let fields = inspect_signed_vote_fields(&canonical).unwrap();
+        let second_key = k256::ecdsa::SigningKey::from_slice(&[0x24; 32]).unwrap();
+        let (signature, recovery) = second_key
+            .sign_prehash_recoverable(fields.inspection.signing_hash.as_bytes())
+            .unwrap();
+        let mut second_signature = [0_u8; 65];
+        second_signature[..64].copy_from_slice(&signature.to_bytes());
+        second_signature[64] = recovery.to_byte();
+        let second_rlp = legacy_pbft_vote_rlp(
+            [3; 32].into(),
+            fields.vrf_sortition_rlp,
+            &second_signature,
+            None,
+        );
+        let second = build_weighted_pbft_vote_payload(&second_rlp, 20).unwrap();
 
         let bundle = build_optimized_pbft_vote_bundle(
             &[first.clone(), second.clone()],
@@ -395,15 +378,16 @@ mod tests {
         assert_eq!(decoded.val_at::<u64>(1).unwrap(), 12);
         assert_eq!(decoded.val_at::<u64>(2).unwrap(), 2);
         assert_eq!(decoded.val_at::<u64>(3).unwrap(), 3);
-        assert_eq!(decoded.at(4).unwrap().item_count().unwrap(), 2);
-        assert_eq!(
-            decoded.at(4).unwrap().at(0).unwrap().item_count().unwrap(),
-            2
-        );
-        assert_eq!(
-            decoded.at(4).unwrap().at(1).unwrap().item_count().unwrap(),
-            2
-        );
+        let entries = decoded.at(4).unwrap();
+        assert_eq!(entries.item_count().unwrap(), 2);
+        for (entry, signature) in entries.iter().zip([fields.signature, &second_signature]) {
+            assert_eq!(entry.item_count().unwrap(), 2);
+            assert_eq!(
+                entry.at(0).unwrap().data().unwrap(),
+                fields.inspection.vrf_proof
+            );
+            assert_eq!(entry.at(1).unwrap().data().unwrap(), signature);
+        }
     }
 
     #[test]

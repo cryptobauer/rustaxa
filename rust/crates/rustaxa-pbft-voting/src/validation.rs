@@ -15,7 +15,7 @@ mod canonical;
 mod sortition;
 mod wire;
 
-pub use canonical::validate_canonical_pbft_vote;
+pub use canonical::{InspectedPbftVote, validate_canonical_pbft_vote};
 pub(crate) use sortition::calculate_pbft_vote_weight;
 pub use sortition::{
     PbftProposerSortitionRequest, PbftProposerSortitionResult, PbftProposerSortitionStatus,
@@ -25,8 +25,11 @@ pub use sortition::{
     generate_and_validate_proposer_sortition_with_prepared_request, pbft_vote_sortition_threshold,
     prepare_and_validate_pbft_proposer_sortition_request, prepare_public_proposer_vrf,
 };
+pub(crate) use wire::{
+    InspectedSignedVoteFields, decode_vote_for_bundle, inspect_signed_vote_fields,
+    legacy_pbft_vote_rlp, legacy_pbft_vote_signed_hash, legacy_vrf_message_rlp,
+};
 pub use wire::{inspect_canonical_pbft_vote, legacy_pbft_vote_signing_hash};
-pub(crate) use wire::{legacy_pbft_vote_signed_hash, legacy_vrf_message_rlp};
 
 const SIGNATURE_BYTES: usize = 65;
 const RECOVERED_PUBLIC_KEY_BYTES: usize = 64;
@@ -138,8 +141,8 @@ pub struct PbftVoteValidationExternalFacts {
 /// This request deliberately excludes FinalChain and VRF lookup results. The
 /// infrastructure adapter resolves those facts after canonical inspection,
 /// while a trusted preverified weight permits validation enrichment to skip
-/// its voter-stake, VRF-key, and total-stake reads. A zero preverified weight
-/// is rejected by normal validation.
+/// its voter-stake, VRF-key, and total-stake reads. With zero preverified weight, a vote with a valid type
+/// stays pending and the caller can retry it.
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
 pub struct PbftVoteAdmissionValidationRequest {
     /// Whether strict VRF verification is required for an unweighted vote.
@@ -187,17 +190,17 @@ pub struct PbftCanonicalVoteValidation {
     pub recovered_public_key: [u8; RECOVERED_PUBLIC_KEY_BYTES],
     /// Whether signature recovery succeeded.
     pub signature_valid: bool,
-    /// Whether VRF verification/proof hashing completed and was valid.
+    /// True when the VRF supplied an output or the caller supplied a trusted weight.
     pub vrf_valid: bool,
     /// Whether a sortition threshold was calculated.
     pub has_sortition_threshold: bool,
     /// Sortition threshold used for weight calculation.
     pub sortition_threshold: u64,
-    /// Whether a vote weight was calculated.
+    /// True when validation calculated a weight or used a trusted weight.
     pub weight_calculated: bool,
-    /// Rust-computed PBFT vote weight.
+    /// Calculated or trusted PBFT vote weight.
     pub calculated_weight: u64,
-    /// VRF output used for weight calculation.
+    /// VRF output when available. The trusted-weight path returns zero bytes.
     pub vrf_output: [u8; VRF_OUTPUT_BYTES],
 }
 
@@ -248,8 +251,8 @@ impl PbftVoteValidationStatus {
 /// Caller-supplied fact bundle for one received PBFT vote validation pass.
 ///
 /// Each `*_ready` flag distinguishes facts not collected yet from collected
-/// facts whose value is false or zero. This lets C++ preserve the legacy
-/// validation order while Rust owns the decision at every checkpoint.
+/// facts whose value is false or zero. The planner tests voter stake, the VRF key, the signature, the VRF proof, and
+/// the weight in that order.
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
 pub struct PbftVoteValidationFact {
     /// Legacy PBFT vote type.
@@ -341,6 +344,10 @@ impl PbftVoteValidationPlan {
 }
 
 /// Plans validation for one received PBFT vote from explicit caller facts.
+///
+/// An invalid vote type, future state, or lookup error takes precedence over the
+/// stake check. The caller can record a replay marker after voter stake is ready
+/// and these checks pass, including when a later check is pending or rejects the vote.
 #[must_use]
 pub fn plan_pbft_vote_validation(fact: PbftVoteValidationFact) -> PbftVoteValidationPlan {
     if matches!(fact.vote_type, PbftVoteType::Invalid) {

@@ -24,12 +24,7 @@ impl PbftService {
         context: PbftVoteProgressContext,
         slashing_submitters: &[SlashingSubmitterIdentity],
     ) -> Result<PbftVoteAdmissionWithSlashingResult> {
-        let (validation, _) = self.validate_verified_vote_with_final_chain_internal(
-            final_chain,
-            canonical_vote_rlp,
-            request,
-            false,
-        )?;
+        let validation = self.validate_vote_bytes(final_chain, canonical_vote_rlp, request)?;
         self.admit_validated_vote_with_slashing_resolver(
             canonical_vote_rlp,
             &validation,
@@ -56,12 +51,7 @@ impl PbftService {
         context: PbftVoteProgressContext,
         submitters: &[SlashingSubmitterIdentity],
     ) -> Result<PbftVoteAdmissionWithSlashingResult> {
-        let (validation, _) = self.validate_verified_vote_with_final_chain_internal(
-            final_chain,
-            canonical_vote_rlp,
-            request,
-            false,
-        )?;
+        let validation = self.validate_vote_bytes(final_chain, canonical_vote_rlp, request)?;
         self.admit_validated_vote_with_slashing_resolver(
             canonical_vote_rlp,
             &validation,
@@ -118,16 +108,12 @@ impl PbftService {
         context: PbftVoteProgressContext,
         resolve_submitters: impl FnOnce() -> Result<Vec<SlashingSubmitterIdentity>>,
     ) -> Result<PbftVoteAdmissionWithSlashingResult> {
+        let mut inspected = InspectedPbftVote::from_rlp(canonical_vote_rlp)?;
         if self.execution_guard.is_some() {
-            let vote = inspect_canonical_pbft_vote(canonical_vote_rlp)?;
+            let vote = inspected.inspection();
             self.require_unguarded_historical_vote(vote.period, vote.block_hash)?;
         }
-        let (validation, _) = self.validate_verified_vote_with_final_chain_internal(
-            final_chain,
-            canonical_vote_rlp,
-            request,
-            false,
-        )?;
+        let validation = self.validate_inspected_vote(final_chain, &mut inspected, request)?;
         let own_vote = if validation.accepted && validation.weight_calculated {
             let payload =
                 build_weighted_pbft_vote_payload(canonical_vote_rlp, validation.calculated_weight)?;
@@ -254,7 +240,8 @@ impl PbftService {
         canonical_vote_rlp: &[u8],
         slashing_submitters: &[SlashingSubmitterIdentity],
     ) -> Result<PbftVoteAdmissionWithSlashingResult> {
-        let inspection = inspect_canonical_pbft_vote(canonical_vote_rlp)?;
+        let mut vote = InspectedPbftVote::from_rlp(canonical_vote_rlp)?;
+        let inspection = vote.inspection();
         let manager = self.manager_snapshot();
         let threshold = inspection.period.checked_sub(1).and_then(|period| {
             self.public_vote_threshold(final_chain, period, inspection.vote_type)
@@ -264,20 +251,21 @@ impl PbftService {
                 })
                 .map(|plan| plan.threshold)
         });
-        self.admit_and_persist_verified_vote_with_final_chain(
-            final_chain,
-            canonical_vote_rlp,
-            PbftVoteAdmissionValidationRequest {
-                strict_vrf: true,
-                committee_size: self.committee_size,
-                number_of_proposers: self.number_of_proposers,
-                has_preverified_weight: !self.strict_ingress && inspection.has_embedded_weight,
-                preverified_weight: if self.strict_ingress {
-                    0
-                } else {
-                    inspection.embedded_weight
-                },
+        let request = PbftVoteAdmissionValidationRequest {
+            strict_vrf: true,
+            committee_size: self.committee_size,
+            number_of_proposers: self.number_of_proposers,
+            has_preverified_weight: !self.strict_ingress && inspection.has_embedded_weight,
+            preverified_weight: if self.strict_ingress {
+                0
+            } else {
+                inspection.embedded_weight
             },
+        };
+        let validation = self.validate_inspected_vote(final_chain, &mut vote, request)?;
+        self.admit_validated_vote_with_slashing_resolver(
+            canonical_vote_rlp,
+            &validation,
             PbftVoteEventFactFlags {
                 vote_already_known: false,
                 carries_proposed_block: true,
@@ -291,7 +279,8 @@ impl PbftService {
                 require_proposed_block_sidecar: false,
                 slashing_enabled: self.slashing_enabled,
             },
-            slashing_submitters,
+            None,
+            || resolve_slashing_submitter_facts(final_chain, slashing_submitters),
         )
     }
 }

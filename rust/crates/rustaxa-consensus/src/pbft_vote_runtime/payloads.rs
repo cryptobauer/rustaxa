@@ -130,7 +130,7 @@ impl PbftVoteAdmissionRuntime {
 
     /// Inserts `vote_hash` into validation replay protection.
     ///
-    /// The return value is true only when the hash was newly retained.
+    /// Returns true if the hash was absent before insertion, including when eviction is immediate.
     pub fn replay_insert(&mut self, vote_hash: H256) -> bool {
         self.replay_cache.insert(vote_hash)
     }
@@ -156,12 +156,11 @@ impl PbftVoteAdmissionRuntime {
                 already_present: false,
             };
         }
-        let already_present = self.replay_contains(validation.vote_hash);
         let inserted = self.replay_insert(validation.vote_hash);
         PbftVoteRuntimeReplayOutcome {
             should_mark,
             inserted,
-            already_present,
+            already_present: !inserted,
         }
     }
 

@@ -100,11 +100,11 @@ use crate::pbft_vote_storage::{
     persist_pbft_vote_progress,
 };
 use crate::pbft_vote_validation::{
-    PbftCanonicalVoteInspectionStatus, PbftCanonicalVoteValidation, PbftProposerSortitionRequest,
-    PbftProposerSortitionResult, PbftVoteAdmissionValidationRequest,
+    InspectedPbftVote, PbftCanonicalVoteInspectionStatus, PbftCanonicalVoteValidation,
+    PbftProposerSortitionRequest, PbftProposerSortitionResult, PbftVoteAdmissionValidationRequest,
     PbftVoteValidationExternalFacts,
     generate_and_validate_proposer_sortition_with_prepared_request, inspect_canonical_pbft_vote,
-    prepare_and_validate_pbft_proposer_sortition_request, validate_canonical_pbft_vote,
+    prepare_and_validate_pbft_proposer_sortition_request,
 };
 use crate::pillar_chain::{
     PillarBlockLinkagePlan, PillarCurrentAnchorDecisionRequest, PillarValidatorVoteCount,

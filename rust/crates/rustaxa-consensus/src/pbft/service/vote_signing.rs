@@ -81,7 +81,7 @@ impl PbftService {
         request: PbftVoteVrfRequest,
         vrf_proof: Vec<u8>,
     ) -> Result<Option<PbftVoteSigningRequest>> {
-        self.require_unguarded_historical_vote(request.input.period, request.input.block_hash)?;
+        self.require_unguarded_historical_vote(request.input().period, request.input().block_hash)?;
         self.prepare_state_vote_signing_inner(final_chain, request, vrf_proof)
     }
 
@@ -106,14 +106,14 @@ impl PbftService {
             .execution_guard
             .as_ref()
             .context("PBFT_EXECUTION_GUARD_NOT_INSTALLED")?;
-        let admission = match guard.require(request.input.period.into(), block_rlp)? {
+        let admission = match guard.require(request.input().period.into(), block_rlp)? {
             Ok(admission) => admission,
             Err(refusal) => return Ok(Err(refusal)),
         };
         if let Err(refusal) = guard.check_vote(
             &admission,
-            request.input.period.into(),
-            request.input.block_hash,
+            request.input().period.into(),
+            request.input().block_hash,
         )? {
             return Ok(Err(refusal));
         }
@@ -131,12 +131,12 @@ impl PbftService {
             .try_into()
             .map_err(|_| anyhow::anyhow!("PBFT_VOTE_GENERATION_INVALID_VRF_PROOF_LENGTH"))?;
         let dpos_period = request
-            .input
+            .input()
             .period
             .checked_sub(1)
             .ok_or_else(|| anyhow::anyhow!("PBFT_VOTE_GENERATION_PERIOD_UNDERFLOW"))?;
         let voter_dpos_vote_count = final_chain
-            .pbft_dpos_eligible_vote_count(dpos_period, request.input.voter.0)
+            .pbft_dpos_eligible_vote_count(dpos_period, request.input().voter.0)
             .map_err(|err| anyhow::anyhow!("PBFT_FINAL_CHAIN_ADDRESS_FACT_UNAVAILABLE: {err}"))?
             .ok_or_else(|| anyhow::anyhow!("PBFT_FINAL_CHAIN_ADDRESS_FACT_FUTURE_PERIOD"))?;
         let total_dpos_vote_count = if voter_dpos_vote_count == 0 {

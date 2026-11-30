@@ -72,7 +72,7 @@ impl ConsensusApplicationRuntime {
             let proof = self.prove_vrf(
                 generation,
                 identity.wallet_index,
-                request.message.clone(),
+                request.message().to_vec(),
                 signer,
             )?;
             let proposer = {
@@ -173,7 +173,7 @@ impl ConsensusApplicationRuntime {
                     generated
                 } else {
                     let proof =
-                        self.prove_vrf(generation, wallet_index, vrf.message.clone(), signer)?;
+                        self.prove_vrf(generation, wallet_index, vrf.message().to_vec(), signer)?;
                     let Some(signing) = {
                         self.composition
                             .require_execution_plan("prepare_state_vote_signing")?;
@@ -190,8 +190,8 @@ impl ConsensusApplicationRuntime {
                     else {
                         return Ok(None);
                     };
-                    let signature =
-                        self.sign_digest(generation, wallet_index, signing.signing_hash.0, signer)?;
+                    let digest = signing.signing_hash();
+                    let signature = self.sign_digest(generation, wallet_index, digest.0, signer)?;
                     complete_pbft_vote_signing(signing, signature)?
                 };
                 let task = ConsensusStateVoteTask {

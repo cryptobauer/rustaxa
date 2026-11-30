@@ -1,16 +1,9 @@
 use super::*;
+use crate::test_keys::{NODE_SECRET, VRF_SECRET};
 use crate::validation::{
     PbftCanonicalVoteInspectionStatus, PbftVoteValidationExternalFacts,
     inspect_canonical_pbft_vote, validate_canonical_pbft_vote,
 };
-
-const NODE_SECRET: [u8; 32] = [0x42; 32];
-const VRF_SECRET: [u8; 64] = [
-    0x90, 0xf5, 0x9a, 0x7e, 0xe7, 0xa3, 0x92, 0xc8, 0x11, 0xc5, 0xd2, 0x99, 0xb5, 0x57, 0xa4, 0xe0,
-    0x9e, 0x61, 0x0d, 0xe7, 0xd1, 0x09, 0xd6, 0xb3, 0xfc, 0xb1, 0x9a, 0xb8, 0xd5, 0x1c, 0x9a, 0x0d,
-    0x93, 0x1f, 0x5e, 0x7d, 0xb0, 0x7c, 0x99, 0x69, 0xe4, 0x38, 0xdb, 0x7e, 0x28, 0x7e, 0xab, 0xba,
-    0xac, 0xa4, 0x9c, 0xa4, 0x14, 0xf5, 0xf3, 0xa4, 0x02, 0xea, 0x69, 0x97, 0xad, 0xe4, 0x00, 0x81,
-];
 
 fn input(vote_type: PbftVoteType, step: u64) -> PbftVoteGenerationInput {
     let signing_key = SigningKey::from_slice(&NODE_SECRET).unwrap();
@@ -46,7 +39,7 @@ fn public_input(vote_type: PbftVoteType, step: u64) -> PbftVoteGenerationPublicI
 
 fn staged_signing_request() -> PbftVoteSigningRequest {
     let vrf_request = prepare_pbft_vote_vrf(public_input(PbftVoteType::Cert, 3)).unwrap();
-    let proof = vrf::prove(&VRF_SECRET, &vrf_request.message).unwrap();
+    let proof = vrf::prove(&VRF_SECRET, vrf_request.message()).unwrap();
     prepare_pbft_vote_signing(
         vrf_request,
         proof,
@@ -67,7 +60,21 @@ fn generates_canonical_signed_pbft_vote_bytes() {
     assert!(vote.accepted);
     assert!(!vote.has_weight);
     assert_eq!(vote.weight, 0);
-    assert_eq!(vote.vote_hash, keccak256(&vote.vote_rlp));
+    assert_eq!(vote.vote_hash, rustaxa_types::keccak256(&vote.vote_rlp));
+
+    // C++ PbftVote::sha3 with this wallet and these vote coordinates.
+    assert_eq!(
+        vote.vote_hash,
+        "4d3150c7c86c028cf26f70a7053ec99fb25489146c8330b67830145e945f9550"
+            .parse()
+            .unwrap()
+    );
+    assert_eq!(
+        vote.signing_hash,
+        "0da44eb4bf5e11b5e8a6eb84d270e41eeecbe55e3f196a4fe60f6acd6eafff38"
+            .parse()
+            .unwrap()
+    );
 
     let inspection = inspect_canonical_pbft_vote(&vote.vote_rlp).unwrap();
     assert_eq!(inspection.status, PbftCanonicalVoteInspectionStatus::Valid);
@@ -119,10 +126,55 @@ fn generates_weighted_vote_bytes_that_validate() {
 }
 
 #[test]
+fn cert_vote_with_2000_stake_matches_cpp_weight() {
+    // PbftVote::calculateWeight for this signed vote at period 11, round 2, step 3.
+    let input = input(PbftVoteType::Cert, 3);
+    let vote = generate_pbft_vote_with_weight(
+        input.clone(),
+        PbftVoteWeightFacts {
+            voter_dpos_vote_count: 2000,
+            total_dpos_vote_count: 2000,
+            committee_size: 1000,
+            number_of_proposers: 20,
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        vote.vote_hash,
+        "4d3150c7c86c028cf26f70a7053ec99fb25489146c8330b67830145e945f9550"
+            .parse()
+            .unwrap()
+    );
+    assert_eq!(vote.weight, 997);
+    let validation = validate_canonical_pbft_vote(
+        &vote.vote_rlp,
+        PbftVoteValidationExternalFacts {
+            voter_dpos_ready: true,
+            voter_dpos_vote_count: 2000,
+            total_dpos_ready: true,
+            total_dpos_vote_count: 2000,
+            future_dpos_state: false,
+            unknown_error: false,
+            vrf_key_ready: true,
+            has_vrf_key: true,
+            vrf_public_key: input.expected_vrf_public_key,
+            strict_vrf: true,
+            committee_size: 1000,
+            number_of_proposers: 20,
+            has_preverified_weight: false,
+            preverified_weight: 0,
+        },
+    )
+    .unwrap();
+    assert!(validation.accepted && validation.weight_calculated);
+    assert_eq!(validation.calculated_weight, 997);
+}
+
+#[test]
 fn staged_public_identity_generation_builds_canonical_vote() {
     let signing_request = staged_signing_request();
     let signing_key = SigningKey::from_slice(&NODE_SECRET).unwrap();
-    let signature = sign_hash(&signing_key, signing_request.signing_hash).unwrap();
+    let signature = sign_hash(&signing_key, signing_request.signing_hash()).unwrap();
     let vote = complete_pbft_vote_signing(signing_request, signature.to_vec()).unwrap();
 
     assert!(vote.accepted);
@@ -145,7 +197,7 @@ fn staged_signer_rejects_malformed_signature() {
 fn staged_signer_rejects_public_identity_mismatch() {
     let signing_request = staged_signing_request();
     let other_key = SigningKey::from_slice(&[0x24; 32]).unwrap();
-    let signature = sign_hash(&other_key, signing_request.signing_hash).unwrap();
+    let signature = sign_hash(&other_key, signing_request.signing_hash()).unwrap();
     let error = complete_pbft_vote_signing(signing_request, signature.to_vec())
         .unwrap_err()
         .to_string();
@@ -161,19 +213,32 @@ fn rejects_vote_type_step_mismatch() {
 }
 
 #[test]
-fn rejects_zero_stake_weighted_generation() {
-    let vote = generate_pbft_vote_with_weight(
-        input(PbftVoteType::Cert, 3),
-        PbftVoteWeightFacts {
-            voter_dpos_vote_count: 0,
-            total_dpos_vote_count: 100,
-            committee_size: 50,
-            number_of_proposers: 20,
-        },
-    )
-    .unwrap();
-    assert_eq!(vote.status, PbftVoteGenerationStatus::ZeroStake);
-    assert!(!vote.accepted);
+fn rejected_weighted_votes_retain_the_signed_identity() {
+    let input = input(PbftVoteType::Cert, 3);
+    let signed = generate_pbft_vote(input.clone()).unwrap();
+    for (stake, total, committee, status) in [
+        (0, 0, 50, PbftVoteGenerationStatus::ZeroStake),
+        (100, 0, 50, PbftVoteGenerationStatus::ZeroTotalDpos),
+        (100, 100, 0, PbftVoteGenerationStatus::ZeroWeight),
+    ] {
+        let vote = generate_pbft_vote_with_weight(
+            input.clone(),
+            PbftVoteWeightFacts {
+                voter_dpos_vote_count: stake,
+                total_dpos_vote_count: total,
+                committee_size: committee,
+                number_of_proposers: 20,
+            },
+        )
+        .unwrap();
+        assert_eq!(vote.status, status);
+        assert!(!vote.accepted);
+        assert!(vote.vote_rlp.is_empty());
+        assert_eq!(vote.vote_hash, signed.vote_hash);
+        assert_eq!(vote.signing_hash, signed.signing_hash);
+        assert_eq!(vote.vrf_proof, signed.vrf_proof);
+        assert_eq!(vote.voter_public_key, signed.voter_public_key);
+    }
 }
 
 #[test]
@@ -181,4 +246,12 @@ fn accepts_next_vote_for_steps_greater_than_three() {
     let vote = generate_pbft_vote(input(PbftVoteType::Next, 7)).unwrap();
     assert!(vote.accepted);
     assert_eq!(vote.vote_type, PbftVoteType::Next);
+}
+
+#[test]
+fn generation_input_debug_omits_signing_secrets() {
+    let input = input(PbftVoteType::Cert, 3);
+    let debug = format!("{input:?}");
+    assert!(!debug.contains(&format!("{:?}", input.node_secret)));
+    assert!(!debug.contains(&format!("{:?}", input.vrf_secret)));
 }

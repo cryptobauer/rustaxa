@@ -1,6 +1,7 @@
 //! Validates proposer sortition and computes legacy vote weights.
 
 use super::*;
+use rustaxa_types::address_from_public_key;
 
 /// Deterministic status for locally generated proposer sortition screening.
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
@@ -38,7 +39,7 @@ impl PbftProposerSortitionStatus {
 }
 
 /// Caller request for local proposer sortition generation and validation.
-#[derive(Debug, Clone, Eq, PartialEq)]
+#[derive(Clone, Eq, PartialEq)]
 pub struct PbftProposerSortitionRequest {
     /// PBFT period used in vote payloads and for sortition threshold lookup.
     pub pbft_period: u64,
@@ -56,6 +57,20 @@ pub struct PbftProposerSortitionRequest {
     pub expected_voter: H160,
 }
 
+impl std::fmt::Debug for PbftProposerSortitionRequest {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("PbftProposerSortitionRequest")
+            .field("pbft_period", &self.pbft_period)
+            .field("pbft_round", &self.pbft_round)
+            .field("number_of_proposers", &self.number_of_proposers)
+            .field("expected_vrf_public_key", &self.expected_vrf_public_key)
+            .field("voter_public_key", &self.voter_public_key)
+            .field("expected_voter", &self.expected_voter)
+            .finish_non_exhaustive()
+    }
+}
+
 /// Public-identity proposer eligibility input for a host-held VRF key.
 #[derive(Debug, Clone, Eq, PartialEq)]
 pub struct PbftPublicProposerSortitionInput {
@@ -70,19 +85,32 @@ pub struct PbftPublicProposerSortitionInput {
 /// Exact host VRF request for proposer eligibility.
 #[derive(Debug, Clone, Eq, PartialEq)]
 pub struct PbftPublicProposerVrfRequest {
-    pub input: PbftPublicProposerSortitionInput,
-    pub message: Vec<u8>,
+    input: PbftPublicProposerSortitionInput,
+    message: Vec<u8>,
+}
+
+impl PbftPublicProposerVrfRequest {
+    /// Canonical message for which the host must generate a VRF proof.
+    pub fn message(&self) -> &[u8] {
+        &self.message
+    }
+
+    /// Period used to select the DPoS state for this request.
+    pub fn pbft_period(&self) -> u64 {
+        self.input.pbft_period
+    }
+
+    /// Verified voter address used to look up stake.
+    pub fn voter(&self) -> H160 {
+        self.input.voter
+    }
 }
 
 /// Prepares proposer VRF input without accepting secret material.
 pub fn prepare_public_proposer_vrf(
     input: PbftPublicProposerSortitionInput,
 ) -> Result<PbftPublicProposerVrfRequest> {
-    let key = verify_and_canonicalize_uncompressed_public_key(&input.voter_public_key)?;
-    anyhow::ensure!(
-        address_from_recovered_public_key(&key) == input.voter,
-        "PBFT_PROPOSER_SORTITION_INVALID_VOTER_IDENTITY"
-    );
+    verify_proposer_identity(&input.voter_public_key, input.voter)?;
     Ok(PbftPublicProposerVrfRequest {
         message: legacy_vrf_message_rlp(input.pbft_period, input.pbft_round, 1),
         input,
@@ -101,39 +129,31 @@ pub fn complete_public_proposer_sortition(
         number_of_proposers > 0,
         "PBFT_PROPOSER_SORTITION_ZERO_PROPOSER_COUNT"
     );
-    if voter_dpos_vote_count == 0 {
-        return Ok(PbftProposerSortitionResult::rejected(
-            PbftProposerSortitionStatus::ZeroStake,
-        ));
-    }
-    if total_dpos_vote_count == 0 {
-        return Ok(PbftProposerSortitionResult::rejected(
-            PbftProposerSortitionStatus::ZeroTotalDpos,
-        ));
-    }
-    let output = vrf::verify_output(&request.input.vrf_public_key, &proof, &request.message)?
-        .ok_or_else(|| anyhow!("PBFT_PROPOSER_SORTITION_INVALID_VRF_OUTPUT"))?;
-    let weight = calculate_pbft_vote_weight(
+    screen_proposer_sortition(
         voter_dpos_vote_count,
         total_dpos_vote_count,
-        number_of_proposers.min(total_dpos_vote_count),
-        &output,
+        number_of_proposers,
         &request.input.voter_public_key,
-    )?;
-    Ok(if weight == 0 {
-        PbftProposerSortitionResult::rejected(PbftProposerSortitionStatus::ZeroWeight)
-    } else {
-        PbftProposerSortitionResult::accepted()
-    })
+        || verify_proposer_proof(&request.input.vrf_public_key, &proof, &request.message),
+    )
 }
 
 /// Caller request with validated proposer identity and canonical public key.
 #[derive(Debug, Clone, Eq, PartialEq)]
 pub struct PbftProposerSortitionValidatedRequest {
-    /// Original requester context used for proposal sortition math.
-    pub request: PbftProposerSortitionRequest,
-    /// Canonical 64-byte uncompressed secp256k1 key derived from `voter_public_key`.
-    pub verified_voter_public_key: [u8; RECOVERED_PUBLIC_KEY_BYTES],
+    request: PbftProposerSortitionRequest,
+}
+
+impl PbftProposerSortitionValidatedRequest {
+    /// Period used to select the DPoS state for this request.
+    pub fn pbft_period(&self) -> u64 {
+        self.request.pbft_period
+    }
+
+    /// Verified voter address used to look up stake.
+    pub fn voter(&self) -> H160 {
+        self.request.expected_voter
+    }
 }
 
 /// Deterministic validation result for local proposer sortition.
@@ -198,22 +218,13 @@ pub fn prepare_and_validate_pbft_proposer_sortition_request(
         anyhow::bail!("PBFT_PROPOSER_SORTITION_ZERO_PROPOSER_COUNT");
     }
 
-    let verified_voter_public_key =
-        verify_and_canonicalize_uncompressed_public_key(&request.voter_public_key)?;
-    let derived_voter = address_from_recovered_public_key(&verified_voter_public_key);
-    if derived_voter != request.expected_voter {
-        anyhow::bail!("PBFT_PROPOSER_SORTITION_INVALID_VOTER_IDENTITY");
-    }
-
+    verify_proposer_identity(&request.voter_public_key, request.expected_voter)?;
     let vrf_public_key = vrf::public_key_from_secret(&request.vrf_secret)?;
     if vrf_public_key != request.expected_vrf_public_key {
         anyhow::bail!("PBFT_PROPOSER_SORTITION_INVALID_VRF_PUBLIC_KEY");
     }
 
-    Ok(PbftProposerSortitionValidatedRequest {
-        request,
-        verified_voter_public_key,
-    })
+    Ok(PbftProposerSortitionValidatedRequest { request })
 }
 
 /// Generates and screens proposer sortition after static request validation.
@@ -227,37 +238,52 @@ pub fn generate_and_validate_proposer_sortition_with_prepared_request(
     total_dpos_vote_count: u64,
 ) -> Result<PbftProposerSortitionResult> {
     let request = prepared_request.request;
-    let verified_voter_public_key = prepared_request.verified_voter_public_key;
-    let vrf_public_key = request.expected_vrf_public_key;
-    debug_assert_eq!(
-        address_from_recovered_public_key(&verified_voter_public_key),
-        request.expected_voter
-    );
+    screen_proposer_sortition(
+        voter_dpos_vote_count,
+        total_dpos_vote_count,
+        request.number_of_proposers,
+        &request.voter_public_key,
+        || {
+            let message = legacy_vrf_message_rlp(request.pbft_period, request.pbft_round, 1);
+            let proof = vrf::prove(&request.vrf_secret, &message)?;
+            verify_proposer_proof(&request.expected_vrf_public_key, &proof, &message)
+        },
+    )
+}
 
+fn verify_proposer_proof(
+    public_key: &[u8; VRF_PUBLIC_KEY_BYTES],
+    proof: &[u8; VRF_PROOF_BYTES],
+    message: &[u8],
+) -> Result<[u8; VRF_OUTPUT_BYTES]> {
+    vrf::verify_output(public_key, proof, message)?
+        .ok_or_else(|| anyhow!("PBFT_PROPOSER_SORTITION_INVALID_VRF_OUTPUT"))
+}
+
+fn screen_proposer_sortition(
+    voter_dpos_vote_count: u64,
+    total_dpos_vote_count: u64,
+    number_of_proposers: u64,
+    voter_public_key: &[u8; RECOVERED_PUBLIC_KEY_BYTES],
+    verified_output: impl FnOnce() -> Result<[u8; VRF_OUTPUT_BYTES]>,
+) -> Result<PbftProposerSortitionResult> {
     if voter_dpos_vote_count == 0 {
         return Ok(PbftProposerSortitionResult::rejected(
             PbftProposerSortitionStatus::ZeroStake,
         ));
     }
-
     if total_dpos_vote_count == 0 {
         return Ok(PbftProposerSortitionResult::rejected(
             PbftProposerSortitionStatus::ZeroTotalDpos,
         ));
     }
 
-    let sortition_threshold = request.number_of_proposers.min(total_dpos_vote_count);
-    let vrf_message = legacy_vrf_message_rlp(request.pbft_period, request.pbft_round, 1);
-    let vrf_proof = vrf::prove(&request.vrf_secret, &vrf_message)?;
-    let vrf_output = vrf::verify_output(&vrf_public_key, &vrf_proof, &vrf_message)?
-        .ok_or_else(|| anyhow!("PBFT_PROPOSER_SORTITION_INVALID_VRF_OUTPUT"))?;
-
     let weight = calculate_pbft_vote_weight(
         voter_dpos_vote_count,
         total_dpos_vote_count,
-        sortition_threshold,
-        &vrf_output,
-        &verified_voter_public_key,
+        number_of_proposers.min(total_dpos_vote_count),
+        &verified_output()?,
+        voter_public_key,
     )?;
     if weight == 0 {
         return Ok(PbftProposerSortitionResult::rejected(
@@ -279,14 +305,10 @@ pub fn pbft_vote_sortition_threshold(
     committee_size: u64,
     number_of_proposers: u64,
 ) -> Result<u64> {
-    if matches!(vote_type, PbftVoteType::Invalid) {
-        return Err(anyhow!("invalid PBFT vote type for sortition threshold"));
-    }
-
     let target = match vote_type {
         PbftVoteType::Propose => number_of_proposers,
         PbftVoteType::Soft | PbftVoteType::Cert | PbftVoteType::Next => committee_size,
-        PbftVoteType::Invalid => unreachable!(),
+        PbftVoteType::Invalid => bail!("invalid PBFT vote type for sortition threshold"),
     };
     Ok(target.min(total_dpos_vote_count))
 }
@@ -309,13 +331,13 @@ pub(crate) fn calculate_pbft_vote_weight(
         bail!("PBFT vote weight cannot be calculated with zero total DPoS vote count");
     }
 
-    let voter_index_hash = voter_index_hash(vrf_output, recovered_public_key, 0);
-    Ok(binomial_weight(
-        stake,
-        total_dpos_vote_count,
-        threshold,
-        &voter_index_hash,
-    ))
+    let probability = threshold as f64 / total_dpos_vote_count as f64;
+    if probability <= 0.0 {
+        return Ok(0);
+    }
+
+    let hash = voter_index_hash(vrf_output, recovered_public_key, 0);
+    binomial_weight(stake, probability, &hash)
 }
 
 fn voter_index_hash(
@@ -330,43 +352,34 @@ fn voter_index_hash(
     keccak256(&stream.out())
 }
 
-fn binomial_weight(stake: u64, total_dpos_vote_count: u64, threshold: u64, hash: &H256) -> u64 {
-    if stake == 0 {
-        return 0;
-    }
+// Link the MPFR and GMP libraries used by the reference numeric routines.
+use gmp_mpfr_sys as _;
 
-    let probability = threshold as f64 / total_dpos_vote_count as f64;
-    if probability <= 0.0 {
-        return 0;
-    }
-    if probability >= 1.0 {
-        return stake;
-    }
-
-    let ratio = hash_ratio(hash.as_bytes());
-    let mut probability_mass = (1.0 - probability).powf(stake as f64);
-    let mut cumulative = probability_mass;
-    for j in 0..stake {
-        if ratio <= cumulative {
-            return j;
-        }
-        let next = j + 1;
-        probability_mass *=
-            ((stake - j) as f64 / next as f64) * (probability / (1.0 - probability));
-        cumulative += probability_mass;
-    }
-
-    stake
+unsafe extern "C" {
+    fn rustaxa_pbft_hash_ratio(bytes: *const u8) -> f64;
+    fn rustaxa_pbft_binomial_cdf(trials: f64, probability: f64, successes: f64) -> f64;
 }
 
-fn hash_ratio(hash: &[u8]) -> f64 {
-    let mut ratio = 0.0;
-    let mut factor = 1.0 / 256.0;
-    for byte in hash {
-        ratio += f64::from(*byte) * factor;
-        factor /= 256.0;
+/// Returns the first weight whose reference CDF reaches the normalized hash.
+/// A tie belongs to the lower weight, including when the CDF rounds to one.
+pub(super) fn binomial_weight(stake: u64, probability: f64, hash: &H256) -> Result<u64> {
+    // SAFETY: the call reads exactly 32 bytes and retains no pointer.
+    let ratio = unsafe { rustaxa_pbft_hash_ratio(hash.as_bytes().as_ptr()) };
+    ensure!(ratio.is_finite(), "PBFT sortition hash conversion failed");
+    let (mut low, mut high) = (0, stake);
+    while low < high {
+        let mid = low + (high - low) / 2;
+        // SAFETY: the routine takes scalar values and returns NaN on a numeric error.
+        let cumulative =
+            unsafe { rustaxa_pbft_binomial_cdf(stake as f64, probability, mid as f64) };
+        ensure!(cumulative.is_finite(), "PBFT binomial CDF failed");
+        if ratio <= cumulative {
+            high = mid;
+        } else {
+            low = mid + 1;
+        }
     }
-    ratio
+    Ok(low)
 }
 
 const fn proposer_sortition_error_code(status: PbftProposerSortitionStatus) -> &'static str {
@@ -380,24 +393,20 @@ const fn proposer_sortition_error_code(status: PbftProposerSortitionStatus) -> &
     }
 }
 
-fn verify_and_canonicalize_uncompressed_public_key(
+fn verify_proposer_identity(
     public_key: &[u8; RECOVERED_PUBLIC_KEY_BYTES],
-) -> Result<[u8; RECOVERED_PUBLIC_KEY_BYTES]> {
+    expected_voter: H160,
+) -> Result<()> {
     use k256::ecdsa::VerifyingKey;
 
     let mut uncompressed = [0_u8; RECOVERED_PUBLIC_KEY_BYTES + 1];
     uncompressed[0] = 4;
     uncompressed[1..].copy_from_slice(public_key);
-    let verifying_key = VerifyingKey::from_sec1_bytes(&uncompressed)
+    VerifyingKey::from_sec1_bytes(&uncompressed)
         .map_err(|_| anyhow!("PBFT_PROPOSER_SORTITION_INVALID_VOTER_PUBLIC_KEY"))?;
-    let encoded = verifying_key.to_encoded_point(false);
-    let encoded_bytes = encoded.as_bytes();
-    let mut canonical = [0_u8; RECOVERED_PUBLIC_KEY_BYTES];
-    canonical.copy_from_slice(&encoded_bytes[1..]);
-    Ok(canonical)
-}
-
-fn address_from_recovered_public_key(public_key: &[u8; RECOVERED_PUBLIC_KEY_BYTES]) -> H160 {
-    let public_key_hash = keccak256(public_key);
-    H160::from_slice(&public_key_hash.as_bytes()[12..])
+    ensure!(
+        address_from_public_key(public_key) == expected_voter,
+        "PBFT_PROPOSER_SORTITION_INVALID_VOTER_IDENTITY"
+    );
+    Ok(())
 }

@@ -94,3 +94,30 @@ fn exposes_threshold_before_weight_is_ready() {
     assert!(plan.has_sortition_threshold);
     assert_eq!(plan.sortition_threshold, 50);
 }
+
+#[test]
+fn replay_starts_after_voter_stake_is_ready() {
+    let valid = vote_fact();
+    let mut fact = PbftVoteValidationFact {
+        vote_type: PbftVoteType::Invalid,
+        future_dpos_state: true,
+        unknown_error: true,
+        dpos_vote_count_ready: false,
+        vrf_key_ready: false,
+        ..valid
+    };
+    let decision = |fact| {
+        let plan = plan_pbft_vote_validation(fact);
+        (plan.status, plan.mark_validated_replay)
+    };
+    use PbftVoteValidationStatus as Status;
+    assert_eq!(decision(fact), (Status::InvalidVoteType, false));
+    fact.vote_type = valid.vote_type;
+    assert_eq!(decision(fact), (Status::FutureDposState, false));
+    fact.future_dpos_state = false;
+    assert_eq!(decision(fact), (Status::UnknownError, false));
+    fact.unknown_error = false;
+    assert_eq!(decision(fact), (Status::Pending, false));
+    fact.dpos_vote_count_ready = true;
+    assert_eq!(decision(fact), (Status::Pending, true));
+}

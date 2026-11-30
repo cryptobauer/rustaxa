@@ -164,8 +164,8 @@ impl PbftService {
                 vote_rlp
             };
             let strict_vrf = strict_all || strict_index == Some(index);
-            let (validation, _) = self
-                .validate_verified_vote_with_final_chain_internal(
+            let validation = self
+                .validate_vote_bytes(
                     final_chain,
                     &canonical,
                     PbftVoteAdmissionValidationRequest {
@@ -175,7 +175,6 @@ impl PbftService {
                         has_preverified_weight: false,
                         preverified_weight: 0,
                     },
-                    false,
                 )
                 .context("PBFT_SYNC_CERT_VOTE_VALIDATION")?;
             let prepared_weighted = (validation.accepted && validation.weight_calculated)

@@ -120,7 +120,7 @@ impl ConsensusApplicationRuntime {
                 let proof = self.prove_vrf(
                     generation,
                     identity.wallet_index,
-                    vrf.message.clone(),
+                    vrf.message().to_vec(),
                     signer,
                 )?;
                 let Some(signing) = {
@@ -142,7 +142,7 @@ impl ConsensusApplicationRuntime {
                 let signature = self.sign_digest(
                     generation,
                     identity.wallet_index,
-                    signing.signing_hash.0,
+                    signing.signing_hash().0,
                     signer,
                 )?;
                 let generated = complete_pbft_vote_signing(signing, signature)?;

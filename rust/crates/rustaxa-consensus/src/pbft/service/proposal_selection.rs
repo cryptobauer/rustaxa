@@ -154,7 +154,8 @@ impl PbftService {
                     pillar_block_required: request.pillar_block_required,
                 },
             )?;
-            let inspection = inspect_canonical_pbft_vote(&candidate.vote_rlp)?;
+            let mut vote = InspectedPbftVote::from_rlp(&candidate.vote_rlp)?;
+            let inspection = vote.inspection();
             ensure!(
                 inspection.status == PbftCanonicalVoteInspectionStatus::Valid
                     && inspection.signature_valid,
@@ -171,10 +172,10 @@ impl PbftService {
                 "PBFT_LOCAL_PROPOSAL_BLOCK_VOTE_MISMATCH"
             );
 
-            let (validation, _) = self
-                .validate_verified_vote_with_final_chain_internal(
+            let validation = self
+                .validate_inspected_vote(
                     final_chain,
-                    &candidate.vote_rlp,
+                    &mut vote,
                     PbftVoteAdmissionValidationRequest {
                         strict_vrf: true,
                         committee_size: self.committee_size,
@@ -182,9 +183,9 @@ impl PbftService {
                         has_preverified_weight: false,
                         preverified_weight: 0,
                     },
-                    false,
                 )
                 .context("PBFT_LOCAL_PROPOSAL_VOTE_VALIDATION")?;
+            let inspection = vote.inspection();
             let valid_weight = validation.accepted
                 && validation.weight_calculated
                 && validation.calculated_weight > 0;
