@@ -40,7 +40,7 @@ mod preparation;
 use period_data::{decode_finalization, previous_cert_vote_rlps};
 
 pub(crate) use period_data::{
-    build_certified_application_finalization_request,
+    CertifiedPillarVotes, build_certified_application_finalization_request, certified_pillar_votes,
     final_chain_execution_request_from_period_data,
 };
 pub(crate) use pillar::{

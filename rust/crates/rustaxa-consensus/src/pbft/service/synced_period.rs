@@ -36,7 +36,7 @@ pub(super) const fn classify_sync_reward_failure(
 }
 
 impl PbftService {
-    pub(super) fn pillar_votes_required_for_period(&self, period: u64) -> bool {
+    pub(crate) fn pillar_votes_required_for_period(&self, period: u64) -> bool {
         let first = if self.ficus_activation_period == 0 {
             self.pillar_blocks_interval
         } else {

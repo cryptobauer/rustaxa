@@ -145,22 +145,4 @@ impl ProductionNetworkHost {
     pub fn sync_status(&self) -> Result<NetworkPbftSyncSnapshot> {
         self.with_worker(|worker| worker.query.pbft_sync_status(worker.now_ms()))
     }
-
-    /// Requests a pillar vote bundle from the native-selected peer.
-    pub fn request_pillar_votes(&self, period: u64, hash: [u8; 32]) -> Result<()> {
-        self.with_worker(|worker| {
-            let local = worker.query.consensus_live_status()?;
-            let source = worker.egress_id()?;
-            worker.plan_egress(NetworkEgressPrepareRequest {
-                family: NETWORK_EGRESS_FAMILY_PILLAR_VOTES_REQUEST,
-                transport_lane: 0,
-                source_payload_id: source,
-                source_peer_id: [0; 64],
-                rebroadcast: false,
-                object_hash: hash,
-                payload_bytes: period.to_be_bytes().to_vec(),
-                related_payload_bytes: local.syncing_period.to_be_bytes().to_vec(),
-            })
-        })
-    }
 }

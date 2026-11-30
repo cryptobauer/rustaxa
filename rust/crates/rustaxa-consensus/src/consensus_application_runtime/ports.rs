@@ -29,6 +29,13 @@ pub trait ConsensusTransportPort {
         &self,
         request: &GossipPillarVoteRequest,
     ) -> Result<ConsensusTransportReport>;
+    /// Sends the native finalization request to an eligible peer.
+    fn request_pillar_votes(
+        &self,
+        _request: &RequestPillarVotes,
+    ) -> Result<ConsensusTransportReport> {
+        bail!("CONSENSUS_PILLAR_VOTES_TRANSPORT_UNAVAILABLE")
+    }
     fn transport_status(&self) -> ConsensusTransportStatus;
     fn report_malicious_peer(
         &self,

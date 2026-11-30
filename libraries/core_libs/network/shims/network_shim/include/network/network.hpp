@@ -74,8 +74,6 @@ class Network {
   std::optional<uint64_t> maxPeerChainSize() const;
   /** Reports whether native queued packets exceed the configured limit. */
   bool packetQueueOverLimit() const;
-  /** Asks the native host to select a peer and request votes for the given pillar block. */
-  void requestPillarBlockVotesBundle(PbftPeriod period, const blk_hash_t& pillar_block_hash);
 
  private:
   void start(bool isolated);

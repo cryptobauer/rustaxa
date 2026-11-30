@@ -6,6 +6,7 @@
 #include <chrono>
 #include <future>
 #include <iostream>
+#include <set>
 #include <thread>
 #include <unordered_set>
 #include <vector>
@@ -13,6 +14,7 @@
 #include "app/app.hpp"
 #include "common/init.hpp"
 #include "common/encoding_rlp.hpp"
+#include "common/jsoncpp.hpp"
 #include "common/lazy.hpp"
 #include "config/config.hpp"
 #include "dag/dag.hpp"
@@ -938,6 +940,134 @@ TEST_F(NetworkTest, rust_socket_syncs_finalized_pbft_from_rust_peer) {
   const auto actual = (*receiver_query)->consensus_query_pbft_block_hash_by_period(period);
   ASSERT_TRUE(actual.found);
   EXPECT_EQ(actual.hash, expected.hash);
+}
+
+TEST_F(NetworkTest, rust_validator_recovers_missing_pillar_votes_from_peer) {
+  constexpr PbftPeriod anchor_period = 2;
+  constexpr PbftPeriod vote_period = anchor_period + 1;
+  auto configs = make_node_cfgs(4, 4, 20);
+  auto& config = configs.front();
+  config.network.ddos_protection.vote_accepting_periods = 1;
+  config.network.ddos_protection.vote_accepting_steps = 3;
+  config.genesis.state.dpos.delegation_delay = 1;
+  config.genesis.state.hardforks.ficus_hf.block_num = anchor_period;
+  config.genesis.state.hardforks.ficus_hf.pillar_blocks_interval = anchor_period;
+  const auto application = openSeededApplication(config);
+  const auto query = application->queryClient();
+  const auto host = startRustNetwork(config, *application);
+  const auto status = util::rlp_enc(network::tarcap::StatusPacket{
+      PbftPeriod{0}, PbftRound{1}, 0, false,
+      network::tarcap::StatusPacket::InitialData{config.genesis.chain_id, config.genesis.genesisHash(), 1, 0, 0, false,
+                                                 PbftPeriod{0}}});
+  ReferenceTarcapPeer peer(configs[1].getFirstWallet().node_secret, configs[1].network.listen_port, 6,
+                           config.getFirstWallet().node_pk, host->listen_port(), status);
+  ASSERT_HAPPENS({10s, 20ms}, [&](auto& ctx) {
+    peer.poll();
+    WAIT_EXPECT_EQ(ctx, host->ready_peers(), 1);
+  });
+
+  const auto observed = std::make_shared<std::atomic_uint>(0);
+  const auto executor = std::make_shared<util::ThreadPool>(1);
+  application->finalizedBlockObserved().subscribe(
+      [observed](const FinalizedBlockObservation& block) {
+        if (block.period == vote_period) ++*observed;
+      },
+      executor);
+  ConsensusProcess process(application, config);
+  process.startWithRustNetwork(host);
+
+  std::set<std::pair<PbftPeriod, PbftRound>> certified;
+  blk_hash_t expected_pbft, expected_pillar;
+  size_t requests = 0;
+  std::set<addr_t> admitted;
+  const auto poll = [&] {
+    peer.poll();
+    for (const auto& packet : peer.takePackets()) {
+      if (packet.type == network::kGetPillarVotesBundlePacket) {
+        EXPECT_TRUE(expected_pillar);
+        EXPECT_EQ(packet.rlp, util::rlp_enc(network::tarcap::GetPillarVotesBundlePacket{vote_period, expected_pillar}));
+        ++requests;
+      } else if (packet.type == network::kPillarVotesBundlePacket) {
+        const auto bundle = util::rlp_dec<network::tarcap::PillarVotesBundlePacket>(dev::RLP(packet.rlp));
+        admitted.clear();
+        for (const auto& vote : bundle.pillar_votes_bundle.pillar_votes) {
+          EXPECT_EQ(vote->getPeriod(), vote_period);
+          EXPECT_EQ(vote->getBlockHash(), expected_pillar);
+          admitted.insert(vote->getVoterAddr());
+        }
+      } else if (packet.type == network::kVotePacket) {
+        const auto proposal = util::rlp_dec<network::tarcap::VotePacket>(dev::RLP(packet.rlp));
+        const auto period = proposal.vote->getPeriod();
+        const auto round = proposal.vote->getRound();
+        if (!proposal.optional_data || period > vote_period || !certified.emplace(period, round).second) continue;
+        const auto& block = proposal.optional_data->pbft_block;
+        if (period == vote_period) {
+          expected_pbft = block->getBlockHash();
+          ASSERT_TRUE(block->getExtraData());
+          ASSERT_TRUE(block->getExtraData()->getPillarBlockHash());
+          expected_pillar = *block->getExtraData()->getPillarBlockHash();
+        }
+        // Three equal-weight remote signers certify the validator's proposal independently of pillar voting.
+        const VrfPbftMsg message(PbftVoteTypes::cert_vote, period, round, 3);
+        for (size_t i = 1; i < configs.size(); ++i) {
+          const auto& wallet = configs[i].getFirstWallet();
+          auto vote = std::make_shared<PbftVote>(wallet.node_secret, VrfPbftSortition(wallet.vrf_secret, message),
+                                                 block->getBlockHash());
+          ASSERT_TRUE(peer.send(network::kVotePacket, util::rlp_enc(network::tarcap::VotePacket{vote, {}})));
+        }
+      }
+    }
+  };
+  ASSERT_HAPPENS({30s, 10ms}, [&](auto& ctx) {
+    poll();
+    WAIT_EXPECT_GE(ctx, requests, 2);
+  });
+  const auto still_waiting = [&] {
+    EXPECT_EQ(net::consensusPbftProgress(query).finalized_period, anchor_period);
+    EXPECT_FALSE((*query)->consensus_query_pbft_block_hash_by_period(vote_period).found);
+    EXPECT_EQ(observed->load(), 0);
+    EXPECT_EQ(std::string((*query)->consensus_query_pillar_block_json(anchor_period, true)), "null");
+  };
+  still_waiting();
+
+  const auto bundle = [&](size_t index) {
+    auto vote = std::make_shared<PillarVote>(configs[index].getFirstWallet().node_secret, vote_period, expected_pillar);
+    return util::rlp_enc(network::tarcap::PillarVotesBundlePacket{{{vote}}});
+  };
+  const auto lookup = util::rlp_enc(network::tarcap::GetPillarVotesBundlePacket{vote_period, expected_pillar});
+  ASSERT_TRUE(peer.send(network::kPillarVotesBundlePacket, bundle(1)));
+  ASSERT_TRUE(peer.send(network::kGetPillarVotesBundlePacket, lookup));
+  ASSERT_HAPPENS({10s, 10ms}, [&](auto& ctx) {
+    poll();
+    WAIT_EXPECT_EQ(ctx, admitted.size(), 2);
+  });
+  EXPECT_TRUE(admitted.contains(config.getFirstWallet().node_addr));
+  EXPECT_TRUE(admitted.contains(configs[1].getFirstWallet().node_addr));
+  still_waiting();
+  ASSERT_TRUE(peer.send(network::kPillarVotesBundlePacket, bundle(2)));
+  ASSERT_HAPPENS({15s, 10ms}, [&](auto& ctx) {
+    poll();
+    WAIT_EXPECT_EQ(ctx, observed->load(), 1);
+  });
+  const auto finalized = (*query)->consensus_query_pbft_block_hash_by_period(vote_period);
+  ASSERT_TRUE(finalized.found);
+  EXPECT_EQ(finalized.hash, expected_pbft.asArray());
+  const auto stored = util::parse_json(std::string((*query)->consensus_query_pillar_block_json(anchor_period, true)));
+  EXPECT_EQ(stored["pillar_block"]["hash"].asString(), "0x" + expected_pillar.toString());
+  EXPECT_EQ(stored["signatures"].size(), 3u);
+  ASSERT_TRUE(peer.send(network::kPillarVotesBundlePacket, bundle(2)));
+  ASSERT_TRUE(peer.send(network::kGetPillarVotesBundlePacket, lookup));
+  ASSERT_HAPPENS({10s, 10ms}, [&](auto& ctx) {
+    poll();
+    WAIT_EXPECT_EQ(ctx, admitted.size(), 3);
+  });
+  EXPECT_TRUE(admitted.contains(configs[2].getFirstWallet().node_addr));
+  process.stop();
+  executor->post([] {}).get();
+  EXPECT_EQ(observed->load(), 1);
+  std::cout << "PILLAR_RECOVERED vote_period=" << vote_period << " pillar=" << expected_pillar
+            << " pbft=" << expected_pbft << " requests=" << requests << " verified=" << admitted.size()
+            << " finalizations=" << observed->load() << '\n';
 }
 
 TEST_F(NetworkTest, rust_socket_gossips_persisted_votes_to_cpp_peers) {

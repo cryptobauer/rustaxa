@@ -74,7 +74,7 @@ pub use consensus_application_runtime::{
     DagGasEstimateReport, DagGasEstimateRequest, DagGasEstimateResult, EvmFinalizationReport,
     EvmFinalizationRequest, GossipDagBlockRequest, GossipPillarVoteRequest,
     GossipVoteBundleRequest, GossipVoteRequest, PillarAnchorStateReport, PillarAnchorStateRequest,
-    ReportMaliciousPeerRequest, SigningIdentity,
+    ReportMaliciousPeerRequest, RequestPillarVotes, SigningIdentity,
 };
 pub use consensus_network_api::ConsensusNetworkApi;
 pub use consensus_query_api::{

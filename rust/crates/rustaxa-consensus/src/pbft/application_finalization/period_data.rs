@@ -248,6 +248,45 @@ fn encode_finalized_dag_bundle(blocks: &[crate::dag::DagSyncBlockRlp]) -> Result
     Ok(stream.out().to_vec())
 }
 
+/// Votes selected for a certified proposal, or the exact missing input to request.
+pub(crate) enum CertifiedPillarVotes {
+    NotRequired,
+    Ready(Vec<crate::pillar_vote_service::PillarVoteRecord>),
+    Missing { period: u64, hash: [u8; 32] },
+}
+
+pub(crate) fn certified_pillar_votes(
+    pbft: &PbftService,
+    block: &Rlp<'_>,
+    period: u64,
+) -> Result<CertifiedPillarVotes> {
+    if block.item_count()? != 9 {
+        return Ok(CertifiedPillarVotes::NotRequired);
+    }
+    let extra = Rlp::new(block.at(7)?.data()?);
+    let Ok(hash) = <[u8; 32]>::try_from(extra.at(5)?.data()?) else {
+        return Ok(CertifiedPillarVotes::NotRequired);
+    };
+    let lookup = pbft.pillar_verified_vote_payloads(period, &hash, true)?;
+    if lookup.threshold_met && !lookup.votes.is_empty() {
+        return Ok(CertifiedPillarVotes::Ready(lookup.votes));
+    }
+    let anchor = pbft.plan_pillar_current_anchor_decision(
+        crate::pillar_chain::PillarCurrentAnchorDecisionRequest::SelectPreviousPeriod {
+            pbft_period: period,
+        },
+    )?;
+    ensure!(
+        pbft.pillar_votes_required_for_period(period)
+            && anchor.plan.selected
+            && anchor
+                .current_anchor
+                .is_some_and(|current| current.hash.0 == hash),
+        "PBFT_APPLICATION_FINALIZATION_PILLAR_REFERENCE"
+    );
+    Ok(CertifiedPillarVotes::Missing { period, hash })
+}
+
 /// Builds canonical PeriodData from a live certified proposal and enters the shared operation.
 pub(crate) fn build_certified_application_finalization_request(
     pbft: &PbftService,
@@ -296,30 +335,16 @@ pub(crate) fn build_certified_application_finalization_request(
         .collect::<Result<Vec<_>>>()?;
     crate::pbft::execution_validation::order_finalized_transactions(&mut transactions)?;
 
-    let pillar_bundle = if block.item_count()? == 9 {
-        let extra = Rlp::new(block.at(7)?.data()?);
-        let bytes = extra.at(5)?.data()?;
-        if bytes.len() == 32 {
-            let lookup = pbft.pillar_verified_vote_payloads(
-                link.period,
-                bytes.try_into().expect("length checked"),
-                true,
-            )?;
-            ensure!(
-                lookup.threshold_met && !lookup.votes.is_empty(),
-                "PBFT_APPLICATION_FINALIZATION_PILLAR_VOTES"
-            );
-            let votes = lookup
-                .votes
+    let pillar_bundle = match certified_pillar_votes(pbft, &block, link.period)? {
+        CertifiedPillarVotes::Ready(records) => {
+            let votes = records
                 .iter()
                 .map(|record| PillarVote::decode_rlp(&record.vote_rlp))
                 .collect::<Result<Vec<_>>>()?;
             Some(encode_optimized_pillar_votes_bundle_rlp(&votes)?)
-        } else {
-            None
         }
-    } else {
-        None
+        CertifiedPillarVotes::Missing { .. } => bail!("PBFT_APPLICATION_FINALIZATION_PILLAR_VOTES"),
+        CertifiedPillarVotes::NotRequired => None,
     };
     let mut period = RlpStream::new_list(4 + usize::from(pillar_bundle.is_some()));
     period.append_raw(&proposed_block_rlp, 1);

@@ -296,14 +296,4 @@ bool Network::packetQueueOverLimit() const {
   return host && host->queued_packets() > impl_->settings.queue_limit;
 }
 
-void Network::requestPillarBlockVotesBundle(PbftPeriod period, const blk_hash_t& pillar_block_hash) {
-  if (const auto host = impl_->network()) {
-    try {
-      host->request_pillar_votes(period, pillar_block_hash.asArray());
-    } catch (const rust::Error& error) {
-      LOG(impl_->warning_log) << "Pillar vote request failed: " << error.what();
-    }
-  }
-}
-
 }  // namespace taraxa

@@ -93,6 +93,14 @@ pub struct GossipPillarVoteRequest {
     pub pillar_vote_rlp: Vec<u8>,
     pub rebroadcast: bool,
 }
+/// Requests the missing certificate votes for one current pillar anchor.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct RequestPillarVotes {
+    pub effect_id: ConsensusEffectId,
+    pub period: u64,
+    pub hash: [u8; 32],
+}
+
 /// Transport request to report the peer that supplied rejected sync data.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ReportMaliciousPeerRequest {

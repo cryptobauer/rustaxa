@@ -2,13 +2,34 @@
 
 use super::*;
 
+/// Limits repeat requests for the same anchor while normal PBFT actions continue.
+#[derive(Default)]
+pub(super) struct PillarVoteRetry {
+    last: Option<(u64, [u8; 32], u64)>,
+}
+
+impl PillarVoteRetry {
+    fn due(&mut self, period: u64, hash: [u8; 32], now_ms: u64) -> bool {
+        if self.last.is_some_and(|(last_period, last_hash, deadline)| {
+            last_period == period && last_hash == hash && now_ms < deadline
+        }) {
+            return false;
+        }
+        self.last = Some((period, hash, now_ms.saturating_add(1_000)));
+        true
+    }
+}
+
 impl ConsensusApplicationRuntime {
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn run_certified_block<S, T, E, O>(
         &self,
         generation: u64,
         session: &RuntimeSessionGuard<'_>,
         action_scope: &mut Option<ApplicationOperationScope<'_>>,
         rejected_certificate: &mut Option<(u64, u64, ethereum_types::H256)>,
+        retry: &mut PillarVoteRetry,
+        now_ms: u64,
         services: &ConsensusRuntimeServices<'_>,
         ports: &FinalizationPorts<'_, S, T, E, O>,
     ) -> Result<RuntimeActionFlow>
@@ -57,6 +78,34 @@ impl ConsensusApplicationRuntime {
                 } {
                     None => PbftManagerRuntimeActionResultCode::NoProgressContinue,
                     Some(proposed) if action_scope.is_some() => {
+                        use crate::pbft_application_finalization::{
+                            CertifiedPillarVotes, certified_pillar_votes,
+                        };
+                        if pbft.pillar_votes_required_for_period(live.period)
+                            && let CertifiedPillarVotes::Missing { period, hash } =
+                                certified_pillar_votes(
+                                    pbft,
+                                    &rlp::Rlp::new(&proposed.block_rlp),
+                                    live.period,
+                                )?
+                        {
+                            if retry.due(period, hash, now_ms) {
+                                let effect_id = self.next_effect_in_scope(generation)?;
+                                session.discard()?;
+                                drop(action_scope.take());
+                                let report =
+                                    transport.request_pillar_votes(&RequestPillarVotes {
+                                        effect_id,
+                                        period,
+                                        hash,
+                                    })?;
+                                self.validate_report(effect_id, report.effect_id)?;
+                                return Ok(RuntimeActionFlow::Restart);
+                            }
+                            return Ok(RuntimeActionFlow::Report(
+                                PbftManagerRuntimeActionResultCode::NoProgressContinue,
+                            ));
+                        }
                         let owner_generation = action_scope
                             .as_ref()
                             .and_then(|scope| scope.generation())
@@ -347,5 +396,21 @@ impl ConsensusApplicationRuntime {
             }
         };
         Ok(RuntimeActionFlow::Report(result))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::PillarVoteRetry;
+
+    #[test]
+    fn pillar_vote_retry_limits_each_period_and_hash() {
+        let mut retry = PillarVoteRetry::default();
+        assert!(retry.due(11, [1; 32], 0));
+        assert!(!retry.due(11, [1; 32], 999));
+        assert!(retry.due(11, [1; 32], 1000));
+        assert!(retry.due(11, [2; 32], 1000));
+        assert!(retry.due(21, [2; 32], 1000));
+        assert!(!retry.due(21, [2; 32], 1001));
     }
 }

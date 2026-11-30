@@ -4,6 +4,7 @@ use super::*;
 use rustaxa_consensus::network::service::{
     NETWORK_EGRESS_FAMILY_DAG_BLOCK, NETWORK_EGRESS_FAMILY_PBFT_VOTE,
     NETWORK_EGRESS_FAMILY_PBFT_VOTES_BUNDLE, NETWORK_EGRESS_FAMILY_PILLAR_VOTE,
+    NETWORK_EGRESS_FAMILY_PILLAR_VOTES_REQUEST,
 };
 
 impl ProductionNetworkHost {
@@ -74,6 +75,27 @@ impl ConsensusTransportPort for ProductionNetworkHost {
             &request.pillar_vote_rlp,
             &[],
         )
+    }
+
+    fn request_pillar_votes(
+        &self,
+        request: &RequestPillarVotes,
+    ) -> Result<ConsensusTransportReport> {
+        let result = self.with_worker(|worker| {
+            let local = worker.query.consensus_live_status()?;
+            let source = worker.egress_id()?;
+            worker.plan_egress(NetworkEgressPrepareRequest {
+                family: NETWORK_EGRESS_FAMILY_PILLAR_VOTES_REQUEST,
+                transport_lane: 0,
+                source_payload_id: source,
+                source_peer_id: [0; 64],
+                rebroadcast: false,
+                object_hash: request.hash,
+                payload_bytes: request.period.to_be_bytes().to_vec(),
+                related_payload_bytes: local.syncing_period.to_be_bytes().to_vec(),
+            })
+        });
+        Ok(runtime_report(request.effect_id, result))
     }
 
     fn gossip_dag_block(

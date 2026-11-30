@@ -322,3 +322,39 @@ fn startup_restores_own_pillar_vote_outside_live_anchor() -> Result<()> {
     std::fs::remove_dir_all(path)?;
     Ok(())
 }
+
+#[test]
+fn pillar_recovery_requires_the_scheduled_period_and_current_hash() -> Result<()> {
+    use crate::pbft::application_finalization::{CertifiedPillarVotes, certified_pillar_votes};
+    let path = tempfile::tempdir()?;
+    let storage = Arc::new(Storage::new(Config::new(path.path().to_owned()))?);
+    let service = PbftService::restore(storage, config(1))?;
+    service.complete_pillar_bootstrap()?;
+    let (anchor, data) = pillar_current_data(10);
+    service.apply_pillar_current_block_data_for_generation(data, 0)?;
+
+    let block_with_reference = |hash: H256| {
+        let mut extra = rlp::RlpStream::new_list(6);
+        for _ in 0..5 {
+            extra.append_empty_data();
+        }
+        extra.append(&hash);
+        let mut block = rlp::RlpStream::new_list(9);
+        for _ in 0..7 {
+            block.append_empty_data();
+        }
+        block.append(&extra.out().to_vec());
+        block.append_empty_data();
+        block.out()
+    };
+    let correct = block_with_reference(anchor.hash());
+    let reference = rlp::Rlp::new(&correct);
+    assert!(matches!(certified_pillar_votes(&service, &reference, 11)?,
+        CertifiedPillarVotes::Missing { period: 11, hash } if hash == anchor.hash().0));
+    for period in [1, 10, 12, 21] {
+        assert!(certified_pillar_votes(&service, &reference, period).is_err());
+    }
+    let wrong = block_with_reference(H256::repeat_byte(7));
+    assert!(certified_pillar_votes(&service, &rlp::Rlp::new(&wrong), 11).is_err());
+    Ok(())
+}

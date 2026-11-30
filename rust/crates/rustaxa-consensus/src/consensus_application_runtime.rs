@@ -26,7 +26,8 @@ pub use effects::{
     DagGasEstimateResult, EvmFinalizationReport, EvmFinalizationRequest, GossipDagBlockRequest,
     GossipPillarVoteRequest, GossipVoteBundleRequest, GossipVoteRequest, OwnedDagGasEstimate,
     OwnedDagGasReport, OwnedDagGasRequest, PillarAnchorStateReport, PillarAnchorStateRequest,
-    PillarAnchorValidatorVoteCount, ReportMaliciousPeerRequest, SigningIdentity,
+    PillarAnchorValidatorVoteCount, ReportMaliciousPeerRequest, RequestPillarVotes,
+    SigningIdentity,
 };
 pub use ports::{
     ConsensusExecutionPort, ConsensusObserverPort, ConsensusProcessPort, ConsensusSigningPort,

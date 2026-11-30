@@ -247,10 +247,6 @@ impl BridgeProductionNetwork {
             network_peer,
         ))
     }
-
-    fn request_pillar_votes(&self, period: u64, hash: [u8; 32]) -> Result<()> {
-        self.0.request_pillar_votes(period, hash)
-    }
 }
 
 fn network_peer(status: NetworkPeerStatus) -> ffi::ProductionNetworkPeer {
@@ -508,11 +504,6 @@ mod ffi {
             self: &BridgeProductionNetwork,
         ) -> Result<Vec<ProductionNetworkObservation>>;
         fn best_peer(self: &BridgeProductionNetwork) -> Result<ProductionNetworkPeer>;
-        fn request_pillar_votes(
-            self: &BridgeProductionNetwork,
-            period: u64,
-            hash: [u8; 32],
-        ) -> Result<()>;
         #[cfg(feature = "production_integration_test")]
         fn production_fixture_disk_step(
             source: UniquePtr<NativeSelectedProductionConfig>,

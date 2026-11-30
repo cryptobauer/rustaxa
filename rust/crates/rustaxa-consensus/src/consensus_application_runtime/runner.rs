@@ -71,6 +71,7 @@ impl ConsensusApplicationRuntime {
         }
         let mut announced_pillar = None;
         let mut rejected_certificate = None;
+        let mut pillar_vote_retry = certificates::PillarVoteRetry::default();
         let mut tick_id = 0u64;
         let mut timing = ConsensusTimingOrigins::new({
             let _operation = self.composition.callback()?;
@@ -266,6 +267,8 @@ impl ConsensusApplicationRuntime {
                             &session,
                             &mut action_scope,
                             &mut rejected_certificate,
+                            &mut pillar_vote_retry,
+                            action_now_ms,
                             &services,
                             &ports,
                         )? {
