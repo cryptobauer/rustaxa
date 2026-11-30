@@ -13,3 +13,6 @@ members = [
     "crates/rustaxa-vdf",
 ]
 resolver = "3"
+
+[workspace.dependencies]
+reth-ecies = { version = "=1.8.3", path = "../vendor/reth-ecies" }

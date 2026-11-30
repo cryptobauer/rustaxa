@@ -16,3 +16,5 @@ pub mod network;
 pub mod packet;
 /// Peer registry and session tracking.
 pub mod peers;
+/// Authenticated TCP sessions and tarcap framing.
+pub mod transport;
