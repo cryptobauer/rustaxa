@@ -5,19 +5,22 @@ edition = "2021"
 
 [dependencies]
 anyhow = "1"
+base64 = "0.22"
 bytes = "1"
+ethereum-types = "0.16"
 flate2 = "1"
+futures-util = { version = "0.3", features = ["sink"] }
 hex = "0.4"
 http-body-util = "0.1"
 httpdate = "1"
 hyper = { version = "1", features = ["http1", "server"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
+rlp = "0.6"
+rustaxa-consensus = { path = "../rustaxa-consensus" }
 rustaxa-types = { path = "../rustaxa-types" }
 rustaxa-execution = { path = "../rustaxa-execution" }
 socket2 = "0.6"
+sockudo-ws = { version = "3.1.1", default-features = false, features = ["tokio-runtime", "permessage-deflate"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "sync", "time"] }
-ethereum-types = "0.16"
-rlp = "0.6"
-rustaxa-consensus = { path = "../rustaxa-consensus" }

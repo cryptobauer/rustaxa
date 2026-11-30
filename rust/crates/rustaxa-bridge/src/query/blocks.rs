@@ -2,49 +2,13 @@
 
 use crate::ffi::{rustaxa_ffi, BridgeConsensusQueryApi};
 use anyhow::Result;
+use rustaxa_public_api::rpc::taraxa::{pbft_schedule_block_json, pillar_block_json};
 
 fn hashes_to_ffi(hashes: Vec<[u8; 32]>) -> Vec<rustaxa_ffi::DagHash> {
     hashes
         .into_iter()
         .map(|hash| rustaxa_ffi::DagHash { hash })
         .collect()
-}
-
-fn pbft_schedule_block_json(view: rustaxa_consensus::PbftScheduleBlockView) -> String {
-    use ethereum_types::H256;
-    use serde_json::json;
-
-    if !view.found {
-        return "null".into();
-    }
-    let extra = view.extra_data;
-    let extra_data = if view.has_extra_data {
-        json!({
-            "major_version": extra.major_version,
-            "minor_version": extra.minor_version,
-            "patch_version": extra.patch_version,
-            "net_version": extra.net_version,
-            "node_implementation": extra.node_implementation,
-            "pillar_block_hash": if extra.has_pillar_block_hash { format!("{:x}", H256(extra.pillar_block_hash)) } else { String::new() },
-        })
-    } else {
-        json!("")
-    };
-    json!({
-        "prev_block_hash": view.prev_block_hash,
-        "dag_block_hash_as_pivot": view.dag_block_hash_as_pivot,
-        "order_hash": view.order_hash,
-        "final_chain_hash": view.final_chain_hash,
-        "period": format!("{:#x}", view.period),
-        "timestamp": format!("{:#x}", view.timestamp),
-        "block_hash": view.block_hash,
-        "signature": view.signature,
-        "beneficiary": view.beneficiary,
-        "reward_votes": view.reward_votes,
-        "extra_data": extra_data,
-        "schedule": {"dag_blocks_order": view.dag_blocks_order},
-    })
-    .to_string()
 }
 
 fn pbft_node_version_view_to_ffi(
@@ -57,59 +21,6 @@ fn pbft_node_version_view_to_ffi(
         minor_version: view.minor_version,
         patch_version: view.patch_version,
     }
-}
-
-fn previous_cert_votes_json(
-    bundle: rustaxa_consensus::PbftPeriodCertVotesView,
-    total: u64,
-) -> Result<String> {
-    use serde_json::json;
-
-    let mut votes = Vec::with_capacity(bundle.votes.len());
-    for vote in bundle.votes {
-        let (voter, signature) = vote.voter_and_signature()?;
-        votes.push(json!({
-            "block_hash": ethereum_types::H256(bundle.block_hash),
-            "hash": rustaxa_types::keccak256(&vote.vote_rlp),
-            "signature": signature,
-            "voter": voter,
-        }));
-    }
-    Ok(json!({"total_votes_count": total, "round": bundle.round, "votes": votes}).to_string())
-}
-
-fn pillar_block_json(data: rustaxa_types::PillarBlockData, include_signatures: bool) -> String {
-    use ethereum_types::U256;
-    use serde_json::json;
-
-    let block = data.pillar_block;
-    let changes: Vec<_> = block
-        .validator_vote_count_changes
-        .iter()
-        .map(|change| json!({"address": change.address, "value": change.vote_count_change}))
-        .collect();
-    let mut result = json!({
-        "pillar_block": {
-            "pbft_period": format!("{:#x}", block.period),
-            "state_root": block.state_root,
-            "previous_pillar_block_hash": block.previous_pillar_block_hash,
-            "bridge_root": block.bridge_root,
-            "epoch": block.epoch,
-            "validators_vote_counts_changes": changes,
-            "hash": block.hash(),
-        }
-    });
-    if include_signatures {
-        result["signatures"] = data
-            .pillar_votes
-            .iter()
-            .map(|vote| {
-                let (r, vs) = vote.compact_signature_words();
-                json!({"r": U256::from_big_endian(&r), "vs": U256::from_big_endian(&vs)})
-            })
-            .collect();
-    }
-    result.to_string()
 }
 
 fn dag_block_view_to_ffi(view: rustaxa_consensus::DagBlockView) -> rustaxa_ffi::DagBlockPublicView {
@@ -177,7 +88,7 @@ impl BridgeConsensusQueryApi {
         let view = crate::ffi::dispatch_client!(self, QueryBackend, api, {
             api.pbft_schedule_block_by_period(period)
         })?;
-        Ok(pbft_schedule_block_json(view))
+        Ok(pbft_schedule_block_json(view).to_string())
     }
 
     /// Returns PBFT author and semantic-version facts by finalized period.
@@ -202,7 +113,10 @@ impl BridgeConsensusQueryApi {
             let total = api.final_chain_dpos_eligible_total_vote_count(
                 bundle.certified_period.wrapping_sub(1),
             )?;
-            previous_cert_votes_json(bundle, total)
+            Ok(
+                rustaxa_public_api::rpc::diagnostics::previous_cert_votes_json(bundle, total)?
+                    .to_string(),
+            )
         })
     }
 
@@ -218,7 +132,7 @@ impl BridgeConsensusQueryApi {
             api.pillar_block_data_by_period(period)
         })?;
         Ok(match data {
-            Some(data) => pillar_block_json(data, include_signatures),
+            Some(data) => pillar_block_json(data, include_signatures).to_string(),
             None => "null".into(),
         })
     }
@@ -342,7 +256,7 @@ fn pillar_rpc_matches_cpp_with_and_without_signatures() {
             expected.as_object_mut().unwrap().remove("signatures");
         }
         let response = pillar_block_json(data.clone(), include_signatures);
-        assert_eq!(serde_json::from_str::<Value>(&response).unwrap(), expected);
+        assert_eq!(response, expected);
     }
 }
 
@@ -364,8 +278,8 @@ fn previous_certificate_votes_match_cpp_for_original_signatures_and_order() {
             .collect(),
         ..Default::default()
     };
-    let encoded = previous_cert_votes_json(bundle, u64::MAX).unwrap();
-    let actual: serde_json::Value = serde_json::from_str(&encoded).unwrap();
+    let actual =
+        rustaxa_public_api::rpc::diagnostics::previous_cert_votes_json(bundle, u64::MAX).unwrap();
     assert_eq!(actual, reference["expected"]);
 }
 
@@ -386,13 +300,10 @@ fn stored_pbft_schedules_match_cpp_responses() {
         let bytes: Vec<u8> = serde_json::from_value(case["period_rlp"].clone()).unwrap();
         db.period().write(period, &bytes).unwrap();
         let view = query.pbft_schedule_block_by_period(period).unwrap();
-        assert_eq!(
-            serde_json::from_str::<Value>(&pbft_schedule_block_json(view)).unwrap(),
-            case["response"]
-        );
+        assert_eq!(pbft_schedule_block_json(view), case["response"]);
     }
     assert_eq!(
-        pbft_schedule_block_json(query.pbft_schedule_block_by_period(63).unwrap()),
+        pbft_schedule_block_json(query.pbft_schedule_block_by_period(63).unwrap()).to_string(),
         "null"
     );
 }

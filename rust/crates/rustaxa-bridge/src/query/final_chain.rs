@@ -245,6 +245,7 @@ impl BridgeConsensusQueryApi {
     }
 
     /// Returns finalized block numbers whose Rust FinalChain bloom index contains the query bloom.
+    #[cfg(feature = "production_integration_test")]
     pub fn consensus_query_final_chain_blocks_with_bloom(
         &self,
         bloom: &[u8; 256],

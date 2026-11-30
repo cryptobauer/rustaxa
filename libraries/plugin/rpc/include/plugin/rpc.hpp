@@ -26,6 +26,8 @@ class Rpc : public Plugin {
 
 #ifdef RUSTAXA_ENABLE
   void initSelected(const rustaxa::HostPlugins& options) override;
+  bool testRpcEnabled() const { return enable_test_rpc_; }
+  bool debugRpcEnabled() const { return enable_debug_; }
 #endif
   void init(const boost::program_options::variables_map& options) override;
   void addOptions(boost::program_options::options_description& command_line_options) override;

@@ -6,6 +6,7 @@
 #include <utility>
 
 #include "config/config.hpp"
+#include "config/version.hpp"
 #include "consensus/consensus_application.hpp"
 #include "common/jsoncpp.hpp"
 #include "logger/logger.hpp"
@@ -27,13 +28,20 @@ struct Network::Impl {
       : application(application),
         node_id(config.getFirstWallet().node_pk),
         info_log(logger::createLogger(logger::Verbosity::Info, "NETWORK", config.getFirstWallet().node_addr)),
-        warning_log(logger::createLogger(logger::Verbosity::Warning, "NETWORK", config.getFirstWallet().node_addr)) {}
+        warning_log(logger::createLogger(logger::Verbosity::Warning, "NETWORK", config.getFirstWallet().node_addr)),
+        http_info(logger::createLogger(logger::Verbosity::Silent, "HTTP", config.getFirstWallet().node_addr)),
+        http_debug(logger::createLogger(logger::Verbosity::Debug, "HTTP", config.getFirstWallet().node_addr)),
+        http_error(logger::createLogger(logger::Verbosity::Error, "HTTP", config.getFirstWallet().node_addr)) {}
 
   std::weak_ptr<ConsensusApplication> application;
   const dev::Public node_id;
   logger::Logger info_log;
   logger::Logger warning_log;
+  logger::Logger http_info;
+  logger::Logger http_debug;
+  logger::Logger http_error;
   rustaxa::ProductionNetworkStartup settings{};
+  Json::Value rpc_settings;
   std::vector<dev::Secret> fixture_keys;
   std::shared_ptr<const rustaxa::BridgeProductionNetwork> network() const {
     std::lock_guard lock(mutex);
@@ -84,6 +92,24 @@ Network::Network(const FullNodeConfig& config, SharedConsensusApplication applic
     settings.metrics_port = metrics->listen_port;
     settings.metrics_interval_ms = metrics->polling_interval_ms;
   }
+  if (const auto& rpc = network.rpc; rpc && (rpc->http_port || rpc->ws_port)) {
+    auto& options = impl_->rpc_settings;
+    options["address"] = rpc->address.to_string();
+    options["http_port"] = rpc->http_port ? Json::Value(*rpc->http_port) : Json::Value();
+    options["ws_port"] = rpc->ws_port ? Json::Value(*rpc->ws_port) : Json::Value();
+    options["workers"] = rpc->threads_num;
+    options["chain_id"] = Json::UInt64(config.genesis.chain_id);
+    auto& account = options["address_bytes"] = Json::Value(Json::arrayValue);
+    for (const auto byte : config.getFirstWallet().node_addr.asArray()) account.append(byte);
+    options["gas_limit"] = Json::UInt64(config.genesis.dag.gas_limit);
+    auto& taraxa = options["taraxa"];
+    taraxa["protocol_version"] = TARAXA_NET_VERSION;
+    taraxa["version"] = util::parse_json(kVersionJson);
+    taraxa["genesis"] = enc_json(config.genesis);
+    const auto& ficus = config.genesis.state.hardforks.ficus_hf;
+    taraxa["ficus_activation_period"] = Json::UInt64(ficus.block_num);
+    taraxa["pillar_blocks_interval"] = Json::UInt64(ficus.pillar_blocks_interval);
+  }
   for (const auto& peer : network.trusted_nodes) {
     settings.trusted_nodes.push_back({peer.asArray()});
   }
@@ -107,11 +133,13 @@ Network::Network(const FullNodeConfig& config, SharedConsensusApplication applic
 
 Network::~Network() = default;
 
-void Network::start() { start(false); }
+void Network::start(bool rpc_enabled, bool test_rpc, bool debug_rpc) {
+  start(false, rpc_enabled, test_rpc, debug_rpc);
+}
 
-void Network::startIsolated() { start(true); }
+void Network::startIsolated() { start(true, false, false, false); }
 
-void Network::start(bool isolated) {
+void Network::start(bool isolated, bool rpc_enabled, bool test_rpc, bool debug_rpc) {
   std::lock_guard lock(impl_->mutex);
   if (impl_->host) {
     if (impl_->isolated != isolated || !impl_->host->is_running()) {
@@ -129,6 +157,12 @@ void Network::start(bool isolated) {
     throw std::invalid_argument("Network key does not match the configured node identity");
   }
   auto settings = impl_->settings;
+  if (rpc_enabled && !impl_->rpc_settings.isNull()) {
+    auto options = impl_->rpc_settings;
+    options["test"] = test_rpc;
+    options["debug"] = debug_rpc;
+    settings.rpc_settings = rust::String(util::to_string(options));
+  }
   if (isolated) {
     settings.listen_ip = rust::String("127.0.0.1");
     settings.listen_port = 0;
@@ -144,6 +178,9 @@ void Network::start(bool isolated) {
       rustaxa::start_production_network(application->service(), std::move(settings)));
   impl_->host = std::shared_ptr<const rustaxa::BridgeProductionNetwork>(owner, &**owner);
   impl_->isolated = isolated;
+  if (rpc_enabled && !impl_->rpc_settings["http_port"].isNull()) {
+    LOG(impl_->http_info) << "Taraxa HttpServer started at port: " << impl_->rpc_settings["http_port"].asUInt();
+  }
   LOG(impl_->info_log) << "Started node " << impl_->node_id << ", listening on port " << impl_->host->listen_port();
 }
 
@@ -180,6 +217,14 @@ void Network::publishObservations(const rustaxa::BridgeProductionNetwork& host) 
   }
   for (const auto& entry : observations) {
     try {
+      if (!entry.http_log.empty()) {
+        if (entry.http_error) {
+          LOG(impl_->http_error) << std::string(entry.http_log);
+        } else {
+          LOG(impl_->http_debug) << std::string(entry.http_log);
+        }
+        continue;
+      }
       const auto& block = entry.committed_block_rlp;
       if (block.empty()) {
         application->publishTransactionObserved(

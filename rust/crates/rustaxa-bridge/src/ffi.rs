@@ -336,6 +336,7 @@ pub mod declarations {
             self: &BridgeConsensusQueryApi,
             period: u64,
         ) -> Result<SortitionParamsChangeView>;
+        #[cfg(feature = "production_integration_test")]
         pub fn consensus_query_final_chain_blocks_with_bloom(
             self: &BridgeConsensusQueryApi,
             bloom: &[u8; 256],

@@ -37,6 +37,7 @@
 #include "consensus/consensus_application.hpp"
 #include "consensus/consensus_host_ports.hpp"
 #include "network/consensus_query.hpp"
+#include "plugin/rpc.hpp"
 #endif
 #ifndef RUSTAXA_ENABLE
 #include "pbft/pbft_manager.hpp"
@@ -310,7 +311,8 @@ void App::start() {
 
 #ifdef RUSTAXA_ENABLE
   try {
-    network_->start();
+    const auto rpc = std::dynamic_pointer_cast<plugin::Rpc>(getPlugin("RPC"));
+    network_->start(bool(rpc), rpc && rpc->testRpcEnabled(), rpc && rpc->debugRpcEnabled());
     startMetrics();
   } catch (...) {
     stopped_.store(true);

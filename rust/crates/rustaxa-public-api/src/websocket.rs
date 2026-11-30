@@ -1,0 +1,235 @@
+//! WebSocket socket lifecycle and delivery of JSON-RPC replies and subscriptions.
+
+mod events;
+mod subscriptions;
+mod upgrade;
+
+#[cfg(test)]
+mod tests;
+
+pub use events::Events;
+
+use futures_util::{Sink, SinkExt, Stream, StreamExt};
+use socket2::{Domain, Protocol, Socket, Type};
+use sockudo_ws::{CompressedWebSocketStream, Config, Message, WebSocketStream};
+use std::io;
+use std::net::{SocketAddr, TcpListener as StdListener};
+use std::sync::Arc;
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
+use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::oneshot;
+use tokio::task::JoinSet;
+
+use crate::metrics::{Connection, Metrics};
+use crate::rpc::{request, Dispatcher};
+
+const MAX_MESSAGE_BYTES: usize = 16 * 1024 * 1024;
+const WRITE_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// Owns the JSON-RPC WebSocket port and all pending and upgraded connections.
+pub struct Listener {
+    address: SocketAddr,
+    stop: Option<oneshot::Sender<()>>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl Listener {
+    /// Binds the WebSocket port and returns any socket or runtime startup error.
+    /// All connections on the listener share the registered RPC methods.
+    pub fn bind(
+        address: SocketAddr,
+        workers: usize,
+        dispatcher: Arc<Dispatcher>,
+    ) -> io::Result<Self> {
+        Self::bind_with_metrics(address, workers, dispatcher, None)
+    }
+
+    /// Binds the WebSocket port and optionally records request duration in the node's collector.
+    pub fn bind_with_metrics(
+        address: SocketAddr,
+        workers: usize,
+        dispatcher: Arc<Dispatcher>,
+        metrics: Option<Arc<Metrics>>,
+    ) -> io::Result<Self> {
+        Self::bind_with_events(
+            address,
+            workers,
+            dispatcher,
+            metrics,
+            Arc::new(Events::default()),
+        )
+    }
+
+    /// Binds the listener with the node's event source. The caller publishes
+    /// native observations through `events` for all clients on the listener.
+    pub fn bind_with_events(
+        address: SocketAddr,
+        workers: usize,
+        dispatcher: Arc<Dispatcher>,
+        metrics: Option<Arc<Metrics>>,
+        events: Arc<Events>,
+    ) -> io::Result<Self> {
+        let socket = Socket::new(
+            Domain::for_address(address),
+            Type::STREAM,
+            Some(Protocol::TCP),
+        )?;
+        socket.set_reuse_address(true)?;
+        socket.set_nonblocking(true)?;
+        socket.bind(&address.into())?;
+        socket.listen(1024)?;
+        let listener = StdListener::from(socket);
+        let address = listener.local_addr()?;
+
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(workers.max(1))
+            .thread_name("public-ws")
+            .enable_all()
+            .build()?;
+        let listener = {
+            let _runtime = runtime.enter();
+            TcpListener::from_std(listener)?
+        };
+        let (stop, stopped) = oneshot::channel();
+        let rpc = Arc::new(Rpc {
+            dispatcher,
+            metrics,
+            events,
+        });
+        let thread = thread::Builder::new()
+            .name("public-ws-accept".into())
+            .spawn(move || runtime.block_on(serve(listener, stopped, rpc)))?;
+        Ok(Self {
+            address,
+            stop: Some(stop),
+            thread: Some(thread),
+        })
+    }
+
+    /// Returns the bound address, including the actual port when the caller requests port zero.
+    pub fn address(&self) -> SocketAddr {
+        self.address
+    }
+
+    /// Stops accepting connections, cancels sessions, and releases the port.
+    /// Repeated calls do nothing.
+    pub fn stop(&mut self) {
+        if let Some(stop) = self.stop.take() {
+            let _ = stop.send(());
+        }
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+impl Drop for Listener {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+struct Rpc {
+    dispatcher: Arc<Dispatcher>,
+    metrics: Option<Arc<Metrics>>,
+    events: Arc<Events>,
+}
+
+async fn serve(listener: TcpListener, mut stopped: oneshot::Receiver<()>, rpc: Arc<Rpc>) {
+    let mut connections = JoinSet::new();
+    loop {
+        tokio::select! {
+            biased;
+            _ = &mut stopped => break,
+            _ = connections.join_next(), if !connections.is_empty() => (),
+            accepted = listener.accept() => match accepted {
+                Ok((stream, remote)) => {
+                    connections.spawn(serve_connection(stream, remote, Arc::clone(&rpc)));
+                }
+                Err(_) => {
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                }
+            }
+        }
+    }
+    drop(listener);
+    connections.shutdown().await;
+}
+
+async fn serve_connection(stream: TcpStream, remote: SocketAddr, rpc: Arc<Rpc>) {
+    let Some(upgrade::Session { io, peer, deflate }) = upgrade::accept(stream, remote).await else {
+        return;
+    };
+    let config = Config {
+        max_message_size: MAX_MESSAGE_BYTES,
+        max_frame_size: MAX_MESSAGE_BYTES,
+        idle_timeout: 300,
+        ping_interval: 150,
+        pong_timeout: 0,
+        ..Config::default()
+    };
+    if let Some(deflate) = deflate {
+        let socket = CompressedWebSocketStream::server(io, config, deflate);
+        serve_messages(socket, &rpc, &peer).await;
+    } else {
+        let socket = WebSocketStream::server(io, config);
+        serve_messages(socket, &rpc, &peer).await;
+    }
+}
+
+async fn serve_messages<S>(mut socket: S, rpc: &Rpc, peer: &str)
+where
+    S: Stream<Item = sockudo_ws::Result<Message>>
+        + Sink<Message, Error = sockudo_ws::Error>
+        + Unpin,
+{
+    let mut session = rpc.events.attach();
+    loop {
+        let response = tokio::select! {
+            biased;
+            _ = &mut session.lagged => break,
+            message = socket.next() => match message {
+                Some(Ok(Message::Text(bytes) | Message::Binary(bytes))) => {
+                    dispatch_request(&bytes, rpc, peer, &session)
+                }
+                None | Some(Err(_) | Ok(Message::Close(_))) => break,
+                _ => continue,
+            },
+            delivery = session.notifications.recv() => match delivery {
+                Some(delivery) if session.is_subscribed(delivery.id) => {
+                    subscriptions::notification(delivery.id, &delivery.result)
+                }
+                Some(_) => continue,
+                None => break,
+            },
+        };
+
+        tokio::select! {
+            biased;
+            _ = &mut session.lagged => break,
+            result = tokio::time::timeout(WRITE_TIMEOUT, socket.send(Message::text(response))) => {
+                if !matches!(result, Ok(Ok(()))) {
+                    break;
+                }
+            }
+        }
+    }
+}
+
+fn dispatch_request(bytes: &[u8], rpc: &Rpc, peer: &str, session: &events::Session<'_>) -> String {
+    let start = rpc.metrics.as_ref().map(|_| Instant::now());
+    let response = std::str::from_utf8(bytes)
+        .ok()
+        .and_then(request::parse)
+        .map(|request| {
+            session
+                .handle(&request)
+                .unwrap_or_else(|| rpc.dispatcher.dispatch_request(&request))
+        })
+        .unwrap_or_default();
+    if let Some((metrics, start)) = rpc.metrics.as_ref().zip(start) {
+        metrics.observe_request(bytes, peer, Connection::WebSocket, start.elapsed());
+    }
+    response
+}

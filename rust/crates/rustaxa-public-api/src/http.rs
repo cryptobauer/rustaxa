@@ -1,5 +1,8 @@
 //! HTTP/1 socket lifecycle shared by the public wire services.
 
+mod log;
+pub(crate) use log::Log;
+
 use bytes::Bytes;
 use http_body_util::{BodyExt, Full, Limited};
 use hyper::body::Incoming;
@@ -12,6 +15,7 @@ use std::future::Future;
 use std::io;
 use std::net::SocketAddr;
 use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll};
 use std::thread::{self, JoinHandle};
@@ -28,6 +32,15 @@ type Reply = Response<Full<Bytes>>;
 #[derive(Clone)]
 pub(crate) struct CloseAfterResponseSent(pub Arc<dyn Fn() + Send + Sync>);
 
+pub(crate) fn client_ip(request: &Request<Bytes>, remote: SocketAddr) -> String {
+    request
+        .headers()
+        .get("X-Real-IP")
+        .filter(|value| !value.is_empty())
+        .map(|value| String::from_utf8_lossy(value.as_bytes()).into_owned())
+        .unwrap_or_else(|| remote.ip().to_string())
+}
+
 /// Owns a bound HTTP/1 socket and its connection tasks.
 pub struct Listener {
     address: SocketAddr,
@@ -39,6 +52,19 @@ impl Listener {
     /// Bind before returning, so bind errors fail startup. The handler receives
     /// the full bounded body and the unauthenticated remote socket address.
     pub fn bind<F, ReplyFuture>(address: SocketAddr, workers: usize, handler: F) -> io::Result<Self>
+    where
+        F: Fn(Request<Bytes>, SocketAddr) -> ReplyFuture + Send + Sync + 'static,
+        ReplyFuture: Future<Output = Reply> + Send + 'static,
+    {
+        Self::bind_with_log(address, workers, None, handler)
+    }
+
+    pub(crate) fn bind_with_log<F, ReplyFuture>(
+        address: SocketAddr,
+        workers: usize,
+        log: Option<Arc<Log>>,
+        handler: F,
+    ) -> io::Result<Self>
     where
         F: Fn(Request<Bytes>, SocketAddr) -> ReplyFuture + Send + Sync + 'static,
         ReplyFuture: Future<Output = Reply> + Send + 'static,
@@ -66,7 +92,7 @@ impl Listener {
         let (stop, stopped) = oneshot::channel();
         let thread = thread::Builder::new()
             .name("public-http-accept".into())
-            .spawn(move || runtime.block_on(serve(listener, stopped, Arc::new(handler))))?;
+            .spawn(move || runtime.block_on(serve(listener, stopped, Arc::new(handler), log)))?;
         Ok(Self {
             address,
             stop: Some(stop),
@@ -100,6 +126,7 @@ async fn serve<F, ReplyFuture>(
     listener: TcpListener,
     mut stopped: oneshot::Receiver<()>,
     handler: Arc<F>,
+    log: Option<Arc<Log>>,
 ) where
     F: Fn(Request<Bytes>, SocketAddr) -> ReplyFuture + Send + Sync + 'static,
     ReplyFuture: Future<Output = Reply> + Send + 'static,
@@ -113,13 +140,20 @@ async fn serve<F, ReplyFuture>(
             accepted = listener.accept() => match accepted {
                 Ok((stream, remote)) => {
                     let handler = Arc::clone(&handler);
+                    let log = log.clone();
                     connections.spawn(async move {
                         let (sent, sent_signal) = oneshot::channel();
-                        let completion = Arc::new(Mutex::new(None));
+                        let completion = Mutex::new(None);
+                        let request_read = AtomicBool::new(false);
                         let service = service_fn(|request: Request<Incoming>| async {
                             let (parts, body) = request.into_parts();
                             let mut response = match Limited::new(body, REQUEST_LIMIT).collect().await {
-                                Ok(body) => handler(Request::from_parts(parts, body.to_bytes()), remote).await,
+                                Ok(body) => {
+                                    request_read.store(true, Ordering::Relaxed);
+                                    let bytes = body.to_bytes();
+                                    if let Some(log) = &log { log.request(&bytes); }
+                                    handler(Request::from_parts(parts, bytes), remote).await
+                                }
                                 Err(_) => Response::builder().status(413)
                                     .header(hyper::header::CONNECTION, "close")
                                     .body(Full::default()).expect("static error response"),
@@ -142,6 +176,9 @@ async fn serve<F, ReplyFuture>(
                         tokio::select! {
                             _ = builder.serve_connection(io, service) => (),
                             _ = sent_signal => (),
+                        }
+                        if let Some(log) = &log {
+                            if !request_read.load(Ordering::Relaxed) { log.read_failed(); }
                         }
 
                     });

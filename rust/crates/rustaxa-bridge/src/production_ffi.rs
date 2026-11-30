@@ -8,131 +8,15 @@ use rustaxa_execution::production_owner::socket_host::{
 use rustaxa_execution::ProductionApplication;
 use rustaxa_network::host::{HostConfig, PressureConfig};
 use rustaxa_public_api::metrics_service::MetricsService;
+use rustaxa_public_api::rpc_service::RpcService;
 use rustaxa_types::ethereum::NodeId;
 
 use crate::dag_transaction_service::{ApplicationBackend, BridgeConsensusApplication};
 
 #[cfg(feature = "production_integration_test")]
-fn production_fixture_disk_step(
-    source: cxx::UniquePtr<rustaxa_config::NativeSelectedProductionConfig>,
-    foreign_source: cxx::UniquePtr<rustaxa_config::NativeSelectedProductionConfig>,
-    request: ffi::AppFixtureDiskRequest,
-) -> Result<ffi::AppFixtureDiskReport> {
-    use ffi::AppFixtureDiskStep;
-    use rustaxa_execution::production_owner::publication_tests::*;
-    let selected = rustaxa_config::bind_selected_production_config(source)?;
-    anyhow::ensure!(
-        request.step == AppFixtureDiskStep::CheckPublication || foreign_source.is_null(),
-        "PRODUCTION_FIXTURE_UNEXPECTED_FOREIGN_SOURCE"
-    );
-    let mut report = ffi::AppFixtureDiskReport {
-        message: String::new(),
-        transactions: Vec::new(),
-    };
-    match request.step {
-        AppFixtureDiskStep::DescribeSelectedConfig => {
-            report.message = format!("{:#?}", selected.bootstrap());
-        }
-        AppFixtureDiskStep::Prepare | AppFixtureDiskStep::PrepareUnreadablePillarVotes => {
-            report.message =
-                rustaxa_consensus::production_bootstrap::prepare_disposable_native_fixture(
-                    &selected,
-                )?;
-            if request.step == AppFixtureDiskStep::PrepareUnreadablePillarVotes {
-                let path = std::path::PathBuf::from(&selected.bootstrap().storage_path);
-                let storage = rustaxa_storage::Storage::new(rustaxa_storage::Config::new(path))?;
-                // A period record must be an RLP list. Preserve the local-read error case
-                // independently from the valid request for a period with no stored votes.
-                storage.period().write(11, &[0x80])?;
-            }
-        }
-        AppFixtureDiskStep::SeedPredecessor => seed_app_predecessor(
-            *selected,
-            request.secret,
-            request.vrf_secret,
-            request.stop != 0,
-        )?,
-        AppFixtureDiskStep::InterruptPublication => {
-            report.transactions = interrupt_app_publication(
-                *selected,
-                request.secret,
-                request.vrf_secret,
-                request.stop,
-            )?
-            .into_iter()
-            .map(|rlp| ffi::AppFixtureTransaction { rlp })
-            .collect();
-        }
-        AppFixtureDiskStep::CheckRestartImages => {
-            check_app_restart_images(&selected, request.after_restart)?
-        }
-        AppFixtureDiskStep::CheckPublication => {
-            let foreign = if foreign_source.is_null() {
-                None
-            } else {
-                Some(*rustaxa_config::bind_selected_production_config(
-                    foreign_source,
-                )?)
-            };
-            report.message = run_publication_fixture_checks(
-                *selected,
-                foreign,
-                request.secret,
-                request.vrf_secret,
-                request.stop,
-            )?;
-        }
-        _ => anyhow::bail!("PRODUCTION_FIXTURE_DISK_STEP_INVALID"),
-    }
-    Ok(report)
-}
-
+mod fixtures;
 #[cfg(feature = "production_integration_test")]
-fn production_fixture_live_step(
-    application: &BridgeConsensusApplication,
-    source: cxx::UniquePtr<rustaxa_config::NativeSelectedProductionConfig>,
-    request: ffi::AppFixtureLiveRequest,
-) -> Result<String> {
-    use ffi::AppFixtureLiveStep;
-    use rustaxa_execution::production_owner::publication_tests::*;
-    let selected = rustaxa_config::bind_selected_production_config(source)?;
-    let owner = application.0.production()?;
-    match request.step {
-        AppFixtureLiveStep::CheckFixture => {
-            rustaxa_execution::production_owner::integration_tests::run_native_fixture_checks(
-                owner,
-                &selected,
-                request.secret,
-                request.vrf_secret,
-            )
-        }
-        AppFixtureLiveStep::CheckInterruptedRecovery => {
-            check_app_interrupted_recovery(owner, &selected, request.second_open)?;
-            Ok(String::new())
-        }
-        AppFixtureLiveStep::RetainCertificate | AppFixtureLiveStep::RetainNextVotes => {
-            let transactions: Vec<_> = request.transactions.into_iter().map(|tx| tx.rlp).collect();
-            retain_app_certificate(
-                owner,
-                &selected,
-                &transactions,
-                request.vrf_secret,
-                request.step == AppFixtureLiveStep::RetainNextVotes,
-                request.second_open,
-            )?;
-            Ok(String::new())
-        }
-        AppFixtureLiveStep::CheckReproposal | AppFixtureLiveStep::CheckScheduledPillarVote => {
-            let found = if request.step == AppFixtureLiveStep::CheckReproposal {
-                check_app_reproposal(owner)?
-            } else {
-                check_app_scheduled_pillar_vote(owner)?
-            };
-            Ok(if found { "verified" } else { "" }.into())
-        }
-        _ => anyhow::bail!("PRODUCTION_FIXTURE_LIVE_STEP_INVALID"),
-    }
-}
+use fixtures::{production_fixture_disk_step, production_fixture_live_step};
 
 fn create_production_application(
     startup: Box<rustaxa_config::ProductionStartup>,
@@ -147,6 +31,7 @@ fn create_production_application(
 pub struct BridgeProductionNetwork {
     host: Arc<ProductionNetworkHost>,
     metrics: Mutex<Option<MetricsService>>,
+    rpc: Mutex<Option<Arc<RpcService>>>,
 }
 
 impl BridgeProductionNetwork {
@@ -167,7 +52,9 @@ impl BridgeProductionNetwork {
     }
 
     fn request_stop(&self) {
-        drop(self.metrics.lock().expect("metrics lifetime").take());
+        let rpc = self.rpc.lock().expect("RPC lifetime").take();
+        let metrics = self.metrics.lock().expect("metrics lifetime").take();
+        drop((rpc, metrics));
         self.host.request_stop();
     }
 
@@ -212,28 +99,58 @@ impl BridgeProductionNetwork {
         }
     }
 
-    pub(crate) fn observe_finalization(&self, number: u64, hash: [u8; 32]) {
-        if let Some(metrics) = self.metrics.lock().expect("metrics lifetime").as_ref() {
-            metrics.observe_finalization(number, hash);
+    pub(crate) fn observe_commit(&self, kind: u8, number: u64, hash: [u8; 32], bytes: &[u8]) {
+        if kind == 4 {
+            if let Some(metrics) = self.metrics.lock().expect("metrics lifetime").as_ref() {
+                metrics.observe_finalization(number, hash);
+            }
+        }
+        if let Some(rpc) = self.rpc.lock().expect("RPC lifetime").as_ref() {
+            rpc.queue_observation(kind, number, hash, bytes);
         }
     }
 
     fn take_observations(&self) -> Result<Vec<ffi::ProductionNetworkObservation>> {
-        Ok(self
+        let rpc = self.rpc.lock().expect("RPC lifetime").clone();
+        if let Some(rpc) = rpc.as_ref() {
+            rpc.drain_observations();
+        }
+        let mut observations: Vec<_> = self
             .host
             .take_observations()?
             .into_iter()
-            .map(|event| match event {
-                NetworkObservation::Transaction(hash) => ffi::ProductionNetworkObservation {
-                    transaction_hash: hash,
-                    committed_block_rlp: Vec::new(),
-                },
-                NetworkObservation::Dag(committed_block_rlp) => ffi::ProductionNetworkObservation {
-                    transaction_hash: [0; 32],
+            .map(|event| {
+                let (transaction_hash, committed_block_rlp) = match event {
+                    NetworkObservation::Transaction(hash) => {
+                        if let Some(rpc) = rpc.as_ref() {
+                            rpc.observe_network_transaction(hash);
+                        }
+                        (hash, Vec::new())
+                    }
+                    NetworkObservation::Dag(bytes) => {
+                        if let Some(rpc) = rpc.as_ref() {
+                            if let Err(error) = rpc.observe_dag_bytes(&bytes) {
+                                eprintln!("DAG observation: {error}");
+                            }
+                        }
+                        ([0; 32], bytes)
+                    }
+                };
+                ffi::ProductionNetworkObservation {
+                    transaction_hash,
                     committed_block_rlp,
-                },
+                    ..Default::default()
+                }
             })
-            .collect())
+            .collect();
+        observations.extend(rpc.iter().flat_map(|rpc| rpc.take_http_logs()).map(
+            |(http_error, http_log)| ffi::ProductionNetworkObservation {
+                http_log,
+                http_error,
+                ..Default::default()
+            },
+        ));
+        Ok(observations)
     }
 
     fn best_peer_chain_size(&self, height: &mut u64) -> Result<bool> {
@@ -302,9 +219,21 @@ fn start_production_network(
         owner,
         &host,
     )?;
+    let rpc = if settings.rpc_settings.is_empty() {
+        None
+    } else {
+        let rpc = serde_json::from_str(&settings.rpc_settings)?;
+        Some(RpcService::start(
+            rpc,
+            owner,
+            &host,
+            metrics.as_ref().map(MetricsService::registry),
+        )?)
+    };
     Ok(Box::new(BridgeProductionNetwork {
         host,
         metrics: Mutex::new(metrics),
+        rpc: Mutex::new(rpc.map(Arc::new)),
     }))
 }
 
@@ -384,6 +313,7 @@ mod ffi {
         metrics_address: String,
         metrics_port: u16,
         metrics_interval_ms: u16,
+        rpc_settings: String,
     }
 
     struct ProductionNetworkKey {
@@ -408,9 +338,12 @@ mod ffi {
         tcp_port: u16,
     }
 
+    #[derive(Default)]
     struct ProductionNetworkObservation {
         transaction_hash: [u8; 32],
         committed_block_rlp: Vec<u8>,
+        http_log: String,
+        http_error: bool,
     }
 
     #[cfg(feature = "production_integration_test")]

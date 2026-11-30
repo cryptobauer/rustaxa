@@ -44,7 +44,7 @@ class Network {
   Network& operator=(const Network&) = delete;
 
   /** Binds and starts the host. A startup error leaves the host stopped. */
-  void start();
+  void start(bool rpc_enabled = false, bool test_rpc = false, bool debug_rpc = false);
   /** Starts a loopback-only host on an available port for a local fixture. */
   void startIsolated();
   /** Cancels network I/O while the scheduler still borrows the host. */
@@ -83,7 +83,7 @@ class Network {
   bool packetQueueOverLimit() const;
 
  private:
-  void start(bool isolated);
+  void start(bool isolated, bool rpc_enabled, bool test_rpc, bool debug_rpc);
   void publishObservations(const rustaxa::BridgeProductionNetwork& host);
   struct Impl;
   std::unique_ptr<Impl> impl_;

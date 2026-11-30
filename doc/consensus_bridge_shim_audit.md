@@ -38,7 +38,7 @@ include a generated bridge header.
 
 | Metric | Exact budget |
 | --- | ---: |
-| `bridge_lines` | 2412 |
+| `bridge_lines` | 2388 |
 | `shim_lines` | 0 |
 | `cxx_functions` | 56 |
 | `cxx_callbacks` | 8 |
@@ -48,7 +48,7 @@ include a generated bridge header.
 | `granular_flags` | 0 |
 | `partial_service_factories` | 0 |
 | `compatibility_constructor_calls` | 0 |
-| `non_test_cpp_consumers` | 14 |
+| `non_test_cpp_consumers` | 13 |
 
 The native network startup bridge exposes the TCP/UDP host lifetime, bounded peer
 snapshots committed public observations and a temporary request-duration reporter. Encoded packets and transport effects
@@ -77,6 +77,7 @@ stay in Rust.
 | `recover_historical_state` | `tests/rust/consensus/historical_application.cpp` | Delete when historical paired recovery coverage moves. |
 | `production_fixture_disk_step` | `tests/rust/production_owner_test.cpp`, `tests/rust/consensus/seeded_application.hpp` | Delete with the offline fixture and restart test. |
 | `production_fixture_live_step` | `tests/rust/production_owner_test.cpp` | Delete with the offline App and scheduler test. |
+| `consensus_query_final_chain_blocks_with_bloom` | `tests/rpc_test.cpp` | Delete when the C++ log replay fixture uses the native filter test. |
 
 ## Rust Bridge Modules
 
@@ -121,7 +122,6 @@ stay in Rust.
 | `libraries/core_libs/network/rpc/Taraxa.cpp` | Public reads | Delete include when Taraxa RPC formatting moves native. |
 | `libraries/core_libs/network/rpc/Test.cpp` | Public reads/submission | Delete include when Test RPC formatting/mutation moves native. |
 | `libraries/core_libs/network/rpc/eth/Eth.h` | Public reads/submission | Delete include when Ethereum RPC formatting/mutation moves native. |
-| `libraries/plugin/rpc/src/rpc.cpp` | Public reads/submission | Delete include when RPC plugin wiring moves native. |
 
 
 ## Consensus Shim Directories

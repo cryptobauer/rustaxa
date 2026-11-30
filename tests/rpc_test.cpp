@@ -110,7 +110,8 @@ void bindFinalChainReaders(net::rpc::eth::EthParams& params, const std::shared_p
   net::rpc::eth::FinalizedLogReplayApi log_replay;
   log_replay.latest_finalized_block_number = params.query_final_chain_last_block_number;
   log_replay.blocks_with_bloom = [query](const auto& bloom, auto from, auto to) {
-    return (*query)->consensus_query_final_chain_blocks_with_bloom(bloom, from, to);
+    const rustaxa::BridgeConsensusQueryApi& reader = **query;
+    return reader.consensus_query_final_chain_blocks_with_bloom(bloom, from, to);
   };
   log_replay.transaction_receipts_by_block_number = params.query_transaction_receipts_by_block_number;
   params.query_log_replay = std::move(log_replay);

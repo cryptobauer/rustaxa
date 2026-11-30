@@ -26,8 +26,13 @@ impl rustaxa_consensus::ConsensusObserverPort for ProcessPortAdapter<'_> {
             hash: request.hash,
             canonical_rlp: request.canonical_rlp.clone(),
         })?;
-        if report.succeeded && request.kind == 4 {
-            self.1.observe_finalization(request.period, request.hash);
+        if report.succeeded {
+            self.1.observe_commit(
+                request.kind,
+                request.period,
+                request.hash,
+                &request.canonical_rlp,
+            );
         }
         Ok(rustaxa_consensus::ConsensusObservationReport {
             effect_id: to_native_effect_id(report.effect_id),

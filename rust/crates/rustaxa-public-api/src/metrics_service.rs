@@ -92,6 +92,11 @@ impl MetricsService {
         })
     }
 
+    /// Shares the registry for native HTTP and WebSocket request metrics.
+    pub fn registry(&self) -> Arc<Metrics> {
+        Arc::clone(&self.registry)
+    }
+
     /// Records request timing from the legacy RPC transports. Label bytes
     /// that are not UTF-8 are replaced so the exposition stays valid.
     pub fn report_request(&self, request: &[u8], ip: &[u8], websocket: bool, elapsed_us: u64) {

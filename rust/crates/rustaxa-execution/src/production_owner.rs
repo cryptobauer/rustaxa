@@ -21,7 +21,7 @@ use rustaxa_storage::{
     ConcreteStateLifecycle, Config, Storage, application_control::ApplicationConcreteState,
 };
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, RwLock};
 use tiny_keccak::{Hasher, Keccak};
 
 pub struct ProductionBootstrapConfig {
@@ -34,10 +34,13 @@ pub struct ProductionApplication {
     inner: Arc<ProductionOwnerInner>,
 }
 
+type SubmissionObserver = dyn Fn([u8; 32]) + Send + Sync;
+
 struct ProductionOwnerInner {
     application: Arc<BoundConsensusApplication>,
     publication: ProductionOwnerPublicationAuthority,
     vrf: vrf::ProductionVrfKeys,
+    public_submission: RwLock<Option<Arc<SubmissionObserver>>>,
 }
 
 enum ProductionExecutionState<'a> {
@@ -384,6 +387,7 @@ impl ProductionApplication {
                 application,
                 publication,
                 vrf,
+                public_submission: RwLock::default(),
             }),
         })
     }
@@ -404,13 +408,36 @@ impl ProductionApplication {
         }
     }
 
+    /// Sets the observer for accepted local public submissions. The observer
+    /// runs after native admission releases its mutation scope.
+    pub fn observe_public_submission(&self, observer: impl Fn([u8; 32]) + Send + Sync + 'static) {
+        *self
+            .inner
+            .public_submission
+            .write()
+            .expect("public submission observer") = Some(Arc::new(observer));
+    }
+
     pub fn submit_public_transaction_from_native_state(
         &self,
         transaction_rlp: Vec<u8>,
     ) -> Result<PublicTransactionSubmissionReport> {
-        self.inner
+        let report = self
+            .inner
             .application
-            .submit_public_transaction_from_native_state(transaction_rlp)
+            .submit_public_transaction_from_native_state(transaction_rlp)?;
+        if report.transaction_observed {
+            let observer = self
+                .inner
+                .public_submission
+                .read()
+                .expect("public submission observer")
+                .clone();
+            if let Some(observer) = observer {
+                observer(report.transaction_hash.into());
+            }
+        }
+        Ok(report)
     }
 
     /// Runs one scheduler generation. The host signs digests and this owner
