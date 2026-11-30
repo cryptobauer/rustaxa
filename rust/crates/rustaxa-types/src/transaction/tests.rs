@@ -185,3 +185,33 @@ fn legacy_transaction_envelope_rejects_bad_receiver_shape() {
             .contains("receiver")
     );
 }
+
+#[test]
+fn signs_the_legacy_coin_transaction_from_the_rpc_fixture() {
+    let signer = LegacyTransactionSigner::new(&[0x55; 32]).unwrap();
+    let input = LegacyTransactionInput {
+        nonce: 12.into(),
+        value: 1.into(),
+        gas_price: 1_000_000_001.into(),
+        gas: 21_000,
+        data: Vec::new(),
+        receiver: Some(H160([0x11; 20])),
+        chain_id: 843,
+    };
+    let signed = signer.sign(&input).unwrap();
+    assert_eq!(
+        signed
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>(),
+        concat!(
+            "f8650c843b9aca0182520894111111111111111111111111111111111111111101808206ba",
+            "a0c95ae9c96c6e15aeedbeb15be6e69b84334452b6cc9e26af3ff2cef06a6924f9",
+            "a057d82c159461e9f8ff765444c87449c5a918be325d2dc3a1b9213bc591dce664"
+        )
+    );
+    let transaction = LegacyTransactionEnvelope::decode(&signed).unwrap();
+    assert_eq!(transaction.sender, Some(signer.address()));
+    assert_eq!(transaction.chain_id, input.chain_id);
+    assert_eq!(transaction.nonce, input.nonce);
+}

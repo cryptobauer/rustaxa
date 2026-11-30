@@ -3574,6 +3574,7 @@ dependencies = [
  "rustaxa-consensus",
  "rustaxa-execution",
  "rustaxa-types",
+ "serde",
  "serde_json",
  "socket2",
  "tokio",

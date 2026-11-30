@@ -10,6 +10,7 @@
 use crate::crypto::{keccak256, recover_address};
 use anyhow::{Context, Result, ensure};
 use ethereum_types::{H160, H256, U256};
+use k256::ecdsa::SigningKey;
 use rlp::{Rlp, RlpStream};
 
 const LEGACY_TRANSACTION_FIELDS: usize = 9;
@@ -55,16 +56,9 @@ pub struct LegacyTransactionEnvelope {
     pub intrinsic_gas_covered: bool,
 }
 
-/// Unsigned legacy system transaction payload encoded by C++
-/// `SystemTransaction::streamRLP`.
-///
-/// The system transaction shape is the same nine-field legacy transaction RLP
-/// used by regular transactions, but the signature fields are replaced by
-/// `[chain_id, 0, 0]` and the sender is always the fixed Taraxa system account
-/// when decoded through [`LegacyTransactionEnvelope::decode_system`]. A
-/// `chain_id` of zero is valid here and matches the default C++ constructor.
+/// The fields that precede the signature in a legacy transaction.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct LegacySystemTransactionInput {
+pub struct LegacyTransactionInput {
     pub nonce: U256,
     pub value: U256,
     pub gas_price: U256,
@@ -72,6 +66,68 @@ pub struct LegacySystemTransactionInput {
     pub data: Vec<u8>,
     pub receiver: Option<H160>,
     pub chain_id: u64,
+}
+
+/// Unsigned system transactions encode the same fields with no signature.
+pub use LegacyTransactionInput as LegacySystemTransactionInput;
+
+/// A secret key supplied for an individual legacy transaction request.
+pub struct LegacyTransactionSigner(SigningKey);
+
+impl LegacyTransactionSigner {
+    /// Validates that the secret is a secp256k1 private scalar.
+    pub fn new(secret: &[u8; 32]) -> Result<Self> {
+        Ok(Self(SigningKey::from_slice(secret)?))
+    }
+
+    /// Returns the public account address for this signer.
+    pub fn address(&self) -> H160 {
+        let point = self.0.verifying_key().to_encoded_point(false);
+        let hash = keccak256(&point.as_bytes()[1..]);
+        H160::from_slice(&hash.as_bytes()[12..])
+    }
+
+    /// Returns canonical signed bytes using EIP-155, or the unprotected format
+    /// when the chain ID is zero. Signing and recovery ID failures propagate.
+    pub fn sign(&self, input: &LegacyTransactionInput) -> Result<Vec<u8>> {
+        let fields = if input.chain_id == 0 {
+            6
+        } else {
+            LEGACY_TRANSACTION_FIELDS
+        };
+        let mut unsigned = RlpStream::new_list(fields);
+        append_legacy_fields(&mut unsigned, input);
+        if input.chain_id != 0 {
+            append_signature(&mut unsigned, input.chain_id, U256::zero(), U256::zero());
+        }
+        let digest = keccak256(&unsigned.out());
+        let (signature, recovery_id) = self.0.sign_prehash_recoverable(digest.as_bytes())?;
+        ensure!(
+            !recovery_id.is_x_reduced(),
+            "invalid transaction recovery ID"
+        );
+        let base = if input.chain_id == 0 {
+            27
+        } else {
+            input
+                .chain_id
+                .checked_mul(2)
+                .and_then(|v| v.checked_add(35))
+                .context("legacy transaction chain ID exceeds signature range")?
+        };
+        let v = base
+            .checked_add(u64::from(recovery_id.to_byte()))
+            .context("legacy transaction chain ID exceeds signature range")?;
+        let mut signed = RlpStream::new_list(LEGACY_TRANSACTION_FIELDS);
+        append_legacy_fields(&mut signed, input);
+        append_signature(
+            &mut signed,
+            v,
+            U256::from_big_endian(&signature.r().to_bytes()),
+            U256::from_big_endian(&signature.s().to_bytes()),
+        );
+        Ok(signed.out().to_vec())
+    }
 }
 
 impl LegacyTransactionEnvelope {
@@ -110,6 +166,12 @@ impl LegacyTransactionEnvelope {
 /// system sender and transaction hash.
 pub fn encode_legacy_system_transaction(input: &LegacySystemTransactionInput) -> Vec<u8> {
     let mut stream = RlpStream::new_list(LEGACY_TRANSACTION_FIELDS);
+    append_legacy_fields(&mut stream, input);
+    append_signature(&mut stream, input.chain_id, U256::zero(), U256::zero());
+    stream.out().to_vec()
+}
+
+fn append_legacy_fields(stream: &mut RlpStream, input: &LegacyTransactionInput) {
     stream.append(&input.nonce);
     stream.append(&input.gas_price);
     stream.append(&input.gas);
@@ -120,10 +182,12 @@ pub fn encode_legacy_system_transaction(input: &LegacySystemTransactionInput) ->
     }
     stream.append(&input.value);
     stream.append(&input.data);
-    stream.append(&U256::from(input.chain_id));
-    stream.append(&U256::zero());
-    stream.append(&U256::zero());
-    stream.out().to_vec()
+}
+
+fn append_signature(stream: &mut RlpStream, v: u64, r: U256, s: U256) {
+    stream.append(&v);
+    stream.append(&r);
+    stream.append(&s);
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

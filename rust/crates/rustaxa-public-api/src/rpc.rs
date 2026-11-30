@@ -3,8 +3,11 @@
 mod account;
 pub(crate) mod block;
 mod calls;
+pub mod diagnostics;
+pub(crate) mod filters;
 mod methods;
 pub(crate) mod request;
+pub mod taraxa;
 
 pub(crate) use account::parameters::number as legacy_number;
 
@@ -12,6 +15,7 @@ use std::collections::HashMap;
 
 use serde_json::{Map, Value};
 
+pub use filters::FilterState;
 use request::{reply, valid_id, ReplyError, INVALID_REQUEST, PARSE_ERROR};
 
 type Handler = dyn Fn(&[Value]) -> Result<Value, Error> + Send + Sync;
