@@ -17,6 +17,7 @@
 !.git
 !build.sh
 !rust
+!vendor
 rust/target
 **/venv
 **/__pycache__

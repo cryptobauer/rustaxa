@@ -18,9 +18,44 @@ if [[ -n "$HOSTNAME" ]]; then
   fi
 fi
 
+run_daemon() {
+  local child received=0 before status word command_value=0
+  if [[ "$1" == taraxad && "${TARAXA_IMAGE_RUSTAXA_ENABLE:-ON}" == ON ]]; then
+    for word in "$@"; do
+      if (( command_value )); then
+        case "$word" in
+          node|config) command_value=0 ;;
+          *) exec "$@" ;;
+        esac
+      else
+        case "$word" in
+          --node-secret|--node-secret=*|--vrf-secret|--vrf-secret=*|--help|--version)
+            exec "$@"
+            ;;
+          --command) command_value=1 ;;
+          --command=node|--command=config) ;;
+          --command=*) exec "$@" ;;
+        esac
+      fi
+    done
+  fi
+  trap '((++received)); if [[ -n "$child" ]]; then kill -TERM "$child" 2>/dev/null || true; fi' INT TERM
+  "$@" &
+  child=$!
+  if (( received )); then kill -TERM "$child" 2>/dev/null || true; fi
+  while true; do
+    before=$received
+    wait "$child"
+    status=$?
+    if (( status < 128 || before == received )); then break; fi
+  done
+  trap - INT TERM
+  return "$status"
+}
+
 case "$1" in
   taraxa-bootnode|taraxad)
-    "$1" "${flags[@]}" "${@:2}"
+    run_daemon "$1" "${flags[@]}" "${@:2}"
     ;;
   single|join)
     config_path=${TARAXA_CONF_PATH:-}
@@ -33,7 +68,7 @@ case "$1" in
     if [[ "$1" == join ]]; then
       flags+=(--chain-id "${2:?join requires a chain ID}")
     fi
-    taraxad "${flags[@]}"
+    run_daemon taraxad "${flags[@]}"
     ;;
   exec)
     exec "${@:2}"

@@ -8,18 +8,39 @@ Specifies whether to build with or without optimization and without or with the 
 
 ## Container images
 
-The Dockerfile builds the Rust daemon with static project libraries by default. Set `RUSTAXA_ENABLE=OFF` to build the C++ reference daemon with shared project libraries from the same source.
+The Dockerfile builds the production validator and the Rust bootnode with Cargo by default. Set `RUSTAXA_ENABLE=OFF` to build the C++ reference image with CMake.
 
 ```sh
 docker build --build-arg RUSTAXA_ENABLE=ON -t taraxa-node:rust .
 docker build --build-arg RUSTAXA_ENABLE=OFF -t taraxa-node:cpp-reference .
 ```
 
-Each build checks its CMake cache. The final image records the selected mode in the `org.taraxa.rustaxa-enable` label. The Docker Hub release tag and `latest` select Rust. The corresponding C++ tags end in `-cpp-reference`. Pull requests build both images locally on the CI runner.
+The C++ reference build checks its CMake cache. The final image records the selected mode in the `org.taraxa.rustaxa-enable` label. The Docker Hub release tag and `latest` select Rust. The corresponding C++ tags end in `-cpp-reference`. Pull requests build both images locally on the CI runner.
 
-The Rust daemon requires a qualified pair of stores for startup. Follow the [release qualification instructions](evm_cutover_validation.md) to check the current head after restart.
+The Cargo validator initializes an empty store or opens a qualified pair at `db/db` and
+`db/state_db` under the data directory. Follow the [release qualification instructions](evm_cutover_validation.md)
+to check the current head after restart.
 
-## Building project 
+Local Light mode is unsupported. The validator rejects `--light`, `--plugins light`, and
+`is_light_node = true` before it opens stores or applies maintenance. Qualify previously pruned
+stores before switching. Remote Light peers remain supported.
+
+## Build the production validator on Ubuntu 24.04
+
+Install Rust 1.100.0 and the native tools for RocksDB, bindgen, and VRF.
+
+```sh
+sudo apt-get install build-essential clang-18 cmake libclang-18-dev m4 pkg-config
+git submodule update --init submodules/taraxa-vrf
+cd rust
+cargo build --locked --release --bin taraxad
+```
+
+Install `rust/target/release/taraxad` as `/usr/local/bin/taraxad`. The Rust-enabled CMake
+installer uses this Cargo release path by default. Set `TARAXAD_CARGO_ARTIFACT` at CMake
+configure time if you built with a different Cargo target directory.
+
+## Build the CMake reference and fixtures
 
 ### 1. Install dependencies 
 
@@ -59,7 +80,7 @@ First you need to get (Brew)[https://brew.sh/] package manager. After that you n
 
 ### 3. Compile
 
-In the devcontainer, build the Rust daemon from the repository root.
+In the devcontainer, build the retained Rust/CXX fixture composition from the repository root.
 
 ```sh
 make configure CMAKE_BUILD_TYPE=Release
