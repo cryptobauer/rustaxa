@@ -1,6 +1,6 @@
 # Rust EVM cutover validation
 
-The production App resumes execution from a qualified pair of existing stores.
+The validator resumes execution from a qualified pair of existing stores.
 Keep the primary store, concrete state store, and their finalized history together.
 Fresh bootstrap, migration from an operator store, and coordinated network activation
 require separate qualification.

@@ -1,22 +1,6 @@
-Quickstart Guide
--------------------
+# Rustaxa quickstart
 
-### Pre-requisites
-
-* A sufficient-sized and secure machine (Physical, VM or in the Cloud) with Ubuntu pre-installed on it
-* System requirements:
-    * CPU:  min. 2 cores
-    * RAM: min. 4 GB
-    * Disk space –  > 50GB (blockchain and OS)
-    * Disk Partitions  
-      Recommended to create dedicated partition for storing blockchain database (data); sizing to be adjusted according to the size of the actual blockchain.
-
-      for other partitions, setup and sizing, follow the best practice for ubuntu installation
-
-    * Network – the network should be reliable and fast (high speed connection with low latency), and the machine accessible via public IP
-    * 2 x 1Gb >= Network adapter (second Network Interface Card (NIC) as a standby or failover interface in case the primary NIC fails. Can also be used for load balancing)
-
-### Configure a local devnet node
+## Configure a local devnet node
 
 The example binds P2P to port 10002 and RPC to HTTP port 7777 and WebSocket
 port 8777 on loopback. It has an empty boot-node list for local inspection.
