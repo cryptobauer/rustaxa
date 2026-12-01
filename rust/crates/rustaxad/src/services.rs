@@ -43,9 +43,12 @@ impl Services {
         let network = &settings.network;
         let address = network.listen_ip.parse::<IpAddr>()?;
         let identity = settings.wallets.first().context("Missing node identity")?;
+        let rpc_plugin = settings.plugins.active.iter().any(|plugin| plugin == "RPC");
+        let rpc_connection = configured(&network.rpc).filter(|_| rpc_plugin);
+        let graphql_connection = configured(&network.graphql).filter(|_| rpc_plugin);
         let host = Arc::new(ProductionNetworkHost::start_with_keys(
             application,
-            network::settings(settings, address)?,
+            network::settings(settings, address, rpc_connection.is_some())?,
             Arc::clone(keys),
         )?);
         let metrics = MetricsService::bind_configured(
@@ -66,40 +69,38 @@ impl Services {
             metrics,
             host,
         };
-        if settings.plugins.active.iter().any(|plugin| plugin == "RPC") {
-            if let Some(connection) = configured(&network.rpc) {
-                services.rpc = Some(RpcService::start(
-                    RpcSettings {
-                        address,
-                        http_port: connection.has_http.then_some(connection.http_port),
-                        ws_port: connection.has_ws.then_some(connection.ws_port),
-                        workers: connection.threads.into(),
-                        chain_id: settings.chain_id,
-                        address_bytes: identity.address,
-                        gas_limit: settings.dag_gas_limit,
-                        test: settings.plugins.test_rpc,
-                        debug: settings.plugins.debug_rpc,
-                        taraxa: rpc_config::taraxa_config(settings, version)?,
-                    },
-                    application,
-                    &services.host,
-                    services.metrics.as_ref().map(MetricsService::registry),
-                )?);
-            }
-            if let Some(connection) = configured(&network.graphql) {
-                services.graphql = Some(GraphqlService::start(
-                    GraphqlSettings {
-                        address,
-                        http_port: connection.has_http.then_some(connection.http_port),
-                        ws_port: connection.has_ws.then_some(connection.ws_port),
-                        workers: connection.threads.into(),
-                        chain_id: settings.chain_id,
-                    },
-                    application,
-                    &services.host,
-                    services.metrics.as_ref().map(MetricsService::registry),
-                )?);
-            }
+        if let Some(connection) = rpc_connection {
+            services.rpc = Some(RpcService::start(
+                RpcSettings {
+                    address,
+                    http_port: connection.has_http.then_some(connection.http_port),
+                    ws_port: connection.has_ws.then_some(connection.ws_port),
+                    workers: connection.threads.into(),
+                    chain_id: settings.chain_id,
+                    address_bytes: identity.address,
+                    gas_limit: settings.dag_gas_limit,
+                    test: settings.plugins.test_rpc,
+                    debug: settings.plugins.debug_rpc,
+                    taraxa: rpc_config::taraxa_config(settings, version)?,
+                },
+                application,
+                &services.host,
+                services.metrics.as_ref().map(MetricsService::registry),
+            )?);
+        }
+        if let Some(connection) = graphql_connection {
+            services.graphql = Some(GraphqlService::start(
+                GraphqlSettings {
+                    address,
+                    http_port: connection.has_http.then_some(connection.http_port),
+                    ws_port: connection.has_ws.then_some(connection.ws_port),
+                    workers: connection.threads.into(),
+                    chain_id: settings.chain_id,
+                },
+                application,
+                &services.host,
+                services.metrics.as_ref().map(MetricsService::registry),
+            )?);
         }
         Ok(services)
     }
@@ -186,10 +187,8 @@ impl Services {
     pub(crate) fn poll(&self, logger: &LogWriter) -> Result<()> {
         if let Some(rpc) = &self.rpc {
             rpc.drain_observations();
-        }
-        match self.host.take_observations() {
-            Ok(events) => {
-                if let Some(rpc) = &self.rpc {
+            match self.host.take_observations() {
+                Ok(events) => {
                     for event in events {
                         match event {
                             NetworkObservation::Transaction(hash) => {
@@ -207,12 +206,12 @@ impl Services {
                         }
                     }
                 }
+                Err(error) => logger.write(
+                    LogLevel::Warning,
+                    "NETWORK",
+                    format_args!("Unable to read network observations: {error}"),
+                )?,
             }
-            Err(error) => logger.write(
-                LogLevel::Warning,
-                "NETWORK",
-                format_args!("Unable to read network observations: {error}"),
-            )?,
         }
         let logs = self
             .rpc

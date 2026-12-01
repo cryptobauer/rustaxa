@@ -24,6 +24,7 @@ const PEER_DISCONNECT_INTERVAL: Duration = Duration::from_secs(5);
 pub(super) fn settings(
     host: &HostStartupSettings,
     listen_ip: IpAddr,
+    public_observations: bool,
 ) -> Result<ProductionNetworkSettings<SocketSettings>> {
     let network = &host.network;
     let ddos = &network.ddos;
@@ -82,7 +83,7 @@ pub(super) fn settings(
             trusted,
             persistence: Some(Path::new(&host.data_path).join("net.rust")),
         }),
-        public_observations: true,
+        public_observations,
     })
 }
 

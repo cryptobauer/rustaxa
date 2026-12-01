@@ -8,7 +8,7 @@ use std::collections::HashSet;
 use std::fmt::Write as _;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write as _};
-use std::os::unix::fs::OpenOptionsExt;
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
@@ -427,19 +427,8 @@ fn move_file(source: &Path, destination: &Path) -> io::Result<bool> {
         Ok(()) => {}
         Err(error) if error.kind() == io::ErrorKind::AlreadyExists => return Ok(false),
         Err(error) if error.kind() == io::ErrorKind::CrossesDevices => {
-            let mut input = File::open(source)?;
-            let mut output = match OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(destination)
-            {
-                Ok(file) => file,
-                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => return Ok(false),
-                Err(error) => return Err(error),
-            };
-            if let Err(error) = io::copy(&mut input, &mut output).and_then(|_| output.flush()) {
-                let _ = fs::remove_file(destination);
-                return Err(error);
+            if !copy_archive(source, destination)? {
+                return Ok(false);
             }
         }
         Err(error) => return Err(error),
@@ -449,4 +438,47 @@ fn move_file(source: &Path, destination: &Path) -> io::Result<bool> {
         return Err(error);
     }
     Ok(true)
+}
+
+// Create the archive with the source access bits. The process umask still applies.
+fn copy_archive(source: &Path, destination: &Path) -> io::Result<bool> {
+    let mut input = File::open(source)?;
+    let mut output = match OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(input.metadata()?.permissions().mode() & 0o777)
+        .open(destination)
+    {
+        Ok(file) => file,
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => return Ok(false),
+        Err(error) => return Err(error),
+    };
+    if let Err(error) = io::copy(&mut input, &mut output).and_then(|_| output.flush()) {
+        let _ = fs::remove_file(destination);
+        return Err(error);
+    }
+    Ok(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn copied_archive_keeps_private_access_and_never_replaces_another_archive() {
+        let directory = tempfile::tempdir().unwrap();
+        let source = directory.path().join("source");
+        let archive = directory.path().join("archive");
+        fs::write(&source, b"private log").unwrap();
+        fs::set_permissions(&source, fs::Permissions::from_mode(0o600)).unwrap();
+
+        assert!(copy_archive(&source, &archive).unwrap());
+        assert_eq!(
+            fs::metadata(&archive).unwrap().permissions().mode() & 0o077,
+            0
+        );
+        fs::write(&source, b"next log").unwrap();
+        assert!(!copy_archive(&source, &archive).unwrap());
+        assert_eq!(fs::read(archive).unwrap(), b"private log");
+    }
 }
