@@ -1,5 +1,7 @@
-//! Differential primitive coverage against both independently executed Go pins.
-//! Registry activation, frame settlement and production routing remain separate.
+//! BN254 and BLAKE2F gas admission, output and error order against pinned Go vectors.
+
+#[path = "support/precompile_vectors.rs"]
+mod precompile_vectors;
 
 use num_bigint::BigUint;
 use rustaxa_evm::{
@@ -33,21 +35,20 @@ fn invocation(row: &Value, gas: u64, kind: NativeCallKind) -> StatelessInvocatio
 }
 
 fn corpus() -> Value {
-    let public: Value = serde_json::from_str(include_str!(
+    serde_json::from_str(include_str!(
         "fixtures/curve_precompiles_reference_public.json"
     ))
-    .unwrap();
-    public
+    .unwrap()
 }
 
 #[test]
 fn insufficient_gas_precedes_primitive_validation() {
+    let corpus = corpus();
     for name in [
         "add-off-curve-first",
         "pairing-invalid-g2",
         "blake-invalid-final",
     ] {
-        let corpus = corpus();
         let row = corpus["curve_precompiles"]
             .as_array()
             .unwrap()
@@ -91,4 +92,16 @@ fn primitive_selection_does_not_activate_a_registry() {
     assert!(PreparedCurvePrecompileCall::prepare(request.clone()).is_err());
     request.contract = lookalike;
     assert!(PreparedCurvePrecompileCall::prepare(request).is_err());
+}
+
+#[test]
+fn funded_calls_match_go_vectors() {
+    let corpus = corpus();
+    for row in corpus["curve_precompiles"].as_array().unwrap() {
+        let gas = row["required_gas"].as_u64().unwrap();
+        let request = invocation(row, gas, NativeCallKind::Call);
+        let call = PreparedCurvePrecompileCall::prepare(request).unwrap();
+        assert_eq!(call.quote().required_gas.as_u64(), gas, "{}", row["name"]);
+        precompile_vectors::assert_go_result(row, call.invoke());
+    }
 }

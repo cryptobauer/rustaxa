@@ -1,10 +1,12 @@
 //! Frame checkpoint management and reversal of transaction-local effects.
 
-use super::duration::{duration_journal_event, duration_journal_log, duration_journal_signed};
+use super::duration::{
+    duration_journal_event, duration_journal_is_armed, duration_journal_log_event,
+    duration_journal_signed, duration_journal_storage_event,
+};
 use super::lifecycle::JournalLifecycleEvent;
 use super::{CheckpointState, ExecutionJournal, JournalCheckpoint, JournalError, Undo};
 use crate::contracts::ConsensusNativeDisposition;
-use num_bigint::BigUint;
 use rustaxa_types::concrete_state::execution::ConcreteExecutionRead;
 
 impl<R: ConcreteExecutionRead> ExecutionJournal<R> {
@@ -170,23 +172,12 @@ impl<R: ConcreteExecutionRead> ExecutionJournal<R> {
                     key,
                     previous,
                 } => {
-                    let key_bytes = key
-                        .0
-                        .iter()
-                        .position(|byte| *byte != 0)
-                        .map_or(&key.0[32..], |first| &key.0[first..]);
-                    let previous_bytes = if previous.current == BigUint::default() {
-                        Vec::new()
-                    } else {
-                        previous.current.to_bytes_be()
-                    };
-                    duration_journal_event("restore_storage", address, key_bytes, &previous_bytes);
-                    // Go restores the value in StorageDirty, even when the
-                    // first write was reverted. Emit it only if this account
-                    // later flushes for some surviving mutation.
-                    let mut previous = previous;
-                    previous.dirty = true;
-                    self.ordinary.insert((address, key), previous);
+                    duration_journal_storage_event("restore_storage", address, key, &previous);
+                    // A restored slot stays in the dirty map until the account settles.
+                    self.ordinary
+                        .get_mut(&(address, key))
+                        .expect("written slot exists")
+                        .current = previous;
                     let account = self
                         .accounts
                         .get_mut(&address)
@@ -195,14 +186,10 @@ impl<R: ConcreteExecutionRead> ExecutionJournal<R> {
                 }
             }
         }
-        for i in (state.logs_len..self.logs.len()).rev() {
-            let log = &self.logs[i];
-            duration_journal_event(
-                "log_restore",
-                log.address,
-                &(i as u64).to_be_bytes(),
-                &duration_journal_log(log),
-            );
+        if duration_journal_is_armed() {
+            for i in (state.logs_len..self.logs.len()).rev() {
+                duration_journal_log_event("log_restore", i, &self.logs[i]);
+            }
         }
         duration_journal_event(
             "refund_restore",

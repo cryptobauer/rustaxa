@@ -191,7 +191,7 @@ impl PreparedCurvePrecompileCall {
                         "curve precompile primitive gas mismatch".into(),
                     ));
                 }
-                Ok(self.success(output.bytes.to_vec()))
+                Ok(self.success(output.bytes.into()))
             }
             Err(error) => match self.compatibility_error(&error) {
                 Some(error) => Ok(self.failure(error)),

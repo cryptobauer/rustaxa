@@ -76,7 +76,7 @@ pub(super) fn insert_call_result(
 ) {
     let result = child.result;
     let copy_len = return_memory.len().min(child.output.len());
-    parent.return_data.set_buffer(child.output.clone());
+    parent.return_data.set_buffer(child.output);
     let _ = parent.stack.push(if result.is_ok() {
         U256::from(1)
     } else {
@@ -118,7 +118,7 @@ pub(super) fn insert_create_result(
 ) {
     let result = child.result;
     if result == InstructionResult::Revert {
-        parent.return_data.set_buffer(child.output.clone());
+        parent.return_data.set_buffer(child.output);
     } else {
         parent.return_data.clear();
     }

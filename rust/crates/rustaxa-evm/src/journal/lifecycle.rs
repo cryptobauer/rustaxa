@@ -178,7 +178,7 @@ impl<R: ConcreteExecutionRead> ExecutionJournal<R> {
             return Err(JournalError::InvalidLifecycleReceipt);
         }
         let value = NEXT_RECEIPT_TOKEN
-            .fetch_update(
+            .try_update(
                 std::sync::atomic::Ordering::Relaxed,
                 std::sync::atomic::Ordering::Relaxed,
                 |value| value.checked_add(1),

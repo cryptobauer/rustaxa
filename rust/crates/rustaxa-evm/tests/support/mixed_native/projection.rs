@@ -37,6 +37,44 @@ pub(super) fn native_id(id: FinalChainNativeInvocationId) -> NativeInvocationId 
     }
 }
 
+pub(super) fn input_aliases(
+    aliases: Vec<rustaxa_consensus::native_session::FinalChainNativeInputAlias>,
+) -> Vec<rustaxa_evm::contracts::NativeInputAlias> {
+    use rustaxa_consensus::native_session::FinalChainNativeInputAliasScope;
+    use rustaxa_evm::contracts::{NativeInputAlias, NativeInputAliasScope};
+
+    aliases
+        .into_iter()
+        .map(|alias| NativeInputAlias {
+            scope: match alias.scope {
+                FinalChainNativeInputAliasScope::OwnedInputOnly => {
+                    NativeInputAliasScope::OwnedInputOnly
+                }
+                FinalChainNativeInputAliasScope::SharedJournal => {
+                    NativeInputAliasScope::SharedJournal
+                }
+            },
+            address: alias.address,
+            key: alias.key,
+            offset: alias.offset,
+            length: alias.length,
+        })
+        .collect()
+}
+
+pub(super) fn input_mutations(
+    mutations: Vec<rustaxa_consensus::native_session::FinalChainNativeInputMutation>,
+) -> Vec<rustaxa_evm::contracts::NativeInputMutation> {
+    mutations
+        .into_iter()
+        .map(|mutation| rustaxa_evm::contracts::NativeInputMutation {
+            offset: mutation.offset,
+            expected: mutation.expected,
+            replacement: mutation.replacement,
+        })
+        .collect()
+}
+
 pub(super) fn native_outcome(
     outcome: &FinalChainNativeOutcome,
 ) -> Result<NativeOutcome, NativePortError> {

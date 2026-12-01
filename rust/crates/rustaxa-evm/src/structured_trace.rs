@@ -74,9 +74,15 @@ impl std::error::Error for StructuredTraceSerializationError {}
 pub fn serialize_structured_results(
     results: &[StructuredTraceResult<'_>],
 ) -> Result<Vec<u8>, StructuredTraceSerializationError> {
+    serialize_results(results.iter().copied())
+}
+
+pub(crate) fn serialize_results<'a>(
+    results: impl Iterator<Item = StructuredTraceResult<'a>>,
+) -> Result<Vec<u8>, StructuredTraceSerializationError> {
     let mut output = String::new();
     output.push('[');
-    for (result_index, result) in results.iter().enumerate() {
+    for (result_index, result) in results.enumerate() {
         if result_index != 0 {
             output.push(',');
         }

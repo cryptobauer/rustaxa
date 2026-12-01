@@ -248,19 +248,17 @@ fn validate_input_mutations(
     input: &[u8],
     mutations: &[NativeInputMutation],
 ) -> Result<(), NativeAdapterError> {
-    let mut working = input.to_vec();
-    for mutation in mutations {
-        let byte = working
-            .get_mut(mutation.offset)
-            .ok_or(NativeAdapterError::InputMutation {
-                offset: mutation.offset,
-            })?;
-        if *byte != mutation.expected {
+    let mut working = std::borrow::Cow::Borrowed(input);
+    for (index, mutation) in mutations.iter().enumerate() {
+        if working.get(mutation.offset) != Some(&mutation.expected) {
             return Err(NativeAdapterError::InputMutation {
                 offset: mutation.offset,
             });
         }
-        *byte = mutation.replacement;
+        // Only a later mutation can read this replacement.
+        if index + 1 < mutations.len() {
+            working.to_mut()[mutation.offset] = mutation.replacement;
+        }
     }
     Ok(())
 }

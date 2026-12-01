@@ -189,6 +189,56 @@ fn callcode_and_delegatecall_preserve_taraxa_frame_context() {
 }
 
 #[test]
+fn reverted_call_returns_data_and_charges_only_used_gas() {
+    // Clear slot zero, write 0xab to memory, log it, then revert with that byte.
+    let code = hex::decode("600060005560ab60005360016000a060016000fd").unwrap();
+    let mut journal = journal_with_original_slot(&[(PARENT, code)], 7);
+    let mut tx = transaction(PARENT, 100_000);
+    tx.value = ExecutionValue::new(BigUint::from(17_u8));
+
+    let result = execute_top_level_call(
+        &mut journal,
+        &NoHistory,
+        &NoNative,
+        &block(false),
+        &tx,
+        EnvelopeRules { cornus: true },
+        TaraxaProfile::new(false),
+    )
+    .unwrap();
+    let TransactionExecutionResult::Executed(result) = result else {
+        panic!("expected execution");
+    };
+    assert_eq!(
+        result.status,
+        CodeExecutionStatus::Failure(CodeExecutionError::Revert)
+    );
+    assert_eq!(result.output, [0xab]);
+    // Intrinsic gas, SSTORE and its pushes, MSTORE8 and expansion, LOG0, REVERT.
+    let gas_used = 21_000 + 5_006 + 12 + 389 + 6;
+    assert_eq!(result.gas_used, FinalChainGas::new(gas_used));
+    assert!(result.logs.is_empty());
+    assert_eq!(journal.refund(), 0);
+    assert_eq!(
+        journal
+            .ordinary_storage(PARENT, ConcreteStorageKey([0; 32]))
+            .unwrap()
+            .1,
+        BigUint::from(7_u8),
+    );
+    let sender = journal.account(SENDER).unwrap();
+    assert_eq!(sender.nonce, FinalChainNonce::from_u64(2));
+    assert_eq!(
+        sender.balance.value(),
+        &num_bigint::BigInt::from(1_000_000 - gas_used)
+    );
+    assert_eq!(
+        journal.account(PARENT).unwrap().balance.value(),
+        &num_bigint::BigInt::default()
+    );
+}
+
+#[test]
 fn child_negative_refund_is_discarded_with_enclosing_revert() {
     let child = hex::decode("600760005500").unwrap();
     let mut parent = hex::decode("60006000556000600060006000").unwrap();

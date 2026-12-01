@@ -231,6 +231,37 @@ fn zero_debits_do_not_delete_existing_empty_sender() {
 }
 
 #[test]
+fn negative_balance_rejects_even_a_zero_price_without_charging_gas() {
+    let mut journal = ExecutionJournal::new(AccountReader {
+        address: SENDER,
+        nonce: FinalChainNonce::zero(),
+        balance: ConcreteAccountBalance::default(),
+        exists: true,
+    });
+    journal
+        .subtract_balance(SENDER, &BigUint::from(1_u8))
+        .unwrap();
+    for price in [0, 7] {
+        let transaction = transaction(SENDER, Some(TARGET), 21_000, price);
+        let EnvelopeAdmission::Rejected(failure) = admit(
+            &mut journal,
+            &transaction,
+            EnvelopeRules { cornus: false },
+            IntrinsicGasSchedule::PINNED,
+        )
+        .unwrap() else {
+            panic!("a negative balance cannot cover a nonnegative fee");
+        };
+        assert_eq!(failure.error, ConsensusFailure::InsufficientBalanceForGas);
+        assert_eq!(failure.gas_used, FinalChainGas::new(0));
+        assert_eq!(
+            journal.account(SENDER).unwrap().balance.value(),
+            &BigInt::from(-1)
+        );
+    }
+}
+
+#[test]
 fn refund_is_capped_and_credited_at_full_width_price() {
     let price = BigUint::from(1_u8) << 300_usize;
     let mut journal = ExecutionJournal::new(AccountReader {

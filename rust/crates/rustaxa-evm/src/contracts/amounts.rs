@@ -86,9 +86,8 @@ impl ExecutionBalance {
     /// The pinned Go `uint256.Int::SetFromBig` loads the low magnitude limbs
     /// and applies two's-complement negation when the source is negative.
     pub fn low_word(&self) -> [u8; 32] {
-        let (sign, bytes) = self.0.to_bytes_be();
-        let mut word = low_u256_word(&BigUint::from_bytes_be(&bytes));
-        if sign == Sign::Minus {
+        let mut word = low_u256_word(self.0.magnitude());
+        if self.0.sign() == Sign::Minus {
             twos_complement_negate(&mut word);
         }
         word
@@ -96,10 +95,10 @@ impl ExecutionBalance {
 
     /// Converts a settled non-negative journal balance to the shared persisted domain.
     pub fn try_to_persisted(&self) -> Result<ConcreteAccountBalance, BalanceConversionError> {
-        match self.0.to_bytes_be() {
-            (Sign::Minus, _) => Err(BalanceConversionError::Negative),
-            (_, bytes) => Ok(ConcreteAccountBalance::new(BigUint::from_bytes_be(&bytes))),
-        }
+        self.0
+            .to_biguint()
+            .map(ConcreteAccountBalance::new)
+            .ok_or(BalanceConversionError::Negative)
     }
 }
 
@@ -120,11 +119,12 @@ impl std::fmt::Display for BalanceConversionError {
 
 impl std::error::Error for BalanceConversionError {}
 
-fn low_u256_word(value: &BigUint) -> [u8; 32] {
-    let bytes = value.to_bytes_be();
-    let low = &bytes[bytes.len().saturating_sub(32)..];
+/// Returns the low 256 bits in EVM byte order. Higher limbs are discarded.
+pub(crate) fn low_u256_word(value: &BigUint) -> [u8; 32] {
     let mut word = [0_u8; 32];
-    word[32 - low.len()..].copy_from_slice(low);
+    for (chunk, digit) in word.rchunks_exact_mut(8).zip(value.iter_u64_digits()) {
+        chunk.copy_from_slice(&digit.to_be_bytes());
+    }
     word
 }
 

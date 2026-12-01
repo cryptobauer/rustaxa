@@ -403,3 +403,58 @@ fn create_initcode_can_use_the_explicit_native_port() {
     assert_eq!(invocations[0].id.transaction, transaction.position);
     assert_eq!(invocations[0].depth, 1);
 }
+
+#[test]
+fn nested_native_trace_reports_missing_code() {
+    use rustaxa_evm::journal::JournalError;
+    use rustaxa_evm::trace_runner::{
+        HistoricalTraceFormat, StructuredTraceRunnerError, TraceSequenceStage,
+        run_trace_with_native,
+    };
+
+    let mut reader = reader_with_parent_balance(
+        parent_call_then_stop(NATIVE, 0, false),
+        BigUint::from(1_000_000_u64),
+    );
+    let missing_hash = [0x77; 32];
+    reader.accounts.insert(
+        NATIVE,
+        ConcreteAccount {
+            nonce: FinalChainNonce::from_u64(1),
+            balance: ConcreteAccountBalance::default(),
+            storage_root: None,
+            code_hash: Some(missing_hash),
+            code_size: 1,
+        },
+    );
+    let mut block = block();
+    block.period = 8.into();
+    let addresses = AddressSet(vec![NATIVE]);
+    let result = run_trace_with_native(
+        &reader,
+        &NoHistory,
+        &addresses,
+        &addresses,
+        |_, _| Ok(ScriptedPort::completed(NativeStatus::Success, Vec::new())),
+        &block,
+        &[],
+        &[transaction(PARENT, ExecutionValue::default())],
+        EnvelopeRules { cornus: true },
+        TaraxaProfile::new(false),
+        HistoricalTraceFormat::OpenEthereum {
+            trace: true,
+            vm_trace: false,
+        },
+    );
+    assert_eq!(
+        result.unwrap_err(),
+        StructuredTraceRunnerError::Execution {
+            stage: TraceSequenceStage::Target,
+            index: 0,
+            error: ExecutionDriverError::Journal(JournalError::ReferencedCodeMissing {
+                address: NATIVE,
+                code_hash: missing_hash,
+            }),
+        }
+    );
+}

@@ -111,6 +111,7 @@ impl<'a, R: ConcreteStateRead + ?Sized> CorrectedSimulation<'a, R> {
         self.validate_reader()?;
         simulate_ordinary_inner(
             self.reader,
+            self.binding.state,
             block_hashes,
             native_addresses,
             &self.binding.block,
@@ -145,6 +146,7 @@ impl<'a, R: ConcreteStateRead + ?Sized> CorrectedSimulation<'a, R> {
         self.validate_reader()?;
         simulate_with_native_inner(
             self.reader,
+            self.binding.state,
             block_hashes,
             all_native_addresses,
             consensus_native_addresses,
@@ -154,10 +156,11 @@ impl<'a, R: ConcreteStateRead + ?Sized> CorrectedSimulation<'a, R> {
                 if port.simulation_binding() != &self.binding {
                     return Err(SimulationError::NativeBindingMismatch);
                 }
-                if port.correction_stage() != Some(expected) {
+                let actual = port.correction_stage();
+                if actual != Some(expected) {
                     return Err(SimulationError::NativeCorrectionStageMismatch {
                         expected,
-                        actual: port.correction_stage(),
+                        actual,
                     });
                 }
                 Ok(port)
@@ -194,8 +197,8 @@ impl<'a, R: ConcreteStateRead + ?Sized> CorrectedSimulation<'a, R> {
         F: FnMut(&SimulationBinding) -> Result<P, NativePortError>,
         M: FnMut(TransactionExecutionResult) -> crate::estimate::EstimateProbe,
     {
+        let mut request = transaction.clone();
         crate::estimate::estimate_gas(transaction.gas_limit.as_u64(), |gas| {
-            let mut request = transaction.clone();
             request.gas_limit = gas.into();
             let result = self.with_native(
                 block_hashes,

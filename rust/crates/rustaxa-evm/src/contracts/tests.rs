@@ -27,13 +27,16 @@ fn native_invocation(supplied_gas: u64) -> NativeInvocation {
 
 #[test]
 fn opcode_projection_retains_the_low_256_bits_of_wide_values() {
-    let wide: BigUint = (BigUint::from(1_u8) << 256_usize) + BigUint::from(0xabu8);
+    let bytes: [u8; 64] = std::array::from_fn(|index| index as u8);
+    let wide = BigUint::from_bytes_be(&bytes);
     let gas_price = ExecutionGasPrice::new(wide.clone());
-    let value = ExecutionValue::new(wide);
-    let mut expected = [0_u8; 32];
-    expected[31] = 0xab;
+    let value = ExecutionValue::new(wide.clone());
+    let balance = ExecutionBalance::new(BigInt::from(wide.clone()));
+    let expected: [u8; 32] = bytes[32..].try_into().unwrap();
     assert_eq!(gas_price.low_word(), expected);
     assert_eq!(value.low_word(), expected);
+    assert_eq!(balance.low_word(), expected);
+    assert_eq!(balance.try_to_persisted().unwrap().value(), &wide);
 }
 
 #[test]

@@ -4,7 +4,7 @@
 //! and leaves bytecode/native execution to the frame driver. Consensus failures
 //! retain their distinct charging path and never masquerade as code failures.
 
-use num_bigint::{BigInt, BigUint};
+use num_bigint::{BigUint, Sign};
 use rustaxa_types::FinalChainGas;
 
 use crate::{
@@ -51,21 +51,19 @@ impl IntrinsicGasSchedule {
         input: &[u8],
         contract_creation: bool,
     ) -> Result<FinalChainGas, ConsensusFailure> {
-        let mut gas = if contract_creation {
+        let base = if contract_creation {
             self.creation.as_u64()
         } else {
             self.transaction.as_u64()
         };
-        for byte in input {
-            gas = gas
-                .checked_add(if *byte == 0 {
-                    self.zero_byte.as_u64()
-                } else {
-                    self.nonzero_byte.as_u64()
-                })
-                .ok_or(ConsensusFailure::IntrinsicGasOverflow)?;
-        }
-        Ok(FinalChainGas::new(gas))
+        rustaxa_types::transaction::intrinsic_gas_with_costs(
+            input,
+            base,
+            self.zero_byte.as_u64(),
+            self.nonzero_byte.as_u64(),
+        )
+        .map(FinalChainGas::new)
+        .map_err(|_| ConsensusFailure::IntrinsicGasOverflow)
     }
 }
 
@@ -145,16 +143,17 @@ pub fn admit<R: ConcreteExecutionRead>(
     let account = journal.account(sender)?;
     let sender_nonce = account.nonce;
     let gas_cap = transaction.gas_limit.as_u64();
-    let gas_fee = transaction.gas_price.value() * BigUint::from(gas_cap);
-    let gas_fee_signed = BigInt::from(gas_fee.clone());
-
-    if sender != [0_u8; 20] && account.balance.value() < &gas_fee_signed {
-        let available = if transaction.gas_price.value() == &BigUint::default() {
+    let price = transaction.gas_price.value();
+    let gas_fee = price * gas_cap;
+    let balance = account.balance.value();
+    if sender != [0_u8; 20] && (balance.sign() == Sign::Minus || balance.magnitude() < &gas_fee) {
+        let available = if balance.sign() == Sign::Minus {
             BigUint::default()
         } else {
-            account.balance.value().to_biguint().unwrap_or_default() / transaction.gas_price.value()
+            // A nonnegative balance below the fee implies a positive price.
+            balance.magnitude() / price
         };
-        let charged = &available * transaction.gas_price.value();
+        let charged = &available * price;
         journal.subtract_balance(sender, &charged)?;
         if rules.cornus && transaction.nonce >= sender_nonce {
             journal.set_nonce(sender, transaction.nonce.next())?;
@@ -180,35 +179,31 @@ pub fn admit<R: ConcreteExecutionRead>(
         )));
     }
 
-    let intrinsic = match schedule.calculate(&transaction.input, transaction.receiver.is_none()) {
+    let action_gas = schedule
+        .calculate(&transaction.input, transaction.receiver.is_none())
+        .and_then(|intrinsic| {
+            transaction
+                .gas_limit
+                .checked_sub(intrinsic)
+                .ok_or(ConsensusFailure::IntrinsicGas)
+        });
+    let action_gas = match action_gas {
         Ok(gas) => gas,
         Err(error) => {
             if rules.cornus {
                 journal.set_nonce(sender, transaction.nonce.next())?;
             }
-            crate::journal::duration_journal_admission_terminal(
-                sender,
-                if error == ConsensusFailure::IntrinsicGasOverflow {
-                    3
-                } else {
-                    255
-                },
-            );
+            let reason = if error == ConsensusFailure::IntrinsicGasOverflow {
+                3
+            } else {
+                4
+            };
+            crate::journal::duration_journal_admission_terminal(sender, reason);
             return Ok(EnvelopeAdmission::Rejected(consensus_result(
                 error,
                 transaction.gas_limit,
             )));
         }
-    };
-    let Some(action_gas) = transaction.gas_limit.checked_sub(intrinsic) else {
-        if rules.cornus {
-            journal.set_nonce(sender, transaction.nonce.next())?;
-        }
-        crate::journal::duration_journal_admission_terminal(sender, 4);
-        return Ok(EnvelopeAdmission::Rejected(consensus_result(
-            ConsensusFailure::IntrinsicGas,
-            transaction.gas_limit,
-        )));
     };
 
     if transaction.receiver.is_none() {
@@ -237,20 +232,24 @@ pub fn settle<R: ConcreteExecutionRead>(
     {
         return Err(EnvelopeError::GasInvariant);
     }
-    if frame.status == FrameSettlementStatus::InsufficientBalanceForTransfer {
-        return Ok(TransactionExecutionResult::ConsensusFailure(
-            ConsensusFailureResult {
-                error: ConsensusFailure::InsufficientBalanceForTransfer,
-                gas_used: admitted.gas_limit,
-                attempted_contract_address: frame.attempted_contract_address,
-                output: frame.output,
-            },
-        ));
-    }
+    let status = match frame.status {
+        FrameSettlementStatus::Success => CodeExecutionStatus::Success,
+        FrameSettlementStatus::CodeFailure(error) => CodeExecutionStatus::Failure(error),
+        FrameSettlementStatus::InsufficientBalanceForTransfer => {
+            return Ok(TransactionExecutionResult::ConsensusFailure(
+                ConsensusFailureResult {
+                    error: ConsensusFailure::InsufficientBalanceForTransfer,
+                    gas_used: admitted.gas_limit,
+                    attempted_contract_address: frame.attempted_contract_address,
+                    output: frame.output,
+                },
+            ));
+        }
+    };
     let spent_before_refund = admitted
         .gas_limit
         .checked_sub(frame.gas_left)
-        .unwrap_or(admitted.gas_limit);
+        .ok_or(EnvelopeError::GasInvariant)?;
     let refund_cap = spent_before_refund.as_u64() / 2;
     let refund = journal.refund().min(refund_cap);
     let gas_left = frame
@@ -261,14 +260,9 @@ pub fn settle<R: ConcreteExecutionRead>(
         .gas_limit
         .checked_sub(gas_left)
         .expect("settled gas left cannot exceed gas cap");
-    let refunded_fee = transaction.gas_price.value() * BigUint::from(gas_left.as_u64());
+    let refunded_fee = transaction.gas_price.value() * gas_left.as_u64();
     journal.add_balance(transaction.sender, &refunded_fee)?;
 
-    let status = match frame.status {
-        FrameSettlementStatus::Success => CodeExecutionStatus::Success,
-        FrameSettlementStatus::CodeFailure(error) => CodeExecutionStatus::Failure(error),
-        FrameSettlementStatus::InsufficientBalanceForTransfer => unreachable!("handled above"),
-    };
     Ok(TransactionExecutionResult::Executed(
         ExecutedTransactionResult {
             status,

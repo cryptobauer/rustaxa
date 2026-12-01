@@ -1,6 +1,7 @@
-//! P-256 address selection checks.
-//!
-//! Registry activation and frame settlement use separate integration tests.
+//! Cacti P-256 address selection, gas and output against pinned Go vectors.
+
+#[path = "support/precompile_vectors.rs"]
+mod precompile_vectors;
 
 use num_bigint::BigUint;
 use rustaxa_evm::contracts::{
@@ -10,8 +11,7 @@ use rustaxa_evm::p256::{P256_VERIFY_ADDRESS, PreparedP256Call};
 use serde_json::Value;
 
 fn corpus() -> Value {
-    let public: Value = serde_json::from_str(include_str!("fixtures/p256/public.json")).unwrap();
-    public
+    serde_json::from_str(include_str!("fixtures/p256/public.json")).unwrap()
 }
 
 fn invocation(row: &Value, gas: u64, kind: NativeCallKind) -> StatelessInvocation {
@@ -55,5 +55,17 @@ fn p256_selection_requires_exact_0x0100_address() {
     ] {
         request.contract = address;
         assert!(PreparedP256Call::prepare(request.clone()).is_err());
+    }
+}
+
+#[test]
+fn funded_calls_match_go_vectors() {
+    let corpus = corpus();
+    for row in corpus["p256"].as_array().unwrap() {
+        let gas = row["required_gas"].as_u64().unwrap();
+        let request = invocation(row, gas, NativeCallKind::Call);
+        let call = PreparedP256Call::prepare(request).unwrap();
+        assert_eq!(call.quote().required_gas.as_u64(), gas, "{}", row["name"]);
+        precompile_vectors::assert_go_result(row, call.invoke());
     }
 }

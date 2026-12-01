@@ -164,7 +164,7 @@ impl<R: ConcreteExecutionRead> ExecutionJournal<R> {
         address: JournalAddress,
         key: ConcreteStorageKey,
     ) -> Result<ConcreteRead<Vec<u8>>, JournalError> {
-        if !self.current_account(address)?.exists {
+        if !self.current_account_state(address)?.exists {
             return Ok(ConcreteRead::Absent);
         }
         if let Some(operation) = self.raw.get(&(address, key)) {

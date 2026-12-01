@@ -192,10 +192,20 @@ impl NativeInvocationResult {
         invocation: &NativeInvocation<I>,
         quote: NativeGasQuote<I>,
     ) -> Result<(), NativeResultValidationError> {
-        if quote.invocation != invocation.id {
+        self.validate_gas(&invocation.id, invocation.supplied_gas, quote)
+    }
+
+    /// Checks the identity and gas retained by a caller that transferred its input.
+    pub(crate) fn validate_gas<I: Eq>(
+        &self,
+        id: &I,
+        supplied_gas: FinalChainGas,
+        quote: NativeGasQuote<I>,
+    ) -> Result<(), NativeResultValidationError> {
+        if &quote.invocation != id {
             return Err(NativeResultValidationError::InvocationMismatch);
         }
-        let sufficiently_funded = invocation.supplied_gas >= quote.required_gas;
+        let sufficiently_funded = supplied_gas >= quote.required_gas;
         match self {
             Self::InsufficientGas { required_gas } => {
                 if sufficiently_funded {

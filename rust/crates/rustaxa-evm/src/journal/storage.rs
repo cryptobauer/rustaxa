@@ -1,10 +1,11 @@
 //! Ordinary and transient storage paths, with full-width integer reads.
 
-use super::duration::duration_journal_event;
+use super::duration::duration_journal_storage_event;
 use super::{ExecutionJournal, JournalAddress, JournalError, StorageCell, Undo};
 use num_bigint::BigUint;
 use rustaxa_types::concrete_state::execution::ConcreteExecutionRead;
 use rustaxa_types::concrete_state::{ConcreteRead, ConcreteStorageKey};
+use std::collections::btree_map::Entry;
 
 impl<R: ConcreteExecutionRead> ExecutionJournal<R> {
     /// Reads original and current ordinary storage without consulting raw dirty bytes.
@@ -13,31 +14,17 @@ impl<R: ConcreteExecutionRead> ExecutionJournal<R> {
         address: JournalAddress,
         key: ConcreteStorageKey,
     ) -> Result<(BigUint, BigUint), JournalError> {
-        let result = if !self.current_account(address)?.exists {
+        let account = self.current_account_state(address)?;
+        let result = if !account.exists {
             (BigUint::default(), BigUint::default())
         } else if let Some(cell) = self.ordinary.get(&(address, key)) {
             (cell.original.clone(), cell.current.clone())
         } else {
-            let value = self.committed_ordinary_value(address, key)?;
+            let value = committed_ordinary_value(&self.reader, address, key, account.storage_root)?;
             (value.clone(), value)
         };
-        let key_bytes = key
-            .0
-            .iter()
-            .position(|byte| *byte != 0)
-            .map_or(&key.0[32..], |first| &key.0[first..]);
-        let value = if result.1 == BigUint::default() {
-            Vec::new()
-        } else {
-            result.1.to_bytes_be()
-        };
-        let original = if result.0 == BigUint::default() {
-            Vec::new()
-        } else {
-            result.0.to_bytes_be()
-        };
-        duration_journal_event("read_storage_original", address, key_bytes, &original);
-        duration_journal_event("read_storage_current", address, key_bytes, &value);
+        duration_journal_storage_event("read_storage_original", address, key, &result.0);
+        duration_journal_storage_event("read_storage_current", address, key, &result.1);
         Ok(result)
     }
 
@@ -53,46 +40,39 @@ impl<R: ConcreteExecutionRead> ExecutionJournal<R> {
         value: BigUint,
     ) -> Result<(), JournalError> {
         self.ensure_account(address)?;
-        let map_key = (address, key);
-        let previous = self.ordinary.get(&map_key).cloned();
-        let mut cell = match previous.clone() {
-            Some(cell) => cell,
-            None => {
-                let original = self.committed_ordinary_value(address, key)?;
-                StorageCell {
-                    original: original.clone(),
-                    current: original,
-                    dirty: false,
-                }
-            }
-        };
-        if cell.current == value {
-            return Ok(());
-        }
         let account = self
             .accounts
             .get_mut(&address)
             .expect("account was ensured");
-        account.mod_count = account.mod_count.saturating_add(1);
-        let key_bytes = key
-            .0
-            .iter()
-            .position(|byte| *byte != 0)
-            .map_or(&key.0[32..], |first| &key.0[first..]);
-        let value_bytes = if value == BigUint::default() {
-            Vec::new()
-        } else {
-            value.to_bytes_be()
+        let previous = match self.ordinary.entry((address, key)) {
+            Entry::Occupied(mut entry) => {
+                let current = &mut entry.get_mut().current;
+                if *current == value {
+                    return Ok(());
+                }
+                duration_journal_storage_event("storage", address, key, &value);
+                std::mem::replace(current, value)
+            }
+            Entry::Vacant(entry) => {
+                let original =
+                    committed_ordinary_value(&self.reader, address, key, account.storage_root)?;
+                if original == value {
+                    return Ok(());
+                }
+                duration_journal_storage_event("storage", address, key, &value);
+                entry.insert(StorageCell {
+                    original: original.clone(),
+                    current: value,
+                });
+                original
+            }
         };
-        duration_journal_event("storage", address, key_bytes, &value_bytes);
+        account.mod_count = account.mod_count.saturating_add(1);
         self.undo.push(Undo::Storage {
             address,
             key,
-            previous: cell.clone(),
+            previous,
         });
-        cell.current = value;
-        cell.dirty = true;
-        self.ordinary.insert(map_key, cell);
         Ok(())
     }
 
@@ -127,26 +107,18 @@ impl<R: ConcreteExecutionRead> ExecutionJournal<R> {
             self.transient.insert((address, key), value);
         }
     }
+}
 
-    fn committed_ordinary_value(
-        &self,
-        address: JournalAddress,
-        key: ConcreteStorageKey,
-    ) -> Result<BigUint, JournalError> {
-        let storage_root = match self.accounts.get(&address) {
-            Some(account) => account.storage_root,
-            None => match self.reader.account(address)? {
-                ConcreteRead::Present(record) => record.account.storage_root,
-                ConcreteRead::Absent | ConcreteRead::Tombstone => None,
-            },
-        };
-        if storage_root.is_none() {
-            return Ok(BigUint::default());
-        }
-        Ok(read_storage_integer(
-            self.reader.ordinary_storage(address, key)?,
-        ))
+fn committed_ordinary_value<R: ConcreteExecutionRead>(
+    reader: &R,
+    address: JournalAddress,
+    key: ConcreteStorageKey,
+    storage_root: Option<[u8; 32]>,
+) -> Result<BigUint, JournalError> {
+    if storage_root.is_none() {
+        return Ok(BigUint::default());
     }
+    Ok(read_storage_integer(reader.ordinary_storage(address, key)?))
 }
 
 fn read_storage_integer(read: ConcreteRead<Vec<u8>>) -> BigUint {

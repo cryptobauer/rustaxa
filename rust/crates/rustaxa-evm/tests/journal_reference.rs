@@ -3,12 +3,13 @@
 //! The fixture proves one transaction and one checkpoint. It deliberately does
 //! not claim same-block cache, nested-frame, RocksDB or asynchronous sink parity.
 
-use std::collections::BTreeMap;
+use std::{cell::Cell, collections::BTreeMap};
 
 use num_bigint::{BigInt, BigUint};
 use rustaxa_evm::{
     contracts::{
-        ExecutionBalance, NativeOrdinaryAccountMutation, NativeRawOperation, NativeRawValue,
+        ExecutionBalance, ExecutionLog, NativeOrdinaryAccountMutation, NativeRawOperation,
+        NativeRawValue,
     },
     journal::{ExecutionJournal, JournalAccountOperation, JournalWritePlan},
 };
@@ -21,7 +22,11 @@ use rustaxa_types::{
 };
 use serde_json::Value;
 
-const ADDRESS: [u8; 20] = [0x11; 20];
+const ADDRESS: [u8; 20] = {
+    let mut address = [0; 20];
+    address[19] = 0xaa;
+    address
+};
 const KEY: ConcreteStorageKey = ConcreteStorageKey({
     let mut key = [0_u8; 32];
     key[31] = 1;
@@ -31,6 +36,7 @@ const KEY: ConcreteStorageKey = ConcreteStorageKey({
 #[derive(Clone)]
 struct MemoryState {
     address: [u8; 20],
+    account_reads: Cell<u32>,
     exists: bool,
     nonce: FinalChainNonce,
     balance: ConcreteAccountBalance,
@@ -49,6 +55,7 @@ impl MemoryState {
         }
         Self {
             address: ADDRESS,
+            account_reads: Cell::new(0),
             exists: case["exists"].as_bool().expect("exists boolean"),
             nonce: FinalChainNonce::from_u64(if case["exists"].as_bool().unwrap() {
                 1
@@ -135,6 +142,7 @@ impl ConcreteStateRead for MemoryState {
         &self,
         address: [u8; 20],
     ) -> Result<ConcreteRead<ConcreteAccountRecord>, ConcreteReadError> {
+        self.account_reads.set(self.account_reads.get() + 1);
         if address != self.address || !self.exists {
             return Ok(ConcreteRead::Absent);
         }
@@ -169,6 +177,122 @@ impl ConcreteStateRead for MemoryState {
             .cloned()
             .map_or(ConcreteRead::Absent, ConcreteRead::Present))
     }
+}
+
+fn journal_snapshot(journal: &ExecutionJournal<MemoryState>) -> Value {
+    let account = journal.account(ADDRESS).unwrap();
+    let (original, current) = journal.ordinary_storage(ADDRESS, KEY).unwrap();
+    let raw = match journal.raw_storage(ADDRESS, KEY).unwrap() {
+        ConcreteRead::Present(bytes) => {
+            serde_json::json!({"present": true, "bytes": hex::encode(bytes)})
+        }
+        ConcreteRead::Absent => serde_json::json!({"present": false, "bytes": ""}),
+        ConcreteRead::Tombstone => panic!("in-memory reader returned a tombstone"),
+    };
+    serde_json::json!({
+        "balance": account.balance.value().to_string(),
+        "exists": account.exists,
+        "nonce": BigUint::from_bytes_be(&account.nonce.to_bytes()).to_string(),
+        "original": original.to_string(),
+        "ordinary": current.to_string(),
+        "raw": raw,
+        "logs": journal.logs().len(),
+        "refund": journal.refund(),
+        "transient": hex::encode(journal.transient_storage(ADDRESS, KEY)),
+    })
+}
+
+#[test]
+fn journal_snapshots_match_go_before_and_after_settlement() {
+    let cases: Vec<Value> =
+        serde_json::from_str(include_str!("fixtures/journal_local.json")).unwrap();
+    for case in cases {
+        let name = case["case"].as_str().unwrap();
+        let mut state = MemoryState::from_case(&case);
+        let mut journal = ExecutionJournal::new(state.clone());
+        assert_eq!(journal_snapshot(&journal), case["before"], "{name} before");
+        let frame = journal.checkpoint();
+        if case["keep_new"].as_bool().unwrap() {
+            journal
+                .set_nonce(ADDRESS, FinalChainNonce::from_u64(1))
+                .unwrap();
+        }
+        journal
+            .set_ordinary_storage(
+                ADDRESS,
+                KEY,
+                case["ordinary_write"].as_str().unwrap().parse().unwrap(),
+            )
+            .unwrap();
+        let bytes = hex::decode(case["raw_write"].as_str().unwrap()).unwrap();
+        let operation = if bytes.is_empty() {
+            NativeRawOperation::Delete
+        } else {
+            NativeRawOperation::Put(NativeRawValue::new(bytes).unwrap())
+        };
+        journal.set_raw_storage(ADDRESS, KEY, operation).unwrap();
+        let mut transient = [0; 32];
+        transient[31] = 0x55;
+        journal.set_transient_storage(ADDRESS, KEY, transient);
+        journal.push_log(ExecutionLog {
+            address: ADDRESS,
+            topics: vec![],
+            data: vec![0x66],
+        });
+        journal.add_refund(123).unwrap();
+        assert_eq!(
+            journal_snapshot(&journal),
+            case["after_writes"],
+            "{name} after writes"
+        );
+        if case["revert"].as_bool().unwrap() {
+            journal.revert_checkpoint(frame).unwrap();
+        } else {
+            journal.commit_checkpoint(frame).unwrap();
+        }
+        assert_eq!(
+            journal_snapshot(&journal),
+            case["after_frame"],
+            "{name} after frame"
+        );
+        let settled = journal.settle_transaction().unwrap();
+        assert_eq!(
+            settled.logs.len(),
+            case["after_frame"]["logs"].as_u64().unwrap() as usize,
+            "{name} settled logs"
+        );
+        assert_eq!(
+            settled.refund,
+            case["after_frame"]["refund"].as_u64().unwrap(),
+            "{name} settled refund"
+        );
+        assert_eq!(
+            serde_json::json!({
+                "transient": hex::encode(journal.transient_storage(ADDRESS, KEY)),
+                "logs": journal.logs().len(),
+                "refund": journal.refund(),
+            }),
+            case["after_transaction"],
+            "{name} after transaction"
+        );
+        state.apply(settled.writes);
+        assert_eq!(
+            journal_snapshot(&ExecutionJournal::new(state)),
+            case["reopened"],
+            "{name} reopened"
+        );
+    }
+}
+
+#[test]
+fn cold_ordinary_slot_read_uses_one_account_record() {
+    let fixture: Value = serde_json::from_str(include_str!("fixtures/journal_local.json")).unwrap();
+    let journal = ExecutionJournal::new(MemoryState::from_case(&fixture[0]));
+    assert_eq!(
+        journal.ordinary_storage(ADDRESS, KEY).unwrap(),
+        (17_u8.into(), 17_u8.into())
+    );
+    assert_eq!(journal.reader().account_reads.get(), 1);
 }
 
 #[test]

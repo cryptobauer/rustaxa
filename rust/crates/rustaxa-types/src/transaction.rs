@@ -350,23 +350,34 @@ fn intrinsic_gas_covered(data: &[u8], is_contract_creation: bool, gas_limit: u64
 /// an error for callers that need the exact value, while
 /// `intrinsic_gas_covered` maps overflow to `false`.
 pub fn intrinsic_gas(data: &[u8], is_contract_creation: bool) -> Result<u64> {
-    let mut gas = if is_contract_creation {
+    let base = if is_contract_creation {
         TX_GAS_CONTRACT_CREATION
     } else {
         TX_GAS
     };
+    intrinsic_gas_with_costs(data, base, TX_DATA_ZERO_GAS, TX_DATA_NON_ZERO_GAS)
+}
+
+/// Adds the calldata charge to the given base cost. Returns an error if the
+/// total exceeds the transaction gas width. Callers select the active prices.
+pub fn intrinsic_gas_with_costs(
+    data: &[u8],
+    mut gas: u64,
+    zero_byte: u64,
+    nonzero_byte: u64,
+) -> Result<u64> {
     let non_zero = data.iter().filter(|byte| **byte != 0).count() as u64;
     gas = gas
         .checked_add(
             non_zero
-                .checked_mul(TX_DATA_NON_ZERO_GAS)
+                .checked_mul(nonzero_byte)
                 .ok_or_else(|| anyhow::anyhow!("legacy transaction non-zero data gas overflow"))?,
         )
         .ok_or_else(|| anyhow::anyhow!("legacy transaction non-zero intrinsic gas overflow"))?;
     let zero = data.len() as u64 - non_zero;
     gas = gas
         .checked_add(
-            zero.checked_mul(TX_DATA_ZERO_GAS)
+            zero.checked_mul(zero_byte)
                 .ok_or_else(|| anyhow::anyhow!("legacy transaction zero data gas overflow"))?,
         )
         .ok_or_else(|| anyhow::anyhow!("legacy transaction zero intrinsic gas overflow"))?;

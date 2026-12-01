@@ -1,6 +1,4 @@
-//! Differential primitive coverage against both independently executed Go pins.
-//! Frame-level native gas/rollback and the full historical registry are separate
-//! tests; this corpus covers only prepared address-5 operations.
+//! Gas admission, output width, and right-padding at address 5.
 
 use num_bigint::BigUint;
 use rustaxa_evm::{
@@ -51,4 +49,42 @@ fn huge_unfunded_operands_are_not_allocated() {
     request.contract[19] = 5;
     request.contract[0] = 1;
     assert!(PreparedModexpCall::prepare(request).is_err());
+}
+
+#[test]
+fn funded_modexp_preserves_modulus_width_and_right_padding() {
+    // The exponent is 5. Both encodings of the modulus represent 256.
+    for data in ["0002050100", "00020501"] {
+        let row = serde_json::json!({"input": format!("{:064x}{:064x}{:064x}{data}", 2, 1, 2)});
+        let call = PreparedModexpCall::prepare(invocation(&row, 0, NativeCallKind::Call)).unwrap();
+        assert_eq!(call.quote().required_gas.as_u64(), 0);
+        let NativeInvocationResult::Completed(outcome) = call.invoke().unwrap() else {
+            panic!("expected a funded call");
+        };
+        assert_eq!(outcome.output, [0, 32]);
+    }
+}
+
+#[test]
+fn first_eip_198_example_matches_gas_and_output() {
+    let input = format!(
+        "{:064x}{:064x}{:064x}{}",
+        1,
+        32,
+        32,
+        concat!(
+            "03",
+            "fffffffffffffffffffffffffffffffffffffffffffffffffffffffefffffc2e",
+            "fffffffffffffffffffffffffffffffffffffffffffffffffffffffefffffc2f",
+        )
+    );
+    let row = serde_json::json!({"input": input});
+    let call = PreparedModexpCall::prepare(invocation(&row, 13_056, NativeCallKind::Call)).unwrap();
+    assert_eq!(call.quote().required_gas.as_u64(), 13_056);
+    let NativeInvocationResult::Completed(outcome) = call.invoke().unwrap() else {
+        panic!("expected a funded call");
+    };
+    let mut one = [0; 32];
+    one[31] = 1;
+    assert_eq!(outcome.output, one);
 }

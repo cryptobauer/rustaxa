@@ -1,5 +1,7 @@
-//! Differential primitive coverage against both independently executed Go pins.
-//! Historical classification, frame settlement and production routing remain separate.
+//! BLS registry selection, gas, output and error order against pinned Go vectors.
+
+#[path = "support/precompile_vectors.rs"]
+mod precompile_vectors;
 
 use num_bigint::BigUint;
 use rustaxa_evm::{
@@ -9,8 +11,7 @@ use rustaxa_evm::{
 use serde_json::Value;
 
 fn corpus() -> Value {
-    let public: Value = serde_json::from_str(include_str!("fixtures/bls/public.json")).unwrap();
-    public
+    serde_json::from_str(include_str!("fixtures/bls/public.json")).unwrap()
 }
 
 fn invocation(row: &Value, gas: u64, kind: NativeCallKind) -> StatelessInvocation {
@@ -109,5 +110,22 @@ fn prepared_call_retains_call_family_context() {
         let quote = prepared.quote();
         let result = prepared.invoke().unwrap();
         result.validate(&request, quote).unwrap();
+    }
+}
+
+#[test]
+fn funded_calls_match_go_vectors() {
+    let corpus = corpus();
+    for row in corpus["bls"].as_array().unwrap() {
+        let gas = row["required_gas"].as_u64().unwrap();
+        let request = invocation(row, gas, NativeCallKind::Call);
+        let registry = match row["registry"].as_str().unwrap() {
+            "ficus" => BlsRegistry::Ficus,
+            "cacti" => BlsRegistry::Cacti,
+            name => panic!("unknown fixture registry {name}"),
+        };
+        let call = PreparedBlsCall::prepare(registry, request).unwrap();
+        assert_eq!(call.quote().required_gas.as_u64(), gas, "{}", row["name"]);
+        precompile_vectors::assert_go_result(row, call.invoke());
     }
 }

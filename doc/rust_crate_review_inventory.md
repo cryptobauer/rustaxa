@@ -13,9 +13,9 @@ The first review covers storage. The remaining queue lists shared types through 
 | rustaxa-config | 26 | Follow a setting from node arguments and operator files to the selected configuration used at startup. Check precedence and errors. | [Reviewed, PBFT timing follow-up](rust_config_review.md#consensus-follow-up) |
 | rustaxa-pbft-voting | 12 | Follow a signed vote into validation. Check its decision, weight, and instruction to record a replay marker. | [Reviewed, compatibility decisions recorded](rust_pbft_voting_review.md#protocol-decisions-for-separate-review) |
 | rustaxa-storage | 91 | Follow a FinalChain publication through its batch write and reopen. Check stored bytes, atomicity, and historical reads. | [21 findings addressed](rust_storage_review.md#implementation-record) |
-| rustaxa-evm | 105 | Follow a reverting call through the driver and journal. Check gas, return data, and which state changes survive. | Queued |
+| rustaxa-evm | 105 | Follow a reverting call through the driver and journal. Check gas, return data, and which state changes survive. | [Reviewed, trace and publication follow-ups](rust_evm_review.md#follow-up) |
 | rustaxa-consensus | 830 | Follow an incoming vote through admission to a scheduler effect. Review the remaining subsystems in module groups, including DAG, PBFT, FinalChain, transactions, network, and recovery. | Queued, including [C09 on PBFT deadlines](rust_config_review.md#consensus-follow-up) and [P07–P08 on vote compatibility](rust_pbft_voting_review.md#protocol-decisions-for-separate-review) |
-| rustaxa-execution | 25 | Follow a certified period through execution and publication. Check receipt order, resulting state, and the next read. | Queued |
+| rustaxa-execution | 25 | Follow a certified period through execution and publication. Check receipt order, resulting state, and the next read. | Queued, including [E10 on StateAPI error bytes](rust_evm_review.md#follow-up) |
 | rustaxa-bridge | 18 | Follow a native query from its shim through CXX to its Rust owner and back. Check handle lifetime, presence flags, and error translation. | Queued |
 
 ## Review checklist
@@ -49,7 +49,8 @@ Apply these questions to each module group. Record a finding only when a source 
 | Crate | Reviewed revision | Coverage and decisions |
 | --- | --- | --- |
 | rustaxa-storage | `3b6b10f4e` | All 94 baseline files. [Storage findings, implementation, and checks](rust_storage_review.md) |
-| rustaxa-types | `65035efec` | All 50 baseline files. [Types findings, caller changes, and checks](rust_types_review.md). [Shared recovery used by voting](rust_pbft_voting_review.md#findings-and-fixes) |
+| rustaxa-types | `65035efec` | All 50 baseline files. [Types findings, caller changes, and checks](rust_types_review.md). [Shared recovery used by voting](rust_pbft_voting_review.md#findings-and-fixes). [Shared intrinsic gas calculation used by EVM admission](rust_evm_review.md#findings-and-decisions) |
 | rustaxa-vdf | `2934e9830` | All 19 baseline files. [VDF findings, caller changes, and checks](rust_vdf_review.md) |
 | rustaxa-config | `d26e54cb7` | All 32 baseline files. [Config findings, compatibility and checks](rust_config_review.md) |
 | rustaxa-pbft-voting | `24cc006d1` | All 13 baseline files. [Voting findings, production caller and checks](rust_pbft_voting_review.md) |
+| rustaxa-evm | `94ccbc88a` | All 114 baseline files. [EVM findings, revert replay and checks](rust_evm_review.md) |

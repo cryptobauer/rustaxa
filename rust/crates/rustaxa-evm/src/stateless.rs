@@ -139,7 +139,7 @@ impl PreparedStatelessCall {
         Ok(NativeInvocationResult::Completed(NativeOutcome {
             status: NativeStatus::Success,
             gas_used: self.quote.required_gas,
-            output: result.bytes.to_vec(),
+            output: result.bytes.into(),
             account_mutations: Vec::new(),
             raw_mutations: Vec::new(),
             logs: Vec::new(),

@@ -3,8 +3,8 @@
 use rustaxa_types::concrete_state::{ConcreteStateIdentity, ConcreteStateRead};
 
 use super::{
-    StructuredTraceRun, StructuredTraceRunnerError, TraceSequenceStage, execute_traced,
-    owned_result,
+    StructuredEvents, StructuredTraceRun, StructuredTraceRunnerError, TraceSequenceStage,
+    execute_traced, finish_structured, owned_result, preceding_state,
 };
 use crate::{
     committed_reader::BorrowedCommitted,
@@ -20,9 +20,8 @@ use crate::{
     envelope::{EnvelopeAdmission, EnvelopeRules, IntrinsicGasSchedule, admit},
     journal::ExecutionJournal,
     openethereum_trace::OpenEthereumTrace,
-    profile::{CorrectionStage, TaraxaProfile},
-    structured_trace::{StructuredTraceResult, serialize_structured_results},
-    trace::{ExecutionTraceObserver, TraceCollector},
+    profile::TaraxaProfile,
+    trace::ExecutionTraceObserver,
 };
 
 /// Runs a disposable default structured sequence with direct native CALL targets.
@@ -129,21 +128,7 @@ pub fn run_trace_with_native<
     profile: TaraxaProfile,
     format: HistoricalTraceFormat,
 ) -> Result<StructuredTraceRun, StructuredTraceRunnerError> {
-    if profile.correction_stage() != CorrectionStage::Historical {
-        return Err(StructuredTraceRunnerError::UnsupportedCorrectionStage(
-            profile.correction_stage(),
-        ));
-    }
-    let state = reader.identity();
-    let expected =
-        rustaxa_types::FinalChainBlockNumber::new(block.period.as_u64().saturating_sub(1));
-    if state.period != expected {
-        return Err(StructuredTraceRunnerError::StatePeriodMismatch {
-            state,
-            expected,
-            execution: block.period,
-        });
-    }
+    let state = preceding_state(reader, block, profile)?;
     let mut port =
         native_factory(state, block.period).map_err(StructuredTraceRunnerError::NativeSession)?;
     let mut sequence = PeriodConsensusSequence::new(block.period);
@@ -185,7 +170,7 @@ pub fn run_trace_with_native<
     let mut observed = Vec::new();
     let mut openethereum = Vec::new();
     for (index, transaction) in targets.iter().enumerate() {
-        let mut collector = TraceCollector::default();
+        let mut events = StructuredEvents::default();
         let mut openethereum_trace = match format {
             HistoricalTraceFormat::Debug => None,
             HistoricalTraceFormat::OpenEthereum {
@@ -201,7 +186,7 @@ pub fn run_trace_with_native<
         let with_frames = openethereum_trace.is_some();
         let observer: &mut dyn ExecutionTraceObserver = match openethereum_trace.as_mut() {
             Some(trace) => trace,
-            None => &mut collector,
+            None => &mut events,
         };
         let execution = if transaction.kind == ExecutionTransactionKind::Call
             || (transaction.kind == ExecutionTransactionKind::Create && with_frames)
@@ -270,7 +255,7 @@ pub fn run_trace_with_native<
             };
             openethereum.push(trace.finish(&output));
         } else {
-            observed.push(owned_result(execution, collector));
+            observed.push(owned_result(execution, events.0));
         }
     }
     if matches!(format, HistoricalTraceFormat::OpenEthereum { .. }) {
@@ -279,16 +264,5 @@ pub fn run_trace_with_native<
             output: serde_json::to_vec(&openethereum).expect("trace contains only JSON values"),
         });
     }
-    let supplied = observed
-        .iter()
-        .map(|result| StructuredTraceResult {
-            gas_used: result.gas_used,
-            failed: result.failed,
-            return_value: &result.return_value,
-            events: &result.events,
-        })
-        .collect::<Vec<_>>();
-    let output = serialize_structured_results(&supplied)
-        .map_err(StructuredTraceRunnerError::Serialization)?;
-    Ok(StructuredTraceRun { state, output })
+    finish_structured(state, &observed)
 }

@@ -5,11 +5,11 @@ use super::frame_trace::{observe_frame_enter, observe_frame_exit};
 use super::stateless_dispatch::invoke_stateless;
 use super::{
     ActiveFrame, ExecutionDriverError, NativeAddressClassifier, NativeExecution, NativeRoute,
-    ParentInsertion, big_uint, classify_native, low_word_bytes,
+    ParentInsertion, big_uint, classify_native,
 };
 use crate::contracts::{
     CodeExecutionStatus, ExecutionBlockContext, ExecutionValue, NativeCallKind, NativeInvocation,
-    StatelessInvocation,
+    StatelessInvocation, low_u256_word,
 };
 use crate::journal::ExecutionJournal;
 use crate::native::{NativeAdapterError, invoke_native};
@@ -39,11 +39,6 @@ pub(super) fn prepare_call_frame<R: ConcreteExecutionRead, N: NativeAddressClass
     native: &mut Option<NativeExecution<'_>>,
     observer: &mut Option<&mut dyn ExecutionTraceObserver>,
 ) -> Result<Option<ActiveFrame>, ExecutionDriverError> {
-    let input = if inputs.input.is_empty() {
-        Bytes::new()
-    } else {
-        Bytes::copy_from_slice(&inputs.input.as_bytes_memory(&parent.interpreter.memory))
-    };
     let child_depth = parent.interpreter.input.depth.saturating_add(1);
     if child_depth > 1_024 {
         insert_call_result(
@@ -100,6 +95,11 @@ pub(super) fn prepare_call_frame<R: ConcreteExecutionRead, N: NativeAddressClass
         }
     }
 
+    let input = if inputs.input.is_empty() {
+        Bytes::new()
+    } else {
+        Bytes::copy_from_slice(&inputs.input.as_bytes_memory(&parent.interpreter.memory))
+    };
     let code_address = inputs.bytecode_address.into_array();
     let kind = match inputs.scheme {
         RevmCallScheme::Call => TraceFrameKind::Call,
@@ -188,7 +188,13 @@ pub(super) fn prepare_call_frame<R: ConcreteExecutionRead, N: NativeAddressClass
             .as_ref()
             .is_some_and(|observer| observer.call_frames())
     {
-        let code = journal.account_code(code_address)?;
+        let code = match journal.account_code(code_address) {
+            Ok(code) => code,
+            Err(error) => {
+                journal.revert_checkpoint(checkpoint)?;
+                return Err(error.into());
+            }
+        };
         observe_frame_enter(observer, || enter(&code, true));
     }
     let native_outcome = match route {
@@ -259,100 +265,11 @@ pub(super) fn prepare_call_frame<R: ConcreteExecutionRead, N: NativeAddressClass
                 return Err(error);
             }
         };
-        if !outcome.input_mutations.is_empty()
-            && let CallInput::SharedBuffer(range) = &inputs.input
+        if let CallInput::SharedBuffer(range) = &inputs.input
+            && let Err(error) = apply_native_input(journal, parent, range, &outcome)
         {
-            let local = range
-                .start
-                .checked_sub(parent.interpreter.memory.local_memory_offset())
-                .ok_or(ExecutionDriverError::Native(
-                    NativeAdapterError::InputMutation {
-                        offset: range.start,
-                    },
-                ))?;
-            let mut memory = parent.interpreter.memory.context_memory_mut();
-            let mut updates = std::collections::BTreeMap::new();
-            for mutation in &outcome.input_mutations {
-                let offset =
-                    local
-                        .checked_add(mutation.offset)
-                        .ok_or(ExecutionDriverError::Native(
-                            NativeAdapterError::InputMutation {
-                                offset: mutation.offset,
-                            },
-                        ))?;
-                let byte = memory.get_mut(offset).ok_or(ExecutionDriverError::Native(
-                    NativeAdapterError::InputMutation { offset },
-                ))?;
-                if updates.get(&offset).copied().unwrap_or(*byte) != mutation.expected {
-                    return Err(ExecutionDriverError::Native(
-                        NativeAdapterError::InputMutation { offset },
-                    ));
-                }
-                updates.insert(offset, mutation.replacement);
-            }
-            for (offset, replacement) in updates {
-                memory[offset] = replacement;
-            }
-        }
-        if !outcome.input_aliases.is_empty()
-            && let CallInput::SharedBuffer(range) = &inputs.input
-        {
-            if outcome
-                .input_aliases
-                .iter()
-                .any(|alias| alias.scope == crate::contracts::NativeInputAliasScope::OwnedInputOnly)
-            {
-                journal.revert_checkpoint(checkpoint)?;
-                return Err(ExecutionDriverError::Native(
-                    NativeAdapterError::InputAliasLifetime,
-                ));
-            }
-            let local = range
-                .start
-                .checked_sub(parent.interpreter.memory.local_memory_offset())
-                .ok_or(ExecutionDriverError::Native(
-                    NativeAdapterError::InputMutation {
-                        offset: range.start,
-                    },
-                ))?;
-            journal.synchronize_native_memory(
-                &mut parent.memory,
-                &parent.interpreter.memory.context_memory(),
-            );
-            for alias in &outcome.input_aliases {
-                let start = local
-                    .checked_add(alias.offset)
-                    .ok_or(ExecutionDriverError::Native(
-                        NativeAdapterError::InputMutation {
-                            offset: alias.offset,
-                        },
-                    ))?;
-                let end = start
-                    .checked_add(alias.length)
-                    .ok_or(ExecutionDriverError::Native(
-                        NativeAdapterError::InputMutation {
-                            offset: alias.offset,
-                        },
-                    ))?;
-                if alias
-                    .offset
-                    .checked_add(alias.length)
-                    .is_none_or(|end| end > range.len())
-                    || !journal.bind_native_input(
-                        alias,
-                        &parent.memory,
-                        start..end,
-                        &parent.interpreter.memory.context_memory(),
-                    )
-                {
-                    return Err(ExecutionDriverError::Native(
-                        NativeAdapterError::InputMutation {
-                            offset: alias.offset,
-                        },
-                    ));
-                }
-            }
+            journal.revert_checkpoint(checkpoint)?;
+            return Err(error.into());
         }
         crate::journal::duration_journal_no_refund(
             checkpoint,
@@ -412,7 +329,7 @@ pub(super) fn prepare_call_frame<R: ConcreteExecutionRead, N: NativeAddressClass
             bytecode_address: Some(inputs.bytecode_address),
             caller_address: inputs.caller,
             input: CallInput::Bytes(input),
-            call_value: U256::from_be_slice(&low_word_bytes(&full_value)),
+            call_value: U256::from_be_bytes(low_u256_word(&full_value)),
             depth: child_depth,
         },
         inputs.is_static,
@@ -431,6 +348,75 @@ pub(super) fn prepare_call_frame<R: ConcreteExecutionRead, N: NativeAddressClass
         last_opcode: 0,
         trace_cost: 0,
     }))
+}
+
+/// Applies validated native mutations and retained input spans to caller memory.
+fn apply_native_input<R: ConcreteExecutionRead>(
+    journal: &mut ExecutionJournal<R>,
+    parent: &mut ActiveFrame,
+    range: &std::ops::Range<usize>,
+    outcome: &crate::native::NativeFrameOutcome,
+) -> Result<(), NativeAdapterError> {
+    if outcome.input_mutations.is_empty() && outcome.input_aliases.is_empty() {
+        return Ok(());
+    }
+    let local = range
+        .start
+        .checked_sub(parent.interpreter.memory.local_memory_offset())
+        .ok_or(NativeAdapterError::InputMutation {
+            offset: range.start,
+        })?;
+    if !outcome.input_mutations.is_empty() {
+        let mut memory = parent.interpreter.memory.context_memory_mut();
+        let mut updates = std::collections::BTreeMap::new();
+        for mutation in &outcome.input_mutations {
+            let offset =
+                local
+                    .checked_add(mutation.offset)
+                    .ok_or(NativeAdapterError::InputMutation {
+                        offset: mutation.offset,
+                    })?;
+            let byte = updates.get(&offset).or_else(|| memory.get(offset));
+            if byte != Some(&mutation.expected) {
+                return Err(NativeAdapterError::InputMutation { offset });
+            }
+            updates.insert(offset, mutation.replacement);
+        }
+        for (offset, replacement) in updates {
+            memory[offset] = replacement;
+        }
+    }
+    if outcome.input_aliases.is_empty() {
+        return Ok(());
+    }
+    if outcome
+        .input_aliases
+        .iter()
+        .any(|alias| alias.scope == crate::contracts::NativeInputAliasScope::OwnedInputOnly)
+    {
+        return Err(NativeAdapterError::InputAliasLifetime);
+    }
+    let memory = parent.interpreter.memory.context_memory();
+    journal.synchronize_native_memory(&mut parent.memory, &memory);
+    for alias in &outcome.input_aliases {
+        let error = NativeAdapterError::InputMutation {
+            offset: alias.offset,
+        };
+        if alias
+            .offset
+            .checked_add(alias.length)
+            .is_none_or(|end| end > range.len())
+        {
+            return Err(error);
+        }
+        // The alias fits the shared range, so both local indices fit in usize.
+        let start = local + alias.offset;
+        let end = start + alias.length;
+        if !journal.bind_native_input(alias, &parent.memory, start..end, &memory) {
+            return Err(error);
+        }
+    }
+    Ok(())
 }
 
 const fn native_call_kind(scheme: RevmCallScheme) -> NativeCallKind {

@@ -1,7 +1,7 @@
 //! Account metadata, balance, nonce and code reads and updates.
 
 use super::duration::{
-    duration_journal_account_facts, duration_journal_event, duration_journal_is_armed,
+    duration_journal_account_event, duration_journal_event, duration_journal_is_armed,
     duration_journal_signed,
 };
 use super::lifecycle::JournalLifecycleEvent;
@@ -12,6 +12,7 @@ use num_bigint::{BigInt, BigUint};
 use rustaxa_types::FinalChainNonce;
 use rustaxa_types::concrete_state::execution::ConcreteExecutionRead;
 use rustaxa_types::concrete_state::{ConcreteRead, ConcreteReadError};
+use std::{borrow::Cow, collections::btree_map::Entry};
 
 impl<R: ConcreteExecutionRead> ExecutionJournal<R> {
     /// Reads current account existence, nonce and signed balance.
@@ -24,14 +25,8 @@ impl<R: ConcreteExecutionRead> ExecutionJournal<R> {
         &self,
         address: JournalAddress,
     ) -> Result<JournalAccountMetadata, JournalError> {
-        let account = self.current_account_state(address)?;
-        Ok(JournalAccountMetadata {
-            exists: account.exists,
-            nonce: account.nonce,
-            balance: account.balance,
-            code_hash: account.code_hash,
-            code_size: account.code_size,
-        })
+        self.current_account_metadata(address)
+            .map_err(JournalError::from)
     }
 
     /// Reads the transaction-local destroyed flag without changing account state.
@@ -54,8 +49,9 @@ impl<R: ConcreteExecutionRead> ExecutionJournal<R> {
             duration_journal_event("read_code", address, &[], &[]);
             return Ok(Vec::new());
         }
-        if let Some(code) = account.code {
-            let result = validate_code(address, account.code_hash, account.code_size, code)?;
+        if let Some(code) = account.code.as_ref() {
+            let result =
+                validate_code(address, account.code_hash, account.code_size, code.clone())?;
             duration_journal_event("read_code", address, &[], &result);
             return Ok(result);
         }
@@ -253,19 +249,18 @@ impl<R: ConcreteExecutionRead> ExecutionJournal<R> {
         beneficiary: JournalAddress,
     ) -> Result<(), JournalError> {
         let source = self.load_account(address)?;
+        let source_exists = source.exists;
+        let source_balance = source.balance.clone();
         let destination = self.load_account(beneficiary)?;
-        if !source.exists || source.balance.value() == &BigInt::default() {
+        if !source_exists || source_balance.value() == &BigInt::default() {
             self.touch_account(beneficiary)?;
         } else {
-            self.set_balance(
-                beneficiary,
-                ExecutionBalance::new(destination.balance.value() + source.balance.value()),
-            )?;
+            let balance =
+                ExecutionBalance::new(destination.balance.value() + source_balance.value());
+            self.set_balance(beneficiary, balance)?;
         }
-        // Test existence after the beneficiary operation: a missing source that
-        // is also its own beneficiary was created by the touch above. Go tests
-        // IsNIL before that operation, so retain the original source fact.
-        if !source.exists {
+        // A self-beneficiary touch can create the source after the existence check.
+        if !source_exists {
             return Ok(());
         }
         let account = self.accounts.get_mut(&address).expect("source was loaded");
@@ -304,50 +299,28 @@ impl<R: ConcreteExecutionRead> ExecutionJournal<R> {
         Ok(())
     }
 
-    pub(super) fn load_account(
-        &mut self,
-        address: JournalAddress,
-    ) -> Result<JournalAccount, JournalError> {
-        if let Some(account) = self.accounts.get(&address) {
-            duration_journal_event(
-                "read_account",
-                address,
-                &[],
-                &duration_journal_account_facts(account),
-            );
-            return Ok(account.clone());
-        }
-        let account = read_account(self.reader.account(address)?);
-        duration_journal_event(
-            "read_account",
-            address,
-            &[],
-            &duration_journal_account_facts(&account),
-        );
-        self.accounts.insert(address, account.clone());
+    fn load_account(&mut self, address: JournalAddress) -> Result<&JournalAccount, JournalError> {
+        let account = match self.accounts.entry(address) {
+            Entry::Occupied(entry) => entry.into_mut(),
+            Entry::Vacant(entry) => entry.insert(read_account(self.reader.account(address)?)),
+        };
+        duration_journal_account_event("read_account", address, account);
         Ok(account)
     }
 
     pub(super) fn ensure_account(&mut self, address: JournalAddress) -> Result<(), JournalError> {
-        let current = self.load_account(address)?;
-        if current.exists {
+        if self.load_account(address)?.exists {
             return Ok(());
         }
-        let previous = self.accounts.get(&address).cloned();
         let lifecycle_creation = self.lifecycle_events.len();
         self.lifecycle_events
             .push(JournalLifecycleEvent::AccountCreated {
                 address,
                 frame: self.checkpoints.last().map(|frame| frame.lifecycle_frame),
-                saved_absent: !current.exists,
+                saved_absent: true,
             });
         duration_journal_event("create", address, &[], &[]);
-        self.undo.push(Undo::Creation {
-            address,
-            previous,
-            lifecycle_creation,
-        });
-        self.accounts.insert(
+        let previous = self.accounts.insert(
             address,
             JournalAccount {
                 exists: true,
@@ -362,6 +335,11 @@ impl<R: ConcreteExecutionRead> ExecutionJournal<R> {
                 code: None,
             },
         );
+        self.undo.push(Undo::Creation {
+            address,
+            previous,
+            lifecycle_creation,
+        });
         Ok(())
     }
 
@@ -369,7 +347,7 @@ impl<R: ConcreteExecutionRead> ExecutionJournal<R> {
         &self,
         address: JournalAddress,
     ) -> Result<NativeJournalAccount, ConcreteReadError> {
-        let account = self.current_account_state(address)?;
+        let account = self.current_account_metadata(address)?;
         Ok(NativeJournalAccount {
             exists: account.exists,
             nonce: account.nonce,
@@ -377,20 +355,36 @@ impl<R: ConcreteExecutionRead> ExecutionJournal<R> {
         })
     }
 
+    fn current_account_metadata(
+        &self,
+        address: JournalAddress,
+    ) -> Result<JournalAccountMetadata, ConcreteReadError> {
+        let account = self.current_account_state(address)?;
+        let exists = account.exists;
+        let code_size = account.code_size;
+        let code_hash = account.code_hash;
+        let (nonce, balance) = match account {
+            Cow::Owned(account) => (account.nonce, account.balance),
+            Cow::Borrowed(account) => (account.nonce.clone(), account.balance.clone()),
+        };
+        Ok(JournalAccountMetadata {
+            exists,
+            code_size,
+            code_hash,
+            nonce,
+            balance,
+        })
+    }
+
     pub(super) fn current_account_state(
         &self,
         address: JournalAddress,
-    ) -> Result<JournalAccount, ConcreteReadError> {
+    ) -> Result<Cow<'_, JournalAccount>, ConcreteReadError> {
         let account = match self.accounts.get(&address) {
-            Some(account) => account.clone(),
-            None => read_account(self.reader.account(address)?),
+            Some(account) => Cow::Borrowed(account),
+            None => Cow::Owned(read_account(self.reader.account(address)?)),
         };
-        duration_journal_event(
-            "read_account",
-            address,
-            &[],
-            &duration_journal_account_facts(&account),
-        );
+        duration_journal_account_event("read_account", address, &account);
         Ok(account)
     }
 }

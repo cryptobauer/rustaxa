@@ -126,8 +126,7 @@ pub fn duration_journal_reward_boundary(begin: bool, period: u64) {
         &[],
     );
 }
-/// Records one actual native staging observation while duration capture is armed.
-/// Records one actual native staging observation while duration capture is armed.
+/// Records one native staging observation while duration capture is armed.
 pub fn duration_journal_stage_event(
     kind: &'static str,
     address: JournalAddress,
@@ -273,6 +272,9 @@ pub fn duration_journal_prepared_account(
     class: u8,
     row: &[u8],
 ) {
+    if !duration_journal_is_armed() {
+        return;
+    }
     let mut value = vec![class];
     value.extend_from_slice(row);
     duration_journal_event("prepared_account", address, &root, &value);
@@ -302,6 +304,9 @@ pub(crate) fn duration_journal_refund_frame(
     parent_after: i64,
     success: bool,
 ) {
+    if !duration_journal_is_armed() {
+        return;
+    }
     let mut key = (depth as u64).to_be_bytes().to_vec();
     key.extend_from_slice(&checkpoint.0.to_be_bytes());
     let mut value = parent_before.to_be_bytes().to_vec();
@@ -321,6 +326,26 @@ pub(crate) fn duration_journal_storage_consumer(
     key: ConcreteStorageKey,
     value: &BigUint,
 ) {
+    duration_journal_storage_event(
+        if original {
+            "consume_storage_original"
+        } else {
+            "consume_storage_current"
+        },
+        address,
+        key,
+        value,
+    );
+}
+pub(super) fn duration_journal_storage_event(
+    kind: &'static str,
+    address: JournalAddress,
+    key: ConcreteStorageKey,
+    value: &BigUint,
+) {
+    if !duration_journal_is_armed() {
+        return;
+    }
     let key_bytes = key
         .0
         .iter()
@@ -331,18 +356,12 @@ pub(crate) fn duration_journal_storage_consumer(
     } else {
         value.to_bytes_be()
     };
-    duration_journal_event(
-        if original {
-            "consume_storage_original"
-        } else {
-            "consume_storage_current"
-        },
-        address,
-        key_bytes,
-        &bytes,
-    );
+    duration_journal_event(kind, address, key_bytes, &bytes);
 }
 pub(crate) fn duration_journal_consumer(begin: bool, depth: usize, pc: u64, opcode: u8) {
+    if !duration_journal_is_armed() {
+        return;
+    }
     let mut key = (depth as u64).to_be_bytes().to_vec();
     key.extend_from_slice(&pc.to_be_bytes());
     key.push(opcode);
@@ -365,6 +384,9 @@ pub(crate) fn duration_journal_refund_opcode(
     after: i64,
     step_ok: bool,
 ) {
+    if !duration_journal_is_armed() {
+        return;
+    }
     let mut key = (depth as u64).to_be_bytes().to_vec();
     key.extend_from_slice(&pc.to_be_bytes());
     key.push(opcode);
@@ -373,13 +395,16 @@ pub(crate) fn duration_journal_refund_opcode(
     value.push(u8::from(step_ok));
     duration_journal_event("refund_opcode", [0; 20], &key, &value);
 }
-pub(super) fn duration_journal_log(log: &ExecutionLog) -> Vec<u8> {
+pub(super) fn duration_journal_log_event(kind: &'static str, index: usize, log: &ExecutionLog) {
+    if !duration_journal_is_armed() {
+        return;
+    }
     let mut out = (log.topics.len() as u32).to_be_bytes().to_vec();
     for topic in &log.topics {
         out.extend_from_slice(topic);
     }
     out.extend_from_slice(&log.data);
-    out
+    duration_journal_event(kind, log.address, &(index as u64).to_be_bytes(), &out);
 }
 pub(super) fn duration_journal_signed(value: &BigInt) -> Vec<u8> {
     let (sign, bytes) = value.to_bytes_be();
@@ -394,9 +419,17 @@ pub(super) fn duration_journal_signed(value: &BigInt) -> Vec<u8> {
     out
 }
 
-pub(super) fn duration_journal_account_facts(account: &JournalAccount) -> Vec<u8> {
+pub(super) fn duration_journal_account_event(
+    kind: &'static str,
+    address: JournalAddress,
+    account: &JournalAccount,
+) {
+    if !duration_journal_is_armed() {
+        return;
+    }
     if !account.exists {
-        return vec![0];
+        duration_journal_event(kind, address, &[], &[0]);
+        return;
     }
     let mut out = vec![1];
     fn append_bytes(out: &mut Vec<u8>, bytes: &[u8]) {
@@ -416,5 +449,5 @@ pub(super) fn duration_journal_account_facts(account: &JournalAccount) -> Vec<u8
         }
     }
     out.push(u8::from(account.suicided));
-    out
+    duration_journal_event(kind, address, &[], &out);
 }

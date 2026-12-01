@@ -117,7 +117,7 @@ impl PreparedFalconCall {
     /// fit the actual post-selector bytes and return one for an invalid range.
     /// Every funded completion consumes the complete quote and emits
     /// no account, raw-storage, or log effects.
-    pub fn invoke(self) -> Result<NativeInvocationResult, NativePortError> {
+    pub fn invoke(mut self) -> Result<NativeInvocationResult, NativePortError> {
         if self.invocation.supplied_gas < self.quote.required_gas {
             return Ok(NativeInvocationResult::InsufficientGas {
                 required_gas: self.quote.required_gas,
@@ -133,9 +133,12 @@ impl PreparedFalconCall {
         if self.bounded_abi {
             return Ok(self.success(verify_bounded_abi(&input[VERIFY_SELECTOR.len()..])));
         }
-        let mut body = input[VERIFY_SELECTOR.len()..].to_vec();
-        body.resize(input.len(), 0);
-        match verify_abi(&body) {
+        // Go includes four trailing zero bytes in its post-selector view.
+        let body = &mut self.invocation.input;
+        let payload_len = body.len() - VERIFY_SELECTOR.len();
+        body.copy_within(VERIFY_SELECTOR.len().., 0);
+        body[payload_len..].fill(0);
+        match verify_abi(body) {
             Ok(output) => Ok(self.success(output)),
             Err(AbiFailure::ReferencePanic) => Err(NativePortError::Infrastructure(
                 "Falcon reference ABI would panic".into(),

@@ -15,6 +15,7 @@ mod native_invocation;
 mod native_journal;
 mod native_port;
 
+pub(crate) use amounts::low_u256_word;
 pub use amounts::{BalanceConversionError, ExecutionBalance, ExecutionGasPrice, ExecutionValue};
 pub use native_invocation::{
     ConsensusNativeDisposition, ConsensusNativeObservation, NativeCallKind, NativeContractFailure,

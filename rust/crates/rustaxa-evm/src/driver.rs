@@ -383,14 +383,6 @@ struct ActiveFrame {
     trace_cost: u64,
 }
 
-fn low_word_bytes(value: &num_bigint::BigUint) -> [u8; 32] {
-    let bytes = value.to_bytes_be();
-    let low = &bytes[bytes.len().saturating_sub(32)..];
-    let mut word = [0_u8; 32];
-    word[32 - low.len()..].copy_from_slice(low);
-    word
-}
-
 fn big_uint(value: U256) -> num_bigint::BigUint {
     num_bigint::BigUint::from_bytes_be(&value.to_be_bytes::<32>())
 }

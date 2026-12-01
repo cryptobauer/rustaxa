@@ -124,7 +124,8 @@ pub struct TraceFrameExit {
     pub depth: u16,
     /// Gas supplied at frame entry.
     pub supplied_gas: u64,
-    /// Gas remaining when the frame returned.
+    /// Remaining gas reported to the tracer. Funded native frames report the
+    /// native gas charge here to match the Go frame-exit callback.
     pub remaining_gas: u64,
     /// Frame error, if execution failed.
     pub error: Option<CodeExecutionError>,

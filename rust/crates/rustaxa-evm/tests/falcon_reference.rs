@@ -1,7 +1,7 @@
-//! Falcon address selection checks.
-//!
-//! The shared crate export is the same primitive used by the frame driver.
-//! Registry activation and frame settlement remain separate integration gates.
+//! Cacti Falcon address selection, gas, output and historical ABI errors against pinned Go vectors.
+
+#[path = "support/precompile_vectors.rs"]
+mod precompile_vectors;
 
 use num_bigint::BigUint;
 use rustaxa_evm::contracts::{
@@ -65,5 +65,17 @@ fn falcon_selection_requires_exact_fa1c_address() {
     ] {
         request.contract = address;
         assert!(PreparedFalconCall::prepare(request.clone()).is_err());
+    }
+}
+
+#[test]
+fn funded_calls_match_go_vectors() {
+    let corpus = corpus();
+    for row in corpus["falcon"].as_array().unwrap() {
+        let gas = row["required_gas"].as_u64().unwrap();
+        let request = invocation(row, gas, NativeCallKind::Call);
+        let call = PreparedFalconCall::prepare(request).unwrap();
+        assert_eq!(call.quote().required_gas.as_u64(), gas, "{}", row["name"]);
+        precompile_vectors::assert_go_result(row, call.invoke());
     }
 }

@@ -27,7 +27,7 @@ pub(super) fn run_primitive(
             exact_length(input, G1_MUL_INPUT_LENGTH)?;
             g1_validate(input[..G1_LENGTH].try_into().unwrap())?;
             match bls12_381::g1_msm::g1_msm(input, u64::MAX) {
-                Ok(output) => Ok(output.bytes.to_vec()),
+                Ok(output) => Ok(output.bytes.into()),
                 Err(PrecompileHalt::Bls12381G1NotInSubgroup) => g1_scalar_mul(
                     input[..G1_LENGTH].try_into().unwrap(),
                     input[G1_LENGTH..].try_into().unwrap(),
@@ -42,7 +42,7 @@ pub(super) fn run_primitive(
                 g1_validate(pair[..G1_LENGTH].try_into().unwrap())?;
             }
             match bls12_381::g1_msm::g1_msm(input, u64::MAX) {
-                Ok(output) => Ok(output.bytes.to_vec()),
+                Ok(output) => Ok(output.bytes.into()),
                 Err(PrecompileHalt::Bls12381G1NotInSubgroup) => g1_multiexp(input).map(Vec::from),
                 Err(error) => Err(error),
             }
@@ -59,7 +59,7 @@ pub(super) fn run_primitive(
             exact_length(input, G2_MUL_INPUT_LENGTH)?;
             g2_validate(input[..G2_LENGTH].try_into().unwrap())?;
             match bls12_381::g2_msm::g2_msm(input, u64::MAX) {
-                Ok(output) => Ok(output.bytes.to_vec()),
+                Ok(output) => Ok(output.bytes.into()),
                 Err(PrecompileHalt::Bls12381G2NotInSubgroup) => g2_scalar_mul(
                     input[..G2_LENGTH].try_into().unwrap(),
                     input[G2_LENGTH..].try_into().unwrap(),
@@ -74,7 +74,7 @@ pub(super) fn run_primitive(
                 g2_validate(pair[..G2_LENGTH].try_into().unwrap())?;
             }
             match bls12_381::g2_msm::g2_msm(input, u64::MAX) {
-                Ok(output) => Ok(output.bytes.to_vec()),
+                Ok(output) => Ok(output.bytes.into()),
                 Err(PrecompileHalt::Bls12381G2NotInSubgroup) => g2_multiexp(input).map(Vec::from),
                 Err(error) => Err(error),
             }
@@ -83,29 +83,29 @@ pub(super) fn run_primitive(
             if input.is_empty() || !input.len().is_multiple_of(PAIRING_INPUT_LENGTH) {
                 return Err(PrecompileHalt::Bls12381PairingInputLength);
             }
-            for pair in input.as_chunks::<PAIRING_INPUT_LENGTH>().0 {
-                let g1: &[u8; G1_LENGTH] = pair[..G1_LENGTH].try_into().unwrap();
-                let g2: &[u8; G2_LENGTH] = pair[G1_LENGTH..].try_into().unwrap();
-                g1_validate(g1)?;
-                g2_validate(g2)?;
-                // A one-pair invocation preserves Go's per-pair subgroup
-                // validation order before the next pair is decoded.
-                bls12_381::pairing::pairing(pair, u64::MAX)?;
+            let result = bls12_381::pairing::pairing(input, u64::MAX);
+            if result.is_err() {
+                // REVM checks padding across the batch first. Go reports the first
+                // pair that fails decoding or subgroup validation in input order.
+                for pair in input.as_chunks::<PAIRING_INPUT_LENGTH>().0 {
+                    g1_validate(pair[..G1_LENGTH].try_into().unwrap())?;
+                    g2_validate(pair[G1_LENGTH..].try_into().unwrap())?;
+                    bls12_381::pairing::pairing(pair, u64::MAX)?;
+                }
             }
-            bls12_381::pairing::pairing(input, u64::MAX).map(|output| output.bytes.to_vec())
+            result.map(|output| output.bytes.into())
         }
         BlsPrecompile::MapG1 => {
             exact_length(input, MAP_G1_INPUT_LENGTH)?;
             validate_padded_fp(input)?;
-            bls12_381::map_fp_to_g1::map_fp_to_g1(input, u64::MAX)
-                .map(|output| output.bytes.to_vec())
+            bls12_381::map_fp_to_g1::map_fp_to_g1(input, u64::MAX).map(|output| output.bytes.into())
         }
         BlsPrecompile::MapG2 => {
             exact_length(input, MAP_G2_INPUT_LENGTH)?;
             validate_padded_fp(&input[..64])?;
             validate_padded_fp(&input[64..])?;
             bls12_381::map_fp2_to_g2::map_fp2_to_g2(input, u64::MAX)
-                .map(|output| output.bytes.to_vec())
+                .map(|output| output.bytes.into())
         }
     }
 }
@@ -165,11 +165,17 @@ fn g2_validate(point: &[u8; G2_LENGTH]) -> Result<(), PrecompileHalt> {
     g2_add_raw(point, &[0; G2_LENGTH]).map(|_| ())
 }
 
+const FIELD_MODULUS: [u8; 48] = [
+    0x1a, 0x01, 0x11, 0xea, 0x39, 0x7f, 0xe6, 0x9a, 0x4b, 0x1b, 0xa7, 0xb6, 0x43, 0x4b, 0xac, 0xd7,
+    0x64, 0x77, 0x4b, 0x84, 0xf3, 0x85, 0x12, 0xbf, 0x67, 0x30, 0xd2, 0xa0, 0xf6, 0xb0, 0xf6, 0x24,
+    0x1e, 0xab, 0xff, 0xfe, 0xb1, 0x53, 0xff, 0xff, 0xb9, 0xfe, 0xff, 0xff, 0xff, 0xff, 0xaa, 0xab,
+];
+
 fn validate_padded_fp(input: &[u8]) -> Result<(), PrecompileHalt> {
     if input[..16].iter().any(|byte| *byte != 0) {
         return Err(PrecompileHalt::Bls12381FpPaddingInvalid);
     }
-    if BigUint::from_bytes_be(&input[16..]) >= field_modulus() {
+    if &input[16..] >= FIELD_MODULUS.as_slice() {
         return Err(PrecompileHalt::NonCanonicalFp);
     }
     Ok(())
@@ -202,7 +208,7 @@ fn g1_scalar_mul(
         phi_point
     };
     let phi_product = g1_unsigned_mul(&phi_point, phi_scalar.magnitude())?;
-    g1_add(&p_product, &phi_product)
+    g1_add_raw(&p_product, &phi_product)
 }
 
 fn g1_unsigned_mul(
@@ -221,9 +227,9 @@ fn g1_unsigned_mul(
             7
         };
         for bit in (0..=first_bit).rev() {
-            result = g1_add(&result, &result)?;
+            result = g1_add_raw(&result, &result)?;
             if byte & (1 << bit) != 0 {
-                result = g1_add(&result, point)?;
+                result = g1_add_raw(&result, point)?;
             }
         }
     }
@@ -249,7 +255,7 @@ fn g2_scalar_mul(
         phi_point
     };
     let phi_product = g2_unsigned_mul(&phi_point, phi_scalar.magnitude())?;
-    g2_add(&p_product, &phi_product)
+    g2_add_raw(&p_product, &phi_product)
 }
 
 fn g2_unsigned_mul(
@@ -268,9 +274,9 @@ fn g2_unsigned_mul(
             7
         };
         for bit in (0..=first_bit).rev() {
-            result = g2_add(&result, &result)?;
+            result = g2_add_raw(&result, &result)?;
             if byte & (1 << bit) != 0 {
-                result = g2_add(&result, point)?;
+                result = g2_add_raw(&result, point)?;
             }
         }
     }
@@ -312,11 +318,7 @@ fn decimal_bigint(value: &str) -> BigInt {
 }
 
 fn field_modulus() -> BigUint {
-    BigUint::parse_bytes(
-        b"4002409555221667393417789825735904156556882819939007885332058136124031650490837864442687629129015664037894272559787",
-        10,
-    )
-    .expect("BLS base field modulus")
+    BigUint::from_bytes_be(&FIELD_MODULUS)
 }
 
 fn transform_fp(point: &mut [u8], offset: usize, multiplier: &BigUint) {
@@ -395,7 +397,7 @@ fn g1_multiexp(input: &[u8]) -> Result<[u8; G1_LENGTH], PrecompileHalt> {
         let scalar = reduced_scalar(pair[G1_LENGTH..].try_into().unwrap());
         let validated = g1_add_raw(point, &[0; G1_LENGTH])?;
         let product = g1_unsigned_mul(&validated, &BigUint::from_bytes_be(&scalar))?;
-        result = g1_add(&result, &product)?;
+        result = g1_add_raw(&result, &product)?;
     }
     Ok(result)
 }
@@ -407,7 +409,7 @@ fn g2_multiexp(input: &[u8]) -> Result<[u8; G2_LENGTH], PrecompileHalt> {
         let scalar = reduced_scalar(pair[G2_LENGTH..].try_into().unwrap());
         let validated = g2_add_raw(point, &[0; G2_LENGTH])?;
         let product = g2_unsigned_mul(&validated, &BigUint::from_bytes_be(&scalar))?;
-        result = g2_add(&result, &product)?;
+        result = g2_add_raw(&result, &product)?;
     }
     Ok(result)
 }

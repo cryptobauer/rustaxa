@@ -289,8 +289,12 @@ fn journal_with_parent(code: Vec<u8>) -> ExecutionJournal<Reader> {
 }
 
 fn journal_with_parent_balance(code: Vec<u8>, sender_balance: BigUint) -> ExecutionJournal<Reader> {
+    ExecutionJournal::new(reader_with_parent_balance(code, sender_balance))
+}
+
+fn reader_with_parent_balance(code: Vec<u8>, sender_balance: BigUint) -> Reader {
     let hash = keccak256(&code).0;
-    let reader = Reader {
+    Reader {
         accounts: BTreeMap::from([
             (
                 SENDER,
@@ -315,8 +319,7 @@ fn journal_with_parent_balance(code: Vec<u8>, sender_balance: BigUint) -> Execut
         ]),
         codes: BTreeMap::from([(hash, code)]),
         code_reads: Arc::new(AtomicUsize::new(0)),
-    };
-    ExecutionJournal::new(reader)
+    }
 }
 
 fn parent_call_then_return_memory(target: [u8; 20]) -> Vec<u8> {

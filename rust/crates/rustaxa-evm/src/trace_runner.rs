@@ -27,9 +27,9 @@ use crate::{
     journal::ExecutionJournal,
     profile::{CorrectionStage, TaraxaProfile},
     structured_trace::{
-        StructuredTraceResult, StructuredTraceSerializationError, serialize_structured_results,
+        StructuredTraceResult, StructuredTraceSerializationError, serialize_results,
     },
-    trace::{ExecutionTraceObserver, TraceCollector, TraceEvent},
+    trace::{ExecutionTraceObserver, TraceEvent},
 };
 
 mod native_replay;
@@ -101,6 +101,15 @@ pub struct StructuredTraceRun {
     pub output: Vec<u8>,
 }
 
+#[derive(Default)]
+struct StructuredEvents(Vec<TraceEvent>);
+
+impl ExecutionTraceObserver for StructuredEvents {
+    fn observe(&mut self, event: TraceEvent) {
+        self.0.push(event);
+    }
+}
+
 struct OwnedStructuredResult {
     gas_used: u64,
     failed: bool,
@@ -141,21 +150,7 @@ pub fn run_structured_trace<
     envelope_rules: EnvelopeRules,
     profile: TaraxaProfile,
 ) -> Result<StructuredTraceRun, StructuredTraceRunnerError> {
-    if profile.correction_stage() != CorrectionStage::Historical {
-        return Err(StructuredTraceRunnerError::UnsupportedCorrectionStage(
-            profile.correction_stage(),
-        ));
-    }
-    let state = reader.identity();
-    let expected =
-        rustaxa_types::FinalChainBlockNumber::new(block.period.as_u64().saturating_sub(1));
-    if state.period != expected {
-        return Err(StructuredTraceRunnerError::StatePeriodMismatch {
-            state,
-            expected,
-            execution: block.period,
-        });
-    }
+    let state = preceding_state(reader, block, profile)?;
 
     let mut journal = ExecutionJournal::new(BorrowedCommitted(reader));
     for (index, transaction) in prefix.iter().enumerate() {
@@ -177,7 +172,7 @@ pub fn run_structured_trace<
 
     let mut observed = Vec::with_capacity(targets.len());
     for (index, transaction) in targets.iter().enumerate() {
-        let mut collector = TraceCollector::default();
+        let mut events = StructuredEvents::default();
         let execution = execute_traced(
             &mut journal,
             block_hashes,
@@ -186,28 +181,54 @@ pub fn run_structured_trace<
             transaction,
             envelope_rules,
             profile,
-            &mut collector,
+            &mut events,
         )
         .map_err(|error| StructuredTraceRunnerError::Execution {
             stage: TraceSequenceStage::Target,
             index,
             error,
         })?;
-        observed.push(owned_result(execution, collector));
+        observed.push(owned_result(execution, events.0));
     }
 
-    let supplied = observed
-        .iter()
-        .map(|result| StructuredTraceResult {
-            gas_used: result.gas_used,
-            failed: result.failed,
-            return_value: &result.return_value,
-            events: &result.events,
-        })
-        .collect::<Vec<_>>();
-    let output = serialize_structured_results(&supplied)
-        .map_err(StructuredTraceRunnerError::Serialization)?;
+    finish_structured(state, &observed)
+}
+
+fn finish_structured(
+    state: ConcreteStateIdentity,
+    observed: &[OwnedStructuredResult],
+) -> Result<StructuredTraceRun, StructuredTraceRunnerError> {
+    let supplied = observed.iter().map(|result| StructuredTraceResult {
+        gas_used: result.gas_used,
+        failed: result.failed,
+        return_value: &result.return_value,
+        events: &result.events,
+    });
+    let output = serialize_results(supplied).map_err(StructuredTraceRunnerError::Serialization)?;
     Ok(StructuredTraceRun { state, output })
+}
+
+fn preceding_state(
+    reader: &(impl ConcreteStateRead + ?Sized),
+    block: &ExecutionBlockContext,
+    profile: TaraxaProfile,
+) -> Result<ConcreteStateIdentity, StructuredTraceRunnerError> {
+    if profile.correction_stage() != CorrectionStage::Historical {
+        return Err(StructuredTraceRunnerError::UnsupportedCorrectionStage(
+            profile.correction_stage(),
+        ));
+    }
+    let state = reader.identity();
+    let expected =
+        rustaxa_types::FinalChainBlockNumber::new(block.period.as_u64().saturating_sub(1));
+    if state.period != expected {
+        return Err(StructuredTraceRunnerError::StatePeriodMismatch {
+            state,
+            expected,
+            execution: block.period,
+        });
+    }
+    Ok(state)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -281,7 +302,7 @@ fn execute_traced<R: ConcreteExecutionRead, B: BlockHashRead, N: NativeAddressCl
 
 fn owned_result(
     execution: TransactionExecutionResult,
-    collector: TraceCollector,
+    events: Vec<TraceEvent>,
 ) -> OwnedStructuredResult {
     let (gas_used, failed, return_value) = match execution {
         TransactionExecutionResult::Executed(result) => (
@@ -293,7 +314,6 @@ fn owned_result(
             (result.gas_used.as_u64(), true, result.output)
         }
     };
-    let (events, _) = collector.into_parts();
     OwnedStructuredResult {
         gas_used,
         failed,

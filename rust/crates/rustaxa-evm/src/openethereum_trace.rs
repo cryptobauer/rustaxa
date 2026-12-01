@@ -241,9 +241,8 @@ impl OpenEthereumTrace {
             }
             if row.opcode == 0
                 && self.frames.len() == 1
-                && self
-                    .last_op
-                    .is_some_and(|(vm, op)| self.vm[vm].ops[op].opcode == 0)
+                // The Go tracer initializes the previous opcode to STOP.
+                && self.last_op.is_none_or(|(vm, op)| self.vm[vm].ops[op].opcode == 0)
             {
                 return;
             }

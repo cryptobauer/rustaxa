@@ -118,6 +118,7 @@ pub fn simulate_ordinary<
     }
     simulate_ordinary_inner(
         reader,
+        reader.identity(),
         block_hashes,
         native_addresses,
         block,
@@ -134,6 +135,7 @@ fn simulate_ordinary_inner<
     N: NativeAddressClassifier,
 >(
     reader: &R,
+    state: ConcreteStateIdentity,
     block_hashes: &B,
     native_addresses: &N,
     block: &ExecutionBlockContext,
@@ -141,23 +143,7 @@ fn simulate_ordinary_inner<
     envelope_rules: EnvelopeRules,
     profile: TaraxaProfile,
 ) -> Result<SimulationResult, SimulationError> {
-    let state = reader.identity();
-    if state.period != block.period {
-        return Err(SimulationError::StatePeriodMismatch {
-            state,
-            requested: block.period,
-        });
-    }
-    let mut journal = ExecutionJournal::new_with_correction_stage(
-        BorrowedCommitted(reader),
-        profile.correction_stage(),
-    );
-    let mut request = transaction.clone();
-    request.nonce = journal
-        .account(request.sender)
-        .map_err(SimulationError::Sender)?
-        .nonce
-        .next();
+    let (mut journal, request) = prepare_request(reader, state, block, transaction, profile)?;
     let execution = match request.kind {
         ExecutionTransactionKind::Call => execute_top_level_call(
             &mut journal,
@@ -225,6 +211,7 @@ pub fn simulate_with_native<
     }
     simulate_with_native_inner(
         reader,
+        reader.identity(),
         block_hashes,
         all_native_addresses,
         consensus_native_addresses,
@@ -246,6 +233,7 @@ fn simulate_with_native_inner<
     F: FnOnce(ConcreteStateIdentity) -> Result<P, SimulationError>,
 >(
     reader: &R,
+    state: ConcreteStateIdentity,
     block_hashes: &B,
     all_native_addresses: &A,
     consensus_native_addresses: &C,
@@ -255,23 +243,7 @@ fn simulate_with_native_inner<
     envelope_rules: EnvelopeRules,
     profile: TaraxaProfile,
 ) -> Result<SimulationResult, SimulationError> {
-    let state = reader.identity();
-    if state.period != block.period {
-        return Err(SimulationError::StatePeriodMismatch {
-            state,
-            requested: block.period,
-        });
-    }
-    let mut journal = ExecutionJournal::new_with_correction_stage(
-        BorrowedCommitted(reader),
-        profile.correction_stage(),
-    );
-    let mut request = transaction.clone();
-    request.nonce = journal
-        .account(request.sender)
-        .map_err(SimulationError::Sender)?
-        .nonce
-        .next();
+    let (mut journal, request) = prepare_request(reader, state, block, transaction, profile)?;
     if !matches!(
         request.kind,
         ExecutionTransactionKind::Call | ExecutionTransactionKind::Create
@@ -311,4 +283,39 @@ fn simulate_with_native_inner<
     }
     .map_err(SimulationError::Execution)?;
     Ok(SimulationResult { state, execution })
+}
+
+fn prepare_request<'a, R: ConcreteStateRead + ?Sized>(
+    reader: &'a R,
+    state: ConcreteStateIdentity,
+    block: &ExecutionBlockContext,
+    transaction: &ExecutionTransaction,
+    profile: TaraxaProfile,
+) -> Result<
+    (
+        ExecutionJournal<BorrowedCommitted<'a, R>>,
+        ExecutionTransaction,
+    ),
+    SimulationError,
+> {
+    if state.period != block.period {
+        return Err(SimulationError::StatePeriodMismatch {
+            state,
+            requested: block.period,
+        });
+    }
+    let journal = ExecutionJournal::new_with_correction_stage(
+        BorrowedCommitted(reader),
+        profile.correction_stage(),
+    );
+    let nonce = journal
+        .account(transaction.sender)
+        .map_err(SimulationError::Sender)?
+        .nonce
+        .next();
+    let request = ExecutionTransaction {
+        nonce,
+        ..transaction.clone()
+    };
+    Ok((journal, request))
 }

@@ -278,7 +278,7 @@ impl<R: ConcreteExecutionRead, B: BlockHashRead> Host for JournalHost<'_, R, B> 
         false
     }
     fn difficulty(&self) -> U256 {
-        low_word(self.block.difficulty.clone())
+        low_word(&self.block.difficulty)
     }
     fn prevrandao(&self) -> Option<U256> {
         None
@@ -395,13 +395,11 @@ impl<R: ConcreteExecutionRead, B: BlockHashRead> Host for JournalHost<'_, R, B> 
             Err(error) => return self.fail(HostError::Journal(error)),
         };
         crate::journal::duration_journal_storage_consumer(false, address, key, &present);
-        if present != big_uint(value) {
+        let replacement = big_uint(value);
+        if present != replacement {
             crate::journal::duration_journal_storage_consumer(true, address, key, &original);
         }
-        if let Err(error) = self
-            .journal
-            .set_ordinary_storage(address, key, big_uint(value))
-        {
+        if let Err(error) = self.journal.set_ordinary_storage(address, key, replacement) {
             return self.fail(HostError::Journal(error));
         }
         let values = sstore_gas_values(original, present, value);
@@ -423,7 +421,7 @@ impl<R: ConcreteExecutionRead, B: BlockHashRead> Host for JournalHost<'_, R, B> 
         match values {
             Ok((_, current)) => {
                 crate::journal::duration_journal_storage_consumer(false, owner, slot, &current);
-                Ok(StateLoad::new(low_word(current), false))
+                Ok(StateLoad::new(low_word(&current), false))
             }
             Err(error) => self.fail(HostError::Journal(error)),
         }
@@ -477,12 +475,8 @@ fn big_uint(value: U256) -> BigUint {
     BigUint::from_bytes_be(&value.to_be_bytes::<32>())
 }
 
-fn low_word(value: BigUint) -> U256 {
-    let bytes = value.to_bytes_be();
-    let tail = bytes.len().saturating_sub(32);
-    let mut word = [0_u8; 32];
-    word[32 - (bytes.len() - tail)..].copy_from_slice(&bytes[tail..]);
-    U256::from_be_bytes(word)
+fn low_word(value: &BigUint) -> U256 {
+    U256::from_be_bytes(crate::contracts::low_u256_word(value))
 }
 
 /// Projects full-width Taraxa storage into REVM's gas-only relation carrier.
@@ -496,8 +490,8 @@ fn low_word(value: BigUint) -> U256 {
 fn sstore_gas_values(original: BigUint, present: BigUint, new_value: StorageValue) -> SStoreResult {
     if original.bits() <= 256 && present.bits() <= 256 {
         return SStoreResult {
-            original_value: low_word(original),
-            present_value: low_word(present),
+            original_value: low_word(&original),
+            present_value: low_word(&present),
             new_value,
         };
     }

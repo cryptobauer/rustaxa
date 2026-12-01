@@ -1,7 +1,7 @@
 //! Journal write plans and transaction log and refund settlement.
 
 use super::duration::{
-    duration_journal_account_facts, duration_journal_event, duration_journal_log,
+    duration_journal_account_event, duration_journal_event, duration_journal_log_event,
 };
 use super::lifecycle::{JournalLifecycleEvent, JournalLifecycleReceipt};
 use super::{ExecutionJournal, JournalAddress, JournalError};
@@ -123,12 +123,7 @@ pub struct SettledTransaction {
 impl<R: ConcreteExecutionRead> ExecutionJournal<R> {
     /// Appends a log through the ordinary frame rollback lane.
     pub fn push_log(&mut self, log: ExecutionLog) {
-        duration_journal_event(
-            "log_add",
-            log.address,
-            &(self.logs.len() as u64).to_be_bytes(),
-            &duration_journal_log(&log),
-        );
+        duration_journal_log_event("log_add", self.logs.len(), &log);
         self.logs.push(log);
     }
 
@@ -228,12 +223,7 @@ impl<R: ConcreteExecutionRead> ExecutionJournal<R> {
             if !account.exists {
                 continue;
             }
-            duration_journal_event(
-                "settle_before",
-                *address,
-                &[],
-                &duration_journal_account_facts(account),
-            );
+            duration_journal_account_event("settle_before", *address, account);
             if account.mod_count != 0 && (account.suicided || account.empty()) {
                 duration_journal_event("settle_delete", *address, &[], &[]);
                 writes.accounts.push(JournalAccountWrite {
@@ -266,7 +256,7 @@ impl<R: ConcreteExecutionRead> ExecutionJournal<R> {
         duration_journal_event("settlement_end", [0; 20], &[], &[]);
 
         for ((address, key), cell) in &self.ordinary {
-            if cell.dirty && updated.contains(address) {
+            if updated.contains(address) {
                 writes.ordinary_storage.push(JournalStorageWrite {
                     address: *address,
                     key: *key,

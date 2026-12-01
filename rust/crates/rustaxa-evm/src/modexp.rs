@@ -6,6 +6,8 @@
 //! REVM's existing modular arithmetic primitive. It performs no registration,
 //! journal mutation, frame settlement or invocation-sequence allocation.
 
+use std::borrow::Cow;
+
 use num_bigint::BigUint;
 use rustaxa_types::FinalChainGas;
 
@@ -81,14 +83,20 @@ fn zeros(length: u64) -> Result<Vec<u8>, NativePortError> {
     Ok(result)
 }
 
-fn operand(input: &[u8], offset: u64, length: u64) -> Result<Vec<u8>, NativePortError> {
-    let mut result = zeros(length)?;
+fn operand(input: &[u8], offset: u64, length: u64) -> Result<Cow<'_, [u8]>, NativePortError> {
     let offset = usize::try_from(offset)
         .unwrap_or(usize::MAX)
         .min(input.len());
-    let available = (input.len() - offset).min(result.len());
-    result[..available].copy_from_slice(&input[offset..offset + available]);
-    Ok(result)
+    let tail = &input[offset..];
+    if let Some(bytes) = usize::try_from(length)
+        .ok()
+        .and_then(|length| tail.get(..length))
+    {
+        return Ok(Cow::Borrowed(bytes));
+    }
+    let mut padded = zeros(length)?;
+    padded[..tail.len()].copy_from_slice(tail);
+    Ok(Cow::Owned(padded))
 }
 
 /// An immutable, single-consumption quote for exact address 5.

@@ -71,20 +71,7 @@ impl NativeExecutionPort for SimulationNativeExecutionPort<'_> {
     ) -> Result<Vec<rustaxa_evm::contracts::NativeInputAlias>, NativePortError> {
         self.simulation
             .input_aliases(consensus_id(id))
-            .map(|rows| {
-                rows.into_iter()
-                    .map(|a| rustaxa_evm::contracts::NativeInputAlias {
-                        scope: match a.scope {
-                            rustaxa_consensus::native_session::FinalChainNativeInputAliasScope::OwnedInputOnly => rustaxa_evm::contracts::NativeInputAliasScope::OwnedInputOnly,
-                            rustaxa_consensus::native_session::FinalChainNativeInputAliasScope::SharedJournal => rustaxa_evm::contracts::NativeInputAliasScope::SharedJournal,
-                        },
-                        address: a.address,
-                        key: a.key,
-                        offset: a.offset,
-                        length: a.length,
-                    })
-                    .collect()
-            })
+            .map(projection::input_aliases)
             .map_err(native_port_error)
     }
 
@@ -94,15 +81,7 @@ impl NativeExecutionPort for SimulationNativeExecutionPort<'_> {
     ) -> Result<Vec<rustaxa_evm::contracts::NativeInputMutation>, NativePortError> {
         self.simulation
             .input_mutations(consensus_id(id))
-            .map(|rows| {
-                rows.into_iter()
-                    .map(|m| rustaxa_evm::contracts::NativeInputMutation {
-                        offset: m.offset,
-                        expected: m.expected,
-                        replacement: m.replacement,
-                    })
-                    .collect()
-            })
+            .map(projection::input_mutations)
             .map_err(native_port_error)
     }
 
@@ -308,20 +287,7 @@ impl NativeExecutionPort for MixedNativeExecutionPort<'_> {
     ) -> Result<Vec<rustaxa_evm::contracts::NativeInputAlias>, NativePortError> {
         self.session
             .input_aliases(consensus_id(id))
-            .map(|rows| {
-                rows.into_iter()
-                    .map(|a| rustaxa_evm::contracts::NativeInputAlias {
-                        scope: match a.scope {
-                            rustaxa_consensus::native_session::FinalChainNativeInputAliasScope::OwnedInputOnly => rustaxa_evm::contracts::NativeInputAliasScope::OwnedInputOnly,
-                            rustaxa_consensus::native_session::FinalChainNativeInputAliasScope::SharedJournal => rustaxa_evm::contracts::NativeInputAliasScope::SharedJournal,
-                        },
-                        address: a.address,
-                        key: a.key,
-                        offset: a.offset,
-                        length: a.length,
-                    })
-                    .collect()
-            })
+            .map(projection::input_aliases)
             .map_err(native_port_error)
     }
 
@@ -331,15 +297,7 @@ impl NativeExecutionPort for MixedNativeExecutionPort<'_> {
     ) -> Result<Vec<rustaxa_evm::contracts::NativeInputMutation>, NativePortError> {
         self.session
             .input_mutations(consensus_id(id))
-            .map(|rows| {
-                rows.into_iter()
-                    .map(|m| rustaxa_evm::contracts::NativeInputMutation {
-                        offset: m.offset,
-                        expected: m.expected,
-                        replacement: m.replacement,
-                    })
-                    .collect()
-            })
+            .map(projection::input_mutations)
             .map_err(native_port_error)
     }
 

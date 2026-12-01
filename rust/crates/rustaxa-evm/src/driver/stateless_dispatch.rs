@@ -106,12 +106,14 @@ pub(super) fn invoke_stateless(
     invocation: StatelessInvocation,
     profile: TaraxaProfile,
 ) -> Result<NativeFrameOutcome, ExecutionDriverError> {
-    let expected = invocation.clone();
+    let id = invocation.id;
+    let supplied_gas = invocation.supplied_gas;
+    let address = invocation.contract;
     let (quote, result) = primitive
         .invoke(invocation, profile)
         .map_err(ExecutionDriverError::Stateless)?;
     result
-        .validate(&expected, quote)
+        .validate_gas(&id, supplied_gas, quote)
         .map_err(ExecutionDriverError::StatelessResult)?;
     let NativeInvocationResult::Completed(outcome) = result else {
         return Ok(NativeFrameOutcome {
@@ -119,7 +121,7 @@ pub(super) fn invoke_stateless(
             input_mutations: Vec::new(),
             status: CodeExecutionStatus::Failure(CodeExecutionError::OutOfGas),
             required_gas: quote.required_gas,
-            gas_left: expected.supplied_gas,
+            gas_left: supplied_gas,
             output: Vec::new(),
         });
     };
@@ -127,9 +129,7 @@ pub(super) fn invoke_stateless(
         || !outcome.raw_mutations.is_empty()
         || !outcome.logs.is_empty()
     {
-        return Err(ExecutionDriverError::StatelessEffects {
-            address: expected.contract,
-        });
+        return Err(ExecutionDriverError::StatelessEffects { address });
     }
     Ok(NativeFrameOutcome {
         input_aliases: Vec::new(),
@@ -141,7 +141,7 @@ pub(super) fn invoke_stateless(
             }
         },
         required_gas: quote.required_gas,
-        gas_left: FinalChainGas::new(expected.supplied_gas.as_u64() - quote.required_gas.as_u64()),
+        gas_left: FinalChainGas::new(supplied_gas.as_u64() - quote.required_gas.as_u64()),
         output: outcome.output,
     })
 }

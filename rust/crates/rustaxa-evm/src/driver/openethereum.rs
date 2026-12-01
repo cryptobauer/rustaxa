@@ -7,7 +7,10 @@ use crate::host::{HostError, JournalHost};
 use crate::openethereum_trace::stack_effect;
 use crate::profile::TaraxaProfile;
 use crate::trace::{ExecutionTraceObserver, TraceEvent, TraceOpcode, TraceOpcodePhase, TraceWord};
-use revm::context_interface::Host;
+use revm::context_interface::{
+    Host,
+    cfg::{GasId, GasParams},
+};
 use revm::interpreter::interpreter::EthInterpreter;
 use revm::interpreter::interpreter_types::RuntimeFlag;
 use revm::interpreter::{InstructionResult, Interpreter};
@@ -57,6 +60,12 @@ fn openethereum_admission(
     (is_static && (writes || transfers)).then_some(I::StateChangeDuringStaticCall)
 }
 
+// The pinned Go gas table squares the word count in a uint64 before division.
+fn trace_memory_cost(words: u64, gas: &GasParams) -> u64 {
+    words * gas.get(GasId::memory_linear_cost())
+        + words.wrapping_mul(words) / gas.get(GasId::memory_quadratic_reduction())
+}
+
 fn openethereum_gas_quote<R: ConcreteExecutionRead, B: BlockHashRead>(
     host: &mut JournalHost<'_, R, B>,
     before: &TraceBeforeOpcode,
@@ -100,9 +109,7 @@ fn openethereum_gas_quote<R: ConcreteExecutionRead, B: BlockHashRead>(
         return Ok(Some(0));
     }
     let gas = host.gas_params();
-    let expansion = gas
-        .memory_cost(words as usize)
-        .saturating_sub(before.memory_cost);
+    let expansion = trace_memory_cost(words, gas).saturating_sub(before.memory_cost);
     let base = u64::from(static_cost);
     let cost = match before.opcode {
         0x0a => Some(base + gas.exp_cost(word(1))),
@@ -263,4 +270,19 @@ pub(super) fn observe_openethereum_step<R: ConcreteExecutionRead, B: BlockHashRe
     }
     *previous_cost = before_cost;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn maximum_memory_quote_matches_the_pinned_go_gas_table() {
+        // The reference value comes from core/vm/gas_test.go, TestMemoryGasCost.
+        let words = 0xff_ffff_ffe0 / 32;
+        assert_eq!(
+            trace_memory_cost(words, &TaraxaProfile::new(false).gas_params()),
+            36_028_899_963_961_341
+        );
+    }
 }

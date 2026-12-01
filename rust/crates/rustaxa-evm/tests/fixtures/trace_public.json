@@ -73,6 +73,7 @@
     },
     {
       "name": "revert",
+      "structured_output_keccak256": "555c04e77dce606d39d709a7f35bf5155909db12648ffa0ad4bc9b2fd28a9939",
       "prefix": null,
       "targets": [
         {

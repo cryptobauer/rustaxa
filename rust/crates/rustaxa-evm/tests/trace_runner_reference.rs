@@ -4,14 +4,19 @@ use num_bigint::BigUint;
 use rustaxa_evm::{
     contracts::{
         BlockHashRead, BlockHashReadError, ExecutionBlockContext, ExecutionGasPrice,
-        ExecutionTransaction, ExecutionTransactionKind, ExecutionValue,
+        ExecutionTransaction, ExecutionTransactionKind, ExecutionValue, NativeExecutionPort,
+        NativeGasQuote, NativeInvocation, NativeInvocationResult, NativeJournalRead,
+        NativePortError,
     },
     driver::{ExecutionDriverError, NativeAddressClassifier},
     envelope::{EnvelopeError, EnvelopeRules},
     host::HostError,
     journal::JournalError,
     profile::TaraxaProfile,
-    trace_runner::{StructuredTraceRunnerError, TraceSequenceStage, run_structured_trace},
+    trace_runner::{
+        HistoricalTraceFormat, StructuredTraceRunnerError, TraceSequenceStage,
+        run_structured_trace, run_trace_with_native,
+    },
 };
 use rustaxa_types::{
     FinalChainBlockNumber, FinalChainGas, FinalChainNonce, FinalChainTransactionPosition,
@@ -41,6 +46,25 @@ impl NativeAddressClassifier for NoNative {
     }
 }
 
+impl NativeExecutionPort for NoNative {
+    fn prepare(
+        &mut self,
+        _: &NativeInvocation,
+        _: &dyn NativeJournalRead,
+    ) -> Result<NativeGasQuote, NativePortError> {
+        unreachable!("the fixture has no native target")
+    }
+
+    fn invoke(
+        &mut self,
+        _: &NativeInvocation,
+        _: NativeGasQuote,
+        _: &dyn NativeJournalRead,
+    ) -> Result<NativeInvocationResult, NativePortError> {
+        unreachable!("the fixture has no native target")
+    }
+}
+
 fn fixture() -> Value {
     serde_json::from_str(include_str!("fixtures/trace_public.json")).unwrap()
 }
@@ -57,18 +81,12 @@ fn number(value: &Value) -> BigUint {
         .unwrap()
 }
 
-fn nonce(value: &Value, offset: usize) -> FinalChainNonce {
-    let number = if value.as_u64() == Some(0) {
-        BigUint::default()
-    } else {
-        (BigUint::from(1_u8) << 264) + BigUint::from(6_u64 + offset as u64)
-    };
-    let bytes = if number == BigUint::default() {
-        Vec::new()
-    } else {
-        number.to_bytes_be()
-    };
-    FinalChainNonce::from_bytes(&bytes).unwrap()
+fn fixture_nonce(value: &Value) -> FinalChainNonce {
+    let decimal = value.as_number().unwrap().as_str();
+    if decimal == "0" {
+        return FinalChainNonce::zero();
+    }
+    FinalChainNonce::from_bytes(&api_fixture::number_str(decimal).to_bytes_be()).unwrap()
 }
 
 fn address(value: &Value) -> [u8; 20] {
@@ -78,7 +96,7 @@ fn address(value: &Value) -> [u8; 20] {
         .unwrap()
 }
 
-fn transaction(value: &Value, position: usize, nonce_offset: usize) -> ExecutionTransaction {
+fn transaction(value: &Value, position: usize) -> ExecutionTransaction {
     let receiver = value
         .get("To")
         .filter(|value| !value.is_null())
@@ -96,7 +114,7 @@ fn transaction(value: &Value, position: usize, nonce_offset: usize) -> Execution
         hash: [position as u8; 32],
         sender: address(&value["From"]),
         receiver,
-        nonce: nonce(&value["Nonce"], nonce_offset),
+        nonce: fixture_nonce(&value["Nonce"]),
         gas_price: ExecutionGasPrice::new(number(&value["GasPrice"])),
         gas_limit: FinalChainGas::new(value["Gas"].as_u64().unwrap()),
         value: ExecutionValue::new(number(&value["Value"])),
@@ -110,14 +128,14 @@ fn transaction(value: &Value, position: usize, nonce_offset: usize) -> Execution
     }
 }
 
-fn transactions(values: &Value, nonce_offset: usize) -> Vec<ExecutionTransaction> {
+fn transactions(values: &Value, start_position: usize) -> Vec<ExecutionTransaction> {
     values
         .as_array()
         .map(|values| {
             values
                 .iter()
                 .enumerate()
-                .map(|(index, value)| transaction(value, index, nonce_offset + index))
+                .map(|(index, value)| transaction(value, start_position + index))
                 .collect()
         })
         .unwrap_or_default()
@@ -173,6 +191,75 @@ fn prefix_sequence_and_whole_api_call_are_disposable() {
             .len(),
         2
     );
+}
+
+#[test]
+fn debug_revert_matches_the_go_structured_trace_bytes() {
+    let fixture = fixture();
+    let reader = FixtureReader::from_fixture(&fixture);
+    let case = fixture["cases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|case| case["name"] == "revert")
+        .unwrap();
+    let run = run_trace_with_native(
+        &reader,
+        &NoHistory,
+        &NoNative,
+        &NoNative,
+        |_, _| Ok(NoNative),
+        &block(&fixture),
+        &[],
+        &transactions(&case["targets"], 0),
+        EnvelopeRules { cornus: true },
+        TaraxaProfile::new(false),
+        HistoricalTraceFormat::Debug,
+    )
+    .unwrap();
+
+    let rows: Value = serde_json::from_slice(&run.output).unwrap();
+    assert_eq!(rows[0]["gas"], 21_054);
+    assert_eq!(rows[0]["failed"], true);
+    assert_eq!(rows[0]["structLogs"].as_array().unwrap().len(), 16);
+    assert_eq!(
+        hex::encode(revm::primitives::keccak256(&run.output)),
+        case["structured_output_keccak256"].as_str().unwrap()
+    );
+}
+
+#[test]
+fn openethereum_omits_an_initial_stop_at_the_root() {
+    let fixture = fixture();
+    let reader = FixtureReader::from_fixture(&fixture);
+    let mut target = transaction(&fixture["cases"][0]["targets"][0], 0);
+    target.kind = ExecutionTransactionKind::Create;
+    target.receiver = None;
+    target.input = vec![0x00];
+    let run = run_trace_with_native(
+        &reader,
+        &NoHistory,
+        &NoNative,
+        &NoNative,
+        |_, _| Ok(NoNative),
+        &block(&fixture),
+        &[],
+        &[target],
+        EnvelopeRules { cornus: true },
+        TaraxaProfile::new(false),
+        HistoricalTraceFormat::OpenEthereum {
+            trace: true,
+            vm_trace: true,
+        },
+    )
+    .unwrap();
+
+    let output: Value = serde_json::from_slice(&run.output).unwrap();
+    assert_eq!(
+        output[0]["vmTrace"],
+        serde_json::json!({"code": "0x00", "ops": []})
+    );
+    assert_eq!(output[0]["trace"][0]["result"]["gasUsed"], "0x0");
 }
 
 #[test]

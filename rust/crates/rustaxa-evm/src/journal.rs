@@ -170,7 +170,6 @@ impl JournalAccount {
 struct StorageCell {
     original: BigUint,
     current: BigUint,
-    dirty: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -207,7 +206,7 @@ enum Undo {
     Storage {
         address: JournalAddress,
         key: ConcreteStorageKey,
-        previous: StorageCell,
+        previous: BigUint,
     },
 }
 
