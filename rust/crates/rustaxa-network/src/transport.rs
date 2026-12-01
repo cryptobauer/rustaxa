@@ -154,18 +154,6 @@ impl Session {
         Self::establish(socket, secret, Direction::Incoming, config)
     }
 
-    /// Initiate fixed-size legacy auth for interoperability tests.
-    #[cfg(feature = "transport-test-legacy-dial")]
-    #[doc(hidden)]
-    pub fn connect_legacy_for_test(
-        socket: TcpStream,
-        secret: SecretKey,
-        peer: NodeId,
-        config: &SessionConfig<'_>,
-    ) -> Result<Self> {
-        Self::establish(socket, secret, Direction::LegacyOutgoing(peer), config)
-    }
-
     fn establish(
         mut socket: TcpStream,
         secret: SecretKey,

@@ -25,7 +25,7 @@ const CAPABILITY: &[u8] = b"taraxa";
 pub(super) enum Direction {
     Incoming,
     Outgoing(NodeId),
-    #[cfg(feature = "transport-test-legacy-dial")]
+    #[cfg(test)]
     LegacyOutgoing(NodeId),
 }
 
@@ -101,7 +101,7 @@ fn authenticate(
             encryption.write_auth(&mut outgoing);
             encryption
         }
-        #[cfg(feature = "transport-test-legacy-dial")]
+        #[cfg(test)]
         Direction::LegacyOutgoing(peer) => {
             let mut encryption = ECIES::new_client(secret, B512::from_slice(peer.0.as_bytes()))?;
             encryption.write_legacy_auth(&mut outgoing);

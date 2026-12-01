@@ -41,9 +41,7 @@ update.
 ```sh
 cargo test --locked --manifest-path vendor/reth-ecies/Cargo.toml
 cargo test --locked --manifest-path rust/Cargo.toml -p rustaxa-network
-cargo build --locked --manifest-path rust/Cargo.toml -p rustaxa-network \
-  --example tarcap_peer --features transport-test-legacy-dial
 ```
 
-See [the C++ reference harness](../../tests/network_transport_reference) for
-the interoperability matrix. The legacy dial feature is for that harness.
+Use the [archived interoperability matrix](https://github.com/cryptobauer/rustaxa/tree/49cb9efa49cc7f2357df7387282a219a040b8951/tests/network_transport_reference)
+and its matching peer driver to compare wire behavior with the C++ implementation.

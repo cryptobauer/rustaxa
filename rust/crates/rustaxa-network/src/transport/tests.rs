@@ -82,6 +82,34 @@ fn eip8_session_uses_independent_directions_and_negotiates_highest_shared_versio
     });
 }
 
+#[test]
+fn listener_accepts_legacy_auth_and_replies_to_ping() {
+    let (client, server) = sockets();
+    let (client_key, server_key) = keys();
+    let config = SessionConfig::default();
+    thread::scope(|scope| {
+        let listener = scope.spawn(|| {
+            let (info, mut reader, mut writer) = Session::accept(server, server_key, &config)
+                .unwrap()
+                .into_parts();
+            assert_eq!(info.peer, node_id(&client_key));
+            assert_eq!(reader.receive().unwrap().0, Message::Ping);
+            writer.send_pong().unwrap();
+        });
+        let (_, mut reader, mut writer) = Session::establish(
+            client,
+            client_key,
+            Direction::LegacyOutgoing(node_id(&server_key)),
+            &config,
+        )
+        .unwrap()
+        .into_parts();
+        writer.send_ping().unwrap();
+        assert_eq!(reader.receive().unwrap().0, Message::Pong);
+        listener.join().unwrap();
+    });
+}
+
 fn exchange_pings(reader: &mut SessionReader, mut writer: SessionWriter) -> SessionWriter {
     thread::scope(|scope| {
         let send = scope.spawn(move || {
