@@ -42,7 +42,7 @@ cargo test --manifest-path rust/Cargo.toml --locked -p rustaxa-network
 make check
 ```
 
-For wallet, proof, or VRF changes, run the draft-03 reference vectors. Toolchain or target changes also require checking that the release signer clears SHA-512 working registers on x86-64 Linux.
+For wallet, proof, or VRF changes, run the [draft-03 reference vectors](vrf_compatibility.md). Toolchain or target changes also require checking that the release signer clears SHA-512 working registers on x86-64 Linux.
 
 ```sh
 cargo test --manifest-path rust/Cargo.toml --locked -p rustaxa-vdf --test vrf_draft03
