@@ -16,10 +16,7 @@ use std::{
 };
 
 use anyhow::{Context, Result};
-use rustaxa_network::{
-    discovery::{Discovery, DiscoveryConfig, DiscoveryEndpoint},
-    transport::node_id,
-};
+use rustaxa_network::discovery::{Discovery, DiscoveryConfig, DiscoveryEndpoint};
 use serde_json::json;
 
 use options::Options;
@@ -62,7 +59,6 @@ fn print_version() -> Result<()> {
 fn run(options: Options) -> Result<()> {
     let secret = identity::load(options.wallet.as_deref())?;
     let bind_addr = SocketAddr::new(options.listen_ip, options.listen_port);
-    let seeds = seeds::for_chain(options.chain_id, node_id(&secret))?;
     let auto_address = match options.listen_ip {
         IpAddr::V4(_) => std::net::Ipv4Addr::UNSPECIFIED.into(),
         IpAddr::V6(_) => std::net::Ipv6Addr::UNSPECIFIED.into(),
@@ -80,8 +76,11 @@ fn run(options: Options) -> Result<()> {
         boot_peers: Vec::new(),
         trusted_peers: Vec::new(),
     };
-    let mut discovery = Discovery::bind(config, secret)
-        .and_then(|discovery| discovery.with_seed_resolution(seeds, options.log_verbosity > 0))
+    let discovery = Discovery::bind(config, secret)
+        .with_context(|| format!("start discovery on {bind_addr}"))?;
+    let seeds = seeds::for_chain(options.chain_id, discovery.node_id())?;
+    let mut discovery = discovery
+        .with_seed_resolution(seeds, options.log_verbosity > 0)
         .with_context(|| format!("start discovery on {bind_addr}"))?;
 
     let endpoint = discovery.advertised_endpoint().udp_addr();

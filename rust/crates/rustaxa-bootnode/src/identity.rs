@@ -50,7 +50,8 @@ fn load_wallet(path: &Path) -> Result<SecretKey> {
     let mut bytes = Zeroizing::new([0; 32]);
     let input = Zeroizing::new(wallet.node_secret);
     let hex = input.strip_prefix("0x").unwrap_or(&input);
-    hex::decode_to_slice(hex, bytes.as_mut()).context("node_secret must contain 32 hex bytes")?;
+    hex::decode_to_slice(hex, bytes.as_mut())
+        .map_err(|_| anyhow!("node_secret must contain 32 hex bytes"))?;
     SecretKey::from_byte_array(&bytes).context("node_secret is not a valid secp256k1 key")
 }
 
@@ -116,8 +117,25 @@ fn load_default(path: &Path) -> io::Result<SecretKey> {
 
 #[cfg(test)]
 mod tests {
-    use super::{load_default, load_or_create};
-    use std::{sync::Barrier, thread};
+    use super::{load_default, load_or_create, load_wallet};
+    use std::{fs, sync::Barrier, thread};
+
+    #[test]
+    fn invalid_wallet_hex_omits_the_offending_character() {
+        let home = tempfile::tempdir().unwrap();
+        let wallet = home.path().join("wallet.json");
+        let secret = format!("{}!", "a".repeat(63));
+        fs::write(
+            &wallet,
+            serde_json::json!({"node_secret": secret}).to_string(),
+        )
+        .unwrap();
+        let error = load_wallet(&wallet).unwrap_err();
+        assert_eq!(
+            format!("{error:#}"),
+            "node_secret must contain 32 hex bytes"
+        );
+    }
 
     #[test]
     fn simultaneous_first_starts_use_one_private_key() {

@@ -60,19 +60,24 @@ pub(super) fn for_chain(chain_id: u32, local_node: NodeId) -> Result<Vec<Discove
 
 #[cfg(test)]
 mod tests {
-    use super::configured;
+    use super::{NodeId, for_chain};
 
     #[test]
     fn selects_only_the_requested_chain_profile() {
+        let local = NodeId::new([0; 64]);
         for (chain_id, domain) in [(841, "mainnet"), (842, "testnet"), (843, "devnet")] {
-            let seeds = configured(chain_id).unwrap();
+            let seeds = for_chain(chain_id, local).unwrap();
             assert!(!seeds.is_empty());
             assert!(
                 seeds
                     .iter()
-                    .all(|seed| seed.ip.ends_with(&format!(".{domain}.taraxa.io")))
+                    .all(|seed| seed.address.ends_with(&format!(".{domain}.taraxa.io")))
             );
+            let local = seeds[0].node;
+            let others = for_chain(chain_id, local).unwrap();
+            assert_eq!(others.len(), seeds.len() - 1);
+            assert!(others.iter().all(|seed| seed.node != local));
         }
-        assert!(configured(10001).unwrap().is_empty());
+        assert!(for_chain(10001, local).unwrap().is_empty());
     }
 }
