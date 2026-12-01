@@ -1,6 +1,0 @@
-# do not include into git chart dependencies
-charts/*.tgz
-
-# Helm stuff
-requirements.lock
-Chart.lock
