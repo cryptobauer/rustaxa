@@ -48,6 +48,7 @@ impl SocketHost {
             listener,
             address,
             secret,
+            local_node: crate::transport::node_id(&secret),
             max_peers: settings.max_peers,
             registry: Arc::new(PeerRegistry::new()),
             deep_sync: Arc::new(AtomicBool::new(false)),

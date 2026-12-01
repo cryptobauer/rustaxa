@@ -46,8 +46,17 @@ impl PeerRegistry {
     /// The peer record is created on first contact and reused by later
     /// sessions. Only one active session is allowed for a node at a time.
     pub fn connect(&self, node: NodeId) -> Result<PeerRef, PeerRegistryError> {
-        let record = self.get_or_register(node)?;
+        self.connect_record(self.get_or_register(node)?)
+    }
 
+    /// Opens a socket-host session. Its record expires with the connection.
+    /// The application owns any peer history that must survive a reconnect.
+    pub(crate) fn connect_socket(&self, node: NodeId) -> Result<PeerRef, PeerRegistryError> {
+        self.connect_record(Arc::new(PeerRecord::new(node)))
+    }
+
+    fn connect_record(&self, record: Arc<PeerRecord>) -> Result<PeerRef, PeerRegistryError> {
+        let node = record.node;
         match self
             .connected
             .write()
@@ -63,7 +72,7 @@ impl PeerRegistry {
                 let session = PeerSession {
                     id: SessionId(
                         self.next_session
-                            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |id| {
+                            .try_update(Ordering::Relaxed, Ordering::Relaxed, |id| {
                                 id.checked_add(1)
                             })
                             .map_err(|_| PeerRegistryError::SessionIdsExhausted)?,
@@ -86,23 +95,13 @@ impl PeerRegistry {
 
     /// Returns the existing peer record or creates a clean record for `node`.
     fn get_or_register(&self, node: NodeId) -> Result<Arc<PeerRecord>, PeerRegistryError> {
-        match self
+        Ok(self
             .registry
             .write()
             .map_err(|_| PeerRegistryError::PoisonedLock)?
             .entry(node)
-        {
-            Entry::Occupied(v) => Ok(v.get().clone()),
-            Entry::Vacant(entry) => {
-                let record = PeerRecord {
-                    node,
-                    malicious: false,
-                    strikes: 0,
-                };
-                let v = entry.insert(Arc::new(record));
-                Ok(v.clone())
-            }
-        }
+            .or_insert_with(|| Arc::new(PeerRecord::new(node)))
+            .clone())
     }
 
     /// Removes the active session for `node`.
@@ -235,7 +234,6 @@ pub struct PeerSession {
     /// Unique id for this active peer session.
     pub id: SessionId,
 
-    /// Node id for the connected peer.
     /// Remote node identity.
     pub node: NodeId,
 
@@ -252,7 +250,6 @@ pub struct PeerSession {
 /// Long-lived peer state retained across connections.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PeerRecord {
-    /// Node id for the known peer.
     /// Remote node identity.
     pub node: NodeId,
 
@@ -261,6 +258,16 @@ pub struct PeerRecord {
 
     /// Number of recorded protocol or behavior violations.
     pub strikes: u32,
+}
+
+impl PeerRecord {
+    fn new(node: NodeId) -> Self {
+        Self {
+            node,
+            malicious: false,
+            strikes: 0,
+        }
+    }
 }
 
 #[derive(Error, Debug, Clone, PartialEq, Eq)]
@@ -287,7 +294,7 @@ pub enum PeerRegistryError {
         peer: NodeId,
     },
 
-    #[error("unknown peer {peer:?}")]
+    #[error("malicious peer {peer:?}")]
     /// The peer is known but marked malicious.
     MaliciousPeer {
         /// Node id for the malicious peer.
@@ -419,6 +426,8 @@ mod tests {
             registry.connect(peer),
             Err(PeerRegistryError::MaliciousPeer { peer })
         );
+        let message = PeerRegistryError::MaliciousPeer { peer }.to_string();
+        assert!(message.contains("malicious peer"));
         assert_eq!(registry.connected(peer), Ok(None));
     }
 

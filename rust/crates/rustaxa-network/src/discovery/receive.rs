@@ -18,7 +18,6 @@ use super::{
 const BOND_TTL: Duration = Duration::from_secs(12 * 60 * 60);
 const FIND_TIMEOUT: Duration = Duration::from_millis(600);
 const MAINTENANCE_INTERVAL: Duration = Duration::from_millis(100);
-const NEIGHBOURS_PER_PACKET: usize = (MAX_PACKET_SIZE - 109) / 90;
 const ENDPOINT_STATEMENT_TTL: Duration = Duration::from_secs(5 * 60);
 const ENDPOINT_STATEMENTS_REQUIRED: usize = 10;
 
@@ -132,7 +131,7 @@ impl Discovery {
                     return Ok(());
                 }
                 let nearest = self.nearest(sender, target, now);
-                for peers in nearest.chunks(NEIGHBOURS_PER_PACKET) {
+                for peers in codec::neighbour_batches(&nearest) {
                     self.send(
                         source,
                         &Payload::Neighbours {

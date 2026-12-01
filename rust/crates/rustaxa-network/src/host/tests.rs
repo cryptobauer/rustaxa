@@ -41,6 +41,7 @@ fn stale_packet_retires_without_access_and_cannot_send_to_replacement() {
         max_peers: 1,
     })
     .unwrap();
+    assert!(!host.dial(node_id(&host.secret), host.address()).unwrap());
     let secret = SecretKey::from_byte_array(&[2; 32]).unwrap();
     let (original, reader, mut writer) = dial(&mut host, secret);
     writer
@@ -56,6 +57,12 @@ fn stale_packet_retires_without_access_and_cannot_send_to_replacement() {
     };
     assert_eq!(peer, original);
     assert!(!malicious);
+    assert_eq!(
+        host.registry.record(original.node),
+        Err(crate::peers::PeerRegistryError::UnknownPeer {
+            peer: original.node
+        })
+    );
 
     let (replacement, mut reader, _writer) = dial(&mut host, secret);
     assert_eq!(original.node, replacement.node);

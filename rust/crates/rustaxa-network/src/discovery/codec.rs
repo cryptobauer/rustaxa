@@ -169,6 +169,36 @@ impl Payload {
     }
 }
 
+/// Splits the nearest peers in order into at most 13 records per signed reply.
+pub(super) fn neighbour_batches(
+    mut peers: &[DiscoveryPeer],
+) -> impl Iterator<Item = &[DiscoveryPeer]> {
+    std::iter::from_fn(move || {
+        if peers.is_empty() {
+            return None;
+        }
+        // The two RLP lists need at most three prefix bytes each. Expiry needs five.
+        let mut size = BODY_OFFSET + 3 + 3 + 5;
+        let count = peers
+            .iter()
+            .take(13)
+            .take_while(|peer| {
+                // Two list-prefix bytes, an RLP address, two ports, and a public key.
+                let address_size = if peer.endpoint.address.is_ipv4() {
+                    5
+                } else {
+                    17
+                };
+                size += 2 + address_size + 3 + 3 + 66;
+                size <= MAX_PACKET_SIZE
+            })
+            .count();
+        let (batch, rest) = peers.split_at(count);
+        peers = rest;
+        Some(batch)
+    })
+}
+
 /// Sign and hash the encoded packet. Reply correlation uses this outer hash.
 pub(super) fn encode(message: &Payload, secret: &SecretKey) -> (Vec<u8>, B256) {
     let (kind, body) = message.encode_body();

@@ -78,6 +78,7 @@ pub struct SocketHost {
     listener: TcpListener,
     address: SocketAddr,
     secret: SecretKey,
+    local_node: NodeId,
     max_peers: usize,
     registry: Arc<PeerRegistry>,
     deep_sync: Arc<AtomicBool>,
@@ -197,7 +198,7 @@ impl SocketHost {
                 .pending
                 .iter()
                 .any(|pending| pending.target == Some(peer))
-            || peer == crate::transport::node_id(&self.secret)
+            || peer == self.local_node
         {
             return Ok(false);
         }
@@ -340,7 +341,7 @@ impl SocketHost {
             let _ = writer.send_disconnect(0x10);
             return;
         }
-        let Ok(peer) = self.registry.connect(info.peer) else {
+        let Ok(peer) = self.registry.connect_socket(info.peer) else {
             return;
         };
         let alive = Arc::new(AtomicBool::new(true));

@@ -260,3 +260,42 @@ fn pong_must_match_signer_source_and_challenge() {
     validator.poll().unwrap();
     assert!(validator.peers().next().is_none());
 }
+
+#[test]
+fn neighbour_batches_fit_the_signed_datagram_and_preserve_peer_order() {
+    let key = secret(1);
+    for (ipv6_count, first_batch_len) in [(0, 13), (12, 13), (16, 12)] {
+        let peers: Vec<_> = (2..18)
+            .map(|index| DiscoveryPeer {
+                node: node_id(&secret(index)),
+                endpoint: DiscoveryEndpoint {
+                    address: if index - 2 < ipv6_count {
+                        Ipv6Addr::LOCALHOST.into()
+                    } else {
+                        Ipv4Addr::LOCALHOST.into()
+                    },
+                    udp_port: u16::MAX,
+                    tcp_port: u16::MAX,
+                },
+            })
+            .collect();
+        let batches: Vec<_> = codec::neighbour_batches(&peers).collect();
+        assert_eq!(batches[0].len(), first_batch_len);
+        let mut decoded = Vec::new();
+        for batch in batches {
+            let (bytes, _) = codec::encode(
+                &Payload::Neighbours {
+                    peers: batch.to_vec(),
+                    expires: u32::MAX,
+                },
+                &key,
+            );
+            assert!(bytes.len() <= MAX_PACKET_SIZE);
+            let Payload::Neighbours { peers, .. } = codec::decode(&bytes).unwrap().message else {
+                panic!("expected neighbours");
+            };
+            decoded.extend(peers);
+        }
+        assert_eq!(decoded, peers);
+    }
+}

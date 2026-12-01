@@ -149,7 +149,7 @@ impl ByteReservation {
     fn new(store: Arc<PacketStore>, len: usize) -> Result<Self, StorePacketError> {
         store
             .retained_bytes
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |retained| {
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |retained| {
                 retained
                     .checked_add(len)
                     .filter(|sum| *sum <= store.byte_limit)
