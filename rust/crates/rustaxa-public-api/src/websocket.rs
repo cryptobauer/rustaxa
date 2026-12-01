@@ -18,7 +18,7 @@ use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::oneshot;
+use tokio::sync::{oneshot, watch};
 use tokio::task::JoinSet;
 
 use crate::metrics::{Connection, Metrics};
@@ -26,11 +26,20 @@ use crate::rpc::{request, Dispatcher};
 
 const MAX_MESSAGE_BYTES: usize = 16 * 1024 * 1024;
 const WRITE_TIMEOUT: Duration = Duration::from_secs(30);
+const DRAIN_TIMEOUT: Duration = Duration::from_millis(100);
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum Phase {
+    Running,
+    Quiescing,
+    Draining,
+}
 
 /// Owns the JSON-RPC WebSocket port and all pending and upgraded connections.
 pub struct Listener {
     address: SocketAddr,
     stop: Option<oneshot::Sender<()>>,
+    phase: watch::Sender<Phase>,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -92,6 +101,7 @@ impl Listener {
             TcpListener::from_std(listener)?
         };
         let (stop, stopped) = oneshot::channel();
+        let (phase, phases) = watch::channel(Phase::Running);
         let rpc = Arc::new(Rpc {
             dispatcher,
             metrics,
@@ -99,10 +109,11 @@ impl Listener {
         });
         let thread = thread::Builder::new()
             .name("public-ws-accept".into())
-            .spawn(move || runtime.block_on(serve(listener, stopped, rpc)))?;
+            .spawn(move || runtime.block_on(serve(listener, stopped, phases, rpc)))?;
         Ok(Self {
             address,
             stop: Some(stop),
+            phase,
             thread: Some(thread),
         })
     }
@@ -112,12 +123,35 @@ impl Listener {
         self.address
     }
 
+    /// Signals the accept loop and sessions to stop admitting RPC requests.
+    /// Upgraded sessions can continue to send observations.
+    pub(crate) fn quiesce(&self) {
+        self.phase.send_if_modified(|phase| {
+            if *phase != Phase::Running {
+                return false;
+            }
+            *phase = Phase::Quiescing;
+            true
+        });
+    }
+
+    /// Drains queued notifications and joins the listener. Call after the last
+    /// observation is queued. Cancels sessions still waiting on I/O at the deadline.
+    pub(crate) fn finish(&mut self) {
+        self.phase.send_replace(Phase::Draining);
+        self.join();
+    }
+
     /// Stops accepting connections, cancels sessions, and releases the port.
     /// Repeated calls do nothing.
     pub fn stop(&mut self) {
         if let Some(stop) = self.stop.take() {
             let _ = stop.send(());
         }
+        self.join();
+    }
+
+    fn join(&mut self) {
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
         }
@@ -136,29 +170,56 @@ struct Rpc {
     events: Arc<Events>,
 }
 
-async fn serve(listener: TcpListener, mut stopped: oneshot::Receiver<()>, rpc: Arc<Rpc>) {
+async fn serve(
+    listener: TcpListener,
+    mut stopped: oneshot::Receiver<()>,
+    mut phase: watch::Receiver<Phase>,
+    rpc: Arc<Rpc>,
+) {
     let mut connections = JoinSet::new();
-    loop {
+    let graceful = loop {
         tokio::select! {
             biased;
-            _ = &mut stopped => break,
+            _ = &mut stopped => break false,
+            changed = phase.changed() => break changed.is_ok(),
             _ = connections.join_next(), if !connections.is_empty() => (),
             accepted = listener.accept() => match accepted {
                 Ok((stream, remote)) => {
-                    connections.spawn(serve_connection(stream, remote, Arc::clone(&rpc)));
+                    connections.spawn(serve_connection(stream, remote, phase.clone(), Arc::clone(&rpc)));
                 }
                 Err(_) => {
                     tokio::time::sleep(Duration::from_millis(50)).await;
                 }
             }
         }
-    }
+    };
     drop(listener);
+    if graceful {
+        tokio::select! {
+            biased;
+            _ = &mut stopped => (),
+            Ok(_) = phase.wait_for(|phase| *phase == Phase::Draining) => {
+                let _ = tokio::time::timeout(DRAIN_TIMEOUT, async {
+                    while connections.join_next().await.is_some() {}
+                }).await;
+            }
+        }
+    }
     connections.shutdown().await;
 }
 
-async fn serve_connection(stream: TcpStream, remote: SocketAddr, rpc: Arc<Rpc>) {
-    let Some(upgrade::Session { io, peer, deflate }) = upgrade::accept(stream, remote).await else {
+async fn serve_connection(
+    stream: TcpStream,
+    remote: SocketAddr,
+    mut phase: watch::Receiver<Phase>,
+    rpc: Arc<Rpc>,
+) {
+    let upgraded = tokio::select! {
+        biased;
+        _ = phase.wait_for(|phase| *phase != Phase::Running) => return,
+        session = upgrade::accept(stream, remote) => session,
+    };
+    let Some(upgrade::Session { io, peer, deflate }) = upgraded else {
         return;
     };
     let config = Config {
@@ -171,14 +232,14 @@ async fn serve_connection(stream: TcpStream, remote: SocketAddr, rpc: Arc<Rpc>) 
     };
     if let Some(deflate) = deflate {
         let socket = CompressedWebSocketStream::server(io, config, deflate);
-        serve_messages(socket, &rpc, &peer).await;
+        serve_messages(socket, &rpc, &peer, phase).await;
     } else {
         let socket = WebSocketStream::server(io, config);
-        serve_messages(socket, &rpc, &peer).await;
+        serve_messages(socket, &rpc, &peer, phase).await;
     }
 }
 
-async fn serve_messages<S>(mut socket: S, rpc: &Rpc, peer: &str)
+async fn serve_messages<S>(mut socket: S, rpc: &Rpc, peer: &str, mut phase: watch::Receiver<Phase>)
 where
     S: Stream<Item = sockudo_ws::Result<Message>>
         + Sink<Message, Error = sockudo_ws::Error>
@@ -186,24 +247,41 @@ where
 {
     let mut session = rpc.events.attach();
     loop {
-        let response = tokio::select! {
-            biased;
-            _ = &mut session.lagged => break,
-            message = socket.next() => match message {
-                Some(Ok(Message::Text(bytes) | Message::Binary(bytes))) => {
-                    dispatch_request(&bytes, rpc, peer, &session)
-                }
-                None | Some(Err(_) | Ok(Message::Close(_))) => break,
-                _ => continue,
-            },
-            delivery = session.notifications.recv() => match delivery {
-                Some(delivery) if session.is_subscribed(delivery.id) => {
-                    subscriptions::notification(delivery.id, &delivery.result)
-                }
-                Some(_) => continue,
-                None => break,
-            },
+        let draining = *phase.borrow_and_update() == Phase::Draining;
+        let response = if draining {
+            let Ok(delivery) = session.notifications.try_recv() else {
+                let _ = socket.close().await;
+                break;
+            };
+            notification(&session, delivery)
+        } else {
+            tokio::select! {
+                biased;
+                _ = &mut session.lagged => break,
+                changed = phase.changed() => {
+                    if changed.is_err() {
+                        break;
+                    }
+                    continue;
+                },
+                message = socket.next() => match message {
+                    Some(Ok(Message::Text(bytes) | Message::Binary(bytes))) => {
+                        let accepting = *phase.borrow() == Phase::Running;
+                        if !accepting {
+                            continue;
+                        }
+                        Some(dispatch_request(&bytes, rpc, peer, &session))
+                    }
+                    None | Some(Err(_) | Ok(Message::Close(_))) => break,
+                    _ => continue,
+                },
+                delivery = session.notifications.recv() => match delivery {
+                    Some(delivery) => notification(&session, delivery),
+                    None => break,
+                },
+            }
         };
+        let Some(response) = response else { continue };
 
         tokio::select! {
             biased;
@@ -215,6 +293,12 @@ where
             }
         }
     }
+}
+
+fn notification(session: &events::Session<'_>, delivery: events::Delivery) -> Option<String> {
+    session
+        .is_subscribed(delivery.id)
+        .then(|| subscriptions::notification(delivery.id, &delivery.result))
 }
 
 fn dispatch_request(bytes: &[u8], rpc: &Rpc, peer: &str, session: &events::Session<'_>) -> String {

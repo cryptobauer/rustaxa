@@ -1,5 +1,7 @@
 //! Wire checks with a raw TCP client and an independent DEFLATE codec.
 
+mod shutdown;
+
 use super::*;
 
 use flate2::{Compress, Compression, Decompress, FlushCompress, FlushDecompress};
@@ -276,20 +278,71 @@ fn websocket_subscription_requests_match_legacy_validation_and_ids() {
     assert_upgrade(&upgrade(&mut socket, ""));
 
     for (request, expected) in [
-        (json!({"method":"eth_subscribe","params":["newHeads"]}), json!({"id":0,"jsonrpc":"2.0","result":"0x1"})),
-        (json!({"id":2,"jsonrpc":"1.0","method":"eth_subscribe","params":["newDagBlocks",1]}), json!({"id":2,"jsonrpc":"2.0","result":"0x2"})),
-        (json!({"id":3,"method":"eth_subscribe","params":["newPbftBlocks","true"]}), internal(3, "Value is not convertible to bool.")),
-        (json!({"id":4,"method":"eth_subscribe","params":["unsupported"]}), internal(4, "Unknown subscription type: unsupported")),
-        (json!({"id":5,"method":"eth_subscribe","params":{"topic":"newHeads"}}), internal(5, "in Json::Value::operator[](ArrayIndex)const: requires arrayValue")),
-        (json!({"id":6,"method":"eth_subscribe","params":"newHeads"}), json!({"id":6,"jsonrpc":"2.0","result":"0x6"})),
-        (json!({"id":7,"method":"eth_subscribe","params":["logs",{"topics":[null,null,null,null,null]}]}), internal(7, "Exception -32602 : INVALID_PARAMS: Invalid method parameters (invalid name and/or type) recognised: only up to four topic slots may be specified")),
-        (json!({"id":8,"method":"eth_subscribe","params":["logs",false]}), internal(8, "in Json::Value::find(begin, end): requires objectValue or nullValue")),
-        (json!([{"id":9,"jsonrpc":"2.0","method":"eth_subscribe","params":["newHeads"]}]), json!([{"id":9,"jsonrpc":"2.0","error":{"code":-32601,"message":"METHOD_NOT_FOUND: The method being requested is not available on this server"}}])),
-        (json!({"id":10,"method":"eth_unsubscribe","params":["0x100000002suffix"]}), json!({"id":10,"jsonrpc":"2.0","result":"0x1"})),
-        (json!({"id":11,"method":"eth_unsubscribe","params":[2]}), json!({"id":11,"jsonrpc":"2.0","result":"0x0"})),
-        (json!({"id":12,"method":"eth_unsubscribe","params":["garbage"]}), internal(12, "stoull")),
-        (json!({"id":13,"method":"eth_unsubscribe","params":[-1]}), internal(13, "LargestInt out of UInt64 range")),
-        (json!({"id":14,"method":"eth_unsubscribe","params":[]}), json!({"id":14,"jsonrpc":"2.0"})),
+        (
+            json!({"method":"eth_subscribe","params":["newHeads"]}),
+            json!({"id":0,"jsonrpc":"2.0","result":"0x1"}),
+        ),
+        (
+            json!({"id":2,"jsonrpc":"1.0","method":"eth_subscribe","params":["newDagBlocks",1]}),
+            json!({"id":2,"jsonrpc":"2.0","result":"0x2"}),
+        ),
+        (
+            json!({"id":3,"method":"eth_subscribe","params":["newPbftBlocks","true"]}),
+            internal(3, "Value is not convertible to bool."),
+        ),
+        (
+            json!({"id":4,"method":"eth_subscribe","params":["unsupported"]}),
+            internal(4, "Unknown subscription type: unsupported"),
+        ),
+        (
+            json!({"id":5,"method":"eth_subscribe","params":{"topic":"newHeads"}}),
+            internal(
+                5,
+                "in Json::Value::operator[](ArrayIndex)const: requires arrayValue",
+            ),
+        ),
+        (
+            json!({"id":6,"method":"eth_subscribe","params":"newHeads"}),
+            json!({"id":6,"jsonrpc":"2.0","result":"0x6"}),
+        ),
+        (
+            json!({"id":7,"method":"eth_subscribe","params":["logs",{"topics":[null,null,null,null,null]}]}),
+            internal(
+                7,
+                "Exception -32602 : INVALID_PARAMS: Invalid method parameters (invalid name and/or type) recognised: only up to four topic slots may be specified",
+            ),
+        ),
+        (
+            json!({"id":8,"method":"eth_subscribe","params":["logs",false]}),
+            internal(
+                8,
+                "in Json::Value::find(begin, end): requires objectValue or nullValue",
+            ),
+        ),
+        (
+            json!([{"id":9,"jsonrpc":"2.0","method":"eth_subscribe","params":["newHeads"]}]),
+            json!([{"id":9,"jsonrpc":"2.0","error":{"code":-32601,"message":"METHOD_NOT_FOUND: The method being requested is not available on this server"}}]),
+        ),
+        (
+            json!({"id":10,"method":"eth_unsubscribe","params":["0x100000002suffix"]}),
+            json!({"id":10,"jsonrpc":"2.0","result":"0x1"}),
+        ),
+        (
+            json!({"id":11,"method":"eth_unsubscribe","params":[2]}),
+            json!({"id":11,"jsonrpc":"2.0","result":"0x0"}),
+        ),
+        (
+            json!({"id":12,"method":"eth_unsubscribe","params":["garbage"]}),
+            internal(12, "stoull"),
+        ),
+        (
+            json!({"id":13,"method":"eth_unsubscribe","params":[-1]}),
+            internal(13, "LargestInt out of UInt64 range"),
+        ),
+        (
+            json!({"id":14,"method":"eth_unsubscribe","params":[]}),
+            json!({"id":14,"jsonrpc":"2.0"}),
+        ),
     ] {
         assert_eq!(call(&mut socket, request), expected);
     }

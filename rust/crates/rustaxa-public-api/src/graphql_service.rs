@@ -24,8 +24,8 @@ pub struct GraphqlSettings {
 
 /// Owns the enabled GraphQL sockets and their bounded daemon log queue.
 pub struct GraphqlService {
-    _http: Option<Listener>,
-    _websocket: Option<TcpListener>,
+    http: Option<Listener>,
+    websocket: Option<TcpListener>,
     logs: Arc<http::Log>,
 }
 
@@ -46,7 +46,7 @@ impl GraphqlService {
 
     /// Binds the configured ports. The WebSocket port keeps its original
     /// TCP-only behavior. HTTP bind or schema errors fail startup.
-    fn start(
+    pub fn start(
         settings: GraphqlSettings,
         owner: &ProductionApplication,
         network: &Arc<ProductionNetworkHost>,
@@ -77,10 +77,17 @@ impl GraphqlService {
             })
             .transpose()?;
         Ok(Self {
-            _http: http,
-            _websocket: websocket,
+            http,
+            websocket,
             logs,
         })
+    }
+
+    /// Closes both sockets and joins HTTP workers. Completed records remain
+    /// available through `take_http_logs`. Repeated calls do nothing.
+    pub fn stop(&mut self) {
+        drop(self.http.take());
+        drop(self.websocket.take());
     }
 
     /// Transfers completed request records to the daemon logging sink.

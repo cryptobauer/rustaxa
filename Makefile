@@ -123,8 +123,9 @@ audit-rust-file-size: ## Check all tracked Rust workspace source blobs for the s
 rewrite-validate-fast: ## Run fast Rust rewrite checks and whitespace validation.
 	python3 scripts/test_storage_conformance_compare.py
 	cargo fmt --manifest-path $(RUST_MANIFEST) --all --check
-	cargo clippy --manifest-path $(RUST_MANIFEST)
-	cargo test --manifest-path $(RUST_MANIFEST)
+	cargo clippy --manifest-path $(RUST_MANIFEST) --workspace
+	cargo test --manifest-path $(RUST_MANIFEST) --workspace
+	cargo test --manifest-path $(RUST_MANIFEST) --locked -p rustaxa-config -p taraxad
 	$(MAKE) rewrite-storage-boundary-guard
 	$(MAKE) rewrite-bridge-inventory-guard
 	git diff --check $(whitespace_paths)

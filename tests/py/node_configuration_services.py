@@ -54,7 +54,7 @@ def daemon(args, node, name, secrets, overrides=()):
             finally:
                 (args.out / f"{name}.log").write_text(redact(path.read_bytes(), secrets))
                 dump(args.out / f"{name}-command.json", {"command": command, "exit": proc.returncode})
-            if status not in (0, -signal.SIGTERM):
+            if status not in ((0,) if args.cargo_validator else (0, -signal.SIGTERM)):
                 raise RuntimeError(f"{name} exited with {status}")
 
 
@@ -214,17 +214,28 @@ def check(args):
         ("light-only", ["--plugins", "light"], MIN_HISTORY, {"p2p", "metrics"}),
         ("history", ["--light", "--light.history", "12345678"], 12345678, all_services),
     ]
+    if args.cargo_validator:
+        check_unsupported_light(args, prepare)
+        cases = [
+            ("default", [], 0, all_services),
+            ("metrics-only", [], 0, {"p2p", "metrics"}),
+        ]
     for name, options, history, enabled in cases:
         node, secrets = prepare(name)
+        if name == "metrics-only":
+            config = node / "config.toml"
+            text = re.sub(r"(?m)^\[network\.(rpc|graphql)\]\n[^\[]+", "", config.read_text())
+            config.write_text(text)
         if name == "history" and args.format == "json":
             run_case(args, node, name, secrets, overrides=options, reject="bad_any_cast")
             results[name] = {"rejected": "bad_any_cast"}
             continue
         with daemon(args, node, name, secrets, options) as proc:
             results[name] = services(proc, enabled)
-        results[name]["state"] = light_state(args, node, name, secrets, options, history)
+        if not args.cargo_validator:
+            results[name]["state"] = light_state(args, node, name, secrets, options, history)
 
-    if args.format == "toml":
+    if args.format == "toml" and not args.cargo_validator:
         node, secrets = prepare("short-history")
         run_case(args, node, "short-history", secrets, overrides=["--light", "--light.history", str(MIN_HISTORY - 1)],
                  reject=f"light.history must be at least {MIN_HISTORY}")
@@ -285,15 +296,42 @@ def check(args):
     return results
 
 
+def check_unsupported_light(args, prepare):
+    for name, options, config_light in (
+        ("light-flag", ["--light"], False),
+        ("light-plugin", ["--plugins", "light"], False),
+        ("light-tuning", ["--light", "--light.history", "12345678",
+                          "--light.no_state_db_pruning", "--light.no_live_cleanup"], False),
+        ("light-config", [], True),
+    ):
+        node, secrets = prepare(name)
+        if config_light:
+            config = node / "config.toml"
+            config.write_text("is_light_node = true\n" + config.read_text())
+        stores = node / "data/db"
+        before = {path.relative_to(stores): digest(path) for path in stores.rglob("*") if path.is_file()}
+        report = run_case(args, node, name, secrets, overrides=options,
+                          reject="Local Light mode is not supported")
+        after = {path.relative_to(stores): digest(path) for path in stores.rglob("*") if path.is_file()}
+        if before != after or report["changed_inputs"]:
+            raise RuntimeError(f"{name} changed operator inputs or stored history")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    for name in ("daemon", "fixture", "seed", "work", "out"):
+    for name in ("daemon", "seed", "work", "out"):
         parser.add_argument(f"--{name}", required=True, type=lambda value: Path(value).resolve())
+    parser.add_argument("--fixture", type=lambda value: Path(value).resolve())
     parser.add_argument("--format", required=True, choices=("json", "toml"))
+    parser.add_argument("--cargo-validator", action="store_true")
     parser.add_argument("--reference", type=Path)
     parser.add_argument("--isolated", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
     args.chain_selector = None
+    if args.cargo_validator and args.format != "toml":
+        parser.error("--cargo-validator requires TOML")
+    if not args.cargo_validator and args.fixture is None:
+        parser.error("--fixture is required for the legacy daemon")
     if not args.isolated:
         os.execvp("unshare", ["unshare", "--user", "--map-root-user", "--net", "--mount", "--fork",
                             sys.executable, str(Path(__file__).resolve()), *sys.argv[1:], "--isolated"])
@@ -311,11 +349,13 @@ def main():
             raise RuntimeError("The enabled RPC modules differ from the reference")
         for name in ("default", "switch", "named", "light-only", "optional", "network", "network-restart",
                      "logging-restart"):
+            if args.cargo_validator and name in {"switch", "named", "light-only"}:
+                continue
             for key in ("rpc", "listeners"):
                 if cases[name].get(key) != baseline[name].get(key):
                     raise RuntimeError(f"{name} differs from the reference for {key}")
     dump(args.out / "manifest.json", {"cases": cases, "daemon_sha256": digest(args.daemon),
-                                      "fixture_sha256": digest(args.fixture)})
+                                      "fixture_sha256": digest(args.fixture) if args.fixture else None})
     print(f"Verified release services. Evidence saved in {args.out}.")
 
 

@@ -1,0 +1,109 @@
+//! Process clock, interruptible consensus waits and synchronous stop signals.
+
+use anyhow::{Result, ensure};
+use rustaxa_consensus::{
+    ConsensusProcessPort, ConsensusWaitOutcome, ConsensusWaitReport, ConsensusWaitRequest,
+};
+use std::io;
+use std::mem::MaybeUninit;
+use std::sync::{Condvar, Mutex};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+/// Stop signals blocked in this thread and all workers that inherit its mask.
+pub struct StopSignals(libc::sigset_t);
+
+impl StopSignals {
+    /// Call before starting any worker threads.
+    pub fn block() -> Result<Self> {
+        let mut set = MaybeUninit::<libc::sigset_t>::uninit();
+        // SAFETY: sigemptyset initializes the set before it is filled and read.
+        unsafe {
+            libc::sigemptyset(set.as_mut_ptr());
+            let mut set = set.assume_init();
+            libc::sigaddset(&mut set, libc::SIGINT);
+            libc::sigaddset(&mut set, libc::SIGTERM);
+            let error = libc::pthread_sigmask(libc::SIG_BLOCK, &set, std::ptr::null_mut());
+            ensure!(
+                error == 0,
+                "Cannot block stop signals: {}",
+                io::Error::from_raw_os_error(error)
+            );
+            Ok(Self(set))
+        }
+    }
+
+    /// Consumes a pending stop signal or returns false at the end of a bounded wait.
+    pub fn wait(&self, timeout: Duration) -> io::Result<bool> {
+        let timeout = libc::timespec {
+            tv_sec: timeout.as_secs() as libc::time_t,
+            tv_nsec: timeout.subsec_nanos().into(),
+        };
+        // SAFETY: the signal set and timeout are initialized and live for the call.
+        if unsafe { libc::sigtimedwait(&self.0, std::ptr::null_mut(), &timeout) } >= 0 {
+            return Ok(true);
+        }
+        let error = io::Error::last_os_error();
+        match error.raw_os_error() {
+            Some(libc::EAGAIN | libc::EINTR) => Ok(false),
+            _ => Err(error),
+        }
+    }
+}
+
+/// One scheduler's monotonic clock and cancellation state.
+pub struct Process {
+    started: Instant,
+    stopped: Mutex<bool>,
+    wake: Condvar,
+}
+
+impl Process {
+    pub fn new() -> Self {
+        Self {
+            started: Instant::now(),
+            stopped: Mutex::new(false),
+            wake: Condvar::new(),
+        }
+    }
+
+    /// Cancels existing and subsequent waits.
+    pub fn stop(&self) {
+        *self.stopped.lock().expect("consensus stop state") = true;
+        self.wake.notify_all();
+    }
+}
+
+impl ConsensusProcessPort for Process {
+    fn now_millis(&self) -> u64 {
+        self.started.elapsed().as_millis() as u64
+    }
+
+    fn unix_time_seconds(&self) -> u64 {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs()
+    }
+
+    fn wait(&self, request: &ConsensusWaitRequest) -> Result<ConsensusWaitReport> {
+        let stopped = self.stopped.lock().expect("consensus stop state");
+        let (stopped, _) = self
+            .wake
+            .wait_timeout_while(stopped, Duration::from_millis(request.delay_ms), |stop| {
+                !*stop
+            })
+            .expect("consensus stop state");
+        Ok(ConsensusWaitReport {
+            effect_id: request.effect_id,
+            outcome: if *stopped {
+                ConsensusWaitOutcome::Stopped
+            } else {
+                ConsensusWaitOutcome::Elapsed
+            },
+        })
+    }
+
+    fn stop_requested(&self, _generation: u64) -> bool {
+        *self.stopped.lock().expect("consensus stop state")
+    }
+}

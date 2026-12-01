@@ -39,8 +39,8 @@ pub struct RpcService {
     pending: Mutex<VecDeque<Commit>>,
     filter_period: Mutex<Option<u64>>,
     http_logs: Arc<http::Log>,
-    _http: Option<http::Listener>,
-    _websocket: Option<websocket::Listener>,
+    http: Option<http::Listener>,
+    websocket: Option<websocket::Listener>,
 }
 
 impl RpcService {
@@ -130,9 +130,31 @@ impl RpcService {
             pending: Mutex::default(),
             filter_period: Mutex::default(),
             http_logs,
-            _http: http,
-            _websocket: websocket,
+            http,
+            websocket,
         })
+    }
+
+    /// Closes the HTTP socket and joins its workers. Completed records and
+    /// the WebSocket listener are available for the final observation drain.
+    pub fn stop_http(&mut self) {
+        drop(self.http.take());
+    }
+
+    /// Starts WebSocket shutdown without blocking observation producers.
+    /// Upgraded sessions can still receive notifications.
+    pub fn quiesce_websocket(&self) {
+        if let Some(listener) = &self.websocket {
+            listener.quiesce();
+        }
+    }
+
+    /// Gives WebSocket clients a bounded time to receive queued notifications.
+    /// Call after the final observation drain.
+    pub fn finish_websocket(&mut self) {
+        if let Some(mut listener) = self.websocket.take() {
+            listener.finish();
+        }
     }
 
     /// Transfers completed HTTP records to the daemon logging sink.
