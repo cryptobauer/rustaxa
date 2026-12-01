@@ -1,4 +1,4 @@
-# Rust EVM cutover validation
+# Qualify execution and recovery changes
 
 The validator resumes execution from a qualified pair of existing stores.
 Keep the primary store, concrete state store, and their finalized history together.
@@ -7,7 +7,11 @@ require separate qualification.
 
 ## Local checks
 
-Run `make build` and `make check` from the checkout. To exercise certified publication and recovery separately, run `cargo test --manifest-path rust/Cargo.toml --locked -p rustaxa-execution --features production_integration_test fixture_tests`. Each case creates private temporary stores.
+To exercise publication and recovery for ordinary and certified periods, run the following command from the repository root. Each case creates private temporary stores.
+
+```sh
+cargo test --manifest-path rust/Cargo.toml --locked -p rustaxa-execution --features production_integration_test fixture_tests
+```
 
 ## Select cases for a changed execution path
 

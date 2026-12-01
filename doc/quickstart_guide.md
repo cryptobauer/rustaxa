@@ -7,9 +7,10 @@ port 8777 on loopback. It has an empty boot-node list for local inspection.
 For a networked devnet configuration, generate the devnet profile with its
 boot peers. [Example node TOML](example_config.toml)
 
-With `rustaxad` installed on your PATH, run these commands from the repository root.
+Build the release validator, then run these commands from the repository root. [Build instructions](building.md)
 
 ```sh
+export PATH="$PWD/rust/target/release:$PATH"
 mkdir -p operator
 cp doc/example_config.toml operator/config.toml
 cd operator
@@ -18,22 +19,24 @@ rustaxad --command config --chain devnet \
 ```
 
 The config command validates the TOML and creates missing wallet and genesis
-inputs. For restart, use the wallet and genesis that belong to the qualified
-store. The example expects the primary database at `data/db/db` and the
+inputs. The example expects the primary database at `data/db/db` and the
 concrete state at `data/db/state_db`, relative to the working directory.
 
 ```sh
 rustaxad --config config.toml --wallet wallet.json --genesis genesis.json
 ```
 
-On startup, the daemon checks the store identity against genesis. Keep the two
-stores and their finalized history together. [Release qualification](evm_cutover_validation.md)
+## Check the running node
 
-## Container image
-
-Build from the repository root and check the installed validator.
+From another terminal, read the finalized height as a hexadecimal quantity.
 
 ```sh
-docker build -t rustaxa .
-docker run --rm rustaxa rustaxad --version
+curl -sS http://127.0.0.1:7777 -H 'Content-Type: application/json' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"eth_blockNumber","params":[]}'
 ```
+
+A fresh isolated node can return `0x0`. To run several peers on one machine, use the [local network launcher](../scripts/local-net/README.md).
+
+## Restart
+
+Stop the validator and run the same startup command from the same directory. The daemon checks the store identity against genesis. Keep the matching wallet, genesis, and both databases together. Local Light mode is unsupported. Qualify previously pruned stores before switching. The validator can communicate with remote Light peers. [Release qualification](evm_cutover_validation.md)

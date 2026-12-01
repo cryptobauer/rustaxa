@@ -1,18 +1,17 @@
-# EVM incompatibilities
+# EVM compatibility
 
-## Unsupported EIPs
-Following EIPs are not supported by our EVM:
-- [EIP-1559](https://eips.ethereum.org/EIPS/eip-1559)
-- [EIP-4844](https://eips.ethereum.org/EIPS/eip-4844)
-- [EIP-2718](https://eips.ethereum.org/EIPS/eip-2718)
+## Sending transactions
 
-## Latest supported solc version
-We currently support `0.8.26`.
+Encode signed transactions as a nine-field legacy RLP list. The validator accepts legacy and EIP-155 signing payloads and hashes the received bytes. Select a legacy transaction with a single gas price when configuring a client. The decoder rejects typed envelopes, including EIP-1559 fee-market transactions and EIP-4844 blob transactions. [Transaction decoder](../rust/crates/rustaxa-types/src/transaction.rs)
 
-## go-ethereum library
-If you are having issue with go-ethereum library, please use our slightly modified version https://github.com/Taraxa-project/go-ethereum
+Finalized DAG order can leave gaps in a sender's transaction nonces. Under Cornus rules, if a sender cannot cover the gas fee and the transaction nonce is at least the account nonce, execution charges the affordable gas and sets the account nonce to the transaction nonce plus one. [Transaction execution](../rust/crates/rustaxa-evm/src/envelope.rs)
 
-# Nonce handling
-Due to nature of DAG which can reorder transactions: 
-- Nonce skipping is possible meaning any transaction with nonce larger than previous nonce can be executed.
-- It is possible for a transaction without enough balance to pay gas to reach EVM and execution. These transactions will increase the account nonce.
+## Compiling contracts
+
+Select an EVM target as well as a Solidity compiler version. The Python JSON-RPC suite compiles its contract with Solidity 0.6.12 and the Byzantium target. This combination is a tested example. [Integration compiler settings](../tests/py/common/eth/solidity.py)
+
+## Slashing proof signatures
+
+When verifying slashing proofs, Rust follows the pinned default Go recovery backend. In this path, bit `0x04` in the recovery byte marks compressed-key metadata. Bytes 0 through 7 select recovery coordinates after clearing that bit. Bytes 8 and above are invalid. Valid high-S aliases recover by normalizing the local signature and toggling parity. The signed bytes remain the input to the transaction hash.
+
+Existing Magnolia checks and proof ordering still apply. For replay, use the hash, gas, receipts, and state roots for the actual signed bytes. [Slashing verification](../rust/crates/rustaxa-consensus/src/slashing/verification.rs) · [Recovery vectors](../rust/crates/rustaxa-consensus/src/slashing/tests/signature_recovery.rs)
