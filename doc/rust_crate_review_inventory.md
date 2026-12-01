@@ -1,10 +1,10 @@
 # Rust crate review inventory
 
-Use this inventory to review every workspace crate for correctness, cost, and maintainability. At revision `3b6b10f4e`, the workspace contains nine crates and 1,157 tracked Rust files. Earlier reviews provide evidence for specific decisions. Recheck those decisions when their callers, contracts, or costs have changed. [Previous crate review](rust_crate_refactor.md) · [Cleanup backlog](rewrite_cleanup_backlog.md)
+Use this inventory to review every workspace crate for correctness, cost, and maintainability. At the initial review revision `3b6b10f4e`, the workspace contained nine crates and 1,157 tracked Rust files. Earlier reviews provide evidence for specific decisions. Recheck those decisions when their callers, contracts, or costs have changed. [Previous crate review](rust_crate_refactor.md) · [Cleanup backlog](rewrite_cleanup_backlog.md)
 
 ## Review queue
 
-The first review covers storage. The remaining queue lists shared types through application and native clients. The file counts include tracked tests, benchmarks, and build scripts. Each row names a place to start the review. A crate is complete when every tracked source file has a recorded disposition.
+The first review covers storage. The remaining queue lists shared types through application and native clients. File counts include tracked Rust tests, benchmarks, and build scripts. The five rows added at `0d6341c1a` use counts from that revision. Earlier rows retain their baseline counts. Each row names a place to start the review. A crate is complete when every tracked source file has a recorded disposition.
 
 | Crate | Rust files | First path to trace and result to preserve | Review status |
 | --- | ---: | --- | --- |
@@ -16,6 +16,11 @@ The first review covers storage. The remaining queue lists shared types through 
 | rustaxa-evm | 105 | Follow a reverting call through the driver and journal. Check gas, return data, and which state changes survive. | [Reviewed, trace follow-up](rust_evm_review.md#follow-up) |
 | rustaxa-consensus | 830 | Follow an incoming vote through admission to a scheduler effect. Review the remaining subsystems in module groups, including DAG, PBFT, FinalChain, transactions, network, and recovery. | [Reviewed, including C09 and the P07–P08 compatibility decisions](rust_consensus_review.md) |
 | rustaxa-execution | 25 | Follow a certified period through execution and publication. Check receipt order, resulting state, and the next read. | [Reviewed, E10 resolved with Go-compatible revert bytes](rust_execution_review.md#x06-stateapi-publication-and-recovery) |
+| rustaxa-arena | 5 | Follow a value through a network handoff queue. Check slot ownership, capacity exhaustion, and when a slot can be reused. | [Reviewed](rust_arena_review.md) |
+| rustaxa-network | 23 | Follow a peer packet from transport decoding to delivery. Check framing, queue limits, disconnects, and peer cleanup. | Queued |
+| rustaxa-bootnode | 4 | Follow a configured seed into peer discovery. Check identity persistence across restart and reuse of network discovery code. | Queued |
+| rustaxa-public-api | 58 | Follow a JSON-RPC call over HTTP and WebSocket. Check response and error parity, subscriptions, and connection cleanup. | Queued |
+| rustaxad | 12 | Follow validator startup from command-line arguments to running services and shutdown. Check partial startup failures and resource cleanup. | Queued |
 | rustaxa-bridge | 18 | Follow a native query from its shim through CXX to its Rust owner and back. Check handle lifetime, presence flags, and error translation. | Queued |
 
 ## Review checklist
@@ -56,3 +61,4 @@ Apply these questions to each module group. Record a finding only when a source 
 | rustaxa-evm | `94ccbc88a` | All 114 baseline files. [EVM findings, revert replay and checks](rust_evm_review.md) |
 | rustaxa-execution | `7a86186d7` | All 27 baseline files. [Execution findings, StateAPI compatibility and checks](rust_execution_review.md) |
 | rustaxa-consensus | `b14f546f4` | All 862 baseline paths. [Consensus findings, production callers and validation](rust_consensus_review.md) |
+| rustaxa-arena | `0d6341c1a` | All 6 baseline files. [Handle safety, dependencies, and benchmark resource use](rust_arena_review.md) |

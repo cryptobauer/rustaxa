@@ -33,9 +33,6 @@ pub struct Arena<T> {
     /// Process-local id used to reject handles from another arena.
     id: usize,
 
-    /// Fixed number of slots owned by this arena.
-    size: usize,
-
     /// Hot reservation cursor isolated from unrelated arena fields.
     cursor: CachePadded<ArenaCursor>,
 
@@ -66,7 +63,6 @@ impl<T> Arena<T> {
         let data = (0..size).map(|_| Mutex::new(None)).collect();
         Ok(Arena {
             id: ARENA_COUNTER.fetch_add(1, Ordering::Relaxed),
-            size,
             cursor: CachePadded::new(ArenaCursor {
                 next: AtomicUsize::new(0),
                 bitmask: size - 1,
@@ -214,7 +210,7 @@ impl<T> Arena<T> {
 
     /// Returns the fixed slot capacity of the arena.
     pub fn size(&self) -> usize {
-        self.size
+        self.slots.len()
     }
 
     /// Rejects invalid handles before attempting to lock their slot.
@@ -283,7 +279,7 @@ impl SlotState {
 /// A slot id identifies the owning arena plus the slot generation used for
 /// stale-handle detection. The slot index can be reused after removal, so
 /// lookups validate the whole handle before returning a value.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct SlotId {
     /// Process-local id of the arena that owns the slot.
     arena_id: usize,
@@ -293,6 +289,17 @@ pub struct SlotId {
 
     /// Slot generation used to reject stale handles after reuse.
     generation: usize,
+}
+
+impl Default for SlotId {
+    /// Returns a handle outside the slot range of every arena.
+    fn default() -> Self {
+        Self {
+            arena_id: 0,
+            index: usize::MAX,
+            generation: 0,
+        }
+    }
 }
 
 /// Read guard for a value borrowed from the arena.

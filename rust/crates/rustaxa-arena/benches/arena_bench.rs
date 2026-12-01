@@ -9,7 +9,6 @@ use std::thread::{self, JoinHandle};
 const BENCH_PACKET_INLINE_LIMIT: usize = 1960;
 
 #[allow(clippy::large_enum_variant)]
-#[derive(Clone)]
 enum BenchPacketPayload {
     Inline {
         len: usize,
@@ -18,30 +17,10 @@ enum BenchPacketPayload {
     Heap(Bytes),
 }
 
-impl Default for BenchPacketPayload {
-    fn default() -> Self {
-        Self::Inline {
-            len: 0,
-            buf: [0; BENCH_PACKET_INLINE_LIMIT],
-        }
-    }
-}
-
-#[derive(Clone)]
 struct BenchPacket {
     received_micros: u64,
     peer_id: [u8; 64],
     payload: BenchPacketPayload,
-}
-
-impl Default for BenchPacket {
-    fn default() -> Self {
-        Self {
-            received_micros: 0,
-            peer_id: [0; 64],
-            payload: BenchPacketPayload::default(),
-        }
-    }
 }
 
 impl BenchPacket {
@@ -110,7 +89,7 @@ fn bench_insert(c: &mut Criterion) {
                             .expect("insert should succeed");
                         black_box(slot_id);
                     },
-                    BatchSize::SmallInput,
+                    BatchSize::PerIteration,
                 );
             },
         );
@@ -138,7 +117,7 @@ fn bench_insert_get_remove_roundtrip(c: &mut Criterion) {
                 let removed = arena.remove(slot_id).expect("value should be removable");
                 black_box(removed);
             },
-            BatchSize::SmallInput,
+            BatchSize::PerIteration,
         );
     });
 }
@@ -167,7 +146,7 @@ fn bench_fifo_like_workload(c: &mut Criterion) {
                     black_box(removed);
                 }
             },
-            BatchSize::SmallInput,
+            BatchSize::PerIteration,
         );
     });
 }
@@ -256,7 +235,7 @@ fn bench_pipeline_spsc_channel(c: &mut Criterion) {
                             pipeline.consumer.join().expect("consumer should not panic");
                         black_box(processed_bytes);
                     },
-                    BatchSize::LargeInput,
+                    BatchSize::PerIteration,
                 );
             },
         );
@@ -448,7 +427,7 @@ fn bench_realistic_packet_pipeline(c: &mut Criterion) {
 
                         black_box((produced, stage_checksum));
                     },
-                    BatchSize::LargeInput,
+                    BatchSize::PerIteration,
                 );
             },
         );

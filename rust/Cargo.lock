@@ -3657,13 +3657,8 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bytes",
- "chrono",
  "criterion 0.7.0",
  "crossbeam-utils",
- "ethereum-types",
- "rlp 0.6.1",
- "rustaxa-types",
- "slab",
  "thiserror",
 ]
 

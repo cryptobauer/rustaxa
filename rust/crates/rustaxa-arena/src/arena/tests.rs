@@ -136,6 +136,20 @@ fn test_insert_rejects_stale_reservation_after_slot_reuse() {
 }
 
 #[test]
+fn default_handle_cannot_retire_a_published_slot() {
+    let mut arena = Arena::new(1).unwrap();
+    // Use the first process-local arena ID regardless of test order.
+    arena.id = 0;
+    let id = arena.insert(arena.try_reserve().unwrap(), 7).unwrap();
+    let default = SlotId::default();
+    assert_eq!(
+        arena.retire(default),
+        Err(BorrowError::InvalidHandle(default))
+    );
+    assert_eq!(*arena.borrow(id).unwrap(), 7);
+}
+
+#[test]
 fn test_borrow_and_remove_reject_out_of_range_handle() {
     let arena = Arena::<TestValue>::new(1).expect("arena should be created");
     let invalid = SlotId {
