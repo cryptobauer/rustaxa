@@ -108,7 +108,7 @@ impl BoundConsensusApplication {
         let observed = concrete.observation()?;
         ensure!(
             observed.identity == intent.prior_database_identity()
-                && observed.identity.chain_id.as_slice()
+                && observed.identity.chain_id
                     == concrete_chain_config_identity(bootstrap.storage_genesis_hash),
             "PRODUCTION_RECOVERY_PAIRING"
         );

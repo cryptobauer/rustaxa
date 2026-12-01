@@ -14,6 +14,7 @@ pub(crate) fn gas_used(result: &TransactionExecutionResult) -> u64 {
         TransactionExecutionResult::ConsensusFailure(r) => r.gas_used.as_u64(),
     }
 }
+
 /// Hashes the version-1 result table for an exact proposal request.
 pub(super) fn result_digest<'a>(
     request_digest: [u8; 32],
@@ -53,7 +54,7 @@ fn append_result(
     let (category, status, detail, output, refund, created, logs) = match result {
         TransactionExecutionResult::Executed(r) => {
             let (status, detail) = match &r.status {
-                CodeExecutionStatus::Success => (0_u8, vec![]),
+                CodeExecutionStatus::Success => (0_u8, &[][..]),
                 CodeExecutionStatus::Failure(error) => code_status(error),
             };
             (
@@ -77,7 +78,7 @@ fn append_result(
             (
                 1_u8,
                 status,
-                vec![],
+                &[][..],
                 &r.output,
                 0,
                 r.attempted_contract_address,
@@ -106,22 +107,23 @@ fn append_result(
     }
     out.append(&transaction.position.as_u32());
 }
-fn code_status(error: &CodeExecutionError) -> (u8, Vec<u8>) {
+
+fn code_status(error: &CodeExecutionError) -> (u8, &[u8]) {
     use CodeExecutionError::*;
     match error {
-        Revert => (1, vec![]),
-        OutOfGas => (2, vec![]),
-        InvalidOpcode(opcode) => (3, vec![*opcode]),
-        StackUnderflow => (4, vec![]),
-        StackOverflow => (5, vec![]),
-        StaticViolation => (6, vec![]),
-        Depth => (7, vec![]),
-        CreateCollision => (8, vec![]),
-        ContractSize => (9, vec![]),
-        CodeDepositOutOfGas => (10, vec![]),
-        InvalidJump => (11, vec![]),
-        ReturnDataOutOfBounds => (12, vec![]),
-        GasUintOverflow => (13, vec![]),
-        Native(error) => (14, error.error.as_bytes().to_vec()),
+        Revert => (1, &[]),
+        OutOfGas => (2, &[]),
+        InvalidOpcode(opcode) => (3, std::slice::from_ref(opcode)),
+        StackUnderflow => (4, &[]),
+        StackOverflow => (5, &[]),
+        StaticViolation => (6, &[]),
+        Depth => (7, &[]),
+        CreateCollision => (8, &[]),
+        ContractSize => (9, &[]),
+        CodeDepositOutOfGas => (10, &[]),
+        InvalidJump => (11, &[]),
+        ReturnDataOutOfBounds => (12, &[]),
+        GasUintOverflow => (13, &[]),
+        Native(error) => (14, error.error.as_bytes()),
     }
 }

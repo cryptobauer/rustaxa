@@ -6,7 +6,7 @@ publish = false
 
 [dependencies]
 zeroize = "1"
-k256 = { version = "0.13", features = ["ecdsa"] }
+k256 = { version = "0.13", default-features = false, features = ["ecdsa", "precomputed-tables", "std"] }
 rustaxa-vdf = { path = "../rustaxa-vdf" }
 rustaxa-config = { path = "../rustaxa-config" }
 ethereum-types = { version = "0.16.0", features = ["rlp"] }

@@ -464,3 +464,23 @@ pub(super) struct RetainedCertificateContext {
     pub(super) blocks_per_year: u32,
     qualification: Option<Vec<u8>>,
 }
+
+#[test]
+fn system_policy_digest_matches_v1_vector() {
+    let policy = TransitionPolicy {
+        bridge: [1; 20],
+        ficus: 10,
+        interval: 100,
+        delay: 5,
+        blocks_per_year: 0,
+        committee_size: 0,
+        number_of_proposers: 0,
+        epoch: 0,
+    };
+    assert_eq!(
+        H256(policy.digest()),
+        "3fea61108a361ababbcf9e6f9e4f4b8032a062205cea187b912ff7141517e86a"
+            .parse::<H256>()
+            .unwrap()
+    );
+}

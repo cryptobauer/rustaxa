@@ -255,6 +255,10 @@ impl PreparedNativeExecutionPort {
     }
 }
 
+#[expect(
+    clippy::large_enum_variant,
+    reason = "Each port owns one inline session for the full probe or simulation"
+)]
 enum ProbeBackend<'a> {
     Pending(FinalChainNativeExecutionProbe<'a>),
     Historical(FinalChainNativeSimulation<'a>),
@@ -475,7 +479,7 @@ impl<B: NativeBackend> NativeExecutionPort for NativePortCore<B> {
                     Ok(NativeInvocationResult::InsufficientGas { required_gas })
                 }
                 FinalChainNativeInvocationResult::Completed(outcome) => {
-                    Ok(NativeInvocationResult::Completed(native_outcome(&outcome)?))
+                    Ok(NativeInvocationResult::Completed(native_outcome(outcome)?))
                 }
             }
         })

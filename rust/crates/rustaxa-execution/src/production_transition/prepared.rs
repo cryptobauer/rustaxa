@@ -19,7 +19,7 @@ use rustaxa_evm::{contracts::*, journal::ExecutionJournal};
 use rustaxa_storage::{
     ConcreteObserverAccountChange, ConcreteTransitionBuilder, PreparedConcreteTransition,
 };
-use rustaxa_types::concrete_state::ConcreteStateIdentity;
+use rustaxa_types::concrete_state::{ConcreteRead, ConcreteStateIdentity};
 
 use crate::period_kernel::{PeriodState, PeriodTransactionOutput, settlement_delta};
 use crate::result_codec::gas_used;
@@ -30,7 +30,7 @@ use super::{TransactionPhase, run_transaction_phase};
 pub struct PreparedProductionTransition {
     concrete: PreparedConcreteTransition,
     native: FinalChainFinishedNativeTransition,
-    transactions: Vec<PeriodTransactionOutput>,
+    transactions: Vec<(ExecutionTransaction, TransactionExecutionResult)>,
     accounts: Vec<ConcreteObserverAccountChange>,
     request_digest: [u8; 32],
     verified_certificate: Option<rustaxa_consensus::VerifiedCertificateEvidence>,
@@ -67,7 +67,7 @@ impl PreparedProductionTransition {
     ) -> impl Iterator<Item = (&ExecutionTransaction, &TransactionExecutionResult)> {
         self.transactions
             .iter()
-            .map(|t| (&t.transaction, &t.result))
+            .map(|(transaction, result)| (transaction, result))
     }
     pub fn request_digest(&self) -> [u8; 32] {
         self.request_digest
@@ -94,12 +94,12 @@ impl PreparedVerifiedProductionTransition {
             evidence,
         } = self;
         let mut cumulative = 0_u64;
-        let mut results = Vec::new();
-        for tx in &transition.transactions {
+        let mut results = Vec::with_capacity(transition.transactions.len());
+        for (transaction, result) in transition.transactions {
             cumulative = cumulative
-                .checked_add(gas_used(&tx.result))
+                .checked_add(gas_used(&result))
                 .ok_or_else(|| anyhow::anyhow!("PRODUCTION_GAS_SUM_OVERFLOW"))?;
-            results.push(publication_result(tx, cumulative));
+            results.push(publication_result(&transaction, &result, cumulative));
         }
         let pillar = application
             .scheduled_pillar_checkpoint(&evidence)?
@@ -197,8 +197,9 @@ pub(crate) fn execute(
     let settled = journal.settle_transaction()?;
     drop(journal);
     concrete.apply_phase(settlement_delta(settled.writes))?;
-    let accounts = concrete.final_accounts()?;
+    let accounts = concrete.read_accounts(std::convert::identity)?;
     let post_rewards = concrete.identity()?;
+    let effects = std::mem::take(&mut concrete.effects);
     let projection = FinalChainConcreteStateProjection {
         identity: observation.identity,
         generation: observation
@@ -218,14 +219,22 @@ pub(crate) fn execute(
             period: post_rewards.period.as_u64(),
             root: post_rewards.state_root,
         },
-        transaction_effects: concrete.effects.clone(),
-        accounts: concrete.projection_accounts()?,
+        accounts: accounts
+            .iter()
+            .map(|change| FinalChainConcreteAccountProjection {
+                address: change.address,
+                raw_account_rlp: match &change.account {
+                    ConcreteRead::Present(row) => row.physical_rlp.clone(),
+                    ConcreteRead::Absent | ConcreteRead::Tombstone => Vec::new(),
+                },
+            })
+            .collect(),
         storage: concrete.projection_storage(concrete.catalog.iter())?,
-        invocations: concrete
-            .effects
+        invocations: effects
             .iter()
             .flat_map(|effect| effect.invocations.iter().cloned())
             .collect(),
+        transaction_effects: effects,
         rewards_input: native.rewards_input(),
         catalog_hash:
             rustaxa_types::codec::rlp::concrete_lifecycle::concrete_storage_slot_catalog_hash(
@@ -262,7 +271,10 @@ pub(crate) fn execute(
     Ok(PreparedProductionTransition {
         concrete,
         native,
-        transactions,
+        transactions: transactions
+            .into_iter()
+            .map(|output| (output.transaction, output.result))
+            .collect(),
         accounts,
         request_digest,
         verified_certificate,
@@ -366,36 +378,40 @@ pub(super) fn project_native_invocation(
         supplied_gas: invocation.supplied_gas.as_u64(),
         required_gas: observation.required_gas.as_u64(),
         gas_used: observation.gas_used.as_u64(),
-        logs: observation
-            .logs
-            .iter()
-            .map(|log| FinalChainEvmLog {
-                address: log.address,
-                topics: log
-                    .topics
-                    .iter()
-                    .map(|topic| FinalChainEvmLogTopic { topic: *topic })
-                    .collect(),
-                data: log.data.clone(),
-            })
-            .collect(),
+        logs: observation.logs.iter().map(publication_log).collect(),
         disposition,
         error,
     }
 }
 
 pub(super) fn publication_result(
-    output: &PeriodTransactionOutput,
+    transaction: &ExecutionTransaction,
+    result: &TransactionExecutionResult,
     cumulative: u64,
 ) -> FinalChainEvmTransactionResult {
-    let (success, data, logs, address, code_error, consensus_error) = match &output.result {
+    let mut result = transaction_result_fields(transaction, result);
+    result.cumulative_gas_used = cumulative.into();
+    result.receipt_rlp = encode_external_evm_receipt(&result);
+    result
+}
+
+/// Maps the fields shared by the StateAPI projection and the FinalChain receipt.
+/// Publication adds cumulative gas and encodes the receipt in transaction order.
+pub(super) fn transaction_result_fields(
+    transaction: &ExecutionTransaction,
+    result: &TransactionExecutionResult,
+) -> FinalChainEvmTransactionResult {
+    let (success, data, logs, address, code_error, consensus_error) = match result {
         TransactionExecutionResult::Executed(r) => (
             matches!(r.status, CodeExecutionStatus::Success),
             r.output.clone(),
-            r.logs.clone(),
+            r.logs.as_slice(),
             r.attempted_contract_address,
             match &r.status {
                 CodeExecutionStatus::Success => String::new(),
+                CodeExecutionStatus::Failure(CodeExecutionError::Revert) => {
+                    "execution reverted".into()
+                }
                 CodeExecutionStatus::Failure(e) => format!("{e:?}"),
             },
             String::new(),
@@ -403,36 +419,35 @@ pub(super) fn publication_result(
         TransactionExecutionResult::ConsensusFailure(r) => (
             false,
             r.output.clone(),
-            Vec::new(),
+            &[][..],
             r.attempted_contract_address,
             String::new(),
             format!("{:?}", r.error),
         ),
     };
-    let mut result = FinalChainEvmTransactionResult {
-        position: output.transaction.position,
-        hash: output.transaction.hash,
+    FinalChainEvmTransactionResult {
+        position: transaction.position,
+        hash: transaction.hash,
         status: u8::from(success),
-        gas_used: gas_used(&output.result).into(),
-        cumulative_gas_used: cumulative.into(),
+        gas_used: gas_used(result).into(),
+        cumulative_gas_used: 0.into(),
         receipt_rlp: Vec::new(),
-        logs: logs
-            .into_iter()
-            .map(|l| FinalChainEvmLog {
-                address: l.address,
-                topics: l
-                    .topics
-                    .into_iter()
-                    .map(|topic| FinalChainEvmLogTopic { topic })
-                    .collect(),
-                data: l.data,
-            })
-            .collect(),
+        logs: logs.iter().map(publication_log).collect(),
         new_contract_address: address,
         output: data,
         code_error,
         consensus_error,
-    };
-    result.receipt_rlp = encode_external_evm_receipt(&result);
-    result
+    }
+}
+
+fn publication_log(log: &ExecutionLog) -> FinalChainEvmLog {
+    FinalChainEvmLog {
+        address: log.address,
+        topics: log
+            .topics
+            .iter()
+            .map(|topic| FinalChainEvmLogTopic { topic: *topic })
+            .collect(),
+        data: log.data.clone(),
+    }
 }

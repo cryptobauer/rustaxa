@@ -11,7 +11,7 @@ pub fn seed_app_predecessor(
 ) -> Result<()> {
     let selected = Arc::new(selected);
     let application = open(&selected, &vrf)?;
-    let (block, _, _) = candidate(&application, &selected, secret, 0, vrf, deploy_bridge)?;
+    let block = candidate(&application, &selected, secret, 0, vrf, deploy_bridge)?.block;
     let prepared = application.prepare_verified_certified_transition(&block, 1)?;
     ensure!(
         application
@@ -173,7 +173,11 @@ pub fn interrupt_app_publication(
     std::fs::create_dir(&evidence)?;
     let application = open(&selected, &vrf)?;
     ensure!(application.query_client().final_chain_last_block_number()? == 1);
-    let (block, transactions, _) = candidate(&application, &selected, secret, 3, vrf, false)?;
+    let PublicationCandidate {
+        block,
+        transactions,
+        ..
+    } = candidate(&application, &selected, secret, 3, vrf, false)?;
     let before = images(&application)?;
     let prepared = application.prepare_verified_certified_transition(&block, 1)?;
     ensure!(

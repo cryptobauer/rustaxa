@@ -4,8 +4,8 @@ mod ordered_scenario;
 use ordered_scenario::ordered_probe_scenario;
 
 use super::{
-    PbftExecutionObserver, PbftProbeOwnerBinding, PbftSystemExecutionPolicy, probe_period,
-    probe_period_with_observer,
+    PbftExecutionObserver, PbftProbeOwnerBinding, PbftSystemExecutionPolicy, fixture,
+    mixed_genesis, probe_period, probe_period_with_observer, test_paths,
 };
 use anyhow::{Context, Result, ensure};
 use ethereum_types::{H256, U256};
@@ -23,13 +23,6 @@ use std::{
     path::{Path, PathBuf},
     sync::Arc,
 };
-
-#[allow(dead_code)]
-#[path = "../../../rustaxa-evm/tests/support/mixed_genesis.rs"]
-mod mixed_genesis;
-
-#[path = "../../../rustaxa-storage/src/test_paths.rs"]
-mod test_paths;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct Observed {
@@ -69,12 +62,6 @@ fn hash(bytes: &[u8]) -> [u8; 32] {
 }
 fn bytes(value: &Value) -> Vec<u8> {
     hex::decode(value.as_str().unwrap().trim_start_matches("0x")).unwrap()
-}
-fn fixture() -> Value {
-    serde_json::from_str(include_str!(
-        "../../tests/fixtures/mixed_workload_local_observer.json"
-    ))
-    .unwrap()
 }
 fn scratch() -> PathBuf {
     test_paths::new_path("ordered-probe-test")
@@ -365,6 +352,10 @@ fn compare_policy_probes(
 #[test]
 fn policy_digest_binds_every_configured_field() -> Result<()> {
     let policy = PbftSystemExecutionPolicy::new([1; 20], 10, 100, 5)?;
+    assert_eq!(
+        H256(policy.digest()),
+        "3fea61108a361ababbcf9e6f9e4f4b8032a062205cea187b912ff7141517e86a".parse()?
+    );
     for other in [
         PbftSystemExecutionPolicy::new([2; 20], 10, 100, 5)?,
         PbftSystemExecutionPolicy::new([1; 20], 11, 100, 5)?,

@@ -75,34 +75,40 @@ pub(super) fn native_id(id: FinalChainNativeInvocationId) -> NativeInvocationId 
 }
 
 pub(super) fn native_outcome(
-    outcome: &FinalChainNativeOutcome,
+    outcome: FinalChainNativeOutcome,
 ) -> Result<NativeOutcome, NativePortError> {
     Ok(NativeOutcome {
-        status: native_status(&outcome.status),
+        status: native_status(outcome.status),
         gas_used: outcome.gas_used,
-        output: outcome.output.clone(),
-        account_mutations: ordinary_mutations(&outcome.account_mutations),
-        raw_mutations: raw_mutations(&outcome.raw_mutations)?,
+        output: outcome.output,
+        account_mutations: outcome
+            .account_mutations
+            .into_iter()
+            .map(ordinary_mutation)
+            .collect(),
+        raw_mutations: outcome
+            .raw_mutations
+            .into_iter()
+            .map(raw_mutation)
+            .collect::<Result<_, _>>()?,
         logs: outcome
             .logs
-            .iter()
+            .into_iter()
             .map(|log| ExecutionLog {
                 address: log.address,
-                topics: log.topics.clone(),
-                data: log.data.clone(),
+                topics: log.topics,
+                data: log.data,
             })
             .collect(),
         diagnostic: None,
     })
 }
 
-fn native_status(status: &FinalChainNativeStatus) -> NativeStatus {
+fn native_status(status: FinalChainNativeStatus) -> NativeStatus {
     match status {
         FinalChainNativeStatus::Success => NativeStatus::Success,
         FinalChainNativeStatus::ContractFailure { error } => {
-            NativeStatus::ContractFailure(NativeContractFailure {
-                error: error.clone(),
-            })
+            NativeStatus::ContractFailure(NativeContractFailure { error })
         }
     }
 }
@@ -110,70 +116,72 @@ fn native_status(status: &FinalChainNativeStatus) -> NativeStatus {
 pub(crate) fn ordinary_mutations(
     mutations: &[FinalChainNativeOrdinaryMutation],
 ) -> Vec<NativeOrdinaryAccountMutation> {
-    mutations
-        .iter()
-        .map(|mutation| match mutation {
-            FinalChainNativeOrdinaryMutation::NonceReplace {
-                address,
-                expected_exists,
-                expected,
-                replacement,
-            } => NativeOrdinaryAccountMutation::Nonce {
-                address: *address,
-                expected_exists: *expected_exists,
-                expected: expected.clone(),
-                replacement: replacement.clone(),
-            },
-            FinalChainNativeOrdinaryMutation::EnsureExists {
-                address,
-                expected_exists,
-            } => NativeOrdinaryAccountMutation::EnsureExists {
-                address: *address,
-                expected_exists: *expected_exists,
-            },
-            FinalChainNativeOrdinaryMutation::Touch {
-                address,
-                expected_exists,
-            } => NativeOrdinaryAccountMutation::Touch {
-                address: *address,
-                expected_exists: *expected_exists,
-            },
-            FinalChainNativeOrdinaryMutation::BalanceReplace {
-                address,
-                expected_exists,
-                expected,
-                replacement,
-            } => NativeOrdinaryAccountMutation::Balance {
-                address: *address,
-                expected_exists: *expected_exists,
-                expected: ExecutionBalance::new(expected.clone()),
-                replacement: ExecutionBalance::new(replacement.clone()),
-            },
-        })
-        .collect()
+    mutations.iter().cloned().map(ordinary_mutation).collect()
+}
+
+fn ordinary_mutation(mutation: FinalChainNativeOrdinaryMutation) -> NativeOrdinaryAccountMutation {
+    match mutation {
+        FinalChainNativeOrdinaryMutation::NonceReplace {
+            address,
+            expected_exists,
+            expected,
+            replacement,
+        } => NativeOrdinaryAccountMutation::Nonce {
+            address,
+            expected_exists,
+            expected,
+            replacement,
+        },
+        FinalChainNativeOrdinaryMutation::EnsureExists {
+            address,
+            expected_exists,
+        } => NativeOrdinaryAccountMutation::EnsureExists {
+            address,
+            expected_exists,
+        },
+        FinalChainNativeOrdinaryMutation::Touch {
+            address,
+            expected_exists,
+        } => NativeOrdinaryAccountMutation::Touch {
+            address,
+            expected_exists,
+        },
+        FinalChainNativeOrdinaryMutation::BalanceReplace {
+            address,
+            expected_exists,
+            expected,
+            replacement,
+        } => NativeOrdinaryAccountMutation::Balance {
+            address,
+            expected_exists,
+            expected: ExecutionBalance::new(expected),
+            replacement: ExecutionBalance::new(replacement),
+        },
+    }
 }
 
 pub(crate) fn raw_mutations(
     mutations: &[FinalChainNativeRawMutation],
 ) -> Result<Vec<NativeRawMutation>, NativePortError> {
-    mutations
-        .iter()
-        .map(|mutation| {
-            let operation = match &mutation.operation {
-                FinalChainNativeRawOperation::Put(value) => NativeRawOperation::Put(
-                    NativeRawValue::new(value.as_bytes().to_vec())
-                        .map_err(|error| NativePortError::Infrastructure(error.to_string()))?,
-                ),
-                FinalChainNativeRawOperation::Delete => NativeRawOperation::Delete,
-            };
-            Ok(NativeRawMutation {
-                address: mutation.address,
-                key: mutation.key,
-                expected: mutation.expected.clone(),
-                operation,
-            })
-        })
-        .collect()
+    mutations.iter().cloned().map(raw_mutation).collect()
+}
+
+fn raw_mutation(
+    mutation: FinalChainNativeRawMutation,
+) -> Result<NativeRawMutation, NativePortError> {
+    let operation = match mutation.operation {
+        FinalChainNativeRawOperation::Put(value) => NativeRawOperation::Put(
+            NativeRawValue::new(value.into_bytes())
+                .map_err(|error| NativePortError::Infrastructure(error.to_string()))?,
+        ),
+        FinalChainNativeRawOperation::Delete => NativeRawOperation::Delete,
+    };
+    Ok(NativeRawMutation {
+        address: mutation.address,
+        key: mutation.key,
+        expected: mutation.expected,
+        operation,
+    })
 }
 
 pub(super) fn native_port_error(error: FinalChainNativeSessionError) -> NativePortError {

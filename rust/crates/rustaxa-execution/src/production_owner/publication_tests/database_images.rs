@@ -4,7 +4,6 @@ use anyhow::{Context, Result, ensure};
 use rustaxa_consensus::ConsensusApplicationBootstrap;
 use rustaxa_storage::integration_inspection::DatabaseImage;
 use rustaxa_storage::{ConcreteStateLifecycle, Config, Storage};
-use tiny_keccak::{Hasher, Keccak};
 
 use super::ProductionApplication;
 
@@ -48,11 +47,9 @@ pub(super) fn raw_images(
     config: &ConsensusApplicationBootstrap,
 ) -> Result<(DatabaseImage, DatabaseImage)> {
     let storage = Storage::open_existing(Config::new(config.storage_path.clone()))?;
-    let mut hash = Keccak::v256();
-    let mut chain = [0; 32];
-    hash.update(b"rustaxa-final-chain-concrete-chain-identity-v1");
-    hash.update(config.storage_genesis_hash.as_bytes());
-    hash.finalize(&mut chain);
+    let chain = rustaxa_types::concrete_lifecycle::concrete_chain_config_identity(
+        config.storage_genesis_hash,
+    );
     let path = config.storage_path.join("state_db");
     let observed = ConcreteStateLifecycle::inspect_existing(&path, chain)?;
     let concrete = ConcreteStateLifecycle::open(&path, chain, observed.committed)?;

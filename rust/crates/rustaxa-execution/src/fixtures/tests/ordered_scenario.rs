@@ -470,7 +470,6 @@ pub(super) fn ordered_probe_scenario(
         );
         assert_eq!(owner.observation()?, owner_before);
     }
-    drop(binding);
     drop(chain);
     drop(application);
     assert_eq!(logical_rows(&application_path, true)?, before_application);

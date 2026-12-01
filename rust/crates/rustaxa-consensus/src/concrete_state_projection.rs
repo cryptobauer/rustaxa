@@ -416,18 +416,40 @@ fn fixed<const N: usize>(rlp: &Rlp<'_>, field: &str) -> anyhow::Result<[u8; N]> 
 /// The full nonce is preserved. An absent receiver is empty RLP data. Hash,
 /// signature, position and system classification are not StateAPI fields.
 pub fn encode_concrete_evm_transaction(transaction: &FinalChainEvmTransactionInput) -> Vec<u8> {
-    let mut stream = rlp::RlpStream::new_list(7);
-    stream.append(&transaction.sender.as_slice());
-    stream.append(&transaction.gas_price.as_u256());
-    if let Some(receiver) = transaction.receiver {
+    encode_concrete_evm_transaction_fields(
+        transaction.sender,
+        transaction.gas_price,
+        transaction.receiver,
+        &transaction.nonce,
+        transaction.value,
+        transaction.gas_limit,
+        &transaction.data,
+    )
+}
+
+/// Encodes the seven StateAPI transaction fields in their canonical order.
+/// Both publication and replay borrow the calldata and preserve the full nonce.
+pub fn encode_concrete_evm_transaction_fields(
+    sender: [u8; 20],
+    gas_price: rustaxa_types::FinalChainGasPrice,
+    receiver: Option<[u8; 20]>,
+    nonce: &rustaxa_types::FinalChainNonce,
+    value: rustaxa_types::FinalChainTransactionValue,
+    gas_limit: rustaxa_types::FinalChainGas,
+    data: &[u8],
+) -> Vec<u8> {
+    let mut stream = RlpStream::new_list(7);
+    stream.append(&sender.as_slice());
+    stream.append(&gas_price.as_u256());
+    if let Some(receiver) = receiver {
         stream.append(&receiver.as_slice());
     } else {
         stream.append_empty_data();
     }
-    stream.append(&transaction.nonce.to_bytes());
-    stream.append(&transaction.value.as_u256());
-    stream.append(&transaction.gas_limit.as_u64());
-    stream.append(&transaction.data);
+    stream.append(&nonce.to_bytes());
+    stream.append(&value.as_u256());
+    stream.append(&gas_limit.as_u64());
+    stream.append(&data);
     stream.out().to_vec()
 }
 

@@ -12,9 +12,7 @@ struct Fixture {
 fn fixture() -> Result<Fixture> {
     let path = crate::test_paths::new_path("bound-wait");
     std::fs::create_dir(&path)?;
-    let chain: [u8; 32] = concrete_chain_config_identity(H256::repeat_byte(1))
-        .try_into()
-        .unwrap();
+    let chain: [u8; 32] = concrete_chain_config_identity(H256::repeat_byte(1));
     let mut preparation =
         super::super::tests::execution_configuration_bootstrap(path.join("native-inputs"));
     preparation.final_chain.state_api_committed_root = H256::zero();

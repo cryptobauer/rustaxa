@@ -99,7 +99,7 @@ A separate ordinary CALL regression checks nonempty return data. It transfers 17
 ## Follow-up
 
 - **E09 — Frames-only OpenEthereum traces.** The interpreter captures stack and memory before each opcode even when the caller requests only frame results. The observer uses stack information to render faults and jumps. Measure copies on a representative call-only replay before changing the observer interface. Keep the frame output and error text as the acceptance check.
-- **E10 — StateAPI error text.** For the signed revert, the EVM returns the expected typed failure. The execution publication adapter formats that failure as `Revert`. The pinned Go StateAPI RLP contains `execution reverted`. The external receipt status, gas and state root match. The projection digest enters stored provenance and recovery checks. The execution and publication owners must verify historical replay and mixed-version restart before changing the writer. Preserve acceptance of existing projections.
+- **E10 — StateAPI error text.** For the signed revert, the EVM returns the expected typed failure. At the reviewed revision, the execution publication adapter formatted that failure as `Revert`. The pinned Go StateAPI RLP contains `execution reverted`. The external receipt status, gas and state root match. The projection digest enters stored provenance and recovery checks. The subsequent execution review verified replay and interrupted publication, and adopted the Go spelling for every period. [Resolution](rust_execution_review.md#x06-stateapi-publication-and-recovery)
 
 ## Verification
 

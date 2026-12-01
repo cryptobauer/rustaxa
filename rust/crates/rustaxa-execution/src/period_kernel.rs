@@ -23,6 +23,7 @@ use rustaxa_types::{
         ConcreteAccount, ConcreteAccountBalance, ConcreteAccountRecord, ConcreteRead,
         ConcreteStateIdentity,
     },
+    native_code::NativeCodeUpdate,
 };
 
 /// Passive diagnostic facts from the actual unpublished execution path.
@@ -49,34 +50,15 @@ pub(super) trait PeriodState {
         Self: 'a;
     fn view(&self) -> Result<Self::View<'_>>;
     fn apply_phase(&mut self, delta: ConcreteObserverPhaseDelta) -> Result<()>;
-    fn identity(&self) -> Result<ConcreteStateIdentity>;
+    fn identity(&self) -> Result<ConcreteStateIdentity> {
+        Ok(self.view()?.identity())
+    }
     fn records_lifecycle(&self) -> bool {
         false
     }
     fn transaction_completed(&mut self, _output: &PeriodTransactionOutput) -> Result<()> {
         Ok(())
     }
-}
-impl PeriodState for rustaxa_storage::ConcreteTransitionBuilder<'_> {
-    type View<'a>
-        = rustaxa_storage::ConcreteExecutionProbeView<'a>
-    where
-        Self: 'a;
-    fn view(&self) -> Result<Self::View<'_>> {
-        Ok(self.current_view()?)
-    }
-    fn apply_phase(&mut self, delta: ConcreteObserverPhaseDelta) -> Result<()> {
-        rustaxa_storage::ConcreteTransitionBuilder::apply_phase(self, delta)?;
-        Ok(())
-    }
-    fn identity(&self) -> Result<ConcreteStateIdentity> {
-        Ok(self.current_view()?.identity())
-    }
-}
-
-pub(super) struct NativeCodeUpdate {
-    pub address: [u8; 20],
-    pub code: Vec<u8>,
 }
 pub(super) struct PeriodTransactionOutput {
     pub transaction: ExecutionTransaction,
@@ -95,11 +77,16 @@ pub(super) enum PeriodKernelOutcome {
         message: String,
     },
 }
+/// Installs the scheduled native code in order. The schedule uses the DPoS
+/// account's current code size. Each update preserves the nonce and balance.
 pub(super) fn prepare_native_code(
     concrete: &mut impl PeriodState,
-    updates: impl IntoIterator<Item = NativeCodeUpdate>,
+    updates: impl FnOnce(bool) -> Vec<NativeCodeUpdate>,
 ) -> Result<()> {
-    for update in updates {
+    let mut dpos = [0; 20];
+    dpos[19] = 0xfe;
+    let empty = !matches!(concrete.view()?.account(dpos)?, ConcreteRead::Present(row) if row.account.code_size != 0);
+    for update in updates(empty) {
         let prior = concrete.view()?.account(update.address)?;
         let (nonce, balance) = match prior {
             ConcreteRead::Present(row) => (row.account.nonce, row.account.balance),
@@ -108,7 +95,7 @@ pub(super) fn prepare_native_code(
                 ConcreteAccountBalance::new(BigUint::default()),
             ),
         };
-        let code_hash = rustaxa_types::keccak256(&update.code).0;
+        let code_hash = rustaxa_types::keccak256(update.code).0;
         concrete.apply_phase(ConcreteObserverPhaseDelta {
             accounts: vec![ConcreteAccountMutation::Upsert {
                 address: update.address,
@@ -117,7 +104,7 @@ pub(super) fn prepare_native_code(
             storage: vec![],
             code: vec![ConcreteCodeInsertion {
                 code_hash,
-                code: update.code,
+                code: update.code.to_vec(),
             }],
         })?;
     }
@@ -353,7 +340,7 @@ pub(super) fn settlement_delta(writes: JournalWritePlan) -> ConcreteObserverPhas
                         address: write.address,
                         key: write.key,
                         value: match write.operation {
-                            NativeRawOperation::Put(value) => Some(value.as_bytes().to_vec()),
+                            NativeRawOperation::Put(value) => Some(value.into_bytes()),
                             NativeRawOperation::Delete => None,
                         },
                     }),

@@ -11,7 +11,7 @@ use rustaxa_types::concrete_state::{ConcreteRead, ConcreteStorageKey};
 
 type RawIdentity = ([u8; 20], ConcreteStorageKey);
 
-#[derive(Clone, Debug, Default)]
+#[derive(Debug, Default)]
 pub(super) struct RecordedReads {
     pub(super) accounts: BTreeMap<[u8; 20], FinalChainNativeAccount>,
     pub(super) raw: BTreeMap<RawIdentity, ConcreteRead<Vec<u8>>>,
@@ -49,14 +49,51 @@ impl<'a> RecordingRead<'a> {
     }
 
     pub(super) fn validate_previous(&self) -> Result<(), FinalChainNativeStateReadError> {
-        let previous = self.reads.borrow().clone();
-        for address in previous.accounts.keys() {
-            self.account(*address)?;
+        let previous = self.reads.borrow();
+        for (&address, expected) in &previous.accounts {
+            self.checked_account(address, Some(expected))?;
         }
-        for (address, key) in previous.raw.keys() {
-            self.raw_storage(*address, key)?;
+        for (&(address, key), expected) in &previous.raw {
+            self.checked_raw_storage(address, &key, Some(expected))?;
         }
         Ok(())
+    }
+
+    fn checked_account(
+        &self,
+        address: [u8; 20],
+        expected: Option<&FinalChainNativeAccount>,
+    ) -> Result<FinalChainNativeAccount, FinalChainNativeStateReadError> {
+        let account = self.journal.account(address).map_err(state_read_error)?;
+        let account = FinalChainNativeAccount {
+            exists: account.exists,
+            nonce: account.nonce,
+            balance: account.balance.value().clone(),
+        };
+        if expected.is_some_and(|previous| previous != &account) {
+            return Err(FinalChainNativeStateReadError::Invariant(format!(
+                "native account read changed during one phase: {address:?}"
+            )));
+        }
+        Ok(account)
+    }
+
+    fn checked_raw_storage(
+        &self,
+        address: [u8; 20],
+        key: &ConcreteStorageKey,
+        expected: Option<&ConcreteRead<Vec<u8>>>,
+    ) -> Result<ConcreteRead<Vec<u8>>, FinalChainNativeStateReadError> {
+        let value = self
+            .journal
+            .raw_storage(address, key)
+            .map_err(state_read_error)?;
+        if expected.is_some_and(|previous| previous != &value) {
+            return Err(FinalChainNativeStateReadError::Invariant(format!(
+                "native raw read changed during one phase: {address:?}/{key:?}"
+            )));
+        }
+        Ok(value)
     }
 }
 
@@ -68,20 +105,10 @@ impl FinalChainNativeStateRead for RecordingRead<'_> {
         &self,
         address: [u8; 20],
     ) -> Result<FinalChainNativeAccount, FinalChainNativeStateReadError> {
-        let account = self.journal.account(address).map_err(state_read_error)?;
-        let account = FinalChainNativeAccount {
-            exists: account.exists,
-            nonce: account.nonce,
-            balance: account.balance.value().clone(),
-        };
         let mut reads = self.reads.borrow_mut();
-        if let Some(previous) = reads.accounts.get(&address) {
-            if previous != &account {
-                return Err(FinalChainNativeStateReadError::Invariant(format!(
-                    "native account read changed during one phase: {address:?}"
-                )));
-            }
-        } else {
+        let previous = reads.accounts.get(&address);
+        let account = self.checked_account(address, previous)?;
+        if previous.is_none() {
             reads.accounts.insert(address, account.clone());
         }
         Ok(account)
@@ -92,19 +119,11 @@ impl FinalChainNativeStateRead for RecordingRead<'_> {
         address: [u8; 20],
         key: &ConcreteStorageKey,
     ) -> Result<ConcreteRead<Vec<u8>>, FinalChainNativeStateReadError> {
-        let value = self
-            .journal
-            .raw_storage(address, key)
-            .map_err(state_read_error)?;
-        let identity = (address, *key);
         let mut reads = self.reads.borrow_mut();
-        if let Some(previous) = reads.raw.get(&identity) {
-            if previous != &value {
-                return Err(FinalChainNativeStateReadError::Invariant(format!(
-                    "native raw read changed during one phase: {address:?}/{key:?}"
-                )));
-            }
-        } else {
+        let identity = (address, *key);
+        let previous = reads.raw.get(&identity);
+        let value = self.checked_raw_storage(address, key, previous)?;
+        if previous.is_none() {
             reads.raw.insert(identity, value.clone());
         }
         Ok(value)

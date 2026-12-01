@@ -24,6 +24,7 @@ use rustaxa_storage::{
 };
 use std::path::PathBuf;
 use std::sync::{Arc, RwLock};
+#[cfg(feature = "production_integration_test")]
 use tiny_keccak::{Hasher, Keccak};
 
 pub struct ProductionBootstrapConfig {
@@ -39,7 +40,7 @@ pub struct ProductionApplication {
 type SubmissionObserver = dyn Fn([u8; 32]) + Send + Sync;
 
 struct ProductionOwnerInner {
-    application: Arc<BoundConsensusApplication>,
+    application: BoundConsensusApplication,
     publication: ProductionOwnerPublicationAuthority,
     vrf: vrf::ProductionVrfKeys,
     public_submission: RwLock<Option<Arc<SubmissionObserver>>>,
@@ -198,7 +199,9 @@ impl ConsensusExecutionPort for ProductionExecutionState<'_> {
 }
 
 impl ProductionApplication {
-    /// Publishes one checked transition and retires this owner until reopen.
+    /// Publishes a checked transition and returns its committed identity.
+    /// A scheduler-selected successor can continue on this owner. An interrupted
+    /// publication or a transition without a live successor requires reopen.
     pub fn publish_verified_transition(
         &self,
         prepared: crate::PreparedVerifiedProductionTransition,
@@ -259,7 +262,8 @@ impl ProductionApplication {
             )
     }
 
-    /// Computes complete checked evidence. The result cannot publish.
+    /// Prepares a verified transition for publication by the same owner.
+    /// Publication rechecks the certificate and the current predecessor.
     #[cfg(feature = "production_integration_test")]
     pub fn prepare_verified_certified_transition(
         &self,
@@ -344,11 +348,7 @@ impl ProductionApplication {
             primary_path.canonicalize()? != config.concrete_path.canonicalize()?,
             "PRODUCTION_DATABASE_PATHS_OVERLAP"
         );
-        let mut hash = Keccak::v256();
-        hash.update(b"rustaxa-final-chain-concrete-chain-identity-v1");
-        hash.update(genesis_hash.as_bytes());
-        let mut chain = [0; 32];
-        hash.finalize(&mut chain);
+        let chain = rustaxa_types::concrete_lifecycle::concrete_chain_config_identity(genesis_hash);
         let inspected = ConcreteStateLifecycle::inspect_existing(&config.concrete_path, chain)?;
         let storage = Arc::new(Storage::open_existing(Config::new(storage_path))?);
         let owner = Arc::new(storage.claim_application_owner()?);
@@ -383,7 +383,6 @@ impl ProductionApplication {
                 schedule,
                 concrete,
             )?;
-        let application = Arc::new(application);
         Ok(Self {
             inner: Arc::new(ProductionOwnerInner {
                 application,

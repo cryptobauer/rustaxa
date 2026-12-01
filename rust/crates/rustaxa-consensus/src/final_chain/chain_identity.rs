@@ -10,23 +10,15 @@ impl FinalChain {
     /// identity. A database created for another full configuration therefore
     /// cannot be substituted merely because it has the same genesis header.
     pub fn concrete_chain_identity(&self) -> Result<[u8; 32], anyhow::Error> {
-        use tiny_keccak::{Hasher, Keccak};
-
         let genesis = self
             .storage
             .metadata()
             .genesis_hash()?
             .ok_or_else(|| anyhow::anyhow!("FINAL_CHAIN_CONCRETE_STORAGE_GENESIS_MISSING"))?;
-        ensure!(
-            genesis.len() == 32,
-            "FINAL_CHAIN_CONCRETE_STORAGE_GENESIS_INVALID_LENGTH"
-        );
-        let mut hasher = Keccak::v256();
-        hasher.update(b"rustaxa-final-chain-concrete-chain-identity-v1");
-        hasher.update(&genesis);
-        let mut identity = [0; 32];
-        hasher.finalize(&mut identity);
-        Ok(identity)
+        let genesis: [u8; 32] = genesis
+            .try_into()
+            .map_err(|_| anyhow::anyhow!("FINAL_CHAIN_CONCRETE_STORAGE_GENESIS_INVALID_LENGTH"))?;
+        Ok(rustaxa_types::concrete_lifecycle::concrete_chain_config_identity(genesis.into()))
     }
 
     /// Verifies or initializes the durable pairing between native storage and

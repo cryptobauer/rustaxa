@@ -5,6 +5,19 @@
 //! belongs to `codec::rlp::concrete_lifecycle`; callers validate lineage and the
 //! application-approved intent before writing.
 
+/// Derives the persisted concrete chain ID from the full genesis configuration hash.
+/// The v1 domain bytes precede the 32 genesis bytes in the Keccak-256 input.
+pub fn concrete_chain_config_identity(storage_genesis_hash: ethereum_types::H256) -> [u8; 32] {
+    use tiny_keccak::{Hasher, Keccak};
+
+    let mut hash = Keccak::v256();
+    hash.update(b"rustaxa-final-chain-concrete-chain-identity-v1");
+    hash.update(storage_genesis_hash.as_bytes());
+    let mut identity = [0; 32];
+    hash.finalize(&mut identity);
+    identity
+}
+
 /// Concrete-root policy and projection codec version accepted by Rust.
 pub const FINAL_CHAIN_CONCRETE_PROJECTION_VERSION: u64 = 1;
 /// Stable identity of the concrete state database paired with one chain.
@@ -73,4 +86,21 @@ pub struct FinalChainConcreteStateProvenance {
 pub struct ConcreteStorageSlot {
     pub address: [u8; 20],
     pub key: [u8; 32],
+}
+
+#[cfg(test)]
+mod tests {
+    use super::concrete_chain_config_identity;
+    use ethereum_types::H256;
+
+    #[test]
+    fn concrete_chain_identity_matches_legacy_keccak_vector() {
+        let genesis = H256(std::array::from_fn(|i| i as u8));
+        // Go's sha3.NewLegacyKeccak256 over the v1 domain and genesis bytes 0 through 31.
+        let expected = "45671a8f81209e710455961552adb72c907412175cf306b9715b1c1eca3008f3";
+        assert_eq!(
+            format!("{:x}", H256(concrete_chain_config_identity(genesis))),
+            expected
+        );
+    }
 }

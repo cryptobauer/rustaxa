@@ -185,17 +185,6 @@ fn initialize_concrete_root_policy(storage: &Storage, storage_genesis_hash: H256
     Ok(())
 }
 
-pub(super) fn concrete_chain_config_identity(storage_genesis_hash: H256) -> Vec<u8> {
-    use tiny_keccak::{Hasher, Keccak};
-
-    let mut hasher = Keccak::v256();
-    hasher.update(b"rustaxa-final-chain-concrete-chain-identity-v1");
-    hasher.update(storage_genesis_hash.as_bytes());
-    let mut identity = vec![0; 32];
-    hasher.finalize(&mut identity);
-    identity
-}
-
 fn initialize_schema_version(
     storage: &Storage,
     expected_major: u32,
@@ -429,9 +418,7 @@ impl ConsensusApplicationBootstrap {
             .prefix(".genesis-")
             .tempdir_in(parent)?;
         self.storage_path = staging.path().to_owned();
-        let chain = concrete_chain_config_identity(self.storage_genesis_hash)
-            .try_into()
-            .map_err(|_| anyhow::anyhow!("invalid concrete chain identity width"))?;
+        let chain = concrete_chain_config_identity(self.storage_genesis_hash);
         let (concrete, accounts) = FinalChain::create_genesis_checkpoint(
             &self.final_chain,
             self.consensus.pbft.ficus_activation_period.into(),

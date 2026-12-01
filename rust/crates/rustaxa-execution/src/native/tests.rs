@@ -94,6 +94,32 @@ fn prior_read_validation_rejects_change_before_native_invoke() {
 }
 
 #[test]
+fn prior_raw_validation_compares_the_classified_value() {
+    let journal = ChangingJournal {
+        account_reads: RefCell::new(vec![]),
+        raw_reads: RefCell::new(vec![
+            ConcreteRead::Present(Vec::new()),
+            ConcreteRead::Tombstone,
+            ConcreteRead::Tombstone,
+        ]),
+    };
+    let address = [3; 20];
+    let key = ConcreteStorageKey([2; 32]);
+    let prepare = RecordingRead::new(&journal, RecordedReads::default());
+    prepare.raw_storage(address, &key).unwrap();
+    let invoke = RecordingRead::new(&journal, prepare.into_reads());
+    invoke.validate_previous().unwrap();
+    assert!(matches!(
+        invoke.validate_previous(),
+        Err(FinalChainNativeStateReadError::Invariant(error)) if error.contains("raw read changed")
+    ));
+    assert_eq!(
+        invoke.into_reads().raw[&(address, key)],
+        ConcreteRead::Tombstone
+    );
+}
+
+#[test]
 fn malformed_proof_mapping_does_not_classify_diagnostic_text() {
     let text = "malformed nested slashing proof RLP".to_owned();
     assert_eq!(
@@ -227,7 +253,7 @@ fn conversion_preserves_signed_balances_and_raw_classification() {
         ],
         logs: Vec::new(),
     };
-    let converted = native_outcome(&outcome).unwrap();
+    let converted = native_outcome(outcome).unwrap();
     assert_eq!(converted.gas_used, FinalChainGas::new(9));
     assert!(matches!(
         &converted.account_mutations[2],

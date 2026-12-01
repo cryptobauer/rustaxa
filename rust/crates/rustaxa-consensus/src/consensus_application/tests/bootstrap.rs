@@ -358,9 +358,7 @@ fn fresh_stores_share_genesis_and_reject_reinitialization() {
     let parent = tempfile::tempdir().unwrap();
     let destination = parent.path().join("storage");
     let config = bootstrap(destination.clone());
-    let identity: [u8; 32] = concrete_chain_config_identity(config.storage_genesis_hash)
-        .try_into()
-        .unwrap();
+    let identity: [u8; 32] = concrete_chain_config_identity(config.storage_genesis_hash);
     config.initialize_fresh().unwrap();
     let inspect = || {
         rustaxa_storage::ConcreteStateLifecycle::inspect_existing(

@@ -165,6 +165,12 @@ fn fixture_round_votes(
     Ok(votes)
 }
 
+struct PublicationCandidate {
+    block: Vec<u8>,
+    transactions: Vec<Vec<u8>>,
+    bad_order: Vec<u8>,
+}
+
 fn candidate(
     application: &ProductionApplication,
     selected: &rustaxa_config::SelectedProductionConfig,
@@ -172,7 +178,7 @@ fn candidate(
     first_nonce: u64,
     vrf: [u8; 64],
     deploy_bridge: bool,
-) -> Result<(Vec<u8>, Vec<Vec<u8>>, Vec<u8>)> {
+) -> Result<PublicationCandidate> {
     let config =
         rustaxa_consensus::production_bootstrap::application_bootstrap_from_selected(selected)?;
     let mut transactions = Vec::new();
@@ -214,7 +220,11 @@ fn candidate(
                 .context("test timestamp")?,
         )?;
     admit_certificate(application, selected, &block, vrf)?;
-    Ok((block, transactions, bad))
+    Ok(PublicationCandidate {
+        block,
+        transactions,
+        bad_order: bad,
+    })
 }
 
 fn check_committed(
@@ -222,27 +232,38 @@ fn check_committed(
     transactions: &[Vec<u8>],
     period: u64,
 ) -> Result<()> {
+    let query = application.query_client();
     ensure!(
-        application.query_client().final_chain_last_block_number()? == period,
+        query.final_chain_last_block_number()? == period,
         "PUBLICATION_TEST_HEAD"
     );
     ensure!(
-        application
-            .query_client()
-            .transaction_count_by_block_number(period)?
-            == 3,
+        query.transaction_count_by_block_number(period)? == 3,
         "PUBLICATION_TEST_TRANSACTION_COUNT"
+    );
+    for historical_period in 1..=period {
+        let recipient = query
+            .finalized_account(Some(historical_period), [0x79; 20])?
+            .context("PUBLICATION_TEST_RECIPIENT_MISSING")?;
+        ensure!(
+            recipient.balance.value() == &num_bigint::BigUint::from(3 * historical_period),
+            "PUBLICATION_TEST_RECIPIENT_BALANCE"
+        );
+    }
+    let receipts = query.transaction_receipts_by_block_number(period)?;
+    ensure!(
+        receipts.len() == transactions.len(),
+        "PUBLICATION_TEST_RECEIPT_COUNT"
     );
     for (index, transaction) in transactions.iter().enumerate() {
         let mut hash = Keccak::v256();
         let mut bytes = [0; 32];
         hash.update(transaction);
         hash.finalize(&mut bytes);
-        let receipt = application
-            .query_client()
-            .transaction_receipt_by_hash(bytes)?;
+        let receipt = query.transaction_receipt_by_hash(bytes)?;
         ensure!(
             receipt.found
+                && receipt == receipts[index]
                 && receipt.block_number == period
                 && receipt.transaction_index == index as u32
                 && !receipt.is_system
@@ -256,7 +277,7 @@ fn check_committed(
                 && raw.val_at::<u64>(2)? == (index as u64 + 1) * 21000,
             "PUBLICATION_TEST_RECEIPT_GAS"
         );
-        let tx = application.query_client().transaction_by_hash(bytes)?;
+        let tx = query.transaction_by_hash(bytes)?;
         ensure!(
             tx.found
                 && tx.location_found
@@ -266,10 +287,7 @@ fn check_committed(
         );
     }
     ensure!(
-        application
-            .query_client()
-            .final_chain_block_by_number(0)?
-            .found,
+        query.final_chain_block_by_number(0)?.found,
         "PUBLICATION_TEST_GENESIS_HISTORY_LOST"
     );
     Ok(())
@@ -290,13 +308,17 @@ pub fn run_publication_fixture_checks(
     let evidence = config.storage_path.join("publication-evidence");
     std::fs::create_dir(&evidence)?;
     let application = open(&selected, &vrf)?;
-    let (block, transactions, bad) = candidate(&application, &selected, secret, 0, vrf, false)?;
+    let PublicationCandidate {
+        block,
+        transactions,
+        bad_order,
+    } = candidate(&application, &selected, secret, 0, vrf, false)?;
     let before = images(&application)?;
     save_image(&before.0, &evidence.join("before-primary.rlp"))?;
     save_image(&before.1, &evidence.join("before-concrete.rlp"))?;
     ensure!(
         application
-            .prepare_verified_certified_transition(&bad, 1)
+            .prepare_verified_certified_transition(&bad_order, 1)
             .is_err(),
         "PUBLICATION_TEST_BAD_ORDER_ACCEPTED"
     );
@@ -319,7 +341,7 @@ pub fn run_publication_fixture_checks(
     if let Some(foreign) = foreign {
         let foreign = Arc::new(foreign);
         let other = open(&foreign, &vrf)?;
-        let (other_block, _, _) = candidate(&other, &foreign, secret, 0, vrf, false)?;
+        let other_block = candidate(&other, &foreign, secret, 0, vrf, false)?.block;
         let other_before = images(&other)?;
         let misplaced = application.prepare_verified_certified_transition(&block, 1)?;
         ensure!(
@@ -449,8 +471,8 @@ pub fn run_publication_fixture_checks(
         "PUBLICATION_TEST_REOPEN_CHANGED_LOGICAL_STATE"
     );
     let history = application.query_client().final_chain_block_by_number(1)?;
-    let (second, next_transactions, _) = candidate(&application, &selected, secret, 3, vrf, false)?;
-    let prepared = application.prepare_verified_certified_transition(&second, 1)?;
+    let second = candidate(&application, &selected, secret, 3, vrf, false)?;
+    let prepared = application.prepare_verified_certified_transition(&second.block, 1)?;
     ensure!(
         prepared.next_identity().period.as_u64() == 2,
         "PUBLICATION_TEST_NONZERO_PREDECESSOR"
@@ -458,7 +480,7 @@ pub fn run_publication_fixture_checks(
     application.publish_verified_transition(prepared)?;
     drop(application);
     let application = open(&selected, &vrf)?;
-    check_committed(&application, &next_transactions, 2)?;
+    check_committed(&application, &second.transactions, 2)?;
     ensure!(
         application.query_client().final_chain_block_by_number(1)? == history,
         "PUBLICATION_TEST_FINALIZED_HISTORY_CHANGED"

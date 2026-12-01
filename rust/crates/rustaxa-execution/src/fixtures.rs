@@ -1,32 +1,39 @@
 //! Ordered, detached execution over a closed or immutably borrowed concrete owner.
 use std::sync::Arc;
 
-use crate::native::ProbeNativeExecutionPort;
+use crate::{
+    native::ProbeNativeExecutionPort,
+    production_transition::{Hashes, Natives, historical_profile},
+};
 use anyhow::{Result, ensure};
 use num_bigint::BigUint;
 use rlp::RlpStream;
-use rustaxa_consensus::{
-    FinalChain,
-    final_chain_execution::{
-        FinalChainSystemTransactionPlanFact, plan_external_evm_system_transactions,
-    },
-    pbft_execution_validation::*,
-};
-use rustaxa_evm::{
-    contracts::{BlockHashRead, BlockHashReadError, ExecutionBlockContext},
-    driver::{NativeAddressClassifier, is_active_stateless_precompile},
-    input::LegacyInputKind,
-    profile::{TaraxaPhase, TaraxaProfile},
-};
+use rustaxa_consensus::{FinalChain, pbft_execution_validation::*};
+use rustaxa_evm::{contracts::ExecutionBlockContext, input::LegacyInputKind};
 use rustaxa_storage::{
     BorrowedConcreteExecutionProbe, ConcreteCheckpointReaders, ConcreteExecutionProbe,
     ConcreteExecutionProbeView, ConcreteObserverPhaseDelta,
 };
 use rustaxa_types::{
-    FinalChainBlockNumber, FinalChainGas, FinalChainNonce, TARAXA_SYSTEM_ACCOUNT,
+    FinalChainGas,
     concrete_state::execution::ConcreteExecutionRead,
     concrete_state::{ConcreteRead, ConcreteReadError, ConcreteStateIdentity},
 };
+
+#[cfg(test)]
+#[allow(dead_code)]
+#[path = "../../rustaxa-evm/tests/support/mixed_genesis.rs"]
+mod mixed_genesis;
+#[cfg(test)]
+#[path = "../../rustaxa-storage/src/test_paths.rs"]
+mod test_paths;
+#[cfg(test)]
+fn fixture() -> serde_json::Value {
+    serde_json::from_str(include_str!(
+        "../tests/fixtures/mixed_workload_local_observer.json"
+    ))
+    .unwrap()
+}
 
 #[cfg(test)]
 mod fee_tests;
@@ -102,9 +109,6 @@ impl<C: PbftConcreteExecutionProbe> crate::period_kernel::PeriodState for ProbeS
         self.0.prepare_observer_phase(delta)?;
         Ok(())
     }
-    fn identity(&self) -> Result<ConcreteStateIdentity> {
-        Ok(self.0.current_view()?.identity())
-    }
 }
 
 /// Immutable network policy. The qualified owner must authenticate these facts.
@@ -162,6 +166,9 @@ pub use crate::period_kernel::PbftExecutionObserver;
 /// snapshot must come from the same clean lifecycle, which stays borrowed.
 /// The caller authenticates schedule enrollment and all owner bindings through
 /// `binding`; this function checks local identities before and after execution.
+/// A pillar period with deployed bridge code returns `UnsupportedRules`
+/// because the probe lacks the historical state for the bridge call. Other
+/// periods execute only the signed transactions in the request.
 pub fn probe_period(
     chain: &FinalChain,
     concrete: impl PbftConcreteExecutionProbe,
@@ -240,31 +247,17 @@ fn probe_period_inner(
             PbftExecutionUnavailable::DelayedStateUnavailable,
         ));
     }
-    let profile = profile(facts.instruction_phase)
+    let profile = historical_profile(facts.instruction_phase)
         .with_correction_stage(request.context().correction_stage());
-    let system = match system_inputs(chain, &concrete, request, policy)? {
-        SystemInputs::Ready(inputs) => inputs,
-        SystemInputs::Unavailable(reason) => return Ok(unavailable(reason)),
-    };
-    let dpos = {
-        let mut a = [0; 20];
-        a[19] = 0xfe;
-        a
-    };
-    let empty = match concrete.current_view()?.account(dpos)? {
-        ConcreteRead::Present(row) => row.account.code_size == 0,
-        _ => true,
-    };
-    crate::period_kernel::prepare_native_code(
-        &mut ProbeState(&mut concrete),
-        chain
-            .native_code_updates(facts.period, empty)
-            .into_iter()
-            .map(|update| crate::period_kernel::NativeCodeUpdate {
-                address: update.address,
-                code: update.code.to_vec(),
-            }),
-    )?;
+    let pillar = policy.pillar(facts.period.as_u64())?;
+    let bridge = concrete.current_view()?.account(policy.bridge)?;
+    if pillar && matches!(bridge, ConcreteRead::Present(row) if row.account.code_size != 0) {
+        // This probe lacks the historical native state for shouldFinalizeEpoch().
+        return Ok(unavailable(PbftExecutionUnavailable::UnsupportedRules));
+    }
+    crate::period_kernel::prepare_native_code(&mut ProbeState(&mut concrete), |empty| {
+        chain.native_code_updates(facts.period, empty)
+    })?;
     let native = chain.begin_native_execution_probe(
         request.digest(),
         facts.state_api_epoch,
@@ -283,6 +276,7 @@ fn probe_period_inner(
         chain_id: facts.schedule.chain_id(),
         difficulty: BigUint::default(),
     };
+    let classifier = |period, address| chain.native_contract_kind(period, address).is_some();
     let completed = crate::period_kernel::execute_transaction_stream(
         &mut ProbeState(&mut concrete),
         &mut native,
@@ -294,15 +288,10 @@ fn probe_period_inner(
             .snapshot()
             .transactions()
             .iter()
-            .map(|t| (t.rlp.as_slice(), LegacyInputKind::Signed))
-            .chain(
-                system
-                    .iter()
-                    .map(|t| (t.as_slice(), LegacyInputKind::System)),
-            ),
-        &ChainHashes(chain),
-        &AllNatives(profile, chain),
-        &ConsensusNatives(chain),
+            .map(|t| (t.rlp.as_slice(), LegacyInputKind::Signed)),
+        &Hashes(|number| chain.block_hash(number)),
+        &Natives(classifier, profile, true),
+        &Natives(classifier, profile, false),
         observer,
     )?;
     let completed = match completed {
@@ -334,8 +323,8 @@ fn probe_period_inner(
     );
     Ok(PbftExecutionValidation::Valid {
         request_digest: request.digest(),
-        executed_transactions: (request.snapshot().transactions().len() + system.len()) as u64,
-        system_transactions: system,
+        executed_transactions: completed.len() as u64,
+        system_transactions: Vec::new(),
         results_digest: result_digest(
             request.digest(),
             completed
@@ -343,50 +332,6 @@ fn probe_period_inner(
                 .map(|tx| (&tx.transaction, &tx.result, tx.state)),
         ),
     })
-}
-
-enum SystemInputs {
-    Ready(Vec<Vec<u8>>),
-    Unavailable(PbftExecutionUnavailable),
-}
-fn system_inputs(
-    _chain: &FinalChain,
-    concrete: &impl PbftConcreteExecutionProbe,
-    request: &PbftExecutionRequest,
-    policy: &PbftSystemExecutionPolicy,
-) -> Result<SystemInputs> {
-    let facts = request.context().facts();
-    let pillar = policy.pillar(facts.period.as_u64())?;
-    let bridge = concrete.current_view()?.account(policy.bridge)?;
-    let found = matches!(&bridge, ConcreteRead::Present(_));
-    let has_code = matches!(&bridge, ConcreteRead::Present(row) if row.account.code_size != 0);
-    let should_finalize = false;
-    if pillar && has_code {
-        // Historical native and delayed physical sources need a qualified factory.
-        return Ok(SystemInputs::Unavailable(
-            PbftExecutionUnavailable::UnsupportedRules,
-        ));
-    }
-    let nonce = if should_finalize {
-        match concrete.current_view()?.account(TARAXA_SYSTEM_ACCOUNT)? {
-            ConcreteRead::Present(row) => row.account.nonce,
-            _ => FinalChainNonce::zero(),
-        }
-    } else {
-        FinalChainNonce::zero()
-    };
-    let plan = plan_external_evm_system_transactions(FinalChainSystemTransactionPlanFact {
-        request_id: request.digest(),
-        period: facts.period,
-        is_pillar_block_period: pillar,
-        bridge_contract_address: policy.bridge,
-        bridge_contract_found: found,
-        bridge_contract_has_code: has_code,
-        should_finalize_epoch: should_finalize,
-        system_account_nonce: nonce,
-        block_gas_limit: facts.gas_limit.into(),
-    })?;
-    Ok(SystemInputs::Ready(plan.transactions))
 }
 
 /// Applies the post-checkpoint fee phase, including a zero-amount touch.
@@ -405,36 +350,4 @@ pub fn apply_probe_transaction_fee(
         gas,
         stage,
     )
-}
-
-fn profile(phase: PbftInstructionPhase) -> TaraxaProfile {
-    TaraxaProfile::for_phase(match phase {
-        PbftInstructionPhase::Californicum => TaraxaPhase::Californicum,
-        PbftInstructionPhase::Ficus => TaraxaPhase::Ficus,
-        PbftInstructionPhase::Cacti => TaraxaPhase::Cacti,
-    })
-}
-struct ChainHashes<'a>(&'a FinalChain);
-impl BlockHashRead for ChainHashes<'_> {
-    fn block_hash(&self, number: FinalChainBlockNumber) -> Result<[u8; 32], BlockHashReadError> {
-        self.0
-            .block_hash(number)
-            .map_err(|e| BlockHashReadError::Io(e.to_string()))?
-            .ok_or(BlockHashReadError::HistoryUnavailable(number))?
-            .try_into()
-            .map_err(|_| BlockHashReadError::Corrupt("block hash width".into()))
-    }
-}
-struct ConsensusNatives<'a>(&'a FinalChain);
-impl NativeAddressClassifier for ConsensusNatives<'_> {
-    fn is_native_address(&self, period: FinalChainBlockNumber, address: [u8; 20]) -> bool {
-        self.0.native_contract_kind(period, address).is_some()
-    }
-}
-struct AllNatives<'a>(TaraxaProfile, &'a FinalChain);
-impl NativeAddressClassifier for AllNatives<'_> {
-    fn is_native_address(&self, period: FinalChainBlockNumber, address: [u8; 20]) -> bool {
-        self.1.native_contract_kind(period, address).is_some()
-            || is_active_stateless_precompile(address, self.0)
-    }
 }

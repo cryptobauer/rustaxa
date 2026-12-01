@@ -341,6 +341,40 @@ fn run_transition_checks(
         }
         Ok(())
     };
+    let gas_request = DagGasEstimateRequest {
+        effect_id: ConsensusEffectId {
+            generation: 1,
+            sequence: 9,
+        },
+        proposal_period: 0,
+        transactions: transactions
+            .iter()
+            .map(|rlp| DagGasEstimateInput {
+                hash: rustaxa_types::keccak256(rlp).0,
+                transaction_rlp: rlp.clone(),
+            })
+            .collect(),
+    };
+    for _ in 0..2 {
+        let report = application
+            .inner
+            .application
+            .with_finalized_execution_state(gas_request.proposal_period.into(), |state| {
+                crate::production_dag_gas::estimate(state, &gas_request)
+            })?;
+        ensure!(
+            report.effect_id == gas_request.effect_id
+                && report.estimates.len() == gas_request.transactions.len()
+                && report
+                    .estimates
+                    .iter()
+                    .zip(&gas_request.transactions)
+                    .all(|(estimate, input)| estimate.hash == input.hash
+                        && estimate.gas_used == 21_000),
+            "PRODUCTION_DAG_BATCH_ESTIMATES"
+        );
+    }
+    unchanged("dag-gas-estimates")?;
     let prepared = application.prepare_transition(&candidate)?;
     ensure!(
         prepared.results().count() == 3,

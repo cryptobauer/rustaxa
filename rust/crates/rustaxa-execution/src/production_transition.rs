@@ -28,10 +28,12 @@ use rustaxa_types::{
 use std::collections::BTreeSet;
 
 mod prepared;
+#[cfg(test)]
+mod tests;
 
 pub(crate) use prepared::execute;
 pub use prepared::{PreparedProductionTransition, PreparedVerifiedProductionTransition};
-use prepared::{project_native_invocation, publication_result};
+use prepared::{project_native_invocation, transaction_result_fields};
 
 struct ProductionState<'a> {
     builder: ConcreteTransitionBuilder<'a>,
@@ -48,15 +50,16 @@ impl PeriodState for ProductionState<'_> {
         Ok(self.builder.current_view()?)
     }
     fn apply_phase(&mut self, delta: ConcreteObserverPhaseDelta) -> Result<()> {
-        let addresses: Vec<_> = delta
-            .accounts
-            .iter()
-            .map(|mutation| match mutation {
-                ConcreteAccountMutation::Upsert { address, .. }
-                | ConcreteAccountMutation::Delete { address } => *address,
-            })
-            .chain(delta.storage.iter().map(|mutation| mutation.address))
-            .collect();
+        self.touched.extend(
+            delta
+                .accounts
+                .iter()
+                .map(|mutation| match mutation {
+                    ConcreteAccountMutation::Upsert { address, .. }
+                    | ConcreteAccountMutation::Delete { address } => *address,
+                })
+                .chain(delta.storage.iter().map(|mutation| mutation.address)),
+        );
         self.catalog.extend(
             delta
                 .storage
@@ -68,17 +71,13 @@ impl PeriodState for ProductionState<'_> {
                 }),
         );
         self.builder.apply_phase(delta)?;
-        self.touched.extend(addresses);
         Ok(())
-    }
-    fn identity(&self) -> Result<ConcreteStateIdentity> {
-        Ok(self.view()?.identity())
     }
     fn records_lifecycle(&self) -> bool {
         true
     }
     fn transaction_completed(&mut self, output: &PeriodTransactionOutput) -> Result<()> {
-        let result = publication_result(output, 0);
+        let result = transaction_result_fields(&output.transaction, &output.result);
         self.effects.push(FinalChainConcreteTransactionEffect {
             index: self.effects.len() as u64,
             transaction_rlp: projection_transaction(&output.transaction)?,
@@ -87,7 +86,13 @@ impl PeriodState for ProductionState<'_> {
                 period: output.state.period.as_u64(),
                 root: output.state.state_root,
             },
-            accounts: self.projection_accounts()?,
+            accounts: self.read_accounts(|change| FinalChainConcreteAccountProjection {
+                address: change.address,
+                raw_account_rlp: match change.account {
+                    ConcreteRead::Present(row) => row.physical_rlp,
+                    ConcreteRead::Absent | ConcreteRead::Tombstone => Vec::new(),
+                },
+            })?,
             storage: self.projection_storage(output.raw_slots.iter())?,
             invocations: output
                 .native
@@ -99,20 +104,6 @@ impl PeriodState for ProductionState<'_> {
     }
 }
 impl ProductionState<'_> {
-    fn projection_accounts(&self) -> Result<Vec<FinalChainConcreteAccountProjection>> {
-        self.final_accounts()?
-            .into_iter()
-            .map(|a| {
-                Ok(FinalChainConcreteAccountProjection {
-                    address: a.address,
-                    raw_account_rlp: match a.account {
-                        ConcreteRead::Present(row) => row.physical_rlp,
-                        _ => Vec::new(),
-                    },
-                })
-            })
-            .collect()
-    }
     fn projection_storage<'a>(
         &self,
         slots: impl Iterator<Item = &'a ConcreteStorageSlot>,
@@ -131,15 +122,18 @@ impl ProductionState<'_> {
             })
             .collect()
     }
-    fn final_accounts(&self) -> Result<Vec<ConcreteObserverAccountChange>> {
+    fn read_accounts<T>(
+        &self,
+        project: impl Fn(ConcreteObserverAccountChange) -> T,
+    ) -> Result<Vec<T>> {
         let view = self.view()?;
         self.touched
             .iter()
             .map(|address| {
-                Ok(ConcreteObserverAccountChange {
+                Ok(project(ConcreteObserverAccountChange {
                     address: *address,
                     account: view.account(*address)?,
-                })
+                }))
             })
             .collect()
     }
@@ -167,7 +161,7 @@ fn bridge_system_transactions(
 ) -> Result<Vec<Vec<u8>>> {
     use rustaxa_evm::{envelope::EnvelopeRules, simulation::SimulationBinding};
     use rustaxa_types::TARAXA_SYSTEM_ACCOUNT;
-    use tiny_keccak::{Hasher, Keccak};
+    const SHOULD_FINALIZE_EPOCH: [u8; 4] = [0x56, 0x70, 0x41, 0xcd];
     let Some(simulation) = context.take_bridge_simulation() else {
         return Ok(Vec::new());
     };
@@ -182,10 +176,6 @@ fn bridge_system_transactions(
             && header.val_at::<ethereum_types::H256>(3)?.0 == prior.state_root,
         "PRODUCTION_BRIDGE_CHECKPOINT_HEADER_MISMATCH"
     );
-    let mut hash = Keccak::v256();
-    hash.update(b"shouldFinalizeEpoch()");
-    let mut selector = [0; 32];
-    hash.finalize(&mut selector);
     let transaction = ExecutionTransaction {
         position: 0_u32.into(),
         hash: [0; 32],
@@ -195,7 +185,7 @@ fn bridge_system_transactions(
         gas_price: ExecutionGasPrice::new(1_u8.into()),
         gas_limit: 10_000_000.into(),
         value: ExecutionValue::new(Default::default()),
-        input: selector[..4].to_vec(),
+        input: SHOULD_FINALIZE_EPOCH.to_vec(),
         canonical_rlp: None,
         kind: ExecutionTransactionKind::Call,
     };
@@ -282,19 +272,7 @@ fn run_transaction_phase<'store>(
         session.correction_stage() == profile.correction_stage(),
         "PRODUCTION_NATIVE_RULE_MISMATCH"
     );
-    let mut dpos = [0; 20];
-    dpos[19] = 0xfe;
-    let empty = !matches!(concrete.view()?.account(dpos)?, ConcreteRead::Present(ref row) if row.account.code_size != 0);
-    prepare_native_code(
-        &mut concrete,
-        context
-            .code_updates(empty)
-            .into_iter()
-            .map(|u| NativeCodeUpdate {
-                address: u.address,
-                code: u.code.to_vec(),
-            }),
-    )?;
+    prepare_native_code(&mut concrete, |empty| context.code_updates(empty))?;
     let block = ExecutionBlockContext {
         period: facts.period,
         author: facts.author,
@@ -375,10 +353,7 @@ pub(crate) fn check_candidate_transactions(
     let phase = match run_transaction_phase(&mut context, concrete, session) {
         Ok(phase) => phase,
         Err(error) => {
-            let bad = match error.downcast::<ProductionTransitionHardError>() {
-                Ok(bad) => bad,
-                Err(error) => return Err(error),
-            };
+            let bad = error.downcast::<ProductionTransitionHardError>()?;
             return Ok(PbftExecutionValidation::Invalid {
                 request_digest,
                 transaction_position: bad.position,
@@ -431,26 +406,22 @@ impl<F: Fn(FinalChainBlockNumber, [u8; 20]) -> bool> NativeAddressClassifier for
 }
 
 fn projection_transaction(transaction: &ExecutionTransaction) -> Result<Vec<u8>> {
-    let price = transaction.gas_price.value().to_bytes_be();
-    let value = transaction.value.value().to_bytes_be();
-    ensure!(
-        price.len() <= 32 && value.len() <= 32,
-        "PRODUCTION_PUBLICATION_TRANSACTION_WIDTH_UNAVAILABLE"
+    let price = rustaxa_types::FinalChainGasPrice::try_from_be_slice(
+        &transaction.gas_price.value().to_bytes_be(),
     );
-    let mut out = rlp::RlpStream::new_list(7);
-    out.append(&transaction.sender.as_slice())
-        .append(&ethereum_types::U256::from_big_endian(&price));
-    match transaction.receiver {
-        Some(receiver) => {
-            out.append(&receiver.as_slice());
-        }
-        None => {
-            out.append_empty_data();
-        }
-    }
-    out.append(&transaction.nonce.to_bytes())
-        .append(&ethereum_types::U256::from_big_endian(&value))
-        .append(&transaction.gas_limit.as_u64())
-        .append(&transaction.input);
-    Ok(out.out().to_vec())
+    let value = rustaxa_types::FinalChainTransactionValue::try_from_be_slice(
+        &transaction.value.value().to_bytes_be(),
+    );
+    let (Ok(price), Ok(value)) = (price, value) else {
+        anyhow::bail!("PRODUCTION_PUBLICATION_TRANSACTION_WIDTH_UNAVAILABLE")
+    };
+    Ok(encode_concrete_evm_transaction_fields(
+        transaction.sender,
+        price,
+        transaction.receiver,
+        &transaction.nonce,
+        value,
+        transaction.gas_limit,
+        &transaction.input,
+    ))
 }

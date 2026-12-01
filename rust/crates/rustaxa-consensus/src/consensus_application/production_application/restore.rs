@@ -77,8 +77,7 @@ fn check_existing_sources(
         .context("PRODUCTION_CONCRETE_PAIRING_MISSING")?;
     let expected_chain = concrete_chain_config_identity(bootstrap.storage_genesis_hash);
     ensure!(
-        concrete.identity.database_id != [0; 32]
-            && concrete.identity.chain_id.as_slice() == expected_chain,
+        concrete.identity.database_id != [0; 32] && concrete.identity.chain_id == expected_chain,
         "PRODUCTION_CONCRETE_IDENTITY_MISMATCH"
     );
     let mut canonical = RlpStream::new_list(4);

@@ -1,3 +1,5 @@
+//! DAG gas estimates, finalized calls and historical traces over owner-selected checkpoints.
+
 use crate::native::{CorrectedNativeSimulationPort, ProbeNativeExecutionPort};
 use crate::production_transition::{Hashes, Natives, historical_profile};
 use anyhow::{Context, Result, ensure};
@@ -21,13 +23,15 @@ use rustaxa_types::concrete_state::{
     ConcreteStateRead, ConcreteStorageKey,
 };
 use rustaxa_types::{
-    FinalChainCallLog, FinalChainCallOutcome, FinalChainCallRequest, FinalChainTransactionPosition,
+    FinalChainBlockNumber, FinalChainCallLog, FinalChainCallOutcome, FinalChainCallRequest,
+    FinalChainTransactionPosition,
 };
 
 pub(crate) fn estimate(
     state: &DagGasState<'_>,
     request: &DagGasEstimateRequest,
 ) -> Result<OwnedDagGasReport> {
+    let mut binding = None;
     let estimates = request
         .transactions
         .iter()
@@ -37,15 +41,17 @@ pub(crate) fn estimate(
             let transaction =
                 decode_legacy_input(position, &item.transaction_rlp, LegacyInputKind::Signed)?;
             ensure!(
-                transaction.hash == item.hash
-                    && transaction.canonical_rlp.as_deref()
-                        == Some(item.transaction_rlp.as_slice()),
+                transaction.hash == item.hash,
                 "PRODUCTION_DAG_GAS_TRANSACTION_MISMATCH"
             );
             let gas_used = if state.is_direct_dpos(transaction.receiver) {
                 estimate_dpos(state, transaction)?
             } else {
-                crate::result_codec::gas_used(&simulate_evm(state, &transaction)?)
+                let binding = match &binding {
+                    Some(binding) => binding,
+                    None => binding.insert(simulation_binding(state)?),
+                };
+                crate::result_codec::gas_used(&simulate_evm(state, binding, &transaction)?)
             };
             Ok(OwnedDagGasEstimate {
                 hash: item.hash,
@@ -82,21 +88,28 @@ fn estimate_dpos(state: &DagGasState<'_>, transaction: ExecutionTransaction) -> 
     Ok(result.gas_used.as_u64())
 }
 
-fn simulate_evm(
-    state: &DagGasState<'_>,
-    transaction: &ExecutionTransaction,
-) -> Result<TransactionExecutionResult> {
-    let header = state.block_header()?;
-    let header = Rlp::new(&header);
-    let period = state.period();
-    let block = ExecutionBlockContext {
+/// Reads the execution fields common to a finalized header. The caller checks
+/// its period and, when required, the authenticated checkpoint root.
+fn execution_block(
+    header: &Rlp<'_>,
+    period: FinalChainBlockNumber,
+    chain_id: u64,
+) -> Result<ExecutionBlockContext> {
+    Ok(ExecutionBlockContext {
         period,
         author: header.val_at::<H160>(2)?.0,
         timestamp: header.val_at(10)?,
         gas_limit: header.val_at::<u64>(8)?.into(),
-        chain_id: state.chain_id(),
+        chain_id,
         difficulty: Default::default(),
-    };
+    })
+}
+
+fn simulation_binding(state: &DagGasState<'_>) -> Result<SimulationBinding> {
+    let header = state.block_header()?;
+    let header = Rlp::new(&header);
+    let period = state.period();
+    let block = execution_block(&header, period, state.chain_id())?;
     let state_root = header.val_at::<H256>(3)?.0;
     ensure!(
         header.val_at::<u64>(7)? == period.as_u64(),
@@ -104,22 +117,30 @@ fn simulate_evm(
     );
     let profile = historical_profile(state.instruction_phase())
         .with_correction_stage(state.correction_stage());
+    Ok(SimulationBinding {
+        state: ConcreteStateIdentity { period, state_root },
+        block,
+        profile,
+        envelope_rules: EnvelopeRules {
+            cornus: state.cornus(),
+        },
+    })
+}
+
+fn simulate_evm(
+    state: &DagGasState<'_>,
+    binding: &SimulationBinding,
+    transaction: &ExecutionTransaction,
+) -> Result<TransactionExecutionResult> {
     let native = state.begin_native_simulation()?;
     state.with_evm_checkpoint(|readers, identity| {
         ensure!(
-            identity.state_root == state_root,
+            identity == binding.state,
             "PRODUCTION_DAG_GAS_HEADER_ROOT_MISMATCH"
         );
         simulate_at_checkpoint(
             readers,
-            SimulationBinding {
-                state: identity,
-                block,
-                profile,
-                envelope_rules: EnvelopeRules {
-                    cornus: state.cornus(),
-                },
-            },
+            binding.clone(),
             native,
             |number| state.block_hash(number),
             |period, address| state.is_native(period, address),
@@ -211,14 +232,7 @@ pub(crate) fn trace(state: &DagGasState<'_>, request_rlp: &[u8]) -> Result<Vec<u
     );
     let profile = historical_profile(state.instruction_phase())
         .with_correction_stage(state.correction_stage());
-    let block = ExecutionBlockContext {
-        period,
-        author: header.val_at::<H160>(2)?.0,
-        timestamp: header.val_at(10)?,
-        gas_limit: header.val_at::<u64>(8)?.into(),
-        chain_id: state.chain_id(),
-        difficulty: Default::default(),
-    };
+    let block = execution_block(&header, period, state.chain_id())?;
     state.with_trace_checkpoint(|readers, identity, native| {
         let checkpoint = Checkpoint { readers, identity };
         let classifier = |period, address| state.is_native(period, address);
@@ -317,7 +331,7 @@ pub(crate) fn call(
         },
     };
     let mut result = FinalChainCallOutcome::default();
-    match simulate_evm(state, &transaction)? {
+    match simulate_evm(state, &simulation_binding(state)?, &transaction)? {
         TransactionExecutionResult::Executed(execution) => {
             result.gas_used = execution.gas_used;
             result.code_retval = execution.output;
@@ -356,7 +370,8 @@ pub(crate) fn call(
 
 /// Reads both pillar fields at the same committed checkpoint.
 pub(crate) fn pillar_bridge_values(state: &DagGasState<'_>) -> Result<([u8; 32], [u8; 32])> {
-    use tiny_keccak::{Hasher, Keccak};
+    const GET_BRIDGE_ROOT: [u8; 4] = [0x69, 0x5a, 0x25, 0x3f];
+    const FINALIZED_EPOCH: [u8; 4] = [0x6b, 0xfa, 0x73, 0x98];
     let bridge = state.bridge_address();
     let has_code = state.with_evm_checkpoint(|readers, identity| {
         Ok(matches!(readers.account_at(identity, bridge)?, ConcreteRead::Present(row) if row.account.code_size > 0))
@@ -364,11 +379,7 @@ pub(crate) fn pillar_bridge_values(state: &DagGasState<'_>) -> Result<([u8; 32],
     if !has_code {
         return Ok(([0; 32], [0; 32]));
     }
-    let read = |method: &[u8]| -> Result<[u8; 32]> {
-        let mut keccak = Keccak::v256();
-        keccak.update(method);
-        let mut digest = [0; 32];
-        keccak.finalize(&mut digest);
+    let read = |selector: [u8; 4]| -> Result<[u8; 32]> {
         let result = call(
             state,
             FinalChainCallRequest {
@@ -378,7 +389,7 @@ pub(crate) fn pillar_bridge_values(state: &DagGasState<'_>) -> Result<([u8; 32],
                 gas_price: rustaxa_types::FinalChainGasPrice::from_u256(1.into()),
                 value: rustaxa_types::FinalChainTransactionValue::zero(),
                 gas_limit: 10_000_000.into(),
-                input: digest[..4].to_vec(),
+                input: selector.to_vec(),
             },
         )?;
         if result.code_retval.is_empty() {
@@ -390,7 +401,7 @@ pub(crate) fn pillar_bridge_values(state: &DagGasState<'_>) -> Result<([u8; 32],
                 .map_err(|_| anyhow::anyhow!("PRODUCTION_BRIDGE_ANCHOR_RESULT_WIDTH"))
         }
     };
-    Ok((read(b"getBridgeRoot()")?, read(b"finalizedEpoch()")?))
+    Ok((read(GET_BRIDGE_ROOT)?, read(FINALIZED_EPOCH)?))
 }
 
 fn call_code_error(error: CodeExecutionError, data: &[u8]) -> String {

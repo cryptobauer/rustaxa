@@ -25,9 +25,7 @@ pub fn prepare_disposable_native_fixture(
     let (batch, catalog) = native.final_chain.concrete_genesis_inputs_for_test()?;
     drop(native);
     let mut bootstrap = crate::production_bootstrap::application_bootstrap_from_selected(selected)?;
-    let chain: [u8; 32] = concrete_chain_config_identity(bootstrap.storage_genesis_hash)
-        .try_into()
-        .map_err(|_| anyhow::anyhow!("PRODUCTION_FIXTURE_CHAIN_WIDTH"))?;
+    let chain: [u8; 32] = concrete_chain_config_identity(bootstrap.storage_genesis_hash);
     let concrete = ConcreteStateLifecycle::create_fresh_exclusive(
         path.join("state_db"),
         chain,

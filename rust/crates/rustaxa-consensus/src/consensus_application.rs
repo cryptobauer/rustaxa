@@ -18,7 +18,7 @@ mod test_bootstrap;
 mod transaction_ingress;
 
 pub use bootstrap::ConsensusApplicationBootstrap;
-use bootstrap::concrete_chain_config_identity;
+use rustaxa_types::concrete_lifecycle::concrete_chain_config_identity;
 #[cfg(test)]
 pub(crate) use test_bootstrap::consensus_application_test_bootstrap;
 

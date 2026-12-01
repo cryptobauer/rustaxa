@@ -3,19 +3,10 @@
 use super::*;
 use crate::period_kernel::settlement_delta;
 use rustaxa_evm::{contracts::ExecutionBalance, journal::ExecutionJournal};
-use rustaxa_types::concrete_state::ConcreteStorageKey;
-
-#[allow(dead_code)]
-#[path = "../../../rustaxa-evm/tests/support/mixed_genesis.rs"]
-mod mixed_genesis;
-#[path = "../../../rustaxa-storage/src/test_paths.rs"]
-mod test_paths;
+use rustaxa_types::{FinalChainNonce, concrete_state::ConcreteStorageKey};
 
 fn with_probe(test: impl FnOnce(&mut ConcreteExecutionProbe, [u8; 20])) {
-    let fixture: serde_json::Value = serde_json::from_str(include_str!(
-        "../../tests/fixtures/mixed_workload_local_observer.json"
-    ))
-    .unwrap();
+    let fixture = fixture();
     let directory = test_paths::new_path("probe-fee");
     std::fs::create_dir_all(&directory).unwrap();
     let (application, chain) =
