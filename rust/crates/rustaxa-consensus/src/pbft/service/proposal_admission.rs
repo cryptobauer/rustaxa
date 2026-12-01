@@ -66,10 +66,11 @@ pub(crate) fn proposed_block_validation_candidate(
         "PBFT_PROPOSED_BLOCK_REWARD_VOTES_NOT_LIST"
     );
     let mut reward_vote_hashes = Vec::with_capacity(reward_votes.item_count()?);
-    for index in 0..reward_votes.item_count()? {
-        let hash: H256 = reward_votes.val_at(index)?;
+    let mut seen = std::collections::HashSet::new();
+    for vote in reward_votes.iter() {
+        let hash: H256 = vote.as_val()?;
         ensure!(
-            !reward_vote_hashes.contains(&hash),
+            seen.insert(hash),
             "PBFT_PROPOSED_BLOCK_DUPLICATE_REWARD_VOTE"
         );
         reward_vote_hashes.push(hash);

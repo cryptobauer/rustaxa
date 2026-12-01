@@ -34,6 +34,8 @@ pub(crate) struct ForkSchedule {
 
 pub(crate) struct Cacti {
     pub activation: u64,
+    pub block_propagation_min_ms: u32,
+    pub block_propagation_max_ms: u32,
     pub lambda_min: u64,
     pub lambda_max: u64,
     pub lambda_default: u64,
@@ -79,15 +81,6 @@ impl ForkSchedule {
                 })
             })
             .collect::<Result<_>>()?;
-        // Validate both bounds even though the PBFT startup snapshot uses a fixed deadline.
-        integer::<u32>(
-            &cacti["block_propagation_min"],
-            "cacti_hf.block_propagation_min",
-        )?;
-        integer::<u32>(
-            &cacti["block_propagation_max"],
-            "cacti_hf.block_propagation_max",
-        )?;
         Ok(Self {
             fix_redelegate: activation(forks, "fix_redelegate_block_num"),
             fix_claim_all: activation(forks, "fix_claim_all_block_num"),
@@ -124,6 +117,14 @@ impl ForkSchedule {
             )?,
             cacti: Cacti {
                 activation: activation(cacti, "block_num"),
+                block_propagation_min_ms: integer(
+                    &cacti["block_propagation_min"],
+                    "cacti_hf.block_propagation_min",
+                )?,
+                block_propagation_max_ms: integer(
+                    &cacti["block_propagation_max"],
+                    "cacti_hf.block_propagation_max",
+                )?,
                 lambda_min: integer(&cacti["lambda_min"], "cacti_hf.lambda_min")?,
                 lambda_max: integer(&cacti["lambda_max"], "cacti_hf.lambda_max")?,
                 lambda_default: integer(&cacti["lambda_default"], "cacti_hf.lambda_default")?,

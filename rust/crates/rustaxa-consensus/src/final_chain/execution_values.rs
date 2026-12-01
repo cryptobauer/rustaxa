@@ -2,14 +2,6 @@
 
 use super::*;
 
-pub(super) fn ordered_root<'a>(values: impl Iterator<Item = &'a [u8]>) -> H256 {
-    H256::from_slice(ordered_trie_root::<KeccakHasher, _>(values).as_ref())
-}
-
-pub(super) fn u256_from_big_endian(bytes: &[u8]) -> U256 {
-    U256::from_big_endian(bytes)
-}
-
 pub(super) fn gas_used_from_fee(
     fee: U256,
     gas_price: U256,

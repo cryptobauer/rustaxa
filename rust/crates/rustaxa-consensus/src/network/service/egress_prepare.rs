@@ -78,13 +78,11 @@ impl ConsensusNetworkService {
         ensure!(
             !api.pending_egress.values().any(|pending| {
                 pending.transport_lane == lane && pending.source_payload_id == payload
-            }) && !api
-                .pending_effects
-                .iter()
-                .chain(api.outstanding_effects.values())
-                .any(|effect| {
-                    effect.transport_lane == lane && effect.source_payload_id == payload
-                }),
+            }) && !api.pending_effects.iter().any(|effect| {
+                effect.transport_lane == lane && effect.source_payload_id == payload
+            }) && !api.outstanding_effects.values().any(|effect| {
+                effect.transport_lane == lane && effect.source_payload_id == payload
+            }),
             "PRODUCTION_PROPOSAL_EGRESS_SLOT_IN_USE"
         );
         Ok(())
@@ -106,10 +104,7 @@ impl ConsensusNetworkApi {
         let (payload, probes) = match request.family {
             NETWORK_EGRESS_FAMILY_PBFT_VOTE => {
                 let (vote_rlp, related_payload_bytes) = if request.source_peer_id == [0; 64] {
-                    (
-                        request.payload_bytes.clone(),
-                        request.related_payload_bytes.clone(),
-                    )
+                    (request.payload_bytes, request.related_payload_bytes)
                 } else {
                     let decoded = decode_pbft_vote_packet(&request.payload_bytes)
                         .context("NETWORK_EGRESS_PBFT_VOTE_PACKET_MALFORMED")?;
@@ -161,26 +156,22 @@ impl ConsensusNetworkApi {
                     outer.append_raw(&request.payload_bytes, 1);
                     outer.out().to_vec()
                 } else {
-                    request.payload_bytes.clone()
+                    request.payload_bytes
                 };
-                let vote_rlps = decode_pbft_votes_bundle_packet_with_limit(
+                let bundle = decode_pbft_votes_bundle_packet_with_limit(
                     &packet_rlp,
                     MAX_EGRESS_OBJECT_PROBES,
                 )
                 .context("NETWORK_EGRESS_PBFT_BUNDLE_MALFORMED")?;
-                let mut probes = Vec::with_capacity(vote_rlps.len());
-                let mut votes = Vec::with_capacity(vote_rlps.len());
-                let mut period = 0;
-                let mut round = 0;
-                for (index, vote_rlp) in vote_rlps.into_iter().enumerate() {
+                let mut probes = Vec::with_capacity(bundle.vote_rlps.len());
+                let mut votes = Vec::with_capacity(bundle.vote_rlps.len());
+                for (index, vote_rlp) in bundle.vote_rlps.into_iter().enumerate() {
                     let inspected = inspect_canonical_pbft_vote(&vote_rlp)
                         .context("NETWORK_EGRESS_PBFT_BUNDLE_MEMBER_MALFORMED")?;
                     ensure!(
                         inspected.signature_valid,
                         "NETWORK_EGRESS_PBFT_BUNDLE_MEMBER_INVALID_SIGNATURE"
                     );
-                    period = inspected.period;
-                    round = inspected.round;
                     probes.push(NetworkEgressProbe {
                         probe_id: index as u32,
                         object_kind: NETWORK_OBJECT_KIND_PBFT_VOTE,
@@ -194,15 +185,17 @@ impl ConsensusNetworkApi {
                 (
                     PendingNetworkEgressPayload::PbftVotesBundle {
                         votes,
-                        period,
-                        round,
+                        block_hash: bundle.block_hash,
+                        period: bundle.period,
+                        round: bundle.round,
+                        step: bundle.step,
                     },
                     probes,
                 )
             }
             NETWORK_EGRESS_FAMILY_PILLAR_VOTE => {
                 let vote_rlp = if request.source_peer_id == [0; 64] {
-                    request.payload_bytes.clone()
+                    request.payload_bytes
                 } else {
                     decode_single_wrapped_packet(&request.payload_bytes)
                         .context("NETWORK_EGRESS_PILLAR_VOTE_PACKET_MALFORMED")?
@@ -253,7 +246,7 @@ impl ConsensusNetworkApi {
                 );
                 (
                     PendingNetworkEgressPayload::DagBlock {
-                        block_rlp: request.payload_bytes.clone(),
+                        block_rlp: request.payload_bytes,
                         block_hash: request.object_hash,
                         transactions: dag_transactions,
                     },
@@ -266,6 +259,7 @@ impl ConsensusNetworkApi {
                 } else {
                     let (transactions, _) = decode_transaction_packet(&request.payload_bytes)
                         .map_err(|_| anyhow!("NETWORK_EGRESS_TRANSACTION_PACKET_MALFORMED"))?;
+                    let mut sender_indices = HashMap::new();
                     let mut grouped = Vec::<TransactionGossipAccount>::new();
                     for transaction_rlp in transactions {
                         let envelope = LegacyTransactionEnvelope::decode(&transaction_rlp)
@@ -273,22 +267,20 @@ impl ConsensusNetworkApi {
                         let sender = envelope
                             .sender
                             .ok_or_else(|| anyhow!("NETWORK_EGRESS_TRANSACTION_SENDER_MISSING"))?;
-                        if let Some(account) =
-                            grouped.iter_mut().find(|account| account.sender == sender)
-                        {
-                            account.transactions.push(crate::TransactionGossipEntry {
+                        let index = *sender_indices.entry(sender).or_insert_with(|| {
+                            let index = grouped.len();
+                            grouped.push(TransactionGossipAccount {
+                                sender,
+                                transactions: Vec::new(),
+                            });
+                            index
+                        });
+                        grouped[index]
+                            .transactions
+                            .push(crate::TransactionGossipEntry {
                                 hash: envelope.hash,
                                 transaction_rlp,
                             });
-                        } else {
-                            grouped.push(TransactionGossipAccount {
-                                sender,
-                                transactions: vec![crate::TransactionGossipEntry {
-                                    hash: envelope.hash,
-                                    transaction_rlp,
-                                }],
-                            });
-                        }
                     }
                     grouped
                 };

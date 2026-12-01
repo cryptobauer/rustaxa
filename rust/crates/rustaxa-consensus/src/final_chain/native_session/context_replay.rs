@@ -140,17 +140,16 @@ impl FinalChainNativeSession<'_> {
                     && error == invocation.error,
                 "FINAL_CHAIN_NATIVE_CONTEXT_OUTCOME_MISMATCH"
             );
-            let expected_logs = invocation
-                .logs
-                .iter()
-                .map(|log| FinalChainCallLog {
-                    address: log.address,
-                    topics: log.topics.iter().map(|topic| topic.topic).collect(),
-                    data: log.data.clone(),
-                })
-                .collect::<Vec<_>>();
             anyhow::ensure!(
-                logs == expected_logs,
+                logs.len() == invocation.logs.len()
+                    && logs.iter().zip(&invocation.logs).all(|(actual, expected)| {
+                        actual.address == expected.address
+                            && actual.data == expected.data
+                            && actual
+                                .topics
+                                .iter()
+                                .eq(expected.topics.iter().map(|topic| &topic.topic))
+                    }),
                 "FINAL_CHAIN_NATIVE_CONTEXT_LOG_MISMATCH"
             );
             anyhow::ensure!(
@@ -173,9 +172,9 @@ impl FinalChainNativeSession<'_> {
         result
     }
 
-    /// Borrows a clone for existing semantic/projection validators only.
-    pub(in crate::final_chain) fn projection_snapshot(&self) -> DposSnapshot {
-        self.dpos_state.clone()
+    /// Borrows the current native state for semantic and projection checks.
+    pub(in crate::final_chain) fn projection_snapshot(&self) -> &DposSnapshot {
+        &self.dpos_state
     }
 
     /// Consumes replay at the same opaque rewards boundary as actual execution.
@@ -200,27 +199,16 @@ impl FinalChainNativeSession<'_> {
 
 /// Checks the surviving ordered raw effects for one transaction.
 pub(in crate::final_chain) fn validate_native_context_transaction_storage(
-    context: &crate::native_projection_context::FinalChainNativeProjectionContext,
+    delta: &crate::native_projection_context::LifecycleTransactionRaw,
     effect: &crate::concrete_state_projection::FinalChainConcreteTransactionEffect,
 ) -> anyhow::Result<BTreeSet<([u8; 20], [u8; 32])>> {
-    let fold = crate::native_projection_context::fold_lifecycle_raw(context)?;
-    let transaction = u32::try_from(effect.index)?;
-    let delta = fold
-        .transactions
-        .get(&transaction)
-        .ok_or_else(|| anyhow::anyhow!("FINAL_CHAIN_NATIVE_LIFECYCLE_TRANSACTION_MISSING"))?;
-    let expected = delta
-        .values
-        .iter()
-        .map(|((address, key), value)| ((*address, key.0), value.clone()))
-        .collect::<BTreeMap<_, _>>();
+    // The projection decoder requires unique rows in (contract, key) order.
     let actual = effect
         .storage
         .iter()
-        .map(|row| ((row.contract, row.key), row.value.clone()))
-        .collect::<BTreeMap<_, _>>();
+        .map(|row| ((row.contract, ConcreteStorageKey(row.key)), &row.value));
     anyhow::ensure!(
-        expected == actual,
+        actual.eq(delta.values.iter().map(|(&key, value)| (key, value))),
         "FINAL_CHAIN_NATIVE_CONTEXT_TRANSACTION_STORAGE_MISMATCH"
     );
     Ok(delta
@@ -239,21 +227,20 @@ pub(in crate::final_chain) fn validate_native_context_final_storage(
     rows: &[FinalChainConcreteStorageProjection],
 ) -> anyhow::Result<()> {
     let fold = crate::native_projection_context::fold_lifecycle_raw(context)?;
-    let actual = rows
-        .iter()
-        .map(|row| ((row.contract, ConcreteStorageKey(row.key)), &row.value))
-        .collect::<BTreeMap<_, _>>();
-    for (key, value) in &fold.final_values {
+    for ((contract, key), value) in &fold.final_values {
+        let index = rows.binary_search_by_key(&(*contract, key.0), |row| (row.contract, row.key));
         anyhow::ensure!(
-            actual.get(key).is_some_and(|actual| *actual == value),
+            index.is_ok_and(|i| &rows[i].value == value),
             "FINAL_CHAIN_NATIVE_CONTEXT_FINAL_STORAGE_MISMATCH"
         );
     }
-    for (key, value) in &actual {
+    for row in rows {
         anyhow::ensure!(
-            !fold.absent_accounts.contains(&key.0)
-                || fold.final_values.contains_key(key)
-                || value.is_empty(),
+            !fold.absent_accounts.contains(&row.contract)
+                || row.value.is_empty()
+                || fold
+                    .final_values
+                    .contains_key(&(row.contract, ConcreteStorageKey(row.key))),
             "FINAL_CHAIN_NATIVE_CONTEXT_FINAL_STORAGE_RESET_MISMATCH"
         );
     }

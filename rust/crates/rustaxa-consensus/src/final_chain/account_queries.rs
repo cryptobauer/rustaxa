@@ -80,8 +80,8 @@ impl FinalChain {
     /// Returns canonical finalized transaction RLPs with persisted system markers.
     ///
     /// Regular transactions retain period-data order and system transactions
-    /// follow in their persisted period hash-list order. Missing system payloads
-    /// are reported as corruption rather than silently omitted.
+    /// follow in their persisted period hash-list order. Malformed system hashes and missing
+    /// system payloads return errors.
     pub fn transaction_rlps_with_system_marker(
         &self,
         period: FinalChainBlockNumber,
@@ -91,8 +91,9 @@ impl FinalChain {
         if !period_data.is_empty() {
             let period_data_rlp = Rlp::new(&period_data);
             let transactions = period_data_rlp.at(3)?;
-            transaction_rlps.reserve(transactions.item_count()?);
-            for i in 0..transactions.item_count()? {
+            let count = transactions.item_count()?;
+            transaction_rlps.reserve(count);
+            for i in 0..count {
                 transaction_rlps.push((transactions.at(i)?.as_raw().to_vec(), false));
             }
         }
@@ -102,9 +103,13 @@ impl FinalChain {
             .period_system_hashes_rlp(period.as_u64())?;
         if !system_hashes.is_empty() {
             let hashes = Rlp::new(&system_hashes);
-            transaction_rlps.reserve(hashes.item_count()?);
-            for index in 0..hashes.item_count()? {
-                let hash = H256::from_slice(hashes.at(index)?.data()?);
+            let count = hashes.item_count()?;
+            transaction_rlps.reserve(count);
+            for index in 0..count {
+                let hash = h256_from_slice(
+                    hashes.at(index)?.data()?,
+                    "finalized system transaction hash",
+                )?;
                 let transaction =
                     self.storage
                         .transaction()

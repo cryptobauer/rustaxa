@@ -155,7 +155,7 @@ impl FinalChain {
                 ] {
             native_replay
                 .as_ref()
-                .map(|replay| replay.projection_snapshot())
+                .map(|replay| replay.projection_snapshot().clone())
         } else {
             None
         };

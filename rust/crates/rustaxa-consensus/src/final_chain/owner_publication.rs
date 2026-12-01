@@ -254,10 +254,9 @@ impl FinalChainFinishedNativeTransition {
             &report,
             &rewards,
         )?;
-        let mut plan = build_external_evm_publication_plan(
+        let mut plan = build_external_evm_publication_fields(
             owner,
             request.snapshot().block_rlp(),
-            metadata,
             facts.period,
             &evm,
             &commit,

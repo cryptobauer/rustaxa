@@ -205,6 +205,7 @@ struct BlockStats {
 ///   runtime cache should restart empty.
 ///
 /// Edge behavior:
+/// - The runtime validates and sorts the frequency rules before startup can clear storage.
 /// - Storage rows are loaded directly from `rustaxa-storage`.
 /// - If `last_block_number` is already on a distribution boundary, stale
 ///   interval rows are deleted through `rustaxa-storage` before the runtime is
@@ -215,40 +216,21 @@ pub fn rewards_stats_runtime_from_storage(
     frequency_rules: Vec<RewardsFrequencyRule>,
     last_block_number: u64,
 ) -> Result<RewardsStatsRuntime> {
-    let should_ignore_persisted = last_block_number != 0
-        && rewards_distribution_frequency(&frequency_rules, last_block_number).is_some_and(
-            |frequency| frequency > 1 && last_block_number.is_multiple_of(u64::from(frequency)),
-        );
-    let persisted_stats = if should_ignore_persisted {
+    let runtime = RewardsStatsRuntime::new(config, frequency_rules, Vec::new())?;
+    if last_block_number != 0 && runtime.is_distribution_boundary(last_block_number) {
         storage
             .metadata()
             .clear_block_rewards_stats()
             .context("REWARDS_STATS_STARTUP_CLEAR")?;
-        Vec::new()
-    } else {
-        storage
-            .metadata()
-            .block_rewards_stats_rlp()
-            .context("REWARDS_STATS_LOAD_PERSISTED")?
-            .into_iter()
-            .map(|(period, data)| RewardsStatsPeriodRlp { period, data })
-            .collect()
-    };
-
-    RewardsStatsRuntime::new(config, frequency_rules, persisted_stats)
-}
-
-fn rewards_distribution_frequency(rules: &[RewardsFrequencyRule], period: u64) -> Option<u32> {
-    if rules.is_empty() {
-        return Some(1);
+        return Ok(runtime);
     }
-    Some(
-        rules
-            .iter()
-            .rev()
-            .find(|rule| rule.from_period <= period)
-            .map(|rule| rule.frequency)
-            .unwrap_or(1),
+    let rows = storage
+        .metadata()
+        .block_rewards_stats_rlp()
+        .context("REWARDS_STATS_LOAD_PERSISTED")?;
+    runtime.with_persisted_stats(
+        rows.into_iter()
+            .map(|(period, data)| RewardsStatsPeriodRlp { period, data }),
     )
 }
 

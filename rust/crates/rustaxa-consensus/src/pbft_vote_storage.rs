@@ -137,58 +137,7 @@ pub fn persist_pbft_vote_progress(
     storage: &Storage,
     write: PbftVoteProgressPersistenceWrite,
 ) -> Result<PbftVotePersistenceResult> {
-    let _extra_reward_guard = if write.extra_reward_vote.is_some()
-        || write
-            .two_t_plus_one_bundle
-            .as_ref()
-            .is_some_and(|bundle| bundle.kind == 1)
-    {
-        Some(storage.lock_extra_reward_votes()?)
-    } else {
-        None
-    };
-    let mut batch = storage.create_write_batch();
-    let mut applied_writes = 0;
-
-    if let Some(vote) = write.extra_reward_vote {
-        if storage
-            .pbft()
-            .write_extra_reward_vote_in_batch(&mut batch, vote.hash, &vote.vote_rlp)
-            .is_err()
-        {
-            return Ok(rejected("PBFT_VOTE_PERSIST_STORAGE_FAILURE"));
-        }
-        applied_writes += 1;
-    }
-
-    if let Some(bundle) = write.two_t_plus_one_bundle {
-        if !validate_two_t_plus_one_kind(bundle.kind) {
-            return Ok(rejected("PBFT_VOTE_PERSIST_INVALID_TWO_T_PLUS_ONE_KIND"));
-        }
-        if !validate_votes_bundle_rlp(&bundle.votes_bundle_rlp) {
-            return Ok(rejected(
-                "PBFT_VOTE_PERSIST_MALFORMED_TWO_T_PLUS_ONE_BUNDLE",
-            ));
-        }
-        if storage
-            .pbft()
-            .replace_two_t_plus_one_votes_in_batch(
-                &mut batch,
-                bundle.kind,
-                &bundle.votes_bundle_rlp,
-            )
-            .is_err()
-        {
-            return Ok(rejected("PBFT_VOTE_PERSIST_STORAGE_FAILURE"));
-        }
-        applied_writes += 1;
-    }
-
-    if storage.commit_write_batch_with_sync(batch, false).is_err() {
-        return Ok(rejected("PBFT_VOTE_PERSIST_STORAGE_FAILURE"));
-    }
-
-    Ok(applied(applied_writes))
+    persist_vote_batch(storage, None, write)
 }
 
 /// Persists one accepted local vote and all admission progress atomically.
@@ -202,14 +151,24 @@ pub fn persist_local_vote_admission(
     storage: &Storage,
     write: PbftLocalVotePersistenceWrite,
 ) -> Result<PbftVotePersistenceResult> {
-    let _own_vote_guard = storage.lock_own_verified_votes()?;
-    let needs_extra_reward_guard = write.progress.extra_reward_vote.is_some()
+    persist_vote_batch(storage, Some(write.own_vote), write.progress)
+}
+
+fn persist_vote_batch(
+    storage: &Storage,
+    own_vote: Option<PbftVoteStorageRecord>,
+    write: PbftVoteProgressPersistenceWrite,
+) -> Result<PbftVotePersistenceResult> {
+    let _own_vote_guard = own_vote
+        .as_ref()
+        .map(|_| storage.lock_own_verified_votes())
+        .transpose()?;
+    let _extra_reward_guard = if write.extra_reward_vote.is_some()
         || write
-            .progress
             .two_t_plus_one_bundle
             .as_ref()
-            .is_some_and(|bundle| bundle.kind == 1);
-    let _extra_reward_guard = if needs_extra_reward_guard {
+            .is_some_and(|bundle| bundle.kind == 1)
+    {
         Some(storage.lock_extra_reward_votes()?)
     } else {
         None
@@ -217,16 +176,18 @@ pub fn persist_local_vote_admission(
     let mut batch = storage.create_write_batch();
     let mut applied_writes = 0;
 
-    if storage
-        .pbft()
-        .write_own_verified_vote_in_batch(&mut batch, write.own_vote.hash, &write.own_vote.vote_rlp)
-        .is_err()
-    {
-        return Ok(rejected("PBFT_VOTE_PERSIST_STORAGE_FAILURE"));
+    if let Some(own_vote) = own_vote {
+        if storage
+            .pbft()
+            .write_own_verified_vote_in_batch(&mut batch, own_vote.hash, &own_vote.vote_rlp)
+            .is_err()
+        {
+            return Ok(rejected("PBFT_VOTE_PERSIST_STORAGE_FAILURE"));
+        }
+        applied_writes += 1;
     }
-    applied_writes += 1;
 
-    if let Some(vote) = write.progress.extra_reward_vote {
+    if let Some(vote) = write.extra_reward_vote {
         if storage
             .pbft()
             .write_extra_reward_vote_in_batch(&mut batch, vote.hash, &vote.vote_rlp)
@@ -237,7 +198,7 @@ pub fn persist_local_vote_admission(
         applied_writes += 1;
     }
 
-    if let Some(bundle) = write.progress.two_t_plus_one_bundle {
+    if let Some(bundle) = write.two_t_plus_one_bundle {
         if !validate_two_t_plus_one_kind(bundle.kind) {
             return Ok(rejected("PBFT_VOTE_PERSIST_INVALID_TWO_T_PLUS_ONE_KIND"));
         }

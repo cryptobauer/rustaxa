@@ -69,9 +69,9 @@ fn dag_sync_staging_selects_only_each_blocks_referenced_transactions() {
     let second = H256::repeat_byte(2);
     let unreferenced = H256::repeat_byte(3);
     let payloads = std::collections::HashMap::from([
-        (first, vec![0x11]),
-        (second, vec![0x22]),
-        (unreferenced, vec![0x33]),
+        (first, [0x11].as_slice()),
+        (second, [0x22].as_slice()),
+        (unreferenced, [0x33].as_slice()),
     ]);
     assert_eq!(
         select_dag_sync_transaction_payloads(&[first], &payloads),

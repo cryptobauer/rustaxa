@@ -164,6 +164,19 @@ pub fn build_pbft_vote_event_fact(
     })
 }
 
+impl From<&PbftCanonicalVoteValidation> for PbftVoteIdentity {
+    fn from(validation: &PbftCanonicalVoteValidation) -> Self {
+        Self {
+            vote_hash: validation.vote_hash,
+            block_hash: validation.block_hash,
+            period: validation.period,
+            round: validation.round,
+            step: validation.step,
+            voter: validation.recovered_voter,
+        }
+    }
+}
+
 /// Builds PBFT vote progress facts from a canonical validation result.
 ///
 /// Inputs:
@@ -212,14 +225,7 @@ pub fn build_pbft_vote_event_fact_from_validation(
         status: PbftVoteEventFactStatus::Ready,
         error_code: "",
         progress_fact: Some(PbftVoteProgressFact {
-            identity: PbftVoteIdentity {
-                vote_hash: validation.vote_hash,
-                block_hash: validation.block_hash,
-                period: validation.period,
-                round: validation.round,
-                step: validation.step,
-                voter: validation.recovered_voter,
-            },
+            identity: validation.into(),
             vote_type: validation.vote_type,
             weight: validation.calculated_weight,
             vote_already_known: flags.vote_already_known,

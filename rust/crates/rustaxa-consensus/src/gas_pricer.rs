@@ -87,10 +87,15 @@ impl GasPriceOracle {
     /// rolling historical bid. Pool mode applies the configured minimum floor
     /// to the supplied runtime-owned queue price.
     pub fn configured_bid(&self, pool_price: U256) -> U256 {
+        self.configured_bid_with(|| pool_price)
+    }
+
+    /// Reads the pool bid only when pool pricing is active.
+    pub(crate) fn configured_bid_with(&self, pool_price: impl FnOnce() -> U256) -> U256 {
         if self.config.blocks_gas_pricer {
             self.bid()
         } else {
-            self.bid_from_pool(pool_price)
+            self.bid_from_pool(pool_price())
         }
     }
 
@@ -154,12 +159,17 @@ impl GasPriceOracle {
     ///   deterministic gas-price history would be incomplete.
     /// - Light nodes stop restoration on the first missing period data row,
     ///   matching the legacy storage-backed gas-pricer behavior.
+    /// - A read or decode error leaves the bid and history unchanged.
+    /// - Pool mode does not read block history.
     /// - If FinalChain `LAST_NUMBER` is missing, restoration is a no-op.
     pub fn restore_from_storage(&mut self, storage: &Storage) -> Result<()> {
-        let latest_number = latest_final_chain_number(storage)?;
-        let mut block_number = latest_number;
-
-        while block_number > 0 && !self.history_full() {
+        if !self.config.blocks_gas_pricer {
+            return Ok(());
+        }
+        let mut block_number = latest_final_chain_number(storage)?;
+        let remaining = self.config.history_blocks - self.price_history.len();
+        let mut restored = Vec::new();
+        while block_number > 0 && restored.len() < remaining {
             let period_data = storage
                 .period()
                 .data_raw(block_number)
@@ -176,9 +186,19 @@ impl GasPriceOracle {
             let gas_prices = gas_prices_from_period_data(&period_data).with_context(|| {
                 format!("decode transaction gas prices for period {block_number}")
             })?;
-            self.restore_finalized_block_gas_prices(gas_prices);
+            if let Some(price) = gas_prices
+                .into_iter()
+                .min()
+                .filter(|price| !price.is_zero())
+            {
+                restored.push(price);
+            }
             block_number -= 1;
         }
+        for price in restored {
+            self.price_history.push_front(price);
+        }
+        self.recalculate_latest_price();
         Ok(())
     }
 
@@ -217,12 +237,8 @@ impl GasPriceOracle {
             return;
         }
         let mut sorted_prices = self.price_history.iter().copied().collect::<Vec<_>>();
-        sorted_prices.sort_unstable();
         let index = (sorted_prices.len() - 1) * self.config.percentile as usize / 100;
-        let new_price = sorted_prices[index];
-        if !new_price.is_zero() {
-            self.latest_price = new_price;
-        }
+        self.latest_price = *sorted_prices.select_nth_unstable(index).1;
     }
 }
 
@@ -404,20 +420,50 @@ mod tests {
         {
             let storage =
                 Storage::new(Config::new(temp_dir.clone())).expect("storage should initialize");
-            init_gas_pricer_storage(&storage, &[(2, &[9])]).unwrap();
+            init_gas_pricer_storage(&storage, &[(3, &[9])]).unwrap();
             seed_last_finalized_block(&storage, 3).unwrap();
 
             let mut oracle = GasPriceOracle::new(config(100, 1, 10)).unwrap();
 
+            oracle.update_from_gas_prices([U256::from(4)]);
             let err = oracle
                 .restore_from_storage(&storage)
                 .unwrap_err()
                 .to_string();
 
-            assert!(err.contains("missing finalized transactions for block 3"));
+            assert!(err.contains("missing finalized transactions for block 2"));
+            assert_eq!(oracle.bid(), U256::from(4));
+            assert_eq!(oracle.price_history.len(), 1);
+
+            oracle.config.blocks_gas_pricer = false;
+            oracle.restore_from_storage(&storage).unwrap();
         }
 
         let _ = std::fs::remove_dir_all(temp_dir);
+    }
+
+    #[test]
+    fn empty_history_capacity_still_checks_stored_final_chain_number() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let storage = Storage::new(Config::new(dir.path().to_path_buf()))?;
+        let mut batch = storage.create_write_batch();
+        storage.batch_put_raw(
+            &mut batch,
+            rustaxa_storage::Column::FinalChainMeta,
+            &FINAL_CHAIN_META_LAST_NUMBER.to_le_bytes(),
+            &[1],
+        )?;
+        storage.commit_write_batch_with_sync(batch, true)?;
+
+        let mut oracle = GasPriceOracle::new(config(50, 7, 0))?;
+        let error = oracle.restore_from_storage(&storage).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("invalid final-chain LAST_NUMBER")
+        );
+        assert_eq!(oracle.bid(), U256::from(7));
+        Ok(())
     }
 
     #[test]

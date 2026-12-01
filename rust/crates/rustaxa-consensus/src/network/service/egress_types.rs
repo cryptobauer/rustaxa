@@ -104,8 +104,10 @@ pub(super) enum PendingNetworkEgressPayload {
     },
     PbftVotesBundle {
         votes: Vec<PbftVotePayloadRecord>,
+        block_hash: H256,
         period: u64,
         round: u64,
+        step: u64,
     },
     PillarVote {
         vote_rlp: Vec<u8>,

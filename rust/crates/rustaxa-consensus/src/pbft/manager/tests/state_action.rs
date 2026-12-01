@@ -317,3 +317,31 @@ fn state_action_effect_session_treats_no_work_skip_as_success() {
     assert_eq!(done.status, PbftManagerStateActionSessionStatus::Complete);
     assert!(done.can_continue);
 }
+
+#[test]
+fn certify_and_finish_poll_compare_signed_durations() {
+    for (duration, elapsed, certify, finish) in [
+        (50, 0, true, true),
+        (100, 0, false, false),
+        (100, 1, true, true),
+        (101, 1, false, false),
+        (101, 2, true, false),
+        (101, 3, true, true),
+    ] {
+        let mut fact = state_fact(PbftManagerRuntimeStateCode::Certify);
+        fact.polling_interval_ms = 100;
+        fact.current_round_lambda_ms = duration;
+        fact.deadline_ms = duration;
+        fact.elapsed_round_ms = elapsed;
+        assert_eq!(
+            plan_pbft_manager_state_action(fact.clone()).go_finish_state,
+            certify
+        );
+        fact.state = PbftManagerRuntimeStateCode::FinishPolling;
+        fact.elapsed_finish_poll_ms = elapsed;
+        assert_eq!(
+            plan_pbft_manager_state_action(fact).loop_back_finish_state,
+            finish
+        );
+    }
+}

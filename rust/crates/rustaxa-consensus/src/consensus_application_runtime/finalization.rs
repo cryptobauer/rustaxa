@@ -77,10 +77,8 @@ impl ConsensusApplicationRuntime {
             period.as_u64()
         );
         {
-            let __scope_arg_0_1 = &request.period_data_rlp;
-            let __scope_arg_0_0 = period;
             let _operation = self.composition.mutation()?;
-            final_chain.ensure_period_data(__scope_arg_0_0, __scope_arg_0_1)
+            final_chain.ensure_period_data(period, &request.period_data_rlp)
         }?;
         let proposal_period_update =
             self.proposal_period_dag_level_update(&request.anchor_block_rlp)?;
@@ -152,10 +150,8 @@ impl ConsensusApplicationRuntime {
             .into_iter()
             .map(|address| {
                 let account = {
-                    let __scope_arg_0_1 = address;
-                    let __scope_arg_0_0 = observed_block;
                     let _operation = self.composition.mutation()?;
-                    final_chain.account_at_block(__scope_arg_0_0, __scope_arg_0_1)
+                    final_chain.account_at_block(observed_block, address)
                 }?;
                 Ok(match account {
                     Some(account) => NativeFinalChainAccountFact {
@@ -206,9 +202,8 @@ impl ConsensusApplicationRuntime {
         }
 
         let block_header_rlp = {
-            let __scope_arg_0_0 = period.into();
             let _operation = self.composition.mutation()?;
-            final_chain.block_header(__scope_arg_0_0)
+            final_chain.block_header(period.into())
         }?
         .context("PILLAR_ANCHOR_HEADER_MISSING")?;
         let state_root = Rlp::new(&block_header_rlp)
@@ -217,9 +212,8 @@ impl ConsensusApplicationRuntime {
         report.block_header_rlp = block_header_rlp;
         report.state_root = state_root.into();
         report.validator_vote_counts = {
-            let __scope_arg_0_0 = pillar_block_period.into();
             let _operation = self.composition.mutation()?;
-            final_chain.dpos_validators_eligible_vote_counts(__scope_arg_0_0)
+            final_chain.dpos_validators_eligible_vote_counts(pillar_block_period.into())
         }?
         .into_iter()
         .map(|count| PillarAnchorValidatorVoteCount {
@@ -230,27 +224,18 @@ impl ConsensusApplicationRuntime {
         report.signer_vote_counts = signer_addresses
             .into_iter()
             .map(|address| {
-                let __scope_arg_0_1 = address;
-                let __scope_arg_0_0 = pillar_block_period.into();
                 let _operation = self.composition.mutation()?;
-                final_chain.dpos_eligible_vote_count(__scope_arg_0_0, __scope_arg_0_1)
+                final_chain.dpos_eligible_vote_count(pillar_block_period.into(), address)
             })
             .collect::<Result<Vec<_>>>()?;
         report.total_eligible_vote_count = {
-            let __scope_arg_0_0 = pillar_block_period.into();
             let _operation = self.composition.mutation()?;
-            final_chain.dpos_eligible_total_vote_count(__scope_arg_0_0)
+            final_chain.dpos_eligible_total_vote_count(pillar_block_period.into())
         }?;
         Ok(report)
     }
 
-    /// Publishes one already-committed pillar block to the public observer.
-    ///
-    /// Persistence and native finalized state have already been acknowledged
-    /// before this method receives the event. Observer unavailability,
-    /// rejection, or a malformed acknowledgement therefore cannot roll back or
-    /// fail consensus; the event leaf is deliberately best effort.
-
+    /// Runs each required finalization effect until the plan completes or rejects the block.
     pub(super) fn drive_application_finalization<E, S, T, O>(
         &self,
         generation: u64,
@@ -382,14 +367,14 @@ impl ConsensusApplicationRuntime {
                 PbftApplicationFinalizationStep::PillarGossip(gossip) => {
                     let id = self.next_effect(generation)?;
                     let report = {
-                        let __scope_arg_0_0 = &GossipPillarVoteRequest {
+                        let request = &GossipPillarVoteRequest {
                             effect_id: id,
                             pillar_vote_rlp: gossip.pillar_vote_rlp.clone(),
                             rebroadcast: false,
                         };
                         self.composition
                             .callback()
-                            .and_then(|_operation| transport.gossip_pillar_vote(__scope_arg_0_0))
+                            .and_then(|_operation| transport.gossip_pillar_vote(request))
                     }?;
                     self.validate_report(id, report.effect_id)?;
                     let succeeded = report.succeeded;

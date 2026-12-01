@@ -50,18 +50,16 @@ impl ConsensusApplicationRuntime {
             evm,
             observer,
         } = ports;
-        let live = { pbft.manager_snapshot() };
-        let result = match {
-            let __scope_arg_0_2 = TwoTPlusOneVotedBlockType::CertVotedBlock;
-            let __scope_arg_0_1 = live.round;
-            let __scope_arg_0_0 = live.period;
+        let live = pbft.manager_snapshot();
+        let certified = {
             let _operation = self.composition.mutation()?;
             pbft.verified_votes_get_two_t_plus_one_voted_block_payloads(
-                __scope_arg_0_0,
-                __scope_arg_0_1,
-                __scope_arg_0_2,
+                live.period,
+                live.round,
+                TwoTPlusOneVotedBlockType::CertVotedBlock,
             )
-        }? {
+        }?;
+        let result = match certified {
             None => PbftManagerRuntimeActionResultCode::NoProgressContinue,
             Some(certified)
                 if *rejected_certificate
@@ -70,12 +68,11 @@ impl ConsensusApplicationRuntime {
                 PbftManagerRuntimeActionResultCode::NoProgressContinue
             }
             Some(certified) => {
-                match {
-                    let __scope_arg_0_1 = certified.block_hash;
-                    let __scope_arg_0_0 = live.period;
+                let proposed = {
                     let _operation = self.composition.mutation()?;
-                    pbft.proposed_block(__scope_arg_0_0, __scope_arg_0_1)
-                } {
+                    pbft.proposed_block(live.period, certified.block_hash)
+                };
+                match proposed {
                     None => PbftManagerRuntimeActionResultCode::NoProgressContinue,
                     Some(proposed) if action_scope.is_some() => {
                         use crate::pbft_application_finalization::{
@@ -268,22 +265,23 @@ impl ConsensusApplicationRuntime {
                     }
                     return Ok(RuntimeActionFlow::Restart);
                 };
-                let first = accepted
-                    .current_cert_vote_rlps
-                    .first()
+                let mut entries = accepted.current_cert_vote_rlps.into_iter();
+                let mut votes = Vec::with_capacity(entries.len());
+                let first_rlp = entries
+                    .next()
                     .context("PRODUCTION_SYNC_CERTIFICATE_MISSING")?;
-                let first = inspect_canonical_pbft_vote(first)?;
-                let votes = accepted
-                    .current_cert_vote_rlps
-                    .into_iter()
-                    .map(|vote_rlp| {
-                        let vote = inspect_canonical_pbft_vote(&vote_rlp)?;
-                        Ok(crate::pbft_vote_payload::PbftVotePayloadRecord {
-                            hash: vote.vote_hash,
-                            vote_rlp,
-                        })
-                    })
-                    .collect::<Result<Vec<_>>>()?;
+                let first = inspect_canonical_pbft_vote(&first_rlp)?;
+                votes.push(crate::pbft_vote_payload::PbftVotePayloadRecord {
+                    hash: first.vote_hash,
+                    vote_rlp: first_rlp,
+                });
+                for vote_rlp in entries {
+                    let vote = inspect_canonical_pbft_vote(&vote_rlp)?;
+                    votes.push(crate::pbft_vote_payload::PbftVotePayloadRecord {
+                        hash: vote.vote_hash,
+                        vote_rlp,
+                    });
+                }
                 let owner_generation = {
                     let scope = self.composition.callback()?;
                     if !pbft.sync_front_matches(&queue) {
@@ -338,18 +336,15 @@ impl ConsensusApplicationRuntime {
                 signer,
                 transport,
             };
-            let outcome = match {
+            let outcome = {
                 self.composition
                     .require_execution_plan("process_synced_pbft_blocks")?;
-                let __scope_arg_0_3 = &leaves;
-                let __scope_arg_0_1 = final_chain;
-                let __scope_arg_0_0 = dag_transaction;
                 let _operation = self.composition.mutation()?;
                 pbft.process_synced_pbft_blocks(
-                    __scope_arg_0_0,
-                    __scope_arg_0_1,
+                    dag_transaction,
+                    final_chain,
                     || self.slashing_submitters(final_chain),
-                    __scope_arg_0_3,
+                    &leaves,
                     |accepted| {
                         let request = PbftApplicationFinalizationRequest {
                             period_data_rlp: accepted.period_data_rlp,
@@ -385,10 +380,7 @@ impl ConsensusApplicationRuntime {
                         )
                     },
                 )
-            } {
-                Ok(outcome) => outcome,
-                Err(error) => return Err(error),
-            };
+            }?;
             if outcome.finalized_entries > 0 {
                 PbftManagerRuntimeActionResultCode::ProgressRestartLoop
             } else {

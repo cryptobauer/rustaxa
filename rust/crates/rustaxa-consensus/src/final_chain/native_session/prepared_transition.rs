@@ -178,14 +178,14 @@ impl FinalChainPreparedNativeSession {
 }
 
 impl FinalChainFinishedNativeTransition {
-    /// Borrows terminal effects. These effects do not authorize publication.
-    /// Borrows the exact canonical reward inputs from the completed plan.
+    /// Encodes the canonical reward inputs from the completed plan.
     pub fn rewards_input(&self) -> Vec<u8> {
         crate::concrete_state_projection::encode_concrete_rewards_input(
             &self.plan.distribution_stats,
         )
     }
 
+    /// Borrows the terminal effects for validation before publication.
     pub fn rewards(&self) -> &FinalChainNativeRewardsOutcome {
         &self.outcome
     }

@@ -204,11 +204,11 @@ pub use evm_report::{
     final_chain_execution_session_report_evm_with_final_chain,
 };
 pub use execution_encoding::encode_external_evm_receipt;
-pub(crate) use execution_encoding::{add_bloom_value, block_log_bloom, u256_to_nonce_bytes};
-use execution_encoding::{
-    encode_receipts_rlp, h256_from_slice, ordered_root, u256_from_big_endian, u256_to_big_endian,
-    validate_and_clone_external_evm_receipt,
+pub(crate) use execution_encoding::{
+    add_bloom_value, block_log_bloom, encode_receipts_rlp, ordered_root, u256_from_big_endian,
+    u256_to_nonce_bytes,
 };
+use execution_encoding::{h256_from_slice, u256_to_big_endian, validated_external_evm_receipt};
 pub use execution_types::{
     FinalChainEvmExecutionReport, FinalChainEvmExecutionRequest, FinalChainEvmLog,
     FinalChainEvmLogTopic, FinalChainEvmTransactionInput, FinalChainEvmTransactionResult,
@@ -230,7 +230,7 @@ pub(crate) use publication_identity::{
     final_chain_external_evm_commit_decision_id, final_chain_external_evm_lifecycle_id,
     final_chain_external_evm_publication_plan_id,
 };
-pub(crate) use publication_plan::build_external_evm_publication_plan;
+pub(crate) use publication_plan::build_external_evm_publication_fields;
 use publication_plan::rejected_external_evm_publication_plan;
 pub use publication_plan::{
     FinalChainExternalEvmPublicationAuditReport, FinalChainExternalEvmPublicationPlan,

@@ -8,6 +8,7 @@
 //! an integrity failure.
 
 use super::*;
+use crate::final_chain::native_session::tests::hex_decode;
 use ethereum_types::{H160, U256};
 use num_bigint::{BigInt, BigUint};
 use rustaxa_storage::{Config, Storage};
@@ -286,18 +287,6 @@ fn with_reference_chain_at_magnolia(
     drop(chain);
     drop(storage);
     let _ = std::fs::remove_dir_all(path);
-}
-
-fn hex_decode(value: &str) -> Vec<u8> {
-    let (pairs, remainder) = value.as_bytes().as_chunks::<2>();
-    assert!(remainder.is_empty(), "fixture hex has an odd length");
-    pairs
-        .iter()
-        .map(|pair| {
-            u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16)
-                .expect("fixture contains hexadecimal bytes")
-        })
-        .collect()
 }
 
 fn fixture_request(

@@ -325,11 +325,10 @@ impl ApplicationScopeSource {
                     && lease.drained == ids
                     && ack.status == 0
                     && ack.accepted_results as usize == ids.len()
-            }) {
-                if lease.follows(generation) {
-                    lease.generation = generation;
-                    lease.drained.clear();
-                }
+            }) && lease.follows(generation)
+            {
+                lease.generation = generation;
+                lease.drained.clear();
             }
         });
     }

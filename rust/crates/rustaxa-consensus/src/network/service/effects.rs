@@ -104,6 +104,32 @@ pub struct NetworkEffect {
     pub round: u64,
 }
 
+/// Identity retained until the executor acknowledges a drained effect.
+#[derive(Debug)]
+pub(super) struct OutstandingEffect {
+    pub(super) source_payload_id: u64,
+    pub(super) transport_lane: u32,
+    kind: u8,
+    peer_id: [u8; 64],
+    packet_kind: u32,
+    object_kind: u8,
+    object_hash: [u8; 32],
+}
+
+impl From<&NetworkEffect> for OutstandingEffect {
+    fn from(effect: &NetworkEffect) -> Self {
+        Self {
+            source_payload_id: effect.source_payload_id,
+            transport_lane: effect.transport_lane,
+            kind: effect.kind,
+            peer_id: effect.peer_id,
+            packet_kind: effect.packet_kind,
+            object_kind: effect.object_kind,
+            object_hash: effect.object_hash,
+        }
+    }
+}
+
 /// Ordered network effects returned to the network/tarcap executor.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct NetworkEffectBatch {
@@ -161,7 +187,7 @@ pub struct NetworkEffectAck {
     pub error_code: String,
 }
 
-fn effect_result_matches_effect(result: &NetworkEffectResult, effect: &NetworkEffect) -> bool {
+fn effect_result_matches_effect(result: &NetworkEffectResult, effect: &OutstandingEffect) -> bool {
     let identity_matches = result.kind == effect.kind
         && result.peer_id == effect.peer_id
         && result.packet_kind == effect.packet_kind
@@ -307,17 +333,15 @@ impl ConsensusNetworkApi {
                 }
             }
             self.outstanding_effects
-                .insert(effect.effect_id, effect.clone());
+                .insert(effect.effect_id, (&effect).into());
             self.proposal_egress_effects.remove(&effect.effect_id);
             effects.push(effect);
         }
-        retained.append(&mut self.pending_effects);
-        self.pending_effects = retained;
-        self.completed_dependency_status.retain(|effect_id, _| {
-            self.pending_effects
-                .iter()
-                .any(|effect| effect.dependency_id == *effect_id)
-        });
+        if !retained.is_empty() {
+            retained.append(&mut self.pending_effects);
+            self.pending_effects = retained;
+        }
+        self.prune_dependency_status();
         NetworkEffectBatch {
             status: NETWORK_EFFECT_BATCH_STATUS_OK,
             effects,
@@ -373,8 +397,7 @@ impl ConsensusNetworkApi {
 
         if status == NETWORK_EFFECT_ACK_STATUS_ACCEPTED {
             for result in &results {
-                let effect = self.outstanding_effects.get(&result.effect_id).cloned();
-                self.outstanding_effects.remove(&result.effect_id);
+                let effect = self.outstanding_effects.remove(&result.effect_id);
                 if let Some(effect) = effect.as_ref()
                     && effect.kind == NETWORK_EFFECT_KIND_RECORD_CONSENSUS_OBJECT
                     && effect.object_kind == NETWORK_OBJECT_KIND_PBFT_VOTE
@@ -396,17 +419,12 @@ impl ConsensusNetworkApi {
                 {
                     self.enqueue_pillar_vote_admission_follow_ups(context, result);
                 }
-                if self
-                    .pending_effects
-                    .iter()
-                    .any(|effect| effect.dependency_id == result.effect_id)
-                {
-                    self.completed_dependency_status.insert(
-                        result.effect_id,
-                        result.status == NETWORK_EFFECT_RESULT_STATUS_OK,
-                    );
-                }
+                self.completed_dependency_status.insert(
+                    result.effect_id,
+                    result.status == NETWORK_EFFECT_RESULT_STATUS_OK,
+                );
             }
+            self.prune_dependency_status();
         }
 
         NetworkEffectAck {
@@ -415,6 +433,20 @@ impl ConsensusNetworkApi {
             failed_results,
             error_code: error_code.to_owned(),
         }
+    }
+
+    fn prune_dependency_status(&mut self) {
+        if self.completed_dependency_status.is_empty() {
+            return;
+        }
+        let dependencies: HashSet<_> = self
+            .pending_effects
+            .iter()
+            .map(|effect| effect.dependency_id)
+            .filter(|&id| id != 0)
+            .collect();
+        self.completed_dependency_status
+            .retain(|id, _| dependencies.contains(id));
     }
 
     /// Removes exact undrained follow-up effects created by a failed composed operation.

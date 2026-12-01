@@ -44,13 +44,9 @@ impl PillarChainService {
         vote_rlps: Vec<PillarVoteRlpPayload>,
         required_votes_period: u64,
     ) -> Result<PillarVoteBundleWithFinalChainPlan> {
-        let canonical_rlps = vote_rlps
-            .iter()
-            .map(|payload| payload.vote_rlp.clone())
-            .collect::<Vec<_>>();
         let prepared = self
             .lock(true)?
-            .pbft_service_pillar_prepare_weighted_rlp_bundle(vote_rlps, required_votes_period)?;
+            .pbft_service_pillar_prepare_weighted_rlp_bundle(&vote_rlps, required_votes_period)?;
         if !prepared.can_query_dpos || required_votes_period == 0 {
             let status = match prepared.status {
                 PILLAR_VOTE_BUNDLE_STATUS_EMPTY => PILLAR_VOTE_BUNDLE_STATUS_EMPTY,
@@ -80,11 +76,11 @@ impl PillarChainService {
             }
         };
         ensure!(
-            prepared.inspections.len() == canonical_rlps.len(),
+            prepared.inspections.len() == vote_rlps.len(),
             "pillar bundle inspection count mismatch"
         );
-        let mut weighted = Vec::with_capacity(canonical_rlps.len());
-        for (inspection, vote_rlp) in prepared.inspections.iter().zip(canonical_rlps) {
+        let mut weighted = Vec::with_capacity(vote_rlps.len());
+        for (inspection, payload) in prepared.inspections.iter().zip(vote_rlps) {
             let weight = final_chain
                 .pbft_dpos_eligible_vote_count(dpos_period, inspection.voter)
                 .ok()
@@ -98,7 +94,10 @@ impl PillarChainService {
                     inspection.vote_hash,
                 ));
             }
-            weighted.push(PillarVoteWeightedRlpPayload { vote_rlp, weight });
+            weighted.push(PillarVoteWeightedRlpPayload {
+                vote_rlp: payload.vote_rlp,
+                weight,
+            });
         }
         let applied = self
             .lock(true)?

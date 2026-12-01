@@ -51,7 +51,7 @@ fn pbft_execution_inputs_durable_prior_exclusion_wins_over_sidecar() -> Result<(
     f.raw_put(
         rustaxa_storage::Column::PeriodData,
         &1_u64.to_le_bytes(),
-        &InputFixture::period_data(&[a.clone()]),
+        &InputFixture::period_data(std::slice::from_ref(&a)),
     )?;
     let mut system = RlpStream::new_list(9);
     system

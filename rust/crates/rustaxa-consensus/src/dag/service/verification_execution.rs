@@ -144,11 +144,12 @@ impl DagServiceState {
             ));
         }
 
-        let tips = session.tips.clone();
-        let needs_tip_gas = report.dag_gas_limit == 0
-            || (tips.len() as u64).saturating_add(1) > report.pbft_gas_limit / report.dag_gas_limit;
-        let tip_gas_estimations = if needs_tip_gas {
-            self.verify_block_session_tip_gas_estimations(&tips)?
+        let tip_gas_estimations = if crate::dag::exceeds_pbft_dag_count(
+            session.tips.len() as u64,
+            report.dag_gas_limit,
+            report.pbft_gas_limit,
+        ) {
+            self.verify_block_session_tip_gas_estimations(&session.tips)?
         } else {
             Vec::new()
         };

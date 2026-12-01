@@ -424,3 +424,49 @@ fn runtime_from_storage_clears_stale_rows_at_restart_boundary() {
             .is_empty()
     );
 }
+
+#[test]
+fn restore_uses_latest_applicable_rule_and_preserves_rows_on_invalid_schedule() {
+    let storage = temp_storage("restore_schedule");
+    let row = runtime(5).process_period(fact(2)).current_block_stats_rlp;
+    storage
+        .metadata()
+        .write_block_rewards_stats(2, &row)
+        .unwrap();
+    let rules = vec![
+        RewardsFrequencyRule {
+            from_period: 2,
+            frequency: 5,
+        },
+        RewardsFrequencyRule {
+            from_period: 0,
+            frequency: 3,
+        },
+    ];
+    let restored =
+        rewards_stats_runtime_from_storage(&storage, runtime(5).config, rules.clone(), 3).unwrap();
+    assert_eq!(
+        restored.cached_stats_rlp(),
+        vec![RewardsStatsPeriodRlp {
+            period: 2,
+            data: row.clone()
+        }]
+    );
+
+    let mut invalid = rules;
+    invalid.sort_by_key(|rule| rule.from_period);
+    invalid.push(RewardsFrequencyRule {
+        from_period: 10,
+        frequency: 0,
+    });
+    assert_eq!(
+        rewards_stats_runtime_from_storage(&storage, runtime(5).config, invalid, 5)
+            .unwrap_err()
+            .to_string(),
+        "REWARDS_STATS_ZERO_FREQUENCY"
+    );
+    assert_eq!(
+        storage.metadata().block_rewards_stats_rlp().unwrap(),
+        vec![(2, row)]
+    );
+}

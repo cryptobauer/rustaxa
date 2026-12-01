@@ -1,4 +1,4 @@
-//! Shared PBFT test setup and behavior checks.
+//! Shared fixtures for DAG and transaction service tests.
 
 mod packing_fixture;
 mod restore;

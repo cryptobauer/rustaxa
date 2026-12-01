@@ -358,6 +358,8 @@ mod ffi {
         max_exponential_lambda_ms: u64,
         max_steps: u64,
         deadline_ms: u64,
+        block_propagation_min_ms: u32,
+        block_propagation_max_ms: u32,
         polling_interval_ms: u64,
         report_malicious_behaviour: bool,
         magnolia_activation_period: u64,

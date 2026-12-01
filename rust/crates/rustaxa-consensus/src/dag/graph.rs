@@ -153,19 +153,12 @@ impl DagGraph {
 
                 dfs.push((current, true));
 
-                let mut neighbors: Vec<H256> = self
-                    .vertices
-                    .get(&current)
-                    .into_iter()
-                    .flatten()
-                    .filter(|child| epoch_vertices.contains(child))
-                    .filter(|child| visited.insert(**child))
-                    .copied()
-                    .collect();
-                neighbors.sort();
-
-                for neighbor in neighbors {
-                    dfs.push((neighbor, false));
+                if let Some(children) = self.vertices.get(&current) {
+                    for child in children {
+                        if epoch_vertices.contains(child) && visited.insert(*child) {
+                            dfs.push((*child, false));
+                        }
+                    }
                 }
             }
         }

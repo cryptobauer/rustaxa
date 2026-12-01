@@ -31,9 +31,10 @@ use crate::final_chain_execution::{
     FinalChainExternalEvmPublicationAuditReport, FinalChainExternalEvmPublicationPlan,
     FinalChainExternalEvmPublicationReport, FinalChainExternalEvmRecoveryFact,
     FinalChainExternalEvmRewardsStatsUpdate, FinalChainExternalEvmStateCommitIntent,
-    FinalChainPreparedExternalEvmRewardsStatsPlan, external_evm_recovery_discard_request,
-    final_chain_external_evm_commit_decision_id, final_chain_external_evm_lifecycle_id,
-    final_chain_external_evm_publication_plan_id, validate_external_evm_recovery_fact,
+    FinalChainPreparedExternalEvmRewardsStatsPlan, add_bloom_value, encode_receipts_rlp,
+    external_evm_recovery_discard_request, final_chain_external_evm_commit_decision_id,
+    final_chain_external_evm_lifecycle_id, final_chain_external_evm_publication_plan_id,
+    ordered_root, u256_from_big_endian, validate_external_evm_recovery_fact,
 };
 use crate::rewards_stats::{
     FinalizedRewardsPeriodFact, RewardCertVoteFact, RewardDagBlockFact, RewardTransactionFact,
@@ -49,7 +50,6 @@ use ethereum_types::{H256, U256};
 use k256::ecdsa::VerifyingKey;
 use k256::elliptic_curve::{Group, PrimeField, sec1::ToEncodedPoint};
 use k256::{ProjectivePoint, Scalar};
-use keccak_hasher::KeccakHasher;
 use num_bigint::{BigInt, BigUint};
 use rlp::Rlp;
 use rustaxa_storage::{
@@ -76,7 +76,6 @@ use rustaxa_types::{
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 use std::sync::Mutex;
-use triehash::ordered_trie_root;
 
 use self::native_session::account::{
     CheckpointDposCallAccounts, DposAccountPort, transfer_dpos_contract_balance,

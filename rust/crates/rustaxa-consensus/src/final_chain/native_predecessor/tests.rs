@@ -249,7 +249,9 @@ fn unavailable(result: Result<NativePredecessorCapture<'_>>) -> NativePredecesso
     }
 }
 
-fn rows(store: &Storage) -> Vec<(String, Vec<(Vec<u8>, Vec<u8>)>)> {
+type ColumnRows = (String, Vec<(Vec<u8>, Vec<u8>)>);
+
+fn rows(store: &Storage) -> Vec<ColumnRows> {
     Column::all()
         .iter()
         .map(|column| {

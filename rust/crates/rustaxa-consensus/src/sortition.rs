@@ -142,7 +142,7 @@ impl SortitionConfig {
 
     /// Returns the midpoint of the configured efficiency target band.
     pub fn target_efficiency(self) -> u16 {
-        (self.dag_efficiency_targets.0 + self.dag_efficiency_targets.1) / 2
+        self.tuning_config().target_efficiency()
     }
 
     /// Returns the threshold tuning subset of this runtime configuration.
@@ -229,7 +229,9 @@ pub struct SortitionTuningConfig {
 impl SortitionTuningConfig {
     /// Returns the midpoint of the configured efficiency target band.
     pub fn target_efficiency(self) -> u16 {
-        (self.dag_efficiency_targets.0 + self.dag_efficiency_targets.1) / 2
+        self.dag_efficiency_targets
+            .0
+            .midpoint(self.dag_efficiency_targets.1)
     }
 }
 

@@ -29,6 +29,7 @@ use final_chain_support::{
 };
 mod dpos_threshold;
 mod finalization_support;
+mod network_vote_retry;
 mod sortition;
 mod vote_admission;
 mod vote_signing;
@@ -151,6 +152,7 @@ fn config(cacti_block: u64) -> PbftServiceConfig {
         max_exponential_lambda_ms: 60_000,
         max_steps: 13,
         deadline_ms: 1_000,
+        block_propagation_ms: None,
         polling_interval_ms: 100,
         report_malicious_behaviour: true,
         magnolia_activation_period: 0,

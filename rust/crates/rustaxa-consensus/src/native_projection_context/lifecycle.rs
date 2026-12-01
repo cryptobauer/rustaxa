@@ -1,6 +1,7 @@
 //! Folds authority-checked native events into ordered raw storage effects.
 
 use super::*;
+use rustaxa_types::concrete_state::ConcreteRead;
 
 #[derive(Default)]
 pub(crate) struct LifecycleTransactionRaw {
@@ -18,13 +19,26 @@ pub(crate) struct LifecycleErasedMutation {
     pub value: Vec<u8>,
 }
 
+/// At a phase boundary, the storage reader can classify a deleted row as absent,
+/// a tombstone, or present with empty bytes.
+fn same_persisted_value(left: &ConcreteRead<Vec<u8>>, right: &ConcreteRead<Vec<u8>>) -> bool {
+    match (left, right) {
+        (ConcreteRead::Present(a), ConcreteRead::Present(b)) => a == b,
+        (ConcreteRead::Present(v), ConcreteRead::Absent | ConcreteRead::Tombstone)
+        | (ConcreteRead::Absent | ConcreteRead::Tombstone, ConcreteRead::Present(v)) => {
+            v.is_empty()
+        }
+        _ => true,
+    }
+}
+
 /// Folds only authority-checked events. This does not change native replay state.
 pub(crate) fn fold_lifecycle_raw(
     context: &FinalChainNativeProjectionContext,
 ) -> Result<LifecycleRawFold> {
-    use rustaxa_types::concrete_state::ConcreteRead;
     let mut result = LifecycleRawFold::default();
-    let mut known: BTreeMap<RawIdentity, (Option<u32>, ConcreteRead<Vec<u8>>)> = BTreeMap::new();
+    // A mutation needs a read or a preceding write from the same invocation.
+    let mut known = BTreeMap::<RawIdentity, (Option<(u32, usize)>, ConcreteRead<Vec<u8>>)>::new();
     let mut next = 0usize;
     let mut previous_tx = None;
     for receipt in &context.lifecycle {
@@ -139,21 +153,10 @@ pub(crate) fn fold_lifecycle_raw(
                     for read in &call.raw_reads {
                         let key = (read.address, read.key);
                         if let Some((phase, prior)) = known.get(&key) {
-                            let consistent = if *phase == Some(tx) {
+                            let consistent = if phase.is_some_and(|(prior_tx, _)| prior_tx == tx) {
                                 prior == &read.value
                             } else {
-                                match (prior, &read.value) {
-                                    (ConcreteRead::Present(a), ConcreteRead::Present(b)) => a == b,
-                                    (
-                                        ConcreteRead::Present(v),
-                                        ConcreteRead::Absent | ConcreteRead::Tombstone,
-                                    )
-                                    | (
-                                        ConcreteRead::Absent | ConcreteRead::Tombstone,
-                                        ConcreteRead::Present(v),
-                                    ) => v.is_empty(),
-                                    _ => true,
-                                }
+                                same_persisted_value(prior, &read.value)
                             };
                             ensure!(
                                 consistent,
@@ -165,7 +168,7 @@ pub(crate) fn fold_lifecycle_raw(
                                 "FINAL_CHAIN_NATIVE_CONTEXT_RAW_READ_LINEAGE_MISMATCH"
                             );
                         }
-                        known.insert(key, (Some(tx), read.value.clone()));
+                        known.insert(key, (Some((tx, next)), read.value.clone()));
                     }
                     active = Some(next);
                 }
@@ -181,19 +184,12 @@ pub(crate) fn fold_lifecycle_raw(
                         *transaction == tx && call.request.id.sequence == *sequence,
                         "FINAL_CHAIN_NATIVE_LIFECYCLE_END_MISMATCH"
                     );
-                    let mut touched = BTreeSet::new();
                     for mutation in &call.raw_mutations {
                         let key = (mutation.address, mutation.key);
                         ensure!(
-                            (touched.contains(&key)
-                                || call
-                                    .raw_reads
-                                    .iter()
-                                    .any(|read| (read.address, read.key) == key))
-                                && known
-                                    .get(&key)
-                                    .is_some_and(|(phase, value)| *phase == Some(tx)
-                                        && value == &mutation.expected),
+                            known.get(&key).is_some_and(|(phase, value)| {
+                                *phase == Some((tx, index)) && value == &mutation.expected
+                            }),
                             "FINAL_CHAIN_NATIVE_CONTEXT_RAW_EXPECTED_MISMATCH"
                         );
                         if !delta.values.contains_key(&key)
@@ -213,10 +209,12 @@ pub(crate) fn fold_lifecycle_raw(
                             .entry(key)
                             .or_default()
                             .insert(*sequence, (ordinal, value.clone()));
-                        known.insert(key, (Some(tx), ConcreteRead::Present(value.clone())));
+                        known.insert(
+                            key,
+                            (Some((tx, index)), ConcreteRead::Present(value.clone())),
+                        );
                         delta.values.insert(key, value.clone());
                         result.final_values.insert(key, value);
-                        touched.insert(key);
                     }
                     next += 1;
                     observed += 1;
@@ -245,16 +243,8 @@ pub(crate) fn fold_lifecycle_raw(
     for read in &context.rewards.raw_reads {
         let key = (read.address, read.key);
         if let Some((_, prior)) = known.get(&key) {
-            let consistent = match (prior, &read.value) {
-                (ConcreteRead::Present(a), ConcreteRead::Present(b)) => a == b,
-                (ConcreteRead::Present(v), ConcreteRead::Absent | ConcreteRead::Tombstone)
-                | (ConcreteRead::Absent | ConcreteRead::Tombstone, ConcreteRead::Present(v)) => {
-                    v.is_empty()
-                }
-                _ => true,
-            };
             ensure!(
-                consistent,
+                same_persisted_value(prior, &read.value),
                 "FINAL_CHAIN_NATIVE_CONTEXT_RAW_READ_LINEAGE_MISMATCH"
             );
         } else if result.absent_accounts.contains(&read.address) {

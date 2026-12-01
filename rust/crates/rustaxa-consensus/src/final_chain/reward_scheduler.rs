@@ -21,9 +21,11 @@ fn scheduler_instance_successor(id: u64) -> Option<u64> {
 
 fn next_scheduler_instance() -> u64 {
     NEXT_REWARD_SCHEDULER_INSTANCE
-        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |id| {
-            scheduler_instance_successor(id)
-        })
+        .try_update(
+            Ordering::Relaxed,
+            Ordering::Relaxed,
+            scheduler_instance_successor,
+        )
         .unwrap_or_else(|_| panic!("reward scheduler instance identity exhausted"))
 }
 

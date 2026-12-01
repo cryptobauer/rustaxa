@@ -59,14 +59,14 @@ impl<'a> PreparedNativePredecessor<'a> {
     ) -> rustaxa_types::concrete_state::ConcreteStateIdentity {
         rustaxa_types::concrete_state::ConcreteStateIdentity {
             period: self.current.period,
-            state_root: self.current.header.state_root.0,
+            state_root: self.current.state_root,
         }
     }
 
     pub(crate) fn delayed_identity(&self) -> rustaxa_types::concrete_state::ConcreteStateIdentity {
         rustaxa_types::concrete_state::ConcreteStateIdentity {
             period: self.delayed.period,
-            state_root: self.delayed.header.state_root.0,
+            state_root: self.delayed.state_root,
         }
     }
 
@@ -146,7 +146,7 @@ impl<'a> PreparedNativePredecessor<'a> {
         }
         let committed = super::FinalChainExternalEvmCommittedStateDescriptor {
             period: self.current.period,
-            state_root: self.current.header.state_root.0,
+            state_root: self.current.state_root,
         };
         let selected = self.delayed_identity();
         let session = self.owner.native_session_from_captured_states(
@@ -209,11 +209,11 @@ impl<'a> PreparedNativePredecessor<'a> {
         }
         let committed = super::FinalChainExternalEvmCommittedStateDescriptor {
             period: self.current.period,
-            state_root: self.current.header.state_root.0,
+            state_root: self.current.state_root,
         };
         let delayed = rustaxa_types::concrete_state::ConcreteStateIdentity {
             period: self.delayed.period,
-            state_root: self.delayed.header.state_root.0,
+            state_root: self.delayed.state_root,
         };
         let session = self.owner.native_session_from_captured_states(
             request_id,
@@ -289,7 +289,7 @@ impl CapturedNativePredecessor {
 struct NativeSource {
     period: FinalChainBlockNumber,
     header_raw: Vec<u8>,
-    header: StoredFinalChainBlockHeader,
+    state_root: [u8; 32],
     native_raw: Vec<u8>,
     native: DposSnapshot,
 }
@@ -297,7 +297,7 @@ struct NativeSource {
 struct RawNativeSource {
     period: FinalChainBlockNumber,
     header_raw: Vec<u8>,
-    header: StoredFinalChainBlockHeader,
+    state_root: [u8; 32],
     native_raw: Vec<u8>,
 }
 
@@ -308,7 +308,7 @@ impl RawNativeSource {
         Ok(NativeSource {
             period: self.period,
             header_raw: self.header_raw,
-            header: self.header,
+            state_root: self.state_root,
             native_raw: self.native_raw,
             native,
         })
@@ -393,7 +393,7 @@ impl<'a> NativeSourceReader<'a> {
         Ok(SourceRead::Present(RawNativeSource {
             period,
             header_raw,
-            header,
+            state_root: header.state_root.0,
             native_raw,
         }))
     }

@@ -76,15 +76,8 @@ impl ConsensusApplicationRuntime {
                 signer,
             )?;
             let proposer = {
-                let __scope_arg_0_2 = proof;
-                let __scope_arg_0_1 = request;
-                let __scope_arg_0_0 = final_chain;
                 let _operation = self.composition.mutation()?;
-                pbft.complete_public_proposer_sortition(
-                    __scope_arg_0_0,
-                    __scope_arg_0_1,
-                    __scope_arg_0_2,
-                )
+                pbft.complete_public_proposer_sortition(final_chain, request, proof)
             }?;
             if proposer.accepted {
                 eligible.push(identity.wallet_index);
@@ -177,15 +170,8 @@ impl ConsensusApplicationRuntime {
                     let Some(signing) = {
                         self.composition
                             .require_execution_plan("prepare_state_vote_signing")?;
-                        let __scope_arg_0_2 = proof;
-                        let __scope_arg_0_1 = vrf;
-                        let __scope_arg_0_0 = final_chain;
                         let _operation = self.composition.mutation()?;
-                        pbft.prepare_state_vote_signing(
-                            __scope_arg_0_0,
-                            __scope_arg_0_1,
-                            __scope_arg_0_2,
-                        )
+                        pbft.prepare_state_vote_signing(final_chain, vrf, proof)
                     }?
                     else {
                         return Ok(None);

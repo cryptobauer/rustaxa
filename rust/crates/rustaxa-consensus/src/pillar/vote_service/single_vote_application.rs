@@ -282,6 +282,6 @@ impl PillarChainService {
         required_votes_period: u64,
     ) -> Result<PillarVoteWeightedBundlePreparePlan> {
         self.lock(true)?
-            .pbft_service_pillar_prepare_weighted_rlp_bundle(vote_rlps, required_votes_period)
+            .pbft_service_pillar_prepare_weighted_rlp_bundle(&vote_rlps, required_votes_period)
     }
 }

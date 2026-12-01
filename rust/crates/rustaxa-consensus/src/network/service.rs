@@ -343,7 +343,7 @@ pub(crate) struct ConsensusNetworkApi {
     pending_vote_bundles: HashMap<u64, PendingVoteBundle>,
     pending_pillar_vote_admissions: HashMap<u64, PendingPillarVoteAdmissionContext>,
     pending_egress: HashMap<u64, PendingNetworkEgress>,
-    outstanding_effects: HashMap<u64, NetworkEffect>,
+    outstanding_effects: HashMap<u64, effects::OutstandingEffect>,
     completed_dependency_status: HashMap<u64, bool>,
     pbft_sync: NetworkPbftSyncLifecycle,
 }

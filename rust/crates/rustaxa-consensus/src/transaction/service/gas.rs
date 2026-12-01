@@ -30,10 +30,10 @@ impl TransactionServiceState {
     /// Returns the runtime gas bid as selected by pool/proposal context.
     pub(crate) fn gas_price_bid(&self) -> [u8; 32] {
         self.gas_price_oracle
-            .configured_bid(
+            .configured_bid_with(|| {
                 self.queue
-                    .min_gas_price_for_block_inclusion(self.proposal_dag_gas_limit),
-            )
+                    .min_gas_price_for_block_inclusion(self.proposal_dag_gas_limit)
+            })
             .to_big_endian()
     }
 

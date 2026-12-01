@@ -1,4 +1,4 @@
-//! Shared PBFT test setup and behavior checks.
+//! DAG service fixtures for restoration and proposer and verifier sessions.
 
 mod proposer;
 mod proposer_retry;

@@ -46,20 +46,14 @@ impl ConsensusApplicationRuntime {
             )?;
             if let Some(commit) = commit {
                 {
-                    let __scope_arg_0_5 = commit.counters.rebroadcast_reward_votes;
-                    let __scope_arg_0_4 = commit.counters.broadcast_reward_votes;
-                    let __scope_arg_0_3 = commit.counters.rebroadcast_votes;
-                    let __scope_arg_0_2 = commit.counters.broadcast_votes;
-                    let __scope_arg_0_1 = live.round;
-                    let __scope_arg_0_0 = live.period;
                     let _operation = self.composition.mutation()?;
                     pbft.apply_broadcast_counters_if_epoch(
-                        __scope_arg_0_0,
-                        __scope_arg_0_1,
-                        __scope_arg_0_2,
-                        __scope_arg_0_3,
-                        __scope_arg_0_4,
-                        __scope_arg_0_5,
+                        live.period,
+                        live.round,
+                        commit.counters.broadcast_votes,
+                        commit.counters.rebroadcast_votes,
+                        commit.counters.broadcast_reward_votes,
+                        commit.counters.rebroadcast_reward_votes,
                     )
                 };
             }
@@ -126,15 +120,8 @@ impl ConsensusApplicationRuntime {
                 let Some(signing) = {
                     self.composition
                         .require_execution_plan("prepare_state_vote_signing")?;
-                    let __scope_arg_0_2 = proof;
-                    let __scope_arg_0_1 = vrf;
-                    let __scope_arg_0_0 = final_chain;
                     let _operation = self.composition.mutation()?;
-                    pbft.prepare_state_vote_signing(
-                        __scope_arg_0_0,
-                        __scope_arg_0_1,
-                        __scope_arg_0_2,
-                    )
+                    pbft.prepare_state_vote_signing(final_chain, vrf, proof)
                 }?
                 else {
                     continue;
@@ -146,21 +133,18 @@ impl ConsensusApplicationRuntime {
                     signer,
                 )?;
                 let generated = complete_pbft_vote_signing(signing, signature)?;
-                let resolved_submitters = RefCell::new(None);
+                let mut resolved_submitters = None;
                 let admission = {
                     self.composition
                         .require_execution_plan("admit_state_vote_with_slashing_resolver")?;
-                    let __scope_arg_0_2 = &generated;
-                    let __scope_arg_0_1 = &task;
-                    let __scope_arg_0_0 = final_chain;
                     let _operation = self.composition.mutation()?;
                     pbft.admit_state_vote_with_slashing_resolver(
-                        __scope_arg_0_0,
-                        __scope_arg_0_1,
-                        __scope_arg_0_2,
+                        final_chain,
+                        &task,
+                        &generated,
                         || {
                             let submitters = self.slashing_submitters(final_chain)?;
-                            resolved_submitters.replace(Some(submitters.clone()));
+                            resolved_submitters = Some(submitters.clone());
                             Ok(submitters)
                         },
                     )
@@ -171,8 +155,7 @@ impl ConsensusApplicationRuntime {
                     admission.transaction.persistence_error_code
                 );
                 if let Some(effect) = admission.slashing_transaction_effect.as_ref() {
-                    let submitters = resolved_submitters.borrow();
-                    let submitters = submitters.as_deref().ok_or_else(|| {
+                    let submitters = resolved_submitters.as_deref().ok_or_else(|| {
                         anyhow::anyhow!("CONSENSUS_RUNTIME_SLASHING_SUBMITTERS_MISSING")
                     })?;
                     self.execute_slashing_effect(
@@ -206,9 +189,8 @@ impl ConsensusApplicationRuntime {
             {
                 self.composition
                     .require_execution_plan("commit_state_vote_task")?;
-                let __scope_arg_0_0 = &task;
                 let _operation = self.composition.mutation()?;
-                pbft.commit_state_vote_task(__scope_arg_0_0)
+                pbft.commit_state_vote_task(&task)
             }?;
         }
 

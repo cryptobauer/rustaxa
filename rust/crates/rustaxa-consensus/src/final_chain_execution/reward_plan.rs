@@ -119,7 +119,6 @@ pub fn final_chain_execution_session_attach_external_evm_rewards_stats(
         session.error_code = "FINAL_CHAIN_EVM_REWARDS_STATS_UNEXPECTED".to_string();
         return rejected_external_evm_publication_plan(
             session.block_number,
-            &session.metadata,
             session.error_code.clone(),
         );
     }
@@ -128,7 +127,6 @@ pub fn final_chain_execution_session_attach_external_evm_rewards_stats(
         session.error_code = "FINAL_CHAIN_EVM_REWARDS_STATS_WITHOUT_PUBLICATION_PLAN".to_string();
         return rejected_external_evm_publication_plan(
             session.block_number,
-            &session.metadata,
             session.error_code.clone(),
         );
     };

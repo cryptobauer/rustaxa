@@ -17,7 +17,7 @@ use super::*;
 /// - This function does not read FinalChain state and does not mutate the
 ///   pillar-vote index.
 pub(super) fn inspect_pillar_vote_bundle_rlps(
-    votes: Vec<PillarVoteRlpPayload>,
+    votes: &[PillarVoteRlpPayload],
 ) -> Result<PillarVoteBundleInspectionPlan> {
     if votes.is_empty() {
         return Ok(PillarVoteBundleInspectionPlan {
@@ -95,21 +95,7 @@ fn plan_weighted_rlp_bundle(
                 });
             }
         };
-        let inspection = match inspect_pillar_vote_from_rlp(&vote.vote_rlp) {
-            Ok(inspection) => inspection,
-            Err(_) => {
-                return Ok(WeightedRlpBundlePlanWork {
-                    plan: WeightedRlpBundlePlan {
-                        status: PILLAR_VOTE_BUNDLE_STATUS_PREVALIDATION_FAILED,
-                        accepted_vote_hashes: Vec::new(),
-                        block_weight: 0,
-                        selected_weight: 0,
-                        first_bad_vote_hash: [0; 32],
-                    },
-                    votes_by_hash: HashMap::new(),
-                });
-            }
-        };
+        let inspection = crate::pillar::votes::inspect_pillar_vote(&decoded_vote);
         let vote_hash = inspection.vote_hash;
         if !inspection.signature_valid {
             return Ok(WeightedRlpBundlePlanWork {
@@ -174,7 +160,7 @@ fn plan_weighted_rlp_bundle(
 fn prepare_weighted_rlp_bundle(
     current_anchor: Option<crate::pillar::chain::PillarCurrentAnchor>,
     anchor_generation: u64,
-    vote_rlps: Vec<PillarVoteRlpPayload>,
+    vote_rlps: &[PillarVoteRlpPayload],
     required_votes_period: u64,
 ) -> Result<PillarVoteWeightedBundlePreparePlan> {
     let mut plan = PillarVoteWeightedBundlePreparePlan {
@@ -327,7 +313,7 @@ impl PillarChainState {
     /// planner is not a CXX contract.
     pub(super) fn pbft_service_pillar_prepare_weighted_rlp_bundle(
         &self,
-        vote_rlps: Vec<PillarVoteRlpPayload>,
+        vote_rlps: &[PillarVoteRlpPayload],
         required_votes_period: u64,
     ) -> Result<PillarVoteWeightedBundlePreparePlan> {
         let snapshot = self

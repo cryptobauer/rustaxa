@@ -45,7 +45,6 @@ impl ConsensusNetworkApi {
                 <= MAX_QUEUED_EGRESS_EFFECTS,
             "NETWORK_EGRESS_EFFECT_LIMIT"
         );
-        let effect_owner = pending.clone();
         match pending.payload {
             PendingNetworkEgressPayload::PbftVote {
                 vote_rlp,
@@ -56,22 +55,22 @@ impl ConsensusNetworkApi {
                 finalized_period,
             } => {
                 for peer in request.peers {
-                    let known = peer.known_probe_ids.into_iter().collect::<HashSet<_>>();
                     if peer.syncing
                         || peer.peer_id == pending.source_peer_id
-                        || (!pending.rebroadcast && known.contains(&0))
+                        || (!pending.rebroadcast && peer.known_probe_ids.contains(&0))
                     {
                         continue;
                     }
-                    let include_block =
-                        !block_rlp.is_empty() && (pending.rebroadcast || !known.contains(&1));
+                    let include_block = !block_rlp.is_empty()
+                        && (pending.rebroadcast || !peer.known_probe_ids.contains(&1));
                     let packet = encode_pbft_vote_egress_packet(
                         &vote_rlp,
                         include_block.then_some(block_rlp.as_slice()),
                         finalized_period,
                     );
                     let send_id = self.enqueue_exact_egress_send(
-                        &effect_owner,
+                        pending.transport_lane,
+                        pending.source_payload_id,
                         peer.peer_id,
                         NETWORK_PACKET_KIND_PBFT_VOTE,
                         packet,
@@ -82,7 +81,8 @@ impl ConsensusNetworkApi {
                         },
                     );
                     self.enqueue_egress_known_mark(
-                        &effect_owner,
+                        pending.transport_lane,
+                        pending.source_payload_id,
                         peer.peer_id,
                         send_id,
                         NETWORK_OBJECT_KIND_PBFT_VOTE,
@@ -90,7 +90,8 @@ impl ConsensusNetworkApi {
                     );
                     if include_block {
                         self.enqueue_egress_known_mark(
-                            &effect_owner,
+                            pending.transport_lane,
+                            pending.source_payload_id,
                             peer.peer_id,
                             send_id,
                             NETWORK_OBJECT_KIND_PBFT_BLOCK,
@@ -101,38 +102,37 @@ impl ConsensusNetworkApi {
             }
             PendingNetworkEgressPayload::PbftVotesBundle {
                 votes,
+                block_hash,
                 period,
                 round,
+                step,
             } => {
                 for peer in request.peers {
                     if peer.syncing || peer.peer_id == pending.source_peer_id {
                         continue;
                     }
-                    let known = peer.known_probe_ids.into_iter().collect::<HashSet<_>>();
-                    let selected = votes
-                        .iter()
-                        .enumerate()
-                        .filter(|(index, _)| {
-                            pending.rebroadcast || !known.contains(&(*index as u32))
-                        })
-                        .map(|(_, vote)| vote.clone())
-                        .collect::<Vec<_>>();
-                    for chunk in selected.chunks(MAX_VOTES_PER_BUNDLE_PACKET) {
-                        let Some(first) = chunk.first() else {
-                            continue;
-                        };
-                        let inspected = inspect_canonical_pbft_vote(&first.vote_rlp)?;
+                    let selected;
+                    let peer_votes = if pending.rebroadcast || peer.known_probe_ids.is_empty() {
+                        &votes[..]
+                    } else {
+                        let known: HashSet<_> = peer.known_probe_ids.into_iter().collect();
+                        selected = votes
+                            .iter()
+                            .enumerate()
+                            .filter(|(index, _)| !known.contains(&(*index as u32)))
+                            .map(|(_, vote)| vote.clone())
+                            .collect::<Vec<_>>();
+                        &selected
+                    };
+                    for chunk in peer_votes.chunks(MAX_VOTES_PER_BUNDLE_PACKET) {
                         let bundle = build_optimized_pbft_vote_bundle(
-                            chunk,
-                            inspected.block_hash,
-                            inspected.period,
-                            inspected.round,
-                            inspected.step,
+                            chunk, block_hash, period, round, step,
                         )?;
                         let mut packet = RlpStream::new_list(1);
                         packet.append_raw(&bundle.bundle_rlp, 1);
                         let send_id = self.enqueue_exact_egress_send(
-                            &effect_owner,
+                            pending.transport_lane,
+                            pending.source_payload_id,
                             peer.peer_id,
                             NETWORK_PACKET_KIND_PBFT_VOTES_BUNDLE,
                             packet.out().to_vec(),
@@ -144,7 +144,8 @@ impl ConsensusNetworkApi {
                         );
                         for vote in chunk {
                             self.enqueue_egress_known_mark(
-                                &effect_owner,
+                                pending.transport_lane,
+                                pending.source_payload_id,
                                 peer.peer_id,
                                 send_id,
                                 NETWORK_OBJECT_KIND_PBFT_VOTE,
@@ -153,7 +154,6 @@ impl ConsensusNetworkApi {
                         }
                     }
                 }
-                let _ = round;
             }
             PendingNetworkEgressPayload::PillarVote {
                 vote_rlp,
@@ -171,7 +171,8 @@ impl ConsensusNetworkApi {
                         continue;
                     }
                     let send_id = self.enqueue_exact_egress_send(
-                        &effect_owner,
+                        pending.transport_lane,
+                        pending.source_payload_id,
                         peer.peer_id,
                         NETWORK_PACKET_KIND_PILLAR_VOTE,
                         packet.clone(),
@@ -182,7 +183,8 @@ impl ConsensusNetworkApi {
                         },
                     );
                     self.enqueue_egress_known_mark(
-                        &effect_owner,
+                        pending.transport_lane,
+                        pending.source_payload_id,
                         peer.peer_id,
                         send_id,
                         NETWORK_OBJECT_KIND_PILLAR_VOTE,
@@ -215,7 +217,8 @@ impl ConsensusNetworkApi {
                     }
                     packet.append_raw(&block_rlp, 1);
                     let send_id = self.enqueue_exact_egress_send(
-                        &effect_owner,
+                        pending.transport_lane,
+                        pending.source_payload_id,
                         peer.peer_id,
                         NETWORK_PACKET_KIND_DAG_BLOCK,
                         packet.out().to_vec(),
@@ -226,7 +229,8 @@ impl ConsensusNetworkApi {
                         },
                     );
                     self.enqueue_egress_known_mark(
-                        &effect_owner,
+                        pending.transport_lane,
+                        pending.source_payload_id,
                         peer.peer_id,
                         send_id,
                         NETWORK_OBJECT_KIND_DAG_BLOCK,
@@ -234,7 +238,8 @@ impl ConsensusNetworkApi {
                     );
                     for (_, transaction) in selected_transactions {
                         self.enqueue_egress_known_mark(
-                            &effect_owner,
+                            pending.transport_lane,
+                            pending.source_payload_id,
                             peer.peer_id,
                             send_id,
                             NETWORK_OBJECT_KIND_TRANSACTION,
@@ -318,7 +323,7 @@ impl ConsensusNetworkApi {
             }
         }
         Ok(NetworkIngressDecision {
-            payload_id: effect_owner.source_payload_id,
+            payload_id: pending.source_payload_id,
             payload_accepted: true,
             routed: true,
             status: NETWORK_INGRESS_STATUS_ACCEPTED,
@@ -330,7 +335,8 @@ impl ConsensusNetworkApi {
 
     fn enqueue_exact_egress_send(
         &mut self,
-        pending: &PendingNetworkEgress,
+        transport_lane: u32,
+        source_payload_id: u64,
         peer_id: [u8; 64],
         packet_kind: u32,
         payload_bytes: Vec<u8>,
@@ -344,8 +350,8 @@ impl ConsensusNetworkApi {
 
         self.enqueue_effect(NetworkEffect {
             effect_id: 0,
-            source_payload_id: pending.source_payload_id,
-            transport_lane: pending.transport_lane,
+            source_payload_id,
+            transport_lane,
             kind: NETWORK_EFFECT_KIND_SEND_PACKET,
             peer_id,
             packet_kind,
@@ -363,7 +369,8 @@ impl ConsensusNetworkApi {
 
     fn enqueue_egress_known_mark(
         &mut self,
-        pending: &PendingNetworkEgress,
+        transport_lane: u32,
+        source_payload_id: u64,
         peer_id: [u8; 64],
         dependency_id: u64,
         object_kind: u8,
@@ -371,8 +378,8 @@ impl ConsensusNetworkApi {
     ) {
         self.enqueue_effect(NetworkEffect {
             effect_id: 0,
-            source_payload_id: pending.source_payload_id,
-            transport_lane: pending.transport_lane,
+            source_payload_id,
+            transport_lane,
             kind: NETWORK_EFFECT_KIND_MARK_PEER_KNOWN,
             peer_id,
             packet_kind: 0,

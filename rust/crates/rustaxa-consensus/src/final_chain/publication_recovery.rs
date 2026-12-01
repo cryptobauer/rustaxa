@@ -223,11 +223,11 @@ impl FinalChain {
             expected_concrete_marker_rlp: intent.concrete_marker_rlp.clone(),
             expected_concrete_provenance_rlp: intent.concrete_provenance_rlp.clone(),
             observed_concrete_provenance_rlp,
-            pending_concrete_marker_rlp: pending_concrete_marker_rlp.clone(),
+            pending_concrete_marker_rlp,
         };
         let recovery = validate_external_evm_recovery_fact(&recovery_fact);
         if recovery.status == FINAL_CHAIN_EVM_RECOVERY_DECISION_CLEAR_UNCOMMITTED {
-            if !pending_concrete_marker_rlp.is_empty() {
+            if !recovery_fact.pending_concrete_marker_rlp.is_empty() {
                 let discard = external_evm_recovery_discard_request(
                     &recovery_fact,
                     &recovery,
@@ -269,43 +269,11 @@ impl FinalChain {
                 ..Default::default()
             });
         }
-        if recovery.status == FINAL_CHAIN_EVM_RECOVERY_DECISION_ALREADY_PUBLISHED {
-            let scheduler_binding = reward_scheduler_publication_binding(&marker, state_api_epoch)?;
-            let mut scheduler = self
-                .reward_scheduler_runtime
-                .lock()
-                .map_err(|_| anyhow::anyhow!("final-chain reward scheduler lock poisoned"))?;
-            scheduler.validate_recovery_publication(state_api_epoch, scheduler_binding)?;
-            let report = self.publish_external_evm_publication_inner(
-                marker.plan.clone(),
-                FinalChainExternalEvmCommitDecision {
-                    request_id: marker.state_commit_intent.request_id,
-                    plan_id: marker.state_commit_intent.plan_id,
-                    decision_id: final_chain_external_evm_commit_decision_id(
-                        marker.state_commit_intent.request_id,
-                        marker.state_commit_intent.plan_id,
-                        marker.state_commit_intent.period,
-                        marker.state_commit_intent.publication_block_hash,
-                    ),
-                    period: marker.state_commit_intent.period,
-                    publication_block_hash: marker.state_commit_intent.publication_block_hash,
-                    status: FINAL_CHAIN_EVM_COMMIT_DECISION_READY_TO_PUBLISH,
-                    error_code: String::new(),
-                },
-                false,
-            )?;
-            if report.status != FINAL_CHAIN_EVM_PUBLICATION_STATUS_ALREADY_APPLIED
-                || !report.error_code.is_empty()
-            {
-                return Ok(report);
-            }
-            scheduler.install_recovered_publication(state_api_epoch, scheduler_binding)?;
-            self.storage
-                .final_chain()
-                .delete_external_evm_pending_publication()?;
-            return Ok(report);
-        }
-        if recovery.status != FINAL_CHAIN_EVM_RECOVERY_DECISION_READY_TO_PUBLISH {
+        let already_published =
+            recovery.status == FINAL_CHAIN_EVM_RECOVERY_DECISION_ALREADY_PUBLISHED;
+        if !already_published
+            && recovery.status != FINAL_CHAIN_EVM_RECOVERY_DECISION_READY_TO_PUBLISH
+        {
             return Ok(rejected_external_evm_publication_report(
                 &marker.plan,
                 recovery.error_code,
@@ -320,7 +288,7 @@ impl FinalChain {
         scheduler.validate_recovery_publication(state_api_epoch, scheduler_binding)?;
 
         let report = self.publish_external_evm_publication_inner(
-            marker.plan.clone(),
+            marker.plan,
             FinalChainExternalEvmCommitDecision {
                 request_id: marker.state_commit_intent.request_id,
                 plan_id: marker.state_commit_intent.plan_id,
@@ -337,12 +305,9 @@ impl FinalChain {
             },
             false,
         )?;
-        if matches!(
-            report.status,
-            FINAL_CHAIN_EVM_PUBLICATION_STATUS_APPLIED
-                | FINAL_CHAIN_EVM_PUBLICATION_STATUS_ALREADY_APPLIED
-        ) && report.error_code.is_empty()
-        {
+        let accepted = report.status == FINAL_CHAIN_EVM_PUBLICATION_STATUS_ALREADY_APPLIED
+            || (!already_published && report.status == FINAL_CHAIN_EVM_PUBLICATION_STATUS_APPLIED);
+        if accepted && report.error_code.is_empty() {
             scheduler.install_recovered_publication(state_api_epoch, scheduler_binding)?;
             self.storage
                 .final_chain()

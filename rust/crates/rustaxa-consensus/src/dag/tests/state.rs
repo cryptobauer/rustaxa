@@ -76,6 +76,25 @@ fn dag_manager_state_rebuild_from_snapshot_restores_state() {
 }
 
 #[test]
+fn snapshot_conflict_preserves_live_graph_and_frontier() {
+    let mut state = DagManagerState::new(h(1), 77).unwrap();
+    state.add_block(record(2, 1, &[], 1, 80)).unwrap();
+    let previous = state.clone();
+    let snapshot = DagManagerSnapshot {
+        anchor: h(5),
+        old_anchor: h(1),
+        anchor_level: 4,
+        period: 2,
+        max_level: 5,
+        dag_expiry_level: 0,
+        non_finalized_min_difficulty: 60,
+        non_finalized_blocks: vec![record(6, 5, &[], 5, 60), record(6, 5, &[], 5, 61)],
+    };
+    assert!(state.rebuild_from_snapshot(snapshot).is_err());
+    assert_eq!(state, previous);
+}
+
+#[test]
 fn dag_manager_state_set_finalized_order_updates_anchor_and_rebuilds_graphs() {
     let mut state = DagManagerState::new(h(1), 0).expect("state");
     state.add_block(record(2, 1, &[], 2, 100)).expect("add");

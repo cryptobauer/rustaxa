@@ -132,7 +132,11 @@ impl ConsensusQueryApi {
         }
         let transaction_index = transaction_index as u32;
         let regular_count = self.storage.transaction().count(block_number)?;
-        if u64::from(transaction_index) >= self.transaction_count_by_block_number(block_number)? {
+        let system_hashes = self.system_transaction_hashes(block_number)?;
+        let total_count = regular_count
+            .checked_add(system_hashes.len() as u64)
+            .context("CONSENSUS_QUERY_TRANSACTION_COUNT_OVERFLOW")?;
+        if u64::from(transaction_index) >= total_count {
             return Ok(TransactionView::default());
         }
         let (hash, source, is_system, transaction_rlp) =
@@ -154,8 +158,7 @@ impl ConsensusQueryApi {
             } else {
                 let system_position = usize::try_from(u64::from(transaction_index) - regular_count)
                     .context("CONSENSUS_QUERY_SYSTEM_TRANSACTION_INDEX")?;
-                let hash = *self
-                    .system_transaction_hashes(block_number)?
+                let hash = *system_hashes
                     .get(system_position)
                     .context("CONSENSUS_QUERY_SYSTEM_TRANSACTION_HASH_INDEX")?;
                 let Some(transaction_rlp) = self

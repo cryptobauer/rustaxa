@@ -10,14 +10,6 @@ pub(super) fn empty_receipts_rlp() -> Vec<u8> {
     rlp::RlpStream::new_list(0).out().to_vec()
 }
 
-pub(super) fn encode_receipts_rlp(receipts: &[Vec<u8>]) -> Vec<u8> {
-    let mut stream = rlp::RlpStream::new_list(receipts.len());
-    for receipt in receipts {
-        stream.append_raw(receipt, 1);
-    }
-    stream.out().to_vec()
-}
-
 pub(super) fn encode_native_receipts(receipts: &[NativeReceipt]) -> Vec<Vec<u8>> {
     receipts.iter().map(encode_receipt_rlp).collect()
 }
@@ -74,17 +66,4 @@ pub(super) fn log_bloom_contains(stored: &FinalChainLogBloom, query: &FinalChain
         .iter()
         .zip(query.as_ref())
         .all(|(stored, query)| stored & query == *query)
-}
-
-pub(super) fn add_bloom_value(bloom: &mut FinalChainLogBloom, value: &[u8]) {
-    use tiny_keccak::{Hasher, Keccak};
-
-    let mut hasher = Keccak::v256();
-    hasher.update(value);
-    let mut hash = [0u8; 32];
-    hasher.finalize(&mut hash);
-    for offset in [0usize, 2, 4] {
-        let index = (((hash[offset] as usize) << 8) | hash[offset + 1] as usize) & 2047;
-        bloom.as_mut_bytes()[255 - index / 8] |= 1 << (index % 8);
-    }
 }

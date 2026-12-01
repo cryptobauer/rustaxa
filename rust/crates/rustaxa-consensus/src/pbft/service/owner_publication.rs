@@ -105,17 +105,17 @@ impl PbftService {
             .checked_add(1)
             .context("PRODUCTION_PERIOD_OVERFLOW")?;
         let mut successor_manager = renew.then(|| manager.state.prepare_owner_period_successor());
-        if let Some(successor) = successor_manager.as_mut() {
-            if write.apply_dynamic_lambda_update {
-                let updated = successor.apply_committed_dynamic_lambda(
-                    write.rounds_count_dynamic_lambda,
-                    write.dynamic_lambda,
-                );
-                ensure!(
-                    updated.error_code.is_empty(),
-                    "PRODUCTION_PERIOD_LAMBDA_REJECTED"
-                );
-            }
+        if let Some(successor) = successor_manager.as_mut()
+            && write.apply_dynamic_lambda_update
+        {
+            let updated = successor.apply_committed_dynamic_lambda(
+                write.rounds_count_dynamic_lambda,
+                write.dynamic_lambda,
+            );
+            ensure!(
+                updated.error_code.is_empty(),
+                "PRODUCTION_PERIOD_LAMBDA_REJECTED"
+            );
         }
         let reset = successor_manager
             .as_ref()

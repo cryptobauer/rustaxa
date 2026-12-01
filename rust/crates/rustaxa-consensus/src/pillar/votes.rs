@@ -62,6 +62,10 @@ pub struct PillarVoteInspection {
 pub fn inspect_pillar_vote_from_rlp(vote_rlp: &[u8]) -> Result<PillarVoteInspection> {
     let vote = PillarVote::decode_rlp(vote_rlp)
         .context("could not decode PillarVote RLP for inspection")?;
+    Ok(inspect_pillar_vote(&vote))
+}
+
+pub(super) fn inspect_pillar_vote(vote: &PillarVote) -> PillarVoteInspection {
     let vote_hash = vote.hash(true);
     let (voter, signature_valid) = vote
         .recover_voter_address()
@@ -69,13 +73,13 @@ pub fn inspect_pillar_vote_from_rlp(vote_rlp: &[u8]) -> Result<PillarVoteInspect
         .map(|voter| (voter, true))
         .unwrap_or((H160::zero(), false));
 
-    Ok(PillarVoteInspection {
+    PillarVoteInspection {
         period: vote.period,
         block_hash: vote.block_hash,
         vote_hash,
         voter,
         signature_valid,
-    })
+    }
 }
 
 /// Hash-and-voter identity for a pillar vote before validator weight is known.
@@ -245,7 +249,7 @@ pub struct PillarVoteInsertOutcome {
 /// `votes` contains either all verified votes for the block or, when
 /// above-threshold selection is requested, the minimum deterministic prefix
 /// whose cumulative weight reaches the period threshold.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PillarVotesLookup {
     pub threshold_met: bool,
     pub block_weight: u64,
@@ -363,28 +367,26 @@ impl PillarVotes {
             )
         })?;
 
-        match period_votes.unique_voters.entry(vote.voter) {
-            Entry::Occupied(existing) if *existing.get() != vote.vote_hash => {
-                let block_weight = period_votes
-                    .block_votes
-                    .get(&block_hash)
-                    .map(|block_votes| block_votes.weight)
-                    .unwrap_or_default();
-                return Ok(PillarVoteInsertOutcome {
-                    accepted: false,
-                    duplicate: false,
-                    conflicting_vote_hash: Some(*existing.get()),
-                    block_weight,
-                });
-            }
-            Entry::Occupied(_) => {}
-            Entry::Vacant(entry) => {
-                entry.insert(vote.vote_hash);
-            }
+        let voter_slot = period_votes.unique_voters.entry(vote.voter);
+        if let Entry::Occupied(existing) = &voter_slot
+            && *existing.get() != vote.vote_hash
+        {
+            let block_weight = period_votes
+                .block_votes
+                .get(&block_hash)
+                .map(|block_votes| block_votes.weight)
+                .unwrap_or_default();
+            return Ok(PillarVoteInsertOutcome {
+                accepted: false,
+                duplicate: false,
+                conflicting_vote_hash: Some(*existing.get()),
+                block_weight,
+            });
         }
 
         let block_votes = period_votes.block_votes.entry(block_hash).or_default();
         if block_votes.votes.contains_key(&vote.vote_hash) {
+            voter_slot.or_insert(vote.vote_hash);
             return Ok(PillarVoteInsertOutcome {
                 accepted: true,
                 duplicate: true,
@@ -396,6 +398,7 @@ impl PillarVotes {
         block_votes.weight = block_votes.weight.checked_add(vote.weight).ok_or_else(|| {
             anyhow!("pillar vote weight overflow for period {period}, block {block_hash:#x}")
         })?;
+        voter_slot.or_insert(vote.vote_hash);
         block_votes.votes.insert(vote.vote_hash, vote);
 
         Ok(PillarVoteInsertOutcome {
@@ -446,7 +449,7 @@ impl PillarVotes {
         }
 
         let mut ranked_votes = block_votes.votes.values().collect::<Vec<_>>();
-        ranked_votes.sort_by_key(|vote| (Reverse(vote.weight), vote.vote_hash));
+        ranked_votes.sort_unstable_by_key(|vote| (Reverse(vote.weight), vote.vote_hash));
 
         let mut selected = Vec::with_capacity(ranked_votes.len());
         let mut selected_weight = 0u64;

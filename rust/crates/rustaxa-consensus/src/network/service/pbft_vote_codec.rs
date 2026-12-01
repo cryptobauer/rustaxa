@@ -35,13 +35,24 @@ pub(super) fn decode_pbft_vote_packet(packet_rlp: &[u8]) -> Result<DecodedPbftVo
 }
 
 pub(super) fn decode_pbft_votes_bundle_packet(packet_rlp: &[u8]) -> Result<Vec<Vec<u8>>> {
-    decode_pbft_votes_bundle_packet_with_limit(packet_rlp, MAX_VOTES_PER_BUNDLE_PACKET)
+    Ok(
+        decode_pbft_votes_bundle_packet_with_limit(packet_rlp, MAX_VOTES_PER_BUNDLE_PACKET)?
+            .vote_rlps,
+    )
+}
+
+pub(super) struct DecodedVoteBundle {
+    pub(super) block_hash: H256,
+    pub(super) period: u64,
+    pub(super) round: u64,
+    pub(super) step: u64,
+    pub(super) vote_rlps: Vec<Vec<u8>>,
 }
 
 pub(super) fn decode_pbft_votes_bundle_packet_with_limit(
     packet_rlp: &[u8],
     maximum_votes: usize,
-) -> Result<Vec<Vec<u8>>> {
+) -> Result<DecodedVoteBundle> {
     let bundle_rlp = decode_single_wrapped_packet(packet_rlp)
         .context("NETWORK_PBFT_VOTES_BUNDLE_PACKET_MALFORMED")?;
     let bundle = Rlp::new(&bundle_rlp);
@@ -64,7 +75,7 @@ pub(super) fn decode_pbft_votes_bundle_packet_with_limit(
         "NETWORK_PBFT_VOTES_BUNDLE_PACKET_SIZE_INVALID"
     );
 
-    (0..vote_count)
+    let vote_rlps = (0..vote_count)
         .map(|index| {
             let optimized = votes.at(index)?;
             ensure!(
@@ -86,7 +97,14 @@ pub(super) fn decode_pbft_votes_bundle_packet_with_limit(
             vote.append(&signature);
             Ok(vote.out().to_vec())
         })
-        .collect()
+        .collect::<Result<_>>()?;
+    Ok(DecodedVoteBundle {
+        block_hash,
+        period,
+        round,
+        step,
+        vote_rlps,
+    })
 }
 
 pub(super) fn encode_pbft_vote_egress_packet(

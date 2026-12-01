@@ -111,7 +111,10 @@ impl SortitionParamsManager {
                 )?;
                 manager.restore_finalized_period(Some(dag_efficiency))?;
             }
-            period += 1;
+            let Some(next_period) = period.checked_add(1) else {
+                break;
+            };
+            period = next_period;
         }
 
         manager.storage = Some(storage);

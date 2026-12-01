@@ -11,6 +11,18 @@ use rustaxa_types::GenesisValidatorMetadata;
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 
+pub(super) fn hex_decode(value: &str) -> Vec<u8> {
+    let (pairs, remainder) = value.as_bytes().as_chunks::<2>();
+    assert!(remainder.is_empty(), "fixture hex has an odd length");
+    pairs
+        .iter()
+        .map(|pair| {
+            u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16)
+                .expect("fixture contains hexadecimal bytes")
+        })
+        .collect()
+}
+
 const OWNER: [u8; 20] = [
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xbb,
 ];

@@ -27,7 +27,7 @@ pub struct PbftVoteReplayCache {
 pub(crate) struct PbftVoteReplayCheckpoint {
     vote_hash: H256,
     was_present: bool,
-    evicted: Vec<H256>,
+    evicted: Option<H256>,
 }
 
 impl PbftVoteReplayCache {
@@ -80,9 +80,9 @@ impl PbftVoteReplayCache {
     pub(crate) fn checkpoint_insert(&self, vote_hash: H256) -> PbftVoteReplayCheckpoint {
         let was_present = self.hashes.contains(&vote_hash);
         let evicted = if !was_present && self.hashes.len().saturating_add(1) > self.max_size {
-            self.expiration.front().copied().into_iter().collect()
+            self.expiration.front().copied()
         } else {
-            Vec::new()
+            None
         };
         PbftVoteReplayCheckpoint {
             vote_hash,
@@ -97,8 +97,10 @@ impl PbftVoteReplayCache {
             return;
         }
         self.hashes.remove(&checkpoint.vote_hash);
-        self.expiration.retain(|hash| *hash != checkpoint.vote_hash);
-        for hash in checkpoint.evicted.into_iter().rev() {
+        if self.expiration.back() == Some(&checkpoint.vote_hash) {
+            self.expiration.pop_back();
+        }
+        if let Some(hash) = checkpoint.evicted {
             self.hashes.insert(hash);
             self.expiration.push_front(hash);
         }

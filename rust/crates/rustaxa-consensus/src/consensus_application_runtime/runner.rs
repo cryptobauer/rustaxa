@@ -77,12 +77,13 @@ impl ConsensusApplicationRuntime {
             let _operation = self.composition.callback()?;
             process.now_millis()
         });
+        let addresses: Vec<_> = self
+            .signing_identities
+            .iter()
+            .map(|id| id.address)
+            .collect();
         'ticks: loop {
-            if {
-                let __scope_arg_0_0 = generation;
-                let _operation = self.composition.callback()?;
-                process.stop_requested(__scope_arg_0_0)
-            } {
+            if self.stop_requested(generation, process)? {
                 return Ok(ConsensusRunExit {
                     generation,
                     reason: ConsensusRunReason::Stopped,
@@ -131,20 +132,11 @@ impl ConsensusApplicationRuntime {
             let snapshot = pbft.manager_snapshot();
             timing.observe(snapshot.period, snapshot.round, now_ms);
             let network_sync_status = pbft.network_service().pbft_sync_status(now_ms)?;
-            let addresses: Vec<_> = self
-                .signing_identities
-                .iter()
-                .map(|id| id.address)
-                .collect();
-            let has_eligible_wallet = {
-                let __scope_arg_0_1 = &addresses;
-                let __scope_arg_0_0 = snapshot.period;
-                let _operation = self.composition.mutation()?;
-                final_chain.pbft_dpos_eligible_wallet_vote_counts(__scope_arg_0_0, __scope_arg_0_1)
-            }?
-            .is_some_and(|votes| votes.into_iter().any(|vote| vote.vote_count > 0));
-            let session_identity = {
-                let __scope_arg_0_0 = PbftManagerRuntimeTickFact {
+            let has_eligible_wallet = final_chain
+                .pbft_dpos_eligible_wallet_vote_counts(snapshot.period, &addresses)?
+                .is_some_and(|votes| votes.into_iter().any(|vote| vote.vote_count > 0));
+            let session_identity =
+                pbft.begin_owned_runtime_session(PbftManagerRuntimeTickFact {
                     tick_id,
                     state: snapshot.state,
                     period: snapshot.period,
@@ -154,10 +146,7 @@ impl ConsensusApplicationRuntime {
                     network_pbft_syncing: network_sync_status.active,
                     has_eligible_wallet,
                     polling_interval_ms: self.polling_interval_ms,
-                };
-                let _operation = self.composition.mutation()?;
-                pbft.begin_owned_runtime_session(__scope_arg_0_0)
-            }?;
+                })?;
             let session = RuntimeSessionGuard {
                 pbft,
                 composition: &self.composition,
@@ -171,20 +160,13 @@ impl ConsensusApplicationRuntime {
                     let _callback = self.composition.callback()?;
                     process.now_millis()
                 };
-                let mut action_scope = Some(self.composition.mutation()?);
-                if !action_scope
-                    .as_ref()
-                    .expect("action scope")
-                    .follows(session_generation)
-                {
+                let action_scope = self.composition.mutation()?;
+                if !action_scope.follows(session_generation) {
                     session.discard()?;
                     continue 'ticks;
                 }
-                let action_generation = action_scope.as_ref().expect("action scope").generation();
-                let step = {
-                    let _operation = self.composition.mutation()?;
-                    pbft.owned_runtime_session_next(&session.identity)
-                }?;
+                let action_generation = action_scope.generation();
+                let step = pbft.owned_runtime_session_next(&session.identity)?;
                 if step.complete || step.status == PbftManagerRuntimeStatus::Complete {
                     break;
                 }
@@ -196,21 +178,19 @@ impl ConsensusApplicationRuntime {
                 let action = step
                     .action
                     .ok_or_else(|| anyhow::anyhow!("CONSENSUS_RUNTIME_ACTION_MISSING"))?;
-                if !matches!(
+                let keep_scope = matches!(
                     action,
                     PbftManagerRuntimeAction::SleepIneligiblePollingInterval
                         | PbftManagerRuntimeAction::SleepUntilNextStep
                         | PbftManagerRuntimeAction::DelayCertifyPoll
                         | PbftManagerRuntimeAction::DelayFinishPoll
-                ) && !(matches!(self.composition, ApplicationComposition::Production(_))
+                ) || (production
                     && matches!(
                         action,
                         PbftManagerRuntimeAction::ProcessSyncedPbftBlocks
                             | PbftManagerRuntimeAction::TryPushCertVotesBlock
-                    ))
-                {
-                    drop(action_scope.take());
-                }
+                    ));
+                let mut action_scope = keep_scope.then_some(action_scope);
                 let mut waited_generation = None;
                 let mut has_new_round = false;
                 let mut new_round = 0;
@@ -290,9 +270,8 @@ impl ConsensusApplicationRuntime {
                                     "CONSENSUS_RUNTIME_RESET_TARGET_MISSING"
                                 );
                                 {
-                                    let __scope_arg_0_0 = step.target_round;
                                     let _operation = self.composition.mutation()?;
-                                    pbft.reset_consensus(__scope_arg_0_0)
+                                    pbft.reset_consensus(step.target_round)
                                 }?
                             }
                             PbftManagerRuntimeAction::TransitionToFilter => {
@@ -393,7 +372,7 @@ impl ConsensusApplicationRuntime {
                     }
                 };
                 let reported = {
-                    let __scope_arg_0_0 = PbftManagerRuntimeActionReport {
+                    let report = PbftManagerRuntimeActionReport {
                         cursor: step.cursor,
                         action,
                         success: true,
@@ -411,7 +390,7 @@ impl ConsensusApplicationRuntime {
                         continue 'ticks;
                     }
                     session_generation = _operation.generation();
-                    pbft.report_owned_runtime_session(&session.identity, __scope_arg_0_0)
+                    pbft.report_owned_runtime_session(&session.identity, report)
                 }?;
                 ensure!(
                     reported.status == PbftManagerRuntimeStatus::Active

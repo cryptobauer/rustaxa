@@ -3,6 +3,15 @@
 use super::*;
 
 impl ConsensusApplicationRuntime {
+    pub(super) fn stop_requested<P: ConsensusProcessPort>(
+        &self,
+        generation: u64,
+        process: &P,
+    ) -> Result<bool> {
+        let _operation = self.composition.callback()?;
+        Ok(process.stop_requested(generation))
+    }
+
     pub(super) fn wait_for<P: ConsensusProcessPort>(
         &self,
         generation: u64,
@@ -61,10 +70,6 @@ impl ConsensusApplicationRuntime {
         Ok(RuntimeWaitOutcome::Elapsed(Some(resumed.generation())))
     }
 
-    #[allow(
-        dead_code,
-        reason = "used by the pending native vote-action composition"
-    )]
     pub(super) fn sign_digest<S: ConsensusSigningPort>(
         &self,
         generation: u64,
@@ -82,14 +87,14 @@ impl ConsensusApplicationRuntime {
         );
         let id = self.next_effect(generation)?;
         let report = {
-            let __scope_arg_0_0 = &ConsensusSignRequest {
+            let request = &ConsensusSignRequest {
                 effect_id: id,
                 wallet_index,
                 digest,
             };
             self.composition
                 .callback()
-                .and_then(|_operation| signer.sign_digest(__scope_arg_0_0))
+                .and_then(|_operation| signer.sign_digest(request))
         }?;
         self.validate_report(id, report.effect_id)?;
         Self::checked_signature(report)
@@ -117,14 +122,14 @@ impl ConsensusApplicationRuntime {
     ) -> Result<Vec<u8>> {
         let id = self.next_effect(generation)?;
         let report = {
-            let __scope_arg_0_0 = &ConsensusVrfRequest {
+            let request = &ConsensusVrfRequest {
                 effect_id: id,
                 wallet_index,
                 message,
             };
             self.composition
                 .callback()
-                .and_then(|_operation| signer.prove_vrf(__scope_arg_0_0))
+                .and_then(|_operation| signer.prove_vrf(request))
         }?;
         self.validate_report(id, report.effect_id)?;
         Self::checked_vrf_report(report)
@@ -143,10 +148,6 @@ impl ConsensusApplicationRuntime {
         Ok(report.proof)
     }
 
-    #[allow(
-        dead_code,
-        reason = "used by the pending native vote-action composition"
-    )]
     pub(super) fn gossip_vote<T: ConsensusTransportPort>(
         &self,
         generation: u64,
@@ -157,7 +158,7 @@ impl ConsensusApplicationRuntime {
     ) -> Result<ConsensusTransportReport> {
         let id = self.next_effect(generation)?;
         let report = {
-            let __scope_arg_0_0 = &GossipVoteRequest {
+            let request = &GossipVoteRequest {
                 effect_id: id,
                 vote_rlp,
                 proposed_block_rlp,
@@ -165,7 +166,7 @@ impl ConsensusApplicationRuntime {
             };
             self.composition
                 .callback()
-                .and_then(|_operation| transport.gossip_vote(__scope_arg_0_0))
+                .and_then(|_operation| transport.gossip_vote(request))
         }?;
         self.validate_report(id, report.effect_id)?;
         Ok(report)

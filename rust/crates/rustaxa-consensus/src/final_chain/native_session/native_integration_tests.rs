@@ -1,18 +1,11 @@
 //! Native session checks over stored genesis and transaction inputs.
 use super::*;
+use crate::final_chain::native_session::tests::hex_decode;
 use serde_json::Value;
 use std::{cell::RefCell, path::PathBuf, sync::Arc};
 
 fn decode(value: &Value) -> Vec<u8> {
-    value
-        .as_str()
-        .unwrap()
-        .as_bytes()
-        .as_chunks::<2>()
-        .0
-        .iter()
-        .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap())
-        .collect()
+    hex_decode(value.as_str().unwrap())
 }
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()

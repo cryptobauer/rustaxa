@@ -23,19 +23,26 @@ impl RewardsStatsRuntime {
             bail!("REWARDS_STATS_ZERO_FREQUENCY");
         }
 
-        let mut cached_stats = BTreeMap::new();
-        for stat in persisted_stats {
+        Self {
+            config,
+            frequency_rules,
+            cached_stats: BTreeMap::new(),
+        }
+        .with_persisted_stats(persisted_stats)
+    }
+
+    /// Restores validated nonempty interval rows into a newly constructed runtime.
+    pub(crate) fn with_persisted_stats(
+        mut self,
+        rows: impl IntoIterator<Item = RewardsStatsPeriodRlp>,
+    ) -> Result<Self> {
+        for stat in rows {
             if stat.data.is_empty() {
                 bail!("REWARDS_STATS_EMPTY_PERSISTED_RLP");
             }
-            cached_stats.insert(stat.period, stat.data);
+            self.cached_stats.insert(stat.period, stat.data);
         }
-
-        Ok(Self {
-            config,
-            frequency_rules,
-            cached_stats,
-        })
+        Ok(self)
     }
 
     /// Processes one finalized period and returns the reward-stat cache and
@@ -114,8 +121,7 @@ impl RewardsStatsRuntime {
     /// The method mirrors `rewards::Stats::clear`: frequency-one periods do not
     /// hold cache state, and non-boundary periods leave the cache intact.
     pub fn clear_committed(&mut self, current_period: u64) {
-        let frequency = self.rewards_distribution_frequency(current_period);
-        if frequency > 1 && current_period.is_multiple_of(u64::from(frequency)) {
+        if self.is_distribution_boundary(current_period) {
             self.cached_stats.clear();
         }
     }
@@ -192,6 +198,12 @@ impl RewardsStatsRuntime {
         })
     }
 
+    /// Returns whether the active interval ends at this period and its cache can be cleared.
+    pub(crate) fn is_distribution_boundary(&self, period: u64) -> bool {
+        let frequency = self.rewards_distribution_frequency(period);
+        frequency > 1 && period.is_multiple_of(u64::from(frequency))
+    }
+
     pub(super) fn rewards_distribution_frequency(&self, period: u64) -> u32 {
         self.frequency_rules
             .iter()
@@ -218,9 +230,7 @@ impl RewardsStatsRuntime {
 
         let include_fees = fact.period >= self.config.magnolia_period;
         let mut fee_by_tx = BTreeMap::<H256, DposTokenAmount>::new();
-        let mut block_tx_hashes = BTreeSet::<H256>::new();
         for tx in &fact.transactions {
-            block_tx_hashes.insert(tx.hash);
             let fee = if include_fees {
                 tx.gas_price
                     .checked_mul(U256::from(tx.gas_used))
@@ -234,12 +244,7 @@ impl RewardsStatsRuntime {
         if fact.period >= self.config.aspen_part_one_period {
             Self::process_dag_blocks_aspen(&mut stats, &fact.dag_blocks, &mut fee_by_tx)?;
         } else {
-            Self::process_dag_blocks(
-                &mut stats,
-                &fact.dag_blocks,
-                &block_tx_hashes,
-                &mut fee_by_tx,
-            )?;
+            Self::process_dag_blocks(&mut stats, &fact.dag_blocks, &mut fee_by_tx)?;
         }
 
         for vote in fact.cert_votes {
@@ -252,15 +257,11 @@ impl RewardsStatsRuntime {
     fn process_dag_blocks(
         stats: &mut BlockStats,
         dag_blocks: &[RewardDagBlockFact],
-        block_tx_hashes: &BTreeSet<H256>,
         fee_by_tx: &mut BTreeMap<H256, DposTokenAmount>,
     ) -> Result<()> {
         for dag_block in dag_blocks {
             let mut has_unique_transactions = false;
             for tx_hash in &dag_block.transaction_hashes {
-                if !block_tx_hashes.contains(tx_hash) {
-                    continue;
-                }
                 if Self::add_transaction(stats, *tx_hash, dag_block.author, fee_by_tx)? {
                     has_unique_transactions = true;
                 }

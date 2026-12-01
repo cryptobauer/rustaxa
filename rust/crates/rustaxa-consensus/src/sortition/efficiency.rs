@@ -20,7 +20,8 @@ pub fn calculate_dag_efficiency(
         return Ok(HUNDRED_PERCENT);
     }
 
-    Ok(((unique_transactions * HUNDRED_PERCENT as usize) / total_dag_transaction_refs) as u16)
+    Ok((unique_transactions as u128 * u128::from(HUNDRED_PERCENT)
+        / total_dag_transaction_refs as u128) as u16)
 }
 
 /// Decodes the narrow sortition fact view from canonical period-data RLP.

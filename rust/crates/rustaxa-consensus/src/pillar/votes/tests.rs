@@ -370,6 +370,21 @@ fn duplicate_vote_hash_is_accepted_without_recount() {
 }
 
 #[test]
+fn duplicate_verified_hash_records_the_supplied_voter_without_recounting() {
+    let mut votes = PillarVotes::new();
+    votes.initialize_period_data(12, 1);
+    votes.add_verified_vote(vote(12, 100, 1, 9, 6)).unwrap();
+    let duplicate = votes.add_verified_vote(vote(12, 100, 2, 9, 6)).unwrap();
+    assert!(duplicate.duplicate);
+    assert_eq!(duplicate.block_weight, 6);
+    let conflict = votes.add_verified_vote(vote(12, 101, 2, 10, 6)).unwrap();
+    assert_eq!(
+        conflict.conflicting_vote_hash,
+        Some(H256::from_low_u64_be(9))
+    );
+}
+
+#[test]
 fn same_voter_different_hash_is_rejected_without_mutation() {
     let mut votes = PillarVotes::new();
     votes.initialize_period_data(13, 1);
@@ -541,4 +556,7 @@ fn weight_overflow_is_an_explicit_error() {
         .unwrap();
 
     assert!(votes.add_verified_vote(vote(24, 100, 2, 52, 1)).is_err());
+    let retry = votes.add_verified_vote(vote(24, 101, 2, 53, 1)).unwrap();
+    assert!(retry.accepted);
+    assert_eq!(retry.block_weight, 1);
 }

@@ -107,9 +107,7 @@ impl PbftVoteAdmissionRuntime {
             replay: validation
                 .mark_validated_replay
                 .then(|| self.replay_cache.checkpoint_insert(validation.vote_hash)),
-            round: self
-                .verified_votes
-                .checkpoint_round(validation.period, validation.round),
+            vote: self.verified_votes.checkpoint_vote(validation.into()),
             vote_hash: validation.vote_hash,
             previous_payload: self.payloads.get(&validation.vote_hash).cloned(),
         }
@@ -119,7 +117,7 @@ impl PbftVoteAdmissionRuntime {
         if let Some(replay) = checkpoint.replay {
             self.replay_cache.restore_insert(replay);
         }
-        self.verified_votes.restore_round(checkpoint.round);
+        self.verified_votes.restore_vote(checkpoint.vote);
         if let Some(payload) = checkpoint.previous_payload {
             self.payloads.insert(checkpoint.vote_hash, payload);
         } else {
@@ -130,7 +128,7 @@ impl PbftVoteAdmissionRuntime {
     /// Admits and durably publishes one vote as a single runtime transaction.
     ///
     /// The runtime checkpoints only the replay insertion/eviction delta, the
-    /// touched period/round, and the incoming hash's previous payload. It then
+    /// affected index entries, and the previous payload for this hash. It then
     /// executes normal admission, derives one existing vote-progress batch, and
     /// invokes `persist` only when durable effects exist. Applied and no-write
     /// transitions remain published. Rejected or operationally failed
@@ -365,35 +363,28 @@ impl PbftVoteAdmissionRuntime {
             .add_verified_vote(vote, context.two_t_plus_one_threshold)?;
 
         let execution = session.report_verified_vote_add(add_outcome);
-        let mut retained_storage_vote = None;
-        if add_outcome.inserted {
+        let (retained_storage_vote, slashing_payloads) = if add_outcome.inserted {
             self.payloads.insert(
                 fact.identity.vote_hash,
                 PbftVoteRuntimePayload {
-                    slashing: slashing_vote.clone(),
+                    slashing: slashing_vote,
                     weighted: storage_vote.clone(),
                 },
             );
-            retained_storage_vote = Some(storage_vote);
-        }
-
-        let slashing_payloads = if let Some(conflicting_vote_hash) =
-            add_outcome.conflicting_vote_hash
-        {
-            let conflicting = self
-                    .slashing_payload(conflicting_vote_hash)
-                    .cloned()
-                    .ok_or_else(|| {
-                        anyhow!(
-                            "PBFT vote runtime missing slashing payload for conflicting vote {conflicting_vote_hash:#x}"
-                        )
-                    })?;
-            Some(PbftVoteRuntimeSlashingPayloads {
-                incoming: slashing_vote,
-                conflicting,
-            })
+            (Some(storage_vote), None)
+        } else if let Some(hash) = add_outcome.conflicting_vote_hash {
+            let conflicting = self.slashing_payload(hash).cloned().ok_or_else(|| {
+                anyhow!("PBFT vote runtime missing slashing payload for conflicting vote {hash:#x}")
+            })?;
+            (
+                None,
+                Some(PbftVoteRuntimeSlashingPayloads {
+                    incoming: slashing_vote,
+                    conflicting,
+                }),
+            )
         } else {
-            None
+            (None, None)
         };
 
         let two_t_plus_one_bundle = if execution
@@ -459,8 +450,6 @@ impl PbftVoteAdmissionRuntime {
     /// API still returns live `PbftVote` pointers.
     #[must_use]
     pub fn inserted_votes_with_weight(&self, vote: &VerifiedVote) -> Option<VotesWithWeight> {
-        self.verified_votes
-            .get_step_votes(vote.period, vote.round, vote.step)?;
         self.verified_votes
             .votes_with_weight(vote.period, vote.round, vote.step, vote.block_hash)
     }

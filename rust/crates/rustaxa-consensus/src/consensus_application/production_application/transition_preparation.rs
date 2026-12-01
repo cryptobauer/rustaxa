@@ -185,7 +185,7 @@ impl TransitionPolicy {
             committee_size: config.consensus.pbft.committee_size,
             number_of_proposers: config.consensus.pbft.number_of_proposers,
             epoch: NEXT_EPOCH
-                .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1))
+                .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1))
                 .map_err(|_| unavailable("epoch exhausted"))?,
         })
     }

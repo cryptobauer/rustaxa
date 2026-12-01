@@ -31,6 +31,32 @@ fn orders_by_account_nonce_before_later_higher_price() {
 }
 
 #[test]
+fn maximum_inclusion_price_wraps_like_the_legacy_bid() {
+    let mut queue = TransactionQueue::new(100);
+    let mut candidate = entry(1, 1, 0, 1);
+    candidate.gas_price = U256::MAX;
+    queue.insert(candidate, true).unwrap();
+    assert_eq!(queue.min_gas_price_for_block_inclusion(100), U256::zero());
+}
+
+#[test]
+fn equal_prices_use_sender_order_after_advancing_a_nonce() {
+    let mut queue = TransactionQueue::new(100);
+    queue.insert(entry(2, 1, 5, 1), true).unwrap();
+    queue.insert(entry(1, 2, 5, 2), true).unwrap();
+    queue.insert(entry(1, 1, 5, 3), true).unwrap();
+
+    assert_eq!(
+        queue.ordered_hashes(3),
+        [
+            H256::from([3; 32]),
+            H256::from([2; 32]),
+            H256::from([1; 32])
+        ]
+    );
+}
+
+#[test]
 fn replaces_same_sender_nonce_with_higher_gas_price() {
     let mut queue = TransactionQueue::new(100);
     queue.insert(entry(1, 1, 1, 1), true).unwrap();

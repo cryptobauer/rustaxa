@@ -52,7 +52,7 @@ use crate::pbft_vote_validation::{
 use crate::verified_votes::{
     AddVerifiedVoteOutcome, DetermineNewRoundOutcome as ConsensusDetermineNewRoundOutcome,
     RoundMarkerSnapshot, TwoTPlusOneSnapshotEntry, TwoTPlusOneVotedBlockType, VerifiedVote,
-    VerifiedVotes, VerifiedVotesCleanupPlan, VerifiedVotesRoundCheckpoint, VotesWithWeight,
+    VerifiedVoteCheckpoint, VerifiedVotes, VerifiedVotesCleanupPlan, VotesWithWeight,
 };
 
 mod admission;
@@ -71,12 +71,6 @@ pub use admission_result::{
     PbftVoteRuntimeAdmissionOutcome, PbftVoteRuntimeBundle, PbftVoteRuntimePayload,
     PbftVoteRuntimeReplayOutcome, PbftVoteRuntimeSlashingPayloads,
 };
-use bundle_types::{
-    PBFT_OPTIMIZED_BUNDLE_EMPTY_REQUEST, PBFT_OPTIMIZED_BUNDLE_MAPPING_MISMATCH,
-    PBFT_OPTIMIZED_BUNDLE_MISSING_PAYLOAD, PBFT_OPTIMIZED_BUNDLE_NOT_FOUND,
-    PBFT_OPTIMIZED_BUNDLE_PAYLOAD_DECODE_ERROR, PBFT_OPTIMIZED_BUNDLE_PAYLOAD_METADATA_MISMATCH,
-    PBFT_OPTIMIZED_BUNDLE_READY,
-};
 pub use bundle_types::{
     PbftNextVotesBundleEgressPayloads, PbftNextVotesBundleEgressPlan,
     PbftOptimizedVoteBundleBuildRequest, PbftOptimizedVoteBundleBuildResult,
@@ -94,7 +88,7 @@ pub use reward_types::{
 
 struct PbftVoteAdmissionCheckpoint {
     replay: Option<PbftVoteReplayCheckpoint>,
-    round: VerifiedVotesRoundCheckpoint,
+    vote: VerifiedVoteCheckpoint,
     vote_hash: H256,
     previous_payload: Option<PbftVoteRuntimePayload>,
 }

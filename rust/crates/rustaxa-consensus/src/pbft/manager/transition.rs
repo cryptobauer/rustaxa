@@ -139,6 +139,14 @@ fn validate_transition_fact(fact: &PbftManagerTransitionFact) -> Option<&'static
 /// the plan as an executor by persisting fields, updating live compatibility
 /// state, clearing sidecars, and setting timestamps.
 pub fn plan_pbft_manager_transition(fact: PbftManagerTransitionFact) -> PbftManagerTransitionPlan {
+    let deadline_ms = fact.deadline_ms;
+    plan_with_deadline(fact, |_| deadline_ms)
+}
+
+pub(super) fn plan_with_deadline(
+    fact: PbftManagerTransitionFact,
+    finish_deadline_ms: impl FnOnce(u64) -> u64,
+) -> PbftManagerTransitionPlan {
     if let Some(error) = validate_transition_fact(&fact) {
         let status = if fact.kind == PbftManagerTransitionKind::Unknown {
             PbftManagerTransitionStatus::InvalidKind
@@ -215,7 +223,7 @@ pub fn plan_pbft_manager_transition(fact: PbftManagerTransitionFact) -> PbftMana
                 fact.round,
                 new_step,
                 lambda,
-                fact.deadline_ms,
+                finish_deadline_ms(lambda),
             )
         }
         PbftManagerTransitionKind::ToFinishPolling => {

@@ -85,10 +85,7 @@ pub struct PbftFinalChainDposAddressVoteFact {
 impl PbftFinalChainDposAddressVoteFact {
     /// Derives eligibility from a ready nonzero vote count.
     pub const fn is_eligible(&self) -> bool {
-        match &self.status {
-            PbftFinalChainFact::Ready(vote_count) => *vote_count > 0,
-            PbftFinalChainFact::Unavailable { .. } => false,
-        }
+        self.vote_count() > 0
     }
 
     /// Projects the ready vote count or the legacy compatibility zero sentinel.
@@ -155,10 +152,7 @@ pub struct PbftFinalChainDposWalletEligibilityFacts {
 impl PbftFinalChainDposWalletEligibilityFacts {
     /// Derives eligibility from a ready nonzero vote count.
     pub const fn is_eligible(&self) -> bool {
-        match &self.status {
-            PbftFinalChainFact::Ready(vote_count) => *vote_count > 0,
-            PbftFinalChainFact::Unavailable { .. } => false,
-        }
+        self.vote_count() > 0
     }
 
     /// Projects the ready vote count or the legacy compatibility zero sentinel.

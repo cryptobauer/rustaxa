@@ -46,14 +46,14 @@ impl ConsensusApplicationRuntime {
             }
             let effect_id = self.next_effect(generation)?;
             let report = {
-                let __scope_arg_0_0 = &GossipVoteBundleRequest {
+                let request = &GossipVoteBundleRequest {
                     effect_id,
                     votes_bundle_rlp: bundle,
                     rebroadcast: false,
                 };
                 self.composition
                     .callback()
-                    .and_then(|_operation| transport.gossip_vote_bundle(__scope_arg_0_0))
+                    .and_then(|_operation| transport.gossip_vote_bundle(request))
             }?;
             self.validate_report(effect_id, report.effect_id)?;
             ensure!(
@@ -93,13 +93,11 @@ impl ConsensusApplicationRuntime {
             let production = owner_write.is_some();
             let selected_candidates = if publish_selected_block {
                 let policy = {
-                    let __scope_arg_0_1 = ethereum_types::H256::zero();
-                    let __scope_arg_0_0 = live.period;
                     let _operation = self.composition.mutation()?;
-                    pbft.value_proposal_admission_request(__scope_arg_0_0, __scope_arg_0_1)
+                    pbft.value_proposal_admission_request(live.period, ethereum_types::H256::zero())
                 };
                 let selection = {
-                    let __scope_arg_0_2 = PbftLocalProposalSelectionRequest {
+                    let selection = PbftLocalProposalSelectionRequest {
                         candidates: candidates
                             .iter()
                             .map(|candidate| PbftLocalProposalCandidate {
@@ -113,14 +111,8 @@ impl ConsensusApplicationRuntime {
                         extra_data_required: policy.extra_data_required,
                         pillar_block_required: policy.pillar_block_required,
                     };
-                    let __scope_arg_0_1 = dag_transaction;
-                    let __scope_arg_0_0 = final_chain;
                     let _operation = self.composition.mutation()?;
-                    pbft.select_local_proposal_candidate(
-                        __scope_arg_0_0,
-                        __scope_arg_0_1,
-                        __scope_arg_0_2,
-                    )
+                    pbft.select_local_proposal_candidate(final_chain, dag_transaction, selection)
                 }?;
                 if !selection.selected {
                     Vec::new()
@@ -153,24 +145,21 @@ impl ConsensusApplicationRuntime {
                 {
                     if publish_selected_block {
                         {
-                            let __scope_arg_0_0 = block_rlp.clone();
+                            let block_rlp = block_rlp.clone();
                             let _operation = self.composition.mutation()?;
-                            pbft.publish_proposed_block_effect(__scope_arg_0_0)
+                            pbft.publish_proposed_block_effect(block_rlp)
                         }?;
                     }
-                    let resolved_submitters = RefCell::new(None);
+                    let mut resolved_submitters = None;
                     let admission = {
-                        let __scope_arg_0_2 = &generated;
-                        let __scope_arg_0_1 = &task;
-                        let __scope_arg_0_0 = final_chain;
                         let _operation = self.composition.mutation()?;
                         pbft.admit_state_vote_with_slashing_resolver(
-                            __scope_arg_0_0,
-                            __scope_arg_0_1,
-                            __scope_arg_0_2,
+                            final_chain,
+                            &task,
+                            &generated,
                             || {
                                 let submitters = self.slashing_submitters(final_chain)?;
-                                resolved_submitters.replace(Some(submitters.clone()));
+                                resolved_submitters = Some(submitters.clone());
                                 Ok(submitters)
                             },
                         )
@@ -183,8 +172,7 @@ impl ConsensusApplicationRuntime {
                     if let Some(effect) = admission.slashing_transaction_effect.as_ref() {
                         self.composition
                             .require_execution_plan("split slashing signing and submission")?;
-                        let submitters = resolved_submitters.borrow();
-                        let submitters = submitters.as_deref().ok_or_else(|| {
+                        let submitters = resolved_submitters.as_deref().ok_or_else(|| {
                             anyhow::anyhow!("CONSENSUS_RUNTIME_SLASHING_SUBMITTERS_MISSING")
                         })?;
                         self.execute_slashing_effect(

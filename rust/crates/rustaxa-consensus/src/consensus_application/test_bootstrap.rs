@@ -108,6 +108,7 @@ pub(super) fn deterministic_test_config() -> ConsensusApplicationConfig {
             max_exponential_lambda_ms: 60_000,
             max_steps: 13,
             deadline_ms: 1_000,
+            block_propagation_ms: None,
             polling_interval_ms: 100,
             report_malicious_behaviour: true,
             magnolia_activation_period: 0,

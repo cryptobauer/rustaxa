@@ -132,26 +132,26 @@ fn write_mapped_pbft_block(storage: &Storage, embedded_period: u64, mapped_perio
 }
 
 fn validation(vote_rlp: &[u8]) -> PbftCanonicalVoteValidation {
-    validate_canonical_pbft_vote(
-        vote_rlp,
-        PbftVoteValidationExternalFacts {
-            voter_dpos_ready: true,
-            voter_dpos_vote_count: 40,
-            total_dpos_ready: true,
-            total_dpos_vote_count: 100,
-            future_dpos_state: false,
-            unknown_error: false,
-            vrf_key_ready: true,
-            has_vrf_key: true,
-            vrf_public_key: vrf::public_key_from_secret(&VRF_SECRET).unwrap(),
-            strict_vrf: true,
-            committee_size: 100,
-            number_of_proposers: 20,
-            has_preverified_weight: false,
-            preverified_weight: 0,
-        },
-    )
-    .unwrap()
+    validate_canonical_pbft_vote(vote_rlp, validation_facts()).unwrap()
+}
+
+fn validation_facts() -> PbftVoteValidationExternalFacts {
+    PbftVoteValidationExternalFacts {
+        voter_dpos_ready: true,
+        voter_dpos_vote_count: 40,
+        total_dpos_ready: true,
+        total_dpos_vote_count: 100,
+        future_dpos_state: false,
+        unknown_error: false,
+        vrf_key_ready: true,
+        has_vrf_key: true,
+        vrf_public_key: vrf::public_key_from_secret(&VRF_SECRET).unwrap(),
+        strict_vrf: true,
+        committee_size: 100,
+        number_of_proposers: 20,
+        has_preverified_weight: false,
+        preverified_weight: 0,
+    }
 }
 
 fn flags() -> PbftVoteEventFactFlags {

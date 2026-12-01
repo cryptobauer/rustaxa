@@ -2,6 +2,8 @@
 
 use super::*;
 
+type ColumnRows = (String, Vec<(Vec<u8>, Vec<u8>)>);
+
 pub(super) struct InputFixture {
     pub(super) path: PathBuf,
     pub(super) storage: Arc<Storage>,
@@ -119,7 +121,7 @@ impl InputFixture {
             maximum_transactions: 128,
         }
     }
-    fn rows(storage: &Storage) -> Result<Vec<(String, Vec<(Vec<u8>, Vec<u8>)>)>> {
+    fn rows(storage: &Storage) -> Result<Vec<ColumnRows>> {
         rustaxa_storage::Column::all()
             .iter()
             .copied()

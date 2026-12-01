@@ -26,15 +26,17 @@ pub(super) fn rewards_stats_runtime_from_storage(
         }
     };
     let last_block_number = FinalChainBlockNumber::from(last_block_number);
-    let frequency = rewards_distribution_frequency(
-        &rewards_config.rewards_distribution_frequency,
-        last_block_number,
-    );
+    let runtime = RewardsStatsRuntime::new(
+        RewardsStatsConfig {
+            committee_size: rewards_config.committee_size,
+            magnolia_period: rewards_config.magnolia_period.as_u64(),
+            aspen_part_one_period: rewards_config.aspen_part_one_period.as_u64(),
+        },
+        rewards_frequency_rules(rewards_config),
+        Vec::new(),
+    )?;
     if !last_block_number.is_genesis()
-        && frequency > 1
-        && last_block_number
-            .as_u64()
-            .is_multiple_of(u64::from(frequency))
+        && runtime.is_distribution_boundary(last_block_number.as_u64())
     {
         if cleanup_stale_boundary_rows && !persisted_rows.is_empty() {
             storage.metadata().clear_block_rewards_stats()?;
@@ -50,19 +52,10 @@ pub(super) fn rewards_stats_runtime_from_storage(
         }
         persisted_rows.clear();
     }
-    let persisted_stats = persisted_rows
-        .into_iter()
-        .map(|(period, data)| RewardsStatsPeriodRlp { period, data })
-        .collect();
-
-    let runtime = RewardsStatsRuntime::new(
-        RewardsStatsConfig {
-            committee_size: rewards_config.committee_size,
-            magnolia_period: rewards_config.magnolia_period.as_u64(),
-            aspen_part_one_period: rewards_config.aspen_part_one_period.as_u64(),
-        },
-        rewards_frequency_rules(rewards_config),
-        persisted_stats,
+    let runtime = runtime.with_persisted_stats(
+        persisted_rows
+            .into_iter()
+            .map(|(period, data)| RewardsStatsPeriodRlp { period, data }),
     )?;
     Ok((last_block_number, runtime))
 }
@@ -80,14 +73,15 @@ pub(super) fn rewards_frequency_rules(
         .collect()
 }
 
+#[cfg(feature = "synthetic-fixtures")]
 pub(super) fn rewards_distribution_frequency(
     rules: &[(FinalChainBlockNumber, u32)],
     period: FinalChainBlockNumber,
 ) -> u32 {
     rules
         .iter()
-        .rev()
-        .find(|(from_period, _)| *from_period <= period)
+        .filter(|(from_period, _)| *from_period <= period)
+        .max_by_key(|(from_period, _)| from_period)
         .map(|(_, frequency)| *frequency)
         .unwrap_or(1)
 }

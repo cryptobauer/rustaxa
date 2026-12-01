@@ -27,7 +27,7 @@ fn native_predecessor_selects_current_delayed_and_period_rules() {
             }
         );
         assert_eq!(Arc::ptr_eq(&value.current, &value.delayed), delay == 0);
-        assert_eq!(value.current.header.state_root, H256::repeat_byte(5));
+        assert_eq!(value.current.state_root, [5; 32]);
         assert_eq!(rows(fixture.storage()), before);
     }
     let fixture = Fixture::new(1, false);

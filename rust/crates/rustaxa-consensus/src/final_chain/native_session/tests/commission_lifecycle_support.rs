@@ -1,5 +1,6 @@
 //! Build the native session history for the commission fault tests.
 use super::lifecycle_consensus;
+use crate::final_chain::native_session::tests::hex_decode;
 use ethereum_types::{H256, U256};
 use k256::ecdsa::SigningKey;
 use lifecycle_consensus::FinalChain;
@@ -15,16 +16,7 @@ fn keccak(bytes: impl AsRef<[u8]>) -> [u8; 32] {
     super::lifecycle_keccak(bytes.as_ref())
 }
 pub fn decode(s: &str) -> Vec<u8> {
-    let s = s.strip_prefix("0x").unwrap_or(s);
-    let (pairs, remainder) = s.as_bytes().as_chunks::<2>();
-    assert!(
-        remainder.is_empty(),
-        "fixture hex must contain complete bytes"
-    );
-    pairs
-        .iter()
-        .map(|p| u8::from_str_radix(std::str::from_utf8(p).unwrap(), 16).unwrap())
-        .collect()
+    hex_decode(s.strip_prefix("0x").unwrap_or(s))
 }
 pub fn address(last: u8) -> [u8; 20] {
     let mut a = [0; 20];

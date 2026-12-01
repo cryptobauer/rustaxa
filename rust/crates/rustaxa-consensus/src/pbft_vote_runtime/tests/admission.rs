@@ -3,6 +3,52 @@
 use super::*;
 
 #[test]
+fn unavailable_stake_keeps_signed_vote_retryable() {
+    let bytes = vote_rlp([0x41; 32], 3);
+    let mut runtime = PbftVoteAdmissionRuntime::new();
+    let retry = |runtime: &mut PbftVoteAdmissionRuntime,
+                 validation: &PbftCanonicalVoteValidation| {
+        runtime
+            .admit_validated_vote_transactional(&bytes, validation, flags(), context(None), |_| {
+                panic!("no persistence intent")
+            })
+            .unwrap()
+    };
+    for voter_ready in [false, true] {
+        let unavailable = validate_canonical_pbft_vote(
+            &bytes,
+            PbftVoteValidationExternalFacts {
+                future_dpos_state: true,
+                voter_dpos_ready: voter_ready,
+                total_dpos_ready: false,
+                ..validation_facts()
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            unavailable.status,
+            crate::pbft_vote_validation::PbftVoteValidationStatus::FutureDposState
+        );
+        let result = retry(&mut runtime, &unavailable);
+        assert!(!result.outcome.replay.should_mark);
+        assert!(!runtime.replay_contains(unavailable.vote_hash));
+        assert!(runtime.weighted_payload(unavailable.vote_hash).is_none());
+        assert_eq!(runtime.verified_votes().size(), 0);
+    }
+    let accepted = validation(&bytes);
+    let result = retry(&mut runtime, &accepted);
+    assert!(result.outcome.replay.inserted);
+    assert!(runtime.verified_votes().vote_in_verified_map(
+        accepted.period,
+        accepted.round,
+        accepted.step,
+        accepted.block_hash,
+        accepted.vote_hash
+    ));
+    assert!(runtime.weighted_payload(accepted.vote_hash).is_some());
+}
+
+#[test]
 fn runtime_admits_vote_and_retains_payloads() {
     let rlp = vote_rlp([1; 32], 3);
     let validation = validation(&rlp);

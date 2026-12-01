@@ -77,41 +77,23 @@ impl PillarChainState {
             .map_err(|_| anyhow!("current pillar anchor lock poisoned"))?;
         let current_anchor = snapshot.anchor;
         let snapshot_generation = snapshot.generation;
-        let current_block_rlp = snapshot.current_block_rlp.clone();
         let current_period = current_anchor
             .map(|anchor| anchor.period)
             .unwrap_or_default();
         let current_hash = current_anchor.map(|anchor| anchor.hash).unwrap_or_default();
-        let lookup = if snapshot
+        let last_finalized_hash = snapshot
             .latest_finalized_block
             .as_ref()
-            .is_some_and(|block| block.hash() == requested_hash)
+            .map(PillarBlock::hash);
+        let lookup = if last_finalized_hash != Some(requested_hash)
+            && current_anchor.is_some()
+            && current_hash == requested_hash
+            && let Some(vote_period) = current_period.checked_add(1)
         {
-            crate::pillar::votes::PillarVotesLookup {
-                threshold_met: false,
-                block_weight: 0,
-                selected_weight: 0,
-                votes: Vec::new(),
-            }
-        } else if current_anchor.is_some() && current_hash == requested_hash {
-            if let Some(vote_period) = current_period.checked_add(1) {
-                self.votes
-                    .get_verified_votes(vote_period, requested_hash, true)
-            } else {
-                crate::pillar::votes::PillarVotesLookup {
-                    threshold_met: false,
-                    block_weight: 0,
-                    selected_weight: 0,
-                    votes: Vec::new(),
-                }
-            }
+            self.votes
+                .get_verified_votes(vote_period, requested_hash, true)
         } else {
-            crate::pillar::votes::PillarVotesLookup {
-                threshold_met: false,
-                block_weight: 0,
-                selected_weight: 0,
-                votes: Vec::new(),
-            }
+            Default::default()
         };
 
         let selected_vote_count = lookup.votes.len() as u64;
@@ -124,12 +106,8 @@ impl PillarChainState {
             block_weight: lookup.block_weight,
             selected_weight: lookup.selected_weight,
             selected_vote_count,
-            has_last_finalized_pillar_block: snapshot.latest_finalized_block.is_some(),
-            last_finalized_hash: snapshot
-                .latest_finalized_block
-                .as_ref()
-                .map(PillarBlock::hash)
-                .unwrap_or_default(),
+            has_last_finalized_pillar_block: last_finalized_hash.is_some(),
+            last_finalized_hash: last_finalized_hash.unwrap_or_default(),
         });
 
         let votes = if plan.return_votes {
@@ -142,9 +120,10 @@ impl PillarChainState {
             Vec::new()
         };
         let success = plan.return_votes && !votes.is_empty();
-        drop(snapshot);
 
         if plan.status == PillarBlockFinalizationStatus::Ready && plan.should_persist {
+            let current_block_rlp = snapshot.current_block_rlp.clone();
+            drop(snapshot);
             let preparation_anchor_generation = snapshot_generation;
             let preparation_token =
                 self.retain_finalization_preparation(PillarBlockFinalizationPreparation {

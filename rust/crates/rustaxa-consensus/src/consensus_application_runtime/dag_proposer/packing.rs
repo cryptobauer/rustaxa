@@ -34,18 +34,15 @@ impl ConsensusApplicationRuntime {
         let (dag_gas_limit, pbft_gas_limit) =
             self.dag_proposer_config.gas_limits(step.proposal_period);
         {
-            let __scope_arg_0_3 = dag_gas_limit;
-            let __scope_arg_0_2 = pbft_gas_limit;
-            let __scope_arg_0_1 = self
+            let weight_limit = self
                 .dag_proposer_config
                 .proposal_weight_limit(step.proposal_period);
-            let __scope_arg_0_0 = session_id;
             let _operation = mutation(owner_generation)?;
             dag.configure_proposer_gas_policy(
-                __scope_arg_0_0,
-                __scope_arg_0_1,
-                __scope_arg_0_2,
-                __scope_arg_0_3,
+                session_id,
+                weight_limit,
+                pbft_gas_limit,
+                dag_gas_limit,
             )
         }?;
         let (pack, committed_period) = {
@@ -80,10 +77,10 @@ impl ConsensusApplicationRuntime {
                 proposal_period: step.proposal_period,
                 transactions: pack
                     .estimate_requests
-                    .iter()
+                    .into_iter()
                     .map(|value| DagGasEstimateInput {
                         hash: value.hash.0,
-                        transaction_rlp: value.transaction_rlp.clone(),
+                        transaction_rlp: value.transaction_rlp,
                     })
                     .collect(),
             };
@@ -135,7 +132,7 @@ impl ConsensusApplicationRuntime {
                 }
             };
             ensure!(
-                estimates.len() == pack.estimate_requests.len(),
+                estimates.len() == request.transactions.len(),
                 "CONSENSUS_DAG_GAS_COUNT_MISMATCH"
             );
             let _scope = mutation(owner_generation)?;

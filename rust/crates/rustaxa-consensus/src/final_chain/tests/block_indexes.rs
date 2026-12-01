@@ -531,3 +531,24 @@ fn finalize_block_rejects_non_native_transfer_without_persisting_block() {
     drop(storage);
     let _ = std::fs::remove_dir_all(path);
 }
+
+#[test]
+fn transaction_read_reports_an_invalid_stored_system_hash() {
+    let path = temp_db_path("system-hash-width");
+    let storage = Arc::new(Storage::new(Config::new(path.clone())).unwrap());
+    let chain = new_final_chain(storage.clone(), 1_000_000, 0, Vec::new(), Vec::new());
+    storage
+        .transaction()
+        .write_period_system_hashes(1, &[0xc1, 0x01])
+        .unwrap();
+    assert_eq!(
+        chain
+            .transaction_rlps_with_system_marker(1.into())
+            .unwrap_err()
+            .to_string(),
+        "invalid finalized system transaction hash size: expected 32, got 1"
+    );
+    drop(chain);
+    drop(storage);
+    std::fs::remove_dir_all(path).unwrap();
+}

@@ -227,12 +227,12 @@ pub fn plan_dag_proposer_block_construction(
 
     let frontier_tip_count = input.frontier_tips.len();
     let max_tips = usize::from(input.max_tips);
-    let pbft_dag_tip_capacity = input
-        .pbft_gas_limit
-        .checked_div(input.dag_gas_limit)
-        .unwrap_or(0);
     let pruned_tips = frontier_tip_count > max_tips
-        || (frontier_tip_count as u64).saturating_add(1) > pbft_dag_tip_capacity;
+        || exceeds_pbft_dag_count(
+            frontier_tip_count as u64,
+            input.dag_gas_limit,
+            input.pbft_gas_limit,
+        );
 
     if pruned_tips {
         let selection = plan_dag_proposer_tip_selection(

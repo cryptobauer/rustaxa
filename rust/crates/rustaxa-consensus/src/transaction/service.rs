@@ -270,13 +270,10 @@ impl TransactionServiceState {
             .metadata()
             .status_field(StatusField::TrxCount as u8)
             .context("TM_RUNTIME_TRANSACTION_COUNT_READ")?;
-        let blocks_gas_pricer = config.gas_pricer_config.blocks_gas_pricer;
         let mut gas_price_oracle = GasPriceOracle::new(config.gas_pricer_config)?;
-        if blocks_gas_pricer {
-            gas_price_oracle
-                .restore_from_storage(storage.as_ref())
-                .context("TM_RUNTIME_GAS_PRICE_HISTORY_RESTORE")?;
-        }
+        gas_price_oracle
+            .restore_from_storage(storage.as_ref())
+            .context("TM_RUNTIME_GAS_PRICE_HISTORY_RESTORE")?;
         let gas_estimation_cache_size = config.queue_max_size / 10;
         let gas_estimation_cache_delete_step = config.queue_max_size / 100;
         Ok(Self {

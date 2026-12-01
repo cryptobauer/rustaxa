@@ -45,12 +45,33 @@ impl PbftManagerRuntime {
         Ok(())
     }
 
+    pub(crate) fn set_block_propagation_ms(&mut self, bounds: Option<(u32, u32)>) {
+        self.policy.block_propagation_ms = bounds;
+    }
+
+    fn round_deadline_ms(&self, lambda_ms: u64) -> u64 {
+        let Some((first_round_ms, later_round_ms)) = self.policy.block_propagation_ms else {
+            return self.policy.deadline_ms;
+        };
+        let propagation_ms = if self.snapshot.period < self.policy.cacti_block {
+            0
+        } else if self.snapshot.round == 1 {
+            first_round_ms
+        } else {
+            later_round_ms
+        };
+        lambda_ms.saturating_mul(4).max(u64::from(propagation_ms))
+    }
+
     /// Returns the native deadline policy used by state-action composition.
     ///
     /// The values stay crate-private because callers should request a composed
     /// application task instead of rebuilding manager facts themselves.
-    pub(crate) const fn state_action_timing_policy(&self) -> (u64, u64) {
-        (self.policy.deadline_ms, self.policy.polling_interval_ms)
+    pub(crate) fn state_action_timing_policy(&self) -> (u64, u64) {
+        (
+            self.round_deadline_ms(self.snapshot.current_round_lambda_ms),
+            self.policy.polling_interval_ms,
+        )
     }
 
     #[cfg(test)]
@@ -84,25 +105,28 @@ impl PbftManagerRuntime {
         } else {
             self.policy.cacti_lambda_default_ms
         };
-        plan_pbft_manager_transition(PbftManagerTransitionFact {
-            kind: request.kind,
-            period: request.target_period,
-            round: self.snapshot.round,
-            step: self.snapshot.step,
-            target_round: request.target_round,
-            current_round_lambda_ms: self.snapshot.current_round_lambda_ms,
-            target_round_lambda_ms,
-            default_lambda_ms: self.policy.genesis_lambda_ms,
-            max_exponential_lambda_ms: self.policy.max_exponential_lambda_ms,
-            max_steps: self.policy.max_steps,
-            network_next_voting_step: request.network_next_voting_step,
-            deadline_ms: self.policy.deadline_ms,
-            polling_interval_ms: self.policy.polling_interval_ms,
-            next_step_time_ms: self.snapshot.next_step_time_ms,
-            cacti_hardfork,
-            has_cert_voted_block: self.snapshot.has_cert_voted_block,
-            executed_pbft_block: self.snapshot.executed_pbft_block,
-        })
+        transition::plan_with_deadline(
+            PbftManagerTransitionFact {
+                kind: request.kind,
+                period: request.target_period,
+                round: self.snapshot.round,
+                step: self.snapshot.step,
+                target_round: request.target_round,
+                current_round_lambda_ms: self.snapshot.current_round_lambda_ms,
+                target_round_lambda_ms,
+                default_lambda_ms: self.policy.genesis_lambda_ms,
+                max_exponential_lambda_ms: self.policy.max_exponential_lambda_ms,
+                max_steps: self.policy.max_steps,
+                network_next_voting_step: request.network_next_voting_step,
+                deadline_ms: self.policy.deadline_ms,
+                polling_interval_ms: self.policy.polling_interval_ms,
+                next_step_time_ms: self.snapshot.next_step_time_ms,
+                cacti_hardfork,
+                has_cert_voted_block: self.snapshot.has_cert_voted_block,
+                executed_pbft_block: self.snapshot.executed_pbft_block,
+            },
+            |lambda_ms| self.round_deadline_ms(lambda_ms),
+        )
     }
 
     /// Returns whether Rust owns a validated candidate payload for an anchor.

@@ -119,14 +119,18 @@ impl FinalChain {
         if !self.pbft_dpos_facts_available(period)? {
             return Ok(None);
         }
-        let mut out = Vec::with_capacity(addresses.len());
-        for address in addresses {
-            let vote_count = self.dpos_eligible_vote_count(period.into(), *address)?;
-            out.push(DposValidatorVoteCount {
-                address: *address,
-                vote_count,
-            });
+        if addresses.is_empty() {
+            return Ok(Some(Vec::new()));
         }
+        let block_number = period.into();
+        let snapshot = self.dpos_snapshot(block_number)?;
+        let out = addresses
+            .iter()
+            .map(|address| DposValidatorVoteCount {
+                address: *address,
+                vote_count: self.dpos_effective_vote_count(&snapshot, block_number, *address),
+            })
+            .collect();
         Ok(Some(out))
     }
 

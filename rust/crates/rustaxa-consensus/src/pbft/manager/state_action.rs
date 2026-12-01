@@ -139,8 +139,8 @@ fn plan_filter_state_action(fact: &PbftManagerStateActionFact) -> PbftManagerSta
 }
 
 fn plan_certify_state_action(fact: &PbftManagerStateActionFact) -> PbftManagerStateActionPlan {
-    let finish_deadline_ms = fact.deadline_ms.saturating_sub(fact.polling_interval_ms);
-    let go_finish_state = fact.elapsed_round_ms > finish_deadline_ms;
+    let finish_threshold = i128::from(fact.deadline_ms) - i128::from(fact.polling_interval_ms);
+    let go_finish_state = i128::from(fact.elapsed_round_ms) > finish_threshold;
     if go_finish_state {
         return ready_state_action_plan(
             PbftManagerStateActionIntent::GoFinish,
@@ -252,11 +252,9 @@ fn plan_second_finish_state_action(
         PbftManagerStateActionIntent::Noop
     };
 
-    let loop_back_finish_state = fact.elapsed_finish_poll_ms
-        > fact
-            .current_round_lambda_ms
-            .saturating_sub(fact.polling_interval_ms)
-            .saturating_mul(2);
+    let finish_threshold =
+        2 * (i128::from(fact.current_round_lambda_ms) - i128::from(fact.polling_interval_ms));
+    let loop_back_finish_state = i128::from(fact.elapsed_finish_poll_ms) > finish_threshold;
 
     ready_state_action_plan(
         primary,

@@ -2,6 +2,10 @@
 
 use super::*;
 
+#[allow(
+    clippy::large_enum_variant,
+    reason = "Keep signed wallet votes inline between signing and admission."
+)]
 enum BoundStateVote {
     Signed(PbftGeneratedVote),
     Retained(Vec<u8>),
@@ -264,12 +268,13 @@ impl ConsensusApplicationRuntime {
             let mut conflicted = false;
             for identity in &self.signing_identities {
                 let voter = ethereum_types::H160(identity.address);
-                if let Some((vote, vote_rlp)) = current_voters.get(&(voter, split_slots && null)) {
+                if let Some((vote, vote_rlp)) = current_voters.remove(&(voter, split_slots && null))
+                {
                     let matches = vote.block_hash == task.block_hash
                         && vote.vote_type == task.vote_type
                         && vote.recovered_public_key == identity.node_public_key;
                     if matches {
-                        signed.push(BoundStateVote::Retained(vote_rlp.clone()));
+                        signed.push(BoundStateVote::Retained(vote_rlp));
                     }
                     conflicted |= !matches;
                     continue;

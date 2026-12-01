@@ -124,6 +124,7 @@ impl ExecutionConfiguration {
             max_exponential_lambda_ms: _,
             max_steps: _,
             deadline_ms: _,
+            block_propagation_ms: _,
             polling_interval_ms: _,
             report_malicious_behaviour: _,
             magnolia_activation_period,

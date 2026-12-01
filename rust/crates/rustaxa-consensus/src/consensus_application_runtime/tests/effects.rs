@@ -23,6 +23,37 @@ fn generations_restart_and_effect_reports_are_exact() {
 }
 
 #[test]
+fn exhausted_runtime_identities_stay_exhausted() {
+    let runtime = ConsensusApplicationRuntime::new(vec![identity()], 100).unwrap();
+    let generation = runtime.begin_run().unwrap();
+    runtime.sequence.store(u64::MAX - 1, Ordering::Release);
+    runtime
+        .operation_sequence
+        .store(u64::MAX - 1, Ordering::Release);
+    assert_eq!(runtime.next_effect(generation).unwrap().sequence, u64::MAX);
+    assert_eq!(runtime.next_operation_effect().unwrap().sequence, u64::MAX);
+    for _ in 0..2 {
+        assert_eq!(
+            runtime.next_effect(generation).unwrap_err().to_string(),
+            "CONSENSUS_RUNTIME_EFFECT_SEQUENCE_EXHAUSTED"
+        );
+        assert_eq!(
+            runtime.next_operation_effect().unwrap_err().to_string(),
+            "CONSENSUS_OPERATION_EFFECT_SEQUENCE_EXHAUSTED"
+        );
+    }
+    runtime.running.store(false, Ordering::Release);
+    runtime.generation.store(u64::MAX, Ordering::Release);
+    for _ in 0..2 {
+        assert_eq!(
+            runtime.begin_run().unwrap_err().to_string(),
+            "CONSENSUS_RUNTIME_GENERATION_EXHAUSTED"
+        );
+        assert!(!runtime.running.load(Ordering::Acquire));
+    }
+}
+
+#[test]
 fn finalized_pillar_observer_uses_kind_three_and_is_best_effort() {
     let runtime = ConsensusApplicationRuntime::new(vec![identity()], 100).unwrap();
     let generation = runtime.begin_run().unwrap();

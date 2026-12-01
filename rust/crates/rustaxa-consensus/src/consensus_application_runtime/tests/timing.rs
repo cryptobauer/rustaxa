@@ -19,3 +19,83 @@ fn period_advance_resets_round_epoch_for_lambda_sleep_plan() {
     assert!(plan.should_sleep);
     assert_eq!(plan.sleep_ms, 500);
 }
+
+struct CertifyClock<'a> {
+    service: &'a PbftService,
+    now_ms: AtomicU64,
+    deadline_ms: u64,
+}
+
+impl ConsensusProcessPort for CertifyClock<'_> {
+    fn now_millis(&self) -> u64 {
+        self.now_ms.load(Ordering::Relaxed)
+    }
+
+    fn unix_time_seconds(&self) -> u64 {
+        1
+    }
+
+    fn stop_requested(&self, _: u64) -> bool {
+        self.service.manager_snapshot().state == PbftManagerRuntimeStateCode::Finish
+    }
+
+    fn wait(&self, request: &ConsensusWaitRequest) -> Result<ConsensusWaitReport> {
+        if self.stop_requested(request.effect_id.generation) {
+            return Ok(ConsensusWaitReport {
+                effect_id: request.effect_id,
+                outcome: ConsensusWaitOutcome::Stopped,
+            });
+        }
+        ensure!(
+            request.delay_ms > 0 && self.now_millis() <= self.deadline_ms,
+            "certify did not advance by the deadline"
+        );
+        self.now_ms.fetch_add(request.delay_ms, Ordering::Relaxed);
+        Ok(ConsensusWaitReport {
+            effect_id: request.effect_id,
+            outcome: ConsensusWaitOutcome::Elapsed,
+        })
+    }
+}
+
+impl ConsensusExecutionPort for CertifyClock<'_> {
+    fn load_pillar_anchor_state(
+        &self,
+        _: &PillarAnchorStateRequest,
+    ) -> Result<PillarAnchorStateReport> {
+        bail!("unexpected pillar lookup during certification")
+    }
+}
+
+impl ConsensusApplicationRuntime {
+    pub(crate) fn check_certify_deadline_for_test(
+        services: ConsensusRuntimeServices<'_>,
+        deadline_ms: u64,
+    ) -> Result<()> {
+        let runtime = Self::new(vec![identity()], 100)?;
+        let pbft = services.pbft;
+        let clock = CertifyClock {
+            service: pbft,
+            now_ms: AtomicU64::new(0),
+            deadline_ms,
+        };
+        runtime.run(
+            services,
+            &clock,
+            &FakeSigner { succeed: false },
+            &FakeTransport {
+                succeed: true,
+                stale: false,
+            },
+            &clock,
+            &RecordingObserver {
+                requests: Mutex::new(Vec::new()),
+                fail: false,
+                stale: false,
+            },
+        )?;
+        assert_eq!(clock.now_millis(), deadline_ms);
+        assert_eq!(pbft.manager_snapshot().next_step_time_ms, deadline_ms);
+        Ok(())
+    }
+}

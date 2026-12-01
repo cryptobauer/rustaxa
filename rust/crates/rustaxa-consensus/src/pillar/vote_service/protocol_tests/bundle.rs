@@ -95,7 +95,7 @@ fn inspect_bundle_rlps_returns_ordered_vote_identities() {
         },
     ];
 
-    let plan = inspect_pillar_vote_bundle_rlps(votes).unwrap();
+    let plan = inspect_pillar_vote_bundle_rlps(&votes).unwrap();
 
     assert_eq!(plan.status, PILLAR_VOTE_BUNDLE_STATUS_VALID);
     assert_eq!(plan.inspections.len(), 2);

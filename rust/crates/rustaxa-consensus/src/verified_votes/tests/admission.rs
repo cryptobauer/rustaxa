@@ -106,3 +106,54 @@ fn atomic_insert_rolls_back_unique_voter_on_weight_overflow() {
     let check_after_rollback = verified.check_unique_voter(&probe);
     assert!(check_after_rollback.is_unique);
 }
+
+#[test]
+fn checkpoint_restores_one_vote_across_index_branches() {
+    let mut verified = VerifiedVotes::new();
+    let first = vote(1, 0, 7, 5, 2, 5, PbftVoteType::Next, 4);
+    verified.add_verified_vote(first.clone(), Some(4)).unwrap();
+
+    for incoming in [
+        first,
+        vote(2, 1, 7, 5, 2, 5, PbftVoteType::Next, 4),
+        vote(3, 0, 8, 5, 2, 5, PbftVoteType::Next, 4),
+        vote(4, 1, 7, 5, 2, 7, PbftVoteType::Next, 4),
+        vote(5, 1, 7, 5, 3, 5, PbftVoteType::Next, 4),
+        vote(6, 1, 7, 6, 2, 5, PbftVoteType::Next, 4),
+    ] {
+        let before = verified.votes.clone();
+        let checkpoint = verified.checkpoint_vote((&incoming).into());
+        verified.add_verified_vote(incoming, Some(4)).unwrap();
+        verified.restore_vote(checkpoint);
+        assert_eq!(verified.votes, before);
+    }
+}
+
+#[test]
+fn invalid_threshold_rejects_new_vote_and_preserves_duplicate_and_conflict_results() {
+    let mut verified = VerifiedVotes::new();
+    let first = vote(1, 9, 7, 5, 2, 3, PbftVoteType::Cert, u64::MAX);
+    assert!(verified.add_verified_vote(first.clone(), Some(0)).is_err());
+    assert!(verified.votes.is_empty());
+    verified.add_verified_vote(first.clone(), Some(1)).unwrap();
+    let before = verified.votes.clone();
+    let duplicate = verified.add_verified_vote(first, Some(0)).unwrap();
+    assert!(duplicate.duplicate_vote_hash);
+    let conflict = vote(2, 8, 7, 5, 2, 3, PbftVoteType::Cert, 1);
+    assert_eq!(
+        verified
+            .add_verified_vote(conflict, Some(0))
+            .unwrap()
+            .conflicting_vote_hash,
+        Some(h256(1))
+    );
+    let overflow = vote(3, 9, 8, 5, 2, 3, PbftVoteType::Cert, 1);
+    assert!(
+        verified
+            .add_verified_vote(overflow, Some(0))
+            .unwrap_err()
+            .to_string()
+            .contains("weight overflow")
+    );
+    assert_eq!(verified.votes, before);
+}

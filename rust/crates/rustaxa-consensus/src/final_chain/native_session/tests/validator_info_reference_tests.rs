@@ -1,4 +1,5 @@
 use super::*;
+use crate::final_chain::native_session::tests::hex_decode;
 use serde_json::Value;
 
 const INFO_OWNER: [u8; 20] = [
@@ -117,11 +118,7 @@ fn validator_info_abi_failure_binds_exact_quote_and_leaves_next_invocation_avail
 }
 
 fn unhex(value: &Value) -> Vec<u8> {
-    let text = value.as_str().unwrap();
-    (0..text.len())
-        .step_by(2)
-        .map(|index| u8::from_str_radix(&text[index..index + 2], 16).unwrap())
-        .collect()
+    hex_decode(value.as_str().unwrap())
 }
 
 #[test]

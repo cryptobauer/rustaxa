@@ -12,7 +12,7 @@ impl ConsensusIngressService {
         request: TransactionPacketIngressRequest,
     ) -> Result<TransactionPacketIngressReport> {
         let _operation = self.composition.mutation()?;
-        let transaction_rlp = request.submission.transaction_rlp.clone();
+        let transaction_rlp = request.submission.transaction_rlp;
         let envelope = LegacyTransactionEnvelope::decode(&transaction_rlp)
             .context("DAG_SYNC_TRANSACTION_DECODE_FAILED")?;
         let known = self.dag_transaction.transaction_is_known(envelope.hash.0)?;
@@ -67,12 +67,8 @@ impl ConsensusIngressService {
     ) -> Result<DagSyncIngressReport> {
         let _operation = self.composition.mutation()?;
         let mut transactions = Vec::with_capacity(request.transactions.len());
-        let mut payloads = std::collections::HashMap::new();
         for transaction in request.transactions {
             let report = self.validate_dag_sync_transaction(transaction)?;
-            payloads
-                .entry(report.submission.transaction_hash)
-                .or_insert_with(|| report.transaction_rlp.clone());
             let rejected = !report.submission.accepted;
             transactions.push(report);
             if rejected {
@@ -82,6 +78,12 @@ impl ConsensusIngressService {
                     accepted: false,
                 });
             }
+        }
+        let mut payloads = std::collections::HashMap::new();
+        for report in &transactions {
+            payloads
+                .entry(report.submission.transaction_hash)
+                .or_insert(report.transaction_rlp.as_slice());
         }
         let mut blocks = Vec::with_capacity(request.blocks.len());
         let mut accepted = true;
@@ -108,10 +110,10 @@ impl ConsensusIngressService {
 
 pub(super) fn select_dag_sync_transaction_payloads(
     block_hashes: &[H256],
-    packet_payloads: &std::collections::HashMap<H256, Vec<u8>>,
+    packet_payloads: &std::collections::HashMap<H256, &[u8]>,
 ) -> Vec<Vec<u8>> {
     block_hashes
         .iter()
-        .filter_map(|hash| packet_payloads.get(hash).cloned())
+        .filter_map(|hash| packet_payloads.get(hash).map(|bytes| bytes.to_vec()))
         .collect()
 }

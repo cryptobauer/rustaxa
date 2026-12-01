@@ -35,7 +35,7 @@ impl PbftVerifiedVotesService {
     ) -> Result<PbftNextVotesBundleEgressPlan> {
         let runtime = self.lock()?;
         Ok(PbftNextVotesBundleEgressPlan {
-            status: PBFT_OPTIMIZED_BUNDLE_READY,
+            status: VerifiedVoteOptimizedBundleStatus::Ready,
             period,
             round,
             next_votes: self.verified_votes_optimized_bundle_plan_runtime(
@@ -64,7 +64,7 @@ impl PbftVerifiedVotesService {
     ) -> Result<PbftOptimizedVoteBundleBuildResult> {
         if request.vote_hashes.is_empty() {
             return Ok(PbftOptimizedVoteBundleBuildResult {
-                status: PBFT_OPTIMIZED_BUNDLE_EMPTY_REQUEST,
+                status: VerifiedVoteOptimizedBundleStatus::EmptyRequest,
                 vote_hashes: Vec::new(),
                 votes_bundle_rlp: Vec::new(),
             });
@@ -130,7 +130,7 @@ impl PbftVerifiedVotesService {
             },
         )?;
         ensure!(
-            result.status == PBFT_OPTIMIZED_BUNDLE_READY,
+            result.status == VerifiedVoteOptimizedBundleStatus::Ready,
             "PBFT_NEXT_VOTES_BUNDLE_EGRESS_BUILD_FAILED: {}",
             result.status.legacy_error_code()
         );
@@ -149,7 +149,7 @@ impl PbftVerifiedVotesService {
             request.kind,
         ) else {
             return Ok(PbftOptimizedVoteBundleBuildResult {
-                status: PBFT_OPTIMIZED_BUNDLE_NOT_FOUND,
+                status: VerifiedVoteOptimizedBundleStatus::NotFound,
                 vote_hashes: requested_hashes,
                 votes_bundle_rlp: Vec::new(),
             });
@@ -157,7 +157,7 @@ impl PbftVerifiedVotesService {
 
         if voted.hash != request.block_hash || voted.step != request.step {
             return Ok(PbftOptimizedVoteBundleBuildResult {
-                status: PBFT_OPTIMIZED_BUNDLE_MAPPING_MISMATCH,
+                status: VerifiedVoteOptimizedBundleStatus::MappingMismatch,
                 vote_hashes: requested_hashes,
                 votes_bundle_rlp: Vec::new(),
             });
@@ -182,7 +182,7 @@ impl PbftVerifiedVotesService {
         for vote_hash in &requested_hashes {
             let Some(record) = runtime.weighted_payload(*vote_hash).cloned() else {
                 return Ok(PbftOptimizedVoteBundleBuildResult {
-                    status: PBFT_OPTIMIZED_BUNDLE_MISSING_PAYLOAD,
+                    status: VerifiedVoteOptimizedBundleStatus::MissingPayload,
                     vote_hashes: requested_hashes,
                     votes_bundle_rlp: Vec::new(),
                 });
@@ -198,19 +198,19 @@ impl PbftVerifiedVotesService {
             voted.step,
         ) {
             Ok(bundle) => Ok(PbftOptimizedVoteBundleBuildResult {
-                status: PBFT_OPTIMIZED_BUNDLE_READY,
+                status: VerifiedVoteOptimizedBundleStatus::Ready,
                 vote_hashes: bundle.vote_hashes,
                 votes_bundle_rlp: bundle.bundle_rlp,
             }),
             Err(err) if err.to_string().contains("mismatches requested metadata") => {
                 Ok(PbftOptimizedVoteBundleBuildResult {
-                    status: PBFT_OPTIMIZED_BUNDLE_PAYLOAD_METADATA_MISMATCH,
+                    status: VerifiedVoteOptimizedBundleStatus::PayloadMetadataMismatch,
                     vote_hashes: requested_hashes,
                     votes_bundle_rlp: Vec::new(),
                 })
             }
             Err(_) => Ok(PbftOptimizedVoteBundleBuildResult {
-                status: PBFT_OPTIMIZED_BUNDLE_PAYLOAD_DECODE_ERROR,
+                status: VerifiedVoteOptimizedBundleStatus::PayloadDecodeError,
                 vote_hashes: requested_hashes,
                 votes_bundle_rlp: Vec::new(),
             }),
@@ -290,13 +290,12 @@ impl PbftVerifiedVotesService {
         round: u64,
         kind: TwoTPlusOneVotedBlockType,
     ) -> Result<PbftOptimizedVoteBundlePlan> {
-        let _ = &self;
         let Some(voted) = runtime
             .verified_votes()
             .get_two_t_plus_one_voted_block(period, round, kind)
         else {
             return Ok(PbftOptimizedVoteBundlePlan {
-                status: PBFT_OPTIMIZED_BUNDLE_NOT_FOUND,
+                status: VerifiedVoteOptimizedBundleStatus::NotFound,
                 kind,
                 period,
                 round,
@@ -305,7 +304,7 @@ impl PbftVerifiedVotesService {
         };
 
         Ok(PbftOptimizedVoteBundlePlan {
-            status: PBFT_OPTIMIZED_BUNDLE_READY,
+            status: VerifiedVoteOptimizedBundleStatus::Ready,
             kind,
             period,
             round,

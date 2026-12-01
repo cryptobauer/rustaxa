@@ -115,6 +115,7 @@ pub(super) struct PbftManagerLifecyclePolicy {
     pub(super) max_exponential_lambda_ms: u64,
     pub(super) max_steps: u64,
     pub(super) deadline_ms: u64,
+    pub(super) block_propagation_ms: Option<(u32, u32)>,
     pub(super) polling_interval_ms: u64,
 }
 
@@ -322,6 +323,7 @@ pub(crate) fn prepare_pbft_manager_runtime_from_storage(
         max_exponential_lambda_ms: fact.max_exponential_lambda_ms,
         max_steps: fact.max_steps,
         deadline_ms: fact.deadline_ms,
+        block_propagation_ms: None,
         polling_interval_ms: fact.polling_interval_ms,
     };
     Ok(runtime)

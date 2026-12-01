@@ -38,7 +38,7 @@ For an affected custom chain, preserve the original operator files and both stop
 
 ## Consensus follow-up
 
-**C09 — PBFT deadline after Cacti activation.** The Rust startup snapshot supplies four times the genesis lambda. The Rust PBFT manager uses the supplied deadline. The C++ reference uses the current round lambda and applies the fork's round-dependent propagation floor. The config parser checks the widths of the propagation bounds. The consensus owner should exercise the fork boundary and both round cases through the live PBFT state machine before changing deadline selection. A static config value cannot express that behavior.
+**C09 — PBFT deadline after Cacti activation.** The Rust startup snapshot supplies four times the genesis lambda. The Rust PBFT manager uses the supplied deadline. The C++ reference uses the current round lambda and applies the fork's round-dependent propagation floor. The config parser checks the widths of the propagation bounds. The consensus review resolved C09 by carrying the propagation bounds into the live manager and checking both consumers across the fork and round boundaries. [Consensus review](rust_consensus_review.md#signed-vote-path-and-compatibility)
 
 ## Acceptance checks
 

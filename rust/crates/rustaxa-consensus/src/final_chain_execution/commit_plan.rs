@@ -51,84 +51,48 @@ pub fn final_chain_execution_session_plan_external_evm_commit(
     if session.status != FINAL_CHAIN_EXECUTION_STATUS_WAITING_EXTERNAL_EVM_REWARDS {
         session.status = FINAL_CHAIN_EXECUTION_STATUS_REJECTED;
         session.error_code = "FINAL_CHAIN_EVM_REWARDS_REPORT_UNEXPECTED".to_string();
-        return rejected_external_evm_commit_plan(
-            session.block_number,
-            &session.metadata,
-            session.error_code.clone(),
-        );
+        return rejected_external_evm_commit_plan(session.block_number, session.error_code.clone());
     }
     let Some(evm_request) = session.evm_request.as_ref() else {
         session.status = FINAL_CHAIN_EXECUTION_STATUS_REJECTED;
         session.error_code = "FINAL_CHAIN_EVM_REWARDS_REPORT_WITHOUT_REQUEST".to_string();
-        return rejected_external_evm_commit_plan(
-            session.block_number,
-            &session.metadata,
-            session.error_code.clone(),
-        );
+        return rejected_external_evm_commit_plan(session.block_number, session.error_code.clone());
     };
     let Some(evm_report) = session.report.as_ref() else {
         session.status = FINAL_CHAIN_EXECUTION_STATUS_REJECTED;
         session.error_code = "FINAL_CHAIN_EVM_REWARDS_REPORT_WITHOUT_EVM_REPORT".to_string();
-        return rejected_external_evm_commit_plan(
-            session.block_number,
-            &session.metadata,
-            session.error_code.clone(),
-        );
+        return rejected_external_evm_commit_plan(session.block_number, session.error_code.clone());
     };
     if rewards_report.request_id != evm_request.request_id {
         session.status = FINAL_CHAIN_EXECUTION_STATUS_REJECTED;
         session.error_code = "FINAL_CHAIN_EVM_REWARDS_REPORT_REQUEST_ID_MISMATCH".to_string();
-        return rejected_external_evm_commit_plan(
-            session.block_number,
-            &session.metadata,
-            session.error_code.clone(),
-        );
+        return rejected_external_evm_commit_plan(session.block_number, session.error_code.clone());
     }
     if rewards_report.state_api_epoch != evm_request.state_api_epoch {
         session.status = FINAL_CHAIN_EXECUTION_STATUS_REJECTED;
         session.error_code = "FINAL_CHAIN_EVM_REWARDS_REPORT_STATE_API_EPOCH_MISMATCH".to_string();
-        return rejected_external_evm_commit_plan(
-            session.block_number,
-            &session.metadata,
-            session.error_code.clone(),
-        );
+        return rejected_external_evm_commit_plan(session.block_number, session.error_code.clone());
     }
     if rewards_report.period != session.block_number {
         session.status = FINAL_CHAIN_EXECUTION_STATUS_REJECTED;
         session.error_code = "FINAL_CHAIN_EVM_REWARDS_REPORT_PERIOD_MISMATCH".to_string();
-        return rejected_external_evm_commit_plan(
-            session.block_number,
-            &session.metadata,
-            session.error_code.clone(),
-        );
+        return rejected_external_evm_commit_plan(session.block_number, session.error_code.clone());
     }
     if rewards_report.status != FINAL_CHAIN_EVM_REWARDS_REPORT_STATUS_SUCCESS {
         session.status = FINAL_CHAIN_EXECUTION_STATUS_REJECTED;
         session.error_code = "FINAL_CHAIN_EVM_REWARDS_REPORT_REJECTED".to_string();
-        return rejected_external_evm_commit_plan(
-            session.block_number,
-            &session.metadata,
-            session.error_code.clone(),
-        );
+        return rejected_external_evm_commit_plan(session.block_number, session.error_code.clone());
     }
     if rewards_report.prior_state != evm_request.prior_state {
         session.status = FINAL_CHAIN_EXECUTION_STATUS_REJECTED;
         session.error_code = "FINAL_CHAIN_EVM_REWARDS_REPORT_PRIOR_STATE_MISMATCH".to_string();
-        return rejected_external_evm_commit_plan(
-            session.block_number,
-            &session.metadata,
-            session.error_code.clone(),
-        );
+        return rejected_external_evm_commit_plan(session.block_number, session.error_code.clone());
     }
     if rewards_report.post_transaction_state_root != evm_report.post_transaction_state_root {
         session.status = FINAL_CHAIN_EXECUTION_STATUS_REJECTED;
         session.error_code =
             "FINAL_CHAIN_EVM_REWARDS_REPORT_POST_TRANSACTION_ROOT_MISMATCH".to_string();
-        return rejected_external_evm_commit_plan(
-            session.block_number,
-            &session.metadata,
-            session.error_code.clone(),
-        );
+        return rejected_external_evm_commit_plan(session.block_number, session.error_code.clone());
     }
     if rewards_report.concrete_marker_rlp != evm_request.concrete_marker_rlp
         || rewards_report.concrete_plan_hash != evm_request.concrete_plan_hash
@@ -138,40 +102,24 @@ pub fn final_chain_execution_session_plan_external_evm_commit(
         session.status = FINAL_CHAIN_EXECUTION_STATUS_REJECTED;
         session.error_code =
             "FINAL_CHAIN_EVM_REWARDS_REPORT_CONCRETE_IDENTITY_MISMATCH".to_string();
-        return rejected_external_evm_commit_plan(
-            session.block_number,
-            &session.metadata,
-            session.error_code.clone(),
-        );
+        return rejected_external_evm_commit_plan(session.block_number, session.error_code.clone());
     }
     if rewards_report.concrete_projection_hash
         != concrete_state_bytes_digest(&rewards_report.concrete_projection_rlp)
     {
         session.status = FINAL_CHAIN_EXECUTION_STATUS_REJECTED;
         session.error_code = "FINAL_CHAIN_EVM_REWARDS_REPORT_PROJECTION_HASH_MISMATCH".to_string();
-        return rejected_external_evm_commit_plan(
-            session.block_number,
-            &session.metadata,
-            session.error_code.clone(),
-        );
+        return rejected_external_evm_commit_plan(session.block_number, session.error_code.clone());
     }
     if rewards_report.post_rewards_state_root == [0; 32] {
         session.status = FINAL_CHAIN_EXECUTION_STATUS_REJECTED;
         session.error_code = "FINAL_CHAIN_EVM_REWARDS_REPORT_POST_REWARDS_ROOT_MISSING".to_string();
-        return rejected_external_evm_commit_plan(
-            session.block_number,
-            &session.metadata,
-            session.error_code.clone(),
-        );
+        return rejected_external_evm_commit_plan(session.block_number, session.error_code.clone());
     }
     if rewards_report.total_reward.len() > 32 {
         session.status = FINAL_CHAIN_EXECUTION_STATUS_REJECTED;
         session.error_code = "FINAL_CHAIN_EVM_REWARDS_REPORT_TOTAL_REWARD_OVERSIZED".to_string();
-        return rejected_external_evm_commit_plan(
-            session.block_number,
-            &session.metadata,
-            session.error_code.clone(),
-        );
+        return rejected_external_evm_commit_plan(session.block_number, session.error_code.clone());
     }
     if let Err(error) = validate_concrete_execution_results(
         &rewards_report.concrete_projection_rlp,
@@ -179,11 +127,7 @@ pub fn final_chain_execution_session_plan_external_evm_commit(
     ) {
         session.status = FINAL_CHAIN_EXECUTION_STATUS_REJECTED;
         session.error_code = format!("FINAL_CHAIN_EVM_CONCRETE_RESULT_MISMATCH: {error:#}");
-        return rejected_external_evm_commit_plan(
-            session.block_number,
-            &session.metadata,
-            session.error_code.clone(),
-        );
+        return rejected_external_evm_commit_plan(session.block_number, session.error_code.clone());
     }
     match build_external_evm_commit_plan(
         &session.request,
@@ -202,11 +146,7 @@ pub fn final_chain_execution_session_plan_external_evm_commit(
         Err(error) => {
             session.status = FINAL_CHAIN_EXECUTION_STATUS_REJECTED;
             session.error_code = format!("FINAL_CHAIN_EVM_COMMIT_PLAN_INVALID: {error:#}");
-            rejected_external_evm_commit_plan(
-                session.block_number,
-                &session.metadata,
-                session.error_code.clone(),
-            )
+            rejected_external_evm_commit_plan(session.block_number, session.error_code.clone())
         }
     }
 }
@@ -229,7 +169,7 @@ pub(crate) fn build_external_evm_commit_plan(
     let encoded_receipts = evm_report
         .results
         .iter()
-        .map(validate_and_clone_external_evm_receipt)
+        .map(validated_external_evm_receipt)
         .collect::<Result<Vec<_>, _>>()?;
     let receipts_rlp = encode_receipts_rlp(&encoded_receipts);
     let header_log_bloom =
@@ -280,7 +220,6 @@ pub(crate) fn build_external_evm_commit_plan(
 
 fn rejected_external_evm_commit_plan(
     block_number: FinalChainBlockNumber,
-    _metadata: &rustaxa_types::PbftBlockMetadata,
     error_code: String,
 ) -> FinalChainExternalEvmCommitPlan {
     FinalChainExternalEvmCommitPlan {

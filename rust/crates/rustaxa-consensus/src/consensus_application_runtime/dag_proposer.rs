@@ -54,12 +54,10 @@ impl ConsensusApplicationRuntime {
                     "PRODUCTION_DAG_PROPOSER_WALLET_MISMATCH"
                 );
                 let prior = final_chain.last_block_number_typed()?;
-                if prior.checked_add_distance(1).map(|next| next.as_u64())
-                    != Some(pbft.manager_snapshot().period)
-                {
+                let period = pbft.manager_snapshot().period;
+                if prior.checked_add_distance(1).map(|next| next.as_u64()) != Some(period) {
                     return Ok(false);
                 }
-                let period = pbft.manager_snapshot().period;
                 let votes = final_chain
                     .pbft_dpos_eligible_wallet_vote_counts(period, &[input.proposer_address])?
                     .context("PRODUCTION_PROPOSER_ELIGIBILITY_UNAVAILABLE")?;
@@ -90,13 +88,8 @@ impl ConsensusApplicationRuntime {
         let mut active_add = None;
         let result: Result<bool> = (|| {
             let mut step = {
-                let __scope_arg_0_1 = final_chain;
-                let __scope_arg_0_0 = session_id;
                 let _operation = mutation(&mut owner_generation)?;
-                dag.report_proposer_final_chain_facts_with_final_chain(
-                    __scope_arg_0_0,
-                    __scope_arg_0_1,
-                )
+                dag.report_proposer_final_chain_facts_with_final_chain(session_id, final_chain)
             }?;
             if matches!(step.action, DagProposerSessionAction::Complete) {
                 return Ok(step.return_value);
@@ -110,13 +103,13 @@ impl ConsensusApplicationRuntime {
                 self.next_effect_in_scope(generation)?
             };
             let vrf = {
-                let __scope_arg_0_0 = &ConsensusVrfRequest {
+                let request = &ConsensusVrfRequest {
                     effect_id: vrf_id,
                     wallet_index,
                     message: step.vrf_input.clone(),
                 };
                 let _scope = callback(owner_generation)?;
-                signer.prove_vrf(__scope_arg_0_0)
+                signer.prove_vrf(request)
             }?;
             self.validate_report_in_scope(vrf_id, vrf.effect_id)?;
             ensure!(
@@ -125,13 +118,12 @@ impl ConsensusApplicationRuntime {
                 vrf.error_code
             );
             step = {
-                let __scope_arg_0_1 = DagProposerVrfReport {
+                let report = DagProposerVrfReport {
                     proof: vrf.proof,
                     output: vrf.output,
                 };
-                let __scope_arg_0_0 = session_id;
                 let _operation = mutation(&mut owner_generation)?;
-                dag.report_proposer_vrf(__scope_arg_0_0, __scope_arg_0_1)
+                dag.report_proposer_vrf(session_id, report)
             }?;
             if matches!(step.action, DagProposerSessionAction::Complete) {
                 return Ok(step.return_value);
@@ -150,8 +142,8 @@ impl ConsensusApplicationRuntime {
                 transport,
                 execution,
                 &mut owner_generation,
-                &mutation,
-                &callback,
+                mutation,
+                callback,
             )?;
             if matches!(step.action, DagProposerSessionAction::Complete) {
                 return Ok(step.return_value);
@@ -161,26 +153,24 @@ impl ConsensusApplicationRuntime {
                 "CONSENSUS_DAG_PROPOSER_EXPECTED_VDF"
             );
             let job_id = {
-                let __scope_arg_0_0 = NativeVdfRequest {
+                let request = NativeVdfRequest {
                     vrf_proof: step.vrf_proof.clone(),
                     vdf_message: step.vdf_message.clone(),
                     lambda_bound: step.sortition_params.vdf.lambda_bound,
                     difficulty: step.vdf_difficulty,
                 };
                 let _operation = mutation(&mut owner_generation)?;
-                self.vdf_executor.start(__scope_arg_0_0)
+                self.vdf_executor.start(request)
             }?;
             active_vdf_job = Some(job_id);
             let vdf_rlp = loop {
                 let native = {
-                    let __scope_arg_0_0 = session_id;
                     let _operation = mutation(&mut owner_generation)?;
-                    dag.poll_proposer_vdf(__scope_arg_0_0)
+                    dag.poll_proposer_vdf(session_id)
                 }?;
                 if matches!(native.action, DagProposerSessionAction::CancelVdf) || {
-                    let __scope_arg_0_0 = generation;
                     let _operation = callback(owner_generation)?;
-                    process.stop_requested(__scope_arg_0_0)
+                    process.stop_requested(generation)
                 } {
                     let _scope = mutation(&mut owner_generation)?;
                     active_vdf_job = None;
@@ -189,9 +179,8 @@ impl ConsensusApplicationRuntime {
                     return Ok(native.return_value);
                 }
                 match {
-                    let __scope_arg_0_0 = job_id;
                     let _operation = mutation(&mut owner_generation)?;
-                    self.vdf_executor.poll(__scope_arg_0_0)
+                    self.vdf_executor.poll(job_id)
                 }? {
                     NativeVdfPollResult::Completed(vdf_rlp) => {
                         active_vdf_job = None;
@@ -242,13 +231,12 @@ impl ConsensusApplicationRuntime {
                         verified.status
                     );
                 }
-                let __scope_arg_0_1 = DagProposerVdfProofReport {
+                let report = DagProposerVdfProofReport {
                     proof_ok: true,
                     vdf_rlp,
                 };
-                let __scope_arg_0_0 = session_id;
                 let _operation = mutation(&mut owner_generation)?;
-                dag.report_proposer_vdf_proof(__scope_arg_0_0, __scope_arg_0_1)
+                dag.report_proposer_vdf_proof(session_id, report)
             }?;
             if matches!(step.action, DagProposerSessionAction::StaleProofSleep) {
                 match self.wait_for(
@@ -263,9 +251,8 @@ impl ConsensusApplicationRuntime {
                     }
                 }
                 step = {
-                    let __scope_arg_0_0 = session_id;
                     let _operation = mutation(&mut owner_generation)?;
-                    dag.resume_proposer_stale_proof(__scope_arg_0_0)
+                    dag.resume_proposer_stale_proof(session_id)
                 }?;
             }
             if matches!(step.action, DagProposerSessionAction::Complete) {
@@ -298,10 +285,9 @@ impl ConsensusApplicationRuntime {
                 Self::checked_signature(report)?
             };
             step = {
-                let __scope_arg_0_1 = DagProposerSigningReport { signature };
-                let __scope_arg_0_0 = session_id;
+                let report = DagProposerSigningReport { signature };
                 let _operation = mutation(&mut owner_generation)?;
-                dag.report_proposer_signing(__scope_arg_0_0, __scope_arg_0_1)
+                dag.report_proposer_signing(session_id, report)
             }?;
             ensure!(
                 matches!(step.action, DagProposerSessionAction::AddBlock),
@@ -309,14 +295,14 @@ impl ConsensusApplicationRuntime {
             );
             let signed = step
                 .signed_intent
-                .clone()
+                .take()
                 .context("CONSENSUS_DAG_SIGNED_INTENT_MISSING")?;
             let transactions = step
                 .selected_transactions
-                .iter()
+                .drain(..)
                 .map(|value| DagAddBlockTransactionPayload {
                     hash: value.hash,
-                    transaction_rlp: value.transaction_rlp.clone(),
+                    transaction_rlp: value.transaction_rlp,
                 })
                 .collect();
             let (emit_verified, gossip) = {

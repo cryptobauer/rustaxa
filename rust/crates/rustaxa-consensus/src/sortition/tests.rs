@@ -192,6 +192,22 @@ fn dag_efficiency_matches_unique_over_total_references() {
 }
 
 #[test]
+fn target_midpoint_handles_full_width_config_values() {
+    let mut config = runtime_cfg();
+    config.dag_efficiency_targets = (u16::MAX - 1, u16::MAX);
+    assert_eq!(config.target_efficiency(), u16::MAX - 1);
+    assert_eq!(config.tuning_config().target_efficiency(), u16::MAX - 1);
+}
+
+#[test]
+fn dag_efficiency_handles_maximum_counts() {
+    assert_eq!(
+        calculate_dag_efficiency(usize::MAX, usize::MAX).unwrap(),
+        HUNDRED_PERCENT
+    );
+}
+
+#[test]
 fn dag_efficiency_rejects_impossible_unique_count() {
     assert!(calculate_dag_efficiency(101, 100).is_err());
 }

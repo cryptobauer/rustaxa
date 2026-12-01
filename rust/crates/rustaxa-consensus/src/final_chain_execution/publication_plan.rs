@@ -152,7 +152,6 @@ pub fn final_chain_execution_session_plan_external_evm_publication(
         session.error_code = "FINAL_CHAIN_EVM_PUBLICATION_UNEXPECTED".to_string();
         return rejected_external_evm_publication_plan(
             session.block_number,
-            &session.metadata,
             session.error_code.clone(),
         );
     }
@@ -161,7 +160,6 @@ pub fn final_chain_execution_session_plan_external_evm_publication(
         session.error_code = "FINAL_CHAIN_EVM_PUBLICATION_WITHOUT_REQUEST".to_string();
         return rejected_external_evm_publication_plan(
             session.block_number,
-            &session.metadata,
             session.error_code.clone(),
         );
     };
@@ -170,19 +168,18 @@ pub fn final_chain_execution_session_plan_external_evm_publication(
         session.error_code = "FINAL_CHAIN_EVM_PUBLICATION_WITHOUT_COMMIT_PLAN".to_string();
         return rejected_external_evm_publication_plan(
             session.block_number,
-            &session.metadata,
             session.error_code.clone(),
         );
     };
-    match build_external_evm_publication_plan(
+    match build_external_evm_publication_fields(
         final_chain,
         &session.request.pbft_block_rlp,
-        &session.metadata,
         session.block_number,
         evm_request,
         commit_plan,
     ) {
-        Ok(publication) => {
+        Ok(mut publication) => {
+            publication.plan_id = final_chain_external_evm_publication_plan_id(&publication);
             session.external_evm_publication_plan = Some(publication.clone());
             session.status = FINAL_CHAIN_EXECUTION_STATUS_WAITING_EXTERNAL_EVM_LIFECYCLE;
             session.error_code.clear();
@@ -191,11 +188,7 @@ pub fn final_chain_execution_session_plan_external_evm_publication(
         Err(error) => {
             session.status = FINAL_CHAIN_EXECUTION_STATUS_REJECTED;
             session.error_code = format!("FINAL_CHAIN_EVM_PUBLICATION_INVALID: {error:#}");
-            rejected_external_evm_publication_plan(
-                session.block_number,
-                &session.metadata,
-                session.error_code.clone(),
-            )
+            rejected_external_evm_publication_plan(session.block_number, session.error_code.clone())
         }
     }
 }
@@ -215,7 +208,6 @@ pub fn final_chain_execution_session_attach_external_evm_proposal_period_dag_lev
         session.error_code = "FINAL_CHAIN_EVM_PROPOSAL_PERIOD_MAPPING_UNEXPECTED".to_string();
         return rejected_external_evm_publication_plan(
             session.block_number,
-            &session.metadata,
             session.error_code.clone(),
         );
     }
@@ -225,7 +217,6 @@ pub fn final_chain_execution_session_attach_external_evm_proposal_period_dag_lev
             "FINAL_CHAIN_EVM_PROPOSAL_PERIOD_MAPPING_WITHOUT_PUBLICATION_PLAN".to_string();
         return rejected_external_evm_publication_plan(
             session.block_number,
-            &session.metadata,
             session.error_code.clone(),
         );
     };
@@ -236,10 +227,10 @@ pub fn final_chain_execution_session_attach_external_evm_proposal_period_dag_lev
     publication_plan
 }
 
-pub(crate) fn build_external_evm_publication_plan(
+/// Builds header, receipt, and index fields. The caller hashes the plan after adding its publication facts.
+pub(crate) fn build_external_evm_publication_fields(
     final_chain: &FinalChain,
     pbft_block_rlp: &[u8],
-    _metadata: &rustaxa_types::PbftBlockMetadata,
     block_number: FinalChainBlockNumber,
     evm_request: &FinalChainEvmExecutionRequest,
     commit_plan: &FinalChainExternalEvmCommitPlan,
@@ -289,17 +280,17 @@ pub(crate) fn build_external_evm_publication_plan(
         .transactions
         .iter()
         .zip(commit_plan.encoded_receipts.iter())
-        .map(|(transaction, receipt)| {
-            Ok(FinalChainExternalEvmTransactionPublication {
+        .map(
+            |(transaction, receipt)| FinalChainExternalEvmTransactionPublication {
                 transaction_hash: transaction.hash,
                 position: transaction.position,
                 is_system: transaction.is_system,
                 transaction_rlp: transaction.rlp.clone(),
                 receipt_rlp: receipt.clone(),
-            })
-        })
-        .collect::<Result<Vec<_>, anyhow::Error>>()?;
-    let mut publication = FinalChainExternalEvmPublicationPlan {
+            },
+        )
+        .collect();
+    Ok(FinalChainExternalEvmPublicationPlan {
         request_id: commit_plan.request_id,
         plan_id: [0; 32],
         period: block_number,
@@ -327,14 +318,11 @@ pub(crate) fn build_external_evm_publication_plan(
         concrete_projection_hash: commit_plan.concrete_projection_hash,
         concrete_provenance_rlp: commit_plan.concrete_provenance_rlp.clone(),
         error_code: String::new(),
-    };
-    publication.plan_id = final_chain_external_evm_publication_plan_id(&publication);
-    Ok(publication)
+    })
 }
 
 pub(super) fn rejected_external_evm_publication_plan(
     block_number: FinalChainBlockNumber,
-    _metadata: &rustaxa_types::PbftBlockMetadata,
     error_code: String,
 ) -> FinalChainExternalEvmPublicationPlan {
     FinalChainExternalEvmPublicationPlan {

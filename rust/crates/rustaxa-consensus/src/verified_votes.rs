@@ -158,16 +158,22 @@ struct RoundVerifiedVotes {
     network_t_plus_one_step: u64,
 }
 
-/// Bounded snapshot of one period/round mutation domain.
-///
-/// Vote admission can touch only one round. This checkpoint therefore clones
-/// that round alone and records whether it existed, allowing exact rollback
-/// without cloning unrelated periods or the full verified-vote index.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct VerifiedVotesRoundCheckpoint {
-    period: u64,
-    round: u64,
-    previous: Option<RoundVerifiedVotes>,
+/// The entries that one vote can change. Marker types have four possible values.
+pub(crate) struct VerifiedVoteCheckpoint {
+    identity: crate::pbft_vote_progress::PbftVoteIdentity,
+    round: Option<RoundCheckpoint>,
+}
+
+struct RoundCheckpoint {
+    markers: BTreeMap<TwoTPlusOneVotedBlockType, VotedBlock>,
+    network_step: u64,
+    step: Option<StepCheckpoint>,
+}
+
+struct StepCheckpoint {
+    voter: Option<UniqueVoterVotes>,
+    bucket_weight: Option<u64>,
+    vote_present: bool,
 }
 
 /// Unique-voter precheck outcome.
@@ -223,14 +229,6 @@ pub struct AtomicVoteInsertOutcome {
     pub conflicting_vote_hash: Option<H256>,
     pub used_secondary_slot: bool,
     pub duplicate_vote_hash: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct UniqueVoterRollbackState {
-    had_period: bool,
-    had_round: bool,
-    had_step: bool,
-    previous_vote: Option<UniqueVoterVotes>,
 }
 
 /// Snapshot of one 2t+1 mapping entry.
@@ -325,32 +323,79 @@ impl VerifiedVotes {
         Self::default()
     }
 
-    /// Captures the complete pre-transition state for one touched round.
-    pub(crate) fn checkpoint_round(&self, period: u64, round: u64) -> VerifiedVotesRoundCheckpoint {
-        VerifiedVotesRoundCheckpoint {
-            period,
-            round,
-            previous: self
-                .votes
-                .get(&period)
-                .and_then(|rounds| rounds.get(&round))
-                .cloned(),
-        }
+    /// Captures the voter slot, bucket weight, and markers before admission.
+    pub(crate) fn checkpoint_vote(
+        &self,
+        identity: crate::pbft_vote_progress::PbftVoteIdentity,
+    ) -> VerifiedVoteCheckpoint {
+        let round = self
+            .get_round(identity.period, identity.round)
+            .map(|round| {
+                let step = round.step_votes.get(&identity.step).map(|step| {
+                    let bucket = step.votes.get(&identity.block_hash);
+                    StepCheckpoint {
+                        voter: step.unique_voters.get(&identity.voter).cloned(),
+                        bucket_weight: bucket.map(|bucket| bucket.weight),
+                        vote_present: bucket
+                            .is_some_and(|bucket| bucket.votes.contains_key(&identity.vote_hash)),
+                    }
+                });
+                RoundCheckpoint {
+                    markers: round.two_t_plus_one_voted_blocks.clone(),
+                    network_step: round.network_t_plus_one_step,
+                    step,
+                }
+            });
+        VerifiedVoteCheckpoint { identity, round }
     }
 
-    /// Restores one round exactly and removes newly-created empty period maps.
-    pub(crate) fn restore_round(&mut self, checkpoint: VerifiedVotesRoundCheckpoint) {
-        if let Some(previous) = checkpoint.previous {
-            self.votes
-                .entry(checkpoint.period)
-                .or_default()
-                .insert(checkpoint.round, previous);
+    /// Restores the changed entries and removes branches created by admission.
+    pub(crate) fn restore_vote(&mut self, checkpoint: VerifiedVoteCheckpoint) {
+        let id = checkpoint.identity;
+        let Some(rounds) = self.votes.get_mut(&id.period) else {
             return;
-        }
-        if let Some(rounds) = self.votes.get_mut(&checkpoint.period) {
-            rounds.remove(&checkpoint.round);
+        };
+        let Some(previous_round) = checkpoint.round else {
+            rounds.remove(&id.round);
             if rounds.is_empty() {
-                self.votes.remove(&checkpoint.period);
+                self.votes.remove(&id.period);
+            }
+            return;
+        };
+        let round = rounds
+            .get_mut(&id.round)
+            .expect("vote admission preserves existing rounds");
+        round.network_t_plus_one_step = previous_round.network_step;
+        round.two_t_plus_one_voted_blocks = previous_round.markers;
+        let Some(previous_step) = previous_round.step else {
+            round.step_votes.remove(&id.step);
+            return;
+        };
+        let step = round
+            .step_votes
+            .get_mut(&id.step)
+            .expect("vote admission preserves existing steps");
+        match previous_step.voter {
+            Some(voter) => {
+                step.unique_voters.insert(id.voter, voter);
+            }
+            None => {
+                step.unique_voters.remove(&id.voter);
+            }
+        }
+        match previous_step.bucket_weight {
+            Some(weight) => {
+                let bucket = step
+                    .votes
+                    .get_mut(&id.block_hash)
+                    .expect("vote admission preserves existing buckets");
+                bucket.weight = weight;
+                if !previous_step.vote_present {
+                    bucket.votes.remove(&id.vote_hash);
+                }
+            }
+            None => {
+                step.votes.remove(&id.block_hash);
             }
         }
     }

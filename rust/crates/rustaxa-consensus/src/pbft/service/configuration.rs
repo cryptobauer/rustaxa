@@ -18,7 +18,10 @@ pub struct PbftServiceConfig {
     pub cacti_block: u64,
     pub max_exponential_lambda_ms: u64,
     pub max_steps: u64,
+    /// Explicit deadline for clients that supply a fixed timing policy.
     pub deadline_ms: u64,
+    /// Cacti propagation floors in milliseconds for the first and later rounds.
+    pub block_propagation_ms: Option<(u32, u32)>,
     pub polling_interval_ms: u64,
     pub report_malicious_behaviour: bool,
     pub magnolia_activation_period: u64,
@@ -117,6 +120,7 @@ impl PbftServiceConfig {
             max_exponential_lambda_ms,
             max_steps,
             deadline_ms,
+            block_propagation_ms: None,
             polling_interval_ms,
             report_malicious_behaviour,
             magnolia_activation_period,
@@ -226,6 +230,7 @@ impl PbftService {
                 polling_interval_ms: config.polling_interval_ms,
             },
         )?;
+        runtime.set_block_propagation_ms(config.block_propagation_ms);
         if !defer_manager_step {
             runtime.persist_prepared_startup_step(&storage)?;
         }

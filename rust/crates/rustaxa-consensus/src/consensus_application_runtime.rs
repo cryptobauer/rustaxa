@@ -140,7 +140,7 @@ use crate::verified_votes::TwoTPlusOneVotedBlockType;
 use anyhow::{Context, Result, bail, ensure};
 use rlp::Rlp;
 use rustaxa_pbft_voting::PbftVoteType;
-use std::cell::{Cell, RefCell};
+use std::cell::Cell;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 const CONSENSUS_OBSERVATION_KIND_PILLAR_BLOCK: u8 = 3;
@@ -240,6 +240,13 @@ pub struct ConsensusApplicationRuntime {
     vdf_executor: NativeVdfExecutor,
 }
 
+fn next_runtime_id(counter: &AtomicU64, exhausted: &'static str) -> Result<u64> {
+    counter
+        .try_update(Ordering::AcqRel, Ordering::Acquire, |id| id.checked_add(1))
+        .map(|previous| previous + 1)
+        .map_err(|_| anyhow::anyhow!(exhausted))
+}
+
 impl ConsensusApplicationRuntime {
     #[cfg(test)]
     pub(crate) fn exercise_bound_wait<P: ConsensusProcessPort>(
@@ -282,6 +289,10 @@ impl ConsensusApplicationRuntime {
         self.composition.is_bound_to(source)
     }
 
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "The bound runtime checks the owner before using the five independent host ports."
+    )]
     pub(crate) fn run_bound<P, S, T, E, O>(
         &self,
         services: ConsensusRuntimeServices<'_>,
@@ -396,11 +407,10 @@ impl ConsensusApplicationRuntime {
     /// or network admission report from being mistaken for another operation.
     pub(crate) fn next_operation_effect(&self) -> Result<ConsensusEffectId> {
         let _operation = self.composition.mutation()?;
-        let sequence = self
-            .operation_sequence
-            .fetch_add(1, Ordering::AcqRel)
-            .checked_add(1)
-            .ok_or_else(|| anyhow::anyhow!("CONSENSUS_OPERATION_EFFECT_SEQUENCE_EXHAUSTED"))?;
+        let sequence = next_runtime_id(
+            &self.operation_sequence,
+            "CONSENSUS_OPERATION_EFFECT_SEQUENCE_EXHAUSTED",
+        )?;
         Ok(ConsensusEffectId {
             generation: 0,
             sequence,
@@ -439,11 +449,9 @@ impl ConsensusApplicationRuntime {
             !self.running.swap(true, Ordering::AcqRel),
             "CONSENSUS_RUNTIME_ALREADY_RUNNING"
         );
-        let generation = self
-            .generation
-            .fetch_add(1, Ordering::AcqRel)
-            .checked_add(1)
-            .ok_or_else(|| anyhow::anyhow!("CONSENSUS_RUNTIME_GENERATION_EXHAUSTED"))?;
+        let generation =
+            next_runtime_id(&self.generation, "CONSENSUS_RUNTIME_GENERATION_EXHAUSTED")
+                .inspect_err(|_| self.running.store(false, Ordering::Release))?;
         self.sequence.store(0, Ordering::Release);
         Ok(generation)
     }
@@ -462,11 +470,10 @@ impl ConsensusApplicationRuntime {
             self.generation.load(Ordering::Acquire) == generation,
             "CONSENSUS_RUNTIME_STALE_GENERATION"
         );
-        let sequence = self
-            .sequence
-            .fetch_add(1, Ordering::AcqRel)
-            .checked_add(1)
-            .ok_or_else(|| anyhow::anyhow!("CONSENSUS_RUNTIME_EFFECT_SEQUENCE_EXHAUSTED"))?;
+        let sequence = next_runtime_id(
+            &self.sequence,
+            "CONSENSUS_RUNTIME_EFFECT_SEQUENCE_EXHAUSTED",
+        )?;
         Ok(ConsensusEffectId {
             generation,
             sequence,

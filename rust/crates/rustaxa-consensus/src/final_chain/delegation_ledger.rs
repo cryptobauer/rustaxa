@@ -33,33 +33,23 @@ pub(super) fn synthesize_empty_delegation_cursors(
 pub(super) fn delegator_validators_from_delegations(
     delegations: &DposDelegations,
 ) -> DposDelegatorValidators {
-    let mut map = BTreeMap::new();
-    for (validator, validator_delegations) in delegations {
-        for delegator in validator_delegations.keys() {
-            add_delegator_validator(&mut map, *delegator, *validator);
-        }
-    }
-    map
+    delegator_validators_from_delegations_with_order(delegations, &[])
 }
 
 pub(super) fn delegator_validators_from_delegations_with_order(
     delegations: &DposDelegations,
     validator_order: &[[u8; 20]],
 ) -> DposDelegatorValidators {
-    let mut map = BTreeMap::new();
+    let mut map = DposDelegatorValidators::new();
     let mut seen = BTreeSet::new();
-    for validator in validator_order {
-        if let Some(delegators) = delegations.get(validator) {
-            seen.insert(*validator);
-            for delegator in delegators.keys() {
-                add_delegator_validator(&mut map, *delegator, *validator);
-            }
-        }
-    }
-    for (validator, validator_delegations) in delegations {
+    let entries = validator_order
+        .iter()
+        .filter_map(|key| delegations.get_key_value(key))
+        .chain(delegations);
+    for (validator, delegators) in entries {
         if seen.insert(*validator) {
-            for delegator in validator_delegations.keys() {
-                add_delegator_validator(&mut map, *delegator, *validator);
+            for delegator in delegators.keys() {
+                map.entry(*delegator).or_default().push(*validator);
             }
         }
     }
@@ -143,20 +133,18 @@ pub(super) fn remove_dpos_validator(
                 .is_none_or(BTreeMap::is_empty),
         "DPoS validator deletion found live delegation references"
     );
-    let mut reward_reference_graph = snapshot.reward_reference_graph.clone();
     if force_current_node_delete {
-        reward_reference_graph.force_delete_validator_head(&validator)?;
+        snapshot
+            .reward_reference_graph
+            .force_delete_validator_head(&validator)?;
     } else {
-        reward_reference_graph.delete_validator_head(&validator)?;
+        snapshot
+            .reward_reference_graph
+            .delete_validator_head(&validator)?;
     }
     snapshot.total_vote_count = total_vote_count;
     snapshot.vote_counts.remove(&validator);
-    snapshot.reward_reference_graph = reward_reference_graph;
-    if let Some(delegations) = snapshot.delegations.remove(&validator) {
-        for delegator in delegations.keys().copied().collect::<Vec<_>>() {
-            remove_delegator_validator(&mut snapshot.delegator_validators, delegator, validator);
-        }
-    }
+    snapshot.delegations.remove(&validator);
     snapshot.retained_undelegation_counts.remove(&validator);
     if let ValidatorRowAuthority::Complete(rows) = &mut snapshot.validator_row_authority {
         rows.remove(&validator);

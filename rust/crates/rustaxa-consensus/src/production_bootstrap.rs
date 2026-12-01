@@ -104,6 +104,10 @@ pub fn application_bootstrap_from_bridge(
         })
         .collect();
     let mut native_pbft_config = domain_pbft_config(&config.pbft_config)?;
+    native_pbft_config.block_propagation_ms = Some((
+        config.pbft_config.block_propagation_min_ms,
+        config.pbft_config.block_propagation_max_ms,
+    ));
     native_pbft_config.network_identity.genesis_hash = config.storage_genesis;
     Ok(ConsensusApplicationBootstrap {
         storage_path: config.storage_path.into(),

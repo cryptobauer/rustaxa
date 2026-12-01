@@ -10,11 +10,11 @@ The first review covers storage. The remaining queue lists shared types through 
 | --- | ---: | --- | --- |
 | rustaxa-types | 32 | Follow a signed transaction through its codec to the hash used by a caller. Check canonical bytes and malformed inputs. | [Reviewed, three protocol decisions open](rust_types_review.md#protocol-decisions-for-separate-review) |
 | rustaxa-vdf | 18 | Follow DAG sortition proof generation and verification. Check proof bytes, weight or difficulty, and cancellation where supported. | [Reviewed, compatibility decisions recorded](rust_vdf_review.md#compatibility-decisions) |
-| rustaxa-config | 26 | Follow a setting from node arguments and operator files to the selected configuration used at startup. Check precedence and errors. | [Reviewed, PBFT timing follow-up](rust_config_review.md#consensus-follow-up) |
+| rustaxa-config | 26 | Follow a setting from node arguments and operator files to the selected configuration used at startup. Check precedence and errors. | [Reviewed, PBFT timing resolved in consensus](rust_config_review.md#consensus-follow-up) |
 | rustaxa-pbft-voting | 12 | Follow a signed vote into validation. Check its decision, weight, and instruction to record a replay marker. | [Reviewed, compatibility decisions recorded](rust_pbft_voting_review.md#protocol-decisions-for-separate-review) |
 | rustaxa-storage | 91 | Follow a FinalChain publication through its batch write and reopen. Check stored bytes, atomicity, and historical reads. | [21 findings addressed](rust_storage_review.md#implementation-record) |
 | rustaxa-evm | 105 | Follow a reverting call through the driver and journal. Check gas, return data, and which state changes survive. | [Reviewed, trace follow-up](rust_evm_review.md#follow-up) |
-| rustaxa-consensus | 830 | Follow an incoming vote through admission to a scheduler effect. Review the remaining subsystems in module groups, including DAG, PBFT, FinalChain, transactions, network, and recovery. | Queued, including [C09 on PBFT deadlines](rust_config_review.md#consensus-follow-up) and [P07–P08 on vote compatibility](rust_pbft_voting_review.md#protocol-decisions-for-separate-review) |
+| rustaxa-consensus | 830 | Follow an incoming vote through admission to a scheduler effect. Review the remaining subsystems in module groups, including DAG, PBFT, FinalChain, transactions, network, and recovery. | [Reviewed, including C09 and the P07–P08 compatibility decisions](rust_consensus_review.md) |
 | rustaxa-execution | 25 | Follow a certified period through execution and publication. Check receipt order, resulting state, and the next read. | [Reviewed, E10 resolved with Go-compatible revert bytes](rust_execution_review.md#x06-stateapi-publication-and-recovery) |
 | rustaxa-bridge | 18 | Follow a native query from its shim through CXX to its Rust owner and back. Check handle lifetime, presence flags, and error translation. | Queued |
 
@@ -55,3 +55,4 @@ Apply these questions to each module group. Record a finding only when a source 
 | rustaxa-pbft-voting | `24cc006d1` | All 13 baseline files. [Voting findings, production caller and checks](rust_pbft_voting_review.md) |
 | rustaxa-evm | `94ccbc88a` | All 114 baseline files. [EVM findings, revert replay and checks](rust_evm_review.md) |
 | rustaxa-execution | `7a86186d7` | All 27 baseline files. [Execution findings, StateAPI compatibility and checks](rust_execution_review.md) |
+| rustaxa-consensus | `b14f546f4` | All 862 baseline paths. [Consensus findings, production callers and validation](rust_consensus_review.md) |

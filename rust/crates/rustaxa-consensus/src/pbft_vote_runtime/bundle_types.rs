@@ -2,27 +2,6 @@
 
 use super::*;
 
-pub(super) const PBFT_OPTIMIZED_BUNDLE_READY: VerifiedVoteOptimizedBundleStatus =
-    VerifiedVoteOptimizedBundleStatus::Ready;
-
-pub(super) const PBFT_OPTIMIZED_BUNDLE_NOT_FOUND: VerifiedVoteOptimizedBundleStatus =
-    VerifiedVoteOptimizedBundleStatus::NotFound;
-
-pub(super) const PBFT_OPTIMIZED_BUNDLE_EMPTY_REQUEST: VerifiedVoteOptimizedBundleStatus =
-    VerifiedVoteOptimizedBundleStatus::EmptyRequest;
-
-pub(super) const PBFT_OPTIMIZED_BUNDLE_MAPPING_MISMATCH: VerifiedVoteOptimizedBundleStatus =
-    VerifiedVoteOptimizedBundleStatus::MappingMismatch;
-
-pub(super) const PBFT_OPTIMIZED_BUNDLE_MISSING_PAYLOAD: VerifiedVoteOptimizedBundleStatus =
-    VerifiedVoteOptimizedBundleStatus::MissingPayload;
-
-pub(super) const PBFT_OPTIMIZED_BUNDLE_PAYLOAD_DECODE_ERROR: VerifiedVoteOptimizedBundleStatus =
-    VerifiedVoteOptimizedBundleStatus::PayloadDecodeError;
-
-pub(super) const PBFT_OPTIMIZED_BUNDLE_PAYLOAD_METADATA_MISMATCH:
-    VerifiedVoteOptimizedBundleStatus = VerifiedVoteOptimizedBundleStatus::PayloadMetadataMismatch;
-
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
 /// Outcome of planning or building an optimized verified-vote bundle.
 ///
@@ -97,7 +76,7 @@ pub struct PbftOptimizedVoteBundlePlan {
 #[derive(Debug, Clone, Eq, PartialEq)]
 /// Available optimized-bundle coordinates and canonical vote-hash order.
 ///
-/// Every hash belongs to the mapped bucket in retained insertion order; bundle
+/// Every hash belongs to the mapped bucket in ascending vote-hash order; bundle
 /// building accepts only ordered subsequences of this vector.
 pub struct PbftOptimizedVoteBundlePlanEntry {
     /// Planned block hash.

@@ -113,29 +113,25 @@ fn transient_raw_row_requires_initial_absence_put_and_final_delete() {
         }],
         ..Default::default()
     };
+    let validate = |context: &FinalChainNativeProjectionContext, effect: &_| {
+        let fold = crate::native_projection_context::fold_lifecycle_raw(context)?;
+        validate_native_context_transaction_storage(&fold.transactions[&0], effect)
+    };
     assert_eq!(
-        validate_native_context_transaction_storage(&context, &effect).unwrap(),
+        validate(&context, &effect).unwrap(),
         BTreeSet::from([(DPOS_CONTRACT_ADDRESS, key.0)])
     );
     // An isolated delete and deleting a preexisting row are not transient creation proofs.
     context.invocations[0].raw_reads[0].value = ConcreteRead::Present(vec![9]);
     context.invocations[0].raw_mutations = vec![delete.clone()];
-    assert!(
-        validate_native_context_transaction_storage(&context, &effect)
-            .unwrap()
-            .is_empty()
-    );
+    assert!(validate(&context, &effect).unwrap().is_empty());
     context.invocations[0].raw_mutations = vec![put, delete];
     context.invocations[0].raw_mutations[0].expected = ConcreteRead::Present(vec![8]);
     context.invocations[0].raw_reads[0].value = ConcreteRead::Present(vec![8]);
-    assert!(
-        validate_native_context_transaction_storage(&context, &effect)
-            .unwrap()
-            .is_empty()
-    );
+    assert!(validate(&context, &effect).unwrap().is_empty());
     let mut wrong = effect;
     wrong.storage[0].value = vec![9];
-    assert!(validate_native_context_transaction_storage(&context, &wrong).is_err());
+    assert!(validate(&context, &wrong).is_err());
 }
 #[test]
 fn reset_baseline_rejects_old_catalog_rows() {

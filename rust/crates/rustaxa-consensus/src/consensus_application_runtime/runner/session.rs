@@ -23,10 +23,10 @@ impl RuntimeSessionGuard<'_> {
 
 impl Drop for RuntimeSessionGuard<'_> {
     fn drop(&mut self) {
-        if !self.discarded.get() {
-            if let Ok(_operation) = self.composition.mutation() {
-                self.pbft.discard_owned_runtime_session(&self.identity);
-            }
+        if !self.discarded.get()
+            && let Ok(_operation) = self.composition.mutation()
+        {
+            self.pbft.discard_owned_runtime_session(&self.identity);
         }
     }
 }

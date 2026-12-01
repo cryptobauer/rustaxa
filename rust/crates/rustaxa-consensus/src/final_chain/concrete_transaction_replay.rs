@@ -50,6 +50,7 @@ impl FinalChain {
             )
         };
 
+        let mut lifecycle_fold = None;
         for (transaction, effect) in transactions.iter().zip(transaction_effects) {
             let dpos_before_effect = dpos_snapshot.clone();
             let mut semantic_changes = BTreeMap::new();
@@ -61,22 +62,18 @@ impl FinalChain {
             );
             if let (Some(replay), Some(context)) = (native_replay.as_mut(), native_context) {
                 let extended = !self.pre_magnolia_fee_reward_period(block_number);
-                replay_boundary = Some(canonical_concrete_precompile_storage(
-                    &replay.projection_snapshot(),
-                    extended,
-                )?);
+                let boundary =
+                    canonical_concrete_precompile_storage(replay.projection_snapshot(), extended)?;
+                let mut previous = None;
                 for invocation in &effect.invocations {
                     let index = usize::try_from(invocation.sequence)?;
                     let context = context.invocations.get(index).ok_or_else(|| {
                         anyhow::anyhow!("FINAL_CHAIN_NATIVE_CONTEXT_SEQUENCE_MISSING")
                     })?;
-                    let before = canonical_concrete_precompile_storage(
-                        &replay.projection_snapshot(),
-                        extended,
-                    )?;
+                    let before = previous.as_ref().unwrap_or(&boundary);
                     replay.replay_context(context, invocation)?;
                     let after = canonical_concrete_precompile_storage(
-                        &replay.projection_snapshot(),
+                        replay.projection_snapshot(),
                         extended,
                     )?;
                     for key in before
@@ -90,7 +87,9 @@ impl FinalChain {
                                 .insert(key, (invocation.sequence, after.get(&key).cloned()));
                         }
                     }
+                    previous = Some(after);
                 }
+                replay_boundary = Some(boundary);
             }
             // The marker-bound kind is a calldata/address planning hint. Empty
             // calldata can execute code created by an earlier transaction, so
@@ -98,8 +97,6 @@ impl FinalChain {
             let is_native_envelope =
                 concrete_native_envelope_kind(transaction.kind, transaction.receiver, &accounts);
             if is_native_envelope {
-                let accounts_before = accounts.clone();
-                let dpos_before = dpos_snapshot.clone();
                 let native_transaction = FinalizationTransaction {
                     hash: transaction.hash,
                     sender: transaction.sender,
@@ -114,15 +111,15 @@ impl FinalChain {
                 let execution = self.execute_native_transactions_from_state_with_delayed(
                     block_number,
                     std::slice::from_ref(&native_transaction),
-                    accounts_before.clone(),
-                    dpos_before.clone(),
+                    accounts.clone(),
+                    dpos_snapshot.clone(),
                     false,
                     (
                         delayed_view.map(|view| view.as_ref()),
                         native_context.is_some(),
                     ),
                 )?;
-                let mut expected_accounts = execution.accounts.clone();
+                let mut expected_accounts = execution.accounts;
                 if self.pre_magnolia_fee_reward_period(block_number) {
                     self.credit_pre_magnolia_pbft_fee_reward(
                         &mut expected_accounts,
@@ -135,7 +132,7 @@ impl FinalChain {
                 })?;
                 validate_concrete_native_execution_result(effect, receipt)?;
                 validate_concrete_native_account_effect(
-                    &accounts_before,
+                    &accounts,
                     &expected_accounts,
                     &effect.accounts,
                 )?;
@@ -144,20 +141,17 @@ impl FinalChain {
                 // for top-level precompile output/error/gas. Replay it from the
                 // same pre-transaction state and require it to reach the same
                 // native DPoS state as the full envelope kernel.
-                let mut replay_accounts = accounts_before;
-                let mut replay_dpos = dpos_before;
-                let mut replay_gas_snapshot = dpos_gas_snapshot.clone();
-                if let Some(replay) = native_replay.as_ref() {
-                    replay_dpos = replay.projection_snapshot();
+                let replay_dpos = if let Some(replay) = native_replay.as_ref() {
+                    replay.projection_snapshot()
                 } else {
                     for invocation in &effect.invocations {
                         self.replay_concrete_precompile_invocation(
                             block_number,
                             invocation,
                             ConcreteNativeReplayState {
-                                dpos_snapshot: &mut replay_dpos,
-                                dpos_gas_snapshot: &mut replay_gas_snapshot,
-                                accounts: &mut replay_accounts,
+                                dpos_snapshot: &mut dpos_snapshot,
+                                dpos_gas_snapshot: &mut dpos_gas_snapshot,
+                                accounts: &mut accounts,
                                 head_block_number: head,
                                 dpos_eligibility_read_snapshot: &mut dpos_eligibility_read_snapshot,
                                 slashing_validator_snapshot: slashing_validator_snapshot.as_ref(),
@@ -165,19 +159,19 @@ impl FinalChain {
                             },
                         )?;
                     }
-                }
+                    &dpos_snapshot
+                };
                 anyhow::ensure!(
-                    replay_dpos == execution.dpos_snapshot,
+                    replay_dpos == &execution.dpos_snapshot,
                     "FINAL_CHAIN_CONCRETE_NATIVE_DPOS_EFFECT_MISMATCH"
                 );
                 dpos_snapshot = execution.dpos_snapshot;
-                dpos_gas_snapshot = replay_gas_snapshot;
                 accounts = expected_accounts;
                 // Exact code/storage metadata follows nonce/balance parity.
                 apply_concrete_account_projection(&mut accounts, &effect.accounts)?;
             } else {
                 if let Some(replay) = native_replay.as_ref() {
-                    dpos_snapshot = replay.projection_snapshot();
+                    dpos_snapshot = replay.projection_snapshot().clone();
                 } else {
                     for invocation in &effect.invocations {
                         self.replay_concrete_precompile_invocation(
@@ -207,20 +201,26 @@ impl FinalChain {
                 );
             }
             if let Some(context) = native_context {
-                let transient_rows = validate_native_context_transaction_storage(context, effect)?;
+                let fold = match &lifecycle_fold {
+                    Some(fold) => fold,
+                    None => lifecycle_fold.insert(
+                        crate::native_projection_context::fold_lifecycle_raw(context)?,
+                    ),
+                };
+                let delta = fold
+                    .transactions
+                    .get(&u32::try_from(effect.index)?)
+                    .ok_or_else(|| {
+                        anyhow::anyhow!("FINAL_CHAIN_NATIVE_LIFECYCLE_TRANSACTION_MISSING")
+                    })?;
+                let transient_rows = validate_native_context_transaction_storage(delta, effect)?;
                 let mut reset_covered = BTreeSet::new();
-                let mut reset_provenance = BTreeMap::new();
+                let empty_provenance = BTreeMap::new();
+                let mut reset_provenance = &empty_provenance;
                 let extended = !self.pre_magnolia_fee_reward_period(block_number);
                 let start = canonical_concrete_precompile_storage(&dpos_before_effect, extended)?;
                 if replay_boundary.as_ref() == Some(&start) {
-                    let fold = crate::native_projection_context::fold_lifecycle_raw(context)?;
-                    let delta = fold
-                        .transactions
-                        .get(&(effect.index as u32))
-                        .ok_or_else(|| {
-                            anyhow::anyhow!("FINAL_CHAIN_NATIVE_LIFECYCLE_TRANSACTION_MISSING")
-                        })?;
-                    reset_provenance = delta.erased.clone();
+                    reset_provenance = &delta.erased;
                     for (key, (sequence, after)) in &semantic_changes {
                         if reset_covers_semantic_change(delta, *key, *sequence, after.as_ref()) {
                             reset_covered.insert(*key);
@@ -238,7 +238,7 @@ impl FinalChain {
                         &reset_covered,
                         effect.index,
                         &semantic_changes,
-                        &reset_provenance,
+                        reset_provenance,
                     )),
                 )?;
             } else {

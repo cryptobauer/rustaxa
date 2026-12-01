@@ -20,9 +20,8 @@ where
 {
     fn wait_for_finalization(&self) -> Result<()> {
         while !{
-            let __scope_arg_0_0 = self.final_chain;
             let _operation = self.runtime.composition.mutation()?;
-            self.pbft.finalization_ready(__scope_arg_0_0)
+            self.pbft.finalization_ready(self.final_chain)
         }? {
             match self.runtime.wait_for(
                 self.generation,
@@ -45,7 +44,7 @@ where
     fn report_malicious_peer(&self, peer_id: [u8; 64], sync_generation: u64) -> Result<()> {
         let id = self.runtime.next_effect(self.generation)?;
         let report = {
-            let __scope_arg_0_0 = &ReportMaliciousPeerRequest {
+            let request = &ReportMaliciousPeerRequest {
                 effect_id: id,
                 peer_id,
                 sync_generation,
@@ -54,7 +53,7 @@ where
             self.runtime
                 .composition
                 .callback()
-                .and_then(|_operation| self.transport.report_malicious_peer(__scope_arg_0_0))
+                .and_then(|_operation| self.transport.report_malicious_peer(request))
         }?;
         self.runtime.validate_report(id, report.effect_id)?;
         ensure!(
@@ -139,29 +138,19 @@ impl ConsensusApplicationRuntime {
             transport,
         };
         let inserted = {
-            let __scope_arg_0_4 = &leaves;
-            let __scope_arg_0_3 = submitters;
-            let __scope_arg_0_2 = final_chain;
-            let __scope_arg_0_1 = dag;
-            let __scope_arg_0_0 = effect;
             let _operation = self.composition.mutation()?;
             pbft.submit_synced_slashing_transaction(
-                __scope_arg_0_0,
-                __scope_arg_0_1,
-                __scope_arg_0_2,
-                __scope_arg_0_3,
-                __scope_arg_0_4,
+                effect,
+                dag,
+                final_chain,
+                submitters,
+                &leaves,
                 || Ok(()),
             )
         }?;
         let report = {
-            let __scope_arg_0_1 = inserted;
-            let __scope_arg_0_0 = effect.proof_hash;
             let _operation = self.composition.mutation()?;
-            pbft.report_verified_vote_slashing_transaction_submission(
-                __scope_arg_0_0,
-                __scope_arg_0_1,
-            )
+            pbft.report_verified_vote_slashing_transaction_submission(effect.proof_hash, inserted)
         }?;
         ensure!(
             report.submitted == inserted,

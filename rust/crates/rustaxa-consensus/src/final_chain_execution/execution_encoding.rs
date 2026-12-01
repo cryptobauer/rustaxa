@@ -2,14 +2,14 @@
 
 use super::*;
 
-pub(super) fn validate_and_clone_external_evm_receipt(
+pub(super) fn validated_external_evm_receipt(
     result: &FinalChainEvmTransactionResult,
 ) -> Result<Vec<u8>, anyhow::Error> {
     let encoded = encode_external_evm_receipt(result);
     if encoded != result.receipt_rlp {
         anyhow::bail!("external EVM typed receipt fields do not match receipt RLP");
     }
-    Ok(result.receipt_rlp.clone())
+    Ok(encoded)
 }
 
 /// Encodes the existing five-field FinalChain receipt from execution facts.
@@ -41,7 +41,7 @@ pub fn encode_external_evm_receipt(result: &FinalChainEvmTransactionResult) -> V
     stream.out().to_vec()
 }
 
-pub(super) fn encode_receipts_rlp(receipts: &[Vec<u8>]) -> Vec<u8> {
+pub(crate) fn encode_receipts_rlp(receipts: &[Vec<u8>]) -> Vec<u8> {
     let mut stream = rlp::RlpStream::new_list(receipts.len());
     for receipt in receipts {
         stream.append_raw(receipt, 1);
@@ -77,11 +77,11 @@ pub(crate) fn add_bloom_value(bloom: &mut FinalChainLogBloom, value: &[u8]) {
     }
 }
 
-pub(super) fn ordered_root<'a>(values: impl Iterator<Item = &'a [u8]>) -> H256 {
+pub(crate) fn ordered_root<'a>(values: impl Iterator<Item = &'a [u8]>) -> H256 {
     H256::from_slice(ordered_trie_root::<KeccakHasher, _>(values).as_ref())
 }
 
-pub(super) fn u256_from_big_endian(bytes: &[u8]) -> U256 {
+pub(crate) fn u256_from_big_endian(bytes: &[u8]) -> U256 {
     U256::from_big_endian(bytes)
 }
 

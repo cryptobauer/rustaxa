@@ -280,60 +280,40 @@ impl DagManagerState {
         })
     }
 
-    /// Replaces the current Rust state with a full snapshot from the C++ side.
-    ///
-    /// This is the transitional synchronization point after startup recovery and
-    /// finalization, where storage cleanup and transaction side effects are
-    /// still owned by C++.
+    /// Replaces the graph and indexes with a restored snapshot. An invalid
+    /// anchor or block leaves the current state unchanged.
     pub fn rebuild_from_snapshot(&mut self, snapshot: DagManagerSnapshot) -> Result<()> {
         if snapshot.anchor == H256::zero() {
             bail!("DagManagerState snapshot anchor must be nonzero");
         }
-
-        self.total_dag.clear();
-        self.pivot_tree.clear();
-        self.block_levels.clear();
-        self.blocks.clear();
-        self.non_finalized_blocks.clear();
-
-        self.old_anchor = snapshot.old_anchor;
-        self.anchor = snapshot.anchor;
-        self.period = snapshot.period;
-        self.max_level = snapshot.max_level;
-        self.dag_expiry_level = snapshot.dag_expiry_level;
-        self.non_finalized_min_difficulty = snapshot.non_finalized_min_difficulty;
-
-        self.block_levels
-            .insert(snapshot.anchor, snapshot.anchor_level);
-        self.total_dag
-            .add_vertex_edges(snapshot.anchor, H256::zero(), &[]);
-        self.pivot_tree
-            .add_vertex_edges(snapshot.anchor, H256::zero(), &[]);
-
-        for block in snapshot.non_finalized_blocks {
-            self.add_non_finalized_block(block)?;
-        }
-        self.frontier = self.compute_frontier();
-
+        *self = Self::from_snapshot(snapshot, self.dag_expiry_limit)?;
         Ok(())
     }
 
-    /// Builds a fresh Rust DAG manager state from one snapshot.
-    ///
-    /// This is a convenience constructor for callers that create state from a
-    /// persisted snapshot rather than mutating an existing instance.
+    /// Builds the graph, block indexes, and frontier from the supplied snapshot.
+    /// Blocks are inserted in snapshot order so existing references keep their
+    /// edges. A zero anchor or invalid block causes an error.
     pub fn from_snapshot(snapshot: DagManagerSnapshot, dag_expiry_limit: u32) -> Result<Self> {
         let mut state = Self::new(snapshot.anchor, dag_expiry_limit)?;
-        state.rebuild_from_snapshot(snapshot)?;
+        state.old_anchor = snapshot.old_anchor;
+        state.period = snapshot.period;
+        state.max_level = snapshot.max_level;
+        state.dag_expiry_level = snapshot.dag_expiry_level;
+        state.non_finalized_min_difficulty = snapshot.non_finalized_min_difficulty;
+        state
+            .block_levels
+            .insert(snapshot.anchor, snapshot.anchor_level);
+
+        for block in snapshot.non_finalized_blocks {
+            state.add_non_finalized_block(block)?;
+        }
+        state.frontier = state.compute_frontier();
         Ok(state)
     }
 
-    /// Adds one non-finalized block to the Rust-owned in-memory DAG state.
-    ///
-    /// The caller must invoke this only after C++ side validation, persistence,
-    /// and transaction handling have succeeded. The method updates graph edges,
-    /// block level metadata, non-finalized indexes, max level, min difficulty,
-    /// and frontier.
+    /// Adds a validated non-finalized block and updates the frontier.
+    /// Identical records are idempotent. A zero hash or conflicting record
+    /// causes an error.
     pub fn add_block(&mut self, block: DagManagerBlock) -> Result<()> {
         self.add_non_finalized_block(block)?;
         self.frontier = self.compute_frontier();
@@ -354,8 +334,6 @@ impl DagManagerState {
             return Ok(());
         }
 
-        self.blocks.insert(block.hash, block.clone());
-
         self.block_levels.insert(block.hash, block.level);
         self.max_level = self.max_level.max(block.level);
         self.non_finalized_blocks
@@ -368,6 +346,7 @@ impl DagManagerState {
             .add_vertex_edges(block.hash, block.pivot, &block.tips);
         self.pivot_tree
             .add_vertex_edges(block.hash, block.pivot, &[]);
+        self.blocks.insert(block.hash, block);
 
         Ok(())
     }

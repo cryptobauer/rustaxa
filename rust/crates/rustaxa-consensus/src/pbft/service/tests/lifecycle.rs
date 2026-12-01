@@ -320,3 +320,41 @@ fn service_owns_manager_scalar_and_storage_tasks() {
     drop(service);
     let _ = std::fs::remove_dir_all(path);
 }
+
+#[test]
+fn certify_poll_and_finish_deadline_follow_the_cacti_round_policy() -> Result<()> {
+    // The reference manager uses the current round lambda before and after Cacti.
+    // Cacti adds a propagation floor selected by round.
+    for (fork, round, deadline) in [(2, 1, 400), (1, 1, 4_000), (1, 2, 17_000), (0, 1, 6_000)] {
+        let dir = tempfile::tempdir()?;
+        let storage = Arc::new(Storage::new(Config::new(dir.path().into()))?);
+        let mut policy = config(fork);
+        policy.block_propagation_ms = Some((4_000, 17_000));
+        let service = PbftService::restore(storage.clone(), policy)?;
+        let final_chain = final_chain_with_pillar_voters_and_delay(storage.clone(), &[[1; 20]], 1);
+        service.complete_bootstrap();
+        let dag = dag_service(storage);
+        if round > 1 {
+            service.reset_consensus(round)?;
+        }
+        service.transition_to_filter()?;
+        service.transition_to_certify()?;
+        for (elapsed, finish) in [(deadline - 100, false), (deadline - 99, true)] {
+            let batch = crate::compose_consensus_state_action(
+                &service,
+                &final_chain,
+                &dag,
+                crate::ConsensusStateActionRequest {
+                    round_elapsed_ms: elapsed,
+                    finish_poll_elapsed_ms: 0,
+                },
+            )?;
+            assert_eq!(batch.go_finish_state, finish, "fork {fork}, round {round}");
+        }
+        crate::consensus_application_runtime::ConsensusApplicationRuntime::check_certify_deadline_for_test(
+            crate::consensus_application_runtime::ConsensusRuntimeServices { pbft: &service, dag: &dag, final_chain: &final_chain },
+            deadline,
+        )?;
+    }
+    Ok(())
+}

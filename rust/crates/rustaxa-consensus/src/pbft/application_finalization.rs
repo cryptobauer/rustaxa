@@ -31,7 +31,7 @@ use rustaxa_types::{
     FinalizationTransaction, LegacyTransactionEnvelope, PillarBlock, PillarBlockData, PillarVote,
     ValidatorVoteCount, ValidatorVoteCountChange, encode_optimized_pillar_votes_bundle_rlp,
 };
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 mod period_data;
 mod pillar;
@@ -259,12 +259,13 @@ fn drive_boundary(
                 boundary = pbft.advance_period_after_finalization(cursor, decoded.link.period)?;
             }
             PbftFinalizationRuntimeAction::UpdateFinalizedTransactions => {
-                let mut addresses = Vec::new();
-                for sender in &decoded.transaction_senders {
-                    if !addresses.contains(sender) {
-                        addresses.push(*sender);
-                    }
-                }
+                let mut seen = HashSet::new();
+                let addresses = decoded
+                    .transaction_senders
+                    .iter()
+                    .copied()
+                    .filter(|sender| seen.insert(*sender))
+                    .collect();
                 let blocks_per_year = blocks_per_year
                     .context("PBFT_APPLICATION_FINALIZATION_BLOCKS_PER_YEAR_MISSING")?;
                 return Ok(PbftApplicationFinalizationStep::AccountFacts(

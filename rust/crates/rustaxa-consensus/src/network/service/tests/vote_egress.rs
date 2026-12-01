@@ -212,8 +212,10 @@ fn bundle_effect_limit_counts_every_chunk_send() {
             probes,
             payload: PendingNetworkEgressPayload::PbftVotesBundle {
                 votes: vec![vote; vote_count],
-                period: 1,
-                round: 1,
+                block_hash: H256::from(hash(0xA4)),
+                period: 10,
+                round: 3,
+                step: 2,
             },
         },
     );

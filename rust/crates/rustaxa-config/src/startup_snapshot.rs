@@ -107,6 +107,8 @@ fn pbft(genesis: &Genesis, node: &NodeSettings, version: &StartupVersion) -> Pbf
         max_exponential_lambda_ms: 60_000,
         max_steps: 13,
         deadline_ms: 4 * u64::from(pbft.lambda_ms),
+        block_propagation_min_ms: cacti.block_propagation_min_ms,
+        block_propagation_max_ms: cacti.block_propagation_max_ms,
         polling_interval_ms: 100,
         report_malicious_behaviour: node.report_malicious_behaviour,
         magnolia_activation_period: forks.magnolia,

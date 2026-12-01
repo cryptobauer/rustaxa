@@ -16,7 +16,7 @@ impl ConsensusApplicationRuntime {
             return;
         };
         if let Ok(report) = {
-            let __scope_arg_0_0 = &ConsensusObservationRequest {
+            let request = &ConsensusObservationRequest {
                 effect_id,
                 kind: CONSENSUS_OBSERVATION_KIND_PILLAR_BLOCK,
                 period: 0,
@@ -25,7 +25,7 @@ impl ConsensusApplicationRuntime {
             };
             self.composition
                 .callback()
-                .and_then(|_operation| observer.observe(__scope_arg_0_0))
+                .and_then(|_operation| observer.observe(request))
         } {
             let _ = self.validate_report(effect_id, report.effect_id);
         }
@@ -58,7 +58,7 @@ impl ConsensusApplicationRuntime {
             return;
         };
         if let Ok(ack) = {
-            let __scope_arg_0_0 = &ConsensusObservationRequest {
+            let request = &ConsensusObservationRequest {
                 effect_id,
                 kind: CONSENSUS_OBSERVATION_KIND_FINALIZED_BLOCK,
                 period,
@@ -67,7 +67,7 @@ impl ConsensusApplicationRuntime {
             };
             self.composition
                 .callback()
-                .and_then(|_operation| observer.observe(__scope_arg_0_0))
+                .and_then(|_operation| observer.observe(request))
         } {
             let _ = self.validate_report(effect_id, ack.effect_id);
         }

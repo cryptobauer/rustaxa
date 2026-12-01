@@ -1,4 +1,4 @@
-//! Shared PBFT test setup and behavior checks.
+//! DAG graph, proposal, verification, and storage fixtures.
 
 mod graph;
 mod proposal;

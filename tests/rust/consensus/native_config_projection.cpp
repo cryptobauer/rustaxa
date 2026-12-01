@@ -150,6 +150,8 @@ rustaxa::ConsensusApplicationBootstrapConfig makeConsensusBootstrapConfig(
   pbft_config.cacti_block = config.genesis.state.hardforks.cacti_hf.block_num;
   pbft_config.max_exponential_lambda_ms = 60000;
   pbft_config.max_steps = 13;
+  pbft_config.block_propagation_min_ms = config.genesis.state.hardforks.cacti_hf.block_propagation_min;
+  pbft_config.block_propagation_max_ms = config.genesis.state.hardforks.cacti_hf.block_propagation_max;
   pbft_config.deadline_ms = 4 * static_cast<uint64_t>(config.genesis.pbft.lambda_ms);
   pbft_config.polling_interval_ms = 100;
   pbft_config.report_malicious_behaviour = config.report_malicious_behaviour;

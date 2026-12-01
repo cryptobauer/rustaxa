@@ -223,18 +223,20 @@ impl FinalChain {
         if expected_next_head != block_number {
             anyhow::bail!("FINAL_CHAIN_NATIVE_REWARDS_HEAD_MISMATCH");
         }
-        let gas_used_by_hash = transaction_fees
-            .iter()
-            .map(|(hash, fee)| {
-                let transaction = finalized_transactions
-                    .iter()
-                    .find(|transaction| transaction.hash == *hash)
+        let mut gas_by_hash = HashMap::new();
+        if !transaction_fees.is_empty() {
+            for transaction in finalized_transactions {
+                gas_by_hash
+                    .entry(transaction.hash)
+                    .or_insert((transaction.gas_price.as_u256(), FinalChainGas::ZERO));
+            }
+            for (hash, fee) in transaction_fees {
+                let (price, gas_used) = gas_by_hash
+                    .get_mut(hash)
                     .ok_or_else(|| anyhow::anyhow!("missing transaction for executed fee hash"))?;
-                let gas_price = transaction.gas_price.as_u256();
-                let gas_used = gas_used_from_fee(fee.as_u256(), gas_price)?;
-                Ok((*hash, gas_used))
-            })
-            .collect::<Result<HashMap<_, _>>>()?;
+                *gas_used = gas_used_from_fee(fee.as_u256(), *price)?;
+            }
+        }
 
         let dpos_eligible_total_vote_count = if let Some(vote) = cert_votes.first() {
             self.dpos_eligible_total_vote_count(vote.period.saturating_sub(1).into())?
@@ -251,9 +253,9 @@ impl FinalChain {
                 .map(|transaction| RewardTransactionFact {
                     hash: H256::from(transaction.hash),
                     gas_price: transaction.gas_price.as_u256(),
-                    gas_used: *gas_used_by_hash
+                    gas_used: gas_by_hash
                         .get(&transaction.hash)
-                        .unwrap_or(&FinalChainGas::ZERO),
+                        .map_or(FinalChainGas::ZERO, |(_, gas)| *gas),
                 })
                 .collect(),
             dag_blocks: finalized_dag_blocks
@@ -296,7 +298,7 @@ impl FinalChain {
                 current_period: plan.current_period.into(),
                 cache_current_period: plan.cache_current_period,
                 clear_cached_stats: plan.clear_cached_stats,
-                current_block_stats_rlp: plan.current_block_stats_rlp.clone(),
+                current_block_stats_rlp: plan.current_block_stats_rlp,
             }
         });
         if plan.clear_cached_stats {

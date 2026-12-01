@@ -43,6 +43,19 @@ fn raw_lineage_preserves_journal_and_prepared_view_classifications() {
             .to_string()
             .contains("READ_LINEAGE_MISMATCH")
     );
+    // A prior invocation's write cannot supply the next invocation's missing read.
+    context.invocations[1].request.id.transaction = 0_u32.into();
+    context.invocations[1].raw_reads.clear();
+    let mut mutation = context.invocations[0].raw_mutations[0].clone();
+    mutation.expected = ConcreteRead::Present(Vec::new());
+    context.invocations[1].raw_mutations.push(mutation);
+    test_simple_lifecycle(&mut context);
+    assert!(
+        validate_raw_lineage(&context)
+            .unwrap_err()
+            .to_string()
+            .contains("RAW_EXPECTED_MISMATCH")
+    );
     context.invocations.truncate(1);
     test_simple_lifecycle(&mut context);
     context.invocations[0].raw_mutations[0].expected = ConcreteRead::Tombstone;
