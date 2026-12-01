@@ -1,7 +1,8 @@
 //! Integer-parameter complement of the regularized beta function used by
 //! Boost.Math 1.87 for the binomial CDF. The reference first rounds the
 //! parameters to double and evaluates the beta function in extended precision.
-//! Copyright John Maddock 2006 and Matt Borland 2024. Boost Software License 1.0.
+//! Copyright John Maddock 2005–2006, Paul A. Bristow 2007 and Matt Borland 2024.
+//! Boost Software License 1.0.
 mod expm1;
 mod extended;
 mod lanczos;
