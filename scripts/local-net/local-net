@@ -31,8 +31,6 @@ faucet_public_address = ''
 consensus_nodes_public_addresses = {}
 
 data_dir = 'local-net-data'
-if not os.path.isdir(f'./{data_dir}'):
-    os.mkdir(f'./{data_dir}')
 
 local_net = os.path.realpath(f'./{data_dir}')
 
@@ -61,7 +59,7 @@ def start(consensus_nodes, rpc_nodes, tps, enable_test_rpc, binary):
 
     Example:
       Start a testnet with default settings:
-      $ local-net start --binary /path/to/binary
+      $ local-net start /path/to/rustaxad
     """
     # Validate the binary path
     if not os.path.exists(binary):
@@ -69,6 +67,7 @@ def start(consensus_nodes, rpc_nodes, tps, enable_test_rpc, binary):
 
     binary = os.path.realpath(binary)
 
+    os.makedirs(local_net, exist_ok=True)
     config(binary, consensus_nodes, rpc_nodes)
     start_workers(binary, consensus_nodes, rpc_nodes, tps, enable_test_rpc)
 
