@@ -1,10 +1,13 @@
 //! Apply transient CLI overrides to the first logging profile at start and reload.
 
-use crate::ffi::{HostLogChannel, HostLogProfile, HostLogSink, HostLogging};
 use crate::host_startup::path_string;
+use crate::model::{HostLogChannel, HostLogProfile, HostLogSink, HostLogging};
 use crate::node_settings::{LogChannel, LogLevel, LogOutput, LoggingSettings, NodePaths};
 use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
+use std::fs::OpenOptions;
+use std::io::Read;
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::PathBuf;
 use std::time::SystemTime;
 
@@ -210,26 +213,43 @@ impl LoggingReload {
 
     /// Returns one replacement after an edit, or an empty vector for an unchanged file.
     /// The running host keeps its previous sinks if the edit cannot be read or decoded.
+    #[cfg(feature = "legacy_cxx")]
     pub(crate) fn changed_logging(&mut self) -> Result<Vec<HostLogging>> {
+        Ok(self.poll_logging()?.into_iter().collect())
+    }
+
+    /// Returns new settings after an edit. A failed edit leaves the accepted
+    /// version unchanged so the host can retry it.
+    pub fn poll_logging(&mut self) -> Result<Option<HostLogging>> {
         #[derive(Deserialize)]
         struct Document {
             #[serde(default)]
             logging: LoggingSettings,
         }
-        let modified = std::fs::metadata(&self.config)?.modified()?;
+        let mut file = OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NONBLOCK)
+            .open(&self.config)?;
+        let metadata = file.metadata()?;
+        ensure!(
+            metadata.is_file(),
+            "logging configuration must be a regular file"
+        );
+        let modified = metadata.modified()?;
         if self.modified == modified {
-            return Ok(Vec::new());
+            return Ok(None);
         }
-        let input = std::fs::read_to_string(&self.config)?;
+        let mut input = String::new();
+        file.read_to_string(&mut input)?;
         let document: Document =
             toml_edit::de::from_str(&input).map_err(|_| anyhow::anyhow!("invalid logging TOML"))?;
         let settings = self.project(document.logging)?;
         self.pending = Some(modified);
-        Ok(vec![settings])
+        Ok(Some(settings))
     }
 
     /// Marks an edit as applied only after the host installs every new sink.
-    pub(crate) fn accept_logging(&mut self) {
+    pub fn accept_logging(&mut self) {
         if let Some(modified) = self.pending.take() {
             self.modified = modified;
         }
@@ -322,6 +342,29 @@ channels = [{ name = "ONLY" }]
 "#;
 
     #[test]
+    fn reload_rejects_fifo() {
+        use std::ffi::CString;
+        use std::os::unix::ffi::OsStrExt;
+
+        let directory = tempfile::tempdir().unwrap();
+        let config = directory.path().join("config.toml");
+        let path = CString::new(config.as_os_str().as_bytes()).unwrap();
+        // SAFETY: path is NUL-terminated and remains valid during the call.
+        assert_eq!(unsafe { libc::mkfifo(path.as_ptr(), 0o600) }, 0);
+        let mut watch = LoggingReload {
+            config,
+            data: directory.path().to_owned(),
+            modified: UNIX_EPOCH,
+            pending: None,
+            overrides: LoggingOverrides::default(),
+        };
+        assert_eq!(
+            watch.poll_logging().err().unwrap().to_string(),
+            "logging configuration must be a regular file"
+        );
+    }
+
+    #[test]
     fn reload_applies_cli_to_the_first_profile_and_preserves_active_sinks_on_error() {
         let dir = tempfile::tempdir().unwrap();
         let config = dir.path().join("node.toml");
@@ -339,11 +382,11 @@ channels = [{ name = "ONLY" }]
             modified: UNIX_EPOCH,
             pending: None,
         };
-        assert!(watch.changed_logging().is_err());
+        assert!(watch.poll_logging().is_err());
         fs::write(&config, "[").unwrap();
-        assert!(watch.changed_logging().is_err());
+        assert!(watch.poll_logging().is_err());
         fs::write(&config, DOCUMENT).unwrap();
-        let result = watch.changed_logging().unwrap().pop().unwrap();
+        let result = watch.poll_logging().unwrap().unwrap();
         assert_eq!(result.profiles.len(), 2);
         let first = &result.profiles[0];
         let channels = first
@@ -357,16 +400,16 @@ channels = [{ name = "ONLY" }]
             dir.path().join("logs/node.log")
         );
         assert_eq!(result.profiles[1].channels[0].name, "ONLY");
-        assert_eq!(watch.changed_logging().unwrap().len(), 1);
+        assert!(watch.poll_logging().unwrap().is_some());
         watch.accept_logging();
-        assert!(watch.changed_logging().unwrap().is_empty());
+        assert!(watch.poll_logging().unwrap().is_none());
         let updated = format!("[logging]\nlog_path = 'relative'\n{DOCUMENT}");
         fs::write(&config, updated).unwrap();
         fs::File::open(&config)
             .unwrap()
             .set_modified(UNIX_EPOCH + Duration::from_secs(4))
             .unwrap();
-        let result = watch.changed_logging().unwrap().pop().unwrap();
+        let result = watch.poll_logging().unwrap().unwrap();
         assert_eq!(result.profiles[0].sinks[0].file_name, "relative/node.log");
     }
 

@@ -1,8 +1,4 @@
-//! Validate node inputs and select immutable settings for Rust startup.
-//! The C++ host receives public settings and separate private key input.
-
-#[cfg(feature = "production_integration_test")]
-use anyhow::{Result, ensure};
+//! Validate operator inputs and select immutable settings for node startup.
 
 mod arguments;
 mod genesis;
@@ -20,21 +16,34 @@ mod toml_rows;
 mod utility;
 mod wallet;
 
-#[cfg(feature = "production_integration_test")]
-use host_startup::import_fixture_startup;
-pub use host_startup::{HostStartup, ProductionStartup, resolve_existing_node};
-use host_startup::{NodeCommand, run_process_command};
-
-use logging::LoggingReload;
+#[cfg(feature = "legacy_cxx")]
+mod legacy;
+#[cfg(feature = "legacy_cxx")]
+use ffi as model;
+#[cfg(not(feature = "legacy_cxx"))]
+mod model;
 
 #[cfg(feature = "production_integration_test")]
 pub use ffi::NativeSelectedProductionConfig;
+pub use host_startup::{
+    HostStartup, ProductionStartup, resolve_existing_node, resolve_process_arguments,
+};
+#[cfg(feature = "production_integration_test")]
+pub use legacy::bind_selected_production_config;
+#[cfg(feature = "production_integration_test")]
+use legacy::import_fixture_startup;
+#[cfg(feature = "legacy_cxx")]
+use legacy::{NodeCommand, run_process_command};
+pub use logging::LoggingReload;
+pub use node_settings::LogLevel;
 
-pub use ffi::{
+pub use model::{
     ConsensusApplicationBootstrapConfig, DagProposerConfig, FinalChainRewardsConfig,
     GasPricerConfig, GenesisAccount, GenesisDelegation, GenesisDposConfig, GenesisValidator,
-    PbftServiceConfig, RedelegationCorrection, RewardsFrequencyRule, SigningIdentity,
-    SortitionRuntimeConfig, StartupVersion,
+    HostBootPeer, HostConnection, HostDdos, HostLogChannel, HostLogProfile, HostLogSink,
+    HostLogging, HostMetrics, HostNetwork, HostPlugins, HostStartupSettings, PbftServiceConfig,
+    RedelegationCorrection, RewardsFrequencyRule, SigningIdentity, SortitionRuntimeConfig,
+    StartupVersion,
 };
 
 /// An owned snapshot of the configuration selected for the application.
@@ -69,30 +78,7 @@ impl SelectedProductionConfig {
     }
 }
 
-/// Consumes the native source and transfers its startup data to Rust.
-///
-/// A null source or a zero schema major version returns an error. On success,
-/// the snapshot owns the same configuration and transaction policy as the source.
-#[cfg(feature = "production_integration_test")]
-pub fn bind_selected_production_config(
-    source: cxx::UniquePtr<ffi::NativeSelectedProductionConfig>,
-) -> Result<Box<SelectedProductionConfig>> {
-    let config = source
-        .as_ref()
-        .ok_or_else(|| anyhow::anyhow!("PRODUCTION_SELECTED_CONFIG_SOURCE_UNAVAILABLE"))?;
-    ensure!(
-        config.native_bootstrap().schema_major != 0,
-        "PRODUCTION_SELECTED_SCHEMA_MAJOR_ZERO"
-    );
-    let transaction_max_gas = config.native_transaction_max_gas();
-    let transaction_min_gas_price = config.native_transaction_min_gas_price();
-    Ok(Box::new(SelectedProductionConfig {
-        bootstrap: ffi::take_native_bootstrap(source),
-        transaction_max_gas,
-        transaction_min_gas_price,
-    }))
-}
-
+#[cfg(feature = "legacy_cxx")]
 #[cxx::bridge(namespace = "rustaxa")]
 mod ffi {
     /// Version and database schema of the daemon that opens the selected stores.
@@ -460,19 +446,5 @@ mod ffi {
         fn bind_selected_production_config(
             source: UniquePtr<NativeSelectedProductionConfig>,
         ) -> Result<Box<SelectedProductionConfig>>;
-    }
-}
-
-#[cfg(all(test, feature = "production_integration_test"))]
-mod tests {
-    #[test]
-    fn absent_native_source_is_refused() {
-        let result = super::bind_selected_production_config(cxx::UniquePtr::null());
-        let error = result.err().expect("null source must fail");
-        assert!(
-            error
-                .to_string()
-                .contains("PRODUCTION_SELECTED_CONFIG_SOURCE_UNAVAILABLE")
-        );
     }
 }

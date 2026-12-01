@@ -1,11 +1,48 @@
 //! Select built-in plugins and their public options for App initialization.
 
 use crate::arguments::{assign, single_value};
-use crate::ffi::HostPlugins;
 use crate::genesis::forks::Cacti;
+use crate::model::HostPlugins;
 use crate::node_settings::ConnectionSettings;
 use anyhow::{Context, Result, ensure};
+use serde::Deserialize;
 use std::collections::BTreeSet;
+
+pub(super) const UNSUPPORTED_LIGHT: &str = "Local Light mode is not supported by the Cargo validator (--light, --plugins light, or is_light_node = true)";
+
+/// Selects which daemon can activate the existing local Light plugin.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum LocalLight {
+    #[default]
+    LegacyPlugin,
+    Unsupported,
+}
+
+impl LocalLight {
+    pub(super) fn validate(self, selected: bool) -> Result<()> {
+        ensure!(
+            self != Self::Unsupported || !selected,
+            "{UNSUPPORTED_LIGHT}"
+        );
+        Ok(())
+    }
+
+    /// Report explicit Light selection in an old JSON input before TOML validation.
+    pub(super) fn check_legacy_config(self, input: &str) -> Result<()> {
+        if self == Self::Unsupported && input.trim_start().starts_with('{') {
+            #[derive(Deserialize)]
+            struct LegacyConfig {
+                #[serde(default)]
+                is_light_node: bool,
+            }
+            self.validate(
+                serde_json::from_str::<LegacyConfig>(input)
+                    .is_ok_and(|config| config.is_light_node),
+            )?;
+        }
+        Ok(())
+    }
+}
 
 #[derive(Default)]
 pub(super) struct ServicesArgs {
@@ -20,6 +57,14 @@ pub(super) struct ServicesArgs {
 }
 
 impl ServicesArgs {
+    pub(super) fn local_light_selected(&self) -> bool {
+        self.light
+            || self
+                .plugins
+                .as_ref()
+                .is_some_and(|names| names.contains("light"))
+    }
+
     pub(super) fn parse_option(&mut self, flag: &str, values: &[&str]) -> Result<bool> {
         match flag {
             "--plugins" => {

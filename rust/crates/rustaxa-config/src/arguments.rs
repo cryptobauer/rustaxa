@@ -4,7 +4,7 @@ use crate::genesis::presets;
 use crate::logging::LoggingOverrides;
 use crate::maintenance::Maintenance;
 use crate::network::NetworkOverrides;
-use crate::services::ServicesArgs;
+use crate::services::{LocalLight, ServicesArgs};
 use crate::utility::Utility;
 use crate::wallet::WalletOverrides;
 use anyhow::{Context, Result, bail, ensure};
@@ -23,6 +23,7 @@ pub(super) struct StartArgs<'a> {
     pub chain: Option<u64>,
     pub network: NetworkOverrides,
     pub services: ServicesArgs,
+    pub local_light: LocalLight,
     pub logging: LoggingOverrides,
     pub keys: WalletOverrides<'a>,
 }

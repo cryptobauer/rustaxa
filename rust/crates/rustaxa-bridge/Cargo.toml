@@ -8,7 +8,7 @@ crate-type = ["staticlib"]
 
 [dependencies]
 rustaxa-execution = { path = "../rustaxa-execution" }
-rustaxa-config = { path = "../rustaxa-config" }
+rustaxa-config = { path = "../rustaxa-config", features = ["legacy_cxx"] }
 cxx = "1.0"
 zeroize = "1"
 rustaxa-public-api = { path = "../rustaxa-public-api" }

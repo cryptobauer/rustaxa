@@ -6,7 +6,7 @@ use crate::{
     ConsensusApplicationBootstrapConfig, DagProposerConfig, FinalChainRewardsConfig,
     GasPricerConfig, GenesisAccount, GenesisDelegation, GenesisDposConfig, GenesisValidator,
     PbftServiceConfig, RedelegationCorrection, RewardsFrequencyRule, SelectedProductionConfig,
-    SigningIdentity, SortitionRuntimeConfig, ffi::StartupVersion,
+    SigningIdentity, SortitionRuntimeConfig, model::StartupVersion,
 };
 use anyhow::{Context, Result, ensure};
 use ethereum_types::U256;

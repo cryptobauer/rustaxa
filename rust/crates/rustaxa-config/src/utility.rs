@@ -1,5 +1,6 @@
 //! Execute commands that return before opening operator files or starting App.
 
+use crate::services::LocalLight;
 use crate::wallet::{NodeKey, VrfKey};
 use anyhow::{Context, Result};
 use std::fs::File;
@@ -15,7 +16,11 @@ pub(super) enum Utility<'a> {
 }
 
 /// Writes the selected utility result without opening any node files.
-pub(super) fn execute(command: Utility<'_>, version_json: &str) -> Result<()> {
+pub(super) fn execute(
+    command: Utility<'_>,
+    version_json: &str,
+    local_light: LocalLight,
+) -> Result<()> {
     // Write key material directly to the output descriptor. A process-wide
     // buffered writer can retain a copy after a utility returns.
     let mut output = File::from(io::stdout().as_fd().try_clone_to_owned()?);
@@ -25,9 +30,13 @@ pub(super) fn execute(command: Utility<'_>, version_json: &str) -> Result<()> {
             let version = metadata["version"]
                 .as_str()
                 .context("missing build version")?;
+            let services = match local_light {
+                LocalLight::LegacyPlugin => LEGACY_SERVICES_HELP,
+                LocalLight::Unsupported => CARGO_SERVICES_HELP,
+            };
             writeln!(
                 output,
-                "NAME:\n  taraxad - Taraxa blockchain full node implementation\nVERSION:\n  {version}\nUSAGE:\n  taraxad [options]\n\n{HELP}"
+                "NAME:\n  taraxad - Taraxa blockchain full node implementation\nVERSION:\n  {version}\nUSAGE:\n  taraxad [options]\n\n{HELP}{services}{MAINTENANCE_HELP}"
             )?;
         }
         Utility::Version => writeln!(output, "{version_json}")?,
@@ -85,6 +94,9 @@ Network and logging
   --log-channels NAME:LEVEL...        Replace channels in the first logging profile
   --log-channels-append NAME:LEVEL... Add or update channels in the first logging profile
 
+";
+
+const LEGACY_SERVICES_HELP: &str = "\
 Services
   --plugins NAME...                   Activate RPC or light (default RPC)
   --light                             Add the light plugin
@@ -95,6 +107,21 @@ Services
   --light.no_state_db_pruning         Disable state database pruning
   --light.no_live_cleanup             Disable cleanup on finalized blocks
 
+";
+
+const CARGO_SERVICES_HELP: &str = "\
+Services
+  --plugins NAME...                   Activate RPC (default RPC)
+  --rpc.threads N                     Set RPC threads (1 to 20, 0 uses TOML)
+  --rpc.debug                         Enable Debug RPC
+  --rpc.enable-test-rpc               Enable Test RPC
+
+Local Light is unsupported. The daemon rejects --light, --plugins light,
+and is_light_node = true in the node settings.
+
+";
+
+const MAINTENANCE_HELP: &str = "\
 Maintenance
   --destroy-db                        Remove the selected data directory's db entry
   --rebuild-network                   Remove the selected data directory's net entry

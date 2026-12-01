@@ -17,11 +17,7 @@ fn rejected_account_command_erases_positional_keys() {
         b"--command=account".to_vec(),
         b"malformed-private-input".to_vec(),
     ];
-    let mut process_args: Vec<_> = args
-        .iter_mut()
-        .map(|bytes| ProcessArgument { bytes })
-        .collect();
-    let error = run_process_command(&mut process_args, "{}", 32, version())
+    let error = resolve_process_arguments(&mut args, "{}", 32, version())
         .err()
         .unwrap();
     assert!(!error.to_string().contains("private"));
@@ -34,15 +30,11 @@ fn rejected_process_invocation_clears_attached_and_separate_key_bytes() {
         b"--unexpected".to_vec(),
         b"--node-secret".to_vec(),
         vec![b'a'; 64],
-        [b"--vrf-secret=".as_slice(), &vec![b'b'; 128]].concat(),
+        [b"--vrf-secret=".as_slice(), &[b'b'; 128]].concat(),
         b"--wallet".to_vec(),
         b"wallet.json".to_vec(),
     ];
-    let mut process_args: Vec<_> = args
-        .iter_mut()
-        .map(|bytes| ProcessArgument { bytes })
-        .collect();
-    let error = run_process_command(&mut process_args, "{}", 32, version())
+    let error = resolve_process_arguments(&mut args, "{}", 32, version())
         .err()
         .unwrap();
     assert_eq!(
@@ -72,11 +64,7 @@ fn config_command_commits_files_and_node_command_alone_yields_startup() {
             format!("--node-secret={}", "55".repeat(32)),
         ]
         .map(String::into_bytes);
-        let mut args: Vec<_> = words
-            .iter_mut()
-            .map(|bytes| ProcessArgument { bytes })
-            .collect();
-        let result = run_process_command(&mut args, "{}", 4, version()).unwrap();
+        let result = resolve_process_arguments(&mut words, "{}", 4, version()).unwrap();
         assert_eq!(words[0], format!("--command={command}").as_bytes());
         assert!(
             words[5][b"--node-secret=".len()..]
@@ -85,24 +73,102 @@ fn config_command_commits_files_and_node_command_alone_yields_startup() {
         );
         result
     };
-    let mut config = invoke("config");
-    assert!(!config.starts_node());
-    assert!(config.take_startup().is_err());
+    assert!(invoke("config").is_none());
     assert!(
         ["config.toml", "genesis.json", "wallet.json"]
             .iter()
             .all(|name| path(name).is_file())
     );
     assert!(!path("data/db").exists());
-    let mut node = invoke("node");
-    assert!(node.starts_node());
-    assert!(
-        node.take_startup()
-            .unwrap()
-            .take_production_startup()
-            .is_ok()
-    );
-    assert!(node.take_startup().is_err());
+    let mut node = invoke("node").unwrap();
+    assert_eq!(node.host_settings().wallets.len(), 1);
+    let keys = node.take_node_keys().unwrap();
+    assert_eq!(keys.len(), 1);
+    assert!(keys[0].iter().all(|&byte| byte == 0x55));
+    assert!(node.take_node_keys().is_err());
+    assert!(node.take_production_startup().is_ok());
+    assert!(node.take_production_startup().is_err());
+}
+
+#[test]
+fn cargo_rejects_explicit_light_without_writes_or_removals() {
+    let directory = tempfile::tempdir().unwrap();
+    let config = directory.path().join("config.toml");
+    let genesis = directory.path().join("genesis.json");
+    let wallet = directory.path().join("wallet.json");
+    let data = directory.path().join("data");
+    let db = data.join("db");
+    let net = data.join("net");
+    std::fs::create_dir_all(&db).unwrap();
+    std::fs::create_dir_all(&net).unwrap();
+    std::fs::write(db.join("sentinel"), b"store").unwrap();
+    std::fs::write(net.join("sentinel"), b"peers").unwrap();
+    let template =
+        crate::node_profiles::template(crate::genesis::presets::named_chain("devnet").unwrap());
+    let run = |options: &[&str]| {
+        let mut words = vec![
+            "--command=config".into(),
+            format!("--config={}", config.display()),
+            format!("--genesis={}", genesis.display()),
+            format!("--wallet={}", wallet.display()),
+            format!("--data-dir={}", data.display()),
+            "--destroy-db".into(),
+            "--rebuild-network".into(),
+        ];
+        words.extend(options.iter().copied().map(str::to_owned));
+        let mut words: Vec<_> = words.into_iter().map(String::into_bytes).collect();
+        let result = resolve_process_arguments(&mut words, "{}", 32, version());
+        result.err().expect("local Light must fail")
+    };
+
+    for (input, options) in [
+        (template.to_owned(), &["--light"][..]),
+        (template.to_owned(), &["--plugins", "RPC", "light"][..]),
+        (format!("is_light_node = true\n{template}"), &[][..]),
+        (r#"{"is_light_node":true}"#.into(), &[][..]),
+    ] {
+        std::fs::write(&config, &input).unwrap();
+        let error = run(options);
+        assert!(
+            error
+                .to_string()
+                .contains(crate::services::UNSUPPORTED_LIGHT),
+            "{error}"
+        );
+        assert_eq!(std::fs::read_to_string(&config).unwrap(), input);
+        assert!(!genesis.exists());
+        assert!(!wallet.exists());
+        assert_eq!(std::fs::read(db.join("sentinel")).unwrap(), b"store");
+        assert_eq!(std::fs::read(net.join("sentinel")).unwrap(), b"peers");
+    }
+}
+
+#[test]
+fn cargo_accepts_disabled_light_settings_without_activating_a_plugin() {
+    let directory = tempfile::tempdir().unwrap();
+    let config = directory.path().join("config.toml");
+    let genesis = directory.path().join("genesis.json");
+    let wallet = directory.path().join("wallet.json");
+    let data = directory.path().join("data");
+    let template =
+        crate::node_profiles::template(crate::genesis::presets::named_chain("devnet").unwrap());
+    std::fs::write(&config, format!("is_light_node = false\n{template}")).unwrap();
+    let mut words = [
+        format!("--config={}", config.display()),
+        format!("--genesis={}", genesis.display()),
+        format!("--wallet={}", wallet.display()),
+        format!("--data-dir={}", data.display()),
+        "--chain=devnet".into(),
+        "--light.history=1".into(),
+        "--light.no_state_db_pruning".into(),
+        "--light.no_live_cleanup".into(),
+    ]
+    .map(String::into_bytes);
+    let node = resolve_process_arguments(&mut words, "{}", 32, version())
+        .unwrap()
+        .unwrap();
+    assert_eq!(node.host_settings().plugins.active, ["RPC"]);
+    assert_eq!(node.host_settings().plugins.light_history, 0);
 }
 
 #[test]

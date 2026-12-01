@@ -1,3 +1,7 @@
+#[cfg(not(feature = "legacy_cxx"))]
+fn main() {}
+
+#[cfg(feature = "legacy_cxx")]
 fn main() {
     let mut build = cxx_build::bridge("src/lib.rs");
     if std::env::var_os("CARGO_FEATURE_PRODUCTION_INTEGRATION_TEST").is_some() {

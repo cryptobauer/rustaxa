@@ -1,31 +1,23 @@
-//! Resolve inputs before the C++ host or the Rust owner starts services.
+//! Resolve operator inputs before the node host starts services.
 
 use crate::SelectedProductionConfig;
 use crate::arguments::StartArgs;
-use crate::ffi::{
-    HostConnection, HostDdos, HostMetrics, HostNetwork, HostStartupSettings, ProcessArgument,
+use crate::logging::LoggingReload;
+use crate::model::{
+    HostBootPeer, HostConnection, HostDdos, HostMetrics, HostNetwork, HostStartupSettings,
     StartupVersion,
 };
-use crate::logging::LoggingReload;
 use crate::operator_files::{self, PreparedFiles};
-#[cfg(feature = "production_integration_test")]
-use crate::{NativeSelectedProductionConfig, bind_selected_production_config, ffi::BorrowedVrfKey};
+use crate::services::LocalLight;
 use anyhow::{Context, Result, ensure};
 use std::path::{Path, PathBuf};
 use zeroize::{Zeroize, Zeroizing};
 
 /// Validated snapshot and consumable private input for the existing-store owner.
 pub struct ProductionStartup {
-    selected: Box<SelectedProductionConfig>,
-    concrete_path: PathBuf,
-    vrf_keys: Vec<Zeroizing<[u8; 64]>>,
-}
-
-// SAFETY: This is the opaque Rust type declared as rustaxa::ProductionStartup
-// by the rustaxa-config bridge. The application bridge consumes the same Box.
-unsafe impl cxx::ExternType for ProductionStartup {
-    type Id = cxx::type_id!("rustaxa::ProductionStartup");
-    type Kind = cxx::kind::Opaque;
+    pub(crate) selected: Box<SelectedProductionConfig>,
+    pub(crate) concrete_path: PathBuf,
+    pub(crate) vrf_keys: Vec<Zeroizing<[u8; 64]>>,
 }
 
 impl ProductionStartup {
@@ -47,7 +39,7 @@ pub struct HostStartup {
     fixture: crate::ffi::FixtureNodeSettings,
     public: HostStartupSettings,
     logging_reload: Option<LoggingReload>,
-    node_keys: Vec<Option<Zeroizing<[u8; 32]>>>,
+    node_keys: Option<Vec<Zeroizing<[u8; 32]>>>,
     production: Option<Box<ProductionStartup>>,
 }
 
@@ -58,7 +50,7 @@ impl HostStartup {
     }
 
     /// Transfers the file watcher to the logging host exactly once.
-    pub(crate) fn take_logging_reload(&mut self) -> Result<Box<LoggingReload>> {
+    pub fn take_logging_reload(&mut self) -> Result<Box<LoggingReload>> {
         Ok(Box::new(
             self.logging_reload
                 .take()
@@ -66,20 +58,35 @@ impl HostStartup {
         ))
     }
 
-    pub(crate) fn host_settings(&self) -> &HostStartupSettings {
+    /// Borrows the public settings for the selected node.
+    pub fn host_settings(&self) -> &HostStartupSettings {
         &self.public
     }
 
+    #[cfg(feature = "legacy_cxx")]
     pub(crate) fn take_node_key(&mut self, index: usize, output: &mut [u8]) -> Result<()> {
         ensure!(output.len() == 32, "invalid host node key buffer");
         let key = self
             .node_keys
+            .as_mut()
+            .context("node keys already consumed")?
             .get_mut(index)
-            .context("node key index out of range")?
-            .take()
-            .context("node key already consumed")?;
+            .context("node key index out of range")?;
+        // A valid wallet key is nonzero. Clear a transferred key in place.
+        ensure!(**key != [0; 32], "node key already consumed");
         output.copy_from_slice(key.as_slice());
+        key.zeroize();
         Ok(())
+    }
+
+    /// Takes all node keys in wallet order. A repeated or partial handoff fails.
+    pub fn take_node_keys(&mut self) -> Result<Vec<Zeroizing<[u8; 32]>>> {
+        #[cfg(feature = "legacy_cxx")]
+        ensure!(
+            self.node_keys.iter().flatten().all(|key| **key != [0; 32]),
+            "node keys already consumed"
+        );
+        self.node_keys.take().context("node keys already consumed")
     }
 
     /// Takes the selected input for store qualification. A repeated call fails.
@@ -172,14 +179,14 @@ fn resolve_node(
     };
     let (node_keys, vrf_keys) = wallets
         .into_iter()
-        .map(|wallet| (Some(wallet.node_secret), wallet.vrf_secret))
+        .map(|wallet| (wallet.node_secret, wallet.vrf_secret))
         .unzip();
     Ok(Some(Box::new(HostStartup {
         #[cfg(feature = "production_integration_test")]
         fixture,
         public,
         logging_reload: Some(logging_reload),
-        node_keys,
+        node_keys: Some(node_keys),
         production: Some(Box::new(ProductionStartup {
             selected: Box::new(selected),
             concrete_path: paths.storage().join("state_db"),
@@ -188,29 +195,37 @@ fn resolve_node(
     })))
 }
 
-/// Result of daemon dispatch. Only a node invocation owns startup inputs.
-pub(crate) struct NodeCommand(Option<Box<HostStartup>>);
-
-impl NodeCommand {
-    pub(crate) fn starts_node(&self) -> bool {
-        self.0.is_some()
-    }
-
-    pub(crate) fn take_startup(&mut self) -> Result<Box<HostStartup>> {
-        self.0.take().context("command has no pending node startup")
-    }
-}
-
-pub(crate) fn run_process_command(
-    arguments: &mut [ProcessArgument<'_>],
+/// Dispatches mutable daemon arguments after the executable name. Utility
+/// commands write to stdout. Config and utility commands return None upon
+/// completion, and node commands return the selected startup inputs. Clears
+/// private key bytes in the original argument buffers, including on error.
+/// Explicit local Light selection returns an error before any file changes.
+pub fn resolve_process_arguments(
+    arguments: &mut [impl AsMut<[u8]>],
     version_json: &str,
     hardware_threads: u32,
     version: StartupVersion,
-) -> Result<Box<NodeCommand>> {
+) -> Result<Option<Box<HostStartup>>> {
+    resolve_arguments(
+        arguments,
+        version_json,
+        hardware_threads,
+        version,
+        LocalLight::Unsupported,
+    )
+}
+
+pub(crate) fn resolve_arguments(
+    arguments: &mut [impl AsMut<[u8]>],
+    version_json: &str,
+    hardware_threads: u32,
+    version: StartupVersion,
+    local_light: LocalLight,
+) -> Result<Option<Box<HostStartup>>> {
     // An invalid utility command can contain a positional private key.
-    let clear_all = arguments.iter().any(|arg| {
+    let clear_all = arguments.iter_mut().any(|arg| {
         matches!(
-            arg.bytes.split(|byte| *byte == b'=').next(),
+            arg.as_mut().split(|byte| *byte == b'=').next(),
             Some(b"--help" | b"--version" | b"--command")
         )
     });
@@ -220,31 +235,28 @@ pub(crate) fn run_process_command(
     };
     let words = cleanup
         .arguments
-        .iter()
-        .map(|arg| std::str::from_utf8(arg.bytes).context("daemon arguments must be UTF-8"))
+        .iter_mut()
+        .map(|arg| std::str::from_utf8(arg.as_mut()).context("daemon arguments must be UTF-8"))
         .collect::<Result<Vec<_>>>()?;
-    let flags = StartArgs::parse_words(words.into_iter())?;
-    if let Some(command) = flags.utility {
-        crate::utility::execute(command, version_json)?;
-        return Ok(Box::new(NodeCommand(None)));
+    let mut flags = StartArgs::parse_words(words.into_iter())?;
+    flags.local_light = local_light;
+    local_light.validate(flags.services.local_light_selected())?;
+    if flags.utility.is_none() {
+        cleanup.clear_all = false;
     }
-    cleanup.clear_all = false;
-    let data = crate::passwd_home::default_data_dir()?;
-    resolve_node(flags, &data, hardware_threads, version)
-        .map(|startup| Box::new(NodeCommand(startup)))
-        .map_err(|error| anyhow::anyhow!("{error:#}"))
+    dispatch(flags, version_json, hardware_threads, version)
 }
 
-struct ProcessSecrets<'a, 'b> {
-    arguments: &'a mut [ProcessArgument<'b>],
+struct ProcessSecrets<'a, Argument: AsMut<[u8]>> {
+    arguments: &'a mut [Argument],
     clear_all: bool,
 }
 
-impl Drop for ProcessSecrets<'_, '_> {
+impl<Argument: AsMut<[u8]>> Drop for ProcessSecrets<'_, Argument> {
     fn drop(&mut self) {
         let mut secret_value = false;
         for argument in self.arguments.iter_mut() {
-            let bytes = &mut *argument.bytes;
+            let bytes = argument.as_mut();
             if self.clear_all {
                 bytes.zeroize();
                 continue;
@@ -264,30 +276,19 @@ impl Drop for ProcessSecrets<'_, '_> {
     }
 }
 
-#[cfg(feature = "production_integration_test")]
-pub(crate) fn import_fixture_startup(
-    source: cxx::UniquePtr<NativeSelectedProductionConfig>,
-    concrete_path: String,
-    keys: &[BorrowedVrfKey<'_>],
-) -> Result<Box<ProductionStartup>> {
-    let selected = bind_selected_production_config(source)?;
-    let vrf_keys = keys
-        .iter()
-        .map(|key| {
-            let mut bytes = Zeroizing::new([0; 64]);
-            ensure!(
-                key.bytes.len() == bytes.len(),
-                "invalid native VRF key length"
-            );
-            bytes.copy_from_slice(key.bytes);
-            Ok(bytes)
-        })
-        .collect::<Result<_>>()?;
-    Ok(Box::new(ProductionStartup {
-        selected,
-        concrete_path: concrete_path.into(),
-        vrf_keys,
-    }))
+fn dispatch(
+    flags: StartArgs<'_>,
+    version_json: &str,
+    hardware_threads: u32,
+    version: StartupVersion,
+) -> Result<Option<Box<HostStartup>>> {
+    if let Some(command) = flags.utility {
+        crate::utility::execute(command, version_json, flags.local_light)?;
+        return Ok(None);
+    }
+    let data = crate::passwd_home::default_data_dir()?;
+    resolve_node(flags, &data, hardware_threads, version)
+        .map_err(|error| anyhow::anyhow!("{error:#}"))
 }
 
 fn host_network(network: crate::node_settings::NetworkSettings) -> HostNetwork {
@@ -308,7 +309,7 @@ fn host_network(network: crate::node_settings::NetworkSettings) -> HostNetwork {
         boot_nodes: network
             .boot_nodes
             .into_iter()
-            .map(|peer| crate::ffi::HostBootPeer {
+            .map(|peer| HostBootPeer {
                 id: peer.id,
                 ip: peer.ip,
                 port: peer.port,

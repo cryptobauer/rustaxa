@@ -2,6 +2,7 @@
 
 use crate::arguments::StartArgs;
 use crate::network::NetworkOverrides;
+use crate::services::LocalLight;
 use anyhow::{Context, Result, anyhow, ensure};
 use serde::Deserialize;
 #[cfg(test)]
@@ -57,6 +58,7 @@ impl NodePaths {
 pub(super) struct NodeSettings {
     #[serde(default)]
     data_path: PathBuf,
+    is_light_node: Option<bool>,
     // Legacy operator settings remain typed so invalid values are rejected.
     #[serde(default = "default_cache_blocks")]
     #[serde(rename = "final_chain_cache_in_blocks")]
@@ -202,16 +204,34 @@ pub(super) struct LogProfile {
     pub outputs: Vec<LogOutput>,
 }
 
-#[derive(Debug, Clone, Copy, Deserialize)]
+/// Severity thresholds for a log profile and its channels.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
 #[serde(rename_all = "UPPERCASE")]
 #[repr(i8)]
-pub(super) enum LogLevel {
+pub enum LogLevel {
     Silent = -1,
     Error = 0,
     Warning = 1,
     Info = 2,
     Debug = 3,
     Trace = 4,
+}
+
+impl TryFrom<i8> for LogLevel {
+    type Error = anyhow::Error;
+
+    /// Decodes the selected severity. Numbers outside the log level range fail.
+    fn try_from(value: i8) -> Result<Self> {
+        Ok(match value {
+            -1 => Self::Silent,
+            0 => Self::Error,
+            1 => Self::Warning,
+            2 => Self::Info,
+            3 => Self::Debug,
+            4 => Self::Trace,
+            _ => anyhow::bail!("invalid log level {value}"),
+        })
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -257,7 +277,7 @@ impl NodeSettings {
         paths: &mut NodePaths,
         hardware_threads: u32,
     ) -> Result<Self> {
-        let settings = Self::parse(input, hardware_threads, &flags.network)
+        let settings = Self::parse(input, hardware_threads, &flags.network, flags.local_light)
             .with_context(|| format!("node settings at {}", paths.config.display()))?;
         if let Some(data) = flags
             .data
@@ -271,7 +291,13 @@ impl NodeSettings {
         Ok(settings)
     }
 
-    fn parse(input: &str, hardware_threads: u32, overrides: &NetworkOverrides) -> Result<Self> {
+    fn parse(
+        input: &str,
+        hardware_threads: u32,
+        overrides: &NetworkOverrides,
+        local_light: LocalLight,
+    ) -> Result<Self> {
+        local_light.check_legacy_config(input)?;
         let mut settings: Self = toml_edit::de::from_str(input).map_err(|error| {
             // The error display includes the input line. Report the position and
             // missing field without copying arbitrary document contents.
@@ -283,6 +309,13 @@ impl NodeSettings {
                 anyhow!("invalid node TOML at byte {offset}")
             }
         })?;
+        if let Some(selected) = settings.is_light_node {
+            ensure!(
+                local_light == LocalLight::Unsupported,
+                "unknown node TOML field is_light_node"
+            );
+            local_light.validate(selected)?;
+        }
         ensure!(
             settings.transactions_pool_size >= 30_000,
             "transactions_pool_size must be at least 30000"
@@ -391,20 +424,33 @@ mod tests {
     #[test]
     fn qualified_input_requires_network_port() {
         let input = QUALIFIED.replace("listen_port = 10002\n", "");
-        let rejected = NodeSettings::parse(&input, 32, &NetworkOverrides::default()).unwrap_err();
+        let rejected = NodeSettings::parse(
+            &input,
+            32,
+            &NetworkOverrides::default(),
+            LocalLight::LegacyPlugin,
+        )
+        .unwrap_err();
         assert!(rejected.to_string().contains("missing field `listen_port`"));
     }
 }
 
 #[cfg(test)]
 mod endpoint_tests {
-    use super::{NetworkOverrides, NodeSettings};
+    use super::{LocalLight, NetworkOverrides, NodeSettings};
 
     #[test]
     fn endpoints_are_optional_and_validate_each_present_table() {
         let fixture =
             include_str!("../../../../tests/py/fixtures/node_configuration/qualified_devnet.toml");
-        let parse = |input: &str| NodeSettings::parse(input, 32, &NetworkOverrides::default());
+        let parse = |input: &str| {
+            NodeSettings::parse(
+                input,
+                32,
+                &NetworkOverrides::default(),
+                LocalLight::LegacyPlugin,
+            )
+        };
         let start = fixture.find("[network.rpc]").unwrap();
         let end = fixture.find("[network.ddos_protection]").unwrap();
         let without_endpoints = format!("{}{}", &fixture[..start], &fixture[end..]);
