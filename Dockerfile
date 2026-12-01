@@ -138,7 +138,6 @@ COPY rust rust
 COPY vendor vendor
 COPY libraries/core_libs/network/graphql/schema/schema.taraxa.graphql libraries/core_libs/network/graphql/schema/schema.taraxa.graphql
 COPY libraries/cli/include/cli/config_jsons libraries/cli/include/cli/config_jsons
-COPY submodules/taraxa-vrf submodules/taraxa-vrf
 COPY .git .git
 WORKDIR $WORKDIR/rust
 RUN cargo build --locked --release --bin rustaxad \

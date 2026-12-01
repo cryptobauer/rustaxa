@@ -27,11 +27,10 @@ stores before switching. Remote Light peers remain supported.
 
 ## Build the production validator on Ubuntu 24.04
 
-Install Rust 1.100.0 and the native tools for RocksDB, bindgen, and VRF.
+Install Rust 1.100.0 and the native build tools for RocksDB, bindgen, and GMP.
 
 ```sh
 sudo apt-get install build-essential clang-18 cmake libclang-18-dev m4 pkg-config
-git submodule update --init submodules/taraxa-vrf
 cd rust
 cargo build --locked --release --bin rustaxad
 ```
@@ -39,6 +38,12 @@ cargo build --locked --release --bin rustaxad
 Install `rust/target/release/rustaxad` as `/usr/local/bin/rustaxad`. The Rust-enabled CMake
 installer uses this Cargo release path by default. Set `RUSTAXAD_CARGO_ARTIFACT` at CMake
 configure time if you built with a different Cargo target directory.
+
+The validator uses the Rust implementation of Taraxa's draft-03 VRF. From `rust/`,
+run `cargo test --locked -p rustaxa-vdf --test vrf_draft03` to check wallet, proof,
+and output compatibility against the pinned C implementation's recorded results.
+The signer clears SHA-512 working registers on x86-64 Linux. Toolchain or target
+changes require checking the release machine code for that property.
 
 ## Build the CMake reference and fixtures
 

@@ -1,13 +1,9 @@
-//! Taraxa VRF compatibility wrapper over the vendored libsodium VRF ABI.
-//!
-//! This module centralizes all unsafe calls to the C VRF implementation and
-//! exposes shape-checked Rust functions for key derivation, proof generation,
-//! proof verification, compatibility proof-to-hash conversion, and legacy
-//! threshold calculation.
+//! Taraxa draft-03 VRF operations and the legacy sortition threshold.
+//! The public functions check the byte lengths before decoding keys and proofs.
+
+mod draft03;
 
 use anyhow::{Context, Result, bail, ensure};
-use std::os::raw::{c_int, c_uchar, c_ulonglong};
-use std::sync::OnceLock;
 use zeroize::Zeroizing;
 
 /// Size in bytes of a Taraxa VRF public key.
@@ -19,87 +15,31 @@ pub const VRF_PROOF_BYTES: usize = 80;
 /// Size in bytes of a Taraxa VRF output.
 pub const VRF_OUTPUT_BYTES: usize = 64;
 
-static INIT: OnceLock<c_int> = OnceLock::new();
-
-#[link(name = "sodium", kind = "static")]
-unsafe extern "C" {
-    fn sodium_init() -> c_int;
-    fn crypto_vrf_keypair_from_seed(
-        pk: *mut c_uchar,
-        sk: *mut c_uchar,
-        seed: *const c_uchar,
-    ) -> c_int;
-    fn crypto_vrf_sk_to_pk(pk: *mut c_uchar, sk: *const c_uchar);
-    fn crypto_vrf_is_valid_key(pk: *const c_uchar) -> c_int;
-    fn crypto_vrf_prove(
-        proof: *mut c_uchar,
-        sk: *const c_uchar,
-        message: *const c_uchar,
-        message_len: c_ulonglong,
-    ) -> c_int;
-    fn crypto_vrf_verify(
-        output: *mut c_uchar,
-        pk: *const c_uchar,
-        proof: *const c_uchar,
-        message: *const c_uchar,
-        message_len: c_ulonglong,
-    ) -> c_int;
-    fn crypto_vrf_proof_to_hash(output: *mut c_uchar, proof: *const c_uchar) -> c_int;
-}
-
-/// Initializes the underlying Taraxa VRF library once per process.
-///
-/// C++ callers normally initialize libsodium through `common::init`. Rust unit
-/// tests and standalone bridge calls do not have that guarantee, so every
-/// public VRF entrypoint calls this helper before invoking the C ABI.
+/// Retained for callers that initialize the VRF. The Rust backend is ready on entry.
 pub fn initialize_vrf() -> Result<()> {
-    // SAFETY: sodium_init has no preconditions. Retain its result so every
-    // caller observes an initialization failure.
-    let code = INIT.get_or_init(|| unsafe { sodium_init() });
-    ensure!(*code != -1, "Taraxa VRF library initialization failed");
     Ok(())
 }
 
-/// Derives a VRF public key from a 64-byte secret key.
-///
-/// Inputs:
-/// - `secret_key`: Taraxa VRF secret key bytes.
-///
-/// Output:
-/// - 32-byte public key bytes matching C++ `getVrfPublicKey`.
+/// Returns the stored public half of a 64-byte Taraxa secret key.
+/// Use `validated_public_key_from_secret` to check it against the seed.
 pub fn public_key_from_secret(secret_key: &[u8]) -> Result<[u8; VRF_PUBLIC_KEY_BYTES]> {
-    initialize_vrf()?;
     let secret_key = secret_key_array(secret_key)?;
-    let mut public_key = [0_u8; VRF_PUBLIC_KEY_BYTES];
-    // SAFETY: array lengths match the Taraxa VRF ABI constants and pointers are
-    // valid for the duration of the call.
-    unsafe {
-        crypto_vrf_sk_to_pk(public_key.as_mut_ptr(), secret_key.as_ptr());
-    }
-    Ok(public_key)
+    Ok(*secret_key.last_chunk().unwrap())
 }
 
-/// Derive the Taraxa public key and 64-byte secret from a 32-byte seed.
-/// The caller owns the zeroizing secret on success.
+/// Derives the public key and a zeroizing 64-byte secret key from the seed.
 pub fn keypair_from_seed(
     seed: &[u8; 32],
 ) -> Result<(
     [u8; VRF_PUBLIC_KEY_BYTES],
     Zeroizing<[u8; VRF_SECRET_KEY_BYTES]>,
 )> {
-    initialize_vrf()?;
-    let mut public = [0; VRF_PUBLIC_KEY_BYTES];
-    let mut secret = Zeroizing::new([0; VRF_SECRET_KEY_BYTES]);
-    // SAFETY: all three buffers have the exact lengths required by the ABI.
-    let code = unsafe {
-        crypto_vrf_keypair_from_seed(public.as_mut_ptr(), secret.as_mut_ptr(), seed.as_ptr())
-    };
-    ensure!(code == 0, "VRF key derivation failed");
-    Ok((public, secret))
+    let secret = draft03::wallet(seed);
+    Ok((*secret.last_chunk().unwrap(), secret))
 }
 
 /// Returns the public key derived from the seed in a 64-byte Taraxa secret key.
-/// Rejects an invalid length, derivation failure, or a stored public key that
+/// Rejects an invalid length or a stored public key that
 /// differs from the derived key. Clears the temporary secret on return.
 pub fn validated_public_key_from_secret(secret_key: &[u8]) -> Result<[u8; VRF_PUBLIC_KEY_BYTES]> {
     let secret_key = secret_key_array(secret_key)?;
@@ -111,91 +51,35 @@ pub fn validated_public_key_from_secret(secret_key: &[u8]) -> Result<[u8; VRF_PU
     Ok(public)
 }
 
-/// Returns whether a 32-byte VRF public key is accepted by the Taraxa VRF ABI.
+/// Returns whether a 32-byte encoded public key passes Taraxa's point and order checks.
 pub fn is_valid_public_key(public_key: &[u8]) -> Result<bool> {
-    initialize_vrf()?;
-    let public_key = public_key_array(public_key)?;
-    // SAFETY: array length matches the Taraxa VRF ABI constant and the pointer
-    // is valid for the duration of the call.
-    Ok(unsafe { crypto_vrf_is_valid_key(public_key.as_ptr()) == 1 })
+    Ok(draft03::is_valid_key(public_key_array(public_key)?))
 }
 
-/// Creates a VRF proof for `message` using a 64-byte secret key.
-///
-/// This mirrors C++ `getVrfProof`: success is reported by the C function
-/// returning zero.
+/// Creates a proof from a 64-byte secret key and the exact message bytes.
+/// Returns an error if the stored public point cannot be decoded or mapped.
 pub fn prove(secret_key: &[u8], message: &[u8]) -> Result<[u8; VRF_PROOF_BYTES]> {
-    initialize_vrf()?;
-    let secret_key = secret_key_array(secret_key)?;
-    let mut proof = [0_u8; VRF_PROOF_BYTES];
-    // SAFETY: array lengths match ABI constants and message pointer/length are
-    // borrowed from an immutable slice for the duration of the call.
-    let code = unsafe {
-        crypto_vrf_prove(
-            proof.as_mut_ptr(),
-            secret_key.as_ptr(),
-            message.as_ptr(),
-            message
-                .len()
-                .try_into()
-                .context("VRF message length does not fit C ABI")?,
-        )
-    };
-    ensure!(code == 0, "VRF proof creation failed");
-    Ok(proof)
+    draft03::prove(secret_key_array(secret_key)?, message).context("VRF proof creation failed")
 }
 
-/// Verifies a VRF proof and returns the 64-byte VRF output on success.
-///
-/// Inputs:
-/// - `public_key`: 32-byte Taraxa VRF public key.
-/// - `proof`: 80-byte Taraxa VRF proof.
-/// - `message`: message bytes used by the prover.
-///
-/// Output:
-/// - `Ok(Some(output))` when strict proof verification succeeds.
-/// - `Ok(None)` when peer-controlled proof data is invalid.
-/// - `Err(_)` when caller-provided shapes or runtime invariants are invalid.
+/// Checks the public key, proof, and message and returns the 64-byte output.
+/// Returns `None` for invalid proof data and an error for an incorrect input length.
 pub fn verify_output(
     public_key: &[u8],
     proof: &[u8],
     message: &[u8],
 ) -> Result<Option<[u8; VRF_OUTPUT_BYTES]>> {
-    initialize_vrf()?;
-    let public_key = public_key_array(public_key)?;
-    let proof = proof_array(proof)?;
-    let mut output = [0_u8; VRF_OUTPUT_BYTES];
-    // SAFETY: array lengths match ABI constants and message pointer/length are
-    // borrowed from an immutable slice for the duration of the call.
-    let code = unsafe {
-        crypto_vrf_verify(
-            output.as_mut_ptr(),
-            public_key.as_ptr(),
-            proof.as_ptr(),
-            message.as_ptr(),
-            message
-                .len()
-                .try_into()
-                .context("VRF message length does not fit C ABI")?,
-        )
-    };
-    Ok((code == 0).then_some(output))
+    Ok(draft03::verify(
+        public_key_array(public_key)?,
+        proof_array(proof)?,
+        message,
+    ))
 }
 
-/// Converts a VRF proof to its output without strict public-key verification.
-///
-/// Returns an error for an incorrect length or a proof that the native library
-/// cannot decode. Compatibility callers use this function to hash a proof
-/// without checking its public key or message.
+/// Hashes the gamma point of an 80-byte proof without verifying its challenge.
+/// Returns an error if the proof has the wrong length or the gamma point is invalid.
 pub fn proof_to_hash(proof: &[u8]) -> Result<[u8; VRF_OUTPUT_BYTES]> {
-    initialize_vrf()?;
-    let proof = proof_array(proof)?;
-    let mut output = [0_u8; VRF_OUTPUT_BYTES];
-    // SAFETY: array lengths match ABI constants and pointers are valid for the
-    // duration of the call.
-    let code = unsafe { crypto_vrf_proof_to_hash(output.as_mut_ptr(), proof.as_ptr()) };
-    ensure!(code == 0, "VRF proof-to-hash conversion failed");
-    Ok(output)
+    draft03::proof_to_hash(proof_array(proof)?).context("VRF proof-to-hash conversion failed")
 }
 
 /// Computes the legacy little-endian VRF threshold. Counts of zero or one

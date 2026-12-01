@@ -63,8 +63,7 @@ set(cargo_environment
     "CXX=${CMAKE_CXX_COMPILER}"
     "ROCKSDB_INCLUDE_DIR=${RUSTAXA_ROCKSDB_INCLUDE_DIRS}"
     "ROCKSDB_LIB_DIR=${RUSTAXA_ROCKSDB_LIB_DIRS}"
-    "ROCKSDB_STATIC=1"
-    "TARAXA_VRF_LIB_DIR=${PROJECT_BINARY_DIR}/deps/taraxa-vrf/lib")
+    "ROCKSDB_STATIC=1")
 set(cargo_build "${CARGO_EXE}" build --locked ${CARGO_MODE_ARGS} -p rustaxa-bridge)
 
 add_custom_target(rust-workspace-build ALL
@@ -75,9 +74,6 @@ add_custom_target(rust-workspace-build ALL
     WORKING_DIRECTORY "${RUST_ROOT}"
     BYPRODUCTS "${RUST_LIB}" "${RUST_APPLICATION_HOST_LIB}"
     VERBATIM)
-if(TARGET vrf_lib_submodule)
-    add_dependencies(rust-workspace-build vrf_lib_submodule)
-endif()
 
 add_custom_target(rust-fixture-build
     COMMAND ${CMAKE_COMMAND} -E env ${cargo_environment} ${cargo_build} --features production_integration_test --target-dir "${RUST_FIXTURE_TARGET_DIR}"
