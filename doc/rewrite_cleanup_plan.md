@@ -1,3 +1,5 @@
+> Historical migration record. Current build and validation commands are in the [build guide](building.md).
+
 # Rust rewrite cleanup plan
 
 Remove obsolete rewrite work, reduce the maintained C++ interface, and bring every authored source file under `rust/` to at most **20,000 bytes**. Keep consensus, wire, storage, RPC, and startup behavior verifiable throughout. Use [the rewrite roadmap](../PLAN.md) for product scope and [the validation strategy](rewrite_validation_strategy.md) to select tests. This file records the first cleanup campaign.

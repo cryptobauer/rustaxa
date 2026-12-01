@@ -1,3 +1,5 @@
+> Historical migration record. Current build and validation commands are in the [build guide](building.md).
+
 Use [$lean-squad:lean-squad](/home/devbox/.codex/plugins/cache/skillz/lean-squad/0.3.2/skills/lean-squad/SKILL.md) and bounded subagents to execute doc/cargo_validator_plan.md end to end. Act as the single integration lead. Deliver the production validator built by Cargo. Preserve the C++ tree, reference build, and fixture coverage for a later cleanup session.
 
 Read AGENTS.md, PLAN.md, the Cargo validator plan, bridge inventory, rewrite validation strategy, and the config, P2P and listener plans. Start from current main, verify the actual revision and graph, and report drift from the planning baseline. The plan and this prompt may be uncommitted on main. Carry those files into a persistent feat/cargo-validator worktree and commit the plan batch separately. Preserve unrelated edits and keep upstream-main clean. Necessary bounded build and compatibility edits on the feature branch are authorized. Keep commits local for review.

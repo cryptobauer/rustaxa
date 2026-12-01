@@ -203,7 +203,7 @@ def packaged(args):
     before = [digest(node / f) for f in INPUTS]
     reference = load(args.reference)["rpc"]
     env = {**os.environ, "PATH": str(args.daemon.parent) + os.pathsep + os.environ["PATH"],
-           "HOSTNAME": "private-1", "TARAXA_IMAGE_RUSTAXA_ENABLE": "ON", "TARAXA_COPY_COREDUMPS": "false", "TARAXA_SLEEP_DIAGNOSE": "false"}
+           "HOSTNAME": "private-1", "TARAXA_COPY_COREDUMPS": "false", "TARAXA_SLEEP_DIAGNOSE": "false"}
     for name in ("TARAXA_CONF_PATH", "ADVERTISED_IP_1", "ADVERTISED_PORT_1"):
         env.pop(name, None)
     for name in ("default-start", "default-restart"):

@@ -1,46 +1,16 @@
-# Introducing Taraxa
+# Rustaxa
 
-Taraxa is a Practical Byzantine Fault Tolerance blockchain.
+`rustaxad` is the Rust validator for the Taraxa PBFT blockchain. Cargo builds the validator and the companion discovery service, `taraxa-bootnode`.
 
+```sh
+make build
+rust/target/release/rustaxad --version
+make check
+```
 
-# Whitepaper
-You can read the Taraxa Whitepaper at https://www.taraxa.io/whitepaper.
+For prerequisites and release image instructions, see the [build guide](doc/building.md). To generate a wallet, configure a node, or start the container, see the [quickstart](doc/quickstart_guide.md).
 
-
-# Quickstart
-Just want to get up and running quickly? We have pre-built docker images for your convenience.
-More details are in our [quickstart guide](doc/quickstart_guide.md).
-
-
-# Downloading
-There are 2 options how to run the latest version of taraxa-node:
-
-### Docker image
-Download and run taraxa docker image with the production `rustaxad` validator [here](https://hub.docker.com/r/taraxa/taraxa-node).
-
-### Ubuntu binary
-Download and run legacy C++ `taraxad` binary [here](https://github.com/Taraxa-project/taraxa-node/releases).
-
-
-# Building
-If you would like to build from source, we do have [build instructions](doc/building.md) for Linux (Ubuntu LTS) and macOS.
-
-
-# Running
-
-### Inside docker image
-    rustaxad --config /root/.taraxa/config.toml
-
-### Pre-built binary or manual build:
-    ./rustaxad --config /path/to/config.toml
-
-
-# Contributing
-Want to contribute to Taraxa repository ? We in Taraxa highly appreciate community work so if you feel like you want to
-participate you are more than welcome. You can start by reading [contributing tutorial](doc/contributing.md).
-
-
-# Useful doc
-- [Git practices](doc/git_practices.md)
-- [Coding practices](doc/coding_practices.md)
-- [EVM incompatibilities](doc/evm_incompatibilities.md)
+- [Contributing](doc/contributing.md)
+- [Public RPC](doc/RPC.md)
+- [Crate review inventory](doc/rust_crate_review_inventory.md)
+- [EVM compatibility](doc/evm_incompatibilities.md)

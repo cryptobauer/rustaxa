@@ -8,16 +8,21 @@ permissions:
 jobs:
   build-and-deploy:
     concurrency: ci-${{ github.ref }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - name: Checkout 🛎️
-        uses: actions/checkout@v3
+        uses: actions/checkout@v4
 
       - name: Install deps 🔧
-        run: sudo apt-get update && sudo apt-get install -y libclang-dev m4
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang-18 cmake libclang-18-dev m4 pkg-config
+          rustup override set 1.100.0
 
       - name: Build docs 🔧
-        run: cargo doc --locked --manifest-path rust/Cargo.toml --workspace --no-deps
+        run: |
+          cargo doc --locked --manifest-path rust/Cargo.toml --workspace --no-deps
+          printf '%s\n' '<meta http-equiv="refresh" content="0;url=rustaxad/index.html">' > rust/target/doc/index.html
 
       - name: Deploy 🚀
         uses: JamesIves/github-pages-deploy-action@v4

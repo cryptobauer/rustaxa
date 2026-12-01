@@ -3,6 +3,7 @@
 rust/target/
 !vendor/
 !.git/
+.git/modules/
 !scripts/
 scripts/*
 !scripts/taraxa-sign.py

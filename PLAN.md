@@ -1,3 +1,5 @@
+> Historical rewrite plan. The Cargo workspace now owns the validator and bootnode. For current build and test commands, use the [build guide](doc/building.md).
+
 # Rust Rewrite Plan
 
 This is the consolidated plan for progressively replacing C++ internals with Rust while keeping the node buildable, testable, and syncable with upstream.
@@ -227,7 +229,7 @@ retry behavior. For network ingress and sync, validate complete bundle shape bef
 ordering of storage, protocol, and observable effects.
 
 The maintained bridge inventory identifies CXX modules, handles, factories, consumers, and removal conditions.
-Use it when changing an adapter or retiring a compatibility path. [Bridge and shim inventory](doc/consensus_bridge_shim_audit.md)
+Use it when changing an adapter or retiring a compatibility path. [Bridge and shim inventory](https://github.com/cryptobauer/rustaxa/blob/49cb9efa49cc7f2357df7387282a219a040b8951/doc/consensus_bridge_shim_audit.md)
 
 ## Validation and open work
 
@@ -258,7 +260,7 @@ storage bridge tests. Verify current-head RPC through the running Rust-enabled n
   fixture and its assertions for markerless-history rejection, timestamped backup of both stores, and creation
   of a fresh pair. The fixture now seeds the pair. Its markerless open reports `PRODUCTION_REQUIRED_STATUS_MISSING`
   and its rebuild request reports `PRODUCTION_EXISTING_STATE_REQUIRED`.
-  Track its rebuild assertions separately from fresh-startup acceptance. [Native rebuild fixture](tests/rust/consensus/test_concrete_root_rebuild.cpp)
+  Track its rebuild assertions separately from fresh-startup acceptance. [Native rebuild fixture](https://github.com/cryptobauer/rustaxa/blob/49cb9efa49cc7f2357df7387282a219a040b8951/tests/rust/consensus/test_concrete_root_rebuild.cpp)
 
 Use the [Rust crate review inventory](doc/rust_crate_review_inventory.md) for the crate-by-crate source review.
 

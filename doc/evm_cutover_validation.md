@@ -7,10 +7,7 @@ require separate qualification.
 
 ## Local checks
 
-Run `make rewrite-validate-fast` from the checkout. Configure CMake with
-`RUSTAXA_ENABLE=ON` for the production daemon. A second configuration with
-`RUSTAXA_APP_OFFLINE_TEST=ON` builds `rustaxa_offline_app_test`.
-Set `RUSTAXA_OWNER_TEST_SCRATCH_ROOT` to a new empty directory for that binary.
+Run `make build` and `make check` from the checkout. To exercise certified publication and recovery separately, run `cargo test --manifest-path rust/Cargo.toml --locked -p rustaxa-execution --features production_integration_test fixture_tests`. Each case creates private temporary stores.
 
 ## Select cases for a changed execution path
 

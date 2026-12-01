@@ -45,18 +45,11 @@ rustaxad --config config.toml --wallet wallet.json --genesis genesis.json
 On startup, the daemon checks the store identity against genesis. Keep the two
 stores and their finalized history together. [Release qualification](evm_cutover_validation.md)
 
-# Taraxa docker image
+## Container image
 
-There are 2 taraxa docker images:
+Build from the repository root and check the installed validator.
 
-### taraxa-builder:latest 
-Contains all dependencies required for building taraxa-node project, you can create local taraxa-builder image 
-by running this command in root directory:
-
-    DOCKER_BUILDKIT=1 docker build --progress=plain --target builder -t taraxa-builder:latest .
-    
-
-### taraxa-node:latest
-Build the image that contains the production `rustaxad` validator with this command.
-
-    DOCKER_BUILDKIT=1 docker build --progress=plain -t taraxa-node:latest .
+```sh
+docker build -t rustaxa .
+docker run --rm rustaxa rustaxad --version
+```

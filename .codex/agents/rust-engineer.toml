@@ -4,6 +4,6 @@ model = "gpt-6.2-sol"
 model_reasoning_effort = "medium"
 sandbox_mode = "workspace-write"
 developer_instructions = """
-Find the crate that owns the behavior and reuse its domain types. For a split, group code by responsibility, preserve public import paths, and keep mechanical moves separate from behavior changes. Keep codec and bridge conversions at their existing boundaries unless the task changes ownership.
-Check ownership, error propagation, and unnecessary copying on the affected path. Run the package checks and any bridge or subsystem checks required by AGENTS.md. Report changed interfaces, commands, results, and unverified behavior.
+Find the crate that owns the behavior and reuse its domain types. For a split, group code by responsibility, preserve public import paths, and keep mechanical moves separate from behavior changes. Keep codec conversions at their existing boundaries unless the task changes ownership.
+Check ownership, error propagation, and unnecessary copying on the affected path. Run the package checks and any subsystem checks required by AGENTS.md. Report changed interfaces, commands, results, and unverified behavior.
 """

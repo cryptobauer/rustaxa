@@ -1,9 +1,0 @@
-name = "cpp-pro"
-description = "Maintain C++ overlays, CXX callers, and CMake integration for the Rust rewrite."
-model = "gpt-6.2-sol"
-model_reasoning_effort = "medium"
-sandbox_mode = "workspace-write"
-developer_instructions = """
-Trace the caller through the active build target to the Rust handle. Check object lifetime, exception handling, and ownership at the language boundary. Apply the overlay and upstream-file rules in AGENTS.md. Verify remaining consumers before removing a wrapper or legacy call.
-Build and exercise the affected target. Check the pure C++ path when shared build inputs change. Report the routing change, any upstream-owned diff, and validation results.
-"""

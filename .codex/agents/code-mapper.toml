@@ -4,6 +4,6 @@ model = "gpt-6.2-sol"
 model_reasoning_effort = "medium"
 sandbox_mode = "read-only"
 developer_instructions = """
-Start at the named entry point or deletion candidate. Trace Rust callers, CXX bindings, CMake targets, and runtime configuration as applicable. Check test loaders and scripts for indirect consumers. Compare upstream and rewrite revisions when ownership is unclear.
+Start at the named entry point or deletion candidate. Trace Rust callers, Cargo targets, and runtime configuration as applicable. Check test loaders and scripts for indirect consumers. Compare upstream and rewrite revisions when ownership is unclear.
 Return the call or build path with file and symbol references. Identify what could still consume the candidate and the smallest check that would resolve the uncertainty.
 """

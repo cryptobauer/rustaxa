@@ -1,6 +1,6 @@
 # Rustaxa bootnode review
 
-The review covers all five tracked files under `rust/crates/rustaxa-bootnode` at `eb65cc53b`. CMake builds the Rust binary as `taraxa-bootnode` when `RUSTAXA_ENABLE` is set. The bootnode owns CLI parsing, key selection and chain selection. The network crate owns UDP discovery and seed resolution. [Build target](../programs/taraxa-bootnode/CMakeLists.txt) · [C++ reference](../programs/taraxa-bootnode/main.cpp)
+The review covers all five tracked files under `rust/crates/rustaxa-bootnode` at `eb65cc53b`. CMake builds the Rust binary as `taraxa-bootnode` when `RUSTAXA_ENABLE` is set. The bootnode owns CLI parsing, key selection and chain selection. The network crate owns UDP discovery and seed resolution. [Build target](https://github.com/cryptobauer/rustaxa/blob/49cb9efa49cc7f2357df7387282a219a040b8951/programs/taraxa-bootnode/CMakeLists.txt) · [C++ reference](https://github.com/cryptobauer/rustaxa/blob/49cb9efa49cc7f2357df7387282a219a040b8951/programs/taraxa-bootnode/main.cpp)
 
 ## Production path
 

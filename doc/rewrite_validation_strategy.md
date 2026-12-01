@@ -1,3 +1,5 @@
+> Historical migration record. Current build and validation commands are in the [build guide](building.md).
+
 # Rewrite Validation Strategy
 
 This document is the source of truth for validating Rust rewrite work. Use it with the ownership boundaries in

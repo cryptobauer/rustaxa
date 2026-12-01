@@ -1,6 +1,6 @@
 # Rustaxad review
 
-The review covers all 13 tracked paths under `rust/crates/rustaxad` at `5d873ad6d`. The Cargo binary `rustaxad` starts the validator. The Rust-enabled CMake install target packages its release binary. [Install target](../programs/taraxad/CMakeLists.txt)
+The review covers all 13 tracked paths under `rust/crates/rustaxad` at `5d873ad6d`. The Cargo binary `rustaxad` starts the validator. The Rust-enabled CMake install target packages its release binary. [Install target](https://github.com/cryptobauer/rustaxa/blob/49cb9efa49cc7f2357df7387282a219a040b8951/programs/taraxad/CMakeLists.txt)
 
 ## Startup and shutdown
 

@@ -1,7 +1,9 @@
 {
 	"name": "Rustaxa Dev Container",
 	"build": {
-		"dockerfile": "Dockerfile"
+		"context": "..",
+		"dockerfile": "../Dockerfile",
+		"target": "development"
 	},
 	"features": {
 		"ghcr.io/devcontainers/features/docker-outside-of-docker:1": {
@@ -9,16 +11,9 @@
 			"moby": false
 		}
 	},
-	"containerEnv": {
-		"CCACHE_MAXSIZE": "20G"
-	},
 	"mounts": [
-		"source=rustaxa-network-pipe-clangd-index,target=${containerWorkspaceFolder}/.cache/clangd,type=volume",
-		"source=rustaxa-network-pipe-ccache,target=/root/.ccache,type=volume",
 		"source=rustaxa-codex,target=/root/.codex,type=volume",
-		"source=rustaxa-network-pipe-build,target=/build,type=volume",
-		"source=rustaxa-network-pipe-rust-target,target=${containerWorkspaceFolder}/rust/target,type=volume",
-		"source=rustaxa-network-pipe-rocksdb,target=/rocksdb,type=volume"
+		"source=rustaxa-network-pipe-rust-target,target=${containerWorkspaceFolder}/rust/target,type=volume"
 	],
 	"customizations": {
 		"vscode": {
@@ -27,12 +22,8 @@
 				"eamodio.gitlens",
 				"GitHub.copilot-chat",
 				"GitHub.copilot",
-				"llvm-vs-code-extensions.vscode-clangd",
 				"ms-azuretools.vscode-containers",
 				"ms-python.python",
-				"ms-vscode.cmake-tools",
-				"ms-vscode.cpptools-extension-pack",
-				"ms-vscode.cpptools",
 				"ms-vscode.makefile-tools",
 				"rust-lang.rust-analyzer",
 				"streetsidesoftware.code-spell-checker",
@@ -40,17 +31,8 @@
 				"vadimcn.vscode-lldb"
 			],
 			"settings": {
-				"C_Cpp.intelliSenseEngine": "disabled",
-				"clangd.arguments": [
-					"--compile-commands-dir=.",
-					"--background-index",
-					"--clang-tidy",
-					"--header-insertion=never"
-				],
 				"rust-analyzer.cargo.buildScripts.enable": true,
 				"rust-analyzer.procMacro.enable": true,
-				"cmake.configureOnOpen": true,
-				"terminal.integrated.defaultProfile.linux": "zsh",
 				"files.watcherExclude": {
 					"**/target/**": true,
 					"**/build/**": true,
@@ -60,7 +42,10 @@
 				"search.exclude": {
 					"**/target": true,
 					"**/build": true
-				}
+				},
+				"rust-analyzer.linkedProjects": [
+					"rust/Cargo.toml"
+				]
 			}
 		}
 	},

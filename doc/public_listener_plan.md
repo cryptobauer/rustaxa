@@ -4,7 +4,7 @@ Source baseline: `main` at `a992185ae`. The RPC plugin constructs the JSON-RPC a
 App constructs the Prometheus exposer independently of the RPC plugin. Keep the configured addresses,
 separate optional ports, plugin and method gates, and single `RUSTAXA_ENABLE` composition. Keep the
 pure-C++ build available for interoperability. The integration lead owns daemon wiring and shared
-build files throughout. [Plugin startup](../libraries/plugin/rpc/src/rpc.cpp) · [App](../libraries/app/src/app.cpp)
+build files throughout. [Plugin startup](https://github.com/cryptobauer/rustaxa/blob/49cb9efa49cc7f2357df7387282a219a040b8951/libraries/plugin/rpc/src/rpc.cpp) · [App](https://github.com/cryptobauer/rustaxa/blob/49cb9efa49cc7f2357df7387282a219a040b8951/libraries/app/src/app.cpp)
 
 Start each item by saving a wire transcript from the existing production daemon. Use the same
 request and equivalent seeded chain, wallet, options, and height on the Rust candidate. Compare
@@ -12,7 +12,7 @@ status, public headers, decoded values, errors and state changes. Record expecte
 volatile values such as timestamps. A listener is complete when Rust owns the socket, dispatch,
 response formatting and delivery through the daemon. Use existing native query, submission and
 committed-event owners. Track shared C++ consumers until the last one moves.
-[Bridge inventory](consensus_bridge_shim_audit.md) · [Service configuration checks](../tests/py/node_configuration_services.py)
+[Bridge inventory](https://github.com/cryptobauer/rustaxa/blob/49cb9efa49cc7f2357df7387282a219a040b8951/doc/consensus_bridge_shim_audit.md) · [Service configuration checks](../tests/py/node_configuration_services.py)
 
 ### 1. JSON-RPC over HTTP
 
@@ -24,8 +24,8 @@ committed-event owners. Track shared C++ consumers until the last one moves.
   current and historical reads, missing data, filter state and traces. Submit the same signed
   transaction on separate fixtures and check hash, admission, duplicate handling and receipt.
   Check current block and balance again after restart. Keep the dispatcher reusable by WebSocket.
-  [HTTP processor](../libraries/core_libs/network/rpc/jsonrpc_http_processor.cpp) ·
-  [RPC contracts](RPC.md) · [RPC tests](../tests/rpc_test.cpp) · [Ethereum client tests](../tests/py/tests/test_ethereum_jsonrpc.py)
+  [HTTP processor](https://github.com/cryptobauer/rustaxa/blob/49cb9efa49cc7f2357df7387282a219a040b8951/libraries/core_libs/network/rpc/jsonrpc_http_processor.cpp) ·
+  [RPC contracts](RPC.md) · [RPC tests](https://github.com/cryptobauer/rustaxa/blob/49cb9efa49cc7f2357df7387282a219a040b8951/tests/rpc_test.cpp) · [Ethereum client tests](../tests/py/tests/test_ethereum_jsonrpc.py)
 
 ### 2. JSON-RPC over WebSocket
 
@@ -37,8 +37,8 @@ committed-event owners. Track shared C++ consumers until the last one moves.
   event order and unsubscribe results for the same committed events. Use two clients to check
   isolation and a slow or disconnected subscriber to check bounded delivery and cleanup. Keep
   polling filters working with WS disabled. Preserve HTTP and WS request metric observations.
-  [WS transport](../libraries/core_libs/network/src/ws_server.cpp) ·
-  [RPC WS sessions](../libraries/core_libs/network/rpc/jsonrpc_ws_server.cpp)
+  [WS transport](https://github.com/cryptobauer/rustaxa/blob/49cb9efa49cc7f2357df7387282a219a040b8951/libraries/core_libs/network/src/ws_server.cpp) ·
+  [RPC WS sessions](https://github.com/cryptobauer/rustaxa/blob/49cb9efa49cc7f2357df7387282a219a040b8951/libraries/core_libs/network/rpc/jsonrpc_ws_server.cpp)
 
 ### 3. GraphQL over HTTP
 
@@ -49,8 +49,8 @@ committed-event owners. Track shared C++ consumers until the last one moves.
   DAG, sync and log reads, including historical and missing data. Send the same signed transaction
   through `sendRawTransaction` and verify the resulting state independently through JSON-RPC.
   Compare schema and public responses before retiring the C++ processor from production.
-  [Schema](../libraries/core_libs/network/graphql/schema/schema.taraxa.graphql) ·
-  [HTTP processor](../libraries/core_libs/network/graphql/src/http_processor.cpp)
+  [Schema](https://github.com/cryptobauer/rustaxa/blob/49cb9efa49cc7f2357df7387282a219a040b8951/libraries/core_libs/network/graphql/schema/schema.taraxa.graphql) ·
+  [HTTP processor](https://github.com/cryptobauer/rustaxa/blob/49cb9efa49cc7f2357df7387282a219a040b8951/libraries/core_libs/network/graphql/src/http_processor.cpp)
 
 ### 4. GraphQL over WebSocket
 
@@ -58,7 +58,7 @@ committed-event owners. Track shared C++ consumers until the last one moves.
   upgrade on the baseline daemon. The shared constructor binds and listens. The plugin leaves
   `graphql_ws_->run()` commented out, and the session processor returns the string
   `"unimplemented"`. A successful TCP connect alone cannot establish subscription support.
-  [Plugin startup](../libraries/plugin/rpc/src/rpc.cpp) · [Session](../libraries/core_libs/network/graphql/src/ws_server.cpp)
+  [Plugin startup](https://github.com/cryptobauer/rustaxa/blob/49cb9efa49cc7f2357df7387282a219a040b8951/libraries/plugin/rpc/src/rpc.cpp) · [Session](https://github.com/cryptobauer/rustaxa/blob/49cb9efa49cc7f2357df7387282a219a040b8951/libraries/core_libs/network/graphql/src/ws_server.cpp)
 - Defer a working GraphQL WebSocket service until a client needs it. The Rust daemon
   preserves the configured TCP listener and baseline handshake behavior. GraphQL over HTTP
   continues to serve the public schema.
@@ -80,8 +80,8 @@ committed-event owners. Track shared C++ consumers until the last one moves.
   migrated in earlier items when selecting how to transfer collection to Rust.
 - Make polling cancellable. The current C++ thread loops indefinitely and the destructor joins
   it. Check clean shutdown during polling and during a scrape, immediate port reuse, and absence
-  of the listener when disabled. [Metrics service](../libraries/metrics/src/metrics_service.cpp) ·
-  [RPC histogram](../libraries/metrics/include/metrics/jsonrpc_metrics.hpp) ·
+  of the listener when disabled. [Metrics service](https://github.com/cryptobauer/rustaxa/blob/49cb9efa49cc7f2357df7387282a219a040b8951/libraries/metrics/src/metrics_service.cpp) ·
+  [RPC histogram](https://github.com/cryptobauer/rustaxa/blob/49cb9efa49cc7f2357df7387282a219a040b8951/libraries/metrics/include/metrics/jsonrpc_metrics.hpp) ·
   [Prometheus exposition formats](https://prometheus.io/docs/instrumenting/exposition_formats/)
 
 ### Integration and handoff

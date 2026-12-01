@@ -2,7 +2,6 @@ ARG WORKDIR=/opt/taraxa
 ARG RUST_TOOLCHAIN=1.100.0
 
 FROM ubuntu:24.04@sha256:e3f92abc0967a6c19d0dfa2d55838833e947b9d74edbcb0113e48535ad4be12a AS cargo-tools
-ARG WORKDIR
 ARG RUST_TOOLCHAIN
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -12,6 +11,12 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && sh /tmp/rustup-init.sh -y --profile minimal --default-toolchain "$RUST_TOOLCHAIN" \
     && rm /tmp/rustup-init.sh
 ENV PATH="/root/.cargo/bin:${PATH}"
+
+FROM cargo-tools AS development
+RUN apt-get update && apt-get install -y --no-install-recommends python3 python3-venv ripgrep \
+    && rm -rf /var/lib/apt/lists/* \
+    && rustup component add clippy rustfmt
+
 FROM cargo-tools AS payload
 ARG WORKDIR
 WORKDIR $WORKDIR
@@ -48,7 +53,6 @@ WORKDIR /root/.taraxa
 
 # Copy scripts
 COPY scripts/taraxa-sign.py /usr/local/bin/taraxa-sign
-
 
 COPY docker-entrypoint.sh /entrypoint.sh
 
