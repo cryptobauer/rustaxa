@@ -22,10 +22,10 @@ fn main() {
     }
     println!("cargo:rerun-if-changed=build.rs");
     for (key, args) in [
-        ("TARAXAD_GIT_BRANCH", &["branch", "--show-current"][..]),
-        ("TARAXAD_GIT_COMMIT_HASH", &["rev-parse", "HEAD"]),
-        ("TARAXAD_GIT_COMMIT_DATE", &["show", "-s", "--format=%aD"]),
-        ("TARAXAD_GIT_DESCRIPTION", &["describe"]),
+        ("RUSTAXAD_GIT_BRANCH", &["branch", "--show-current"][..]),
+        ("RUSTAXAD_GIT_COMMIT_HASH", &["rev-parse", "HEAD"]),
+        ("RUSTAXAD_GIT_COMMIT_DATE", &["show", "-s", "--format=%aD"]),
+        ("RUSTAXAD_GIT_DESCRIPTION", &["describe"]),
     ] {
         println!("cargo:rustc-env={key}={}", git(args));
     }

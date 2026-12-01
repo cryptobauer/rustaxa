@@ -25,7 +25,7 @@ data:
     args=()
     [[ -z "${!node_key:-}" ]] || args+=(--node-secret "${!node_key}")
     [[ -z "${!vrf_key:-}" ]] || args+=(--vrf-secret "${!vrf_key}")
-    taraxad --command config --config "$stage/config.toml" --genesis "$stage/genesis.json" \
+    rustaxad --command config --config "$stage/config.toml" --genesis "$stage/genesis.json" \
       --wallet "$stage/wallet.json" "${args[@]}"
     ln "$stage/wallet.json" "$wallet"
 {{- end }}

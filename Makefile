@@ -76,12 +76,8 @@ configure: ## Configure the project locally.
 		-DLLVM_VERSION=$(LLVM_VERSION)
 
 .PHONY: build
-build: ## Compile the project locally.
-	@if [ ! -f $(BUILD_OUTPUT_DIR)/CMakeCache.txt ]; then \
-		$(MAKE) configure; \
-	fi
-	cmake --build $(BUILD_OUTPUT_DIR) -j12 --target=taraxad
-	cp $(BUILD_OUTPUT_DIR)/tests/CTestTestfile.cmake $(BUILD_OUTPUT_DIR)/bin/
+build: ## Build the production Rust validator.
+	cargo build --manifest-path "$(RUST_MANIFEST)" --locked --release --bin rustaxad
 
 .PHONY: clean
 clean: ## Clean the build directory.
@@ -125,7 +121,7 @@ rewrite-validate-fast: ## Run fast Rust rewrite checks and whitespace validation
 	cargo fmt --manifest-path $(RUST_MANIFEST) --all --check
 	cargo clippy --manifest-path $(RUST_MANIFEST) --workspace
 	cargo test --manifest-path $(RUST_MANIFEST) --workspace
-	cargo test --manifest-path $(RUST_MANIFEST) --locked -p rustaxa-config -p taraxad
+	cargo test --manifest-path $(RUST_MANIFEST) --locked -p rustaxa-config -p rustaxad
 	$(MAKE) rewrite-storage-boundary-guard
 	$(MAKE) rewrite-bridge-inventory-guard
 	git diff --check $(whitespace_paths)
@@ -163,7 +159,8 @@ rewrite-validate-final-chain-parity: rewrite-validate-final-chain ## Run Tier 3 
 	scripts/final_chain_pure_cpp_parity.sh "$(FINAL_CHAIN_CPP_BUILD_ROOT)"
 
 .PHONY: rewrite-validate-smoke
-rewrite-validate-smoke: ## Build taraxad and check binary loading and CLI version output.
+rewrite-validate-smoke: ## Check version output from the Rust validator and CMake fixture.
+	cargo run --manifest-path "$(RUST_MANIFEST)" --locked --release --bin rustaxad -- --version >/dev/null
 	$(call require_rustaxa_build)
 	cmake --build "$(BUILD_OUTPUT_DIR)" --target taraxad --parallel 12
 	"$(BUILD_OUTPUT_DIR)/bin/taraxad" --version >/dev/null

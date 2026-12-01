@@ -23,13 +23,13 @@ port 8777 on loopback. It has an empty boot-node list for local inspection.
 For a networked devnet configuration, generate the devnet profile with its
 boot peers. [Example node TOML](example_config.toml)
 
-To use the example, run these commands from the repository root.
+With `rustaxad` installed on your PATH, run these commands from the repository root.
 
 ```sh
 mkdir -p operator
 cp doc/example_config.toml operator/config.toml
 cd operator
-/build/bin/taraxad --command config --chain devnet \
+rustaxad --command config --chain devnet \
   --config config.toml --wallet wallet.json --genesis genesis.json
 ```
 
@@ -39,7 +39,7 @@ store. The example expects the primary database at `data/db/db` and the
 concrete state at `data/db/state_db`, relative to the working directory.
 
 ```sh
-/build/bin/taraxad --config config.toml --wallet wallet.json --genesis genesis.json
+rustaxad --config config.toml --wallet wallet.json --genesis genesis.json
 ```
 
 On startup, the daemon checks the store identity against genesis. Keep the two
@@ -57,6 +57,6 @@ by running this command in root directory:
     
 
 ### taraxa-node:latest
-Contains final taraxad binary + config. All dependencies are linked statically. To create taraxa-node image, run: 
+Build the image that contains the production `rustaxad` validator with this command.
 
     DOCKER_BUILDKIT=1 docker build --progress=plain -t taraxa-node:latest .

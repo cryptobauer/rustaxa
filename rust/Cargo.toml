@@ -13,9 +13,9 @@ members = [
     "crates/rustaxa-storage",
     "crates/rustaxa-types",
     "crates/rustaxa-vdf",
-    "crates/taraxad",
+    "crates/rustaxad",
 ]
-default-members = ["crates/taraxad"]
+default-members = ["crates/rustaxad"]
 resolver = "3"
 
 [workspace.dependencies]

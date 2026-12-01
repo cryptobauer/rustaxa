@@ -45,7 +45,9 @@ jobs:
         run: |
           image_id=$(docker image inspect -f '{{.Id}}' "$IMAGE")
           test "$(docker inspect -f '{{ index .Config.Labels "org.taraxa.rustaxa-enable" }}' "$image_id")" = "$MODE"
-          docker run --rm --entrypoint taraxad "$image_id" --version
+          daemon=rustaxad
+          if [[ "$MODE" == OFF ]]; then daemon=taraxad; fi
+          docker run --rm --entrypoint "$daemon" "$image_id" --version
           echo "image_id=$image_id" >> "$GITHUB_OUTPUT"
       - uses: docker/login-action@v3
         with:

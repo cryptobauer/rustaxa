@@ -33,11 +33,11 @@ Install Rust 1.100.0 and the native tools for RocksDB, bindgen, and VRF.
 sudo apt-get install build-essential clang-18 cmake libclang-18-dev m4 pkg-config
 git submodule update --init submodules/taraxa-vrf
 cd rust
-cargo build --locked --release --bin taraxad
+cargo build --locked --release --bin rustaxad
 ```
 
-Install `rust/target/release/taraxad` as `/usr/local/bin/taraxad`. The Rust-enabled CMake
-installer uses this Cargo release path by default. Set `TARAXAD_CARGO_ARTIFACT` at CMake
+Install `rust/target/release/rustaxad` as `/usr/local/bin/rustaxad`. The Rust-enabled CMake
+installer uses this Cargo release path by default. Set `RUSTAXAD_CARGO_ARTIFACT` at CMake
 configure time if you built with a different Cargo target directory.
 
 ## Build the CMake reference and fixtures
@@ -128,7 +128,7 @@ JSON. Store creation is a separate operation.
 ```sh
 mkdir -p operator
 cd operator
-/build/bin/taraxad --command config --chain devnet \
+rustaxad --command config --chain devnet \
   --config config.toml --genesis genesis.json --wallet wallet.json
 ```
 
@@ -136,12 +136,12 @@ To resume a qualified devnet store, use its matching genesis and wallet and
 set the data directory to the parent of the storage base.
 
 ```sh
-/build/bin/taraxad --config config.toml --genesis genesis.json \
+rustaxad --config config.toml --genesis genesis.json \
   --wallet wallet.json --data-dir data
 ```
 
-With default paths, `taraxad` reads `~/.taraxa/config.toml`,
+With default paths, `rustaxad` reads `~/.taraxa/config.toml`,
 `~/.taraxa/genesis.json` and `~/.taraxa/wallet.json`. Use
-`taraxad --help` for the available commands. The C++ reference build uses
+`rustaxad --help` for the available commands. The C++ reference build uses
 `config.json`. See the [operator example](example_config.toml) and
 [release qualification instructions](evm_cutover_validation.md).

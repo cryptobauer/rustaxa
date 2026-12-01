@@ -194,7 +194,7 @@ spec:
               command:
               - /bin/sh
               - -c
-              - "ps -A | grep taraxad"
+              - "ps -A | grep rustaxad"
             initialDelaySeconds: 10
             periodSeconds: 5
           readinessProbe:

@@ -94,7 +94,7 @@ node:
     enabled: true
   debug: 0
   args:
-    - "taraxad"
+    - "rustaxad"
     - "--config"
     - "/root/.taraxa/config.toml"
     - "--genesis"
@@ -262,7 +262,7 @@ consensusnode:
     enabled: true
   debug: 0
   args:
-    - "taraxad"
+    - "rustaxad"
     - "--config"
     - "/root/.taraxa/config.toml"
     - "--genesis"
@@ -319,7 +319,7 @@ consensusnodeLight:
     enabled: true
   debug: 0
   args:
-    - "taraxad"
+    - "rustaxad"
     - "--config"
     - "/root/.taraxa/config.toml"
     - "--genesis"

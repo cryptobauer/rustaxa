@@ -14,7 +14,7 @@ import tomli_w
 
 
 def public_key(command, key, field):
-    result = subprocess.run(["taraxad", "--command", command, key], capture_output=True, text=True)
+    result = subprocess.run(["rustaxad", "--command", command, key], capture_output=True, text=True)
     if result.returncode:
         raise ValueError(f"cannot derive {field}")
     match = re.search(rf'"{field}"\s*:\s*"([0-9a-f]+)"', result.stdout)
@@ -94,7 +94,7 @@ def initialize(options):
                 if name not in missing:
                     shutil.copyfile(data / name, stage / name)
 
-            command = ["taraxad", "--command", "config", "--config", config, "--genesis", genesis]
+            command = ["rustaxad", "--command", "config", "--config", config, "--genesis", genesis]
             flags = ["--chain-id", options["network"], "--data-dir", str(data)]
             if options["peers"]:
                 flags += ["--boot-nodes", *options["peers"]]

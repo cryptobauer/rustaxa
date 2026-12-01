@@ -1,5 +1,5 @@
 [package]
-name = "taraxad"
+name = "rustaxad"
 version = "1.14.1"
 edition = "2024"
 publish = false

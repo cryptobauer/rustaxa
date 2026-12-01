@@ -124,8 +124,7 @@ make rewrite-validate-final-chain
 
 The pure-C++ parity gate runs the reference `final_chain_test`.
 
-For a binary load and CLI check, use `make rewrite-validate-smoke`. It builds `taraxad` and runs
-`taraxad --version`.
+For a binary load and CLI check, use `make rewrite-validate-smoke`. It runs `--version` on the Cargo-built `rustaxad` and the CMake-built `taraxad` fixture.
 
 For startup coverage, configure the Rust build with `RUSTAXA_APP_OFFLINE_TEST=ON` and run
 `make rewrite-validate-startup`. The offline App fixture opens a qualified store in a temporary directory and
@@ -240,7 +239,7 @@ intersection, or otherwise high-risk rewrite changes.
 
 For new production routing, test the moved logic at its Rust owner and exercise the affected caller in the
 Rust-enabled composition. For startup, sync, consensus, finalization or RPC, also run a bounded node or integration
-test that reaches the changed behavior. A `taraxad --version` smoke test covers loading and the CLI.
+test that reaches the changed behavior. A `rustaxad --version` smoke test covers loading and the CLI.
 Select any independent compatibility evidence using the contract table above.
 
 C++ tests may be disabled, removed, or retargeted when they block retiring legacy C++ behavior, old object

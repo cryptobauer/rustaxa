@@ -141,14 +141,14 @@ COPY libraries/cli/include/cli/config_jsons libraries/cli/include/cli/config_jso
 COPY submodules/taraxa-vrf submodules/taraxa-vrf
 COPY .git .git
 WORKDIR $WORKDIR/rust
-RUN cargo build --locked --release --bin taraxad \
-    && TARAXA_BOOTNODE_VERSION="$(sed -n 's/^version = "\(.*\)"$/\1/p' crates/taraxad/Cargo.toml)" \
+RUN cargo build --locked --release --bin rustaxad \
+    && TARAXA_BOOTNODE_VERSION="$(sed -n 's/^version = "\(.*\)"$/\1/p' crates/rustaxad/Cargo.toml)" \
        TARAXA_BOOTNODE_GIT_BRANCH="$(git branch --show-current)" \
        TARAXA_BOOTNODE_GIT_COMMIT_HASH="$(git rev-parse HEAD)" \
        TARAXA_BOOTNODE_GIT_COMMIT_DATE="$(git show -s --format=%aD)" \
        TARAXA_BOOTNODE_GIT_DESCRIPTION="$(git describe 2>/dev/null || true)" \
        cargo build --locked --release --package rustaxa-bootnode \
-    && install -Dm755 target/release/taraxad /opt/taraxa-runtime/usr/local/bin/taraxad \
+    && install -Dm755 target/release/rustaxad /opt/taraxa-runtime/usr/local/bin/rustaxad \
     && install -Dm755 target/release/taraxa-bootnode /opt/taraxa-runtime/usr/local/bin/taraxa-bootnode
 
 FROM build AS payload-OFF
@@ -161,7 +161,7 @@ RUN install -Dm755 "$BUILD_OUTPUT_DIR/bin/taraxad" /opt/taraxa-runtime/usr/local
 FROM payload-${RUSTAXA_ENABLE} AS payload
 
 ###############################################################################
-##### Taraxa image containing taraxad binary + dynamic libraries + config #####
+##### Taraxa image containing the validator binary + dynamic libraries + config #####
 ###############################################################################
 FROM ubuntu:24.04@sha256:e3f92abc0967a6c19d0dfa2d55838833e947b9d74edbcb0113e48535ad4be12a AS runtime-base
 

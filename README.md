@@ -16,10 +16,10 @@ More details are in our [quickstart guide](doc/quickstart_guide.md).
 There are 2 options how to run the latest version of taraxa-node:
 
 ### Docker image
-Download and run taraxa docker image with pre-installed taraxad binary [here](https://hub.docker.com/r/taraxa/taraxa-node).
+Download and run taraxa docker image with the production `rustaxad` validator [here](https://hub.docker.com/r/taraxa/taraxa-node).
 
 ### Ubuntu binary
-Download and run statically linked taraxad binary [here](https://github.com/Taraxa-project/taraxa-node/releases).
+Download and run legacy C++ `taraxad` binary [here](https://github.com/Taraxa-project/taraxa-node/releases).
 
 
 # Building
@@ -29,10 +29,10 @@ If you would like to build from source, we do have [build instructions](doc/buil
 # Running
 
 ### Inside docker image
-    taraxad --conf_taraxa /etc/taraxad/taraxad.conf
+    rustaxad --config /root/.taraxa/config.toml
 
 ### Pre-built binary or manual build:
-    ./taraxad --conf_taraxa /path/to/config/file
+    ./rustaxad --config /path/to/config.toml
 
 
 # Contributing

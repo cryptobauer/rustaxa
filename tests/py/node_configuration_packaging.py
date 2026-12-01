@@ -209,7 +209,7 @@ def packaged(args):
         launch(args, name, ["single"], env, node, secrets, reference)
         if before != [digest(node / f) for f in INPUTS]:
             raise RuntimeError(f"{name} changed an operator input")
-    launch(args, "zero-periods", ["taraxad", "--rebuild-db-period", "0", "--revert-to-period", "0"],
+    launch(args, "zero-periods", ["rustaxad", "--rebuild-db-period", "0", "--revert-to-period", "0"],
            env, node, secrets, reference)
     custom = node / "custom settings.toml"
     config.rename(custom)

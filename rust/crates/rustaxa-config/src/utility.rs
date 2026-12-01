@@ -30,13 +30,13 @@ pub(super) fn execute(
             let version = metadata["version"]
                 .as_str()
                 .context("missing build version")?;
-            let services = match local_light {
-                LocalLight::LegacyPlugin => LEGACY_SERVICES_HELP,
-                LocalLight::Unsupported => CARGO_SERVICES_HELP,
+            let (daemon, services) = match local_light {
+                LocalLight::LegacyPlugin => ("taraxad", LEGACY_SERVICES_HELP),
+                LocalLight::Unsupported => ("rustaxad", CARGO_SERVICES_HELP),
             };
             writeln!(
                 output,
-                "NAME:\n  taraxad - Taraxa blockchain full node implementation\nVERSION:\n  {version}\nUSAGE:\n  taraxad [options]\n\n{HELP}{services}{MAINTENANCE_HELP}"
+                "NAME:\n  {daemon} - Taraxa blockchain full node implementation\nVERSION:\n  {version}\nUSAGE:\n  {daemon} [options]\n\n{HELP}{services}{MAINTENANCE_HELP}"
             )?;
         }
         Utility::Version => writeln!(output, "{version_json}")?,

@@ -1,6 +1,10 @@
 #!/bin/bash
 
 TARAXA_PERSISTENT_PATH=${TARAXA_PERSISTENT_PATH:-/root/.taraxa}
+daemon=rustaxad
+if [[ "${TARAXA_IMAGE_RUSTAXA_ENABLE:-ON}" == OFF ]]; then
+  daemon=taraxad
+fi
 flags=()
 if [[ -n "$HOSTNAME" ]]; then
   index=${HOSTNAME##*-}
@@ -20,7 +24,7 @@ fi
 
 run_daemon() {
   local child received=0 before status word command_value=0
-  if [[ "$1" == taraxad && "${TARAXA_IMAGE_RUSTAXA_ENABLE:-ON}" == ON ]]; then
+  if [[ "$1" == rustaxad ]]; then
     for word in "$@"; do
       if (( command_value )); then
         case "$word" in
@@ -54,7 +58,7 @@ run_daemon() {
 }
 
 case "$1" in
-  taraxa-bootnode|taraxad)
+  taraxa-bootnode|"$daemon")
     run_daemon "$1" "${flags[@]}" "${@:2}"
     ;;
   single|join)
@@ -68,13 +72,13 @@ case "$1" in
     if [[ "$1" == join ]]; then
       flags+=(--chain-id "${2:?join requires a chain ID}")
     fi
-    run_daemon taraxad "${flags[@]}"
+    run_daemon "$daemon" "${flags[@]}"
     ;;
   exec)
     exec "${@:2}"
     ;;
   *)
-    echo "Choose taraxa-bootnode, taraxad, single, join CHAIN_ID, or exec COMMAND." >&2
+    echo "Choose taraxa-bootnode, $daemon, single, join CHAIN_ID, or exec COMMAND." >&2
     exit 1
     ;;
 esac

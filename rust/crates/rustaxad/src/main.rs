@@ -29,10 +29,10 @@ const VERSION: StartupVersion = StartupVersion {
 fn version_json() -> serde_json::Value {
     json!({
         "version": env!("CARGO_PKG_VERSION"),
-        "git_branch": env!("TARAXAD_GIT_BRANCH"),
-        "git_commit_hash": env!("TARAXAD_GIT_COMMIT_HASH"),
-        "git_commit_date": env!("TARAXAD_GIT_COMMIT_DATE"),
-        "git_description": env!("TARAXAD_GIT_DESCRIPTION"),
+        "git_branch": env!("RUSTAXAD_GIT_BRANCH"),
+        "git_commit_hash": env!("RUSTAXAD_GIT_COMMIT_HASH"),
+        "git_commit_date": env!("RUSTAXAD_GIT_COMMIT_DATE"),
+        "git_description": env!("RUSTAXAD_GIT_DESCRIPTION"),
     })
 }
 
