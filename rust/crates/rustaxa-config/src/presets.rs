@@ -17,13 +17,7 @@ macro_rules! preset {
                 include_str!(concat!("node_profiles/", $name, ".toml")),
                 include_str!("node_profiles/logging.toml")
             ),
-            genesis: include_str!(concat!(
-                "../../../../libraries/cli/include/cli/config_jsons/",
-                $name,
-                "/",
-                $name,
-                "_genesis.json"
-            )),
+            genesis: include_str!(concat!("../assets/genesis/", $name, ".json")),
         }
     };
 }
@@ -68,7 +62,7 @@ mod tests {
 
     #[test]
     fn generated_toml_matches_the_reference_operator_settings() {
-        const DIRECTORY: &str = "../../../libraries/cli/include/cli/config_jsons";
+        const DIRECTORY: &str = "tests/fixtures/operator";
         for (chain, name) in [
             (841, "mainnet"),
             (842, "testnet"),
@@ -77,8 +71,7 @@ mod tests {
         ] {
             let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
                 .join(DIRECTORY)
-                .join(name)
-                .join(format!("{name}_config.json"));
+                .join(format!("{name}.json"));
             let mut expected: Value =
                 serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
             // Light activation is a plugin setting. It is off by default.

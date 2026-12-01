@@ -12,6 +12,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import tomllib
 from types import SimpleNamespace
 
 from node_configuration_restart import (
@@ -52,10 +53,10 @@ def cli(args):
     command(args, "help", [args.daemon, "--help"], cwd, marker=r"usage")
     output = command(args, "version", [args.daemon, "--version"], cwd)
     version, _ = json.JSONDecoder().raw_decode(output[output.index("{"):])
-    header = args.version_header.read_text()
-    expected = json.loads(re.search(r'R"\((\{.*?\})\)"', header, re.DOTALL)[1])
-    if expected != version:
-        raise RuntimeError("The release version differs from the CMake build metadata")
+    manifest = tomllib.loads((REPO / "rust/crates/rustaxad/Cargo.toml").read_text())
+    revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=REPO, text=True).strip()
+    if version["version"] != manifest["package"]["version"] or version["git_commit_hash"] != revision:
+        raise RuntimeError("The release version differs from the Cargo manifest or checkout")
     dump(args.out / "version-fields.json", version)
 
     for name, flags, marker in [
@@ -240,7 +241,6 @@ def main():
     for name in ("daemon", "seed", "work", "out", "reference"):
         parser.add_argument(f"--{name}", required=True, type=lambda value: Path(value).resolve())
     parser.add_argument("--entrypoint", default=REPO / "docker-entrypoint.sh", type=lambda value: Path(value).resolve())
-    parser.add_argument("--version-header", default=REPO / "libraries/config/include/config/version.hpp", type=Path)
     parser.add_argument("--isolated", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
     if not args.isolated:

@@ -12,19 +12,9 @@ permissions:
 jobs:
   release:
     runs-on: ubuntu-latest
-    strategy:
-      matrix:
-        include:
-          - mode: rust
-            enable: 'ON'
-            suffix: ''
-          - mode: cpp
-            enable: 'OFF'
-            suffix: '-cpp-reference'
     steps:
       - uses: actions/checkout@v4
         with:
-          submodules: recursive
           fetch-depth: 0
           persist-credentials: false
       - uses: docker/setup-buildx-action@v3
@@ -32,22 +22,17 @@ jobs:
         uses: docker/build-push-action@v5
         with:
           context: .
-          build-args: RUSTAXA_ENABLE=${{ matrix.enable }}
-          tags: rustaxa-release:${{ matrix.mode }}
+          tags: rustaxa-release:rust
           load: true
-          cache-from: type=gha,scope=node-${{ matrix.mode }}
-          cache-to: type=gha,mode=max,scope=node-${{ matrix.mode }}
-      - name: Check the mode and load the daemon
+          cache-from: type=gha,scope=node-rust
+          cache-to: type=gha,mode=max,scope=node-rust
+      - name: Check the validator executable
         id: tested
         env:
-          IMAGE: rustaxa-release:${{ matrix.mode }}
-          MODE: ${{ matrix.enable }}
+          IMAGE: rustaxa-release:rust
         run: |
           image_id=$(docker image inspect -f '{{.Id}}' "$IMAGE")
-          test "$(docker inspect -f '{{ index .Config.Labels "org.taraxa.rustaxa-enable" }}' "$image_id")" = "$MODE"
-          daemon=rustaxad
-          if [[ "$MODE" == OFF ]]; then daemon=taraxad; fi
-          docker run --rm --entrypoint "$daemon" "$image_id" --version
+          docker run --rm --entrypoint rustaxad "$image_id" --version
           echo "image_id=$image_id" >> "$GITHUB_OUTPUT"
       - uses: docker/login-action@v3
         with:
@@ -56,10 +41,9 @@ jobs:
       - name: Publish tested release image
         env:
           IMAGE_ID: ${{ steps.tested.outputs.image_id }}
-          SUFFIX: ${{ matrix.suffix }}
         run: |
           for version in "$GITHUB_REF_NAME" latest; do
-            tag="taraxa/taraxa-node:$version$SUFFIX"
+            tag="taraxa/taraxa-node:$version"
             docker tag "$IMAGE_ID" "$tag"
             docker push "$tag"
           done

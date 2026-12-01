@@ -7,4 +7,4 @@ cd "$repo_root"
 make check-staged-whitespace check-staged-file-size
 
 echo "Running Rust pre-commit checks..."
-make rewrite-validate-fast
+make check

@@ -2,9 +2,6 @@
 
 TARAXA_PERSISTENT_PATH=${TARAXA_PERSISTENT_PATH:-/root/.taraxa}
 daemon=rustaxad
-if [[ "${TARAXA_IMAGE_RUSTAXA_ENABLE:-ON}" == OFF ]]; then
-  daemon=taraxad
-fi
 flags=()
 if [[ -n "$HOSTNAME" ]]; then
   index=${HOSTNAME##*-}
@@ -63,9 +60,6 @@ case "$1" in
     ;;
   single|join)
     config_path=${TARAXA_CONF_PATH:-}
-    if [[ -z "$config_path" && "${TARAXA_IMAGE_RUSTAXA_ENABLE:-ON}" == OFF ]]; then
-      config_path=/root/.taraxa/conf_taraxa.json
-    fi
     if [[ -n "$config_path" ]]; then
       flags+=(--config "$config_path")
     fi

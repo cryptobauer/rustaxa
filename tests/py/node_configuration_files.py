@@ -14,7 +14,7 @@ import tomllib
 from node_configuration_restart import TOML, configure_namespace, copy_seed, digest, dump, load, run_case
 
 
-PRESETS = Path(__file__).resolve().parents[2] / "libraries/cli/include/cli/config_jsons"
+PRESETS = Path(__file__).resolve().parents[2] / "rust/crates/rustaxa-config/assets/genesis"
 INPUTS = ("config.toml", "genesis.json", "wallet.json")
 
 
@@ -120,7 +120,7 @@ def check_existing(args):
     wallet.chmod(0o400)
     invoke(args, root, "explicit-update", ("--chain", "mainnet", *changes))
     assert tomllib.loads(config.read_text())["data_path"] == "data"
-    expected = load(PRESETS / "devnet/devnet_genesis.json")["hardforks"]
+    expected = load(PRESETS / "devnet.json")["hardforks"]
     assert load(genesis)["hardforks"] == expected
     assert load(genesis)["initial_balances"] == original["initial_balances"]
     assert load(wallet)["node_secret"].removeprefix("0x") == changes[1]
