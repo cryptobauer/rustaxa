@@ -97,7 +97,7 @@ def cli(args):
 
 def removal(args, name, flags, *, success=False, removed=(), marker=None, invalid=False):
     node = args.work / name
-    secrets = copy_seed(args.seed, node, "toml")
+    secrets = copy_seed(args.seed, node)
     markers = {}
     for root in ("selected", "unselected"):
         for parent in ("db", "net"):
@@ -197,7 +197,7 @@ def launch(args, name, mode, env, node, secrets, reference):
 def packaged(args):
     home = Path(pwd.getpwuid(os.getuid()).pw_dir)
     node = home / ".taraxa"
-    secrets = copy_seed(args.seed, node, "toml")
+    secrets = copy_seed(args.seed, node)
     config = node / "config.toml"
     config.write_text(config.read_text().replace('data_path = "unused-data"\n', ""))
     before = [digest(node / f) for f in INPUTS]

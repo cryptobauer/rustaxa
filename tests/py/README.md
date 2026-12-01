@@ -14,10 +14,7 @@ The Solidity JSON-RPC case downloads a checksum-verified compiler on Linux x86-6
 ./run.sh --collect-only tests/test_concrete_root_recovery.py --node_executable_path="$(command -v rustaxad)"
 ```
 
-The managed and remote fixtures read the five TOML node profiles by default.
-Set `--node-config-format=json` when running the suite with the C++ reference
-daemon. Both modes use JSON wallet and genesis files. The managed fixture
-builds a new five-validator genesis. A Rust production restart requires a
+The managed and remote fixtures use five TOML node profiles and JSON wallets and genesis files. The managed fixture builds a new five-validator genesis. A restart requires a
 qualified store with the matching genesis.
 
 To validate the managed profiles and the operator example with a release

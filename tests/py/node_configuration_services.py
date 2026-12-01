@@ -8,7 +8,6 @@ import json
 import os
 from pathlib import Path
 import re
-import signal
 import socket
 import subprocess
 import sys
@@ -18,7 +17,6 @@ from node_configuration_restart import (
     HEIGHT, PORTS, configure_namespace, copy_seed, digest, dump, load, observe, redact, rpc, run_case, wait_for_rpc,
 )
 
-MIN_HISTORY = (365 * 24 * 60 * 60 * 1000 // (2 * 500 + 400)) // 365
 BOOT_ID = ("79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798"
            "483ada7726a3c4655da4fbfc0e1108a8fd17b448a68554199c47d08ffb10d4b8")
 
@@ -54,7 +52,7 @@ def daemon(args, node, name, secrets, overrides=()):
             finally:
                 (args.out / f"{name}.log").write_text(redact(path.read_bytes(), secrets))
                 dump(args.out / f"{name}-command.json", {"command": command, "exit": proc.returncode})
-            if status not in ((0,) if args.cargo_validator else (0, -signal.SIGTERM)):
+            if status != 0:
                 raise RuntimeError(f"{name} exited with {status}")
 
 
@@ -110,49 +108,19 @@ def services(proc, enabled, p2p=10002):
     return result
 
 
-def light_state(args, node, name, secrets, overrides, history):
-    command = [str(args.fixture), "--describe-services", *arguments(args, overrides)]
-    completed = subprocess.run(command, cwd=node, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=30)
-    diagnostic = redact(completed.stdout, secrets)
-    (args.out / f"{name}-light.log").write_text(diagnostic)
-    dump(args.out / f"{name}-light-command.json", {"command": command, "exit": completed.returncode})
-    completed.check_returncode()
-    state, = [json.loads(line) for line in diagnostic.splitlines() if line.startswith("{")]
-    if (state["light"], state["history"]) != (history > 0, history):
-        raise RuntimeError(f"Wrong post-init Light state for {name}: {state}")
-    if args.format == "json" and (state["bootstrap_light"], state["gas_pricer_light"], state["bootstrap_history"]) != (
-        False, False, 0
-    ):
-        raise RuntimeError(f"Wrong reference bootstrap state for {name}")
-    return state
-
-
 def optional_endpoints(path):
-    if path.suffix == ".json":
-        config = load(path)
-        network = config["network"]
-        del network["rpc"]["ws_port"], network["graphql"], network["prometheus"]
-        dump(path, config)
-    else:
-        text = path.read_text().replace("ws_port = 8777\n", "")
-        for table in ("graphql", "prometheus"):
-            text, count = re.subn(rf"\[network\.{table}\]\n[^\[]+", "", text)
-            if count != 1:
-                raise RuntimeError(f"Missing fixture table {table}")
-        path.write_text(text)
+    text = path.read_text().replace("ws_port = 8777\n", "")
+    for table in ("graphql", "prometheus"):
+        text, count = re.subn(rf"\[network\.{table}\]\n[^\[]+", "", text)
+        if count != 1:
+            raise RuntimeError(f"Missing fixture table {table}")
+    path.write_text(text)
 
 
 def change_logging(path, original):
     new_name = "reloaded_%5N.log"
-    if path.suffix == ".json":
-        config = json.loads(original)
-        profile = config["logging"]["configurations"][0]
-        profile["channels"] = [{"name": "HTTP", "verbosity": "DEBUG"}]
-        next(output for output in profile["outputs"] if output["type"] == "file")["file_name"] = new_name
-        content = json.dumps(config, indent=2)
-    else:
-        content = original.replace('name = "SUMMARY"\nverbosity = "INFO"', 'name = "HTTP"\nverbosity = "DEBUG"')
-        content = content.replace("Taraxa_N1_%m%d%Y_%H%M%S_%5N.log", new_name)
+    content = original.replace('name = "SUMMARY"\nverbosity = "INFO"', 'name = "HTTP"\nverbosity = "DEBUG"')
+    content = content.replace("Taraxa_N1_%m%d%Y_%H%M%S_%5N.log", new_name)
     temp = path.with_suffix(".new")
     temp.write_text(content)
     temp.replace(path)
@@ -203,43 +171,19 @@ def invalid_reload(node, config):
 def check(args):
     def prepare(name):
         node = args.work / name
-        return node, copy_seed(args.seed, node, args.format)
+        return node, copy_seed(args.seed, node)
 
     results = {}
     all_services = set(PORTS)
-    cases = [
-        ("default", [], 0, all_services),
-        ("switch", ["--light"], MIN_HISTORY, all_services),
-        ("named", ["--plugins", "RPC", "light"], MIN_HISTORY, all_services),
-        ("light-only", ["--plugins", "light"], MIN_HISTORY, {"p2p", "metrics"}),
-        ("history", ["--light", "--light.history", "12345678"], 12345678, all_services),
-    ]
-    if args.cargo_validator:
-        check_unsupported_light(args, prepare)
-        cases = [
-            ("default", [], 0, all_services),
-            ("metrics-only", [], 0, {"p2p", "metrics"}),
-        ]
-    for name, options, history, enabled in cases:
+    check_unsupported_light(args, prepare)
+    for name, enabled in [("default", all_services), ("metrics-only", {"p2p", "metrics"})]:
         node, secrets = prepare(name)
         if name == "metrics-only":
             config = node / "config.toml"
             text = re.sub(r"(?m)^\[network\.(rpc|graphql)\]\n[^\[]+", "", config.read_text())
             config.write_text(text)
-        if name == "history" and args.format == "json":
-            run_case(args, node, name, secrets, overrides=options, reject="bad_any_cast")
-            results[name] = {"rejected": "bad_any_cast"}
-            continue
-        with daemon(args, node, name, secrets, options) as proc:
+        with daemon(args, node, name, secrets) as proc:
             results[name] = services(proc, enabled)
-        if not args.cargo_validator:
-            results[name]["state"] = light_state(args, node, name, secrets, options, history)
-
-    if args.format == "toml" and not args.cargo_validator:
-        node, secrets = prepare("short-history")
-        run_case(args, node, "short-history", secrets, overrides=["--light", "--light.history", str(MIN_HISTORY - 1)],
-                 reject=f"light.history must be at least {MIN_HISTORY}")
-        results["short-history"] = {"minimum": MIN_HISTORY}
 
     node, secrets = prepare("rpc-options")
     with daemon(args, node, "rpc-options", secrets, ["--rpc.enable-test-rpc", "--rpc.debug", "--rpc.threads", "3"]):
@@ -262,7 +206,7 @@ def check(args):
         results["network"] = services(proc, all_services, p2p=10012)
     if "Adding boot node:127.0.0.1:10022" not in (args.out / "network.log").read_text():
         raise RuntimeError("Network did not report the selected boot node")
-    if args.format == "toml" and original != digest(config):
+    if original != digest(config):
         raise RuntimeError("The CLI overrides changed the TOML")
     with daemon(args, node, "network-restart", secrets) as proc:
         results["network-restart"] = services(proc, all_services)
@@ -277,11 +221,10 @@ def check(args):
             raise RuntimeError("The initial HTTP channel emitted a DEBUG record")
         config = node / f"config.{args.format}"
         original = config.read_text()
-        if args.format == "toml":
-            invalid_reload(node, config)
+        invalid_reload(node, config)
         change_logging(config, original)
         reloaded = debug_record(node, 10)
-        if args.format == "toml" and not reloaded:
+        if not reloaded:
             raise RuntimeError("The changed channel did not write a DEBUG request to the new sink")
     # Use a fresh request marker after restart. Rotated files can contain the earlier request.
     for path in (node / "data/logs").glob("reloaded_*.log"):
@@ -291,8 +234,7 @@ def check(args):
         if not debug_record(node, 3):
             raise RuntimeError("The restarted node did not use the changed channel and sink")
     results["logging"] = {"live_reload": reloaded, "restart_reload": True}
-    if args.format == "toml":
-        results["logging"]["retained_sink_after_invalid_update"] = True
+    results["logging"]["retained_sink_after_invalid_update"] = True
     return results
 
 
@@ -321,17 +263,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("daemon", "seed", "work", "out"):
         parser.add_argument(f"--{name}", required=True, type=lambda value: Path(value).resolve())
-    parser.add_argument("--fixture", type=lambda value: Path(value).resolve())
-    parser.add_argument("--format", required=True, choices=("json", "toml"))
-    parser.add_argument("--cargo-validator", action="store_true")
+    parser.add_argument("--format", default="toml", choices=("toml",))
     parser.add_argument("--reference", type=Path)
     parser.add_argument("--isolated", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
     args.chain_selector = None
-    if args.cargo_validator and args.format != "toml":
-        parser.error("--cargo-validator requires TOML")
-    if not args.cargo_validator and args.fixture is None:
-        parser.error("--fixture is required for the legacy daemon")
     if not args.isolated:
         os.execvp("unshare", ["unshare", "--user", "--map-root-user", "--net", "--mount", "--fork",
                             sys.executable, str(Path(__file__).resolve()), *sys.argv[1:], "--isolated"])
@@ -347,15 +283,11 @@ def main():
         baseline = load(args.reference)["cases"]
         if cases["rpc-options"] != baseline["rpc-options"]:
             raise RuntimeError("The enabled RPC modules differ from the reference")
-        for name in ("default", "switch", "named", "light-only", "optional", "network", "network-restart",
-                     "logging-restart"):
-            if args.cargo_validator and name in {"switch", "named", "light-only"}:
-                continue
+        for name in ("default", "optional", "network", "network-restart", "logging-restart"):
             for key in ("rpc", "listeners"):
                 if cases[name].get(key) != baseline[name].get(key):
                     raise RuntimeError(f"{name} differs from the reference for {key}")
-    dump(args.out / "manifest.json", {"cases": cases, "daemon_sha256": digest(args.daemon),
-                                      "fixture_sha256": digest(args.fixture) if args.fixture else None})
+    dump(args.out / "manifest.json", {"cases": cases, "daemon_sha256": digest(args.daemon)})
     print(f"Verified release services. Evidence saved in {args.out}.")
 
 

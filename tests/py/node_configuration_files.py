@@ -102,7 +102,7 @@ def check_generation(args):
 
 def check_existing(args):
     root = args.work / "qualified"
-    secrets = copy_seed(args.seed, root, "toml")
+    secrets = copy_seed(args.seed, root)
     config, genesis, wallet = [root / name for name in INPUTS]
     config.write_text(config.read_text().replace("final_chain_cache_in_blocks = 5\n", ""))
     original = load(genesis)

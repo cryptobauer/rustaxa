@@ -62,12 +62,12 @@ def configure_namespace(work):
         raise RuntimeError("Private passwd home was not selected")
 
 
-def copy_seed(seed, node, input_format):
+def copy_seed(seed, node):
     for path in seed.rglob("*"):
         mode = path.lstat().st_mode
         if not (stat.S_ISDIR(mode) or stat.S_ISREG(mode)):
             raise RuntimeError(f"Unexpected seed file type: {path.relative_to(seed)}")
-    for name in ("config.json", "genesis.json", "wallet.json", "data/db"):
+    for name in ("genesis.json", "wallet.json", "data/db"):
         source = seed / name
         target = node / name
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -88,24 +88,7 @@ def copy_seed(seed, node, input_format):
     dump(wallet_path, wallet)
     wallet_path.chmod(0o600)
     secrets.append(wallet["node_secret"])
-    if input_format == "toml":
-        (node / "config.json").unlink()
-        shutil.copyfile(TOML, node / "config.toml")
-    else:
-        config_path = node / "config.json"
-        config = load(config_path)
-        config["data_path"] = "unused-data"
-        logging = config.get("logging", {})
-        paths = [logging.get("log_path", "logs")]
-        paths.extend(
-            sink["file_name"]
-            for profile in logging.get("configurations", [])
-            for sink in profile.get("outputs", [])
-            if sink["type"] == "file"
-        )
-        if any(Path(path).is_absolute() or ".." in Path(path).parts for path in paths):
-            raise RuntimeError("Logging path leaves its operator copy")
-        dump(config_path, config)
+    shutil.copyfile(TOML, node / "config.toml")
     return secrets
 
 
@@ -220,22 +203,6 @@ def observe_wallets(diagnostic):
     return [dict(zip(names, wallet, strict=True)) for wallet in zip(*keys.values(), strict=True)]
 
 
-def compare_public_host(args, node, secrets):
-    command = [str(args.fixture), "--describe-selected-toml-host"]
-    report = subprocess.run(command, cwd=node, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=30)
-    diagnostic = redact(report.stdout, secrets)
-    (args.out / "public-host.log").write_text(diagnostic)
-    dump(args.out / "public-host-command.json", {"command": command, "exit": report.returncode})
-    report.check_returncode()
-    lines = [line for line in diagnostic.splitlines() if line.startswith("{")]
-    if len(lines) != 1:
-        raise RuntimeError("Expected one public host description")
-    host = json.loads(lines[0])
-    dump(args.out / "public-host.json", host)
-    if host != load(args.public_reference)["host"]:
-        raise RuntimeError("App's public host settings differ from the reference")
-
-
 def run_case(args, node, name, secrets, *, data="data", genesis=False, reject=None, wallets=("wallet.json",), overrides=()):
     config = f"config.{args.format}"
     inputs = [config, "genesis.json", *wallets]
@@ -295,15 +262,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for option in ("daemon", "seed", "out", "work"):
         parser.add_argument(f"--{option}", type=lambda value: Path(value).resolve(), required=True)
-    parser.add_argument("--format", required=True, choices=("json", "toml"))
+    parser.add_argument("--format", default="toml", choices=("toml",))
     parser.add_argument("--reference", type=Path)
     parser.add_argument("--chain-selector", choices=("mainnet", "testnet", "devnet"))
-    parser.add_argument("--fixture", type=lambda value: Path(value).resolve())
-    parser.add_argument("--public-reference", type=Path)
     parser.add_argument("--isolated", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
-    if bool(args.fixture) != bool(args.public_reference):
-        parser.error("--fixture and --public-reference must be used together")
     if not args.isolated:
         os.execvp("unshare", ["unshare", "--user", "--map-root-user", "--net", "--mount", "--fork",
                             sys.executable, str(Path(__file__).resolve()), *sys.argv[1:], "--isolated"])
@@ -315,7 +278,7 @@ def main():
     args.work.mkdir(parents=True)
     configure_namespace(args.work)
     node = args.work / "operator"
-    secrets = copy_seed(args.seed, node, args.format)
+    secrets = copy_seed(args.seed, node)
     first = run_case(args, node, "start", secrets)
     second = run_case(args, node, "restart", secrets)
     manifest = {
@@ -334,10 +297,8 @@ def main():
         for field in ("rpc", "listeners", "stores", "wallets"):
             if manifest[field] != reference[field]:
                 raise RuntimeError(f"{field} differs from the reference")
-    if args.fixture:
-        compare_public_host(args, node, secrets)
     fresh = args.work / "fresh"
-    fresh_secrets = copy_seed(args.seed, fresh, args.format)
+    fresh_secrets = copy_seed(args.seed, fresh)
     shutil.copyfile(GENESIS, fresh / "genesis.json")
     (fresh / "new-data").mkdir()
     genesis = run_case(args, fresh, "first-start", fresh_secrets, data="new-data", genesis=True)
@@ -361,11 +322,11 @@ def main():
     if restored["rpc"] != genesis["rpc"]:
         raise RuntimeError("Rejected startup changed the original genesis pair")
     missing = args.work / "missing-store"
-    missing_secrets = copy_seed(args.seed, missing, args.format)
+    missing_secrets = copy_seed(args.seed, missing)
     (missing / STORE_PATHS[1]).rename(missing / "detached-state")
     run_case(args, missing, "missing-concrete", missing_secrets, reject="PRODUCTION_CONCRETE_PATH_MISSING")
     foreign = args.work / "foreign-genesis"
-    foreign_secrets = copy_seed(args.seed, foreign, args.format)
+    foreign_secrets = copy_seed(args.seed, foreign)
     genesis_path = foreign / "genesis.json"
     genesis = load(genesis_path)
     balances = genesis["initial_balances"]
@@ -374,7 +335,7 @@ def main():
     dump(genesis_path, genesis)
     run_case(args, foreign, "foreign-genesis", foreign_secrets, reject="concrete lifecycle chain identity mismatch")
     invalid = args.work / "invalid-signature"
-    invalid_secrets = copy_seed(args.seed, invalid, args.format)
+    invalid_secrets = copy_seed(args.seed, invalid)
     genesis_path = invalid / "genesis.json"
     genesis = load(genesis_path)
     genesis["dag_genesis_block"]["sig"] = "00" * 65

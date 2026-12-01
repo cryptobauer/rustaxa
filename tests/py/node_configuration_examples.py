@@ -42,7 +42,7 @@ def check_restart(daemon, seed, work):
     from node_configuration_restart import copy_seed, observe, redact, wait_for_rpc
 
     node = work / "operator"
-    secrets = copy_seed(seed, node, "toml")
+    secrets = copy_seed(seed, node)
     shutil.copyfile(REPO / "doc/example_config.toml", node / "config.toml")
     files = [node / name for name in ("config.toml", "genesis.json", "wallet.json")]
     original = [path.read_bytes() for path in files]
