@@ -24,10 +24,14 @@ void RustPbftBlocksBundlePacketHandler::process(const threadpool::PacketData& pa
     return;
   }
 
-  const auto packet_rlp = packet_data.rlp_.data().toBytes();
-  const auto outcome = consensus_network_api_->admitPbftBlocksBundle(packet_rlp, packet_data.id_);
-  if (outcome.status != 0) {
-    throw MaliciousPeerException(outcome.error_code);
+  if (!packet_data.retained_ingress_) {
+    throw std::logic_error("PBFT-blocks bundle arrived without a Rust payload");
+  }
+  auto& packet = *packet_data.retained_ingress_;
+  const auto outcome = consensus_network_api_->admitPbftBlocksBundle(
+      packet, [&] { return peers_state_->packetSessionPeer(peer->getId(), packet.session_id, kPacketType_) == peer; });
+  if (outcome && outcome->status != 0) {
+    throw MaliciousPeerException(outcome->error_code);
   }
 }
 

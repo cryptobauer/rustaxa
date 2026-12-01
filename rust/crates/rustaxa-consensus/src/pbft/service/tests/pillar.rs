@@ -238,6 +238,58 @@ fn pillar_vote_final_chain_composition_is_owned_by_the_native_root() {
 }
 
 #[test]
+fn pillar_vote_packet_report_preserves_accepted_packet_bytes() {
+    let (path, storage) = temp_storage("pbft_service_pillar_vote_packet_report");
+    let secret = [0x72; 32];
+    let final_chain =
+        final_chain_with_pillar_voters(storage.clone(), &[voter_from_secret(&secret)]);
+    let mut configuration = config(1);
+    configuration.ficus_activation_period = 1;
+    let service = PbftService::restore(storage, configuration).unwrap();
+    service.complete_pillar_bootstrap().unwrap();
+    let (anchor, anchor_rlp) = pillar_current_data(0);
+    service
+        .apply_pillar_current_block_data_for_generation(anchor_rlp, 0)
+        .unwrap();
+    let (vote, _) = signed_pillar_vote(secret, 1, anchor.hash());
+    let mut packet = RlpStream::new_list(1);
+    packet.append_raw(&vote.encode_rlp(), 1);
+    let packet = packet.out();
+    let request = crate::NetworkConsensusPacketRequest {
+        transport_lane: 6,
+        peer_id: [0x71; 64],
+        peer_pbft_chain_size: 0,
+        source_payload_id: 71,
+        packet_rlp: packet.as_ref(),
+        current_period: 1,
+        current_round: 1,
+        current_step: 3,
+        max_future_period_delta: 0,
+        max_future_round_delta: 0,
+        max_future_step_delta: 0,
+        validate_max_round_step: false,
+        can_request_pbft_sync: false,
+        can_request_next_votes_sync: false,
+    };
+    let network = service.network_service();
+    let report = network
+        .ingest_pillar_vote_packet(&service, &final_chain, request.clone())
+        .unwrap();
+    assert_eq!(report.accepted_count, 1, "{report:?}");
+    assert_eq!(report.egress_payload_bytes, packet.as_ref());
+    let repeated = network
+        .ingest_pillar_vote_packet(&service, &final_chain, request)
+        .unwrap();
+    assert_eq!(repeated.accepted_count, 0);
+    assert!(repeated.egress_payload_bytes.is_empty());
+
+    drop(network);
+    drop(service);
+    drop(final_chain);
+    let _ = std::fs::remove_dir_all(path);
+}
+
+#[test]
 fn startup_restores_own_pillar_vote_outside_live_anchor() -> Result<()> {
     use crate::consensus_application_startup::{
         StartupPersistedPillarVote, apply_startup_persisted_pillar_vote,

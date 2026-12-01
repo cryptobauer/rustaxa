@@ -7,12 +7,16 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <span>
 #include <string>
 #include <vector>
 
 #include "common/types.hpp"
 
 namespace taraxa {
+namespace core_tests {
+struct NetworkTest;
+}
 class ConsensusApplication;
 class DagBlock;
 struct FullNodeConfig;
@@ -20,6 +24,8 @@ using SharedConsensusApplication = std::shared_ptr<ConsensusApplication>;
 }  // namespace taraxa
 
 namespace taraxa::network {
+
+class RetainedIngressPacket;
 
 /** Read-only live consensus facts supplied by App without exposing its native root or private executor. */
 struct ConsensusLiveStatus {
@@ -82,13 +88,9 @@ struct ConsensusPeerCandidate {
   bool dag_sync_allowed = false;
 };
 
-/** Canonical consensus packet plus immutable network and protocol facts for one native ingress operation. */
-struct ConsensusPacketRequest {
-  uint32_t transport_lane = 0;
-  std::array<uint8_t, 64> peer_id{};
+/** Live network and protocol facts for a retained vote packet. */
+struct VotePacketFacts {
   uint64_t peer_pbft_chain_size = 0;
-  uint64_t source_payload_id = 0;
-  std::vector<uint8_t> packet_rlp;
   uint64_t current_period = 0;
   uint64_t current_round = 0;
   uint64_t current_step = 0;
@@ -202,8 +204,6 @@ struct PbftSyncStartOutcome {
 
 /** Canonical status packet plus the coherent local cursor and peer fact needed by native admission. */
 struct StatusPacketRequest {
-  std::array<uint8_t, 64> peer_id{};
-  std::vector<uint8_t> packet_rlp;
   bool source_peer_ready = false;
   uint64_t local_pbft_synced_period = 0;
   uint64_t local_pbft_period = 0;
@@ -443,19 +443,10 @@ class ConsensusNetworkApi final {
   ConsensusNetworkApi& operator=(const ConsensusNetworkApi&) = delete;
   ConsensusNetworkApi& operator=(ConsensusNetworkApi&&) = delete;
 
-  /**
-   * Routes and executes one pillar-vote bundle request on its transport lane.
-   *
-   * Rust owns schedule validation, vote lookup/validation, chunking, effect
-   * ordering, and dependency acknowledgement. The callbacks perform only
-   * packet transport and peer bookkeeping; a failed chunk send suppresses its
-   * marks without preventing later independent chunks.
-   */
-  ConsensusPacketOutcome ingestGetPillarVotesBundleRequest(uint32_t transport_lane,
-                                                           const std::array<uint8_t, 64>& peer_id,
-                                                           uint64_t source_payload_id,
-                                                           const std::vector<uint8_t>& packet_rlp,
-                                                           const ConsensusTransportExecutor& executor);
+  /** Checks a retained vote-bundle request's source and executes its ordered native effects. */
+  std::optional<ConsensusPacketOutcome> ingestVoteBundleRequest(RetainedIngressPacket& packet, uint8_t packet_type,
+                                                                const std::function<bool()>& source_is_current,
+                                                                const ConsensusTransportExecutor& executor);
 
   /**
    * Routes and executes one canonical Get-PBFT-sync request on its transport lane.
@@ -466,14 +457,10 @@ class ConsensusNetworkApi final {
    * 5 intentionally emits no proposed-block bundles; versions other than 5 and
    * 6 are rejected by the native request planner.
    */
-  PbftSyncRequestOutcome servePbftSyncRequest(uint32_t tarcap_version, const std::array<uint8_t, 64>& peer_id,
-                                              const std::vector<uint8_t>& request_rlp, uint64_t source_payload_id,
-                                              const PbftSyncRequestExecutor& executor);
-
-  /** Routes canonical get-next-votes bytes and executes only exact native transport effects. */
-  ConsensusPacketOutcome ingestPbftNextVotesRequest(uint32_t transport_lane, const std::array<uint8_t, 64>& peer_id,
-                                                    uint64_t source_payload_id, const std::vector<uint8_t>& packet_rlp,
-                                                    const ConsensusTransportExecutor& executor);
+  std::optional<PbftSyncRequestOutcome> servePbftSyncRequest(RetainedIngressPacket& packet,
+                                                             const std::array<uint8_t, 64>& peer_id,
+                                                             const std::function<bool()>& source_is_current,
+                                                             const PbftSyncRequestExecutor& executor);
 
   /**
    * Admits one latest-tarcap proposed-block bundle into native PBFT state.
@@ -482,7 +469,8 @@ class ConsensusNetworkApi final {
    * queries, and storage-first proposal publication. The caller retains only
    * peer-level error handling.
    */
-  PbftBlocksBundleOutcome admitPbftBlocksBundle(const std::vector<uint8_t>& packet_rlp, uint64_t source_payload_id);
+  std::optional<PbftBlocksBundleOutcome> admitPbftBlocksBundle(RetainedIngressPacket& packet,
+                                                               const std::function<bool()>& source_is_current);
 
   /**
    * Admits one original PBFT-sync packet through the native application root.
@@ -494,10 +482,10 @@ class ConsensusNetworkApi final {
    * vote. Transport facts remain available for legacy peer bookkeeping without
    * materializing consensus objects in C++.
    */
-  PbftSyncIngressOutcome admitPbftSyncPacket(const std::vector<uint8_t>& packet_rlp, uint64_t source_payload_id,
-                                             const std::array<uint8_t, 64>& source_peer_id,
-                                             const std::vector<PbftSyncSlashingSubmitterFact>& slashing_submitters,
-                                             const PbftSyncIngressExecutor& executor, uint64_t sync_generation = 0);
+  std::optional<PbftSyncIngressOutcome> admitPbftSyncPacket(
+      RetainedIngressPacket& packet, uint64_t source_payload_id, const std::array<uint8_t, 64>& source_peer_id,
+      const std::vector<PbftSyncSlashingSubmitterFact>& slashing_submitters, const PbftSyncIngressExecutor& executor,
+      uint64_t sync_generation, const std::function<bool()>& source_is_current);
 
   /** Correlates a response peer with the active or most-recent native sync generation. */
   PbftSyncLifecycleOutcome admitPbftSyncSource(const std::array<uint8_t, 64>& peer_id,
@@ -512,7 +500,8 @@ class ConsensusNetworkApi final {
                                         uint8_t reason) const;
 
   /** Applies selected-peer disconnect recovery to one exact generation. */
-  PbftSyncLifecycleOutcome handlePbftSyncDisconnect(uint64_t generation, const std::array<uint8_t, 64>& peer_id) const;
+  PbftSyncLifecycleOutcome handlePbftSyncDisconnect(uint64_t generation, const std::array<uint8_t, 64>& peer_id,
+                                                    uint64_t peer_session_id) const;
 
   /** Applies inactivity policy to one timer-observed generation. */
   PbftSyncLifecycleOutcome tickPbftSync(uint64_t now_ms, uint64_t generation) const;
@@ -537,7 +526,8 @@ class ConsensusNetworkApi final {
   PbftSyncStartOutcome beginPbftSync(const PbftSyncStartRequest& request) const;
 
   /** Strictly decodes one canonical status packet and returns exact peer bookkeeping and sync leaves. */
-  StatusPacketReport ingestStatusPacket(const StatusPacketRequest& request) const;
+  /** Consumes the retained status bytes and returns native handshake and sync decisions. */
+  StatusPacketReport ingestStatusPacket(RetainedIngressPacket& packet, const StatusPacketRequest& request) const;
 
   /** Builds one complete canonical status packet from native configuration and dynamic local facts. */
   StatusPacketBuildReport buildStatusPacket(const StatusPacketBuildRequest& request) const;
@@ -560,16 +550,21 @@ class ConsensusNetworkApi final {
                                                   const ConsensusEgressPeerSnapshotProvider& peer_snapshot_provider,
                                                   const ConsensusTransportExecutor& executor);
 
-  /** Routes one complete canonical transaction packet and executes only peer-known and physical gossip leaves. */
-  TransactionPacketOutcome ingestTransactionPacket(uint32_t transport_lane, const std::array<uint8_t, 64>& peer_id,
-                                                   uint64_t source_payload_id, const std::vector<uint8_t>& packet_rlp,
-                                                   const FullNodeConfig& config,
-                                                   const ConsensusTransportExecutor& executor);
+  /** Retains canonical bytes at receipt. Returns empty under packet store pressure. */
+  std::unique_ptr<RetainedIngressPacket> retainIngressPacket(uint32_t transport_lane, uint8_t packet_type,
+                                                             const std::array<uint8_t, 64>& peer_id,
+                                                             uint64_t session_id, std::span<const uint8_t> packet_rlp,
+                                                             bool* malformed = nullptr);
+  /** Checks the current source after entering the lane, then consumes the packet and drains its effects. */
+  std::optional<TransactionPacketOutcome> ingestTransactionPacket(RetainedIngressPacket& packet,
+                                                                  const std::function<bool()>& source_is_current,
+                                                                  const ConsensusTransportExecutor& executor);
 
   /** Serves one canonical get-DAG-sync request from application-owned DAG/transaction bytes. */
-  GetDagSyncOutcome serveGetDagSyncRequest(uint32_t transport_lane, const std::array<uint8_t, 64>& peer_id,
-                                           uint64_t source_payload_id, bool request_allowed,
-                                           const std::vector<uint8_t>& request_rlp, const GetDagSyncExecutor& executor);
+  std::optional<GetDagSyncOutcome> serveGetDagSyncRequest(RetainedIngressPacket& packet,
+                                                          const std::array<uint8_t, 64>& peer_id, bool request_allowed,
+                                                          const std::function<bool()>& source_is_current,
+                                                          const GetDagSyncExecutor& executor);
 
   /** Selects canonical non-finalized hashes in Rust and sends one exact Get-DAG-sync request. */
   PendingDagBlocksOutcome requestPendingDagBlocks(uint32_t transport_lane, uint64_t local_pbft_syncing_period,
@@ -577,15 +572,16 @@ class ConsensusNetworkApi final {
                                                   const PendingDagBlocksExecutor& executor);
 
   /** Routes one canonical DAG-block packet through native admission and executes only physical network leaves. */
-  DagBlockPacketOutcome ingestDagBlockPacket(uint32_t transport_lane, const std::array<uint8_t, 64>& peer_id,
-                                             uint64_t source_payload_id, const std::vector<uint8_t>& packet_rlp,
-                                             bool rebroadcast, const DagBlockPeerFacts& peer_facts,
-                                             const FullNodeConfig& config, const DagPacketExecutor& executor);
+  std::optional<DagBlockPacketOutcome> ingestDagBlockPacket(RetainedIngressPacket& packet,
+                                                            const std::array<uint8_t, 64>& peer_id, bool rebroadcast,
+                                                            const DagBlockPeerFacts& peer_facts,
+                                                            const std::function<bool()>& source_is_current,
+                                                            const DagPacketExecutor& executor);
 
   /** Routes one canonical DAG-sync packet through native sequential admission and physical peer-known leaves. */
-  DagSyncPacketOutcome ingestDagSyncPacket(uint32_t transport_lane, const std::array<uint8_t, 64>& peer_id,
-                                           uint64_t source_payload_id, const std::vector<uint8_t>& packet_rlp,
-                                           const FullNodeConfig& config, const DagPacketExecutor& executor);
+  std::optional<DagSyncPacketOutcome> ingestDagSyncPacket(RetainedIngressPacket& packet,
+                                                          const std::function<bool()>& source_is_current,
+                                                          const DagPacketExecutor& executor);
 
   /** Reports the concrete transaction-insertion result for one native vote slashing effect. */
   bool reportPbftVoteSlashingSubmission(const std::array<uint8_t, 32>& proof_hash, bool transaction_inserted);
@@ -603,22 +599,11 @@ class ConsensusNetworkApi final {
   /** Signs and submits one PBFT-sync slashing transaction through native transaction admission. */
   bool executePbftSyncSlashingTransaction(const PbftSyncSlashingTransaction& effect, const FullNodeConfig& config);
 
-  /** Routes one canonical PBFT-vote packet and executes its exact physical transport effects. */
-  ConsensusPacketOutcome ingestPbftVotePacket(const ConsensusPacketRequest& request, const FullNodeConfig& config,
-                                              const ConsensusTransportExecutor& executor);
-
-  /** Routes one canonical PBFT-vote bundle and executes all member effects on the source lane. */
-  ConsensusPacketOutcome ingestPbftVotesBundlePacket(const ConsensusPacketRequest& request,
-                                                     const FullNodeConfig& config,
-                                                     const ConsensusTransportExecutor& executor);
-
-  /** Routes one canonical pillar-vote packet and executes its exact physical transport effects. */
-  ConsensusPacketOutcome ingestPillarVotePacket(const ConsensusPacketRequest& request,
-                                                const ConsensusTransportExecutor& executor);
-
-  /** Routes one canonical pillar-vote bundle and executes all member effects on the source lane. */
-  ConsensusPacketOutcome ingestPillarVotesBundlePacket(const ConsensusPacketRequest& request,
-                                                       const ConsensusTransportExecutor& executor);
+  /** Checks a retained vote source, then runs native admission and ordered effects. */
+  std::optional<ConsensusPacketOutcome> ingestVotePacket(RetainedIngressPacket& packet, uint8_t packet_type,
+                                                         const VotePacketFacts& facts, const FullNodeConfig& config,
+                                                         const std::function<bool()>& source_is_current,
+                                                         const ConsensusTransportExecutor& executor);
 
   /**
    * Selects a serviceable max-chain peer from network-owned facts.
@@ -634,6 +619,7 @@ class ConsensusNetworkApi final {
   PbftSyncStatus pbftSyncStatus(uint64_t now_ms) const;
 
  private:
+  friend struct core_tests::NetworkTest;
   struct TransportDrainOutcome {
     size_t successful_effect_count = 0;
     size_t failed_effect_count = 0;

@@ -1,8 +1,7 @@
 #pragma once
 
 #include "network/consensus_network_api.hpp"
-#include "network/tarcap/packets_handlers/latest/common/packet_handler.hpp"
-#include "network/tarcap/tarcap_version.hpp"
+#include "network/tarcap/packets_handlers/rust/consensus_transport_packet_handler.hpp"
 
 namespace taraxa::network::tarcap {
 
@@ -16,21 +15,18 @@ namespace taraxa::network::tarcap {
  * peer context; malformed or unsupported requests are reported and disconnected
  * according to the returned dependency plan.
  */
-class RustGetPbftSyncPacketHandler final : public PacketHandler {
+class RustGetPbftSyncPacketHandler final : public RustConsensusTransportPacketHandler {
  public:
   RustGetPbftSyncPacketHandler(const FullNodeConfig& conf, std::shared_ptr<PeersState> peers_state,
                                std::shared_ptr<TimePeriodPacketsStats> packets_stats,
-                               network::ConsensusNetworkApiShared consensus_network_api, TarcapVersion transport_lane,
-                               const addr_t& node_addr, const std::string& logs_prefix = "");
+                               network::ConsensusNetworkApiShared consensus_network_api, const addr_t& node_addr,
+                               const std::string& logs_prefix = "");
   ~RustGetPbftSyncPacketHandler() override;
 
   static constexpr SubprotocolPacketType kPacketType_ = SubprotocolPacketType::kGetPbftSyncPacket;
 
  private:
   void process(const threadpool::PacketData& packet_data, const std::shared_ptr<TaraxaPeer>& peer) override;
-
-  network::ConsensusNetworkApiShared consensus_network_api_;
-  const TarcapVersion transport_lane_;
 };
 
 }  // namespace taraxa::network::tarcap

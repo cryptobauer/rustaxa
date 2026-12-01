@@ -34,14 +34,6 @@ pub mod declarations {
         transaction_observed: bool,
     }
 
-    /// Canonical transaction packet with transport identity.
-    struct NetworkTransactionPacketRequest {
-        transport_lane: u32,
-        peer_id: [u8; 64],
-        source_payload_id: u64,
-        packet_rlp: Vec<u8>,
-    }
-
     impl Box<BridgeConsensusApplication> {}
     impl Vec<DagHash> {}
 

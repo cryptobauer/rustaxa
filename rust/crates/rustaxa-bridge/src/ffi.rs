@@ -26,14 +26,13 @@ pub(crate) enum QueryBackend {
 
 pub struct BridgeConsensusNetworkApi(
     pub(crate) rustaxa_execution::production_owner::ProductionNetworkClient,
+    pub(crate) crate::consensus_host_ports::IngressStores,
 );
 
 pub mod rustaxa_ffi {
     pub use super::declarations::*;
     pub use crate::application_ffi::declarations::*;
-    pub use crate::application_ffi::declarations::{
-        DagHash, NetworkTransactionPacketRequest, PublicTransactionSubmissionReport,
-    };
+    pub use crate::application_ffi::declarations::{DagHash, PublicTransactionSubmissionReport};
     pub use crate::network_ffi::declarations::*;
 }
 

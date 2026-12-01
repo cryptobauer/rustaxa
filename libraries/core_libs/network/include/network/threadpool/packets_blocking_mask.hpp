@@ -56,8 +56,14 @@ class PacketsBlockingMask {
   // before it are processed. This blocking dependency is applied only for the same peer so transaction packet from one
   // peer does not block new dag block packet from another peer Order of blocks must be preserved, therefore using
   // std::set<PacketData::PacketId>
+#ifdef RUSTAXA_ENABLE
+  using PeerOrderKey = std::pair<dev::p2p::NodeID, uint64_t>;
+  std::unordered_map<SubprotocolPacketType, std::map<PeerOrderKey, std::set<PacketData::PacketId>>>
+      peer_order_blocked_packet_types_;
+#else
   std::unordered_map<SubprotocolPacketType, std::unordered_map<dev::p2p::NodeID, std::set<PacketData::PacketId>>>
       peer_order_blocked_packet_types_;
+#endif
 
   // This "blocking dependency" is specific just for DagBlockPacket. Ideally only dag blocks with the same level
   // should be processed. In reality there are situation when node receives dag block with smaller level than the level
@@ -77,6 +83,9 @@ class PacketsBlockingMask {
   std::map<taraxa::sig_t, PacketData::PacketId> processing_dag_blocks_;
 
   std::function<bool()> sync_queue_empty_;
+
+  taraxa::sig_t dagBlockSignature(const PacketData& packet) const;
+  taraxa::level_t dagBlockLevel(const PacketData& packet) const;
 
   static constexpr size_t kRequiredDagPacketSizeV3 = 2;
   static constexpr size_t kDagBlockPosV3 = 1;

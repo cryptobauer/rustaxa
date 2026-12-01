@@ -218,12 +218,13 @@ fn get_pbft_sync_egress_is_owned_by_native_network_service() {
 
     let mut request_rlp = rlp::RlpStream::new_list(1);
     request_rlp.append(&1u64);
+    let request_rlp = request_rlp.out();
     let network = service.network_service();
     let decision = network
         .ingest_get_pbft_sync_request(NetworkGetPbftSyncRequest {
             tarcap_version: 6,
             peer_id: [7; 64],
-            request_rlp: request_rlp.out().to_vec(),
+            request_rlp: request_rlp.as_ref(),
             source_payload_id: 55,
         })
         .unwrap();

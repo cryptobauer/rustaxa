@@ -195,22 +195,41 @@ void TaraxaCapability::onConnect(std::weak_ptr<dev::p2p::Session> session, u256 
     return;
   }
 
+#ifdef RUSTAXA_ENABLE
+  if (!peers_state_->addPendingSession(session_p,
+                                       session_p->info().host + ":" + std::to_string(session_p->info().port))) {
+    session_p->disconnect(dev::p2p::UserReason);
+    return;
+  }
+#else
   peers_state_->addPendingPeer(node_id, session_p->info().host + ":" + std::to_string(session_p->info().port));
+#endif
   LOG(log_nf_) << "Node " << node_id << " connected";
 
   sendStatus(node_id, true);
 }
 
 void TaraxaCapability::onDisconnect(dev::p2p::NodeID const &_nodeID) {
-  LOG(log_nf_) << "Node " << _nodeID << " disconnected";
-  peers_state_->erasePeer(_nodeID);
-
 #ifdef RUSTAXA_ENABLE
+  peers_state_->erasePeer(_nodeID);
+  handleDisconnectedPeer(_nodeID, 0);
+}
+
+void TaraxaCapability::onSessionDisconnect(const std::weak_ptr<dev::p2p::Session> &session,
+                                           const dev::p2p::NodeID &node_id) {
+  if (const auto session_id = peers_state_->eraseSession(session, node_id)) {
+    handleDisconnectedPeer(node_id, *session_id);
+  }
+}
+
+void TaraxaCapability::handleDisconnectedPeer(const dev::p2p::NodeID &_nodeID, uint64_t session_id) {
+  LOG(log_nf_) << "Node " << _nodeID << " disconnected";
   const auto now_ms =
       std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
           .count();
   const auto sync = rust_consensus_network_api_->pbftSyncStatus(now_ms);
-  const auto outcome = rust_consensus_network_api_->handlePbftSyncDisconnect(sync.generation, _nodeID.asArray());
+  const auto outcome =
+      rust_consensus_network_api_->handlePbftSyncDisconnect(sync.generation, _nodeID.asArray(), session_id);
   if (outcome.restart_sync) {
     if (peers_state_->getPeersCount() > 0) {
       LOG(log_dg_) << "Restart PBFT/DAG syncing due to syncing peer disconnect.";
@@ -220,6 +239,8 @@ void TaraxaCapability::onDisconnect(dev::p2p::NodeID const &_nodeID) {
     }
   }
 #else
+  LOG(log_nf_) << "Node " << _nodeID << " disconnected";
+  peers_state_->erasePeer(_nodeID);
   const auto syncing_peer = pbft_syncing_state_->syncingPeer();
   if (pbft_syncing_state_->isPbftSyncing() && syncing_peer && syncing_peer->getId() == _nodeID) {
     pbft_syncing_state_->setPbftSyncing(false);
@@ -245,7 +266,7 @@ void TaraxaCapability::interpretCapabilityPacket(std::weak_ptr<dev::p2p::Session
     return;
   }
 
-  auto node_id = session.lock()->id();
+  const auto node_id = session_p->id();
 
   auto host = peers_state_->host_.lock();
   if (!host) {
@@ -255,14 +276,31 @@ void TaraxaCapability::interpretCapabilityPacket(std::weak_ptr<dev::p2p::Session
 
   const SubprotocolPacketType packet_type = static_cast<SubprotocolPacketType>(_id);
 
-  // Drop any packet (except StatusPacket) that comes before the connection between nodes is initialized by sending
-  // and received initial status packet
-  const auto peer = peers_state_->getPacketSenderPeer(node_id, packet_type);
-  if (!peer.first) [[unlikely]] {
-    LOG(log_wr_) << "Unable to push packet into queue. Reason: " << peer.second;
+  // Only an initial status exchange can make a session ready for other packets.
+#ifdef RUSTAXA_ENABLE
+  const auto session_id = peers_state_->packetSessionId(session_p);
+  if (!session_id) {
+    return;
+  }
+  if (_id >= messageCount() || packet_type == kHighPriorityPackets || packet_type == kMidPriorityPackets ||
+      packet_type == kLowPriorityPackets) {
+    LOG(log_wr_) << "Unsupported tarcap packet ID " << _id;
+    return;
+  }
+  const auto peer = peers_state_->packetSessionPeer(node_id, *session_id, packet_type);
+  if (!peer) [[unlikely]] {
+    LOG(log_wr_) << "Unable to queue " << convertPacketTypeToString(packet_type) << " from " << node_id.abridged();
+    session_p->disconnect(dev::p2p::UserReason);
+    return;
+  }
+#else
+  const auto [peer, reason] = peers_state_->getPacketSenderPeer(node_id, packet_type);
+  if (!peer) [[unlikely]] {
+    LOG(log_wr_) << "Unable to push packet into queue. Reason: " << reason;
     host->disconnect(node_id, dev::p2p::UserReason);
     return;
   }
+#endif
 
 #ifdef RUSTAXA_ENABLE
   const auto now_ms =
@@ -283,7 +321,7 @@ void TaraxaCapability::interpretCapabilityPacket(std::weak_ptr<dev::p2p::Session
   // Check peer's max allowed packets processing time in case peer_max_packets_queue_size_limit was exceeded
   if (kConf.network.ddos_protection.peer_max_packets_queue_size_limit &&
       tp_queue_size > kConf.network.ddos_protection.peer_max_packets_queue_size_limit) {
-    const auto [start_time, peer_packets_stats] = peer.first->getAllPacketsStatsCopy();
+    const auto [start_time, peer_packets_stats] = peer->getAllPacketsStatsCopy();
     // As start_time is reset in independent thread, it might be few ms out of sync - subtract extra 250ms for this
     const auto current_time_period = std::chrono::duration_cast<std::chrono::milliseconds>(
         std::chrono::system_clock::now() - start_time - std::chrono::milliseconds{250});
@@ -296,7 +334,11 @@ void TaraxaCapability::interpretCapabilityPacket(std::weak_ptr<dev::p2p::Session
                      << " us, max allowed processing time "
                      << kConf.network.ddos_protection.peer_max_packets_processing_time_us.count()
                      << " us. Peer will be disconnected";
+#ifdef RUSTAXA_ENABLE
+        session_p->disconnect(dev::p2p::UserReason);
+#else
         host->disconnect(node_id, dev::p2p::UserReason);
+#endif
         return;
       }
     } else {
@@ -308,20 +350,56 @@ void TaraxaCapability::interpretCapabilityPacket(std::weak_ptr<dev::p2p::Session
   if (kConf.network.ddos_protection.max_packets_queue_size &&
       tp_queue_size > kConf.network.ddos_protection.max_packets_queue_size) {
     // Queue size is over the limit
+#ifdef RUSTAXA_ENABLE
+    handlePacketQueueOverLimit(session_p, node_id, tp_queue_size);
+    if (!session_p->acceptsPackets()) {
+      return;
+    }
+#else
     handlePacketQueueOverLimit(host, node_id, tp_queue_size);
+#endif
   } else {
     queue_over_limit_ = false;
     last_disconnect_number_of_peers_ = 0;
   }
 
+#ifdef RUSTAXA_ENABLE
+  const auto encoded = _r.data();
+  bool malformed = false;
+  auto retained =
+      rust_consensus_network_api_->retainIngressPacket(version(), static_cast<uint8_t>(packet_type), node_id.asArray(),
+                                                       *session_id, {encoded.data(), encoded.size()}, &malformed);
+  if (!retained) {
+    if (malformed) {
+      LOG(log_er_) << "Invalid control packet length from " << node_id.abridged();
+      peers_state_->disconnectSession(node_id, *session_id, dev::p2p::BadProtocol, true);
+    } else {
+      LOG(log_wr_) << "Packet store capacity reached for " << convertPacketTypeToString(packet_type) << " from "
+                   << node_id.abridged();
+      // A later DAG block may omit transactions that this session already sent.
+      session_p->disconnect(dev::p2p::UserReason);
+    }
+    return;
+  }
+
+  threadpool::PacketData packet(packet_type, node_id, {});
+  packet.retained_ingress_ = std::move(retained);
+  thread_pool_->push({version(), std::move(packet)});
+#else
   // TODO: we are making a copy here for each packet bytes(toBytes()), which is pretty significant. Check why RLP does
   //       not support move semantics so we can take advantage of it...
   auto packet_bytes = _r.data().toBytes();
   thread_pool_->push({version(), threadpool::PacketData(packet_type, node_id, std::move(packet_bytes))});
+#endif
 }
 
-void TaraxaCapability::handlePacketQueueOverLimit(std::shared_ptr<dev::p2p::Host> host, dev::p2p::NodeID node_id,
-                                                  size_t tp_queue_size) {
+void TaraxaCapability::handlePacketQueueOverLimit(
+#ifdef RUSTAXA_ENABLE
+    const std::shared_ptr<dev::p2p::Session> &session,
+#else
+    std::shared_ptr<dev::p2p::Host> host,
+#endif
+    dev::p2p::NodeID node_id, size_t tp_queue_size) {
   if (!queue_over_limit_) {
     queue_over_limit_start_time_ = std::chrono::system_clock::now();
     queue_over_limit_ = true;
@@ -338,6 +416,11 @@ void TaraxaCapability::handlePacketQueueOverLimit(std::shared_ptr<dev::p2p::Host
       last_ddos_disconnect_time_ = std::chrono::system_clock::now();
       // Always keep at least 5 connected peers
       if (connected_peers.size() > 5) {
+#ifdef RUSTAXA_ENABLE
+        LOG(log_er_) << "Packet queue size " << tp_queue_size << " exceeded the limit. Disconnecting sending session "
+                     << node_id.abridged();
+        session->disconnect(dev::p2p::UserReason);
+#else
         // Find peers with the highest processing time and disconnect
         std::pair<std::chrono::microseconds, dev::p2p::NodeID> peer_max_processing_time{std::chrono::microseconds(0),
                                                                                         dev::p2p::NodeID()};
@@ -353,6 +436,7 @@ void TaraxaCapability::handlePacketQueueOverLimit(std::shared_ptr<dev::p2p::Host
                      << " exceeded: " << tp_queue_size << ". Peer with the highest processing time "
                      << peer_max_processing_time.second << " will be disconnected";
         host->disconnect(node_id, dev::p2p::UserReason);
+#endif
         connected_peers.erase(node_id);
       }
     }
@@ -525,7 +609,7 @@ const TaraxaCapability::InitPacketsHandlers TaraxaCapability::kInitLatestVersion
           config, peers_state, packets_stats, pbft_mgr, pbft_chain, vote_mgr, slashing_manager, node_addr, logs_prefix);
 #else
       packets_handlers->registerHandler<RustGetNextVotesBundlePacketHandler>(
-          config, peers_state, packets_stats, pbft_chain, consensus_status, consensus_network_api, version, node_addr,
+          config, peers_state, packets_stats, pbft_chain, consensus_status, consensus_network_api, node_addr,
           logs_prefix);
 #endif
       packets_handlers->registerHandler<
@@ -595,8 +679,8 @@ const TaraxaCapability::InitPacketsHandlers TaraxaCapability::kInitLatestVersion
       packets_handlers->registerHandler<GetDagSyncPacketHandler>(config, peers_state, packets_stats, trx_mgr, dag_mgr,
                                                                  node_addr, logs_prefix);
 #else
-      packets_handlers->registerHandler<RustGetDagSyncPacketHandler>(
-          config, peers_state, packets_stats, consensus_network_api, version, node_addr, logs_prefix);
+      packets_handlers->registerHandler<RustGetDagSyncPacketHandler>(config, peers_state, packets_stats,
+                                                                     consensus_network_api, node_addr, logs_prefix);
 #endif
 
 #ifndef RUSTAXA_ENABLE
@@ -605,8 +689,8 @@ const TaraxaCapability::InitPacketsHandlers TaraxaCapability::kInitLatestVersion
                                                               logs_prefix);
 #else
       packets_handlers->registerHandler<RustDagSyncPacketHandler>(config, peers_state, packets_stats, pbft_chain,
-                                                                  consensus_status, consensus_network_api, version,
-                                                                  node_addr, logs_prefix);
+                                                                  consensus_status, consensus_network_api, node_addr,
+                                                                  logs_prefix);
 #endif
 
 #ifndef RUSTAXA_ENABLE
@@ -614,8 +698,8 @@ const TaraxaCapability::InitPacketsHandlers TaraxaCapability::kInitLatestVersion
                                                                   pbft_syncing_state, pbft_mgr, pbft_chain, vote_mgr,
                                                                   db, node_addr, logs_prefix);
 #else
-      packets_handlers->registerHandler<RustGetPbftSyncPacketHandler>(
-          config, peers_state, packets_stats, consensus_network_api, version, node_addr, logs_prefix);
+      packets_handlers->registerHandler<RustGetPbftSyncPacketHandler>(config, peers_state, packets_stats,
+                                                                      consensus_network_api, node_addr, logs_prefix);
 #endif
 
 #ifndef RUSTAXA_ENABLE
@@ -648,7 +732,7 @@ const TaraxaCapability::InitPacketsHandlers TaraxaCapability::kInitLatestVersion
 #endif
           >(config, peers_state, packets_stats,
 #ifdef RUSTAXA_ENABLE
-            pbft_chain, consensus_status, consensus_network_api, version,
+            pbft_chain, consensus_status, consensus_network_api,
 #else
             pillar_chain_mgr,
 #endif
@@ -663,7 +747,7 @@ const TaraxaCapability::InitPacketsHandlers TaraxaCapability::kInitLatestVersion
 #ifndef RUSTAXA_ENABLE
             pillar_chain_mgr,
 #else
-            consensus_network_api, version,
+            consensus_network_api,
 #endif
             node_addr, logs_prefix);
 
@@ -727,7 +811,7 @@ const TaraxaCapability::InitPacketsHandlers TaraxaCapability::kInitV5VersionHand
           config, peers_state, packets_stats, pbft_mgr, pbft_chain, vote_mgr, slashing_manager, node_addr, logs_prefix);
 #else
       packets_handlers->registerHandler<RustGetNextVotesBundlePacketHandler>(
-          config, peers_state, packets_stats, pbft_chain, consensus_status, consensus_network_api, version, node_addr,
+          config, peers_state, packets_stats, pbft_chain, consensus_status, consensus_network_api, node_addr,
           logs_prefix);
 #endif
       packets_handlers->registerHandler<
@@ -797,8 +881,8 @@ const TaraxaCapability::InitPacketsHandlers TaraxaCapability::kInitV5VersionHand
       packets_handlers->registerHandler<GetDagSyncPacketHandler>(config, peers_state, packets_stats, trx_mgr, dag_mgr,
                                                                  node_addr, logs_prefix);
 #else
-      packets_handlers->registerHandler<RustGetDagSyncPacketHandler>(
-          config, peers_state, packets_stats, consensus_network_api, version, node_addr, logs_prefix);
+      packets_handlers->registerHandler<RustGetDagSyncPacketHandler>(config, peers_state, packets_stats,
+                                                                     consensus_network_api, node_addr, logs_prefix);
 #endif
 
 #ifndef RUSTAXA_ENABLE
@@ -807,8 +891,8 @@ const TaraxaCapability::InitPacketsHandlers TaraxaCapability::kInitV5VersionHand
                                                               logs_prefix);
 #else
       packets_handlers->registerHandler<RustDagSyncPacketHandler>(config, peers_state, packets_stats, pbft_chain,
-                                                                  consensus_status, consensus_network_api, version,
-                                                                  node_addr, logs_prefix);
+                                                                  consensus_status, consensus_network_api, node_addr,
+                                                                  logs_prefix);
 #endif
 
 #ifndef RUSTAXA_ENABLE
@@ -816,8 +900,8 @@ const TaraxaCapability::InitPacketsHandlers TaraxaCapability::kInitV5VersionHand
                                                                       pbft_syncing_state, pbft_mgr, pbft_chain,
                                                                       vote_mgr, db, node_addr, logs_prefix);
 #else
-      packets_handlers->registerHandler<RustGetPbftSyncPacketHandler>(
-          config, peers_state, packets_stats, consensus_network_api, version, node_addr, logs_prefix);
+      packets_handlers->registerHandler<RustGetPbftSyncPacketHandler>(config, peers_state, packets_stats,
+                                                                      consensus_network_api, node_addr, logs_prefix);
 #endif
 
 #ifndef RUSTAXA_ENABLE
@@ -850,7 +934,7 @@ const TaraxaCapability::InitPacketsHandlers TaraxaCapability::kInitV5VersionHand
 #endif
           >(config, peers_state, packets_stats,
 #ifdef RUSTAXA_ENABLE
-            pbft_chain, consensus_status, consensus_network_api, version,
+            pbft_chain, consensus_status, consensus_network_api,
 #else
             pillar_chain_mgr,
 #endif
@@ -865,7 +949,7 @@ const TaraxaCapability::InitPacketsHandlers TaraxaCapability::kInitV5VersionHand
 #ifndef RUSTAXA_ENABLE
             pillar_chain_mgr,
 #else
-            consensus_network_api, version,
+            consensus_network_api,
 #endif
             node_addr, logs_prefix);
       return packets_handlers;

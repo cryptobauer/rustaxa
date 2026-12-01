@@ -112,6 +112,7 @@ pub struct NetworkPbftSyncStopOutcome {
 pub struct NetworkPbftSyncDisconnectRequest {
     pub generation: u64,
     pub peer_id: [u8; 64],
+    pub peer_session_id: u64,
 }
 
 /// Recovery decision after one selected-peer disconnect notification.
@@ -149,6 +150,7 @@ pub struct NetworkPbftSyncCommandRequest {
     pub now_ms: u64,
     pub generation: u64,
     pub peer_id: [u8; 64],
+    pub peer_session_id: u64,
     pub source: u8,
     pub reason: u8,
     pub sync_queue_size: u64,

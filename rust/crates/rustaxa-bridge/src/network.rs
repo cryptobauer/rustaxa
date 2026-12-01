@@ -10,33 +10,13 @@ use rustaxa_consensus::{
     SlashingTransactionEffect as DomainSlashingTransactionEffect,
 };
 
-fn consensus_packet_request_to_domain(
-    value: rustaxa_ffi::NetworkConsensusPacketRequest,
-) -> rustaxa_consensus::NetworkConsensusPacketRequest {
-    rustaxa_consensus::NetworkConsensusPacketRequest {
-        transport_lane: value.transport_lane,
-        peer_id: value.peer_id,
-        peer_pbft_chain_size: value.peer_pbft_chain_size,
-        source_payload_id: value.source_payload_id,
-        packet_rlp: value.packet_rlp,
-        current_period: value.current_period,
-        current_round: value.current_round,
-        current_step: value.current_step,
-        max_future_period_delta: value.max_future_period_delta,
-        max_future_round_delta: value.max_future_round_delta,
-        max_future_step_delta: value.max_future_step_delta,
-        validate_max_round_step: value.validate_max_round_step,
-        can_request_pbft_sync: value.can_request_pbft_sync,
-        can_request_next_votes_sync: value.can_request_next_votes_sync,
-    }
-}
-
 /// Creates a network client for the existing application owner.
 pub fn create_consensus_network_api(
     service: &crate::ffi::BridgeConsensusApplication,
 ) -> anyhow::Result<Box<BridgeConsensusNetworkApi>> {
     Ok(Box::new(BridgeConsensusNetworkApi(
         service.0.production()?.network_client(),
+        crate::consensus_host_ports::IngressStores::new()?,
     )))
 }
 

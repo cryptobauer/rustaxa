@@ -72,6 +72,7 @@ impl ConsensusNetworkApi {
                 let outcome = api.handle_pbft_sync_disconnect(NetworkPbftSyncDisconnectRequest {
                     generation: request.generation,
                     peer_id: request.peer_id,
+                    peer_session_id: request.peer_session_id,
                 });
                 Ok(NetworkPbftSyncCommandOutcome {
                     accepted: outcome.stopped,

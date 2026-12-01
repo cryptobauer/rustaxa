@@ -17,23 +17,41 @@ void PacketHandler::processPacket(const threadpool::PacketData& packet_data) {
 
     // It can rarely happen that packet was received and pushed into the queue when peer was still in peers map,
     // in the meantime the connection was lost and we started to process packet from such peer
-    const auto peer = peers_state_->getPacketSenderPeer(packet_data.from_node_id_, packet_data.type_);
-    if (!peer.first) [[unlikely]] {
-      LOG(log_wr_) << "Unable to process packet. Reason: " << peer.second;
-      disconnect(packet_data.from_node_id_, dev::p2p::UserReason);
-      return;
+    std::shared_ptr<TaraxaPeer> source;
+#ifdef RUSTAXA_ENABLE
+    if (const auto& retained = packet_data.retained_ingress_) {
+      source = peers_state_->packetSessionPeer(packet_data.from_node_id_, retained->session_id, packet_data.type_);
+      if (!source) {
+        return;
+      }
+    } else
+#endif
+    {
+      auto [peer, reason] = peers_state_->getPacketSenderPeer(packet_data.from_node_id_, packet_data.type_);
+      if (!peer) [[unlikely]] {
+        LOG(log_wr_) << "Unable to process packet. Reason: " << reason;
+        disconnect(packet_data.from_node_id_, dev::p2p::UserReason);
+        return;
+      }
+      source = std::move(peer);
     }
 
     // Main processing function
-    process(packet_data, peer.first);
+    process(packet_data, source);
 
     auto processing_duration =
         std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - begin);
     auto tp_wait_duration = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() -
                                                                                   packet_data.receive_time_);
 
-    PacketStats packet_stats{1 /* count */, packet_data.rlp_.data().size(), processing_duration, tp_wait_duration};
-    peer.first->addSentPacket(packet_data.type_str_, packet_stats);
+#ifdef RUSTAXA_ENABLE
+    const auto encoded_size =
+        packet_data.retained_ingress_ ? packet_data.retained_ingress_->encoded_size : packet_data.rlp_.data().size();
+#else
+    const auto encoded_size = packet_data.rlp_.data().size();
+#endif
+    PacketStats packet_stats{1 /* count */, encoded_size, processing_duration, tp_wait_duration};
+    source->addSentPacket(packet_data.type_str_, packet_stats);
 
     if (kConf.network.ddos_protection.log_packets_stats) {
       packets_stats_->addReceivedPacket(packet_data.type_str_, packet_data.from_node_id_, packet_stats);
@@ -67,6 +85,14 @@ void PacketHandler::processPacket(const threadpool::PacketData& packet_data) {
 void PacketHandler::handle_caught_exception(std::string_view exception_msg, const threadpool::PacketData& packet_data,
                                             const dev::p2p::NodeID& peer, dev::p2p::DisconnectReason disconnect_reason,
                                             bool set_peer_as_malicious) {
+#ifdef RUSTAXA_ENABLE
+  if (const auto& retained = packet_data.retained_ingress_) {
+    LOG(log_er_) << exception_msg << " from " << packet_data.from_node_id_.abridged() << " packet " << packet_data.id_;
+    peers_state_->disconnectSession(packet_data.from_node_id_, retained->session_id, disconnect_reason,
+                                    set_peer_as_malicious);
+    return;
+  }
+#endif
   LOG(log_er_) << "Exception caught during packet processing: " << exception_msg << " ."
                << "PacketData: " << jsonToUnstyledString(packet_data.getPacketDataJson())
                << ", disconnect peer: " << peer.toString();

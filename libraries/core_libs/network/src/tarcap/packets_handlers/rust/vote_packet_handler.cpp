@@ -27,26 +27,28 @@ network::ConsensusPacketOutcome RustVotePacketHandler::gossipCanonicalVote(
 
 void RustVotePacketHandler::process(const threadpool::PacketData& packet_data,
                                     const std::shared_ptr<TaraxaPeer>& peer) {
-  const auto outcome = rust_consensus_network_api_->ingestPbftVotePacket(
-      consensusPacketRequest(packet_data, peer, transport_lane_, true), kConf, consensusTransportExecutor());
-  if (outcome.has_peer_pbft_chain_size && outcome.peer_pbft_chain_size > peer->pbft_chain_size_) {
-    peer->pbft_chain_size_ = outcome.peer_pbft_chain_size;
+  auto outcome = ingestVotePacket(packet_data, peer, true);
+  if (!outcome) {
+    return;
   }
-  if (outcome.malicious) {
-    throw MaliciousPeerException("Native PBFT vote packet rejected peer payload: " + outcome.error_code);
+  if (outcome->has_peer_pbft_chain_size && outcome->peer_pbft_chain_size > peer->pbft_chain_size_) {
+    peer->pbft_chain_size_ = outcome->peer_pbft_chain_size;
   }
-  if (outcome.accepted_count != 0) {
+  if (outcome->malicious) {
+    throw MaliciousPeerException("Native PBFT vote packet rejected peer payload: " + outcome->error_code);
+  }
+  if (outcome->accepted_count != 0) {
     routeConsensusEgress(network::ConsensusEgressRequest{kPbftVoteEgressFamily,
                                                          transport_lane_,
                                                          packet_data.id_,
                                                          peer->getId().asArray(),
                                                          false,
                                                          {},
-                                                         packet_data.rlp_.data().toBytes(),
+                                                         std::move(outcome->egress_payload_bytes),
                                                          {}});
   }
-  if (outcome.status != 0) {
-    LOG(log_dg_) << "Native PBFT vote ingress skipped packet: " << outcome.error_code;
+  if (outcome->status != 0) {
+    LOG(log_dg_) << "Native PBFT vote ingress skipped packet: " << outcome->error_code;
   }
 }
 

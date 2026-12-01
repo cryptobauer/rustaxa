@@ -7,10 +7,12 @@ pub mod concrete_lifecycle;
 pub mod concrete_state;
 mod crypto;
 pub mod dag;
+pub mod ethereum;
 pub mod final_chain;
 pub mod native_code;
 pub mod pbft;
 pub mod pillar;
+pub mod time;
 pub mod transaction;
 
 pub use crypto::keccak256;

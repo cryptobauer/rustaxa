@@ -6,7 +6,8 @@ mod ingress;
 pub(crate) use ingress::{
     consensus_network_ingest_dag_block_packet, consensus_network_ingest_dag_sync_packet,
     consensus_network_ingest_transaction_packet, consensus_network_submit_transaction,
-    consensus_network_transaction_gas_price_bid,
+    consensus_network_transaction_gas_price_bid, retain_ingress_packet, set_ingress_packet_id,
+    BridgeIngressPacket, IngressStores,
 };
 
 use crate::application_host_bridge::application_host_ffi::*;

@@ -18,23 +18,25 @@ RustGetDagSyncPacketHandler::RustGetDagSyncPacketHandler(const FullNodeConfig& c
                                                          std::shared_ptr<PeersState> peers_state,
                                                          std::shared_ptr<TimePeriodPacketsStats> packets_stats,
                                                          network::ConsensusNetworkApiShared consensus_network_api,
-                                                         TarcapVersion transport_lane, const addr_t& node_addr,
-                                                         const std::string& logs_prefix)
-    : PacketHandler(conf, std::move(peers_state), std::move(packets_stats), node_addr, logs_prefix + "GET_DAG_SYNC_PH"),
-      consensus_network_api_(std::move(consensus_network_api)),
-      transport_lane_(transport_lane) {
-  if (!consensus_network_api_) {
-    throw std::invalid_argument("Rust get-DAG-sync handler requires consensus network API");
-  }
-}
+                                                         const addr_t& node_addr, const std::string& logs_prefix)
+    : RustConsensusTransportPacketHandler(conf, std::move(peers_state), std::move(packets_stats), {}, {},
+                                          std::move(consensus_network_api), node_addr,
+                                          logs_prefix + "GET_DAG_SYNC_PH") {}
 
 void RustGetDagSyncPacketHandler::process(const threadpool::PacketData& packet_data,
                                           const std::shared_ptr<TaraxaPeer>& peer) {
-  const auto request_rlp = packet_data.rlp_.data().toBytes();
-  const auto outcome = consensus_network_api_->serveGetDagSyncRequest(
-      transport_lane_, peer->getId().asArray(), packet_data.id_, peer->requestDagSyncingAllowed(), request_rlp,
-      network::GetDagSyncExecutor{
-          [this, peer](const auto& response_rlp, uint64_t request_period, uint64_t response_period) {
+  if (!packet_data.retained_ingress_) {
+    throw std::logic_error("Get-DAG-sync packet arrived without a Rust payload");
+  }
+  auto& packet = *packet_data.retained_ingress_;
+  const auto session_id = packet.session_id;
+  const auto node_id = peer->getId();
+  const auto outcome =
+      rust_consensus_network_api_->serveGetDagSyncRequest(
+          packet, node_id.asArray(), peer->requestDagSyncingAllowed(),
+          [&] { return peers_state_->packetSessionPeer(node_id, session_id, kPacketType_) == peer; },
+          network::GetDagSyncExecutor{[this, peer, session_id, node_id](
+                                          const auto& response_rlp, uint64_t request_period, uint64_t response_period) {
             std::unique_lock lock(peer->mutex_for_sending_dag_blocks_);
             if (request_period == response_period) {
               peer->syncing_ = false;
@@ -43,11 +45,11 @@ void RustGetDagSyncPacketHandler::process(const threadpool::PacketData& packet_d
                   std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch())
                       .count();
             }
-            return sealAndSend(peer->getId(), SubprotocolPacketType::kDagSyncPacket,
-                               dev::bytes(response_rlp.begin(), response_rlp.end()));
+            return sendToSession(node_id, session_id, SubprotocolPacketType::kDagSyncPacket,
+                                 dev::bytes(response_rlp.begin(), response_rlp.end()));
           }});
-  if (outcome.status == kDagSyncRequestMalformed || outcome.status == kDagSyncRequestThrottled) {
-    throw MaliciousPeerException("Native get-DAG-sync admission rejected peer request: " + outcome.error_code);
+  if (outcome && (outcome->status == kDagSyncRequestMalformed || outcome->status == kDagSyncRequestThrottled)) {
+    throw MaliciousPeerException("Native get-DAG-sync admission rejected peer request: " + outcome->error_code);
   }
 }
 

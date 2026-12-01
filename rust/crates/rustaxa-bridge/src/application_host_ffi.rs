@@ -3,10 +3,7 @@
 //! Its dedicated translation unit keeps storage and query leaf links from
 //! retaining callbacks implemented only by the C++ application shell.
 
-use crate::consensus_host_ports::{
-    consensus_application_run, consensus_network_ingest_dag_block_packet,
-    consensus_network_ingest_dag_sync_packet,
-};
+use crate::consensus_host_ports::consensus_application_run;
 use crate::dag_transaction_service::BridgeConsensusApplication;
 use crate::ffi::BridgeConsensusNetworkApi;
 
@@ -122,13 +119,8 @@ pub mod application_host_ffi {
         type HostValidatorVoteCount = crate::ffi::rustaxa_ffi::HostValidatorVoteCount;
         type PublicTransactionSubmissionReport =
             crate::ffi::rustaxa_ffi::PublicTransactionSubmissionReport;
-        type NetworkTransactionPacketRequest =
-            crate::ffi::rustaxa_ffi::NetworkTransactionPacketRequest;
         type NetworkTransactionPacketReport =
             crate::ffi::rustaxa_ffi::NetworkTransactionPacketReport;
-        type NetworkDagPacketRequest = crate::ffi::rustaxa_ffi::NetworkDagPacketRequest;
-        type NetworkDagBlockIngressReport = crate::ffi::rustaxa_ffi::NetworkDagBlockIngressReport;
-        type NetworkDagSyncIngressReport = crate::ffi::rustaxa_ffi::NetworkDagSyncIngressReport;
         type BridgeConsensusNetworkApi = crate::ffi::BridgeConsensusNetworkApi;
 
         #[namespace = "taraxa"]
@@ -201,14 +193,6 @@ pub mod application_host_ffi {
             signer: &ConsensusSignerPort,
             transport: &ConsensusTransportPort,
         ) -> Result<ConsensusRunExit>;
-        pub fn consensus_network_ingest_dag_block_packet(
-            network: &BridgeConsensusNetworkApi,
-            request: NetworkDagPacketRequest,
-        ) -> Result<NetworkDagBlockIngressReport>;
-        pub fn consensus_network_ingest_dag_sync_packet(
-            network: &BridgeConsensusNetworkApi,
-            request: NetworkDagPacketRequest,
-        ) -> Result<NetworkDagSyncIngressReport>;
 
     }
 }

@@ -1,7 +1,6 @@
 #pragma once
 
 #include "network/tarcap/packets_handlers/rust/consensus_transport_packet_handler.hpp"
-#include "network/tarcap/tarcap_version.hpp"
 
 namespace taraxa::network::tarcap {
 
@@ -13,16 +12,13 @@ class RustGetPillarVotesBundlePacketHandler final : public RustConsensusTranspor
                                         net::ConsensusQueryClient consensus_query,
                                         network::ConsensusLiveStatusProvider consensus_status,
                                         network::ConsensusNetworkApiShared consensus_network_api,
-                                        TarcapVersion transport_lane, const addr_t& node_addr,
-                                        const std::string& logs_prefix = "");
+                                        const addr_t& node_addr, const std::string& logs_prefix = "");
   ~RustGetPillarVotesBundlePacketHandler() override;
 
   static constexpr SubprotocolPacketType kPacketType_ = SubprotocolPacketType::kGetPillarVotesBundlePacket;
 
  private:
   void process(const threadpool::PacketData& packet_data, const std::shared_ptr<TaraxaPeer>& peer) override;
-
-  const TarcapVersion transport_lane_;
 };
 
 }  // namespace taraxa::network::tarcap

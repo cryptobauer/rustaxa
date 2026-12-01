@@ -31,18 +31,18 @@ pub struct NetworkPbftVoteIngressContext {
 
 /// Canonical consensus-packet ingress plus the compact live policy snapshot.
 ///
-/// `packet_rlp` is the complete tarcap packet payload, including its outer
-/// family wrapper. Rust decodes every vote, optional proposed block, optimized
-/// bundle member, and recovered voter from these bytes. Network-owned timer
-/// reservations remain booleans because the physical scheduler owns their
-/// clocks; all other fields are immutable consensus-window facts.
+/// `packet_rlp` holds owned or borrowed bytes for the complete tarcap packet,
+/// including its outer family wrapper. Rust decodes the votes, any proposed
+/// block, and optimized bundle members, and recovers each voter. Network-owned
+/// timer reservations are booleans because the scheduler owns their clocks.
+/// The remaining fields are immutable consensus-window facts.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct NetworkConsensusPacketRequest {
+pub struct NetworkConsensusPacketRequest<P = Vec<u8>> {
     pub transport_lane: u32,
     pub peer_id: [u8; 64],
     pub peer_pbft_chain_size: u64,
     pub source_payload_id: u64,
-    pub packet_rlp: Vec<u8>,
+    pub packet_rlp: P,
     pub current_period: u64,
     pub current_round: u64,
     pub current_step: u64,
@@ -77,8 +77,8 @@ fn pbft_vote_ingress_fact(inspection: &crate::PbftCanonicalVoteInspection) -> Pb
     }
 }
 
-fn pbft_vote_packet_context(
-    request: &NetworkConsensusPacketRequest,
+fn pbft_vote_packet_context<P>(
+    request: &NetworkConsensusPacketRequest<P>,
     inspection: &crate::PbftCanonicalVoteInspection,
     vote_rlp: Vec<u8>,
 ) -> NetworkPbftVoteIngressContext {
@@ -220,17 +220,18 @@ impl ConsensusNetworkService {
     ///
     /// The operation owns the outer packet shape, canonical vote inspection,
     /// optional proposed-block correlation, ingress planning, admission, and
-    /// follow-up queueing. Only the optional peer chain-size observation is
-    /// returned for network-owned peer bookkeeping.
+    /// follow-up queueing. The report carries the optional peer chain size and
+    /// the original packet bytes when admission accepts the vote.
     pub fn ingest_pbft_vote_packet(
         &self,
         pbft: &crate::PbftService,
         final_chain: &FinalChain,
-        request: NetworkConsensusPacketRequest,
+        request: NetworkConsensusPacketRequest<impl AsRef<[u8]>>,
         slashing_submitters: &[crate::SlashingSubmitterIdentity],
     ) -> Result<NetworkVotePacketReport> {
-        let decoded = decode_pbft_vote_packet(&request.packet_rlp)
-            .context("NETWORK_PBFT_VOTE_PACKET_MALFORMED")?;
+        let packet_rlp = request.packet_rlp.as_ref();
+        let decoded =
+            decode_pbft_vote_packet(packet_rlp).context("NETWORK_PBFT_VOTE_PACKET_MALFORMED")?;
         let inspection = inspect_canonical_pbft_vote(&decoded.vote_rlp)
             .context("NETWORK_PBFT_VOTE_PACKET_MALFORMED_VOTE")?;
         ensure!(
@@ -257,11 +258,12 @@ impl ConsensusNetworkService {
         }
         let outcome =
             self.ingest_and_admit_pbft_vote(pbft, final_chain, fact, context, slashing_submitters)?;
-        Ok(NetworkVotePacketReport::from_pbft(
-            [outcome],
-            decoded.peer_pbft_chain_size,
-            Vec::new(),
-        ))
+        let mut report =
+            NetworkVotePacketReport::from_pbft([outcome], decoded.peer_pbft_chain_size, Vec::new());
+        if report.accepted_count != 0 {
+            report.egress_payload_bytes = packet_rlp.to_vec();
+        }
+        Ok(report)
     }
 
     /// Decodes, atomically preflights, and sequentially admits one complete
@@ -270,10 +272,10 @@ impl ConsensusNetworkService {
         &self,
         pbft: &crate::PbftService,
         final_chain: &FinalChain,
-        request: NetworkConsensusPacketRequest,
+        request: NetworkConsensusPacketRequest<impl AsRef<[u8]>>,
         slashing_submitters: &[crate::SlashingSubmitterIdentity],
     ) -> Result<NetworkVotePacketReport> {
-        let vote_rlps = decode_pbft_votes_bundle_packet(&request.packet_rlp)
+        let vote_rlps = decode_pbft_votes_bundle_packet(request.packet_rlp.as_ref())
             .context("NETWORK_PBFT_VOTES_BUNDLE_PACKET_MALFORMED")?;
         let inspected = vote_rlps
             .iter()

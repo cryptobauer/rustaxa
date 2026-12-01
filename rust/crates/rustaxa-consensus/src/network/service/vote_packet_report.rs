@@ -20,7 +20,7 @@ pub struct NetworkVotePacketReport {
     pub rejected_count: usize,
     /// Peer height attached to a single PBFT vote with a proposed block.
     pub peer_pbft_chain_size: Option<u64>,
-    /// Complete canonical packet containing the PBFT bundle members selected for relay.
+    /// Original packet for an accepted single vote, or a PBFT bundle of votes selected for relay.
     pub egress_payload_bytes: Vec<u8>,
     /// Transaction submissions in admission order, including non-executable statuses.
     pub slashing_transactions: Vec<SlashingTransactionEffect>,

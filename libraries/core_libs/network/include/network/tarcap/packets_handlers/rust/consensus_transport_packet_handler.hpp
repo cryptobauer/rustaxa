@@ -45,19 +45,24 @@ class RustConsensusTransportPacketHandler : public PacketHandler {
 
  protected:
   /** Sends one exact PBFT-sync request to the peer selected by the active native generation. */
-  bool syncPeerPbft(PbftPeriod request_period);
-  void requestPendingDagBlocks(std::shared_ptr<TaraxaPeer> peer = nullptr);
-  /** Returns the shared exact-id transport executor used by every native packet family. */
-  network::ConsensusTransportExecutor consensusTransportExecutor();
+  bool syncPeerPbft(PbftPeriod request_period, std::optional<uint64_t> session_id = std::nullopt);
+  void requestPendingDagBlocks(std::shared_ptr<TaraxaPeer> peer = nullptr,
+                               std::optional<uint64_t> session_id = std::nullopt);
+  /** Sends to the ready connection that owns this session ID. Returns false if it is obsolete. */
+  bool sendToSession(const dev::p2p::NodeID& node_id, uint64_t session_id, SubprotocolPacketType packet_type,
+                     dev::bytes&& payload);
+  /** Executes physical effects. A source peer limits all effects to its exact session. */
+  network::ConsensusTransportExecutor consensusTransportExecutor(std::shared_ptr<TaraxaPeer> source = {},
+                                                                 uint64_t session_id = 0);
   /** Snapshots immutable socket-owned eligibility/known facts for exact native object probes. */
   std::vector<network::ConsensusEgressPeerSnapshot> consensusEgressPeerSnapshots(
       const std::vector<network::ConsensusEgressProbe>& probes) const;
   /** Runs native prepare, peer snapshot, exact target planning, transport, and acknowledgement on one lane. */
   network::ConsensusPacketOutcome routeConsensusEgress(network::ConsensusEgressRequest request);
-  /** Builds the plain native request shared by vote and pillar packet adapters. */
-  network::ConsensusPacketRequest consensusPacketRequest(const threadpool::PacketData& packet_data,
-                                                         const std::shared_ptr<TaraxaPeer>& peer,
-                                                         uint32_t transport_lane, bool validate_max_round_step) const;
+  /** Dispatches a retained vote packet using the current peer and vote timing facts. */
+  std::optional<network::ConsensusPacketOutcome> ingestVotePacket(const threadpool::PacketData& packet_data,
+                                                                  const std::shared_ptr<TaraxaPeer>& peer,
+                                                                  bool validate_max_round_step);
 
   net::ConsensusQueryClient pbft_chain_;
   network::ConsensusLiveStatusProvider consensus_status_;

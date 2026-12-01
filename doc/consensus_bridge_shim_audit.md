@@ -38,17 +38,23 @@ include a generated bridge header.
 
 | Metric | Exact budget |
 | --- | ---: |
-| `bridge_lines` | 3746 |
+| `bridge_lines` | 3881 |
 | `shim_lines` | 0 |
-| `cxx_functions` | 72 |
+| `cxx_functions` | 70 |
 | `cxx_callbacks` | 14 |
-| `cxx_carriers` | 89 |
-| `cxx_handles` | 7 |
+| `cxx_carriers` | 86 |
+| `cxx_handles` | 8 |
 | `shim_directories` | 0 |
 | `granular_flags` | 0 |
 | `partial_service_factories` | 0 |
 | `compatibility_constructor_calls` | 0 |
 | `non_test_cpp_consumers` | 14 |
+
+The temporary `BridgeIngressPacket` handoff has a net allowance of 135 bridge lines and one opaque handle.
+The audited functions retain the payload, report the receive result and DAG ordering fields, and bind the scheduler ID.
+The C++ scheduler owns the handle until dispatch or cancellation. The inventory guard counts the full surface
+and applies the allowance only to the historical growth check while this handle exists. Remove the allowance
+when the scheduler moves to Rust and the CXX handle is deleted.
 
 The release daemon links the production bridge. The Rust execution owner holds the VRF keys and verifies each
 proof against the selected public identity. The host signs ordinary digests. It also runs the clock, transport,
@@ -66,6 +72,7 @@ retain concrete state and prune consensus history through the production Rust st
 | Factory | Classification | Named client or owner | Delete or narrow when |
 | --- | --- | --- | --- |
 | `create_consensus_network_api` | Supported boundary | Tarcap transport | Delete when no C++ transport client remains. |
+| `retain_ingress_packet` | Supported boundary | Tarcap receive callback via `ConsensusNetworkApi` | Delete when the Rust host lends bytes directly to the Rust packet store. |
 | `create_consensus_query_api` | Supported boundary | RPC, GraphQL, debug/Test RPC, stats, light plugin | Delete when public formatting no longer crosses CXX. |
 | `create_consensus_application` | Supported boundary | Historical Rust-mode fixtures and the storage conformance runner | Delete after their parity tests use the production owner or the pure C++ reference. |
 | `create_production_application` | Supported boundary | `App` production bootstrap and its offline tests | Keep while the C++ entry point opens the qualified Rust application. |
@@ -107,6 +114,7 @@ retain concrete state and prune consensus history through the production Rust st
 | --- | --- | --- | --- | --- |
 | `BridgeConsensusApplication` | `dag_transaction_service.rs` | App bootstrap/process, network/query clients, RPC/GraphQL submission | Bootstrap/application boundary | Delete when application bootstrap and remaining root tasks no longer cross CXX. |
 | `BridgeConsensusNetworkApi` | `network.rs` | `Network` and tarcap handler families | External boundary | Delete when physical transport no longer requires CXX. |
+| `BridgeIngressPacket` | `consensus_host_ports/ingress.rs` | Tarcap receive callback and priority scheduler | Temporary transport boundary | Delete when Rust owns the ingress scheduler. Dropping it retires the Rust slot and byte reservation. |
 | `BridgeConsensusQueryApi` | `query.rs` | RPC, GraphQL, debug/Test RPC, stats, light plugin | Public-client boundary | Delete when those client formatters move native. |
 | `ConsensusProcessPort` | `application_host_ffi.rs` | App-owned consensus process shell | Physical executor | Delete when clocks/wait/stop/join/public observation move native. |
 | `ConsensusSignerPort` | `application_host_ffi.rs` | App-owned wallet adapter | Physical executor | Delete when key custody/signing moves native. |

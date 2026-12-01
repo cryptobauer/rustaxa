@@ -20,9 +20,10 @@ pub struct NetworkNodeIdentity {
 /// follow-up policy. The peer payload crosses the bridge exactly once and is
 /// decoded strictly in Rust; immutable node identity is service-owned.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct NetworkStatusPacketRequest {
+pub struct NetworkStatusPacketRequest<'a> {
     pub peer_id: [u8; 64],
-    pub packet_rlp: Vec<u8>,
+    pub peer_session_id: u64,
+    pub packet_rlp: &'a [u8],
     pub source_peer_ready: bool,
     pub local_pbft_synced_period: u64,
     pub local_pbft_period: u64,
@@ -80,13 +81,14 @@ pub struct NetworkStatusPacketBuildOutcome {
 
 /// Status packet facts needed for application-owned follow-up decisions.
 ///
-/// The service retains the previous chain-size advertisement per peer, so the
+/// The service retains the previous chain-size advertisement per session, so the
 /// one-block-behind debounce no longer relies on a handler-local sidecar. The
 /// returned decision is computed and the new advertisement is recorded under
 /// the same network-service lock.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct NetworkStatusFollowupRequest {
     pub peer_id: [u8; 64],
+    pub peer_session_id: u64,
     pub local_pbft_synced_period: u64,
     pub local_pbft_period: u64,
     pub local_pbft_round: u64,
@@ -97,7 +99,7 @@ pub(super) struct NetworkStatusFollowupRequest {
 }
 
 /// Application-owned work selected after one accepted periodic status packet.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(super) struct NetworkStatusFollowupOutcome {
     pub request_pbft_sync: bool,
     pub request_pending_dag_blocks: bool,
@@ -246,9 +248,9 @@ impl ConsensusNetworkService {
     /// follow-up decision. No network lock is held while decoding.
     pub fn ingest_status_packet(
         &self,
-        request: NetworkStatusPacketRequest,
+        request: NetworkStatusPacketRequest<'_>,
     ) -> Result<NetworkStatusPacketReport> {
-        let packet = match decode_status_packet(&request.packet_rlp) {
+        let packet = match decode_status_packet(request.packet_rlp) {
             Ok(packet) => packet,
             Err(_) => return Ok(malformed_status_packet_report()),
         };
@@ -315,6 +317,7 @@ impl ConsensusNetworkService {
             .lock_api()?
             .process_status_followup(NetworkStatusFollowupRequest {
                 peer_id: request.peer_id,
+                peer_session_id: request.peer_session_id,
                 local_pbft_synced_period: request.local_pbft_synced_period,
                 local_pbft_period: request.local_pbft_period,
                 local_pbft_round: request.local_pbft_round,
@@ -368,11 +371,23 @@ impl ConsensusNetworkApi {
         &mut self,
         request: NetworkStatusFollowupRequest,
     ) -> NetworkStatusFollowupOutcome {
-        let previous_chain_size = self
+        let previous = self
             .pbft_sync
             .peer_last_status_chain_size
-            .insert(request.peer_id, request.peer_pbft_chain_size)
-            .unwrap_or_default();
+            .get(&request.peer_id);
+        if previous.is_some_and(|(session, _)| *session > request.peer_session_id) {
+            return NetworkStatusFollowupOutcome {
+                sync_generation: self.pbft_sync.generation,
+                ..NetworkStatusFollowupOutcome::default()
+            };
+        }
+        let previous_chain_size = previous
+            .filter(|(session, _)| *session == request.peer_session_id)
+            .map_or(0, |(_, chain_size)| *chain_size);
+        self.pbft_sync.peer_last_status_chain_size.insert(
+            request.peer_id,
+            (request.peer_session_id, request.peer_pbft_chain_size),
+        );
         let plan = plan_status_sync(NetworkStatusSyncFacts {
             local_pbft_syncing: self.pbft_sync.active,
             local_pbft_synced_period: request.local_pbft_synced_period,

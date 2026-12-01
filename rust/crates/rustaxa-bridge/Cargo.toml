@@ -10,6 +10,7 @@ crate-type = ["staticlib"]
 rustaxa-execution = { path = "../rustaxa-execution" }
 rustaxa-config = { path = "../rustaxa-config" }
 cxx = "1.0"
+rustaxa-network = { path = "../rustaxa-network" }
 rustaxa-consensus = { path = "../rustaxa-consensus" }
 rustaxa-storage = { path = "../rustaxa-storage" }
 rustaxa-types = { path = "../rustaxa-types" }

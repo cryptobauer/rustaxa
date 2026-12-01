@@ -92,20 +92,20 @@ pub(super) const ERROR_PBFT_SYNC_PACKET_PILLAR_SCHEDULE: &str =
 
 pub(super) const ERROR_PBFT_SYNC_PACKET_ORDER_HASH: &str = "NETWORK_PBFT_SYNC_PACKET_ORDER_HASH";
 
-/// Canonical get-PBFT-sync ingress request owned by the native network service.
+/// Get-PBFT-sync ingress request with owned or borrowed packet bytes.
 ///
 /// `request_rlp` is the complete one-field packet payload `[height_to_sync]`.
 /// Versions five and six share finalized-period responses; only version six
 /// receives proposed-block bundles. A zero `source_payload_id` remains a valid
 /// unretained transport identity.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct NetworkGetPbftSyncRequest {
+pub struct NetworkGetPbftSyncRequest<P = Vec<u8>> {
     /// Tarcap protocol version; exactly versions five and six are supported.
     pub tarcap_version: u32,
     /// Requesting peer.
     pub peer_id: [u8; 64],
     /// Canonical one-field get-PBFT-sync packet RLP.
-    pub request_rlp: Vec<u8>,
+    pub request_rlp: P,
     /// Optional network-owned packet identity for effect correlation.
     pub source_payload_id: u64,
 }
@@ -260,19 +260,20 @@ pub(super) fn encode_get_pbft_sync_packet(height_to_sync: u64) -> Vec<u8> {
 }
 
 impl ConsensusNetworkService {
-    /// Serves one canonical get-PBFT-sync request from native snapshots.
+    /// Serves a get-PBFT-sync request from owned or borrowed bytes and native snapshots.
     ///
     /// Rust validates protocol version and canonical request bytes, snapshots
     /// chain, reward-vote, and shared proposal state, then completes every
-    /// storage read before taking the network queue lock. Invalid range/history
-    /// requests produce report and dependent-disconnect effects. Successful
-    /// v5/v6 requests produce full PBFT sync packet payloads; v6 additionally
-    /// produces proposal bundles of at most ten. Completed sync queues an
-    /// independent clear-peer-syncing effect before proposals. Missing period
-    /// data queues the already-built prefix and any v6 proposal snapshot.
+    /// storage read before taking the network queue lock. Unsupported versions
+    /// return a decision with no effects. Malformed requests and requests outside
+    /// the supported height range queue a peer report and a dependent disconnect.
+    /// Successful v5 and v6 requests produce full PBFT sync packet payloads.
+    /// Version six also produces proposal bundles of at most ten blocks. Completed
+    /// sync queues an independent clear-peer-syncing effect before proposals. Missing
+    /// period data queues the already-built prefix and any v6 proposal snapshot.
     pub fn ingest_get_pbft_sync_request(
         &self,
-        request: NetworkGetPbftSyncRequest,
+        request: NetworkGetPbftSyncRequest<impl AsRef<[u8]>>,
     ) -> Result<NetworkIngressDecision> {
         if request.tarcap_version != TARCAP_VERSION_5 && request.tarcap_version != TARCAP_VERSION_6
         {
@@ -282,7 +283,8 @@ impl ConsensusNetworkService {
                 ERROR_PBFT_SYNC_UNSUPPORTED_VERSION,
             ));
         }
-        let Some(height_to_sync) = decode_get_pbft_sync_request(&request.request_rlp) else {
+        let Some(height_to_sync) = decode_get_pbft_sync_request(request.request_rlp.as_ref())
+        else {
             return Ok(self.lock_api()?.reject_invalid_pbft_sync_request(
                 &request,
                 0,

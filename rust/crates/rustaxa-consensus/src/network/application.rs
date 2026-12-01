@@ -120,7 +120,7 @@ impl ConsensusNetworkApi {
     /// peer-bookkeeping facts plus exact native follow-up decisions.
     pub fn ingest_status_packet(
         &self,
-        request: NetworkStatusPacketRequest,
+        request: NetworkStatusPacketRequest<'_>,
     ) -> Result<NetworkStatusPacketReport> {
         self.network.ingest_status_packet(request)
     }
@@ -162,9 +162,10 @@ impl ConsensusNetworkApi {
     }
 
     /// Decodes and authoritatively admits one canonical PBFT vote packet.
+    /// Returns the original packet for relay when admission accepts the vote.
     pub fn ingest_pbft_vote_packet(
         &self,
-        request: NetworkConsensusPacketRequest,
+        request: NetworkConsensusPacketRequest<impl AsRef<[u8]>>,
         slashing_submitters: &[SlashingSubmitterIdentity],
     ) -> Result<NetworkVotePacketReport> {
         self.network.ingest_pbft_vote_packet(
@@ -176,9 +177,10 @@ impl ConsensusNetworkApi {
     }
 
     /// Decodes, preflights, and sequentially admits one optimized PBFT vote bundle.
+    /// Returns the filtered packet of votes selected for relay.
     pub fn ingest_pbft_votes_bundle_packet(
         &self,
-        request: NetworkConsensusPacketRequest,
+        request: NetworkConsensusPacketRequest<impl AsRef<[u8]>>,
         slashing_submitters: &[SlashingSubmitterIdentity],
     ) -> Result<NetworkVotePacketReport> {
         self.network.ingest_pbft_votes_bundle_packet(
@@ -190,9 +192,10 @@ impl ConsensusNetworkApi {
     }
 
     /// Decodes and admits one canonical pillar vote through the root siblings.
+    /// Returns the original packet for relay when admission accepts the vote.
     pub fn ingest_pillar_vote_packet(
         &self,
-        request: NetworkConsensusPacketRequest,
+        request: NetworkConsensusPacketRequest<impl AsRef<[u8]>>,
     ) -> Result<NetworkVotePacketReport> {
         self.network.ingest_pillar_vote_packet(
             self.pbft.as_ref(),
@@ -202,9 +205,10 @@ impl ConsensusNetworkApi {
     }
 
     /// Decodes and admits one optimized pillar-vote bundle through root siblings.
+    /// Returns the admission counts and any routing error.
     pub fn ingest_pillar_votes_bundle_packet(
         &self,
-        request: NetworkConsensusPacketRequest,
+        request: NetworkConsensusPacketRequest<impl AsRef<[u8]>>,
     ) -> Result<NetworkVotePacketReport> {
         self.network.ingest_pillar_votes_bundle_packet(
             self.pbft.as_ref(),
@@ -213,27 +217,30 @@ impl ConsensusNetworkApi {
         )
     }
 
-    /// Serves one canonical get-next-votes request and queues exact-target effects.
+    /// Serves one borrowed get-next-votes request and queues ordered effects for its peer.
+    /// Malformed packets return a typed decision with no effects.
     pub fn ingest_pbft_next_votes_bundle_request(
         &self,
-        request: NetworkPbftNextVotesBundlePacketRequest,
+        request: NetworkPbftNextVotesBundlePacketRequest<'_>,
     ) -> Result<NetworkIngressDecision> {
         self.network
             .ingest_pbft_next_votes_bundle_packet_request(request)
     }
 
-    /// Serves one canonical pillar-vote bundle request from native state.
+    /// Serves an owned or borrowed pillar-vote bundle request from native state.
+    /// Malformed packets return a typed decision with no effects.
     pub fn ingest_pillar_votes_bundle_request(
         &self,
-        request: NetworkGetPillarVotesBundlePacketRequest,
+        request: NetworkGetPillarVotesBundlePacketRequest<impl AsRef<[u8]>>,
     ) -> Result<NetworkIngressDecision> {
         self.network.ingest_get_pillar_votes_bundle_request(request)
     }
 
-    /// Serves one canonical get-PBFT-sync request from native snapshots.
+    /// Serves a get-PBFT-sync request from owned or borrowed bytes and native snapshots.
+    /// Returns the ingress decision for the request or propagates a service error.
     pub fn ingest_get_pbft_sync_request(
         &self,
-        request: NetworkGetPbftSyncRequest,
+        request: NetworkGetPbftSyncRequest<impl AsRef<[u8]>>,
     ) -> Result<NetworkIngressDecision> {
         self.network.ingest_get_pbft_sync_request(request)
     }

@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <future>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
@@ -159,30 +160,32 @@ TEST(ConsensusNetworkApiBridgeTest, drainWorkAndReportResultsExposeExecutorContr
 
 TEST(ConsensusNetworkApiBridgeTest, pillarBundleRouteAcceptsCanonicalBytesAndRejectsMalformedPackets) {
   auto network_api = NetworkApiFixture{};
-  rustaxa::NetworkCanonicalRequestPacket request{};
-  request.transport_lane = 6;
-  request.peer_id.fill(0x42);
-  request.source_payload_id = 91;
+  std::array<uint8_t, 64> peer_id;
+  peer_id.fill(0x42);
+  constexpr uint8_t kind = taraxa::network::kGetPillarVotesBundlePacket;
+  const auto request = [&](NetworkApiFixture& fixture, const dev::bytes& payload, uint64_t source_id) {
+    auto retained =
+        rustaxa::retain_ingress_packet(*fixture.network_api, 6, kind, peer_id, 1, {payload.data(), payload.size()});
+    if (retained->retention_status().status != 0) {
+      throw std::runtime_error("Unable to retain the pillar bundle test request");
+    }
+    rustaxa::set_ingress_packet_id(*retained, source_id);
+    return fixture->consensus_network_ingest_vote_bundle_request(std::move(retained), 1, kind);
+  };
+
   dev::RLPStream packet(2);
   packet << uint64_t{11} << dev::h256(0x55);
-  request.packet_rlp = bridgeBytes(packet.out());
 
   auto unreadable = NetworkApiFixture{rustaxa::AppFixtureDiskStep::PrepareUnreadablePillarVotes};
-  const auto lookup_failed = unreadable->consensus_network_ingest_pillar_votes_bundle_request(request);
+  const auto lookup_failed = request(unreadable, packet.out(), 91);
   EXPECT_EQ(lookup_failed.status, 9);
   EXPECT_EQ(lookup_failed.queued_effect_count, 0);
 
-  const auto no_data = network_api->consensus_network_ingest_pillar_votes_bundle_request(std::move(request));
+  const auto no_data = request(network_api, packet.out(), 91);
   EXPECT_EQ(no_data.status, 8);
   EXPECT_EQ(no_data.queued_effect_count, 0);
 
-  rustaxa::NetworkCanonicalRequestPacket malformed{};
-  malformed.transport_lane = 6;
-  malformed.peer_id.fill(0x42);
-  malformed.source_payload_id = 92;
-  malformed.packet_rlp.push_back(0xc1);
-  malformed.packet_rlp.push_back(0x0b);
-  const auto rejected = network_api->consensus_network_ingest_pillar_votes_bundle_request(std::move(malformed));
+  const auto rejected = request(network_api, {0xc1, 0x0b}, 92);
   EXPECT_EQ(rejected.status, 11);
   EXPECT_EQ(rejected.queued_effect_count, 0);
   EXPECT_EQ(std::string(rejected.error_code), "NETWORK_GET_PILLAR_VOTES_BUNDLE_MALFORMED_RLP");

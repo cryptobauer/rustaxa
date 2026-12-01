@@ -30,8 +30,7 @@ Usage: scripts/rewrite_bridge_inventory_guard.sh [--self-test] [--base-ref REF]
 Checks that every exported CXX opaque handle, Rust bridge module, non-test C++
 consumer, and consensus shim directory is documented in
 doc/consensus_bridge_shim_audit.md, reports stale inventory rows after deletion,
-and prevents checked surface budgets from increasing relative to the selected
-base revision.
+and applies the checked surface budgets and the audited packet handoff exception.
 EOF
 }
 
@@ -453,6 +452,16 @@ check_surface_metric() {
   echo "$metric=$actual"
 }
 
+packet_handoff_allowance() {
+  if extract_audited_bridge_types "$2" | grep -qx 'BridgeIngressPacket'; then
+    case "$1" in
+      bridge_lines) echo 135; return ;;
+      cxx_handles) echo 1; return ;;
+    esac
+  fi
+  echo 0
+}
+
 check_budget_ratchet() {
   audit_file="$1"
   base_audit_file="$2"
@@ -463,8 +472,10 @@ check_budget_ratchet() {
     if ! base="$(extract_surface_budget "$metric" "$base_audit_file" 2>/dev/null)"; then
       continue
     fi
-    if [ "$current" -gt "$base" ]; then
-      echo "Rust bridge inventory guard failed: $metric budget increased from $base to $current." >&2
+    current_regular=$((current - $(packet_handoff_allowance "$metric" "$audit_file")))
+    base_regular=$((base - $(packet_handoff_allowance "$metric" "$base_audit_file")))
+    if [ "$current_regular" -gt "$base_regular" ]; then
+      echo "Rust bridge inventory guard failed: $metric budget increased from $base_regular to $current_regular." >&2
       ratchet_failed=1
     fi
   done
@@ -950,6 +961,29 @@ EOF
     "$temp_dir/caller_audit.md" >"$temp_dir/caller_audit_raised_budget.md"
   if check_budget_ratchet "$temp_dir/caller_audit_raised_budget.md" "$temp_dir/caller_audit.md" 2>/dev/null; then
     echo "bridge inventory guard self-test failed: raised surface budget was accepted" >&2
+    exit 1
+  fi
+  {
+    sed 's/| `bridge_lines` | 3 |/| `bridge_lines` | 138 |/' "$temp_dir/caller_audit.md"
+    cat <<'EOF'
+
+## Exported CXX Opaque Handles
+
+| `BridgeIngressPacket` | Ingress | Tarcap scheduler | Temporary transport boundary | Remove with the C++ queue. |
+EOF
+  } >"$temp_dir/handoff_audit.md"
+  if ! check_budget_ratchet "$temp_dir/handoff_audit.md" "$temp_dir/caller_audit.md"; then
+    echo "bridge inventory guard self-test failed: audited packet handoff was rejected" >&2
+    exit 1
+  fi
+  sed 's/| `bridge_lines` | 138 |/| `bridge_lines` | 139 |/' \
+    "$temp_dir/handoff_audit.md" >"$temp_dir/handoff_raised_budget.md"
+  if check_budget_ratchet "$temp_dir/handoff_raised_budget.md" "$temp_dir/caller_audit.md" 2>/dev/null; then
+    echo "bridge inventory guard self-test failed: packet handoff covers growth beyond its allowance" >&2
+    exit 1
+  fi
+  if check_budget_ratchet "$temp_dir/handoff_raised_budget.md" "$temp_dir/handoff_audit.md" 2>/dev/null; then
+    echo "bridge inventory guard self-test failed: packet handoff budgets can increase after introduction" >&2
     exit 1
   fi
   history_repo="$temp_dir/history_repo"

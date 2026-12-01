@@ -21,6 +21,12 @@
 
 namespace taraxa {
 
+#ifdef RUSTAXA_ENABLE
+namespace core_tests {
+struct NetworkTest;
+}
+#endif
+
 namespace network::tarcap {
 class TimePeriodPacketsStats;
 class NodeStats;
@@ -36,6 +42,9 @@ class SlashingManager;
 class PacketHandler;
 
 class Network {
+#ifdef RUSTAXA_ENABLE
+  friend struct core_tests::NetworkTest;
+#endif
  public:
   Network(const FullNodeConfig &config, const h256 &genesis_hash, const std::filesystem::path &network_file_path,
 #ifndef RUSTAXA_ENABLE

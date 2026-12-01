@@ -13,6 +13,8 @@
 #include "consensus/consensus_application.hpp"
 #include "consensus/consensus_host_ports.hpp"
 #include "network/consensus_query.hpp"
+#include "network/retained_ingress_packet.hpp"
+#include "network/tarcap/packet_types.hpp"
 #include "rustaxa-bridge/application_host_ffi.rs.h"
 #include "rustaxa-bridge/ffi.rs.h"
 #include "transaction/transaction.hpp"
@@ -80,28 +82,6 @@ PbftSyncLifecycleOutcome toPbftSyncLifecycleOutcome(const rustaxa::NetworkPbftSy
           value.deep_syncing,
           value.generation,
           static_cast<std::string>(value.error_code)};
-}
-
-rustaxa::NetworkConsensusPacketRequest toNativeConsensusPacketRequest(const ConsensusPacketRequest& request) {
-  rustaxa::NetworkConsensusPacketRequest native{};
-  native.transport_lane = request.transport_lane;
-  native.peer_id = request.peer_id;
-  native.peer_pbft_chain_size = request.peer_pbft_chain_size;
-  native.source_payload_id = request.source_payload_id;
-  native.packet_rlp.reserve(request.packet_rlp.size());
-  for (const auto byte : request.packet_rlp) {
-    native.packet_rlp.push_back(byte);
-  }
-  native.current_period = request.current_period;
-  native.current_round = request.current_round;
-  native.current_step = request.current_step;
-  native.max_future_period_delta = request.max_future_period_delta;
-  native.max_future_round_delta = request.max_future_round_delta;
-  native.max_future_step_delta = request.max_future_step_delta;
-  native.validate_max_round_step = request.validate_max_round_step;
-  native.can_request_pbft_sync = request.can_request_pbft_sync;
-  native.can_request_next_votes_sync = request.can_request_next_votes_sync;
-  return native;
 }
 
 rust::Vec<rustaxa::SlashingSubmitterIdentity> makeSlashingSubmitters(const FullNodeConfig& config) {
@@ -213,11 +193,13 @@ PbftSyncLifecycleOutcome ConsensusNetworkApi::stopPbftSync(uint64_t generation, 
 }
 
 PbftSyncLifecycleOutcome ConsensusNetworkApi::handlePbftSyncDisconnect(uint64_t generation,
-                                                                       const std::array<uint8_t, 64>& peer_id) const {
+                                                                       const std::array<uint8_t, 64>& peer_id,
+                                                                       uint64_t peer_session_id) const {
   rustaxa::NetworkPbftSyncCommand command{};
   command.kind = kPbftSyncCommandDisconnect;
   command.generation = generation;
   command.peer_id = peer_id;
+  command.peer_session_id = peer_session_id;
   return toPbftSyncLifecycleOutcome(impl_->api->consensus_network_apply_pbft_sync_command(command));
 }
 
@@ -303,17 +285,41 @@ PbftSyncStartOutcome ConsensusNetworkApi::beginPbftSync(const PbftSyncStartReque
           outcome.deep_syncing,   outcome.enable_snapshot_creation};
 }
 
-StatusPacketReport ConsensusNetworkApi::ingestStatusPacket(const StatusPacketRequest& request) const {
+class RetainedIngressPacket::Impl {
+ public:
+  explicit Impl(rust::Box<rustaxa::BridgeIngressPacket> packet) : packet(std::move(packet)) {}
+  rust::Box<rustaxa::BridgeIngressPacket> packet;
+};
+
+RetainedIngressPacket::RetainedIngressPacket(std::unique_ptr<Impl> impl, uint32_t lane, uint64_t session_id,
+                                             size_t encoded_size, std::optional<DagOrder> dag_order)
+    : lane(lane),
+      session_id(session_id),
+      encoded_size(encoded_size),
+      dag_order(std::move(dag_order)),
+      impl_(std::move(impl)) {}
+
+RetainedIngressPacket::~RetainedIngressPacket() = default;
+
+void RetainedIngressPacket::setSourceId(uint64_t source_id) {
+  rustaxa::set_ingress_packet_id(*impl_->packet, source_id);
+  source_id_ = source_id;
+}
+
+StatusPacketReport ConsensusNetworkApi::ingestStatusPacket(RetainedIngressPacket& packet,
+                                                           const StatusPacketRequest& request) const {
   rustaxa::NetworkStatusPacketRequest native{};
-  native.peer_id = request.peer_id;
-  native.packet_rlp.reserve(request.packet_rlp.size());
-  std::copy(request.packet_rlp.begin(), request.packet_rlp.end(), std::back_inserter(native.packet_rlp));
   native.source_peer_ready = request.source_peer_ready;
   native.local_pbft_synced_period = request.local_pbft_synced_period;
   native.local_pbft_period = request.local_pbft_period;
   native.local_pbft_round = request.local_pbft_round;
   native.peer_dag_synced = request.peer_dag_synced;
-  const auto outcome = impl_->api->consensus_network_ingest_status_packet(std::move(native));
+  auto lease = std::exchange(packet.impl_, nullptr);
+  if (!lease) {
+    throw std::logic_error("Status packet has already been consumed");
+  }
+  const auto outcome = impl_->api->consensus_network_ingest_status_packet(std::move(native), std::move(lease->packet),
+                                                                          packet.session_id);
   StatusPacketReport report{};
   report.status = outcome.status;
   report.error_code = static_cast<std::string>(outcome.error_code);
@@ -352,10 +358,14 @@ StatusPacketBuildReport ConsensusNetworkApi::buildStatusPacket(const StatusPacke
           std::vector<uint8_t>(outcome.packet_rlp.begin(), outcome.packet_rlp.end())};
 }
 
-PbftSyncIngressOutcome ConsensusNetworkApi::admitPbftSyncPacket(
-    const std::vector<uint8_t>& packet_rlp, uint64_t source_payload_id, const std::array<uint8_t, 64>& source_peer_id,
+std::optional<PbftSyncIngressOutcome> ConsensusNetworkApi::admitPbftSyncPacket(
+    RetainedIngressPacket& packet, uint64_t source_payload_id, const std::array<uint8_t, 64>& source_peer_id,
     const std::vector<PbftSyncSlashingSubmitterFact>& slashing_submitters, const PbftSyncIngressExecutor& executor,
-    uint64_t sync_generation) {
+    uint64_t sync_generation, const std::function<bool()>& source_is_current) {
+  auto lease = std::exchange(packet.impl_, nullptr);
+  if (!lease || !source_is_current()) {
+    return std::nullopt;
+  }
   rust::Vec<rustaxa::SlashingSubmitterIdentity> native_submitters;
   native_submitters.reserve(slashing_submitters.size());
   for (const auto& submitter : slashing_submitters) {
@@ -365,9 +375,8 @@ PbftSyncIngressOutcome ConsensusNetworkApi::admitPbftSyncPacket(
     native.balance = submitter.balance;
     native_submitters.push_back(std::move(native));
   }
-  auto step = impl_->api->consensus_network_begin_pbft_sync_ingress(
-      rust::Slice<const uint8_t>(packet_rlp.data(), packet_rlp.size()), source_payload_id, source_peer_id,
-      sync_generation, std::move(native_submitters));
+  auto step = impl_->api->consensus_network_begin_pbft_sync_ingress(std::move(lease->packet), packet.session_id,
+                                                                    sync_generation, std::move(native_submitters));
   while (step.action == kPbftSyncIngressAwaitingSlashing) {
     if (!step.has_slashing_transaction_effect || !executor.submit_slashing_transaction) {
       throw std::runtime_error("Native PBFT-sync ingress paused without an executable slashing boundary");
@@ -446,47 +455,28 @@ bool ConsensusNetworkApi::executePbftSyncSlashingTransaction(const PbftSyncSlash
                                    effect.gas_limit, effect.call_data, config);
 }
 
-ConsensusPacketOutcome ConsensusNetworkApi::ingestPbftVotePacket(const ConsensusPacketRequest& request,
-                                                                 const FullNodeConfig& config,
-                                                                 const ConsensusTransportExecutor& executor) {
-  auto lane_lock = lockTransportLane(request.transport_lane);
-  const auto report = impl_->api->consensus_network_ingest_pbft_vote_packet(toNativeConsensusPacketRequest(request),
-                                                                            makeSlashingSubmitters(config));
-  auto outcome = toVotePacketOutcome(report);
-  executeVoteSlashingTransactions(*this, report, config);
-  drainAndExecuteTransportEffects(request.transport_lane, request.source_payload_id, true, executor);
-  return outcome;
-}
-
-ConsensusPacketOutcome ConsensusNetworkApi::ingestPbftVotesBundlePacket(const ConsensusPacketRequest& request,
-                                                                        const FullNodeConfig& config,
-                                                                        const ConsensusTransportExecutor& executor) {
-  auto lane_lock = lockTransportLane(request.transport_lane);
-  const auto report = impl_->api->consensus_network_ingest_pbft_votes_bundle_packet(
-      toNativeConsensusPacketRequest(request), makeSlashingSubmitters(config));
-  auto outcome = toVotePacketOutcome(report);
-  executeVoteSlashingTransactions(*this, report, config);
-  drainAndExecuteTransportEffects(request.transport_lane, request.source_payload_id, true, executor);
-  return outcome;
-}
-
-ConsensusPacketOutcome ConsensusNetworkApi::ingestPillarVotePacket(const ConsensusPacketRequest& request,
-                                                                   const ConsensusTransportExecutor& executor) {
-  auto lane_lock = lockTransportLane(request.transport_lane);
-  const auto report = impl_->api->consensus_network_ingest_pillar_vote_packet(toNativeConsensusPacketRequest(request));
-  auto outcome = toVotePacketOutcome(report);
-  drainAndExecuteTransportEffects(request.transport_lane, request.source_payload_id, true, executor);
-  return outcome;
-}
-
-ConsensusPacketOutcome ConsensusNetworkApi::ingestPillarVotesBundlePacket(const ConsensusPacketRequest& request,
-                                                                          const ConsensusTransportExecutor& executor) {
-  auto lane_lock = lockTransportLane(request.transport_lane);
-  const auto report =
-      impl_->api->consensus_network_ingest_pillar_votes_bundle_packet(toNativeConsensusPacketRequest(request));
-  auto outcome = toVotePacketOutcome(report);
-  drainAndExecuteTransportEffects(request.transport_lane, request.source_payload_id, true, executor);
-  return outcome;
+std::optional<ConsensusPacketOutcome> ConsensusNetworkApi::ingestVotePacket(
+    RetainedIngressPacket& packet, uint8_t packet_type, const VotePacketFacts& facts, const FullNodeConfig& config,
+    const std::function<bool()>& source_is_current, const ConsensusTransportExecutor& executor) {
+  auto lane_lock = lockTransportLane(packet.lane);
+  auto lease = std::exchange(packet.impl_, nullptr);
+  if (!lease || !source_is_current()) {
+    return std::nullopt;
+  }
+  const rustaxa::NetworkVotePacketFacts native{facts.peer_pbft_chain_size,    facts.current_period,
+                                               facts.current_round,           facts.current_step,
+                                               facts.max_future_period_delta, facts.max_future_round_delta,
+                                               facts.max_future_step_delta,   facts.validate_max_round_step,
+                                               facts.can_request_pbft_sync,   facts.can_request_next_votes_sync};
+  const bool pbft = packet_type == kVotePacket || packet_type == kVotesBundlePacket;
+  const auto report = impl_->api->consensus_network_ingest_vote_packet(
+      std::move(lease->packet), packet.session_id, packet_type, native,
+      pbft ? makeSlashingSubmitters(config) : rust::Vec<rustaxa::SlashingSubmitterIdentity>{});
+  if (pbft) {
+    executeVoteSlashingTransactions(*this, report, config);
+  }
+  drainAndExecuteTransportEffects(packet.lane, packet.source_id_, true, executor);
+  return toVotePacketOutcome(report);
 }
 
 ConsensusPacketOutcome ConsensusNetworkApi::routeConsensusEgress(
@@ -619,19 +609,37 @@ ConsensusPacketOutcome ConsensusNetworkApi::requestPillarVotesBundle(
   }
 }
 
-TransactionPacketOutcome ConsensusNetworkApi::ingestTransactionPacket(
-    uint32_t transport_lane, const std::array<uint8_t, 64>& peer_id, uint64_t source_payload_id,
-    const std::vector<uint8_t>& packet_rlp, const FullNodeConfig&, const ConsensusTransportExecutor& executor) {
-  auto lane_lock = lockTransportLane(transport_lane);
-  rustaxa::NetworkTransactionPacketRequest request{};
-  request.transport_lane = transport_lane;
-  request.peer_id = peer_id;
-  request.source_payload_id = source_payload_id;
-  request.packet_rlp.reserve(packet_rlp.size());
-  for (const auto byte : packet_rlp) {
-    request.packet_rlp.push_back(byte);
+std::unique_ptr<RetainedIngressPacket> ConsensusNetworkApi::retainIngressPacket(
+    uint32_t transport_lane, uint8_t packet_type, const std::array<uint8_t, 64>& peer_id, uint64_t session_id,
+    std::span<const uint8_t> packet_rlp, bool* malformed) {
+  auto packet = rustaxa::retain_ingress_packet(*impl_->api, transport_lane, packet_type, peer_id, session_id,
+                                               rust::Slice<const uint8_t>(packet_rlp.data(), packet_rlp.size()));
+  const auto retention_status = packet->retention_status();
+  if (malformed) {
+    *malformed = retention_status.status == 2;
   }
-  const auto report = rustaxa::consensus_network_ingest_transaction_packet(*impl_->api, std::move(request));
+  if (retention_status.status != 0) {
+    return {};
+  }
+  std::optional<RetainedIngressPacket::DagOrder> dag_order;
+  if (retention_status.dag_order_found) {
+    dag_order.emplace(retention_status.dag_level, retention_status.dag_signature);
+  }
+  return std::unique_ptr<RetainedIngressPacket>(
+      new RetainedIngressPacket(std::make_unique<RetainedIngressPacket::Impl>(std::move(packet)), transport_lane,
+                                session_id, packet_rlp.size(), std::move(dag_order)));
+}
+
+std::optional<TransactionPacketOutcome> ConsensusNetworkApi::ingestTransactionPacket(
+    RetainedIngressPacket& packet, const std::function<bool()>& source_is_current,
+    const ConsensusTransportExecutor& executor) {
+  auto lane_lock = lockTransportLane(packet.lane);
+  auto lease = std::exchange(packet.impl_, nullptr);
+  if (!lease || !source_is_current()) {
+    return std::nullopt;
+  }
+  const auto report =
+      rustaxa::consensus_network_ingest_transaction_packet(*impl_->api, std::move(lease->packet), packet.session_id);
 
   for (const auto& member : report.transactions) {
     if (member.observe_transaction && impl_->observers.transaction_observed) {
@@ -645,30 +653,24 @@ TransactionPacketOutcome ConsensusNetworkApi::ingestTransactionPacket(
     }
   }
 
-  drainAndExecuteTransportEffects(transport_lane, source_payload_id, true, executor);
+  drainAndExecuteTransportEffects(packet.lane, report.decision.payload_id, true, executor);
 
   return TransactionPacketOutcome{report.decision.status, report.decision.queued_effect_count,
                                   report.transactions.size(), static_cast<std::string>(report.decision.error_code)};
 }
 
-GetDagSyncOutcome ConsensusNetworkApi::serveGetDagSyncRequest(uint32_t transport_lane,
-                                                              const std::array<uint8_t, 64>& peer_id,
-                                                              uint64_t source_payload_id, bool request_allowed,
-                                                              const std::vector<uint8_t>& request_rlp,
-                                                              const GetDagSyncExecutor& executor) {
-  auto lane_lock = lockTransportLane(transport_lane);
-  rustaxa::NetworkGetDagSyncRequest request{};
-  request.transport_lane = transport_lane;
-  request.peer_id = peer_id;
-  request.source_payload_id = source_payload_id;
-  request.request_allowed = request_allowed;
-  request.request_rlp.reserve(request_rlp.size());
-  for (const auto byte : request_rlp) {
-    request.request_rlp.push_back(byte);
+std::optional<GetDagSyncOutcome> ConsensusNetworkApi::serveGetDagSyncRequest(
+    RetainedIngressPacket& packet, const std::array<uint8_t, 64>& peer_id, bool request_allowed,
+    const std::function<bool()>& source_is_current, const GetDagSyncExecutor& executor) {
+  auto lane_lock = lockTransportLane(packet.lane);
+  auto lease = std::exchange(packet.impl_, nullptr);
+  if (!lease || !source_is_current()) {
+    return std::nullopt;
   }
-  const auto decision = impl_->api->consensus_network_ingest_get_dag_sync_request(std::move(request));
+  const auto decision = impl_->api->consensus_network_serve_sync_request(
+      std::move(lease->packet), packet.session_id, SubprotocolPacketType::kGetDagSyncPacket, request_allowed);
   drainAndExecuteTransportEffects(
-      transport_lane, source_payload_id, true,
+      packet.lane, decision.payload_id, true,
       ConsensusTransportExecutor{[&executor, &peer_id](const ConsensusTransportEffect& effect) {
         if (effect.peer_id != peer_id || effect.kind != kEffectSendPacket || effect.packet_kind != kPacketDagSync) {
           throw std::runtime_error("Get-DAG-sync executor received a mismatched effect");
@@ -682,26 +684,26 @@ GetDagSyncOutcome ConsensusNetworkApi::serveGetDagSyncRequest(uint32_t transport
                            static_cast<std::string>(decision.error_code)};
 }
 
-DagBlockPacketOutcome ConsensusNetworkApi::ingestDagBlockPacket(
-    uint32_t transport_lane, const std::array<uint8_t, 64>& peer_id, uint64_t source_payload_id,
-    const std::vector<uint8_t>& packet_rlp, bool rebroadcast, const DagBlockPeerFacts& peer_facts,
-    const FullNodeConfig&, const DagPacketExecutor& executor) {
+std::optional<DagBlockPacketOutcome> ConsensusNetworkApi::ingestDagBlockPacket(
+    RetainedIngressPacket& packet, const std::array<uint8_t, 64>& peer_id, bool rebroadcast,
+    const DagBlockPeerFacts& peer_facts, const std::function<bool()>& source_is_current,
+    const DagPacketExecutor& executor) {
+  const auto transport_lane = packet.lane;
+  const auto source_payload_id = packet.source_id_;
   auto lane_lock = lockTransportLane(transport_lane);
-  rustaxa::NetworkDagPacketRequest request{};
-  request.transport_lane = transport_lane;
-  request.peer_id = peer_id;
-  request.source_payload_id = source_payload_id;
-  request.packet_rlp.reserve(packet_rlp.size());
-  for (const auto byte : packet_rlp) {
-    request.packet_rlp.push_back(byte);
+  auto lease = std::exchange(packet.impl_, nullptr);
+  if (!lease || !source_is_current()) {
+    return std::nullopt;
   }
+  rustaxa::NetworkDagPacketRequest request{};
   request.rebroadcast = rebroadcast;
   request.peer_dag_synced = peer_facts.peer_dag_synced;
   request.dag_sync_allowed = peer_facts.dag_sync_allowed;
   request.transactions_dropped = peer_facts.transactions_dropped;
   request.pending_dag_request = peer_facts.pending_dag_request;
   request.local_pbft_syncing = peer_facts.local_pbft_syncing;
-  const auto report = rustaxa::consensus_network_ingest_dag_block_packet(*impl_->api, std::move(request));
+  const auto report = rustaxa::consensus_network_ingest_dag_block_packet(*impl_->api, std::move(request),
+                                                                         std::move(lease->packet), packet.session_id);
 
   if (report.admission_found && report.admission.observe_block && impl_->observers.dag_block_observed) {
     try {
@@ -754,21 +756,15 @@ DagBlockPacketOutcome ConsensusNetworkApi::ingestDagBlockPacket(
                                static_cast<std::string>(report.decision.error_code), std::move(admission)};
 }
 
-DagSyncPacketOutcome ConsensusNetworkApi::ingestDagSyncPacket(
-    uint32_t transport_lane, const std::array<uint8_t, 64>& peer_id, uint64_t source_payload_id,
-    const std::vector<uint8_t>& packet_rlp, const FullNodeConfig&, const DagPacketExecutor& executor) {
-  auto lane_lock = lockTransportLane(transport_lane);
-  rustaxa::NetworkDagPacketRequest request{};
-  request.transport_lane = transport_lane;
-  request.peer_id = peer_id;
-  request.source_payload_id = source_payload_id;
-  request.packet_rlp.reserve(packet_rlp.size());
-  for (const auto byte : packet_rlp) {
-    request.packet_rlp.push_back(byte);
+std::optional<DagSyncPacketOutcome> ConsensusNetworkApi::ingestDagSyncPacket(
+    RetainedIngressPacket& packet, const std::function<bool()>& source_is_current, const DagPacketExecutor& executor) {
+  auto lane_lock = lockTransportLane(packet.lane);
+  auto lease = std::exchange(packet.impl_, nullptr);
+  if (!lease || !source_is_current()) {
+    return std::nullopt;
   }
-  request.rebroadcast = false;
-  request.local_pbft_syncing = false;
-  const auto report = rustaxa::consensus_network_ingest_dag_sync_packet(*impl_->api, std::move(request));
+  const auto report =
+      rustaxa::consensus_network_ingest_dag_sync_packet(*impl_->api, std::move(lease->packet), packet.session_id);
 
   for (const auto& transaction : report.transactions) {
     if (transaction.observe_transaction && impl_->observers.transaction_observed) {
@@ -790,7 +786,7 @@ DagSyncPacketOutcome ConsensusNetworkApi::ingestDagSyncPacket(
     }
   }
   drainAndExecuteTransportEffects(
-      transport_lane, source_payload_id, true,
+      packet.lane, report.decision.payload_id, true,
       ConsensusTransportExecutor{[&executor](const ConsensusTransportEffect& effect) {
         if (effect.kind == kEffectMarkPeerKnown && effect.object_kind == kObjectTransaction) {
           executor.mark_transaction_known(effect.peer_id, effect.object_hash);
@@ -972,48 +968,19 @@ std::unique_lock<std::mutex> ConsensusNetworkApi::lockTransportLane(uint32_t tra
   return std::unique_lock(*lane_mutex);
 }
 
-ConsensusPacketOutcome ConsensusNetworkApi::ingestGetPillarVotesBundleRequest(
-    uint32_t transport_lane, const std::array<uint8_t, 64>& peer_id, uint64_t source_payload_id,
-    const std::vector<uint8_t>& packet_rlp, const ConsensusTransportExecutor& executor) {
-  auto lane_lock = lockTransportLane(transport_lane);
-  rustaxa::NetworkCanonicalRequestPacket request{};
-  request.transport_lane = transport_lane;
-  request.peer_id = peer_id;
-  request.source_payload_id = source_payload_id;
-  request.packet_rlp.reserve(packet_rlp.size());
-  std::copy(packet_rlp.begin(), packet_rlp.end(), std::back_inserter(request.packet_rlp));
-  const auto decision = impl_->api->consensus_network_ingest_pillar_votes_bundle_request(std::move(request));
-  drainAndExecuteTransportEffects(transport_lane, source_payload_id, true, executor);
-  return ConsensusPacketOutcome{decision.status,
-                                false,
-                                decision.queued_effect_count,
-                                0,
-                                0,
-                                0,
-                                false,
-                                0,
-                                static_cast<std::string>(decision.error_code),
-                                {}};
-}
-
-PbftSyncRequestOutcome ConsensusNetworkApi::servePbftSyncRequest(uint32_t tarcap_version,
-                                                                 const std::array<uint8_t, 64>& peer_id,
-                                                                 const std::vector<uint8_t>& request_rlp,
-                                                                 uint64_t source_payload_id,
-                                                                 const PbftSyncRequestExecutor& executor) {
-  auto lane_lock = lockTransportLane(tarcap_version);
-  rustaxa::NetworkGetPbftSyncRequest request{};
-  request.tarcap_version = tarcap_version;
-  request.peer_id = peer_id;
-  request.request_rlp.reserve(request_rlp.size());
-  for (const auto byte : request_rlp) {
-    request.request_rlp.push_back(byte);
+std::optional<PbftSyncRequestOutcome> ConsensusNetworkApi::servePbftSyncRequest(
+    RetainedIngressPacket& packet, const std::array<uint8_t, 64>& peer_id,
+    const std::function<bool()>& source_is_current, const PbftSyncRequestExecutor& executor) {
+  auto lane_lock = lockTransportLane(packet.lane);
+  auto lease = std::exchange(packet.impl_, nullptr);
+  if (!lease || !source_is_current()) {
+    return std::nullopt;
   }
-  request.source_payload_id = source_payload_id;
-  const auto decision = impl_->api->consensus_network_ingest_get_pbft_sync_request(std::move(request));
+  const auto decision = impl_->api->consensus_network_serve_sync_request(
+      std::move(lease->packet), packet.session_id, SubprotocolPacketType::kGetPbftSyncPacket, true);
 
   drainAndExecuteTransportEffects(
-      tarcap_version, source_payload_id, true,
+      packet.lane, decision.payload_id, true,
       ConsensusTransportExecutor{[&executor, &peer_id](const ConsensusTransportEffect& effect) {
         if (effect.peer_id != peer_id) {
           throw std::runtime_error("PBFT sync effect targets a different peer");
@@ -1039,39 +1006,37 @@ PbftSyncRequestOutcome ConsensusNetworkApi::servePbftSyncRequest(uint32_t tarcap
                                 static_cast<std::string>(decision.error_code)};
 }
 
-ConsensusPacketOutcome ConsensusNetworkApi::ingestPbftNextVotesRequest(uint32_t transport_lane,
-                                                                       const std::array<uint8_t, 64>& peer_id,
-                                                                       uint64_t source_payload_id,
-                                                                       const std::vector<uint8_t>& packet_rlp,
-                                                                       const ConsensusTransportExecutor& executor) {
-  auto lane_lock = lockTransportLane(transport_lane);
-  rustaxa::NetworkCanonicalRequestPacket request{};
-  request.transport_lane = transport_lane;
-  request.peer_id = peer_id;
-  request.source_payload_id = source_payload_id;
-  request.packet_rlp.reserve(packet_rlp.size());
-  std::copy(packet_rlp.begin(), packet_rlp.end(), std::back_inserter(request.packet_rlp));
-  const auto decision = impl_->api->consensus_network_ingest_pbft_next_votes_bundle_request(std::move(request));
-  const auto execution = drainAndExecuteTransportEffects(transport_lane, source_payload_id, true, executor);
-  return {decision.status,
-          decision.status == 11,
-          decision.queued_effect_count,
-          0,
-          0,
-          execution.failed_effect_count,
-          false,
-          0,
-          static_cast<std::string>(decision.error_code),
-          {}};
+std::optional<ConsensusPacketOutcome> ConsensusNetworkApi::ingestVoteBundleRequest(
+    RetainedIngressPacket& packet, uint8_t packet_type, const std::function<bool()>& source_is_current,
+    const ConsensusTransportExecutor& executor) {
+  auto lane_lock = lockTransportLane(packet.lane);
+  auto lease = std::exchange(packet.impl_, nullptr);
+  if (!lease || !source_is_current()) {
+    return std::nullopt;
+  }
+  const auto decision = impl_->api->consensus_network_ingest_vote_bundle_request(std::move(lease->packet),
+                                                                                 packet.session_id, packet_type);
+  const auto execution = drainAndExecuteTransportEffects(packet.lane, decision.payload_id, true, executor);
+  return ConsensusPacketOutcome{decision.status,
+                                decision.status == 11,
+                                decision.queued_effect_count,
+                                0,
+                                0,
+                                execution.failed_effect_count,
+                                false,
+                                0,
+                                static_cast<std::string>(decision.error_code),
+                                {}};
 }
 
-PbftBlocksBundleOutcome ConsensusNetworkApi::admitPbftBlocksBundle(const std::vector<uint8_t>& packet_rlp,
-                                                                   uint64_t source_payload_id) {
-  rust::Vec<uint8_t> bridge_packet;
-  bridge_packet.reserve(packet_rlp.size());
-  std::copy(packet_rlp.begin(), packet_rlp.end(), std::back_inserter(bridge_packet));
+std::optional<PbftBlocksBundleOutcome> ConsensusNetworkApi::admitPbftBlocksBundle(
+    RetainedIngressPacket& packet, const std::function<bool()>& source_is_current) {
+  auto lease = std::exchange(packet.impl_, nullptr);
+  if (!lease || !source_is_current()) {
+    return std::nullopt;
+  }
   const auto decision =
-      impl_->api->consensus_network_ingest_pbft_blocks_bundle(std::move(bridge_packet), source_payload_id);
+      impl_->api->consensus_network_ingest_pbft_blocks_bundle(std::move(lease->packet), packet.session_id);
   return PbftBlocksBundleOutcome{decision.status, static_cast<std::string>(decision.error_code)};
 }
 

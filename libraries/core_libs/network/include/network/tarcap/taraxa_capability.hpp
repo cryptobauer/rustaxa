@@ -146,6 +146,10 @@ class TaraxaCapability final : public dev::p2p::CapabilityFace {
   unsigned messageCount() const override;
   void onConnect(std::weak_ptr<dev::p2p::Session> session, u256 const &) override;
   void onDisconnect(dev::p2p::NodeID const &_nodeID) override;
+#ifdef RUSTAXA_ENABLE
+  void onSessionDisconnect(const std::weak_ptr<dev::p2p::Session> &session, const dev::p2p::NodeID &node_id) override;
+  void handleDisconnectedPeer(const dev::p2p::NodeID &node_id, uint64_t session_id);
+#endif
   void interpretCapabilityPacket(std::weak_ptr<dev::p2p::Session> session, unsigned _id, dev::RLP const &_r) override;
   std::string packetTypeToString(unsigned _packetType) const override;
 
@@ -189,7 +193,12 @@ class TaraxaCapability final : public dev::p2p::CapabilityFace {
 
  private:
   bool filterSyncIrrelevantPackets(SubprotocolPacketType packet_type) const;
+#ifdef RUSTAXA_ENABLE
+  void handlePacketQueueOverLimit(const std::shared_ptr<dev::p2p::Session> &session, dev::p2p::NodeID node_id,
+                                  size_t tp_queue_size);
+#else
   void handlePacketQueueOverLimit(std::shared_ptr<dev::p2p::Host> host, dev::p2p::NodeID node_id, size_t tp_queue_size);
+#endif
 
  private:
   // Capability version

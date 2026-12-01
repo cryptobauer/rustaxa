@@ -3,6 +3,16 @@
 #include "dag/dag_block.hpp"
 namespace taraxa::network::threadpool {
 
+namespace {
+auto peerOrderKey(const PacketData& packet) {
+#ifdef RUSTAXA_ENABLE
+  return std::pair{packet.from_node_id_, packet.retained_ingress_ ? packet.retained_ingress_->session_id : 0};
+#else
+  return packet.from_node_id_;
+#endif
+}
+}  // namespace
+
 PacketsBlockingMask::PacketsBlockingMask(std::function<bool()> sync_queue_empty)
     : sync_queue_empty_(std::move(sync_queue_empty)) {}
 
@@ -37,7 +47,7 @@ void PacketsBlockingMask::markPacketAsHardUnblocked(const PacketData& blocking_p
 void PacketsBlockingMask::markPacketAsPeerOrderBlocked(const PacketData& blocking_packet,
                                                        SubprotocolPacketType packet_type_to_block) {
   auto& packet_peer_order_blocks = peer_order_blocked_packet_types_[packet_type_to_block];
-  auto& peer_order_blocks = packet_peer_order_blocks[blocking_packet.from_node_id_];
+  auto& peer_order_blocks = packet_peer_order_blocks[peerOrderKey(blocking_packet)];
 
   // If this assert is triggered, it means we are trying to insert blocking packet id that is already inserted, which
   // should never happen as packets id's are supposed to be unique
@@ -50,7 +60,7 @@ void PacketsBlockingMask::markPacketAsPeerOrderUnblocked(const PacketData& block
   const auto packet_peer_order_block = peer_order_blocked_packet_types_.find(packet_type_to_unblock);
   assert(packet_peer_order_block != peer_order_blocked_packet_types_.end());
 
-  const auto peer_order_block = packet_peer_order_block->second.find(blocking_packet.from_node_id_);
+  const auto peer_order_block = packet_peer_order_block->second.find(peerOrderKey(blocking_packet));
   assert(peer_order_block != packet_peer_order_block->second.end());
 
   const auto found_blocking_packet = peer_order_block->second.find(blocking_packet.id_);
@@ -89,10 +99,28 @@ dev::RLP PacketsBlockingMask::dagBlockFromDagPacket(const PacketData& packet_dat
   }
 }
 
+sig_t PacketsBlockingMask::dagBlockSignature(const PacketData& packet) const {
+#ifdef RUSTAXA_ENABLE
+  if (packet.retained_ingress_) {
+    return sig_t(packet.retained_ingress_->dag_order->signature.data(), sig_t::ConstructFromPointer);
+  }
+#endif
+  return DagBlock::extract_signature_from_rlp(dagBlockFromDagPacket(packet));
+}
+
+level_t PacketsBlockingMask::dagBlockLevel(const PacketData& packet) const {
+#ifdef RUSTAXA_ENABLE
+  if (packet.retained_ingress_) {
+    return packet.retained_ingress_->dag_order->level;
+  }
+#endif
+  return DagBlock::extract_dag_level_from_rlp(dagBlockFromDagPacket(packet));
+}
+
 void PacketsBlockingMask::setDagBlockBeingProcessed(const PacketData& packet) {
   // Signature is used as id for the dag block since it is cheaper to get signature than to calculate hash at this point
   // and signature should be unique per dag block
-  sig_t sig = DagBlock::extract_signature_from_rlp(dagBlockFromDagPacket(packet));
+  sig_t sig = dagBlockSignature(packet);
 
   // If blocking is working correctly it should not be possible that we already are processing the same block
   assert(processing_dag_blocks_.find(sig) == processing_dag_blocks_.end());
@@ -101,7 +129,7 @@ void PacketsBlockingMask::setDagBlockBeingProcessed(const PacketData& packet) {
 }
 
 void PacketsBlockingMask::unsetDagBlockBeingProcessed(const PacketData& packet) {
-  sig_t sig = DagBlock::extract_signature_from_rlp(dagBlockFromDagPacket(packet));
+  sig_t sig = dagBlockSignature(packet);
 
   // There must be existing block inside processing_dag_blocks_
   const auto processing_dag_block = processing_dag_blocks_.find(sig);
@@ -111,7 +139,7 @@ void PacketsBlockingMask::unsetDagBlockBeingProcessed(const PacketData& packet) 
 }
 
 void PacketsBlockingMask::setDagBlockLevelBeingProcessed(const PacketData& packet) {
-  level_t dag_level = DagBlock::extract_dag_level_from_rlp(dagBlockFromDagPacket(packet));
+  level_t dag_level = dagBlockLevel(packet);
 
   // Only new dag blocks with smaller or equal level than the smallest level from all blocks currently being processed
   // are allowed
@@ -129,7 +157,7 @@ void PacketsBlockingMask::setDagBlockLevelBeingProcessed(const PacketData& packe
 }
 
 void PacketsBlockingMask::unsetDagBlockLevelBeingProcessed(const PacketData& packet) {
-  level_t dag_block_level = DagBlock::extract_dag_level_from_rlp(dagBlockFromDagPacket(packet));
+  level_t dag_block_level = dagBlockLevel(packet);
 
   // There must be existing dag level inside processing_dag_levels_
   const auto processing_dag_level = processing_dag_levels_.find(dag_block_level);
@@ -156,7 +184,7 @@ bool PacketsBlockingMask::isPacketHardBlocked(const PacketData& packet_data) con
 }
 
 bool PacketsBlockingMask::isDagBlockPacketBlockedBySameDagBlock(const PacketData& packet_data) const {
-  sig_t sig = DagBlock::extract_signature_from_rlp(dagBlockFromDagPacket(packet_data));
+  sig_t sig = dagBlockSignature(packet_data);
   return processing_dag_blocks_.find(sig) != processing_dag_blocks_.end();
 }
 
@@ -167,7 +195,7 @@ bool PacketsBlockingMask::isDagBlockPacketBlockedByLevel(const PacketData& packe
     return false;
   }
 
-  level_t dag_level = DagBlock::extract_dag_level_from_rlp(dagBlockFromDagPacket(packet_data));
+  level_t dag_level = dagBlockLevel(packet_data);
   if (dag_level > *smallest_processing_dag_level) {
     return true;
   }
@@ -183,7 +211,7 @@ bool PacketsBlockingMask::isPacketPeerOrderBlocked(const PacketData& packet_data
   }
 
   // There is no peer_order block for packet_data.from_node_id_ peer
-  const auto peer_order_block = packet_peer_order_block->second.find(packet_data.from_node_id_);
+  const auto peer_order_block = packet_peer_order_block->second.find(peerOrderKey(packet_data));
   if (peer_order_block == packet_peer_order_block->second.end()) {
     return false;
   }
@@ -210,7 +238,12 @@ bool PacketsBlockingMask::isPacketBlocked(const PacketData& packet_data) const {
   // Custom blocks for specific packet types...
   // Check if DagBlockPacket is blocked by processing some dag blocks with <= dag level
   if (packet_data.type_ == SubprotocolPacketType::kDagBlockPacket) {
+#ifdef RUSTAXA_ENABLE
+    if (packet_data.hasDagOrder() &&
+        (isDagBlockPacketBlockedByLevel(packet_data) || isDagBlockPacketBlockedBySameDagBlock(packet_data))) {
+#else
     if (isDagBlockPacketBlockedByLevel(packet_data) || isDagBlockPacketBlockedBySameDagBlock(packet_data)) {
+#endif
       return true;
     }
   } else if (packet_data.type_ == SubprotocolPacketType::kPbftBlocksBundlePacket) {

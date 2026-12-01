@@ -1,0 +1,16 @@
+[package]
+name = "rustaxa-network"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+anyhow = "1.0.102"
+num_enum = "0.7.6"
+rlp = "0.6.1"
+rtrb = "0.3.4"
+rustaxa-arena = { version = "0.1.0", path = "../rustaxa-arena" }
+rustaxa-types = { version = "0.1.0", path = "../rustaxa-types" }
+thiserror = "2.0.18"
+
+[dev-dependencies]
+bytes = "1.11.1"

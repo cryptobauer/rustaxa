@@ -14,10 +14,6 @@ constexpr uint8_t kDagSyncPeriodAhead = 31;
 constexpr uint8_t kDagSyncPeriodBehind = 32;
 constexpr uint8_t kDagSyncLocalStale = 37;
 
-dev::p2p::NodeID toNodeId(const std::array<uint8_t, 64>& peer_id) {
-  return dev::p2p::NodeID(peer_id.data(), dev::p2p::NodeID::ConstructFromPointer);
-}
-
 }  // namespace
 
 RustDagSyncPacketHandler::RustDagSyncPacketHandler(const FullNodeConfig& conf, std::shared_ptr<PeersState> peers_state,
@@ -25,49 +21,55 @@ RustDagSyncPacketHandler::RustDagSyncPacketHandler(const FullNodeConfig& conf, s
                                                    net::ConsensusQueryClient consensus_query,
                                                    network::ConsensusLiveStatusProvider consensus_status,
                                                    network::ConsensusNetworkApiShared consensus_network_api,
-                                                   TarcapVersion transport_lane, const addr_t& node_addr,
-                                                   const std::string& logs_prefix)
+                                                   const addr_t& node_addr, const std::string& logs_prefix)
     : RustConsensusTransportPacketHandler(conf, std::move(peers_state), std::move(packets_stats),
                                           std::move(consensus_query), std::move(consensus_status),
-                                          consensus_network_api, node_addr, logs_prefix + "DAG_SYNC_PH"),
-      consensus_network_api_(std::move(consensus_network_api)),
-      transport_lane_(transport_lane) {}
+                                          std::move(consensus_network_api), node_addr, logs_prefix + "DAG_SYNC_PH") {}
 
 void RustDagSyncPacketHandler::process(const threadpool::PacketData& packet_data,
                                        const std::shared_ptr<TaraxaPeer>& peer) {
-  const auto packet_rlp = packet_data.rlp_.data().toBytes();
-  const auto outcome = consensus_network_api_->ingestDagSyncPacket(
-      transport_lane_, peer->getId().asArray(), packet_data.id_, packet_rlp, kConf,
+  if (!packet_data.retained_ingress_) {
+    throw std::logic_error("DAG-sync packet arrived without a Rust payload");
+  }
+  auto& packet = *packet_data.retained_ingress_;
+  const auto source_is_current = [&] {
+    return peers_state_->packetSessionPeer(peer->getId(), packet.session_id, kPacketType_) == peer;
+  };
+  const auto outcome = rust_consensus_network_api_->ingestDagSyncPacket(
+      packet, source_is_current,
       network::DagPacketExecutor{
-          [this](const auto& peer_id, const auto& hash) {
-            if (const auto target = peers_state_->getPeer(toNodeId(peer_id)); target) {
-              target->markTransactionAsKnown(trx_hash_t(hash.data(), trx_hash_t::ConstructFromPointer));
+          [this, &peer](const auto& peer_id, const auto& hash) {
+            if (peer_id == peer->getId().asArray() && peers_state_->getPeer(peer->getId()) == peer) {
+              peer->markTransactionAsKnown(trx_hash_t(hash.data(), trx_hash_t::ConstructFromPointer));
             }
           },
-          [this](const auto& peer_id, const auto& hash) {
-            if (const auto target = peers_state_->getPeer(toNodeId(peer_id)); target) {
-              target->markDagBlockAsKnown(blk_hash_t(hash.data(), blk_hash_t::ConstructFromPointer));
+          [this, &peer](const auto& peer_id, const auto& hash) {
+            if (peer_id == peer->getId().asArray() && peers_state_->getPeer(peer->getId()) == peer) {
+              peer->markDagBlockAsKnown(blk_hash_t(hash.data(), blk_hash_t::ConstructFromPointer));
             }
           },
           {},
           {}});
-  if (outcome.status == kDagSyncLocalStale) {
-    peer->completeDagSyncRequest(outcome.request_period);
+  if (!outcome || !source_is_current()) {
     return;
   }
-  if (outcome.status == kDagSyncPeriodAhead) {
-    if (peer->pbft_chain_size_ < outcome.response_period) {
-      peer->pbft_chain_size_ = outcome.response_period;
+  if (outcome->status == kDagSyncLocalStale) {
+    peer->completeDagSyncRequest(outcome->request_period);
+    return;
+  }
+  if (outcome->status == kDagSyncPeriodAhead) {
+    if (peer->pbft_chain_size_ < outcome->response_period) {
+      peer->pbft_chain_size_ = outcome->response_period;
     }
-    peer->completeDagSyncRequest(outcome.request_period);
+    peer->completeDagSyncRequest(outcome->request_period);
     startSyncingPbft();
     return;
   }
-  if (outcome.status == kDagPacketMalformed || outcome.status == kDagBlockRejected ||
-      outcome.status == kDagSyncPeriodBehind) {
-    throw MaliciousPeerException("Native DAG-sync admission rejected peer payload: " + outcome.error_code);
+  if (outcome->status == kDagPacketMalformed || outcome->status == kDagBlockRejected ||
+      outcome->status == kDagSyncPeriodBehind) {
+    throw MaliciousPeerException("Native DAG-sync admission rejected peer payload: " + outcome->error_code);
   }
-  for (const auto& block : outcome.blocks) {
+  for (const auto& block : outcome->blocks) {
     if (block.block_level > peer->dag_level_) {
       peer->dag_level_ = block.block_level;
     }
@@ -75,7 +77,7 @@ void RustDagSyncPacketHandler::process(const threadpool::PacketData& packet_data
   peer->peer_dag_synced_ = true;
   peer->peer_dag_synced_time_ =
       std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
-  peer->completeDagSyncRequest(outcome.request_period);
+  peer->completeDagSyncRequest(outcome->request_period);
 }
 
 }  // namespace taraxa::network::tarcap

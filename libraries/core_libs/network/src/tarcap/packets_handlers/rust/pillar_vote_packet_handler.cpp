@@ -25,23 +25,25 @@ network::ConsensusPacketOutcome RustPillarVotePacketHandler::gossipCanonicalPill
 
 void RustPillarVotePacketHandler::process(const threadpool::PacketData& packet_data,
                                           const std::shared_ptr<TaraxaPeer>& peer) {
-  const auto outcome = rust_consensus_network_api_->ingestPillarVotePacket(
-      consensusPacketRequest(packet_data, peer, transport_lane_, false), consensusTransportExecutor());
-  if (outcome.malicious) {
-    throw MaliciousPeerException("Native pillar-vote packet rejected peer payload: " + outcome.error_code);
+  auto outcome = ingestVotePacket(packet_data, peer, false);
+  if (!outcome) {
+    return;
   }
-  if (outcome.accepted_count != 0) {
+  if (outcome->malicious) {
+    throw MaliciousPeerException("Native pillar-vote packet rejected peer payload: " + outcome->error_code);
+  }
+  if (outcome->accepted_count != 0) {
     routeConsensusEgress(network::ConsensusEgressRequest{kPillarVoteEgressFamily,
                                                          transport_lane_,
                                                          packet_data.id_,
                                                          peer->getId().asArray(),
                                                          false,
                                                          {},
-                                                         packet_data.rlp_.data().toBytes(),
+                                                         std::move(outcome->egress_payload_bytes),
                                                          {}});
   }
-  if (outcome.status != 0) {
-    LOG(log_dg_) << "Native pillar-vote ingress skipped packet: " << outcome.error_code;
+  if (outcome->status != 0) {
+    LOG(log_dg_) << "Native pillar-vote ingress skipped packet: " << outcome->error_code;
   }
 }
 

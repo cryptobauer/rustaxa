@@ -28,8 +28,8 @@ class RustPbftSyncPacketHandler final : public RustConsensusTransportPacketHandl
 
  private:
   void process(const threadpool::PacketData& packet_data, const std::shared_ptr<TaraxaPeer>& peer) override;
-  void pbftSyncComplete(uint64_t generation, std::array<uint8_t, 64> peer_id);
-  void delayedPbftSync(uint32_t counter, uint64_t generation, std::array<uint8_t, 64> peer_id);
+  void pbftSyncComplete(uint64_t generation, std::array<uint8_t, 64> peer_id, uint64_t session_id);
+  void delayedPbftSync(uint32_t counter, uint64_t generation, std::array<uint8_t, 64> peer_id, uint64_t session_id);
   void stopPbftSync(uint64_t generation, const std::array<uint8_t, 64>& peer_id, uint8_t reason) const;
 
   static constexpr uint32_t kDelayedPbftSyncDelayMs = 10;

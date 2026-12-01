@@ -96,6 +96,24 @@ pub struct NetworkDagBlockIngressContext {
     pub local_pbft_syncing: bool,
 }
 
+impl NetworkDagBlockIngressContext {
+    /// Routes a sync response with its receipt identity. Gossip and peer request
+    /// eligibility apply only to individual DAG-block ingress.
+    pub fn sync_response(transport_lane: u32, peer_id: [u8; 64], source_payload_id: u64) -> Self {
+        Self {
+            transport_lane,
+            peer_id,
+            source_payload_id,
+            rebroadcast: false,
+            peer_dag_synced: false,
+            dag_sync_allowed: false,
+            transactions_dropped: false,
+            pending_dag_request: false,
+            local_pbft_syncing: false,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct NetworkDagBlockIngressReport {
     pub decision: NetworkIngressDecision,

@@ -69,7 +69,7 @@ impl BoundConsensusApplication {
     #[doc(hidden)]
     pub fn network_ingest_status_packet(
         &self,
-        request: NetworkStatusPacketRequest,
+        request: NetworkStatusPacketRequest<'_>,
     ) -> Result<NetworkStatusPacketReport> {
         let _action = self.source.mutation()?;
         self.core.network_api.ingest_status_packet(request)
@@ -102,10 +102,11 @@ impl BoundConsensusApplication {
             .network_api
             .request_pending_dag_blocks(transport_lane, source_payload_id, facts)
     }
+    /// Admits a PBFT vote packet under the application mutation guard.
     #[doc(hidden)]
     pub fn network_ingest_pbft_vote_packet(
         &self,
-        request: NetworkConsensusPacketRequest,
+        request: NetworkConsensusPacketRequest<impl AsRef<[u8]>>,
         slashing_submitters: &[SlashingSubmitterIdentity],
     ) -> Result<NetworkVotePacketReport> {
         let _action = self.source.mutation()?;
@@ -113,10 +114,11 @@ impl BoundConsensusApplication {
             .network_api
             .ingest_pbft_vote_packet(request, slashing_submitters)
     }
+    /// Admits a PBFT vote bundle under the application mutation guard.
     #[doc(hidden)]
     pub fn network_ingest_pbft_votes_bundle_packet(
         &self,
-        request: NetworkConsensusPacketRequest,
+        request: NetworkConsensusPacketRequest<impl AsRef<[u8]>>,
         slashing_submitters: &[SlashingSubmitterIdentity],
     ) -> Result<NetworkVotePacketReport> {
         let _action = self.source.mutation()?;
@@ -124,48 +126,56 @@ impl BoundConsensusApplication {
             .network_api
             .ingest_pbft_votes_bundle_packet(request, slashing_submitters)
     }
+    /// Admits a pillar vote packet under the application mutation guard.
     #[doc(hidden)]
     pub fn network_ingest_pillar_vote_packet(
         &self,
-        request: NetworkConsensusPacketRequest,
+        request: NetworkConsensusPacketRequest<impl AsRef<[u8]>>,
     ) -> Result<NetworkVotePacketReport> {
         let _action = self.source.mutation()?;
         self.core.network_api.ingest_pillar_vote_packet(request)
     }
+    /// Admits a pillar vote bundle under the application mutation guard.
     #[doc(hidden)]
     pub fn network_ingest_pillar_votes_bundle_packet(
         &self,
-        request: NetworkConsensusPacketRequest,
+        request: NetworkConsensusPacketRequest<impl AsRef<[u8]>>,
     ) -> Result<NetworkVotePacketReport> {
         let _action = self.source.mutation()?;
         self.core
             .network_api
             .ingest_pillar_votes_bundle_packet(request)
     }
+    /// Serves a borrowed get-next-votes request under the application mutation guard.
+    /// Propagates errors from the guard or network service.
     #[doc(hidden)]
     pub fn network_ingest_pbft_next_votes_bundle_request(
         &self,
-        request: NetworkPbftNextVotesBundlePacketRequest,
+        request: NetworkPbftNextVotesBundlePacketRequest<'_>,
     ) -> Result<NetworkIngressDecision> {
         let _action = self.source.mutation()?;
         self.core
             .network_api
             .ingest_pbft_next_votes_bundle_request(request)
     }
+    /// Serves a pillar-vote bundle request under the application mutation guard.
+    /// Propagates errors from the guard or network service.
     #[doc(hidden)]
     pub fn network_ingest_pillar_votes_bundle_request(
         &self,
-        request: NetworkGetPillarVotesBundlePacketRequest,
+        request: NetworkGetPillarVotesBundlePacketRequest<impl AsRef<[u8]>>,
     ) -> Result<NetworkIngressDecision> {
         let _action = self.source.mutation()?;
         self.core
             .network_api
             .ingest_pillar_votes_bundle_request(request)
     }
+    /// Serves a get-PBFT-sync request under the application mutation guard.
+    /// Propagates errors from the guard or network service.
     #[doc(hidden)]
     pub fn network_ingest_get_pbft_sync_request(
         &self,
-        request: NetworkGetPbftSyncRequest,
+        request: NetworkGetPbftSyncRequest<impl AsRef<[u8]>>,
     ) -> Result<NetworkIngressDecision> {
         let _action = self.source.mutation()?;
         self.core.network_api.ingest_get_pbft_sync_request(request)

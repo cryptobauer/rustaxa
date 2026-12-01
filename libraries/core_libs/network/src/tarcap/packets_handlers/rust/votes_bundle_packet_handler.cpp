@@ -24,23 +24,25 @@ network::ConsensusPacketOutcome RustVotesBundlePacketHandler::gossipCanonicalVot
 
 void RustVotesBundlePacketHandler::process(const threadpool::PacketData& packet_data,
                                            const std::shared_ptr<TaraxaPeer>& peer) {
-  const auto outcome = rust_consensus_network_api_->ingestPbftVotesBundlePacket(
-      consensusPacketRequest(packet_data, peer, transport_lane_, false), kConf, consensusTransportExecutor());
-  if (outcome.malicious) {
-    throw MaliciousPeerException("Native PBFT vote-bundle packet rejected peer payload: " + outcome.error_code);
+  auto outcome = ingestVotePacket(packet_data, peer, false);
+  if (!outcome) {
+    return;
   }
-  if (!outcome.egress_payload_bytes.empty()) {
+  if (outcome->malicious) {
+    throw MaliciousPeerException("Native PBFT vote-bundle packet rejected peer payload: " + outcome->error_code);
+  }
+  if (!outcome->egress_payload_bytes.empty()) {
     routeConsensusEgress(network::ConsensusEgressRequest{kPbftVotesBundleEgressFamily,
                                                          transport_lane_,
                                                          packet_data.id_,
                                                          peer->getId().asArray(),
                                                          false,
                                                          {},
-                                                         outcome.egress_payload_bytes,
+                                                         std::move(outcome->egress_payload_bytes),
                                                          {}});
   }
-  if (outcome.status != 0) {
-    LOG(log_dg_) << "Native PBFT vote-bundle ingress skipped packet: " << outcome.error_code;
+  if (outcome->status != 0) {
+    LOG(log_dg_) << "Native PBFT vote-bundle ingress skipped packet: " << outcome->error_code;
   }
 }
 

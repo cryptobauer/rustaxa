@@ -7,6 +7,10 @@
 
 #include "network/tarcap/packet_types.hpp"
 
+#ifdef RUSTAXA_ENABLE
+#include "network/retained_ingress_packet.hpp"
+#endif
+
 namespace taraxa::network::threadpool {
 
 class PacketData {
@@ -16,9 +20,11 @@ class PacketData {
 
   PacketData(SubprotocolPacketType type, const dev::p2p::NodeID& from_node_id, std::vector<unsigned char>&& bytes);
   ~PacketData() = default;
+#ifndef RUSTAXA_ENABLE
   PacketData(const PacketData&) = default;
-  PacketData(PacketData&&) = default;
   PacketData& operator=(const PacketData&) = default;
+#endif
+  PacketData(PacketData&&) = default;
   PacketData& operator=(PacketData&&) = default;
 
   /**
@@ -45,6 +51,14 @@ class PacketData {
   PacketPriority priority_;
   dev::p2p::NodeID from_node_id_;
   dev::RLP rlp_;
+
+#ifdef RUSTAXA_ENABLE
+  // Migrated packets keep their bytes in Rust from receipt through dispatch.
+  std::unique_ptr<RetainedIngressPacket> retained_ingress_;
+
+  /** Returns whether the scheduler can install a DAG ordering dependency. */
+  bool hasDagOrder() const { return !retained_ingress_ || retained_ingress_->dag_order.has_value(); }
+#endif
 };
 
 }  // namespace taraxa::network::threadpool

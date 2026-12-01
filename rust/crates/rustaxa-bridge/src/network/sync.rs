@@ -5,6 +5,7 @@ use super::{
     to_bridge_network_ingress_decision,
 };
 use crate::ffi::{rustaxa_ffi, BridgeConsensusNetworkApi};
+use rustaxa_network::packet::PacketType;
 
 fn to_domain_network_pbft_sync_peer_candidate(
     candidate: rustaxa_ffi::NetworkPbftSyncPeerCandidate,
@@ -73,18 +74,26 @@ impl BridgeConsensusNetworkApi {
     pub fn consensus_network_ingest_status_packet(
         &self,
         request: rustaxa_ffi::NetworkStatusPacketRequest,
+        packet: Box<crate::consensus_host_ports::BridgeIngressPacket>,
+        current_session_id: u64,
     ) -> anyhow::Result<rustaxa_ffi::NetworkStatusPacketReport> {
-        let outcome =
-            self.0
-                .ingest_status_packet(rustaxa_consensus::NetworkStatusPacketRequest {
-                    peer_id: request.peer_id,
-                    packet_rlp: request.packet_rlp,
-                    source_peer_ready: request.source_peer_ready,
-                    local_pbft_synced_period: request.local_pbft_synced_period,
-                    local_pbft_period: request.local_pbft_period,
-                    local_pbft_round: request.local_pbft_round,
-                    peer_dag_synced: request.peer_dag_synced,
-                })?;
+        let outcome = packet.dispatch(
+            current_session_id,
+            PacketType::StatusPacket,
+            |source, packet_rlp| {
+                self.0
+                    .ingest_status_packet(rustaxa_consensus::NetworkStatusPacketRequest {
+                        peer_id: source.peer.node.0.to_fixed_bytes(),
+                        peer_session_id: source.peer.session.0,
+                        packet_rlp,
+                        source_peer_ready: request.source_peer_ready,
+                        local_pbft_synced_period: request.local_pbft_synced_period,
+                        local_pbft_period: request.local_pbft_period,
+                        local_pbft_round: request.local_pbft_round,
+                        peer_dag_synced: request.peer_dag_synced,
+                    })
+            },
+        )?;
         Ok(rustaxa_ffi::NetworkStatusPacketReport {
             status: outcome.status,
             error_code: outcome.error_code,
@@ -145,6 +154,7 @@ impl BridgeConsensusNetworkApi {
                     now_ms: request.now_ms,
                     generation: request.generation,
                     peer_id: request.peer_id,
+                    peer_session_id: request.peer_session_id,
                     source: request.source,
                     reason: request.reason,
                     sync_queue_size: request.sync_queue_size,
@@ -186,71 +196,79 @@ impl BridgeConsensusNetworkApi {
         ))
     }
 
-    /// Routes canonical get-PBFT-sync bytes through native range validation,
-    /// snapshotting, storage reads, packet encoding, and ordered effect queueing.
-    pub fn consensus_network_ingest_get_pbft_sync_request(
+    /// Routes a retained sync request to its native PBFT or DAG owner.
+    pub fn consensus_network_serve_sync_request(
         &self,
-        request: rustaxa_ffi::NetworkGetPbftSyncRequest,
+        packet: Box<crate::consensus_host_ports::BridgeIngressPacket>,
+        current_session_id: u64,
+        packet_type: u8,
+        request_allowed: bool,
     ) -> anyhow::Result<rustaxa_ffi::NetworkIngressDecision> {
-        Ok(to_bridge_network_ingress_decision(
-            self.0
-                .ingest_get_pbft_sync_request(rustaxa_consensus::NetworkGetPbftSyncRequest {
-                    tarcap_version: request.tarcap_version,
-                    peer_id: request.peer_id,
-                    request_rlp: request.request_rlp,
-                    source_payload_id: request.source_payload_id,
-                })?,
-        ))
+        let kind = PacketType::try_from(packet_type)?;
+        let outcome =
+            packet.dispatch(current_session_id, kind, |source, request_rlp| match kind {
+                PacketType::GetPbftSyncPacket => self.0.ingest_get_pbft_sync_request(
+                    rustaxa_consensus::NetworkGetPbftSyncRequest {
+                        tarcap_version: source.capability_version,
+                        peer_id: source.peer.node.0.to_fixed_bytes(),
+                        request_rlp,
+                        source_payload_id: source.packet_id,
+                    },
+                ),
+                PacketType::GetDagSyncPacket => self.0.ingest_get_dag_sync_request(
+                    rustaxa_consensus::NetworkGetDagSyncContext {
+                        transport_lane: source.capability_version,
+                        peer_id: source.peer.node.0.to_fixed_bytes(),
+                        source_payload_id: source.packet_id,
+                        request_allowed,
+                    },
+                    request_rlp,
+                ),
+                _ => anyhow::bail!("UNEXPECTED_SYNC_REQUEST_TYPE"),
+            })?;
+        Ok(to_bridge_network_ingress_decision(outcome))
     }
 
-    /// Admits one latest-tarcap proposed-block bundle through native consensus.
+    /// Admits a retained v6 proposed-block bundle through native consensus.
     pub fn consensus_network_ingest_pbft_blocks_bundle(
         &self,
-        packet_rlp: Vec<u8>,
-        source_payload_id: u64,
+        packet: Box<crate::consensus_host_ports::BridgeIngressPacket>,
+        current_session_id: u64,
     ) -> anyhow::Result<rustaxa_ffi::NetworkIngressDecision> {
-        Ok(to_bridge_network_ingress_decision(
-            self.0
-                .ingest_pbft_blocks_bundle(&packet_rlp, source_payload_id)?,
-        ))
+        let outcome = packet.dispatch(
+            current_session_id,
+            PacketType::PbftBlocksBundlePacket,
+            |source, packet_rlp| {
+                self.0
+                    .ingest_pbft_blocks_bundle(packet_rlp, source.packet_id)
+            },
+        )?;
+        Ok(to_bridge_network_ingress_decision(outcome))
     }
 
-    /// Serves one canonical get-DAG-sync request from application-owned bytes.
-    pub fn consensus_network_ingest_get_dag_sync_request(
-        &self,
-        request: rustaxa_ffi::NetworkGetDagSyncRequest,
-    ) -> anyhow::Result<rustaxa_ffi::NetworkIngressDecision> {
-        Ok(to_bridge_network_ingress_decision(
-            self.0.ingest_get_dag_sync_request(
-                rustaxa_consensus::NetworkGetDagSyncContext {
-                    transport_lane: request.transport_lane,
-                    peer_id: request.peer_id,
-                    source_payload_id: request.source_payload_id,
-                    request_allowed: request.request_allowed,
-                },
-                &request.request_rlp,
-            )?,
-        ))
-    }
-
-    /// Starts one native PBFT-sync ingress operation for the network adapter.
+    /// Routes a retained PBFT-sync response. Native ingress owns any continuation.
     pub fn consensus_network_begin_pbft_sync_ingress(
         &self,
-        packet_rlp: &[u8],
-        source_payload_id: u64,
-        source_peer_id: [u8; 64],
+        packet: Box<crate::consensus_host_ports::BridgeIngressPacket>,
+        current_session_id: u64,
         sync_generation: u64,
         slashing_submitters: Vec<rustaxa_ffi::SlashingSubmitterIdentity>,
     ) -> anyhow::Result<rustaxa_ffi::PbftSyncIngressStep> {
-        self.0
-            .begin_pbft_sync_ingress(
-                packet_rlp,
-                source_payload_id,
-                source_peer_id,
-                sync_generation,
-                slashing_submitters_to_domain(slashing_submitters),
-            )
-            .map(pbft_sync_ingress_step_to_ffi)
+        packet.dispatch(
+            current_session_id,
+            PacketType::PbftSyncPacket,
+            |source, packet_rlp| {
+                self.0
+                    .begin_pbft_sync_ingress(
+                        packet_rlp,
+                        source.packet_id,
+                        source.peer.node.0.to_fixed_bytes(),
+                        sync_generation,
+                        slashing_submitters_to_domain(slashing_submitters),
+                    )
+                    .map(pbft_sync_ingress_step_to_ffi)
+            },
+        )
     }
 
     /// Resumes PBFT-sync ingress after one external slashing submission.

@@ -1,7 +1,6 @@
 #pragma once
 
 #include "network/tarcap/packets_handlers/rust/consensus_transport_packet_handler.hpp"
-#include "network/tarcap/tarcap_version.hpp"
 
 namespace taraxa::network::tarcap {
 
@@ -20,8 +19,7 @@ class RustGetNextVotesBundlePacketHandler final : public RustConsensusTransportP
                                       std::shared_ptr<TimePeriodPacketsStats> packets_stats,
                                       net::ConsensusQueryClient consensus_query,
                                       network::ConsensusLiveStatusProvider consensus_status,
-                                      network::ConsensusNetworkApiShared consensus_network_api,
-                                      TarcapVersion transport_lane, const addr_t& node_addr,
+                                      network::ConsensusNetworkApiShared consensus_network_api, const addr_t& node_addr,
                                       const std::string& logs_prefix = "");
   ~RustGetNextVotesBundlePacketHandler() override;
 
@@ -29,8 +27,6 @@ class RustGetNextVotesBundlePacketHandler final : public RustConsensusTransportP
 
  private:
   void process(const threadpool::PacketData& packet_data, const std::shared_ptr<TaraxaPeer>& peer) override;
-
-  const TarcapVersion transport_lane_;
 };
 
 }  // namespace taraxa::network::tarcap

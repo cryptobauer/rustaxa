@@ -26,16 +26,29 @@ RustStatusPacketHandler::RustStatusPacketHandler(const FullNodeConfig& conf, std
 
 void RustStatusPacketHandler::process(const threadpool::PacketData& packet_data,
                                       const std::shared_ptr<TaraxaPeer>& peer) {
+  if (!packet_data.retained_ingress_) {
+    throw std::logic_error("Status packet arrived without a Rust payload");
+  }
+  auto& retained = *packet_data.retained_ingress_;
+  const auto session_id = retained.session_id;
+  const auto node_id = peer->getId();
   const auto local = consensus_status_();
   network::StatusPacketRequest request{};
-  request.peer_id = peer->getId().asArray();
-  request.packet_rlp = packet_data.rlp_.data().toBytes();
-  request.source_peer_ready = peers_state_->getPeer(peer->getId()) != nullptr;
+  request.source_peer_ready = peers_state_->getPeer(node_id) == peer;
   request.local_pbft_synced_period = local.syncing_period;
   request.local_pbft_period = local.period;
   request.local_pbft_round = local.round;
   request.peer_dag_synced = peer->peer_dag_synced_.load();
-  const auto report = rust_consensus_network_api_->ingestStatusPacket(request);
+  const auto source_is_current = [&] {
+    return peers_state_->packetSessionPeer(node_id, session_id, kPacketType_) == peer;
+  };
+  if (!source_is_current()) {
+    return;
+  }
+  const auto report = rust_consensus_network_api_->ingestStatusPacket(retained, request);
+  if (!source_is_current()) {
+    return;
+  }
 
   if (report.malicious) {
     throw PacketProcessingException("Native status admission rejected malformed packet: " + report.error_code,
@@ -43,7 +56,7 @@ void RustStatusPacketHandler::process(const threadpool::PacketData& packet_data,
   }
   if (!report.accept_peer) {
     if (report.disconnect_peer) {
-      disconnect(peer->getId(), dev::p2p::UserReason);
+      peers_state_->disconnectSession(node_id, session_id, dev::p2p::UserReason, false);
     }
     return;
   }
@@ -57,18 +70,18 @@ void RustStatusPacketHandler::process(const threadpool::PacketData& packet_data,
     peer->peer_light_node = true;
     peer->peer_light_node_history = report.peer_light_node_history;
   }
-  if (report.initial) {
-    peers_state_->setPeerAsReadyToSendMessages(peer->getId(), peer);
+  if (report.initial && !peers_state_->markSessionReady(node_id, session_id, peer)) {
+    return;
   }
 
   if (report.request_pbft_sync) {
     startSyncingPbft();
   } else if (report.request_pending_dag_blocks) {
-    requestPendingDagBlocks(peer);
+    requestPendingDagBlocks(peer, session_id);
   }
   if (report.request_next_votes) {
-    if (!sealAndSend(peer->getId(), SubprotocolPacketType::kGetNextVotesSyncPacket,
-                     dev::bytes(report.next_votes_request_rlp.begin(), report.next_votes_request_rlp.end()))) {
+    if (!sendToSession(node_id, session_id, SubprotocolPacketType::kGetNextVotesSyncPacket,
+                       dev::bytes(report.next_votes_request_rlp.begin(), report.next_votes_request_rlp.end()))) {
       LOG(log_wr_) << "Unable to send native status-selected next-votes request";
     }
   }

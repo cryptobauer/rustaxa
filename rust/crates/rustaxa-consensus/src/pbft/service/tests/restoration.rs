@@ -56,7 +56,8 @@ fn restore_constructs_one_shared_network_service_with_direct_empty_egress() {
     let status = second
         .ingest_status_packet(crate::network_api::NetworkStatusPacketRequest {
             peer_id: [7; 64],
-            packet_rlp: status_bytes,
+            peer_session_id: 0,
+            packet_rlp: &status_bytes,
             source_peer_ready: false,
             local_pbft_synced_period: 0,
             local_pbft_period: 1,
@@ -80,7 +81,8 @@ fn restore_constructs_one_shared_network_service_with_direct_empty_egress() {
     let pending_periodic = second
         .ingest_status_packet(crate::network_api::NetworkStatusPacketRequest {
             peer_id: [8; 64],
-            packet_rlp: periodic_status_bytes.clone(),
+            peer_session_id: 0,
+            packet_rlp: &periodic_status_bytes,
             source_peer_ready: false,
             local_pbft_synced_period: 0,
             local_pbft_period: 1,
@@ -98,7 +100,8 @@ fn restore_constructs_one_shared_network_service_with_direct_empty_egress() {
     let ready_periodic = second
         .ingest_status_packet(crate::network_api::NetworkStatusPacketRequest {
             peer_id: [7; 64],
-            packet_rlp: periodic_status_bytes,
+            peer_session_id: 0,
+            packet_rlp: &periodic_status_bytes,
             source_peer_ready: true,
             local_pbft_synced_period: 0,
             local_pbft_period: 1,
@@ -114,7 +117,7 @@ fn restore_constructs_one_shared_network_service_with_direct_empty_egress() {
                 transport_lane: 6,
                 peer_id: [7; 64],
                 source_payload_id: 91,
-                packet_rlp: vec![0xc1, 0x01],
+                packet_rlp: &[0xc1, 0x01],
             },
         )
         .unwrap();
@@ -125,17 +128,16 @@ fn restore_constructs_one_shared_network_service_with_direct_empty_egress() {
     assert_eq!(malformed.queued_effect_count, 0);
 
     service.complete_pillar_bootstrap().unwrap();
+    let mut packet = RlpStream::new_list(2);
+    packet.append(&11_u64);
+    packet.append(&H256::from_low_u64_be(91));
+    let pillar_packet_rlp = packet.out();
     let pillar = second
         .ingest_get_pillar_votes_bundle_request(NetworkGetPillarVotesBundlePacketRequest {
             transport_lane: 6,
             peer_id: [8; 64],
             source_payload_id: 91,
-            packet_rlp: {
-                let mut packet = RlpStream::new_list(2);
-                packet.append(&11_u64);
-                packet.append(&H256::from_low_u64_be(91));
-                packet.out().to_vec()
-            },
+            packet_rlp: pillar_packet_rlp.as_ref(),
         })
         .unwrap();
     assert_eq!(pillar.status, NETWORK_INGRESS_STATUS_PILLAR_VOTES_NO_DATA);

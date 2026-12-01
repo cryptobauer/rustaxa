@@ -22,7 +22,7 @@ pub(super) struct NetworkPbftSyncLifecycle {
     pub(super) inactivity_count: u64,
     pub(super) disconnect_count: u64,
     pub(super) last_stop_reason: u8,
-    pub(super) peer_last_status_chain_size: HashMap<[u8; 64], u64>,
+    pub(super) peer_last_status_chain_size: HashMap<[u8; 64], (u64, u64)>,
 }
 
 impl NetworkPbftSyncLifecycle {
@@ -358,7 +358,12 @@ impl ConsensusNetworkApi {
         request: NetworkPbftSyncDisconnectRequest,
     ) -> NetworkPbftSyncDisconnectOutcome {
         let current_generation = request.generation == self.pbft_sync.generation;
-        if current_generation {
+        if self
+            .pbft_sync
+            .peer_last_status_chain_size
+            .get(&request.peer_id)
+            .is_some_and(|(session, _)| *session == request.peer_session_id)
+        {
             self.pbft_sync
                 .peer_last_status_chain_size
                 .remove(&request.peer_id);

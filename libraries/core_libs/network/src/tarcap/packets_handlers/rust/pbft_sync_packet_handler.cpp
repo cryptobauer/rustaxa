@@ -70,14 +70,25 @@ void RustPbftSyncPacketHandler::process(const threadpool::PacketData& packet_dat
   const auto generation = source_outcome.generation;
   const auto peer_id = peer->getId().asArray();
 
-  const auto packet_rlp = packet_data.rlp_.data().toBytes();
-  const auto ingress = consensus_network_api_->admitPbftSyncPacket(
-      packet_rlp, packet_data.id_, peer->getId().asArray(), makeSlashingSubmitterFacts(kConf, consensus_application_),
+  if (!packet_data.retained_ingress_) {
+    throw std::logic_error("PBFT-sync packet arrived without a Rust payload");
+  }
+  auto& packet = *packet_data.retained_ingress_;
+  const auto session_id = packet.session_id;
+  const auto source_is_current = [&] {
+    return peers_state_->packetSessionPeer(peer->getId(), session_id, kPacketType_) == peer;
+  };
+  const auto result = consensus_network_api_->admitPbftSyncPacket(
+      packet, packet_data.id_, peer_id, makeSlashingSubmitterFacts(kConf, consensus_application_),
       network::PbftSyncIngressExecutor{[this](const auto& effect) { return executeSlashingTransaction(effect); }},
-      generation);
+      generation, source_is_current);
+  if (!result || !source_is_current()) {
+    return;
+  }
+  const auto& ingress = *result;
   if (ingress.action == network::PbftSyncIngressAction::kMalicious) {
     LOG(log_er_) << "Native PBFT-sync ingress rejected packet: " << ingress.error_code;
-    peers_state_->handleMaliciousSyncPeer(peer->getId());
+    peers_state_->disconnectSession(peer->getId(), session_id, dev::p2p::UserReason, true);
     return;
   }
   if (ingress.action == network::PbftSyncIngressAction::kDrop) {
@@ -96,7 +107,7 @@ void RustPbftSyncPacketHandler::process(const threadpool::PacketData& packet_dat
                << ", max DAG level: " << ingress.max_dag_level << " from " << peer->getId();
 
   if (ingress.action == network::PbftSyncIngressAction::kSyncComplete) {
-    pbftSyncComplete(generation, peer_id);
+    pbftSyncComplete(generation, peer_id, session_id);
     return;
   }
   if (ingress.action == network::PbftSyncIngressAction::kStopSyncing) {
@@ -113,7 +124,7 @@ void RustPbftSyncPacketHandler::process(const threadpool::PacketData& packet_dat
   const auto pbft_sync_period = consensus_status_().syncing_period;
   consensus_network_api_->recordPbftSyncActivity(monotonicMilliseconds(), generation, peer_id);
   if (ingress.current_cert_present) {
-    pbftSyncComplete(generation, peer_id);
+    pbftSyncComplete(generation, peer_id, session_id);
     return;
   }
 
@@ -122,9 +133,10 @@ void RustPbftSyncPacketHandler::process(const threadpool::PacketData& packet_dat
         monotonicMilliseconds(), generation, peer_id, pbft_sync_period,
         net::consensusPbftProgress(pbft_chain_).finalized_period, ingress.block_period, kConf.network.sync_level_size);
     if (outcome.retry) {
-      periodic_events_tp_.post(kDelayedPbftSyncDelayMs,
-                               [this, generation, peer_id] { delayedPbftSync(1, generation, peer_id); });
-    } else if (outcome.request_next && !syncPeerPbft(pbft_sync_period + 1)) {
+      periodic_events_tp_.post(kDelayedPbftSyncDelayMs, [this, generation, peer_id, session_id] {
+        delayedPbftSync(1, generation, peer_id, session_id);
+      });
+    } else if (outcome.request_next && !syncPeerPbft(pbft_sync_period + 1, session_id)) {
       stopPbftSync(generation, peer_id, kPbftSyncStopTransportFailed);
     }
   }
@@ -146,12 +158,18 @@ void RustPbftSyncPacketHandler::stopPbftSync(uint64_t generation, const std::arr
   consensus_network_api_->stopPbftSync(generation, peer_id, reason);
 }
 
-void RustPbftSyncPacketHandler::pbftSyncComplete(uint64_t generation, std::array<uint8_t, 64> peer_id) {
+void RustPbftSyncPacketHandler::pbftSyncComplete(uint64_t generation, std::array<uint8_t, 64> peer_id,
+                                                 uint64_t session_id) {
+  if (!peers_state_->readySessionConnection(dev::p2p::NodeID(peer_id.data(), dev::p2p::NodeID::ConstructFromPointer),
+                                            session_id)) {
+    return;
+  }
   const auto outcome = consensus_network_api_->completePbftSync(monotonicMilliseconds(), generation, peer_id,
                                                                 consensus_status_().sync_queue_size);
   if (outcome.retry) {
-    periodic_events_tp_.post(kDelayedPbftSyncDelayMs,
-                             [this, generation, peer_id] { pbftSyncComplete(generation, peer_id); });
+    periodic_events_tp_.post(kDelayedPbftSyncDelayMs, [this, generation, peer_id, session_id] {
+      pbftSyncComplete(generation, peer_id, session_id);
+    });
     return;
   }
   if (outcome.restart_sync) {
@@ -162,8 +180,12 @@ void RustPbftSyncPacketHandler::pbftSyncComplete(uint64_t generation, std::array
   }
 }
 
-void RustPbftSyncPacketHandler::delayedPbftSync(uint32_t counter, uint64_t generation,
-                                                std::array<uint8_t, 64> peer_id) {
+void RustPbftSyncPacketHandler::delayedPbftSync(uint32_t counter, uint64_t generation, std::array<uint8_t, 64> peer_id,
+                                                uint64_t session_id) {
+  if (!peers_state_->readySessionConnection(dev::p2p::NodeID(peer_id.data(), dev::p2p::NodeID::ConstructFromPointer),
+                                            session_id)) {
+    return;
+  }
   const auto pbft_sync_period = consensus_status_().syncing_period;
   const auto outcome =
       consensus_network_api_->planDelayedPbftSync(monotonicMilliseconds(), generation, peer_id, pbft_sync_period,
@@ -175,10 +197,10 @@ void RustPbftSyncPacketHandler::delayedPbftSync(uint32_t counter, uint64_t gener
     return;
   }
   if (outcome.retry) {
-    periodic_events_tp_.post(kDelayedPbftSyncDelayMs, [this, counter, generation, peer_id] {
-      delayedPbftSync(counter + 1, generation, peer_id);
+    periodic_events_tp_.post(kDelayedPbftSyncDelayMs, [this, counter, generation, peer_id, session_id] {
+      delayedPbftSync(counter + 1, generation, peer_id, session_id);
     });
-  } else if (outcome.request_next && !syncPeerPbft(pbft_sync_period + 1)) {
+  } else if (outcome.request_next && !syncPeerPbft(pbft_sync_period + 1, session_id)) {
     stopPbftSync(generation, peer_id, kPbftSyncStopTransportFailed);
   }
 }

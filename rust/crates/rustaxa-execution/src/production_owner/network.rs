@@ -41,7 +41,7 @@ impl ProductionNetworkClient {
     }
     pub fn ingest_status_packet(
         &self,
-        request: NetworkStatusPacketRequest,
+        request: NetworkStatusPacketRequest<'_>,
     ) -> Result<NetworkStatusPacketReport> {
         self.owner
             .inner
@@ -77,9 +77,10 @@ impl ProductionNetworkClient {
             .application
             .network_request_pending_dag_blocks(transport_lane, source_payload_id, facts)
     }
+    /// Returns the native PBFT vote packet report or propagates an application error.
     pub fn ingest_pbft_vote_packet(
         &self,
-        request: NetworkConsensusPacketRequest,
+        request: NetworkConsensusPacketRequest<impl AsRef<[u8]>>,
         slashing_submitters: &[SlashingSubmitterIdentity],
     ) -> Result<NetworkVotePacketReport> {
         self.owner
@@ -87,9 +88,10 @@ impl ProductionNetworkClient {
             .application
             .network_ingest_pbft_vote_packet(request, slashing_submitters)
     }
+    /// Returns the native PBFT vote bundle report or propagates an application error.
     pub fn ingest_pbft_votes_bundle_packet(
         &self,
-        request: NetworkConsensusPacketRequest,
+        request: NetworkConsensusPacketRequest<impl AsRef<[u8]>>,
         slashing_submitters: &[SlashingSubmitterIdentity],
     ) -> Result<NetworkVotePacketReport> {
         self.owner
@@ -97,45 +99,53 @@ impl ProductionNetworkClient {
             .application
             .network_ingest_pbft_votes_bundle_packet(request, slashing_submitters)
     }
+    /// Returns the native pillar vote packet report or propagates an application error.
     pub fn ingest_pillar_vote_packet(
         &self,
-        request: NetworkConsensusPacketRequest,
+        request: NetworkConsensusPacketRequest<impl AsRef<[u8]>>,
     ) -> Result<NetworkVotePacketReport> {
         self.owner
             .inner
             .application
             .network_ingest_pillar_vote_packet(request)
     }
+    /// Returns the native pillar vote bundle report or propagates an application error.
     pub fn ingest_pillar_votes_bundle_packet(
         &self,
-        request: NetworkConsensusPacketRequest,
+        request: NetworkConsensusPacketRequest<impl AsRef<[u8]>>,
     ) -> Result<NetworkVotePacketReport> {
         self.owner
             .inner
             .application
             .network_ingest_pillar_votes_bundle_packet(request)
     }
+    /// Sends a borrowed get-next-votes request to the bound application.
+    /// Returns its ingress decision or propagates an application error.
     pub fn ingest_pbft_next_votes_bundle_request(
         &self,
-        request: NetworkPbftNextVotesBundlePacketRequest,
+        request: NetworkPbftNextVotesBundlePacketRequest<'_>,
     ) -> Result<NetworkIngressDecision> {
         self.owner
             .inner
             .application
             .network_ingest_pbft_next_votes_bundle_request(request)
     }
+    /// Sends an owned or borrowed pillar-vote bundle request to the bound application.
+    /// Returns its ingress decision or propagates an application error.
     pub fn ingest_pillar_votes_bundle_request(
         &self,
-        request: NetworkGetPillarVotesBundlePacketRequest,
+        request: NetworkGetPillarVotesBundlePacketRequest<impl AsRef<[u8]>>,
     ) -> Result<NetworkIngressDecision> {
         self.owner
             .inner
             .application
             .network_ingest_pillar_votes_bundle_request(request)
     }
+    /// Sends an owned or borrowed get-PBFT-sync request to the bound application.
+    /// Returns its ingress decision or propagates an application error.
     pub fn ingest_get_pbft_sync_request(
         &self,
-        request: NetworkGetPbftSyncRequest,
+        request: NetworkGetPbftSyncRequest<impl AsRef<[u8]>>,
     ) -> Result<NetworkIngressDecision> {
         self.owner
             .inner

@@ -1,11 +1,12 @@
 //! Converts canonical PBFT and pillar vote packets and their admission reports.
 
 use super::{
-    consensus_packet_request_to_domain, slashing_submitters_to_domain,
-    slashing_transaction_effect_to_ffi, to_bridge_network_ingress_decision,
+    slashing_submitters_to_domain, slashing_transaction_effect_to_ffi,
+    to_bridge_network_ingress_decision,
 };
 use crate::ffi::{rustaxa_ffi, BridgeConsensusNetworkApi};
 use ethereum_types::H256;
+use rustaxa_network::packet::PacketType;
 
 fn vote_packet_result(
     result: anyhow::Result<rustaxa_consensus::NetworkVotePacketReport>,
@@ -49,86 +50,88 @@ fn vote_packet_result(
 }
 
 impl BridgeConsensusNetworkApi {
-    /// Decodes and admits a complete canonical PBFT vote packet in native code.
-    pub fn consensus_network_ingest_pbft_vote_packet(
+    /// Routes retained PBFT and pillar votes through family-specific native admission.
+    pub fn consensus_network_ingest_vote_packet(
         &self,
-        request: rustaxa_ffi::NetworkConsensusPacketRequest,
+        packet: Box<crate::consensus_host_ports::BridgeIngressPacket>,
+        current_session_id: u64,
+        packet_type: u8,
+        facts: rustaxa_ffi::NetworkVotePacketFacts,
         slashing_submitters: Vec<rustaxa_ffi::SlashingSubmitterIdentity>,
     ) -> anyhow::Result<rustaxa_ffi::NetworkVotePacketReport> {
-        let report = self.0.ingest_pbft_vote_packet(
-            consensus_packet_request_to_domain(request),
-            &slashing_submitters_to_domain(slashing_submitters),
-        );
-        vote_packet_result(report, "NETWORK_PBFT_VOTE_PACKET_")
+        let kind = PacketType::try_from(packet_type)?;
+        packet.dispatch(current_session_id, kind, |source, packet_rlp| {
+            let request = rustaxa_consensus::NetworkConsensusPacketRequest {
+                transport_lane: source.capability_version,
+                peer_id: source.peer.node.0.to_fixed_bytes(),
+                source_payload_id: source.packet_id,
+                packet_rlp,
+                peer_pbft_chain_size: facts.peer_pbft_chain_size,
+                current_period: facts.current_period,
+                current_round: facts.current_round,
+                current_step: facts.current_step,
+                max_future_period_delta: facts.max_future_period_delta,
+                max_future_round_delta: facts.max_future_round_delta,
+                max_future_step_delta: facts.max_future_step_delta,
+                validate_max_round_step: facts.validate_max_round_step,
+                can_request_pbft_sync: facts.can_request_pbft_sync,
+                can_request_next_votes_sync: facts.can_request_next_votes_sync,
+            };
+            let submitters = slashing_submitters_to_domain(slashing_submitters);
+            let (result, error_prefix) = match kind {
+                PacketType::VotePacket => (
+                    self.0.ingest_pbft_vote_packet(request, &submitters),
+                    "NETWORK_PBFT_VOTE_PACKET_",
+                ),
+                PacketType::VotesBundlePacket => (
+                    self.0.ingest_pbft_votes_bundle_packet(request, &submitters),
+                    "NETWORK_PBFT_VOTES_BUNDLE_",
+                ),
+                PacketType::PillarVotePacket => (
+                    self.0.ingest_pillar_vote_packet(request),
+                    "NETWORK_PILLAR_VOTE_PACKET_",
+                ),
+                PacketType::PillarVotesBundlePacket => (
+                    self.0.ingest_pillar_votes_bundle_packet(request),
+                    "NETWORK_PILLAR_VOTES_BUNDLE_PACKET_",
+                ),
+                _ => anyhow::bail!("UNEXPECTED_RETAINED_VOTE_TYPE"),
+            };
+            vote_packet_result(result, error_prefix)
+        })
     }
 
-    /// Decodes and admits a complete optimized PBFT votes-bundle packet in native code.
-    pub fn consensus_network_ingest_pbft_votes_bundle_packet(
+    /// Routes a retained vote-bundle request through its native PBFT or pillar owner.
+    pub fn consensus_network_ingest_vote_bundle_request(
         &self,
-        request: rustaxa_ffi::NetworkConsensusPacketRequest,
-        slashing_submitters: Vec<rustaxa_ffi::SlashingSubmitterIdentity>,
-    ) -> anyhow::Result<rustaxa_ffi::NetworkVotePacketReport> {
-        let report = self.0.ingest_pbft_votes_bundle_packet(
-            consensus_packet_request_to_domain(request),
-            &slashing_submitters_to_domain(slashing_submitters),
-        );
-        vote_packet_result(report, "NETWORK_PBFT_VOTES_BUNDLE_")
-    }
-
-    /// Decodes and admits a complete canonical pillar-vote packet in native code.
-    pub fn consensus_network_ingest_pillar_vote_packet(
-        &self,
-        request: rustaxa_ffi::NetworkConsensusPacketRequest,
-    ) -> anyhow::Result<rustaxa_ffi::NetworkVotePacketReport> {
-        let report = self
-            .0
-            .ingest_pillar_vote_packet(consensus_packet_request_to_domain(request));
-        vote_packet_result(report, "NETWORK_PILLAR_VOTE_PACKET_")
-    }
-
-    /// Decodes and admits a complete optimized pillar-votes-bundle packet in native code.
-    pub fn consensus_network_ingest_pillar_votes_bundle_packet(
-        &self,
-        request: rustaxa_ffi::NetworkConsensusPacketRequest,
-    ) -> anyhow::Result<rustaxa_ffi::NetworkVotePacketReport> {
-        let report = self
-            .0
-            .ingest_pillar_votes_bundle_packet(consensus_packet_request_to_domain(request));
-        vote_packet_result(report, "NETWORK_PILLAR_VOTES_BUNDLE_PACKET_")
-    }
-
-    /// Routes one get-next-votes request and queues its native egress leaf.
-    pub fn consensus_network_ingest_pbft_next_votes_bundle_request(
-        &self,
-        request: rustaxa_ffi::NetworkCanonicalRequestPacket,
+        packet: Box<crate::consensus_host_ports::BridgeIngressPacket>,
+        current_session_id: u64,
+        packet_type: u8,
     ) -> anyhow::Result<rustaxa_ffi::NetworkIngressDecision> {
-        Ok(to_bridge_network_ingress_decision(
-            self.0.ingest_pbft_next_votes_bundle_request(
-                rustaxa_consensus::NetworkPbftNextVotesBundlePacketRequest {
-                    transport_lane: request.transport_lane,
-                    peer_id: request.peer_id,
-                    source_payload_id: request.source_payload_id,
-                    packet_rlp: request.packet_rlp,
-                },
-            )?,
-        ))
-    }
-
-    /// Routes one pillar-vote bundle request through the native PBFT application root.
-    pub fn consensus_network_ingest_pillar_votes_bundle_request(
-        &self,
-        request: rustaxa_ffi::NetworkCanonicalRequestPacket,
-    ) -> anyhow::Result<rustaxa_ffi::NetworkIngressDecision> {
-        Ok(to_bridge_network_ingress_decision(
-            self.0.ingest_pillar_votes_bundle_request(
-                rustaxa_consensus::NetworkGetPillarVotesBundlePacketRequest {
-                    transport_lane: request.transport_lane,
-                    peer_id: request.peer_id,
-                    source_payload_id: request.source_payload_id,
-                    packet_rlp: request.packet_rlp,
-                },
-            )?,
-        ))
+        let kind = PacketType::try_from(packet_type)?;
+        let outcome =
+            packet.dispatch(current_session_id, kind, |source, packet_rlp| match kind {
+                PacketType::GetNextVotesSyncPacket => self.0.ingest_pbft_next_votes_bundle_request(
+                    rustaxa_consensus::NetworkPbftNextVotesBundlePacketRequest {
+                        transport_lane: source.capability_version,
+                        peer_id: source.peer.node.0.to_fixed_bytes(),
+                        source_payload_id: source.packet_id,
+                        packet_rlp,
+                    },
+                ),
+                PacketType::GetPillarVotesBundlePacket => {
+                    self.0.ingest_pillar_votes_bundle_request(
+                        rustaxa_consensus::NetworkGetPillarVotesBundlePacketRequest {
+                            transport_lane: source.capability_version,
+                            peer_id: source.peer.node.0.to_fixed_bytes(),
+                            source_payload_id: source.packet_id,
+                            packet_rlp,
+                        },
+                    )
+                }
+                _ => anyhow::bail!("UNEXPECTED_VOTE_BUNDLE_REQUEST_TYPE"),
+            })?;
+        Ok(to_bridge_network_ingress_decision(outcome))
     }
 
     /// Correlates one verified-vote slashing submission with its native proof.

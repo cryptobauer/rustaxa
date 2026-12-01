@@ -24,10 +24,10 @@ pub(super) const ERROR_PILLAR_VOTES_INVALID_NATIVE_RESULT: &str =
 
 /// Canonical get-pillar-votes-bundle packet and transport identity.
 ///
-/// Rust strictly decodes the complete two-field packet. Schedule policy comes
-/// from application bootstrap; callers cannot inject decoded consensus facts.
+/// The carrier accepts owned or borrowed bytes. The network service decodes the
+/// complete two-field packet and checks the schedule from application bootstrap.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct NetworkGetPillarVotesBundlePacketRequest {
+pub struct NetworkGetPillarVotesBundlePacketRequest<P = Vec<u8>> {
     /// Tarcap version/lane that owns physical packet sends.
     pub transport_lane: u32,
     /// Peer that requested the pillar votes.
@@ -35,7 +35,7 @@ pub struct NetworkGetPillarVotesBundlePacketRequest {
     /// Optional network-owned packet identity for effect correlation.
     pub source_payload_id: u64,
     /// Complete canonical request payload `[period, pillar_block_hash]`.
-    pub packet_rlp: Vec<u8>,
+    pub packet_rlp: P,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -163,8 +163,9 @@ pub(super) fn pillar_vote_bundle_rejection(
 }
 
 impl ConsensusNetworkService {
-    /// Serves one schedule-valid pillar-vote bundle request directly.
+    /// Serves one pillar-vote bundle request from owned or borrowed packet bytes.
     ///
+    /// Malformed packets return a typed decision with no effects.
     /// Before Ficus or off the exact pillar PBFT schedule, the peer is reported
     /// and then disconnected through a dependent effect. Valid requests query
     /// the pillar sibling for ordered live-first, stored-period-fallback full
@@ -175,9 +176,9 @@ impl ConsensusNetworkService {
     /// propagates as an error.
     pub fn ingest_get_pillar_votes_bundle_request(
         &self,
-        request: NetworkGetPillarVotesBundlePacketRequest,
+        request: NetworkGetPillarVotesBundlePacketRequest<impl AsRef<[u8]>>,
     ) -> Result<NetworkIngressDecision> {
-        let query = match decode_get_pillar_votes_bundle_packet(&request.packet_rlp) {
+        let query = match decode_get_pillar_votes_bundle_packet(request.packet_rlp.as_ref()) {
             Ok(query) => query,
             Err(_) => {
                 return Ok(local_network_decision(
@@ -234,9 +235,9 @@ impl ConsensusNetworkService {
 }
 
 impl ConsensusNetworkApi {
-    pub(super) fn reject_invalid_pillar_votes_request(
+    pub(super) fn reject_invalid_pillar_votes_request<P>(
         &mut self,
-        request: &NetworkGetPillarVotesBundlePacketRequest,
+        request: &NetworkGetPillarVotesBundlePacketRequest<P>,
         query: &GetPillarVotesBundleQuery,
     ) -> Option<NetworkIngressDecision> {
         let inactive =
@@ -308,9 +309,9 @@ impl ConsensusNetworkApi {
         })
     }
 
-    pub(super) fn enqueue_pillar_vote_bundle_send_effects(
+    pub(super) fn enqueue_pillar_vote_bundle_send_effects<P>(
         &mut self,
-        request: NetworkGetPillarVotesBundlePacketRequest,
+        request: NetworkGetPillarVotesBundlePacketRequest<P>,
         query: GetPillarVotesBundleQuery,
         chunks: Vec<PillarVoteNetworkChunk>,
     ) -> NetworkIngressDecision {

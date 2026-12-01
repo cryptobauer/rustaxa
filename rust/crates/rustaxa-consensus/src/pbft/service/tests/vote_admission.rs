@@ -297,12 +297,13 @@ fn vote_packet_report_preserves_bundle_bytes_and_slashing_cancellation() {
     let mut single = RlpStream::new_list(2);
     single.append_raw(&first, 1);
     single.append_empty_data();
+    let single = single.out();
     let mut request = NetworkConsensusPacketRequest {
         transport_lane: 6,
         peer_id: [0x71; 64],
         peer_pbft_chain_size: 0,
         source_payload_id: 71,
-        packet_rlp: single.out().to_vec(),
+        packet_rlp: single.as_ref(),
         current_period: 1,
         current_round: 1,
         current_step: 3,
@@ -317,11 +318,17 @@ fn vote_packet_report_preserves_bundle_bytes_and_slashing_cancellation() {
         .ingest_pbft_vote_packet(&service, &chain, request.clone(), &[])
         .unwrap();
     assert_eq!(report.accepted_count, 1);
-    assert!(report.egress_payload_bytes.is_empty());
+    assert_eq!(report.egress_payload_bytes, single.as_ref());
     assert_eq!(report.peer_pbft_chain_size, None);
+    let duplicate = network
+        .ingest_pbft_vote_packet(&service, &chain, request.clone(), &[])
+        .unwrap();
+    assert_eq!(duplicate.duplicate_count, 1);
+    assert!(duplicate.egress_payload_bytes.is_empty());
 
     request.source_payload_id += 1;
-    request.packet_rlp = bundle(&[first, second.clone()]);
+    let mixed_bundle = bundle(&[first, second.clone()]);
+    request.packet_rlp = &mixed_bundle;
     let report = network
         .ingest_pbft_votes_bundle_packet(&service, &chain, request.clone(), &[])
         .unwrap();
@@ -334,7 +341,8 @@ fn vote_packet_report_preserves_bundle_bytes_and_slashing_cancellation() {
     let conflict_block = H256::repeat_byte(0x74);
     request.source_payload_id += 1;
     let conflicts = secrets.map(|secret| vote(secret, conflict_block));
-    request.packet_rlp = bundle(&conflicts);
+    let conflicting_bundle = bundle(&conflicts);
+    request.packet_rlp = &conflicting_bundle;
     let report = network
         .ingest_pbft_votes_bundle_packet(&service, &chain, request, &[])
         .unwrap();

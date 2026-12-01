@@ -22,6 +22,7 @@ fn sync_command(kind: u8, generation: u64, peer_byte: u8) -> NetworkPbftSyncComm
         now_ms: 1_100,
         generation,
         peer_id: peer(peer_byte),
+        peer_session_id: 0,
         source: NETWORK_PBFT_SYNC_SOURCE_ACTIVE,
         reason: NETWORK_PBFT_SYNC_STOP_REASON_NONE,
         sync_queue_size: 0,
@@ -183,6 +184,7 @@ fn native_status_followup_owns_one_block_debounce() {
     let mut api = ConsensusNetworkApi::new();
     let request = NetworkStatusFollowupRequest {
         peer_id: peer(4),
+        peer_session_id: 0,
         local_pbft_synced_period: 10,
         local_pbft_period: 11,
         local_pbft_round: 2,
@@ -200,6 +202,7 @@ fn native_status_followup_owns_one_block_debounce() {
 
     let ahead_round = NetworkStatusFollowupRequest {
         peer_id: peer(5),
+        peer_session_id: 0,
         local_pbft_synced_period: 10,
         local_pbft_period: 11,
         local_pbft_round: 2,
@@ -212,6 +215,39 @@ fn native_status_followup_owns_one_block_debounce() {
     assert!(outcome.request_next_votes);
     assert_eq!(outcome.next_votes_period, 11);
     assert_eq!(outcome.next_votes_round, 2);
+}
+
+#[test]
+fn status_followup_uses_only_advertisements_from_the_same_session() {
+    let mut api = ConsensusNetworkApi::new();
+    let old = NetworkStatusFollowupRequest {
+        peer_id: peer(4),
+        peer_session_id: 1,
+        local_pbft_synced_period: 10,
+        local_pbft_period: 11,
+        local_pbft_round: 2,
+        peer_pbft_chain_size: 11,
+        peer_pbft_period: 12,
+        peer_pbft_round: 2,
+        peer_dag_synced: true,
+    };
+    let replacement = NetworkStatusFollowupRequest {
+        peer_session_id: 2,
+        ..old.clone()
+    };
+
+    assert!(!api.process_status_followup(old.clone()).request_pbft_sync);
+    assert!(
+        !api.process_status_followup(replacement.clone())
+            .request_pbft_sync
+    );
+    assert!(!api.process_status_followup(old.clone()).request_pbft_sync);
+    let _ = api.handle_pbft_sync_disconnect(NetworkPbftSyncDisconnectRequest {
+        generation: 0,
+        peer_id: old.peer_id,
+        peer_session_id: old.peer_session_id,
+    });
+    assert!(api.process_status_followup(replacement).request_pbft_sync);
 }
 
 #[test]
@@ -291,6 +327,7 @@ fn stale_generation_reports_cannot_stop_or_touch_replacement_sync() {
         !api.handle_pbft_sync_disconnect(NetworkPbftSyncDisconnectRequest {
             generation: first.generation,
             peer_id: peer(7),
+            peer_session_id: 0,
         })
         .stopped
     );

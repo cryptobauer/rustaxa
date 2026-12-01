@@ -42,10 +42,20 @@ std::optional<uint64_t> PacketsThreadPool::push(std::pair<tarcap::TarcapVersion,
   {
     // Put packet into the priority queue
     std::scoped_lock lock(queue_mutex_);
+#ifdef RUSTAXA_ENABLE
+    if (stopProcessing_) {
+      return {};
+    }
+#endif
 
     // Create packet unique id
     packet_unique_id = packets_count_++;
     packet_data.second.id_ = packet_unique_id;
+#ifdef RUSTAXA_ENABLE
+    if (packet_data.second.retained_ingress_) {
+      packet_data.second.retained_ingress_->setSourceId(packet_unique_id);
+    }
+#endif
 
     queue_.pushBack(std::move(packet_data));
     cond_var_.notify_one();
@@ -70,7 +80,15 @@ void PacketsThreadPool::startProcessing() {
 }
 
 void PacketsThreadPool::stopProcessing() {
+#ifdef RUSTAXA_ENABLE
+  {
+    std::scoped_lock lock(queue_mutex_);
+    stopProcessing_ = true;
+    queue_.clearPending();
+  }
+#else
   stopProcessing_ = true;
+#endif
   cond_var_.notify_all();
 }
 
@@ -134,6 +152,9 @@ void PacketsThreadPool::processPacket(size_t worker_id) {
 
     // Once packet handler is done with processing, update priority queue dependencies
     queue_.updateDependenciesFinish(packet->second, queue_mutex_, cond_var_);
+#ifdef RUSTAXA_ENABLE
+    packet.reset();
+#endif
   }
 }
 

@@ -61,8 +61,8 @@ pub(super) fn decode_single_wrapped_packet(packet_rlp: &[u8]) -> Result<Vec<u8>>
     Ok(packet.at(0)?.as_raw().to_vec())
 }
 
-fn pillar_vote_packet_context(
-    request: &NetworkConsensusPacketRequest,
+fn pillar_vote_packet_context<P>(
+    request: &NetworkConsensusPacketRequest<P>,
 ) -> NetworkPillarVoteIngressContext {
     NetworkPillarVoteIngressContext {
         transport_lane: request.transport_lane,
@@ -119,13 +119,15 @@ impl ConsensusNetworkService {
     }
 
     /// Decodes and admits one complete canonical pillar-vote packet.
+    /// The report carries the original packet bytes when admission accepts the vote.
     pub fn ingest_pillar_vote_packet(
         &self,
         pbft: &crate::PbftService,
         final_chain: &FinalChain,
-        request: NetworkConsensusPacketRequest,
+        request: NetworkConsensusPacketRequest<impl AsRef<[u8]>>,
     ) -> Result<NetworkVotePacketReport> {
-        let vote_rlp = decode_single_wrapped_packet(&request.packet_rlp)
+        let packet_rlp = request.packet_rlp.as_ref();
+        let vote_rlp = decode_single_wrapped_packet(packet_rlp)
             .context("NETWORK_PILLAR_VOTE_PACKET_MALFORMED")?;
         let outcomes = self.ingest_and_admit_pillar_vote_bundle(
             pbft,
@@ -133,7 +135,11 @@ impl ConsensusNetworkService {
             pillar_vote_packet_context(&request),
             vec![vote_rlp],
         )?;
-        Ok(NetworkVotePacketReport::from_pillar(outcomes))
+        let mut report = NetworkVotePacketReport::from_pillar(outcomes);
+        if report.accepted_count != 0 {
+            report.egress_payload_bytes = packet_rlp.to_vec();
+        }
+        Ok(report)
     }
 
     /// Decodes and admits one complete canonical optimized pillar-votes bundle packet.
@@ -141,9 +147,9 @@ impl ConsensusNetworkService {
         &self,
         pbft: &crate::PbftService,
         final_chain: &FinalChain,
-        request: NetworkConsensusPacketRequest,
+        request: NetworkConsensusPacketRequest<impl AsRef<[u8]>>,
     ) -> Result<NetworkVotePacketReport> {
-        let bundle_rlp = decode_single_wrapped_packet(&request.packet_rlp)
+        let bundle_rlp = decode_single_wrapped_packet(request.packet_rlp.as_ref())
             .context("NETWORK_PILLAR_VOTES_BUNDLE_PACKET_MALFORMED")?;
         let votes = decode_optimized_pillar_votes_bundle_rlp(&bundle_rlp)
             .context("NETWORK_PILLAR_VOTES_BUNDLE_PACKET_MALFORMED")?

@@ -42,13 +42,17 @@ pub(super) struct NextVotesNetworkChunk {
     pub(super) payload_bytes: Vec<u8>,
 }
 
-/// Canonical get-next-votes packet ingress with exact transport identity.
+/// Get-next-votes ingress with borrowed packet bytes and exact transport identity.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct NetworkPbftNextVotesBundlePacketRequest {
+pub struct NetworkPbftNextVotesBundlePacketRequest<'a> {
+    /// Tarcap version that owns physical sends.
     pub transport_lane: u32,
+    /// Peer that sent the request.
     pub peer_id: [u8; 64],
+    /// Packet identity used to correlate resulting effects.
     pub source_payload_id: u64,
-    pub packet_rlp: Vec<u8>,
+    /// Encoded request bytes. Ingress checks the canonical RLP form.
+    pub packet_rlp: &'a [u8],
 }
 
 pub(super) fn next_votes_request_rejection(
@@ -271,9 +275,9 @@ impl ConsensusNetworkService {
     /// Malformed peer bytes produce a typed zero-effect decision.
     pub fn ingest_pbft_next_votes_bundle_packet_request(
         &self,
-        request: NetworkPbftNextVotesBundlePacketRequest,
+        request: NetworkPbftNextVotesBundlePacketRequest<'_>,
     ) -> Result<NetworkIngressDecision> {
-        let (peer_period, peer_round) = match decode_get_next_votes_packet(&request.packet_rlp) {
+        let (peer_period, peer_round) = match decode_get_next_votes_packet(request.packet_rlp) {
             Ok(decoded) => decoded,
             Err(_) => {
                 return Ok(local_network_decision(

@@ -3,9 +3,9 @@
 use super::*;
 
 impl ConsensusNetworkApi {
-    pub(super) fn reject_invalid_pbft_sync_request(
+    pub(super) fn reject_invalid_pbft_sync_request<P>(
         &mut self,
-        request: &NetworkGetPbftSyncRequest,
+        request: &NetworkGetPbftSyncRequest<P>,
         height_to_sync: u64,
         status: u8,
         error_code: &str,
@@ -56,9 +56,9 @@ impl ConsensusNetworkApi {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn enqueue_pbft_sync_egress_effects(
+    pub(super) fn enqueue_pbft_sync_egress_effects<P>(
         &mut self,
-        request: NetworkGetPbftSyncRequest,
+        request: NetworkGetPbftSyncRequest<P>,
         height_to_sync: u64,
         sync_payloads: Vec<Vec<u8>>,
         proposal_payloads: Vec<Vec<u8>>,

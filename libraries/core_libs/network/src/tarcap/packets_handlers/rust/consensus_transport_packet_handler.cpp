@@ -2,6 +2,7 @@
 
 #include <stdexcept>
 
+#include "libp2p/Session.h"
 #include "network/tarcap/packets/latest/get_pbft_sync_packet.hpp"
 #include "network/tarcap/taraxa_peer.hpp"
 
@@ -139,7 +140,7 @@ void RustConsensusTransportPacketHandler::startSyncingPbft() {
                                             kNetworkPbftSyncStopReasonTransportFailed);
 }
 
-bool RustConsensusTransportPacketHandler::syncPeerPbft(PbftPeriod request_period) {
+bool RustConsensusTransportPacketHandler::syncPeerPbft(PbftPeriod request_period, std::optional<uint64_t> session_id) {
   const auto sync = rust_consensus_network_api_->pbftSyncStatus(monotonicMilliseconds());
   if (!sync.active || !sync.has_peer) {
     LOG(log_er_) << "Unable to send GetPbftSyncPacket. No syncing peer set.";
@@ -151,11 +152,14 @@ bool RustConsensusTransportPacketHandler::syncPeerPbft(PbftPeriod request_period
     LOG(log_wr_) << "Unable to send GetPbftSyncPacket for period " << request_period;
     return false;
   }
-  return sealAndSend(syncing_peer->getId(), SubprotocolPacketType::kGetPbftSyncPacket,
-                     encodePacketRlp(GetPbftSyncPacket{request_period}));
+  auto encoded = encodePacketRlp(GetPbftSyncPacket{request_period});
+  return session_id ? sendToSession(syncing_peer->getId(), *session_id, SubprotocolPacketType::kGetPbftSyncPacket,
+                                    std::move(encoded))
+                    : sealAndSend(syncing_peer->getId(), SubprotocolPacketType::kGetPbftSyncPacket, std::move(encoded));
 }
 
-void RustConsensusTransportPacketHandler::requestPendingDagBlocks(std::shared_ptr<TaraxaPeer> peer) {
+void RustConsensusTransportPacketHandler::requestPendingDagBlocks(std::shared_ptr<TaraxaPeer> peer,
+                                                                  std::optional<uint64_t> session_id) {
   std::vector<network::ConsensusPeerCandidate> candidates;
   if (peer) {
     candidates.push_back(toPeerCandidate(peer));
@@ -170,17 +174,21 @@ void RustConsensusTransportPacketHandler::requestPendingDagBlocks(std::shared_pt
 
   const auto outcome = rust_consensus_network_api_->requestPendingDagBlocks(
       kPendingDagTransportLane, consensus_status_().syncing_period, candidates,
-      network::PendingDagBlocksExecutor{[this](const auto& peer_id, const auto& payload, uint64_t period) {
+      network::PendingDagBlocksExecutor{[this, peer, session_id](const auto& peer_id, const auto& payload,
+                                                                 uint64_t period) {
         const auto target =
             peers_state_->getPeer(dev::p2p::NodeID(peer_id.data(), dev::p2p::NodeID::ConstructFromPointer));
-        if (!target) {
+        if (!target || (session_id && target != peer)) {
           return false;
         }
         if (!target->reserveDagSyncRequest(period)) {
           return false;
         }
-        const auto sent = sealAndSend(target->getId(), SubprotocolPacketType::kGetDagSyncPacket,
-                                      dev::bytes(payload.begin(), payload.end()));
+        auto encoded = dev::bytes(payload.begin(), payload.end());
+        const auto sent =
+            session_id ? sendToSession(target->getId(), *session_id, SubprotocolPacketType::kGetDagSyncPacket,
+                                       std::move(encoded))
+                       : sealAndSend(target->getId(), SubprotocolPacketType::kGetDagSyncPacket, std::move(encoded));
         if (!sent) {
           target->completeDagSyncRequest(period);
         }
@@ -191,13 +199,39 @@ void RustConsensusTransportPacketHandler::requestPendingDagBlocks(std::shared_pt
   }
 }
 
-network::ConsensusTransportExecutor RustConsensusTransportPacketHandler::consensusTransportExecutor() {
-  return {[this](const network::ConsensusTransportEffect& effect) -> network::ConsensusTransportExecutionResult {
+bool RustConsensusTransportPacketHandler::sendToSession(const dev::p2p::NodeID& node_id, uint64_t session_id,
+                                                        SubprotocolPacketType packet_type, dev::bytes&& payload) {
+  const auto connection = peers_state_->readySessionConnection(node_id, session_id);
+  if (!connection) {
+    return false;
+  }
+  const auto begin = std::chrono::steady_clock::now();
+  const auto size = payload.size();
+  const auto record_stats = kConf.network.ddos_protection.log_packets_stats;
+  connection->send(TARAXA_CAPABILITY_NAME, packet_type, std::move(payload),
+                   [stats = packets_stats_, record_stats, begin, size, node_id, packet_type] {
+                     if (record_stats) {
+                       const auto elapsed = std::chrono::duration_cast<std::chrono::microseconds>(
+                           std::chrono::steady_clock::now() - begin);
+                       stats->addSentPacket(convertPacketTypeToString(packet_type), node_id,
+                                            PacketStats{1, size, elapsed, std::chrono::microseconds{0}});
+                     }
+                   });
+  return true;
+}
+
+network::ConsensusTransportExecutor RustConsensusTransportPacketHandler::consensusTransportExecutor(
+    std::shared_ptr<TaraxaPeer> source, uint64_t session_id) {
+  return {[this, source = std::move(source),
+           session_id](const network::ConsensusTransportEffect& effect) -> network::ConsensusTransportExecutionResult {
     try {
       const auto peer_id = dev::p2p::NodeID(effect.peer_id.data(), dev::p2p::NodeID::ConstructFromPointer);
+      if (source && peer_id != source->getId()) {
+        return {false, "Effect outside its request session"};
+      }
       if (effect.kind == kEffectRequestSync && effect.sync_kind == kSyncPbftChain) {
         const auto peer = peers_state_->getPeer(peer_id);
-        if (!peer) {
+        if (!peer || (source && peer != source)) {
           throw std::runtime_error("PBFT sync target peer disconnected");
         }
         const auto consensus_status = consensus_status_();
@@ -213,13 +247,15 @@ network::ConsensusTransportExecutor RustConsensusTransportPacketHandler::consens
             [this](uint64_t generation, const std::array<uint8_t, 64>& selected_peer, uint8_t reason) {
               return rust_consensus_network_api_->stopPbftSync(generation, selected_peer, reason);
             },
-            {[this, peer, peer_id](const network::ConsensusTransportEffect& request_effect) {
+            {[this, peer, peer_id, source, session_id](const network::ConsensusTransportEffect& request_effect) {
               if (peer->dagSyncingAllowed()) {
                 peer->peer_dag_synced_ = false;
               }
+              auto encoded = dev::bytes(request_effect.payload_bytes.begin(), request_effect.payload_bytes.end());
               const auto sent =
-                  sealAndSend(peer_id, SubprotocolPacketType::kGetPbftSyncPacket,
-                              dev::bytes(request_effect.payload_bytes.begin(), request_effect.payload_bytes.end()));
+                  source ? sendToSession(peer_id, session_id, SubprotocolPacketType::kGetPbftSyncPacket,
+                                         std::move(encoded))
+                         : sealAndSend(peer_id, SubprotocolPacketType::kGetPbftSyncPacket, std::move(encoded));
               return network::ConsensusTransportExecutionResult{sent, sent ? "" : "PBFT sync request transport failed"};
             }});
         if (!execution.success) {
@@ -227,13 +263,17 @@ network::ConsensusTransportExecutor RustConsensusTransportPacketHandler::consens
                                                                 : execution.diagnostic);
         }
       } else if (effect.kind == kEffectRequestSync && effect.sync_kind == kSyncPbftNextVotes) {
-        if (effect.payload_bytes.empty() ||
-            !sealAndSend(peer_id, SubprotocolPacketType::kGetNextVotesSyncPacket,
-                         dev::bytes(effect.payload_bytes.begin(), effect.payload_bytes.end()))) {
+        auto encoded = dev::bytes(effect.payload_bytes.begin(), effect.payload_bytes.end());
+        const auto sent =
+            !encoded.empty() &&
+            (source ? sendToSession(peer_id, session_id, SubprotocolPacketType::kGetNextVotesSyncPacket,
+                                    std::move(encoded))
+                    : sealAndSend(peer_id, SubprotocolPacketType::kGetNextVotesSyncPacket, std::move(encoded)));
+        if (!sent) {
           throw std::runtime_error("PBFT next-votes sync request transport failed");
         }
       } else if (effect.kind == kEffectMarkPeerKnown) {
-        if (const auto peer = peers_state_->getPeer(peer_id); peer) {
+        if (const auto peer = peers_state_->getPeer(peer_id); peer && (!source || source == peer)) {
           if (effect.object_kind == kObjectPbftVote) {
             peer->markPbftVoteAsKnown(vote_hash_t(effect.object_hash.data(), vote_hash_t::ConstructFromPointer));
           } else if (effect.object_kind == kObjectPbftBlock) {
@@ -249,16 +289,29 @@ network::ConsensusTransportExecutor RustConsensusTransportPacketHandler::consens
           }
         }
       } else if (effect.kind == kEffectDisconnectPeer) {
-        disconnect(peer_id, dev::p2p::UserReason);
+        if (source) {
+          if (!peers_state_->disconnectSession(peer_id, session_id, dev::p2p::UserReason, false)) {
+            return {false, "Disconnect session is obsolete"};
+          }
+        } else {
+          disconnect(peer_id, dev::p2p::UserReason);
+        }
       } else if (effect.kind == kEffectReportPeer) {
-        peers_state_->set_peer_malicious(peer_id);
+        if (source) {
+          if (!peers_state_->markSessionMalicious(peer_id, session_id)) {
+            return {false, "Report session is obsolete"};
+          }
+        } else {
+          peers_state_->set_peer_malicious(peer_id);
+        }
         LOG(log_wr_) << "Native consensus network reported peer " << peer_id << ", reason "
                      << static_cast<uint32_t>(effect.reason_code);
       } else if (effect.kind == kEffectSendPacket) {
         const auto packet_type = static_cast<SubprotocolPacketType>(effect.packet_kind);
         const auto send = [&] {
-          return sealAndSend(peer_id, packet_type,
-                             dev::bytes(effect.payload_bytes.begin(), effect.payload_bytes.end()));
+          auto encoded = dev::bytes(effect.payload_bytes.begin(), effect.payload_bytes.end());
+          return source ? sendToSession(peer_id, session_id, packet_type, std::move(encoded))
+                        : sealAndSend(peer_id, packet_type, std::move(encoded));
         };
         if (effect.packet_kind == kPacketDagBlock) {
           const auto peer = peers_state_->getPeer(peer_id);
@@ -327,24 +380,29 @@ network::ConsensusPacketOutcome RustConsensusTransportPacketHandler::routeConsen
   return outcome;
 }
 
-network::ConsensusPacketRequest RustConsensusTransportPacketHandler::consensusPacketRequest(
-    const threadpool::PacketData& packet_data, const std::shared_ptr<TaraxaPeer>& peer, uint32_t transport_lane,
-    bool validate_max_round_step) const {
+std::optional<network::ConsensusPacketOutcome> RustConsensusTransportPacketHandler::ingestVotePacket(
+    const threadpool::PacketData& packet_data, const std::shared_ptr<TaraxaPeer>& peer, bool validate_max_round_step) {
+  if (!packet_data.retained_ingress_) {
+    throw std::logic_error("Vote packet arrived without a Rust payload");
+  }
+  auto& packet = *packet_data.retained_ingress_;
   const auto status = consensus_status_ ? consensus_status_() : network::ConsensusLiveStatus{};
-  return {transport_lane,
-          peer->getId().asArray(),
-          peer->pbft_chain_size_.load(),
-          packet_data.id_,
-          packet_data.rlp_.data().toBytes(),
-          status.period,
-          status.round,
-          status.step,
-          kConf.network.ddos_protection.vote_accepting_periods,
-          kConf.network.ddos_protection.vote_accepting_rounds,
-          kConf.network.ddos_protection.vote_accepting_steps,
-          validate_max_round_step,
-          true,
-          true};
+  const network::VotePacketFacts facts{peer->pbft_chain_size_.load(),
+                                       status.period,
+                                       status.round,
+                                       status.step,
+                                       kConf.network.ddos_protection.vote_accepting_periods,
+                                       kConf.network.ddos_protection.vote_accepting_rounds,
+                                       kConf.network.ddos_protection.vote_accepting_steps,
+                                       validate_max_round_step,
+                                       true,
+                                       true};
+  const auto source_is_current = [&] {
+    return peers_state_->packetSessionPeer(peer->getId(), packet.session_id, packet_data.type_) == peer;
+  };
+  return rust_consensus_network_api_->ingestVotePacket(packet, static_cast<uint8_t>(packet_data.type_), facts,
+                                                               kConf, source_is_current,
+                                                               consensusTransportExecutor(peer, packet.session_id));
 }
 
 }  // namespace taraxa::network::tarcap

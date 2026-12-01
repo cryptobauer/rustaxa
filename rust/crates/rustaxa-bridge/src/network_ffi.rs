@@ -6,14 +6,38 @@ use crate::network::create_consensus_network_api;
 
 #[cxx::bridge(namespace = "rustaxa")]
 pub mod declarations {
+    extern "Rust" {
+        type BridgeIngressPacket;
+
+        /// Copies the lent payload if its packet store has capacity.
+        fn retain_ingress_packet(
+            network: &BridgeConsensusNetworkApi,
+            transport_lane: u32,
+            packet_type: u8,
+            peer_id: [u8; 64],
+            session_id: u64,
+            packet_rlp: &[u8],
+        ) -> Result<Box<BridgeIngressPacket>>;
+        /// Distinguishes success, temporary store pressure, and invalid control length.
+        fn retention_status(self: &BridgeIngressPacket) -> NetworkPacketRetention;
+        /// Assigns the scheduler ID and returns ownership to the queue.
+        fn set_ingress_packet_id(packet: &mut BridgeIngressPacket, source_payload_id: u64);
+    }
+
     unsafe extern "C++" {
         include!("rustaxa-bridge/src/application_ffi.rs.h");
         type BridgeConsensusApplication = crate::ffi::BridgeConsensusApplication;
         type DagHash = crate::application_ffi::declarations::DagHash;
         type PublicTransactionSubmissionReport =
             crate::application_ffi::declarations::PublicTransactionSubmissionReport;
-        type NetworkTransactionPacketRequest =
-            crate::application_ffi::declarations::NetworkTransactionPacketRequest;
+    }
+
+    /// Admission to the packet store and the DAG ordering fields, when present.
+    struct NetworkPacketRetention {
+        status: u8,
+        dag_order_found: bool,
+        dag_level: u64,
+        dag_signature: [u8; 65],
     }
 
     /// Transport operation selected by Rust consensus.
@@ -68,13 +92,9 @@ pub mod declarations {
         error_code: String,
     }
 
-    /// Complete canonical vote-family packet plus compact live ingress policy.
-    struct NetworkConsensusPacketRequest {
-        transport_lane: u32,
-        peer_id: [u8; 64],
+    /// Live ingress policy for a retained vote-family packet.
+    struct NetworkVotePacketFacts {
         peer_pbft_chain_size: u64,
-        source_payload_id: u64,
-        packet_rlp: Vec<u8>,
         current_period: u64,
         current_round: u64,
         current_step: u64,
@@ -84,14 +104,6 @@ pub mod declarations {
         validate_max_round_step: bool,
         can_request_pbft_sync: bool,
         can_request_next_votes_sync: bool,
-    }
-
-    /// Operation-specific canonical get-PBFT-sync ingress request.
-    struct NetworkGetPbftSyncRequest {
-        tarcap_version: u32,
-        peer_id: [u8; 64],
-        request_rlp: Vec<u8>,
-        source_payload_id: u64,
     }
 
     /// One transaction member admitted from a canonical network packet.
@@ -106,15 +118,6 @@ pub mod declarations {
         decision: NetworkIngressDecision,
         transactions: Vec<NetworkTransactionPacketMemberReport>,
         extra_transaction_hashes: Vec<DagHash>,
-    }
-
-    /// Canonical get-DAG-sync ingress plus transport rate-limit fact.
-    struct NetworkGetDagSyncRequest {
-        transport_lane: u32,
-        peer_id: [u8; 64],
-        source_payload_id: u64,
-        request_allowed: bool,
-        request_rlp: Vec<u8>,
     }
 
     /// Canonical input for one bounded native egress preparation.
@@ -152,10 +155,6 @@ pub mod declarations {
     }
 
     struct NetworkDagPacketRequest {
-        transport_lane: u32,
-        peer_id: [u8; 64],
-        source_payload_id: u64,
-        packet_rlp: Vec<u8>,
         rebroadcast: bool,
         peer_dag_synced: bool,
         dag_sync_allowed: bool,
@@ -218,10 +217,8 @@ pub mod declarations {
         slashing_transactions: Vec<SlashingTransactionEffect>,
     }
 
-    /// Complete canonical status ingress plus mutable local follow-up facts.
+    /// Mutable local follow-up facts for a retained status packet.
     struct NetworkStatusPacketRequest {
-        peer_id: [u8; 64],
-        packet_rlp: Vec<u8>,
         source_peer_ready: bool,
         local_pbft_synced_period: u64,
         local_pbft_period: u64,
@@ -314,14 +311,6 @@ pub mod declarations {
         packet_rlp: Vec<u8>,
     }
 
-    /// Complete canonical request packet with transport correlation.
-    struct NetworkCanonicalRequestPacket {
-        transport_lane: u32,
-        peer_id: [u8; 64],
-        source_payload_id: u64,
-        packet_rlp: Vec<u8>,
-    }
-
     /// Exact native lifecycle command. Kinds 0-4 consume source/time/generation/
     /// peer/reason fields; completion kind 5 consumes queue size, and continuation
     /// kinds 6-7 consume period/level plus retry count/delay facts.
@@ -330,6 +319,7 @@ pub mod declarations {
         now_ms: u64,
         generation: u64,
         peer_id: [u8; 64],
+        peer_session_id: u64,
         source: u8,
         reason: u8,
         sync_queue_size: u64,
@@ -407,44 +397,31 @@ pub mod declarations {
             self: &BridgeConsensusNetworkApi,
             results: Vec<NetworkEffectResult>,
         ) -> Result<NetworkEffectAck>;
-        pub fn consensus_network_ingest_pbft_vote_packet(
+        pub fn consensus_network_ingest_vote_packet(
             self: &BridgeConsensusNetworkApi,
-            request: NetworkConsensusPacketRequest,
+            packet: Box<BridgeIngressPacket>,
+            current_session_id: u64,
+            packet_type: u8,
+            facts: NetworkVotePacketFacts,
             slashing_submitters: Vec<SlashingSubmitterIdentity>,
         ) -> Result<NetworkVotePacketReport>;
-        pub fn consensus_network_ingest_pbft_votes_bundle_packet(
+        pub fn consensus_network_ingest_vote_bundle_request(
             self: &BridgeConsensusNetworkApi,
-            request: NetworkConsensusPacketRequest,
-            slashing_submitters: Vec<SlashingSubmitterIdentity>,
-        ) -> Result<NetworkVotePacketReport>;
-        pub fn consensus_network_ingest_pillar_vote_packet(
-            self: &BridgeConsensusNetworkApi,
-            request: NetworkConsensusPacketRequest,
-        ) -> Result<NetworkVotePacketReport>;
-        pub fn consensus_network_ingest_pillar_votes_bundle_packet(
-            self: &BridgeConsensusNetworkApi,
-            request: NetworkConsensusPacketRequest,
-        ) -> Result<NetworkVotePacketReport>;
-        pub fn consensus_network_ingest_pbft_next_votes_bundle_request(
-            self: &BridgeConsensusNetworkApi,
-            request: NetworkCanonicalRequestPacket,
+            packet: Box<BridgeIngressPacket>,
+            current_session_id: u64,
+            packet_type: u8,
         ) -> Result<NetworkIngressDecision>;
-        pub fn consensus_network_ingest_pillar_votes_bundle_request(
+        pub fn consensus_network_serve_sync_request(
             self: &BridgeConsensusNetworkApi,
-            request: NetworkCanonicalRequestPacket,
-        ) -> Result<NetworkIngressDecision>;
-        pub fn consensus_network_ingest_get_pbft_sync_request(
-            self: &BridgeConsensusNetworkApi,
-            request: NetworkGetPbftSyncRequest,
+            packet: Box<BridgeIngressPacket>,
+            current_session_id: u64,
+            packet_type: u8,
+            request_allowed: bool,
         ) -> Result<NetworkIngressDecision>;
         pub fn consensus_network_ingest_pbft_blocks_bundle(
             self: &BridgeConsensusNetworkApi,
-            packet_rlp: Vec<u8>,
-            source_payload_id: u64,
-        ) -> Result<NetworkIngressDecision>;
-        pub fn consensus_network_ingest_get_dag_sync_request(
-            self: &BridgeConsensusNetworkApi,
-            request: NetworkGetDagSyncRequest,
+            packet: Box<BridgeIngressPacket>,
+            current_session_id: u64,
         ) -> Result<NetworkIngressDecision>;
         pub fn consensus_network_prepare_egress(
             self: &BridgeConsensusNetworkApi,
@@ -466,6 +443,8 @@ pub mod declarations {
         pub fn consensus_network_ingest_status_packet(
             self: &BridgeConsensusNetworkApi,
             request: NetworkStatusPacketRequest,
+            packet: Box<BridgeIngressPacket>,
+            current_session_id: u64,
         ) -> Result<NetworkStatusPacketReport>;
         pub fn consensus_network_build_status_packet(
             self: &BridgeConsensusNetworkApi,
@@ -483,9 +462,8 @@ pub mod declarations {
         ) -> Result<NetworkIngressDecision>;
         pub fn consensus_network_begin_pbft_sync_ingress(
             self: &BridgeConsensusNetworkApi,
-            packet_rlp: &[u8],
-            source_payload_id: u64,
-            source_peer_id: [u8; 64],
+            packet: Box<BridgeIngressPacket>,
+            current_session_id: u64,
             sync_generation: u64,
             slashing_submitters: Vec<SlashingSubmitterIdentity>,
         ) -> Result<PbftSyncIngressStep>;
@@ -510,9 +488,21 @@ pub mod declarations {
             transaction_rlp: Vec<u8>,
         ) -> Result<PublicTransactionSubmissionReport>;
         /// Returns admission results for a canonical transaction packet.
+        pub fn consensus_network_ingest_dag_block_packet(
+            network: &BridgeConsensusNetworkApi,
+            request: NetworkDagPacketRequest,
+            packet: Box<BridgeIngressPacket>,
+            current_session_id: u64,
+        ) -> Result<NetworkDagBlockIngressReport>;
+        pub fn consensus_network_ingest_dag_sync_packet(
+            network: &BridgeConsensusNetworkApi,
+            packet: Box<BridgeIngressPacket>,
+            current_session_id: u64,
+        ) -> Result<NetworkDagSyncIngressReport>;
         pub fn consensus_network_ingest_transaction_packet(
             network: &BridgeConsensusNetworkApi,
-            request: NetworkTransactionPacketRequest,
+            packet: Box<BridgeIngressPacket>,
+            current_session_id: u64,
         ) -> Result<NetworkTransactionPacketReport>;
     }
 }
