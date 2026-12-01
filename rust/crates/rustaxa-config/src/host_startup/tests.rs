@@ -141,8 +141,7 @@ fn cargo_rejects_explicit_light_without_writes_or_removals() {
     std::fs::create_dir_all(&net).unwrap();
     std::fs::write(db.join("sentinel"), b"store").unwrap();
     std::fs::write(net.join("sentinel"), b"peers").unwrap();
-    let template =
-        crate::presets::node_template(crate::presets::named_chain("devnet").unwrap());
+    let template = crate::presets::node_template(crate::presets::named_chain("devnet").unwrap());
     let run = |options: &[&str]| {
         let mut words = vec![
             "--command=config".into(),
@@ -188,8 +187,7 @@ fn cargo_accepts_disabled_light_settings_without_activating_a_plugin() {
     let genesis = directory.path().join("genesis.json");
     let wallet = directory.path().join("wallet.json");
     let data = directory.path().join("data");
-    let template =
-        crate::presets::node_template(crate::presets::named_chain("devnet").unwrap());
+    let template = crate::presets::node_template(crate::presets::named_chain("devnet").unwrap());
     std::fs::write(&config, format!("is_light_node = false\n{template}")).unwrap();
     let mut words = [
         format!("--config={}", config.display()),

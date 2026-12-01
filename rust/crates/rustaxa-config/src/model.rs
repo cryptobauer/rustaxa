@@ -243,6 +243,8 @@ pub struct PbftServiceConfig {
     pub max_exponential_lambda_ms: u64,
     pub max_steps: u64,
     pub deadline_ms: u64,
+    pub block_propagation_min_ms: u32,
+    pub block_propagation_max_ms: u32,
     pub polling_interval_ms: u64,
     pub report_malicious_behaviour: bool,
     pub magnolia_activation_period: u64,
