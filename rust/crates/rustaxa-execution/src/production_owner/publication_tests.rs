@@ -1,13 +1,6 @@
 //! Exercises certified publication and recovery in the production owner.
 
-mod app;
 mod database_images;
-
-pub use app::{
-    check_app_interrupted_recovery, check_app_reproposal, check_app_restart_images,
-    check_app_scheduled_pillar_vote, interrupt_app_publication, retain_app_certificate,
-    seed_app_predecessor,
-};
 
 pub(super) use database_images::save_image;
 use database_images::{images, raw_images};

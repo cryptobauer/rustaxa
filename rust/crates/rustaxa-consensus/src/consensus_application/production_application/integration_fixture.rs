@@ -12,54 +12,6 @@ pub use setup::{
 };
 
 impl BoundConsensusApplication {
-    /// Retains a signed scheduler fixture without marking it valid.
-    pub fn integration_retain_unqualified_proposal(&self, block_rlp: &[u8]) -> Result<()> {
-        let _action = self.source.mutation()?;
-        ensure!(
-            self.core
-                .pbft
-                .publish_proposed_block_effect(block_rlp.to_vec())?,
-            "PRODUCTION_TEST_PROPOSAL_NOT_NEW"
-        );
-        Ok(())
-    }
-
-    /// Reads the current real vote bundle and its owner generation for a race test.
-    pub fn integration_scheduler_certificate(
-        &self,
-        block_rlp: &[u8],
-    ) -> Result<(
-        u64,
-        u64,
-        u64,
-        Vec<crate::pbft_vote_payload::PbftVotePayloadRecord>,
-    )> {
-        let action = self.source.read()?;
-        let live = self.core.pbft.manager_snapshot();
-        let candidate = rustaxa_types::pbft::PbftBlockLink::try_from(
-            rustaxa_types::codec::rlp::pbft::SignedPbftBlockRlp::new(block_rlp),
-        )?;
-        let certificate = self
-            .core
-            .pbft
-            .verified_votes_get_two_t_plus_one_voted_block_payloads(
-                live.period,
-                live.round,
-                crate::verified_votes::TwoTPlusOneVotedBlockType::CertVotedBlock,
-            )?
-            .context("PRODUCTION_TEST_SCHEDULER_CERTIFICATE_MISSING")?;
-        ensure!(
-            candidate.period == live.period && certificate.block_hash == candidate.block_hash,
-            "PRODUCTION_TEST_SCHEDULER_CERTIFICATE_MISMATCH"
-        );
-        Ok((
-            live.period,
-            live.round,
-            action.generation,
-            certificate.votes,
-        ))
-    }
-
     /// Admits remote test inputs through the real native certificate service.
     pub fn integration_admit_current_certificate(
         &self,
@@ -86,92 +38,6 @@ impl BoundConsensusApplication {
             "PRODUCTION_TEST_CERTIFICATE_ADMISSION: {step:?}"
         );
         Ok(())
-    }
-
-    /// Admits signed prior-round tests through the live vote service.
-    pub fn integration_admit_next_votes(&self, votes: Vec<Vec<u8>>) -> Result<()> {
-        let _action = self.source.mutation()?;
-        for vote in votes {
-            let report =
-                self.core
-                    .pbft
-                    .admit_network_verified_vote(&self.core.final_chain, &vote, &[])?;
-            ensure!(
-                report.validation.accepted && report.transaction.transition_published,
-                "PRODUCTION_TEST_NEXT_VOTE_ADMISSION"
-            );
-        }
-        Ok(())
-    }
-
-    /// Checks the exact candidate hash of the new round's durable propose vote.
-    pub fn integration_has_reproposal(&self) -> Result<bool> {
-        use crate::verified_votes::TwoTPlusOneVotedBlockType;
-        let _action = self.source.read()?;
-        let period = self.core.pbft.manager_snapshot().period;
-        let Some(previous) = self
-            .core
-            .pbft
-            .verified_votes_get_two_t_plus_one_voted_block(
-                period,
-                1,
-                TwoTPlusOneVotedBlockType::NextVotedBlock,
-            )?
-        else {
-            return Ok(false);
-        };
-        for record in self.core.pbft.verified_votes_own_vote_records()? {
-            let vote = crate::pbft_vote_validation::inspect_canonical_pbft_vote(&record.vote_rlp)?;
-            if vote.period == period && vote.round == 2 && vote.step == 1 {
-                ensure!(
-                    vote.signature_valid
-                        && vote.vote_hash == record.hash
-                        && vote.block_hash == previous.block_hash,
-                    "PRODUCTION_TEST_REPROPOSAL_IDENTITY"
-                );
-                return Ok(true);
-            }
-        }
-        Ok(false)
-    }
-
-    /// Checks the paired pillar anchor and the vote stored by the live scheduler.
-    pub fn integration_has_scheduled_pillar_vote(&self) -> Result<bool> {
-        use rustaxa_types::{PillarBlock, PillarVote};
-        let _action = self.source.read()?;
-        let bootstrap = self.core.pbft.load_pillar_startup_bootstrap()?;
-        if bootstrap.own_vote_rlp.is_empty() {
-            return Ok(false);
-        }
-        let block = PillarBlock::decode_rlp(&self.core.pbft.current_pillar_block_rlp()?)?;
-        let vote = PillarVote::decode_rlp(&bootstrap.own_vote_rlp)?;
-        let retained = self.core.pbft.pillar_verified_vote_payloads(
-            vote.period,
-            &block.hash().into(),
-            false,
-        )?;
-        ensure!(
-            retained
-                .votes
-                .iter()
-                .any(|record| record.weight > 0 && record.vote_rlp == bootstrap.own_vote_rlp),
-            "PRODUCTION_TEST_SCHEDULED_PILLAR_VOTE_NOT_ADMITTED"
-        );
-        let header = self
-            .core
-            .final_chain
-            .block_header(1_u64.into())?
-            .context("PRODUCTION_TEST_PILLAR_PARENT_HEADER")?;
-        let root = rlp::Rlp::new(&header).val_at::<ethereum_types::H256>(3)?;
-        ensure!(
-            block.period == 2
-                && block.state_root == root
-                && vote.period == 3
-                && vote.block_hash == block.hash()
-                && vote.recover_voter_address().is_some(),
-            "PRODUCTION_TEST_SCHEDULED_PILLAR_IDENTITY"
-        );
-        Ok(true)
     }
 
     /// Sets the proposed-cache input for the closed finalization route test.
@@ -261,17 +127,6 @@ impl BoundConsensusApplication {
         timestamp: u64,
     ) -> Result<(Vec<u8>, Vec<u8>, Vec<u8>)> {
         self.integration_make_candidates(transactions, secret, timestamp, false)
-    }
-
-    pub fn integration_scheduler_candidate(
-        &self,
-        transactions: &[Vec<u8>],
-        secret: [u8; 32],
-        timestamp: u64,
-    ) -> Result<Vec<u8>> {
-        Ok(self
-            .integration_make_candidates(transactions, secret, timestamp, true)?
-            .0)
     }
 
     fn integration_make_candidates(

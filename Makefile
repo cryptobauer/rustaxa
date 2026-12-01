@@ -39,5 +39,5 @@ rewrite-validate-fast: check
 check: ## Check formatting, lint the workspace and run its tests.
 	cargo fmt --manifest-path $(RUST_MANIFEST) --all --check
 	cargo clippy --manifest-path $(RUST_MANIFEST) --locked --workspace --all-targets
-	cargo test --manifest-path $(RUST_MANIFEST) --locked --workspace
+	cargo test --manifest-path $(RUST_MANIFEST) --locked --workspace --all-features
 	git diff --check $(whitespace_paths)

@@ -1,8 +1,10 @@
 //! The sole existing-chain factory and its closed operation clients.
-#[cfg(feature = "production_integration_test")]
-pub mod integration_tests;
-#[cfg(feature = "production_integration_test")]
-pub mod publication_tests;
+#[cfg(all(test, feature = "production_integration_test"))]
+mod fixture_tests;
+#[cfg(all(test, feature = "production_integration_test"))]
+mod integration_tests;
+#[cfg(all(test, feature = "production_integration_test"))]
+mod publication_tests;
 
 mod network;
 mod node_keys;
@@ -24,7 +26,7 @@ use rustaxa_storage::{
 };
 use std::path::PathBuf;
 use std::sync::{Arc, RwLock};
-#[cfg(feature = "production_integration_test")]
+#[cfg(all(test, feature = "production_integration_test"))]
 use tiny_keccak::{Hasher, Keccak};
 
 pub struct ProductionBootstrapConfig {
@@ -209,7 +211,7 @@ impl ProductionApplication {
         prepared.publish(&self.inner.application, &self.inner.publication, 0)
     }
 
-    #[cfg(feature = "production_integration_test")]
+    #[cfg(all(test, feature = "production_integration_test"))]
     pub fn integration_publish_at(
         &self,
         prepared: crate::PreparedVerifiedProductionTransition,
@@ -220,7 +222,7 @@ impl ProductionApplication {
     /// Executes an exact candidate's ordered transactions under one current
     /// owner read scope. The result has no effect or publication authority.
     /// Only a reached malformed proof produces a deterministic invalid result.
-    #[cfg(feature = "production_integration_test")]
+    #[cfg(all(test, feature = "production_integration_test"))]
     pub fn check_candidate_transactions(
         &self,
         block_rlp: &[u8],
@@ -232,7 +234,7 @@ impl ProductionApplication {
     }
 
     /// Computes a private transition. This entry cannot publish or authorize a vote.
-    #[cfg(feature = "production_integration_test")]
+    #[cfg(all(test, feature = "production_integration_test"))]
     pub fn prepare_transition(
         &self,
         block_rlp: &[u8],
@@ -245,7 +247,7 @@ impl ProductionApplication {
         )
     }
     /// Computes with an admitted current certificate. The result cannot publish.
-    #[cfg(feature = "production_integration_test")]
+    #[cfg(all(test, feature = "production_integration_test"))]
     pub fn prepare_certified_transition(
         &self,
         block_rlp: &[u8],
@@ -264,7 +266,7 @@ impl ProductionApplication {
 
     /// Prepares a verified transition for publication by the same owner.
     /// Publication rechecks the certificate and the current predecessor.
-    #[cfg(feature = "production_integration_test")]
+    #[cfg(all(test, feature = "production_integration_test"))]
     pub fn prepare_verified_certified_transition(
         &self,
         block_rlp: &[u8],
