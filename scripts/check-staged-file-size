@@ -9,7 +9,6 @@ import sys
 
 
 MAX_BYTES = 20_000
-SOURCE_EXTENSIONS = (b".rs", b".cpp", b".hpp")
 ATTRIBUTE_PATHS = (".gitattributes", ":(glob)rust/**/.gitattributes")
 ATTRIBUTE_RULE = re.compile(rb'^[ \t]*(?:"([^"\\]+)"|([^ \t"\\]+))[ \t]+(.+)$')
 
@@ -44,7 +43,7 @@ def changed_blobs(base, head):
 def oversized_blobs(entries):
     blobs = [
         (path, oid) for path, mode, oid in entries
-        if mode != b"160000" and path.startswith(b"rust/") and path.endswith(SOURCE_EXTENSIONS)
+        if mode != b"160000" and path.startswith(b"rust/") and path.endswith(b".rs")
     ]
     if not blobs:
         return []

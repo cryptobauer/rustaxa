@@ -34,8 +34,7 @@ check-staged-file-size: ## Check staged Rust workspace source blobs for the size
 audit-rust-file-size: ## Check all tracked Rust workspace source blobs for the size limit.
 	scripts/check-staged-file-size --all
 
-.PHONY: check rewrite-validate-fast
-rewrite-validate-fast: check
+.PHONY: check
 check: ## Check formatting, lint the workspace and run its tests.
 	cargo fmt --manifest-path $(RUST_MANIFEST) --all --check
 	cargo clippy --manifest-path $(RUST_MANIFEST) --locked --workspace --all-targets

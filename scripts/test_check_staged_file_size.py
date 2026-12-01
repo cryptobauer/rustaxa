@@ -49,11 +49,11 @@ class CheckStagedFileSizeTests(unittest.TestCase):
     def test_boundary_and_all_failures(self):
         self.stage("rust/src/limit.rs", LIMIT)
         self.check()
-        self.stage("rust/tests/over limit.cpp", LIMIT + 1)
-        self.stage("rust/tests/with\na newline.hpp", LIMIT + 2)
+        self.stage("rust/tests/over limit.rs", LIMIT + 1)
+        self.stage("rust/tests/with\na newline.rs", LIMIT + 2)
         errors = self.check(status=1)
-        self.assertIn("'rust/tests/over limit.cpp' has 20,001 staged bytes", errors)
-        self.assertIn("'rust/tests/with\\na newline.hpp' has 20,002 staged bytes", errors)
+        self.assertIn("'rust/tests/over limit.rs' has 20,001 staged bytes", errors)
+        self.assertIn("'rust/tests/with\\na newline.rs' has 20,002 staged bytes", errors)
         self.assertNotIn("rust/src/limit.rs", errors)
 
     def test_checks_staged_content(self):
@@ -127,7 +127,7 @@ class CheckStagedFileSizeTests(unittest.TestCase):
         base = self.commit()
         self.stage("rust/test-data/large.json", LIMIT + 1)
         self.stage("rust/Cargo.lock", LIMIT + 1)
-        self.stage("outside.cpp", LIMIT + 1)
+        self.stage("outside.rs", LIMIT + 1)
         self.check()
         head = self.commit()
         self.check("--range", base, head)

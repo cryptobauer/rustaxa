@@ -22,7 +22,7 @@ from common.util.wait import wait, Timeout
 
 # TODO check logs bloom
 # TODO check account nonces, and contract address generation (similarly to how balances are tracked in this class)
-# TODO check transaction and receipts root, eth block header hashing (use `eth_py`)
+# TODO check transaction and receipts root, eth block header hashing
 class ChainTester:
     NO_SIGNER: Optional[LocalAccount] = None
 
