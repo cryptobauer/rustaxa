@@ -11,6 +11,7 @@ use rustaxa_vdf::vrf::{
 
 use super::PbftVoteType;
 
+mod binomial;
 mod canonical;
 mod sortition;
 mod wire;

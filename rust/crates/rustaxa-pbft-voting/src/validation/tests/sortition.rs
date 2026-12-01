@@ -178,3 +178,33 @@ fn proposer_debug_omits_secret() {
     let prepared = prepare_and_validate_pbft_proposer_sortition_request(request).unwrap();
     assert!(!format!("{prepared:?}").contains(&secret));
 }
+
+fn check_native_weights(vectors: &str) {
+    for line in vectors.lines() {
+        let fields: Vec<_> = line.split_whitespace().collect();
+        let [stake, total, threshold, hash, expected] = fields.as_slice() else {
+            panic!("invalid native weight vector: {line}");
+        };
+        let probability =
+            threshold.parse::<u64>().unwrap() as f64 / total.parse::<u64>().unwrap() as f64;
+        let actual = crate::validation::sortition::binomial_weight(
+            stake.parse().unwrap(),
+            probability,
+            &hash.parse().unwrap(),
+        )
+        .unwrap();
+        assert_eq!(actual, expected.parse::<u64>().unwrap(), "{line}");
+    }
+}
+
+#[test]
+fn boost_weight_rounding_boundaries() {
+    check_native_weights(include_str!("boost_weight_boundaries.tsv"));
+}
+
+#[test]
+#[ignore = "requires an external C++ weight corpus"]
+fn external_native_weights() {
+    let source = std::env::var("PBFT_NATIVE_WEIGHT_CORPUS").expect("path to native weight corpus");
+    check_native_weights(&std::fs::read_to_string(source).unwrap());
+}

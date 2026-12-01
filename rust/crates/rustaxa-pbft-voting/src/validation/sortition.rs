@@ -352,26 +352,34 @@ fn voter_index_hash(
     keccak256(&stream.out())
 }
 
-// Link the MPFR and GMP libraries used by the reference numeric routines.
-use gmp_mpfr_sys as _;
-
-unsafe extern "C" {
-    fn rustaxa_pbft_hash_ratio(bytes: *const u8) -> f64;
-    fn rustaxa_pbft_binomial_cdf(trials: f64, probability: f64, successes: f64) -> f64;
+/// Converts the big-endian hash as the legacy 20-decimal-digit MPFR backend
+/// does. It adds 64-bit limbs from least to most significant at 68-bit
+/// precision. The maximum 256-bit integer rounds to 2^256 at that precision.
+fn hash_ratio(hash: &H256) -> f64 {
+    let mut numerator = rug::Float::new(68);
+    for (index, bytes) in hash.as_fixed_bytes().rchunks_exact(8).enumerate() {
+        let limb = u64::from_be_bytes(bytes.try_into().expect("eight-byte limb"));
+        numerator += rug::Float::with_val(68, limb) << (64 * index);
+    }
+    (numerator >> 256u32).to_f64()
 }
 
-/// Returns the first weight whose reference CDF reaches the normalized hash.
+/// Returns the first weight whose rounded binomial CDF reaches the hash.
 /// A tie belongs to the lower weight, including when the CDF rounds to one.
 pub(super) fn binomial_weight(stake: u64, probability: f64, hash: &H256) -> Result<u64> {
-    // SAFETY: the call reads exactly 32 bytes and retains no pointer.
-    let ratio = unsafe { rustaxa_pbft_hash_ratio(hash.as_bytes().as_ptr()) };
-    ensure!(ratio.is_finite(), "PBFT sortition hash conversion failed");
+    ensure!(
+        (0.0..=1.0).contains(&probability),
+        "invalid PBFT probability"
+    );
+
+    if stake == 0 {
+        return Ok(0);
+    }
+    let ratio = hash_ratio(hash);
     let (mut low, mut high) = (0, stake);
     while low < high {
         let mid = low + (high - low) / 2;
-        // SAFETY: the routine takes scalar values and returns NaN on a numeric error.
-        let cumulative =
-            unsafe { rustaxa_pbft_binomial_cdf(stake as f64, probability, mid as f64) };
+        let cumulative = super::binomial::cdf(stake as f64, probability, mid as f64);
         ensure!(cumulative.is_finite(), "PBFT binomial CDF failed");
         if ratio <= cumulative {
             high = mid;
