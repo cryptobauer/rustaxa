@@ -55,7 +55,6 @@ use rustaxa_types::{
     FinalChainGas, FinalChainRewardsConfig, GenesisAccount, GenesisDposConfig, GenesisValidator,
     StoredFinalChainBlockHeader,
 };
-use std::ops::Deref;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -374,7 +373,7 @@ impl ConsensusApplication {
     /// network-sync snapshots are read through the PBFT-owned network sibling,
     /// so public clients never receive a network-service handle.
     #[doc(hidden)]
-    pub fn consensus_query_api_for_bridge(&self) -> crate::ConsensusQueryApi {
+    pub fn query_api(&self) -> crate::ConsensusQueryApi {
         crate::ConsensusQueryApi::new_live_composed(
             Arc::clone(&self.storage),
             Arc::clone(&self.pbft),
@@ -384,37 +383,9 @@ impl ConsensusApplication {
         )
     }
 
-    /// Borrows the application-owned FinalChain for thin Rust bridge dispatch.
-    ///
-    /// This accessor is not exported through CXX. External-EVM and query
-    /// adapters may invoke exact native operations while the opaque application
-    /// root retains lifetime and construction authority.
-    #[doc(hidden)]
-    pub fn final_chain_for_bridge(&self) -> &FinalChain {
-        self.final_chain.as_ref()
-    }
-
-    /// Returns the sole application-constructed network client for thin CXX dispatch.
-    ///
-    /// The clone shares one bound native API and exposes no private sibling or
-    /// service getter. It exists only to extend the application client's
-    /// lifetime across the opaque CXX transport adapter.
-    #[doc(hidden)]
-    pub fn consensus_network_api_for_bridge(&self) -> Arc<crate::ConsensusNetworkApi> {
+    /// Clones the network client bound to this application.
+    pub fn network_api(&self) -> Arc<crate::ConsensusNetworkApi> {
         Arc::clone(&self.network_api)
-    }
-}
-
-/// Temporary Rust-only PBFT dispatch compatibility for bridge migration.
-///
-/// CXX sees only the opaque application root and cannot retrieve or construct
-/// the PBFT owner. This implementation disappears as the remaining PBFT facade
-/// calls become operation-shaped application tasks.
-impl Deref for ConsensusApplication {
-    type Target = PbftService;
-
-    fn deref(&self) -> &Self::Target {
-        self.pbft.as_ref()
     }
 }
 

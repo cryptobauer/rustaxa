@@ -138,16 +138,14 @@ impl Worker {
                 ensure!(!batch.more_available, "no ready effect in source {source}");
                 return Ok(failed);
             }
-            let results: Vec<_> = batch.effects.into_iter().map(|effect| {
-                let result = self.execute_effect(&effect, targets);
-                #[cfg(feature = "production_integration_test")]
-                eprintln!(
-                    "RUST_TRANSPORT_EFFECT lane={} source={} id={} kind={} object_kind={} object_hash={:x} dependency={} success={}",
-                    lane, source, effect.effect_id, effect.kind, effect.object_kind,
-                    ethereum_types::H256::from(effect.object_hash), effect.dependency_id, result.is_ok(),
-                );
-                to_effect_result(effect, result)
-            }).collect();
+            let results: Vec<_> = batch
+                .effects
+                .into_iter()
+                .map(|effect| {
+                    let result = self.execute_effect(&effect, targets);
+                    to_effect_result(effect, result)
+                })
+                .collect();
             let count = results.len() as u64;
             let ack = self.client.report_effect_results(results)?;
             failed += ack.failed_results;

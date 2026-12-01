@@ -45,8 +45,8 @@ fn future_vote_sync_effect_failure_stops_started_generation() {
         .unwrap()
         .bootstrap()
         .unwrap();
-    let network = application.consensus_network_api_for_bridge();
-    let query = application.consensus_query_api_for_bridge();
+    let network = application.network_api();
+    let query = application.query_api();
     let peer_id = [0x42; 64];
     let expected_payload = [0xc1, 10];
     let effect = NetworkEffect {

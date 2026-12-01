@@ -32,9 +32,7 @@ fn fixture() -> Result<Fixture> {
         config
     };
     let initial = configuration().bootstrap()?;
-    let header = initial
-        .consensus_query_api_for_bridge()
-        .final_chain_block_by_number(0)?;
+    let header = initial.query_api().final_chain_block_by_number(0)?;
     let (native, accounts) = initial
         .final_chain
         .genesis_snapshots_for_integration_test()?;

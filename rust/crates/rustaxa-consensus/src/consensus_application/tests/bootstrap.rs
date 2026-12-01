@@ -29,7 +29,7 @@ fn native_bootstrap_shares_pbft_ficus_activation_with_final_chain() {
         let mut config = bootstrap(path.clone());
         config.consensus.pbft.ficus_activation_period = activation;
         let root = config.bootstrap().expect("root bootstraps");
-        let chain = root.final_chain_for_bridge();
+        let chain = root.final_chain.as_ref();
         assert!(!chain.ficus_active_at(9_u64.into()));
         assert_eq!(chain.ficus_active_at(10_u64.into()), activation == 10);
         assert_eq!(
@@ -81,12 +81,8 @@ fn native_bootstrap_initializes_fresh_storage_and_owns_all_siblings() {
         Some(vec![1; 32])
     );
     assert_eq!(root.dag_transaction.transaction_count().unwrap(), 0);
-    assert!(std::ptr::eq(
-        root.final_chain_for_bridge(),
-        root.final_chain.as_ref()
-    ));
-    let network_api = root.consensus_network_api_for_bridge();
-    let second_network_api = root.consensus_network_api_for_bridge();
+    let network_api = root.network_api();
+    let second_network_api = root.network_api();
     assert!(Arc::ptr_eq(&network_api, &second_network_api));
 
     drop(root);
@@ -107,10 +103,11 @@ fn root_bound_query_observes_live_pbft_progress() {
     let root = bootstrap(path.clone())
         .bootstrap()
         .expect("root bootstraps");
-    let query = root.consensus_query_api_for_bridge();
+    let query = root.query_api();
 
     assert_eq!(query.pbft_progress().unwrap().finalized_period, 0);
-    root.pbft_chain_update(H256::repeat_byte(2), H256::repeat_byte(3))
+    root.pbft
+        .pbft_chain_update(H256::repeat_byte(2), H256::repeat_byte(3))
         .expect("PBFT head advances");
     let progress = query.pbft_progress().expect("live progress is readable");
     assert_eq!(progress.finalized_period, 1);

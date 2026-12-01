@@ -197,19 +197,6 @@ impl Worker {
                 transaction.submission.transaction_hash.0,
             ));
         }
-        #[cfg(feature = "production_integration_test")]
-        eprintln!(
-            "RUST_TRANSACTION_REPORT lane={} source={} status={} admitted={} effects={}",
-            source.capability_version,
-            source.packet_id,
-            report.decision.status,
-            report
-                .transactions
-                .iter()
-                .filter(|member| member.submission.accepted)
-                .count(),
-            report.decision.queued_effect_count,
-        );
         let targets = BTreeMap::from([(source.peer.node, source.peer.clone())]);
         self.drain_effects(
             source.capability_version,

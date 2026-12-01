@@ -37,9 +37,7 @@ pub fn prepare_disposable_native_fixture(
     bootstrap.final_chain.state_api_committed_period = 0;
     let genesis = bootstrap.storage_genesis_hash;
     let application = bootstrap.bootstrap()?;
-    let header = application
-        .consensus_query_api_for_bridge()
-        .final_chain_block_by_number(0)?;
+    let header = application.query_api().final_chain_block_by_number(0)?;
     ensure!(header.found, "PRODUCTION_FIXTURE_GENESIS_HEADER_MISSING");
     let (native, accounts) = application
         .final_chain

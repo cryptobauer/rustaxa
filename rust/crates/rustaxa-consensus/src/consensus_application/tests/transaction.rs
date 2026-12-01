@@ -25,7 +25,7 @@ fn public_submission_decodes_admits_observes_and_deduplicates() {
             .unwrap()
     );
     assert_eq!(
-        root.consensus_query_api_for_bridge()
+        root.query_api()
             .transaction_pool_status()
             .unwrap()
             .queue_size,
@@ -65,7 +65,7 @@ fn public_submission_failure_does_not_publish_queue_state() {
             .contains("PUBLIC_TRANSACTION_FINAL_CHAIN_SENDER_MISMATCH")
     );
     assert_eq!(
-        root.consensus_query_api_for_bridge()
+        root.query_api()
             .transaction_pool_status()
             .unwrap()
             .queue_size,
@@ -96,7 +96,7 @@ fn native_public_submission_rejects_a_stale_or_future_head_before_account_admiss
             .contains("PUBLIC_TRANSACTION_ACCOUNT_FACTS_HEAD_MISMATCH")
     );
     assert_eq!(
-        root.consensus_query_api_for_bridge()
+        root.query_api()
             .transaction_pool_status()
             .unwrap()
             .queue_size,
@@ -124,7 +124,7 @@ fn public_submission_restart_does_not_restore_ephemeral_queue() {
 
     let restarted = bootstrap(path.clone()).bootstrap().expect("root restarts");
     let status = restarted
-        .consensus_query_api_for_bridge()
+        .query_api()
         .transaction_pool_status()
         .expect("pool status");
     assert_eq!(status.queue_size, 0);
@@ -289,12 +289,7 @@ fn historical_submission_rejects_account_nonce_above_u256_before_queue_mutation(
         error.to_string(),
         "PRODUCTION_ACCOUNT_ADMISSION_WIDTH_UNAVAILABLE"
     );
-    assert_eq!(
-        root.consensus_query_api_for_bridge()
-            .transaction_pool_status()?
-            .queue_size,
-        0
-    );
+    assert_eq!(root.query_api().transaction_pool_status()?.queue_size, 0);
     drop(root);
     std::fs::remove_dir_all(path)?;
     Ok(())

@@ -372,7 +372,7 @@ impl BoundConsensusApplication {
             core.pbft.persist_prepared_startup_step()?;
             crate::consensus_application_startup::complete_consensus_startup(&core.pbft)?;
         }
-        let query = core.consensus_query_api_for_bridge();
+        let query = core.query_api();
         ensure!(
             core.composition.is_bound_to(&source)
                 && core.runtime.is_bound_to_scope(&source)
