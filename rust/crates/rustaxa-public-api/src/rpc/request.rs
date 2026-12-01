@@ -51,7 +51,7 @@ fn is_integral(value: &Value) -> bool {
                 value.fract() == 0.0 && (i64::MIN as f64..u64::MAX as f64).contains(&value)
             })
         } else {
-            true
+            number.is_i64() || number.is_u64()
         }
     })
 }
