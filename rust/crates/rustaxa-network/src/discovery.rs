@@ -162,7 +162,13 @@ pub struct Discovery {
 impl Discovery {
     /// Binds discovery using the same byte-encoded static key as the TCP host.
     pub fn bind_with_key(config: DiscoveryConfig, key: [u8; 32]) -> io::Result<Self> {
-        let secret = SecretKey::from_byte_array(&key)
+        Self::bind_with_key_bytes(config, &key)
+    }
+
+    /// Binds discovery with a borrowed static key and retains the parsed key.
+    /// An invalid key returns an `InvalidInput` error.
+    pub fn bind_with_key_bytes(config: DiscoveryConfig, key: &[u8; 32]) -> io::Result<Self> {
+        let secret = SecretKey::from_byte_array(key)
             .map_err(|_| invalid_config("invalid discovery secret key"))?;
         Self::bind(config, secret)
     }

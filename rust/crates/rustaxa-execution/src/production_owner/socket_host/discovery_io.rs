@@ -33,11 +33,11 @@ impl DiscoveryIo {
         settings: ValidatorDiscovery,
         address: SocketAddr,
         chain: u64,
-        secret: [u8; 32],
+        secret: &[u8; 32],
     ) -> Result<Self> {
         let mut required = settings.trusted;
         required.extend(settings.seeds.iter().map(|seed| seed.node));
-        let mut service = Discovery::bind_with_key(
+        let mut service = Discovery::bind_with_key_bytes(
             DiscoveryConfig {
                 bind_addr: address,
                 advertised_endpoint: DiscoveryEndpoint {

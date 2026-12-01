@@ -5,6 +5,8 @@ pub mod integration_tests;
 pub mod publication_tests;
 
 mod network;
+mod node_keys;
+pub use node_keys::ProductionNodeKeys;
 mod query;
 /// Native socket host bound to the production application's protocol owners.
 pub mod socket_host;

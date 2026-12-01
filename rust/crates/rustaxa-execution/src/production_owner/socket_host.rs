@@ -33,7 +33,7 @@ use rustaxa_consensus::network::service::{
 use rustaxa_consensus::*;
 use rustaxa_network::{
     events::{NetworkEvent, PacketSource},
-    host::{HostConfig, HostEvent, PressureConfig, SocketHost, SocketShutdown},
+    host::{HostConfig, HostEvent, PressureConfig, SocketHost, SocketSettings, SocketShutdown},
     packet::PacketType,
     peers::PeerRef,
     transport::SessionInfo,
@@ -41,7 +41,9 @@ use rustaxa_network::{
 use rustaxa_types::ethereum::NodeId;
 use zeroize::Zeroizing;
 
-use super::{ProductionApplication, ProductionNetworkClient, ProductionQueryClient};
+use super::{
+    ProductionApplication, ProductionNetworkClient, ProductionNodeKeys, ProductionQueryClient,
+};
 pub use discovery_io::ValidatorDiscovery;
 pub use queries::{NetworkObservation, NetworkPeerStatus};
 
@@ -50,10 +52,11 @@ const USER_REASON: u8 = 0x10;
 const PING_INTERVAL: Duration = Duration::from_secs(30);
 const STATUS_INTERVAL: Duration = Duration::from_secs(4);
 
-/// Validator transport and timing settings. Protocol settings stay in the application.
-pub struct ProductionNetworkSettings {
-    /// Local socket configuration and static identity.
-    pub socket: HostConfig,
+/// Validator transport and timing settings. Native callers use public socket
+/// settings. Legacy callers use the socket settings with a static key.
+pub struct ProductionNetworkSettings<S = HostConfig> {
+    /// Local socket configuration.
+    pub socket: S,
     /// Interval between transaction gossip plans.
     pub transaction_interval: Duration,
     /// Delay before readmitting a peer disconnected for a malicious transaction packet.
@@ -64,7 +67,8 @@ pub struct ProductionNetworkSettings {
     pub transaction_cache_size: usize,
     /// Chain ID used to sign network-selected slashing transactions.
     pub chain_id: u64,
-    /// Ordered wallet keys used only when the native owner selects a slashing signer.
+    /// Ordered slashing keys for the legacy adapter. Native callers supply a
+    /// shared key owner through `start_with_keys` and leave this field empty.
     pub wallet_secrets: Vec<Zeroizing<[u8; 32]>>,
     /// Maximum vote period lead accepted by this host.
     pub vote_accepting_periods: u64,
@@ -108,28 +112,73 @@ impl ProductionNetworkHost {
         application: &ProductionApplication,
         settings: ProductionNetworkSettings,
     ) -> Result<Self> {
+        Self::start_inner(
+            application,
+            settings,
+            None,
+            |socket, discovery, chain_id| {
+                bind_transport(
+                    SocketSettings {
+                        listen: socket.listen,
+                        max_peers: socket.max_peers,
+                    },
+                    &socket.secret,
+                    discovery,
+                    chain_id,
+                )
+            },
+        )
+    }
+
+    /// Starts TCP and discovery with wallet zero of the consensus key owner.
+    /// Slashing uses the same owner's ordered wallets.
+    pub fn start_with_keys(
+        application: &ProductionApplication,
+        settings: ProductionNetworkSettings<SocketSettings>,
+        keys: Arc<ProductionNodeKeys>,
+    ) -> Result<Self> {
+        ensure!(
+            settings.wallet_secrets.is_empty(),
+            "native network requires a single key owner"
+        );
+        let key = keys.network_key()?;
+        Self::start_inner(
+            application,
+            settings,
+            Some(keys),
+            move |socket, discovery, chain_id| bind_transport(socket, &key, discovery, chain_id),
+        )
+    }
+
+    fn start_inner<S>(
+        application: &ProductionApplication,
+        settings: ProductionNetworkSettings<S>,
+        keys: Option<Arc<ProductionNodeKeys>>,
+        bind: impl FnOnce(
+            S,
+            Option<ValidatorDiscovery>,
+            u64,
+        ) -> Result<(SocketHost, Option<discovery_io::DiscoveryIo>)>,
+    ) -> Result<Self> {
         ensure!(
             !settings.transaction_interval.is_zero(),
             "zero transaction gossip interval"
         );
-        let network_key = settings.socket.secret;
-        let mut socket = SocketHost::bind(settings.socket)?;
+        let (mut socket, discovery) = bind(settings.socket, settings.discovery, settings.chain_id)?;
         let queue_limit = settings.pressure.queue_limit;
         socket.configure_pressure(settings.pressure);
         let shutdown = socket.shutdown_handle();
         let worker_shutdown = shutdown.clone();
         let address = socket.address();
-        let discovery = settings
-            .discovery
-            .map(|config| {
-                discovery_io::DiscoveryIo::bind(config, address, settings.chain_id, network_key)
-            })
-            .transpose()?;
         let stop = Arc::new(AtomicBool::new(false));
         let ready = Arc::new(AtomicUsize::new(0));
-        let slashing_submitters = vote_slashing::slashing_submitters(
-            settings.wallet_secrets.iter().map(|secret| &**secret),
-        )?;
+        let keys = match keys {
+            Some(keys) => keys,
+            None => Arc::new(ProductionNodeKeys::from_legacy_keys(
+                settings.wallet_secrets,
+            )?),
+        };
+        let slashing_submitters = vote_slashing::slashing_submitters(&keys);
         let observations = settings
             .public_observations
             .then(|| Arc::new(Mutex::new(queries::ObservationQueue::default())));
@@ -144,7 +193,7 @@ impl ProductionNetworkHost {
             transaction_cache_size: settings.transaction_cache_size,
             next_egress_id: 1 << 63,
             chain_id: settings.chain_id,
-            wallet_secrets: settings.wallet_secrets,
+            keys,
             slashing_submitters,
             vote_accepting_periods: settings.vote_accepting_periods,
             vote_accepting_rounds: settings.vote_accepting_rounds,
@@ -235,6 +284,19 @@ impl Drop for ProductionNetworkHost {
     }
 }
 
+fn bind_transport(
+    settings: SocketSettings,
+    key: &[u8; 32],
+    discovery: Option<ValidatorDiscovery>,
+    chain_id: u64,
+) -> Result<(SocketHost, Option<discovery_io::DiscoveryIo>)> {
+    let socket = SocketHost::bind_with_key(settings, key)?;
+    let discovery = discovery
+        .map(|config| discovery_io::DiscoveryIo::bind(config, socket.address(), chain_id, key))
+        .transpose()?;
+    Ok((socket, discovery))
+}
+
 struct Worker {
     socket: SocketHost,
     client: ProductionNetworkClient,
@@ -246,7 +308,7 @@ struct Worker {
     transaction_cache_size: usize,
     next_egress_id: u64,
     chain_id: u64,
-    wallet_secrets: Vec<Zeroizing<[u8; 32]>>,
+    keys: Arc<ProductionNodeKeys>,
     slashing_submitters: Vec<SlashingSubmitterIdentity>,
     vote_accepting_periods: u64,
     vote_accepting_rounds: u64,

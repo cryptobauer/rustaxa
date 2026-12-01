@@ -1,27 +1,18 @@
 //! Signs local transactions for native double-vote proofs.
 
 use ethereum_types::U256;
-use k256::ecdsa::SigningKey;
-use rustaxa_types::keccak256;
 
 use super::*;
 
 /// Derives public submitter addresses in configured wallet order.
-pub(super) fn slashing_submitters<'a>(
-    secrets: impl Iterator<Item = &'a [u8; 32]>,
-) -> Result<Vec<SlashingSubmitterIdentity>> {
-    secrets
+pub(super) fn slashing_submitters(keys: &ProductionNodeKeys) -> Vec<SlashingSubmitterIdentity> {
+    keys.addresses()
         .enumerate()
-        .map(|(wallet_index, secret)| {
-            let key = SigningKey::from_slice(secret).context("invalid slashing wallet key")?;
-            let public_key = key.verifying_key().to_encoded_point(false);
-            let hash = keccak256(&public_key.as_bytes()[1..]);
-            Ok(SlashingSubmitterIdentity {
-                wallet_index,
-                address: hash.0[12..].try_into().expect("address length"),
-                nonce: U256::zero(),
-                balance: U256::zero(),
-            })
+        .map(|(wallet_index, address)| SlashingSubmitterIdentity {
+            wallet_index,
+            address,
+            nonce: U256::zero(),
+            balance: U256::zero(),
         })
         .collect()
 }
@@ -37,13 +28,9 @@ impl Worker {
             effect.status == DoubleVotingProofPlanStatus::Planned,
             "slashing transaction is not executable"
         );
-        let secret = self
-            .wallet_secrets
-            .get(effect.wallet_index)
-            .context("slashing wallet index is outside the configured range")?;
-        let key = SigningKey::from_slice(secret.as_ref()).context("invalid slashing wallet key")?;
         let gas_price = U256::from_big_endian(&self.client.transaction_gas_price_bid()?);
-        let transaction_rlp = sign_slashing_transaction(effect, self.chain_id, gas_price, &key)?;
+        let transaction_rlp =
+            sign_slashing_transaction(effect, self.chain_id, gas_price, &self.keys)?;
         let report = self
             .client
             .submit_transaction_from_native_state(transaction_rlp)?;
@@ -70,15 +57,12 @@ fn sign_slashing_transaction(
     effect: &SlashingTransactionEffect,
     chain_id: u64,
     gas_price: U256,
-    key: &SigningKey,
+    keys: &ProductionNodeKeys,
 ) -> Result<Vec<u8>> {
     let digest = effect.legacy_transaction_signing_hash(chain_id, gas_price);
-    let (sig, recovery_id) = key
-        .sign_prehash_recoverable(digest.as_bytes())
+    let signature = keys
+        .sign_hash(effect.wallet_index.try_into()?, digest)
         .context("could not sign the slashing transaction")?;
-    let mut signature = [0; 65];
-    signature[..64].copy_from_slice(&sig.to_bytes());
-    signature[64] = recovery_id.to_byte();
     effect.encode_legacy_transaction(chain_id, gas_price, &signature)
 }
 
@@ -88,7 +72,7 @@ mod tests {
 
     #[test]
     fn slashing_transaction_matches_cpp_signed_bytes() {
-        let key = SigningKey::from_slice(&[0x11; 32]).unwrap();
+        let keys = ProductionNodeKeys::from_legacy_keys(vec![Zeroizing::new([0x11; 32])]).unwrap();
         let mut contract_address = [0; 20];
         contract_address[19] = 0xee;
         let effect = SlashingTransactionEffect {
@@ -122,8 +106,9 @@ mod tests {
             ),
         ];
         for (chain_id, expected) in vectors {
-            let rlp = sign_slashing_transaction(&effect, chain_id, U256::from(1_000_000_001), &key)
-                .unwrap();
+            let rlp =
+                sign_slashing_transaction(&effect, chain_id, U256::from(1_000_000_001), &keys)
+                    .unwrap();
             assert_eq!(hex::encode(rlp), expected);
         }
     }

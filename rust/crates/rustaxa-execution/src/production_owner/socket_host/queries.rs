@@ -83,6 +83,12 @@ impl ProductionNetworkHost {
     /// Reports whether the native worker is running.
     pub fn is_running(&self) -> bool {
         !self.stop.load(Ordering::Acquire)
+            && self
+                .worker
+                .lock()
+                .expect("network worker lock")
+                .as_ref()
+                .is_some_and(|worker| !worker.is_finished())
     }
 
     pub(super) fn with_worker<T>(&self, read: impl FnOnce(&mut Worker) -> Result<T>) -> Result<T> {
