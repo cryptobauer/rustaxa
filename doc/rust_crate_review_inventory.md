@@ -19,7 +19,7 @@ The first review covers storage. The remaining queue lists shared types through 
 | rustaxa-arena | 5 | Follow a value through a network handoff queue. Check slot ownership, capacity exhaustion, and when a slot can be reused. | [Reviewed](rust_arena_review.md) |
 | rustaxa-network | 23 | Follow a peer packet from transport decoding to delivery. Check framing, queue limits, disconnects, and peer cleanup. | [Reviewed](rust_network_review.md) |
 | rustaxa-bootnode | 4 | Follow a configured seed into peer discovery. Check identity persistence across restart and reuse of network discovery code. | [Reviewed](rust_bootnode_review.md) |
-| rustaxa-public-api | 58 | Follow a JSON-RPC call over HTTP and WebSocket. Check response and error parity, subscriptions, and connection cleanup. | Queued |
+| rustaxa-public-api | 58 | Follow a JSON-RPC call over HTTP and WebSocket. Check response and error parity, subscriptions, and connection cleanup. | [Reviewed](rust_public_api_review.md) |
 | rustaxad | 12 | Follow validator startup from command-line arguments to running services and shutdown. Check partial startup failures and resource cleanup. | Queued |
 | rustaxa-bridge | 18 | Follow a native query from its shim through CXX to its Rust owner and back. Check handle lifetime, presence flags, and error translation. | Queued |
 
@@ -64,3 +64,4 @@ Apply these questions to each module group. Record a finding only when a source 
 | rustaxa-arena | `0d6341c1a` | All 6 baseline files. [Handle safety, dependencies, and benchmark resource use](rust_arena_review.md) |
 | rustaxa-network | `bc60eea23` | All 24 baseline files. [Peer lifetime, discovery replies, and socket-host checks](rust_network_review.md) |
 | rustaxa-bootnode | `eb65cc53b` | All 5 baseline files. [Wallet diagnostics, seed selection, and restart](rust_bootnode_review.md) |
+| rustaxa-public-api | `06cc36022` | All 59 baseline files. [Stored receipts, RPC parameters, and GraphQL selections](rust_public_api_review.md) |

@@ -76,7 +76,7 @@ impl RpcService {
         dispatcher.register_eth_block_reads(query.clone());
         dispatcher.register_eth_account_reads(query.clone());
         dispatcher.register_eth_execution(query.clone(), settings.gas_limit);
-        dispatcher.register_eth_submission(owner.clone(), observe.clone());
+        dispatcher.register_eth_submission(owner.clone(), observe);
         dispatcher.register_eth_filters(query.clone(), Arc::clone(&filters));
         dispatcher.register_network_status(query.clone(), Some(Arc::clone(network)));
         dispatcher.register_taraxa(query.clone(), settings.taraxa);

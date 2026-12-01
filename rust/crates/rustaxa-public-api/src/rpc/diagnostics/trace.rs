@@ -7,10 +7,10 @@ use rustaxa_execution::ProductionQueryClient;
 use rustaxa_types::transaction::LegacyTransactionEnvelope;
 use serde_json::Value;
 
-use super::super::account::parameters::{json_string, number};
+use super::super::account::parameters::{field, json_string, number, word};
 use super::super::calls::parameters::bytes;
 use super::super::{Dispatcher, Error, ParameterType};
-use super::{field, internal, word};
+use super::internal;
 
 #[derive(Default)]
 struct TraceTransaction {

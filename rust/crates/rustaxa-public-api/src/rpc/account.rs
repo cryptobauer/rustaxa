@@ -2,8 +2,6 @@
 
 pub(super) mod parameters;
 
-use std::sync::Arc;
-
 use ethereum_types::U256;
 use rustaxa_execution::ProductionQueryClient;
 use serde_json::Value;
@@ -25,20 +23,19 @@ impl Dispatcher {
     /// They use finalized state and return the legacy zero or empty values for
     /// missing state. Invalid arguments and query failures return RPC errors.
     pub fn register_eth_account_reads(&mut self, query: ProductionQueryClient) {
-        let query = Arc::new(query);
         let address_and_block = &[ParameterType::String, ParameterType::Any];
         for (method, field) in [
             ("eth_getBalance", AccountField::Balance),
             ("eth_getTransactionCount", AccountField::Nonce),
             ("eth_getStorageRoot", AccountField::StorageRoot),
         ] {
-            let query = Arc::clone(&query);
+            let query = query.clone();
             self.register_method(method, address_and_block, move |args| {
                 account_field(&query, &field, args).map(Value::String)
             });
         }
 
-        let storage_query = Arc::clone(&query);
+        let storage_query = query.clone();
         self.register_method(
             "eth_getStorageAt",
             &[

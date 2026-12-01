@@ -31,6 +31,20 @@ pub(in crate::rpc) fn object_field<'a>(object: &'a Value, name: &str) -> Option<
     })
 }
 
+pub(in crate::rpc) fn field<T>(
+    object: &Value,
+    name: &str,
+    parse: impl FnOnce(&str) -> Result<T, Error>,
+) -> Result<Option<T>, Error> {
+    object_field(object, name)
+        .map(|value| parse(&json_string(value)?))
+        .transpose()
+}
+
+pub(in crate::rpc) fn word(text: &str) -> Result<U256, Error> {
+    slot(text).map(|bytes| U256::from_big_endian(&bytes))
+}
+
 pub(in crate::rpc) fn json_string(value: &Value) -> Result<Cow<'_, str>, Error> {
     match value {
         Value::String(value) => Ok(Cow::Borrowed(value)),

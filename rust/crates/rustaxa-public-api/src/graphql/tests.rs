@@ -92,6 +92,26 @@ async fn invalid_input_keeps_data_and_error_fields() {
 }
 
 #[tokio::test]
+async fn named_operation_reports_the_parent_of_undefined_fields() {
+    let response = service()
+        .execute(
+            None,
+            br#"{"query":"query A { chainID } query B { block { bad } }","operationName":"B"}"#,
+        )
+        .await;
+    assert_eq!(
+        response,
+        json!({
+            "data": null,
+            "errors": [
+                {"message":"Undefined field type: Block name: bad","locations":[{"line":1,"column":39}]},
+                {"message":"Missing fields on non-scalar type: Block","locations":[{"line":1,"column":31}]}
+            ]
+        })
+    );
+}
+
+#[tokio::test]
 async fn introspection_keeps_roots_and_active_schema_fields() {
     let introspection = service()
         .execute(

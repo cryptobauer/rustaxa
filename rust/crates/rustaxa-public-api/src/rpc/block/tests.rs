@@ -123,3 +123,53 @@ fn hash_mismatch_is_an_owner_error() {
         matches!(result, Err(Error::Internal(error)) if error == "CONSENSUS_QUERY_ETH_TRANSACTION_HASH_MISMATCH")
     );
 }
+
+#[test]
+fn finalized_receipt_rejects_incomplete_lists_and_accepts_legacy_empty_addresses() {
+    let transaction_rlp = system_transaction();
+    let mut view = TransactionReceiptView {
+        found: true,
+        transaction_source: STORED_TRANSACTION_SOURCE_FINALIZED_SYSTEM,
+        transaction_hash: keccak256(&transaction_rlp).0,
+        transaction_rlp,
+        block_hash_found: true,
+        ..Default::default()
+    };
+    // Status, gas used, cumulative gas used, logs, optional contract address.
+    for address in [0x80, 0xc0] {
+        view.receipt_rlp = vec![0xc5, 1, 1, 1, 0xc0, address];
+        assert_eq!(
+            format_receipt(&view).unwrap()["contractAddress"],
+            Value::Null
+        );
+    }
+    for receipt in [
+        vec![0xc5, 1, 1, 1, 0x80, 0x80], // Data in place of the log list.
+        vec![0xc6, 1, 1, 1, 0xc1, 0xb8, 0x80], // Incomplete item inside the log list.
+        vec![0xc6, 1, 1, 1, 0xc0, 0x80, 0xb8], // Incomplete sixth field.
+        vec![0xc5, 1, 1, 1, 0xc0, 0x80, 0xb8], // Bytes after the receipt.
+    ] {
+        view.receipt_rlp = receipt;
+        assert!(matches!(format_receipt(&view), Err(Error::Internal(_))));
+    }
+    view.receipt_rlp = vec![0xd9, 1, 1, 1, 0xc0, 0x94];
+    view.receipt_rlp.extend([1; 20]);
+    assert_eq!(
+        format_receipt(&view).unwrap()["contractAddress"],
+        hex_data(&[1; 20])
+    );
+    // The same 20 bytes encoded as a list cannot name a contract.
+    view.receipt_rlp[5] = 0xd4;
+    assert!(matches!(format_receipt(&view), Err(Error::Internal(_))));
+
+    for topics in [&[0x80][..], &[0xc1, 0xb8]] {
+        let mut receipt = RlpStream::new_list(5);
+        receipt.append(&1u8).append(&1u8).append(&1u8);
+        receipt.begin_list(1).begin_list(3);
+        receipt.append(&H160::zero());
+        receipt.append_raw(topics, 1);
+        receipt.append_empty_data().append_empty_data();
+        view.receipt_rlp = receipt.out().to_vec();
+        assert!(matches!(format_receipt(&view), Err(Error::Internal(_))));
+    }
+}

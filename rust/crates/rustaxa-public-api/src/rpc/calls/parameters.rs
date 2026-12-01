@@ -1,10 +1,9 @@
 //! Convert Ethereum call arguments to the native FinalChain call request.
 
-use ethereum_types::U256;
 use rustaxa_types::FinalChainCallRequest;
 use serde_json::Value;
 
-use crate::rpc::account::parameters::{address, json_string, number, object_field, slot};
+use crate::rpc::account::parameters::{address, field, json_string, number, object_field, word};
 use crate::rpc::Error;
 
 pub(super) fn transaction_request(
@@ -42,20 +41,6 @@ pub(super) fn transaction_request(
     })
 }
 
-fn field<T>(
-    transaction: &Value,
-    name: &str,
-    parse: impl FnOnce(&str) -> Result<T, Error>,
-) -> Result<Option<T>, Error> {
-    object_field(transaction, name)
-        .map(|value| parse(&json_string(value)?))
-        .transpose()
-}
-
-fn word(text: &str) -> Result<U256, Error> {
-    slot(text).map(|bytes| U256::from_big_endian(&bytes))
-}
-
 /// Reads a hex byte string. An odd leading digit supplies the low half of the first byte.
 pub(in crate::rpc) fn bytes(text: &str) -> Result<Vec<u8>, Error> {
     let invalid = || {
@@ -66,7 +51,7 @@ pub(in crate::rpc) fn bytes(text: &str) -> Result<Vec<u8>, Error> {
     let mut digits = text.strip_prefix("0x").unwrap_or(text).as_bytes();
     let mut result = vec![0; digits.len().div_ceil(2)];
     let mut output = result.as_mut_slice();
-    if digits.len() % 2 != 0 {
+    if !digits.len().is_multiple_of(2) {
         output[0] = char::from(digits[0]).to_digit(16).ok_or_else(invalid)? as u8;
         output = &mut output[1..];
         digits = &digits[1..];

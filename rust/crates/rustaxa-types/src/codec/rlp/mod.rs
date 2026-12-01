@@ -24,8 +24,10 @@ pub(crate) fn exact_item(bytes: &[u8]) -> Result<Rlp<'_>, DecoderError> {
     Ok(Rlp::new(bytes))
 }
 
-/// Counts complete immediate children. Field decoders check nested lists and scalar types.
-pub(crate) fn list_item_count(list: &Rlp<'_>) -> Result<usize, DecoderError> {
+/// Counts the immediate children of one complete RLP list.
+/// Rejects trailing bytes and incomplete or noncanonical child headers.
+/// Field decoders check nested lists and scalar types.
+pub fn list_item_count(list: &Rlp<'_>) -> Result<usize, DecoderError> {
     if !list.is_list() {
         return Err(DecoderError::RlpExpectedToBeList);
     }
