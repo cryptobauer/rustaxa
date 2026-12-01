@@ -2,10 +2,10 @@ name: Build Docker Image
 
 on:
   push:
-    branches: [main, master, develop]
+    branches: [main]
     paths-ignore: ['doc/**', '**.md']
   pull_request:
-    branches: [main, master, develop]
+    branches: [main]
     paths-ignore: ['doc/**', '**.md']
 
 permissions:
@@ -33,32 +33,8 @@ jobs:
           cache-from: type=gha,scope=node-rust
           cache-to: type=gha,mode=max,scope=node-rust
       - name: Check the validator executable
-        id: tested
         env:
           IMAGE: rustaxa-ci:rust
         run: |
           image_id=$(docker image inspect -f '{{.Id}}' "$IMAGE")
           docker run --rm --entrypoint rustaxad "$image_id" --version
-          echo "image_id=$image_id" >> "$GITHUB_OUTPUT"
-      - uses: google-github-actions/auth@v2
-        if: github.event_name == 'push' && (github.ref_name == 'master' || github.ref_name == 'develop')
-        with:
-          credentials_json: ${{ secrets.ARTIFACT_REGISTRY_SA_KEY }}
-      - uses: google-github-actions/setup-gcloud@v2
-        if: github.event_name == 'push' && (github.ref_name == 'master' || github.ref_name == 'develop')
-        with:
-          project_id: ${{ vars.GCP_PROJECT_ID }}
-      - name: Publish tested branch image
-        if: github.event_name == 'push' && (github.ref_name == 'master' || github.ref_name == 'develop')
-        env:
-          REGISTRY_IMAGE: gcr.io/${{ vars.GCP_PROJECT_ID }}/taraxa-node
-          IMAGE_ID: ${{ steps.tested.outputs.image_id }}
-        run: |
-          gcloud auth configure-docker gcr.io --quiet
-          versions=("${GITHUB_SHA:0:8}" latest)
-          if [[ $GITHUB_REF_NAME == develop ]]; then versions+=("$GITHUB_SHA"); fi
-          for version in "${versions[@]}"; do
-            tag="$REGISTRY_IMAGE:$GITHUB_REF_NAME-$version"
-            docker tag "$IMAGE_ID" "$tag"
-            docker push "$tag"
-          done
