@@ -123,18 +123,12 @@ rewrite-validate-fast: ## Run fast Rust rewrite checks and whitespace validation
 	cargo test --manifest-path $(RUST_MANIFEST) --workspace
 	cargo test --manifest-path $(RUST_MANIFEST) --locked -p rustaxa-config -p rustaxad
 	$(MAKE) rewrite-storage-boundary-guard
-	$(MAKE) rewrite-bridge-inventory-guard
 	git diff --check $(whitespace_paths)
 
 .PHONY: rewrite-storage-boundary-guard
 rewrite-storage-boundary-guard: ## Reject newly added Rust-mode C++ consensus storage routes.
 	scripts/rewrite_storage_boundary_guard.sh --self-test
 	scripts/rewrite_storage_boundary_guard.sh
-
-.PHONY: rewrite-bridge-inventory-guard
-rewrite-bridge-inventory-guard: ## Require bridge CXX handles to be documented in the audit.
-	scripts/rewrite_bridge_inventory_guard.sh --self-test
-	scripts/rewrite_bridge_inventory_guard.sh
 
 .PHONY: rewrite-validate-storage
 rewrite-validate-storage: ## Run Tier 2 Rust storage bridge tests.

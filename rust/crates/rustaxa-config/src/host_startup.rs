@@ -35,8 +35,6 @@ impl ProductionStartup {
 
 /// A validated host view and its single-use startup inputs.
 pub struct HostStartup {
-    #[cfg(feature = "production_integration_test")]
-    fixture: crate::ffi::FixtureNodeSettings,
     public: HostStartupSettings,
     logging_reload: Option<LoggingReload>,
     node_keys: Option<Vec<Zeroizing<[u8; 32]>>>,
@@ -44,11 +42,6 @@ pub struct HostStartup {
 }
 
 impl HostStartup {
-    #[cfg(feature = "production_integration_test")]
-    pub(crate) fn fixture_node_settings(&self) -> &crate::ffi::FixtureNodeSettings {
-        &self.fixture
-    }
-
     /// Transfers the file watcher to the logging host exactly once.
     pub fn take_logging_reload(&mut self) -> Result<Box<LoggingReload>> {
         Ok(Box::new(
@@ -63,29 +56,8 @@ impl HostStartup {
         &self.public
     }
 
-    #[cfg(feature = "legacy_cxx")]
-    pub(crate) fn take_node_key(&mut self, index: usize, output: &mut [u8]) -> Result<()> {
-        ensure!(output.len() == 32, "invalid host node key buffer");
-        let key = self
-            .node_keys
-            .as_mut()
-            .context("node keys already consumed")?
-            .get_mut(index)
-            .context("node key index out of range")?;
-        // A valid wallet key is nonzero. Clear a transferred key in place.
-        ensure!(**key != [0; 32], "node key already consumed");
-        output.copy_from_slice(key.as_slice());
-        key.zeroize();
-        Ok(())
-    }
-
-    /// Takes all node keys in wallet order. A repeated or partial handoff fails.
+    /// Takes all node keys in wallet order. A repeated handoff fails.
     pub fn take_node_keys(&mut self) -> Result<Vec<Zeroizing<[u8; 32]>>> {
-        #[cfg(feature = "legacy_cxx")]
-        ensure!(
-            self.node_keys.iter().flatten().all(|key| **key != [0; 32]),
-            "node keys already consumed"
-        );
         self.node_keys.take().context("node keys already consumed")
     }
 
@@ -155,14 +127,6 @@ fn resolve_node(
     if flags.config_only {
         return Ok(None);
     }
-    #[cfg(feature = "production_integration_test")]
-    let fixture = crate::ffi::FixtureNodeSettings {
-        final_chain_cache_in_blocks: settings._legacy_final_chain_cache_in_blocks,
-        propose_pbft_gas_limit: settings._legacy_propose_pbft_gas_limit,
-        db_snapshot_each_n_pbft_block: settings._legacy_db_config.db_snapshot_each_n_pbft_block,
-        db_max_snapshots: settings._legacy_db_config.db_max_snapshots,
-        db_max_open_files: settings._legacy_db_config.db_max_open_files,
-    };
     let public = HostStartupSettings {
         plugins,
         data_path,
@@ -182,8 +146,6 @@ fn resolve_node(
         .map(|wallet| (wallet.node_secret, wallet.vrf_secret))
         .unzip();
     Ok(Some(Box::new(HostStartup {
-        #[cfg(feature = "production_integration_test")]
-        fixture,
         public,
         logging_reload: Some(logging_reload),
         node_keys: Some(node_keys),

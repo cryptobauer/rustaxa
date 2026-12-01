@@ -21,7 +21,6 @@ The first review covers storage. The remaining queue lists shared types through 
 | rustaxa-bootnode | 4 | Follow a configured seed into peer discovery. Check identity persistence across restart and reuse of network discovery code. | [Reviewed](rust_bootnode_review.md) |
 | rustaxa-public-api | 58 | Follow a JSON-RPC call over HTTP and WebSocket. Check response and error parity, subscriptions, and connection cleanup. | [Reviewed](rust_public_api_review.md) |
 | rustaxad | 12 | Follow validator startup from command-line arguments to running services and shutdown. Check partial startup failures and resource cleanup. | [Reviewed](rustaxad_review.md) |
-| rustaxa-bridge | 18 | Follow a native query from its shim through CXX to its Rust owner and back. Check handle lifetime, presence flags, and error translation. | Deferred. The Cargo validator has no production dependency on this crate. |
 
 ## Review checklist
 

@@ -1,5 +1,4 @@
-//! Node settings shared with startup consumers. Keep the fields aligned with
-//! the declarations in lib.rs for the legacy C++ host.
+//! Node settings shared by configuration and validator startup.
 
 /// Version and database schema of the daemon that opens the selected stores.
 pub struct StartupVersion {

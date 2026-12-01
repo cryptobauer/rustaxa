@@ -109,17 +109,6 @@ fn config_command_commits_files_and_node_command_alone_yields_startup() {
     assert!(!path("data/db").exists());
     let mut node = invoke("node").unwrap();
     assert_eq!(node.host_settings().wallets.len(), 1);
-    #[cfg(feature = "legacy_cxx")]
-    {
-        let mut startup = invoke("node").unwrap();
-        let mut key = [0; 32];
-        assert!(startup.take_node_key(0, &mut key[..31]).is_err());
-        assert!(startup.take_node_key(1, &mut key).is_err());
-        startup.take_node_key(0, &mut key).unwrap();
-        assert_eq!(key, [0x55; 32]);
-        assert!(startup.take_node_key(0, &mut key).is_err());
-        assert!(startup.take_node_keys().is_err());
-    }
     let keys = node.take_node_keys().unwrap();
     assert_eq!(keys.len(), 1);
     assert!(keys[0].iter().all(|&byte| byte == 0x55));
