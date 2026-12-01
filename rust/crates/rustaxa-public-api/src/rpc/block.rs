@@ -151,32 +151,29 @@ fn read_block(
     let Some(header) = decode_header(&block)? else {
         return Ok(Value::Null);
     };
-    let count = query
-        .transaction_count_by_block_number(number)
-        .map_err(owner_error)?;
-    let mut transactions = Vec::new();
-    for index in 0..count {
-        let transaction = query
-            .transaction_by_block_number_and_index(number, index)
-            .map_err(owner_error)?;
-        if !transaction.found {
-            return Err(Error::Internal(
-                "CONSENSUS_QUERY_ETH_BLOCK_TRANSACTION_MISSING".into(),
-            ));
-        }
-        let value = if include_transactions {
-            let value = format_transaction(&transaction)?;
-            if value.is_null() {
-                return Err(Error::Internal(
-                    "CONSENSUS_QUERY_ETH_BLOCK_TRANSACTION_MATERIALIZE_MISSING".into(),
-                ));
-            }
-            value
-        } else {
-            hex_data(&transaction.hash).into()
-        };
-        transactions.push(value);
-    }
+    let transactions = if include_transactions {
+        query
+            .transactions_by_block_number(number)
+            .map_err(owner_error)?
+            .into_iter()
+            .map(|transaction| {
+                let value = format_transaction(&transaction)?;
+                if value.is_null() {
+                    return Err(Error::Internal(
+                        "CONSENSUS_QUERY_ETH_BLOCK_TRANSACTION_MATERIALIZE_MISSING".into(),
+                    ));
+                }
+                Ok(value)
+            })
+            .collect::<Result<Vec<_>, _>>()?
+    } else {
+        query
+            .transaction_hashes_by_block_number(number)
+            .map_err(owner_error)?
+            .iter()
+            .map(|hash| Value::from(hex_data(hash)))
+            .collect()
+    };
     let mut block = format_header(&header);
     block["transactions"] = Value::Array(transactions);
     Ok(block)

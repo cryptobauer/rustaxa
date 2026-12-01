@@ -159,6 +159,31 @@ fn query_api_reads_indexed_transaction_view_from_storage() {
         )
         .expect("final-chain lookup rows should persist");
 
+    let listed = api.transactions_by_block_number(12).unwrap();
+    let hashes = api.transaction_hashes_by_block_number(12).unwrap();
+    assert_eq!(
+        hashes,
+        [
+            keccak256(&first_rlp).0,
+            keccak256(&second_rlp).0,
+            system_hash.0
+        ]
+    );
+    assert_eq!(listed.len(), hashes.len());
+    for (index, transaction) in listed.into_iter().enumerate() {
+        assert_eq!(
+            transaction,
+            api.transaction_by_block_number_and_index(12, index as u64)
+                .unwrap()
+        );
+    }
+    assert!(
+        api.transaction_hashes_by_block_number(99)
+            .unwrap()
+            .is_empty()
+    );
+    assert!(api.transactions_by_block_number(99).unwrap().is_empty());
+
     let by_number = api
         .transaction_by_block_number_and_index(12, 1)
         .expect("number-index query should succeed");
@@ -274,6 +299,30 @@ fn query_api_system_only_index_is_canonical_and_corruption_fails_closed() {
         .unwrap();
     assert!(api.transaction_by_block_number_and_index(14, 0).is_err());
 
+    for payload in [None, Some(&[0x66][..])] {
+        if let Some(payload) = payload {
+            storage
+                .transaction()
+                .write_system(missing_hash, payload)
+                .unwrap();
+        }
+        let indexed = api
+            .transaction_by_block_number_and_index(14, 0)
+            .unwrap_err()
+            .to_string();
+        assert_eq!(
+            api.transactions_by_block_number(14)
+                .unwrap_err()
+                .to_string(),
+            indexed
+        );
+        assert_eq!(
+            api.transaction_hashes_by_block_number(14)
+                .unwrap_err()
+                .to_string(),
+            indexed
+        );
+    }
     drop(storage);
     let _ = std::fs::remove_dir_all(path);
 }

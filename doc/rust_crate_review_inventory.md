@@ -53,16 +53,16 @@ Apply these questions to each module group. Record a finding only when a source 
 
 | Crate | Reviewed revision | Coverage and decisions |
 | --- | --- | --- |
-| rustaxa-storage | `3b6b10f4e` | All 94 baseline files. [Storage findings, implementation, and checks](rust_storage_review.md) |
+| rustaxa-storage | `3b6b10f4e` | All 94 baseline files. [Storage findings, implementation, and checks](rust_storage_review.md). [Block transaction list reads](rust_public_api_review.md#block-read-measurements) |
 | rustaxa-types | `65035efec` | All 50 baseline files. [Types findings, caller changes, and checks](rust_types_review.md). [Shared recovery used by voting](rust_pbft_voting_review.md#findings-and-fixes). [Shared intrinsic gas calculation used by EVM admission](rust_evm_review.md#findings-and-decisions) |
 | rustaxa-vdf | `2934e9830` | All 19 baseline files. [VDF findings, caller changes, and checks](rust_vdf_review.md) |
 | rustaxa-config | `d26e54cb7` | All 32 baseline files. [Config findings, compatibility and checks](rust_config_review.md) |
 | rustaxa-pbft-voting | `24cc006d1` | All 13 baseline files. [Voting findings, production caller and checks](rust_pbft_voting_review.md) |
 | rustaxa-evm | `94ccbc88a` | All 114 baseline files. [EVM findings, revert replay and checks](rust_evm_review.md) |
-| rustaxa-execution | `7a86186d7` | All 27 baseline files. [Execution findings, StateAPI compatibility and checks](rust_execution_review.md) |
-| rustaxa-consensus | `b14f546f4` | All 862 baseline paths. [Consensus findings, production callers and validation](rust_consensus_review.md) |
+| rustaxa-execution | `7a86186d7` | All 27 baseline files. [Execution findings, StateAPI compatibility and checks](rust_execution_review.md). [Block transaction list reads](rust_public_api_review.md#block-read-measurements) |
+| rustaxa-consensus | `b14f546f4` | All 862 baseline paths. [Consensus findings, production callers and validation](rust_consensus_review.md). [Block transaction list reads](rust_public_api_review.md#block-read-measurements) |
 | rustaxa-arena | `0d6341c1a` | All 6 baseline files. [Handle safety, dependencies, and benchmark resource use](rust_arena_review.md) |
 | rustaxa-network | `bc60eea23` | All 24 baseline files. [Peer lifetime, discovery replies, and socket-host checks](rust_network_review.md) |
 | rustaxa-bootnode | `eb65cc53b` | All 5 baseline files. [Wallet diagnostics, seed selection, and restart](rust_bootnode_review.md) |
-| rustaxa-public-api | `06cc36022` | All 59 baseline files. [Stored receipts, RPC parameters, and GraphQL selections](rust_public_api_review.md) |
+| rustaxa-public-api | `06cc36022` | All 59 baseline files. [Stored receipts, block reads, GraphQL selections, and RPC metric limits](rust_public_api_review.md) |
 | rustaxad | `5d873ad6d` | All 13 baseline files. [Validator startup, log archive permissions, and observation delivery](rustaxad_review.md) |

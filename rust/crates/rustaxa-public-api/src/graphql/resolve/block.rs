@@ -1,6 +1,6 @@
 //! Resolves finalized blocks, their accounts, and canonically ordered transactions.
 
-use async_graphql::dynamic::{FieldValue, ResolverContext};
+use async_graphql::dynamic::ResolverContext;
 use async_graphql::{Error, Value};
 use rustaxa_consensus::FinalChainBlockView;
 use rustaxa_execution::ProductionQueryClient;
@@ -110,14 +110,12 @@ pub(super) fn field(context: &ResolverContext<'_>, name: &str) -> FieldResult {
 }
 
 fn transactions(query: &ProductionQueryClient, number: u64) -> FieldResult {
-    let count = read(query.transaction_count_by_block_number(number))?;
-    if count == 0 {
+    let views = read(query.transactions_by_block_number(number))?;
+    if views.is_empty() {
         return Ok(None);
     }
-
-    let mut transactions: Vec<FieldValue<'static>> = Vec::new();
-    for index in 0..count {
-        let view = read(query.transaction_by_block_number_and_index(number, index))?;
+    let mut transactions = Vec::with_capacity(views.len());
+    for view in views {
         let Some(transaction) = transaction::object(view)? else {
             return Ok(None);
         };

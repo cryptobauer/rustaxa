@@ -324,6 +324,20 @@ impl ProductionQueryClient {
             .application
             .query_transaction_by_block_number_and_index(block_number, transaction_index)
     }
+    /// Lists canonical transactions in finalized block order. Unknown blocks yield an empty list.
+    pub fn transactions_by_block_number(&self, number: u64) -> Result<Vec<TransactionView>> {
+        self.owner
+            .inner
+            .application
+            .query_transactions_by_block_number(number)
+    }
+    /// Lists verified transaction hashes in finalized block order. Unknown blocks yield an empty list.
+    pub fn transaction_hashes_by_block_number(&self, number: u64) -> Result<Vec<[u8; 32]>> {
+        self.owner
+            .inner
+            .application
+            .query_transaction_hashes_by_block_number(number)
+    }
     pub fn transaction_by_block_hash_and_index(
         &self,
         block_hash: [u8; 32],

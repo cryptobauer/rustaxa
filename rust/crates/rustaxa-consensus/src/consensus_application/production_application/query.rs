@@ -219,6 +219,18 @@ impl BoundConsensusApplication {
             .transaction_by_block_number_and_index(block_number, transaction_index)
     }
     #[doc(hidden)]
+    /// Lists canonical transactions in finalized block order. Unknown blocks yield an empty list.
+    pub fn query_transactions_by_block_number(&self, number: u64) -> Result<Vec<TransactionView>> {
+        let _action = self.source.read()?;
+        self.query.transactions_by_block_number(number)
+    }
+    #[doc(hidden)]
+    /// Lists verified transaction hashes in finalized block order. Unknown blocks yield an empty list.
+    pub fn query_transaction_hashes_by_block_number(&self, number: u64) -> Result<Vec<[u8; 32]>> {
+        let _action = self.source.read()?;
+        self.query.transaction_hashes_by_block_number(number)
+    }
+    #[doc(hidden)]
     pub fn query_transaction_by_block_hash_and_index(
         &self,
         block_hash: [u8; 32],

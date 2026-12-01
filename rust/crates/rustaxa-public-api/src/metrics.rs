@@ -77,6 +77,8 @@ impl Metrics {
 
     /// Observes the elapsed processing time, in whole microseconds, for each
     /// method found in the received request. `ip` is the client's metric label.
+    /// Keeps the first 4,096 distinct transport, IP and method combinations until restart.
+    /// Excess combinations share the transport's overflow histogram.
     /// Replaces invalid UTF-8 in method labels with the replacement character.
     pub fn observe_request(
         &self,

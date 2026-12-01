@@ -174,3 +174,41 @@ fn old_latencies_expire_while_totals_remain() {
     scrapes.write(&mut text, start + Duration::from_secs(72));
     assert!(text.contains("exposer_request_latencies{quantile=\"0.5\"} Nan\n"));
 }
+
+#[test]
+fn excess_rpc_labels_share_one_histogram_per_transport() {
+    let metrics = Metrics::default();
+    let observe = |method: &str, ip, connection, micros| {
+        let request = format!(r#"{{"method":"{method}"}}"#);
+        metrics.observe_request(
+            request.as_bytes(),
+            ip,
+            connection,
+            Duration::from_micros(micros),
+        );
+    };
+    for i in 0..4096 {
+        observe(&format!("m{i}"), "192.0.2.1", Connection::Http, 1);
+    }
+    observe("m0", "192.0.2.1", Connection::Http, 4);
+    observe("new", "192.0.2.2", Connection::Http, 1_000);
+    observe("new", "192.0.2.2", Connection::Http, 1_001);
+    observe("m0", "192.0.2.1", Connection::WebSocket, 10);
+    let text = metrics.scrape();
+    assert_eq!(
+        text.lines()
+            .filter(|line| line.starts_with("jsonrpc_request_duration_count{"))
+            .count(),
+        4098
+    );
+    assert!(text.contains(r#"ip="192.0.2.1",method="m0"} 2"#));
+    assert!(!text.contains("192.0.2.2"));
+    for line in [
+        r#"jsonrpc_request_duration_count{connection="HTTP",overflow="true"} 2"#,
+        r#"jsonrpc_request_duration_sum{connection="HTTP",overflow="true"} 2001"#,
+        r#"jsonrpc_request_duration_bucket{connection="HTTP",overflow="true",le="1000"} 1"#,
+        r#"jsonrpc_request_duration_count{connection="WebSocket",overflow="true"} 1"#,
+    ] {
+        assert!(text.lines().any(|sample| sample == line), "{line}");
+    }
+}

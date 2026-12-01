@@ -130,6 +130,23 @@ impl<D: DbReader> TransactionRepository<D> {
         Ok(Some(trx.as_raw().to_vec()))
     }
 
+    /// Projects each regular transaction in stored order from one pinned period row.
+    /// A missing period has no regular transactions. The projection borrows canonical RLP.
+    pub fn map_period_transactions<T>(
+        &self,
+        period: u64,
+        mut project: impl FnMut(&[u8]) -> Result<T>,
+    ) -> Result<Vec<T>> {
+        let Some(row) = self.db.get(Column::PeriodData, &period.to_le_bytes())? else {
+            return Ok(Vec::new());
+        };
+        let transactions = rlp::Rlp::new(row.as_ref()).at(TRANSACTIONS_POS_IN_PERIOD_DATA)?;
+        let count = transactions.item_count()?;
+        (0..count)
+            .map(|index| project(transactions.at(index)?.as_raw()))
+            .collect()
+    }
+
     /// Counts transactions embedded in period data for a finalized period.
     /// C++ mapping: `DbStorage::getTransactionCount(PbftPeriod) const`.
     pub fn count(&self, period: u64) -> Result<u64> {

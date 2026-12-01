@@ -1,6 +1,35 @@
 //! Reads canonical transactions, indexes, and receipts.
 
 use super::*;
+use std::borrow::Cow;
+
+impl TransactionView {
+    fn finalized(
+        block_number: u64,
+        block_hash: [u8; 32],
+        transaction_index: u32,
+        is_system: bool,
+        hash: [u8; 32],
+        transaction_rlp: Vec<u8>,
+    ) -> Self {
+        Self {
+            found: true,
+            hash,
+            location_found: true,
+            block_number,
+            transaction_index,
+            is_system,
+            block_hash_found: true,
+            block_hash,
+            transaction_rlp,
+            source: if is_system {
+                STORED_TRANSACTION_SOURCE_FINALIZED_SYSTEM
+            } else {
+                STORED_TRANSACTION_SOURCE_FINALIZED_REGULAR
+            },
+        }
+    }
+}
 
 impl ConsensusQueryApi {
     fn transaction_location_view(
@@ -139,60 +168,98 @@ impl ConsensusQueryApi {
         if u64::from(transaction_index) >= total_count {
             return Ok(TransactionView::default());
         }
-        let (hash, source, is_system, transaction_rlp) =
-            if u64::from(transaction_index) < regular_count {
-                let Some(transaction_rlp) = self
-                    .storage
-                    .transaction()
-                    .by_period_position_rlp(block_number, transaction_index)
-                    .context("CONSENSUS_QUERY_TRANSACTION_INDEX_PAYLOAD")?
-                else {
-                    return Ok(TransactionView::default());
-                };
-                (
-                    keccak256(&transaction_rlp).0,
-                    STORED_TRANSACTION_SOURCE_FINALIZED_REGULAR,
-                    false,
-                    transaction_rlp,
-                )
-            } else {
-                let system_position = usize::try_from(u64::from(transaction_index) - regular_count)
-                    .context("CONSENSUS_QUERY_SYSTEM_TRANSACTION_INDEX")?;
-                let hash = *system_hashes
-                    .get(system_position)
-                    .context("CONSENSUS_QUERY_SYSTEM_TRANSACTION_HASH_INDEX")?;
-                let Some(transaction_rlp) = self
-                    .storage
-                    .transaction()
-                    .system_rlp(hash)
-                    .context("CONSENSUS_QUERY_SYSTEM_TRANSACTION_PAYLOAD")?
-                else {
-                    anyhow::bail!("CONSENSUS_QUERY_SYSTEM_TRANSACTION_MISSING");
-                };
-                anyhow::ensure!(
-                    keccak256(&transaction_rlp) == hash,
-                    "CONSENSUS_QUERY_SYSTEM_TRANSACTION_HASH_MISMATCH"
-                );
-                (
-                    hash.0,
-                    STORED_TRANSACTION_SOURCE_FINALIZED_SYSTEM,
-                    true,
-                    transaction_rlp,
-                )
+        let (hash, is_system, transaction_rlp) = if u64::from(transaction_index) < regular_count {
+            let Some(transaction_rlp) = self
+                .storage
+                .transaction()
+                .by_period_position_rlp(block_number, transaction_index)
+                .context("CONSENSUS_QUERY_TRANSACTION_INDEX_PAYLOAD")?
+            else {
+                return Ok(TransactionView::default());
             };
+            (keccak256(&transaction_rlp).0, false, transaction_rlp)
+        } else {
+            let system_position = usize::try_from(u64::from(transaction_index) - regular_count)
+                .context("CONSENSUS_QUERY_SYSTEM_TRANSACTION_INDEX")?;
+            let hash = *system_hashes
+                .get(system_position)
+                .context("CONSENSUS_QUERY_SYSTEM_TRANSACTION_HASH_INDEX")?;
+            let transaction_rlp = self.verified_system_transaction(hash)?;
+            (hash.0, true, transaction_rlp)
+        };
 
-        Ok(TransactionView {
-            found: true,
-            hash,
-            source,
-            location_found: true,
+        Ok(TransactionView::finalized(
             block_number,
+            block_hash.0,
             transaction_index,
             is_system,
-            block_hash_found: true,
-            block_hash: block_hash.into(),
+            hash,
             transaction_rlp,
+        ))
+    }
+
+    fn verified_system_transaction(&self, hash: H256) -> Result<Vec<u8>> {
+        let payload = self
+            .storage
+            .transaction()
+            .system_rlp(hash)
+            .context("CONSENSUS_QUERY_SYSTEM_TRANSACTION_PAYLOAD")?
+            .context("CONSENSUS_QUERY_SYSTEM_TRANSACTION_MISSING")?;
+        anyhow::ensure!(
+            keccak256(&payload) == hash,
+            "CONSENSUS_QUERY_SYSTEM_TRANSACTION_HASH_MISMATCH"
+        );
+        Ok(payload)
+    }
+
+    /// Lists regular transactions followed by system transactions. Unknown blocks yield an empty list.
+    pub fn transactions_by_block_number(&self, number: u64) -> Result<Vec<TransactionView>> {
+        self.map_block_transactions(number, |block_hash, index, is_system, hash, bytes| {
+            TransactionView::finalized(
+                number,
+                block_hash,
+                index,
+                is_system,
+                hash,
+                bytes.into_owned(),
+            )
         })
+    }
+
+    /// Lists verified transaction hashes in the same order as the full block query.
+    pub fn transaction_hashes_by_block_number(&self, number: u64) -> Result<Vec<[u8; 32]>> {
+        self.map_block_transactions(number, |_, _, _, hash, _| hash)
+    }
+
+    fn map_block_transactions<T>(
+        &self,
+        number: u64,
+        mut project: impl FnMut([u8; 32], u32, bool, [u8; 32], Cow<'_, [u8]>) -> T,
+    ) -> Result<Vec<T>> {
+        let Some(block_hash) = self.storage.final_chain().block_hash_by_number(number)? else {
+            return Ok(Vec::new());
+        };
+        let block_hash = h256_bytes(&block_hash)
+            .context("CONSENSUS_QUERY_TRANSACTION_INDEX_BLOCK_HASH")?
+            .0;
+        let mut index = 0u64;
+        let mut append = |system, hash, bytes: Cow<'_, [u8]>| -> Result<T> {
+            let position =
+                u32::try_from(index).context("CONSENSUS_QUERY_TRANSACTION_INDEX_OVERFLOW")?;
+            index += 1;
+            Ok(project(block_hash, position, system, hash, bytes))
+        };
+        let mut result = self
+            .storage
+            .transaction()
+            .map_period_transactions(number, |bytes| {
+                append(false, keccak256(bytes).0, Cow::Borrowed(bytes))
+            })?;
+        for hash in self.system_transaction_hashes(number)? {
+            let bytes = self.verified_system_transaction(hash)?;
+            result.push(append(true, hash.0, Cow::Owned(bytes))?);
+        }
+        Ok(result)
     }
 
     /// Returns a public transaction view by finalized block hash and index.
