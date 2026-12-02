@@ -14,41 +14,64 @@ fn finalized_status_persists_before_native_sidecar_and_queue_publication() -> Re
         },
     )?;
     let hash = H256::from_low_u64_be(0xf1);
+    let stale = H256::from_low_u64_be(0xf2);
+    let sender = H160::from_low_u64_be(9);
     {
         let mut state = service.lock()?;
         state.sidecar.insert_non_finalized(hash, vec![0x11])?;
-        state.queue.insert(
-            TransactionQueueEntry {
-                hash,
-                sender: H160::from_low_u64_be(9),
-                nonce: U256::one(),
-                gas_price: U256::one(),
-                gas: 21_000,
-                data_size: 0,
-                rlp: vec![0x11],
-                last_block_number: 0,
-            },
-            true,
-        )?;
+        for (hash, nonce) in [(hash, U256::one()), (stale, U256::zero())] {
+            state.queue.insert(
+                TransactionQueueEntry {
+                    hash,
+                    sender,
+                    nonce,
+                    gas_price: U256::one(),
+                    gas: 21_000,
+                    data_size: 0,
+                    rlp: vec![0x11],
+                    last_block_number: 0,
+                },
+                true,
+            )?;
+        }
     }
 
-    let report = service.update_finalized_status(
-        11,
-        10,
-        Vec::new(),
-        vec![TransactionServiceFinalizedStatusFact {
-            input_index: 0,
-            hash,
-            tx_rlp: vec![0x11],
-        }],
-    )?;
+    let nonces = vec![TransactionServiceAccountNonceFact {
+        sender: sender.0,
+        account_found: true,
+        account_nonce: U256::one().to_big_endian(),
+    }];
+    let finalized = vec![TransactionServiceFinalizedStatusFact {
+        input_index: 0,
+        hash,
+        tx_rlp: vec![0x11],
+    }];
+    {
+        let state = service.lock()?;
+        let update =
+            state.prepare_finalized_status(100, 10, nonces.clone(), finalized.clone(), &[])?;
+        assert_eq!(update.report.finalized_account_purged, vec![stale]);
+        assert_eq!(state.pool_evictions, PoolEvictionCounts::default());
+    }
+
+    let report = service.update_finalized_status(100, 10, nonces.clone(), finalized)?;
     assert_eq!(report.removed_non_finalized, vec![hash]);
     assert_eq!(report.queue_erased, vec![hash]);
-    assert!(report.finalized_account_purged.is_empty());
+    assert_eq!(report.finalized_account_purged, vec![stale]);
     assert_eq!(report.accepted_count, 1);
+    let repeat = service.update_finalized_status(100, 10, nonces, Vec::new())?;
+    assert!(repeat.finalized_account_purged.is_empty());
     let state = service.lock()?;
     assert!(state.sidecar.contains_recently_finalized(hash));
     assert!(!state.queue.contains(hash));
+    assert!(!state.queue.contains(stale));
+    assert_eq!(
+        state.pool_evictions,
+        PoolEvictionCounts {
+            overflow: 0,
+            stale_nonce: 1,
+        }
+    );
     assert_eq!(state.sidecar.transaction_count(), 7);
     assert_eq!(
         state

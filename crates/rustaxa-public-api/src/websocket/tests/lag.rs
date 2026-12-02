@@ -27,6 +27,7 @@ fn slow_session_exits_during_reads_and_writes_while_a_fast_session_continues() {
                 assert!(futures_util::poll!(&mut slow_session).is_pending());
                 assert!(futures_util::poll!(&mut fast_session).is_pending());
                 assert!(futures_util::poll!(&mut other_session).is_pending());
+                assert_metrics(&rpc, 3, 0);
                 assert_eq!(slow.writes.get(), 1);
                 assert_eq!(fast.writes.get(), 1);
 
@@ -48,12 +49,14 @@ fn slow_session_exits_during_reads_and_writes_while_a_fast_session_continues() {
                 }
                 assert!(futures_util::poll!(&mut slow_session).is_ready());
                 assert!(futures_util::poll!(&mut other_session).is_ready());
+                assert_metrics(&rpc, 1, 2);
                 rpc.events.observe_pending_transaction([66; 32]);
                 assert!(futures_util::poll!(&mut fast_session).is_pending());
                 assert_eq!(fast.writes.get(), 68);
 
                 phase.send_replace(Phase::Draining);
                 assert!(futures_util::poll!(&mut fast_session).is_ready());
+                assert_metrics(&rpc, 0, 2);
             });
         });
         assert_eq!(logs.len(), 1);
@@ -76,17 +79,29 @@ fn normal_session_shutdown_does_not_log_lag() {
             let socket = SocketState::default();
             let mut session = pin!(serve_messages(socket.connect(), &rpc, "", phases));
             assert!(futures_util::poll!(&mut session).is_pending());
+            assert_metrics(&rpc, 1, 0);
             phase.send_replace(Phase::Draining);
             assert!(futures_util::poll!(&mut session).is_ready());
+            assert_metrics(&rpc, 0, 0);
         });
     });
     assert!(logs.is_empty());
 }
 
+fn assert_metrics(rpc: &Rpc, sessions: u64, lag_disconnects: u64) {
+    let scrape = rpc.metrics.as_ref().unwrap().scrape();
+    for (name, count) in [
+        ("rustaxa_websocket_active_sessions", sessions),
+        ("rustaxa_websocket_lag_disconnects_total", lag_disconnects),
+    ] {
+        assert!(scrape.lines().any(|line| line == format!("{name} {count}")));
+    }
+}
+
 fn rpc() -> Rpc {
     Rpc {
         dispatcher: dispatcher(),
-        metrics: None,
+        metrics: Some(Arc::new(Metrics::default())),
         events: Arc::new(Events::default()),
         last_lag_log: Mutex::default(),
     }

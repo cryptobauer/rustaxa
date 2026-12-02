@@ -26,6 +26,7 @@ impl Worker {
                 ready: false,
                 syncing: false,
                 chain_size: 0,
+                advertised_period: None,
                 dag_level: 0,
                 round: 0,
                 address: info.remote_addr,
@@ -157,6 +158,9 @@ impl Worker {
             state.ready |= report.initial;
             state.syncing = report.peer_syncing;
             state.chain_size = report.peer_pbft_chain_size;
+            if self.sync_metrics.is_some() {
+                state.advertised_period = Some(report.peer_pbft_chain_size);
+            }
             state.dag_level = report.peer_dag_level;
             state.round = report.peer_pbft_round;
             if report.initial {

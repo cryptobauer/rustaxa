@@ -129,6 +129,16 @@ impl BoundConsensusApplication {
         self.integration_make_candidates(transactions, secret, timestamp, false)
     }
 
+    /// Builds fixture candidates with the delayed FinalChain hash checked by the scheduler.
+    pub fn integration_scheduled_transition_candidates(
+        &self,
+        transactions: &[Vec<u8>],
+        secret: [u8; 32],
+        timestamp: u64,
+    ) -> Result<(Vec<u8>, Vec<u8>, Vec<u8>)> {
+        self.integration_make_candidates(transactions, secret, timestamp, true)
+    }
+
     fn integration_make_candidates(
         &self,
         transactions: &[Vec<u8>],

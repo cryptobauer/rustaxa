@@ -193,6 +193,7 @@ fn identity() -> SigningIdentity {
     }
 }
 
+mod dag_proposer;
 mod effects;
 mod pillar_startup;
 mod timing;

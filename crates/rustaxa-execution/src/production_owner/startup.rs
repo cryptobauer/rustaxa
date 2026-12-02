@@ -1,7 +1,7 @@
 //! Opens and restores the paired validator stores.
 
 use super::{
-    ProductionApplication, ProductionBootstrapConfig, ProductionOwnerInner,
+    ExecutionMetrics, ProductionApplication, ProductionBootstrapConfig, ProductionOwnerInner,
     capture_concrete_failure, operator_error_class, vrf,
 };
 use anyhow::{Result, ensure};
@@ -19,19 +19,29 @@ impl ProductionApplication {
         config: ProductionBootstrapConfig,
         keys: impl ExactSizeIterator<Item = &'a [u8]>,
     ) -> Result<Self> {
-        Self::open_selected(config, keys, true)
+        Self::open_selected(config, keys, true, false)
     }
 
     /// Opens the selected chain and takes custody of its ordered VRF keys.
     /// An unused storage root receives a genesis pair.
     pub fn open_startup(startup: rustaxa_config::ProductionStartup) -> Result<Self> {
+        Self::open_startup_with_metrics(startup, false)
+    }
+
+    /// Opens the selected chain with optional execution and storage metrics.
+    pub fn open_startup_with_metrics(
+        startup: rustaxa_config::ProductionStartup,
+        metrics_enabled: bool,
+    ) -> Result<Self> {
         let (selected, concrete_path, keys) = startup.into_parts();
-        Self::open(
+        Self::open_selected(
             ProductionBootstrapConfig {
                 selected: Arc::from(selected),
                 concrete_path,
             },
             keys.iter().map(|key| key.as_slice()),
+            true,
+            metrics_enabled,
         )
     }
 
@@ -42,13 +52,14 @@ impl ProductionApplication {
         config: ProductionBootstrapConfig,
         keys: impl ExactSizeIterator<Item = &'a [u8]>,
     ) -> Result<Self> {
-        Self::open_selected(config, keys, false)
+        Self::open_selected(config, keys, false, false)
     }
 
-    fn open_selected<'a>(
+    pub(super) fn open_selected<'a>(
         config: ProductionBootstrapConfig,
         keys: impl ExactSizeIterator<Item = &'a [u8]>,
         initialize_if_empty: bool,
+        metrics_enabled: bool,
     ) -> Result<Self> {
         let mut starting_period = None;
         let started = Instant::now();
@@ -57,7 +68,8 @@ impl ProductionApplication {
         let (result, storage_operation) = capture_concrete_failure(|| {
             Self::restore(config, keys, initialize_if_empty, &mut starting_period)
         });
-        let elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+        let elapsed = started.elapsed();
+        let elapsed_ms = u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX);
         match &result {
             Ok(_) => tracing::info!(target: "rustaxa::storage",
                 event = "storage_recovery_completed", starting_period,
@@ -69,7 +81,13 @@ impl ProductionApplication {
                     "Cannot restore storage")
             }
         }
-        result
+        result.map(|(mut inner, restored_period)| {
+            inner.metrics =
+                metrics_enabled.then(|| Box::new(ExecutionMetrics::new(elapsed, restored_period)));
+            Self {
+                inner: Arc::new(inner),
+            }
+        })
     }
 
     fn restore<'a>(
@@ -77,7 +95,7 @@ impl ProductionApplication {
         keys: impl ExactSizeIterator<Item = &'a [u8]>,
         initialize_if_empty: bool,
         starting_period: &mut Option<u64>,
-    ) -> Result<Self> {
+    ) -> Result<(ProductionOwnerInner, u64)> {
         let vrf =
             vrf::ProductionVrfKeys::bind(&config.selected.bootstrap().signing_identities, keys)?;
         let bootstrap =
@@ -128,6 +146,7 @@ impl ProductionApplication {
             &owner,
             &mut lifecycle,
         )?;
+        let restored_period = lifecycle.prior_reader().identity().period.as_u64();
         tracing::debug!(target: "rustaxa::storage", event = "storage_recovery_step",
             operation = "recover_publication", starting_period = inspected.committed.period.as_u64(),
             elapsed_ms = u64::try_from(publication_started.elapsed().as_millis()).unwrap_or(u64::MAX),
@@ -154,13 +173,16 @@ impl ProductionApplication {
         tracing::debug!(target: "rustaxa::storage", event = "storage_recovery_step",
             operation = "restore_application", elapsed_ms = u64::try_from(restore_started.elapsed().as_millis()).unwrap_or(u64::MAX),
             "Restored application state");
-        Ok(Self {
-            inner: Arc::new(ProductionOwnerInner {
+        Ok((
+            ProductionOwnerInner {
                 application,
                 publication,
                 vrf,
+                signing_metrics: vrf::SigningMetrics::default(),
                 public_submission: RwLock::default(),
-            }),
-        })
+                metrics: None,
+            },
+            restored_period,
+        ))
     }
 }

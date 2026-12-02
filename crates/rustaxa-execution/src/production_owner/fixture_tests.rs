@@ -64,6 +64,7 @@ fn production_owner_checks_regular_and_certified_execution() -> Result<()> {
             },
             std::iter::once(vrf.as_slice()),
         )?;
+        assert!(application.query_client().execution_metrics().is_none());
         integration_tests::run_native_fixture_checks(&application, &selected, SECRET, vrf)?;
     }
     Ok(())

@@ -280,18 +280,25 @@ fn shared_file_writes_once_and_uses_the_lowest_rotation_size() {
     });
     let (routes, mut outputs) = Outputs::open(&settings, None).unwrap();
     let (router, receiver) = Router::new(routes, outputs.stderr_format(), 1);
+    let drop_counter = router.drop_counter();
+    let mut reported_drops = 0;
     tracing::subscriber::with_default(subscriber(&router), || {
         tracing::error!(target: "rustaxa::rpc", "First record");
         tracing::error!(target: "rustaxa::rpc", "Dropped record");
         let first_record = receiver.try_recv().unwrap();
         assert_eq!(first_record.destinations, [0]);
-        assert_eq!(router.take_dropped(), 1);
+        assert_eq!(newly_dropped(&drop_counter, &mut reported_drops), 1);
+        assert_eq!(newly_dropped(&drop_counter, &mut reported_drops), 0);
+        assert_eq!(drop_counter.load(Ordering::Relaxed), 1);
         outputs.write(
             first_record,
             Local::now().naive_local(),
             &Default::default(),
         );
         tracing::error!(target: "rustaxa::rpc", "Second record");
+        tracing::error!(target: "rustaxa::rpc", "Second dropped record");
+        assert_eq!(newly_dropped(&drop_counter, &mut reported_drops), 1);
+        assert_eq!(drop_counter.load(Ordering::Relaxed), 2);
     });
     outputs.write(
         receiver.try_recv().unwrap(),

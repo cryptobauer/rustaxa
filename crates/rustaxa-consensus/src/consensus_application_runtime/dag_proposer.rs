@@ -1,6 +1,7 @@
 //! Drives the retained DAG proposal cursors and cleans up failed proposals.
 
 use super::*;
+use crate::dag_transaction_service::DagProposalOutcome;
 
 mod packing;
 
@@ -89,6 +90,7 @@ impl ConsensusApplicationRuntime {
         };
         let mut active_vdf_job = None;
         let mut active_add = None;
+        let mut proposal_outcome = None;
         let result: Result<bool> = (|| {
             let mut step = {
                 let _operation = mutation(&mut owner_generation)?;
@@ -155,6 +157,7 @@ impl ConsensusApplicationRuntime {
                 matches!(step.action, DagProposerSessionAction::StartVdf),
                 "CONSENSUS_DAG_PROPOSER_EXPECTED_VDF"
             );
+            proposal_outcome = Some(DagProposalOutcome::Failed);
             let job_id = {
                 let request = NativeVdfRequest {
                     vrf_proof: step.vrf_proof.clone(),
@@ -179,6 +182,7 @@ impl ConsensusApplicationRuntime {
                     active_vdf_job = None;
                     self.vdf_executor.cancel(job_id)?;
                     dag.abort_proposer_session(session_id)?;
+                    proposal_outcome = Some(DagProposalOutcome::Cancelled);
                     return Ok(native.return_value);
                 }
                 match {
@@ -259,6 +263,9 @@ impl ConsensusApplicationRuntime {
                 }?;
             }
             if matches!(step.action, DagProposerSessionAction::Complete) {
+                if step.has_valid_completion() {
+                    proposal_outcome = Some(DagProposalOutcome::Cancelled);
+                }
                 return Ok(step.return_value);
             }
             ensure!(
@@ -366,6 +373,11 @@ impl ConsensusApplicationRuntime {
                         commit.gossip && commit.accepted,
                     )
                 };
+                proposal_outcome = Some(if add.accepted && !add.duplicate {
+                    DagProposalOutcome::Accepted
+                } else {
+                    DagProposalOutcome::Rejected
+                });
                 step = dag.report_proposer_add_block(session_id, add)?;
                 (emit_verified, gossip)
             };
@@ -413,6 +425,16 @@ impl ConsensusApplicationRuntime {
             );
             Ok(step.return_value)
         })();
+        if let Some(outcome) = proposal_outcome {
+            let stale = result
+                .as_ref()
+                .is_err_and(|error| error.is::<DagProposerStale>());
+            dag.record_dag_proposal(if stale && outcome == DagProposalOutcome::Failed {
+                DagProposalOutcome::Cancelled
+            } else {
+                outcome
+            });
+        }
         let Err(error) = result else {
             return result;
         };

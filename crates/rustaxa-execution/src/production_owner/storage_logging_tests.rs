@@ -11,8 +11,9 @@ fn publication_reports_read_failure_without_database_detail() {
         period: 0.into(),
         state_root: [0; 32],
     };
+    let metrics = ExecutionMetrics::new(std::time::Duration::ZERO, 0);
     let records = events(|| {
-        let error = log_publication(1, || {
+        let error = log_publication(1, Some(&metrics), || {
             Ok(ConcreteStateReader::open_read_only(&missing, identity)?)
         })
         .err()
@@ -42,15 +43,26 @@ fn publication_reports_read_failure_without_database_detail() {
     assert_eq!(event.fields["error_class"], Value::Text("io".into()));
     assert_eq!(event.fields["period"], Value::Number(1));
     assert!(!format!("{:?}", event.fields).contains("private-storage-marker"));
+    let snapshot = metrics.snapshot();
+    assert_eq!(snapshot.storage_failed, 1);
+    assert_eq!(snapshot.storage_commit.count(), 1);
 }
 
 #[test]
 fn publication_ignores_stale_scheduled_certificate() {
+    let metrics = ExecutionMetrics::new(std::time::Duration::ZERO, 0);
     let records = events(|| {
-        let error = log_publication::<()>(1, || Err(ScheduledCertificateStale.into())).unwrap_err();
+        let error =
+            log_publication::<()>(1, Some(&metrics), || Err(ScheduledCertificateStale.into()))
+                .unwrap_err();
         assert!(error.is::<ScheduledCertificateStale>());
     });
     assert!(records.is_empty());
+    let snapshot = metrics.snapshot();
+    assert_eq!(snapshot.storage_stale, 1);
+    assert_eq!(snapshot.storage_failed, 0);
+    assert_eq!(snapshot.storage_committed, 0);
+    assert_eq!(snapshot.storage_commit.count(), 0);
 }
 
 #[test]
@@ -73,9 +85,10 @@ fn publication_classifies_simulation_failures_without_state_details() {
             SimulationError::Execution(ExecutionDriverError::Host(HostError::Journal(failure)));
         let expected = format!("PRODUCTION_FINALIZED_EVM_SIMULATION: {simulation:?}");
         let records = events(|| {
-            let error =
-                log_publication::<()>(1, || Err(FinalizedSimulationError::new(simulation).into()))
-                    .unwrap_err();
+            let error = log_publication::<()>(1, None, || {
+                Err(FinalizedSimulationError::new(simulation).into())
+            })
+            .unwrap_err();
             assert_eq!(error.to_string(), expected);
             assert_eq!(format!("{error:#}"), expected);
             assert_eq!(

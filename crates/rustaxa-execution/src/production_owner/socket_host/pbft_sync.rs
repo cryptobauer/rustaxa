@@ -1,10 +1,13 @@
 //! Correlates native PBFT sync commands and timers with one socket session.
 
 mod diagnostics;
+mod metrics;
+mod requests;
 
 use super::*;
 use diagnostics::SyncBatch;
 pub(super) use diagnostics::SyncLog;
+pub use metrics::{SyncBatchOutcome, SyncMetricsSnapshot, SyncRetryReason};
 use rustaxa_consensus::{
     network::service::*,
     pbft_service::{PbftSyncIngressAction, PbftSyncIngressSource},
@@ -21,12 +24,22 @@ pub(super) struct SyncSession {
     generation: u64,
     retry: Option<(Instant, Retry)>,
     batch: Option<SyncBatch>,
+    batch_started_at: Option<Instant>,
 }
 
 #[derive(Clone, Copy)]
 enum Retry {
     Complete,
     Continue(u32),
+}
+
+impl Retry {
+    fn reason(self) -> SyncRetryReason {
+        match self {
+            Self::Complete => SyncRetryReason::FinalizationQueueNotEmpty,
+            Self::Continue(_) => SyncRetryReason::FinalizationQueueBacklog,
+        }
+    }
 }
 
 impl Worker {
@@ -154,6 +167,7 @@ impl Worker {
                 generation: outcome.generation,
                 retry: None,
                 batch: None,
+                batch_started_at: None,
             });
             self.sync_log.begin(
                 Instant::now(),
@@ -163,71 +177,6 @@ impl Worker {
             return Ok(Some(outcome));
         }
         Ok(None)
-    }
-
-    pub(super) fn send_sync_effect(
-        &mut self,
-        effect: &NetworkEffect,
-        peer: &PeerRef,
-    ) -> Result<()> {
-        let outcome = self
-            .begin_sync_session(effect.transport_lane, Some(peer))?
-            .context("PBFT sync effect did not start a generation")?;
-        self.begin_sync_batch(outcome.request_period);
-        execute_sync_effect(
-            self,
-            effect,
-            &outcome,
-            |worker, payload| {
-                worker
-                    .socket
-                    .send(peer, PacketType::GetPbftSyncPacket, payload)
-            },
-            Self::stop_sync,
-        )
-    }
-
-    fn request_sync_period(&mut self, period: u64) -> Result<()> {
-        let peer = self
-            .sync_session
-            .as_ref()
-            .context("PBFT sync session absent")?
-            .peer
-            .clone();
-        self.begin_sync_batch(period);
-        let send = (|| {
-            let state = self
-                .peers
-                .get(&peer.node)
-                .context("PBFT sync source left")?;
-            ensure!(
-                state.session == peer && period <= state.chain_size,
-                "PBFT sync period unavailable"
-            );
-            self.socket.send(
-                &peer,
-                PacketType::GetPbftSyncPacket,
-                &sync_request_payload(period),
-            )
-        })();
-        if send.is_err() {
-            self.stop_sync(NETWORK_PBFT_SYNC_STOP_REASON_TRANSPORT_FAILED)?;
-        }
-        send
-    }
-
-    fn begin_sync_batch(&mut self, period: u64) {
-        if let Some(session) = &mut self.sync_session {
-            session.batch = SyncBatch::begin(&session.peer, session.generation, period);
-        }
-    }
-
-    fn finish_sync_batch(&mut self, outcome: &str, retry_reason: Option<&str>) {
-        if let Some(session) = &mut self.sync_session
-            && let Some(batch) = session.batch.take()
-        {
-            batch.finish(&session.peer, session.generation, outcome, retry_reason);
-        }
     }
 
     fn sync_command(
@@ -266,13 +215,16 @@ impl Worker {
         if result.stopped {
             match reason {
                 NETWORK_PBFT_SYNC_STOP_REASON_COMPLETED => {
-                    self.finish_sync_batch("completed", None);
+                    self.finish_sync_batch(SyncBatchOutcome::Completed, None);
                     self.sync_log.retry_recovered(finalized_period);
                 }
                 NETWORK_PBFT_SYNC_STOP_REASON_TRANSPORT_FAILED => {
-                    self.finish_sync_batch("transport_failed", Some("request_failed"))
+                    self.finish_sync_batch(
+                        SyncBatchOutcome::TransportFailed,
+                        Some("request_failed"),
+                    );
                 }
-                _ => self.finish_sync_batch("disconnected", None),
+                _ => self.finish_sync_batch(SyncBatchOutcome::Disconnected, None),
             }
             self.sync_log.interrupt_retries();
         }
@@ -282,6 +234,7 @@ impl Worker {
 
     pub(super) fn end_host_sync(&mut self) {
         let _ = self.stop_sync(NETWORK_PBFT_SYNC_STOP_REASON_DISCONNECTED);
+        self.finish_sync_batch(SyncBatchOutcome::Disconnected, None);
         let peers: Vec<_> = self
             .peers
             .values()
@@ -304,7 +257,7 @@ impl Worker {
         let _apply = span.as_ref().map(tracing::Span::enter);
         let result = self.apply_sync_packet(source, payload);
         if result.is_err() {
-            self.finish_sync_batch("failed", Some("ingress_failed"));
+            self.finish_sync_batch(SyncBatchOutcome::IngressFailed, Some("ingress_failed"));
         }
         result
     }
@@ -362,7 +315,7 @@ impl Worker {
         }
         match result.action {
             PbftSyncIngressAction::Malicious => {
-                self.finish_sync_batch("rejected", Some(&result.error_code));
+                self.finish_sync_batch(SyncBatchOutcome::Rejected, Some(&result.error_code));
                 self.malicious_disconnect(&source.peer);
                 return Ok(());
             }
@@ -381,7 +334,7 @@ impl Worker {
         )?;
         state.chain_size = state.chain_size.max(result.period);
         if result.action == PbftSyncIngressAction::SyncComplete {
-            return self.continue_sync(Retry::Complete, None);
+            return self.continue_sync(Retry::Complete, None, None);
         }
         if result.action == PbftSyncIngressAction::StopSyncing {
             return self.stop_sync(NETWORK_PBFT_SYNC_STOP_REASON_COMPLETED);
@@ -389,14 +342,19 @@ impl Worker {
         self.client
             .apply_pbft_sync_command(self.sync_command(1, self.sync_session.as_ref().unwrap())?)?;
         if result.current_cert_present {
-            self.continue_sync(Retry::Complete, None)?;
+            self.continue_sync(Retry::Complete, None, None)?;
         } else if result.last_block {
-            self.continue_sync(Retry::Continue(0), Some(result.period))?;
+            self.continue_sync(Retry::Continue(0), Some(result.period), None)?;
         }
         Ok(())
     }
 
-    fn continue_sync(&mut self, retry: Retry, remote_period: Option<u64>) -> Result<()> {
+    fn continue_sync(
+        &mut self,
+        retry: Retry,
+        remote_period: Option<u64>,
+        due_retry: Option<SyncRetryReason>,
+    ) -> Result<()> {
         let Some(session) = self.sync_session.as_ref() else {
             return Ok(());
         };
@@ -421,12 +379,18 @@ impl Worker {
         let finalized_period = command.finalized_period;
         let sync_queue_size = command.sync_queue_size;
         let outcome = self.client.apply_pbft_sync_command(command)?;
+        if outcome.accepted
+            && let Some(reason) = due_retry
+            && let Some(metrics) = self.sync_metrics.as_ref()
+        {
+            metrics
+                .lock()
+                .expect("sync metrics lock")
+                .record_retry(reason);
+        }
         if outcome.retry {
-            let reason = match retry {
-                Retry::Complete => "finalization_queue_not_empty",
-                Retry::Continue(_) => "finalization_queue_backlog",
-            };
-            self.finish_sync_batch("waiting_for_finalization", Some(reason));
+            let reason = retry.reason().as_str();
+            self.finish_sync_batch_log("waiting_for_finalization", Some(reason));
             self.sync_log
                 .retry(Instant::now(), reason, finalized_period, sync_queue_size);
             let next = match retry {
@@ -435,15 +399,18 @@ impl Worker {
             };
             self.sync_session.as_mut().unwrap().retry = Some((Instant::now() + SYNC_RETRY, next));
         } else if outcome.request_next {
-            self.finish_sync_batch("queued", None);
+            self.finish_sync_batch(SyncBatchOutcome::Queued, None);
             self.request_sync_period(next_period)?;
             self.sync_log.retry_recovered(finalized_period);
         } else if outcome.stopped {
             if kind == 7 {
-                self.finish_sync_batch("retry_exhausted", Some("finalization_queue_backlog"));
+                self.finish_sync_batch(
+                    SyncBatchOutcome::RetryExhausted,
+                    Some(retry.reason().as_str()),
+                );
                 self.sync_log.interrupt_retries();
             } else {
-                self.finish_sync_batch("completed", None);
+                self.finish_sync_batch(SyncBatchOutcome::Completed, None);
                 self.sync_log.retry_recovered(finalized_period);
             }
         }
@@ -468,7 +435,7 @@ impl Worker {
             }
         });
         if let Some(retry) = retry {
-            self.continue_sync(retry, None)?;
+            self.continue_sync(retry, None, Some(retry.reason()))?;
         }
         Ok(())
     }
@@ -486,7 +453,7 @@ impl Worker {
             .client
             .apply_pbft_sync_command(self.sync_command(4, session)?)?;
         if outcome.expired {
-            self.finish_sync_batch("timed_out", Some("peer_inactive"));
+            self.finish_sync_batch(SyncBatchOutcome::TimedOut, Some("peer_inactive"));
             self.sync_log.interrupt_retries();
             self.sync_log.peer_stalled(
                 Instant::now(),
@@ -504,11 +471,12 @@ impl Worker {
         let exact = self
             .sync_session
             .as_ref()
-            .filter(|session| session.peer == *peer);
+            .filter(|session| session.peer == *peer)
+            .map(|session| (session.lane, session.generation));
         let command = NetworkPbftSyncCommandRequest {
             kind: 3,
             now_ms: self.now_ms(),
-            generation: exact.map_or(0, |session| session.generation),
+            generation: exact.map_or(0, |(_, generation)| generation),
             peer_id: peer.node.0.0,
             peer_session_id: peer.session.0,
             source: 0,
@@ -521,9 +489,12 @@ impl Worker {
             retry_count: 0,
             retry_delay_ms: 0,
         };
-        let outcome = self.client.apply_pbft_sync_command(command)?;
-        if let Some(lane) = exact.map(|session| session.lane) {
-            self.finish_sync_batch("disconnected", Some("peer_disconnected"));
+        let outcome = self.client.apply_pbft_sync_command(command);
+        if exact.is_some() {
+            self.finish_sync_batch(SyncBatchOutcome::Disconnected, Some("peer_disconnected"));
+        }
+        let outcome = outcome?;
+        if let Some((lane, _)) = exact {
             self.sync_log.interrupt_retries();
             self.sync_session = None;
             if outcome.restart_sync {

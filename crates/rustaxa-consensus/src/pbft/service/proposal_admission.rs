@@ -290,6 +290,16 @@ impl PbftService {
         )
     }
 
+    pub(crate) fn publish_local_proposed_block_effect(
+        &self,
+        canonical_signed_block_rlp: Vec<u8>,
+    ) -> Result<()> {
+        if self.publish_proposed_block_effect(canonical_signed_block_rlp)? {
+            self.record_local_pbft_block_proposal();
+        }
+        Ok(())
+    }
+
     /// Marks one proposed PBFT block as valid in process-local state.
     ///
     /// The period and hash must identify an existing entry. Missing entries and

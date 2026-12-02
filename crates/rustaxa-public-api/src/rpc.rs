@@ -15,6 +15,9 @@ use std::collections::HashMap;
 
 use serde_json::{Map, Value};
 
+use crate::http::ProtocolResult;
+use crate::metrics::delivery::{Outcome, RpcItems};
+
 pub use filters::FilterState;
 use request::{INVALID_REQUEST, PARSE_ERROR, ReplyError, reply, valid_id};
 
@@ -118,15 +121,10 @@ impl Dispatcher {
         self.dispatch_request(&request)
     }
 
-    pub(crate) fn dispatch_observed(&self, input: &str) -> (String, crate::http::ProtocolResult) {
+    pub(crate) fn dispatch_observed(&self, input: &str) -> (String, ProtocolResult) {
         let Some(request) = request::parse(input) else {
-            return (
-                PARSE_ERROR.encode(&Value::Null).to_string(),
-                crate::http::ProtocolResult {
-                    rpc_method: None,
-                    outcome: Some("rpc_error"),
-                },
-            );
+            let reply = PARSE_ERROR.encode(&Value::Null);
+            return (reply.to_string(), observe_reply(&reply));
         };
         let method = if request.is_array() {
             "batch"
@@ -137,17 +135,9 @@ impl Dispatcher {
                 .map_or("unknown", |(name, _)| *name)
         };
         let reply = self.dispatch_reply(&request);
-        let is_error = |reply: &Value| reply.get("error").is_some();
-        let failed = reply
-            .as_array()
-            .map_or_else(|| is_error(&reply), |replies| replies.iter().any(is_error));
-        (
-            reply.to_string(),
-            crate::http::ProtocolResult {
-                rpc_method: Some(method),
-                outcome: failed.then_some("rpc_error"),
-            },
-        )
+        let mut observation = observe_reply(&reply);
+        observation.rpc_method = Some(method);
+        (reply.to_string(), observation)
     }
 
     /// Dispatches a WebSocket message. The legacy listener sends an empty text
@@ -163,7 +153,7 @@ impl Dispatcher {
         self.dispatch_reply(request).to_string()
     }
 
-    fn dispatch_reply(&self, request: &Value) -> Value {
+    pub(crate) fn dispatch_reply(&self, request: &Value) -> Value {
         let response = match request {
             Value::Array(batch) if !batch.is_empty() => batch
                 .iter()
@@ -242,6 +232,25 @@ impl Dispatcher {
             )),
             Err(Error::Internal(message)) => Err(message),
         }
+    }
+}
+
+pub(crate) fn observe_reply(reply: &Value) -> ProtocolResult {
+    let replies = reply
+        .as_array()
+        .map_or_else(|| std::slice::from_ref(reply), Vec::as_slice);
+    let errors = replies
+        .iter()
+        .filter(|reply| reply.get("error").is_some())
+        .count();
+    let rpc_items = RpcItems {
+        success: (replies.len() - errors) as u64,
+        error: errors as u64,
+    };
+    ProtocolResult {
+        rpc_method: None,
+        outcome: (errors != 0).then_some(Outcome::RpcError),
+        rpc_items,
     }
 }
 

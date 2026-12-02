@@ -2,38 +2,12 @@
 
 use std::fmt::{self, Display, Write};
 
+use rustaxa_types::metrics::{DURATION_BUCKETS_SECONDS, DurationHistogram};
+
 use super::Gauges;
 
-pub(super) fn write_gauges(text: &mut String, gauges: Gauges) {
-    if let Some(status) = gauges.status {
-        for (name, help, value) in [
-            (
-                "network_peers_count",
-                "Count of peers that node is connected to",
-                status.peers_count,
-            ),
-            (
-                "network_discovered_peers_count",
-                "Count of discovered peers",
-                status.discovered_peers_count,
-            ),
-            (
-                "network_syncing_duration_sec",
-                "Time node is currently in sync state",
-                status.syncing_duration_sec,
-            ),
-            ("pbft_period", "Current PBFT period", status.pbft_period),
-            ("pbft_round", "Current PBFT round", status.pbft_round),
-            ("pbft_step", "Current PBFT step", status.pbft_step),
-            (
-                "pbft_votes_count",
-                "Current node votes count",
-                status.pbft_votes_count,
-            ),
-        ] {
-            write_gauge(text, name, help, value);
-        }
-    }
+pub(super) fn write_gauges(text: &mut String, gauges: &Gauges) {
+    super::validator::write_legacy_status(text, &gauges.validator);
     if let Some(block) = gauges.finalized_block {
         for (name, help, value) in [
             (
@@ -48,36 +22,61 @@ pub(super) fn write_gauges(text: &mut String, gauges: Gauges) {
             ),
             (
                 "pbft_block_timestamp",
-                "Number of transactions in block",
+                "Timestamp in the most recent block header, in Unix seconds",
                 block.timestamp,
             ),
         ] {
             write_gauge(text, name, help, value);
         }
     }
-    if let Some(status) = gauges.status {
-        write_gauge(
-            text,
-            "transaction_queue_transactions_count",
-            "Transactions count in transactions queue",
-            status.queue_transactions_count,
-        );
-        write_gauge(
-            text,
-            "transaction_queue_gas_price",
-            "Current gas price",
-            FloatValue(status.gas_price),
-        );
+    if let Some(pool) = gauges.validator.pool {
+        super::validator::write_legacy_pool(text, pool);
     }
 }
 
-fn write_gauge(text: &mut String, name: &str, help: &str, value: impl Display) {
+pub(super) fn write_gauge(text: &mut String, name: &str, help: &str, value: impl Display) {
     write_family(text, name, help, "gauge");
     writeln!(text, "{name} {value}").unwrap();
 }
 
 pub(super) fn write_family(text: &mut String, name: &str, help: &str, metric_type: &str) {
     writeln!(text, "# HELP {name} {help}\n# TYPE {name} {metric_type}").unwrap();
+}
+
+pub(super) fn write_counter(text: &mut String, name: &str, help: &str, value: u64) {
+    write_family(text, name, help, "counter");
+    writeln!(text, "{name} {value}").unwrap();
+}
+
+pub(super) fn write_histogram(
+    text: &mut String,
+    name: &str,
+    labels: &str,
+    histogram: &DurationHistogram,
+) {
+    let (labels, separator, suffix) = if labels.is_empty() {
+        ("", "", String::new())
+    } else {
+        (labels, ",", format!("{{{labels}}}"))
+    };
+    for (bound, count) in DURATION_BUCKETS_SECONDS
+        .into_iter()
+        .zip(histogram.buckets())
+    {
+        writeln!(
+            text,
+            "{name}_bucket{{{labels}{separator}le=\"{bound}\"}} {count}"
+        )
+        .unwrap();
+    }
+    writeln!(
+        text,
+        "{name}_bucket{{{labels}{separator}le=\"+Inf\"}} {}",
+        histogram.count()
+    )
+    .unwrap();
+    writeln!(text, "{name}_sum{suffix} {}", histogram.sum_seconds()).unwrap();
+    writeln!(text, "{name}_count{suffix} {}", histogram.count()).unwrap();
 }
 
 pub(super) struct FloatValue(pub(super) f64);

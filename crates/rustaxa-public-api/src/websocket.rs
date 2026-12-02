@@ -21,9 +21,10 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{oneshot, watch};
 use tokio::task::JoinSet;
 
-use crate::http::{Service, Worker};
+use crate::http::{ProtocolResult, Service, Worker};
+use crate::metrics::delivery::{Endpoint, Outcome, WorkerKind};
 use crate::metrics::{Connection, Metrics};
-use crate::rpc::{Dispatcher, request};
+use crate::rpc::{Dispatcher, observe_reply, request};
 
 const MAX_MESSAGE_BYTES: usize = 16 * 1024 * 1024;
 const WRITE_TIMEOUT: Duration = Duration::from_secs(30);
@@ -113,11 +114,7 @@ impl Listener {
         let thread = thread::Builder::new()
             .name("public-ws-accept".into())
             .spawn(move || {
-                let _worker = Worker {
-                    service: Service::Rpc,
-                    transport: "websocket",
-                    name: "accept",
-                };
+                let _worker = Worker::new(WorkerKind::RpcWebSocket, rpc.metrics.clone());
                 runtime.block_on(serve(listener, stopped, phases, rpc));
             })?;
         Service::Rpc.listener_ready("websocket", address);
@@ -184,6 +181,9 @@ struct Rpc {
 
 impl Rpc {
     fn report_lag(&self) {
+        if let Some(metrics) = &self.metrics {
+            metrics.delivery().lag_disconnect();
+        }
         if !tracing::enabled!(target: "rustaxa::rpc", tracing::Level::DEBUG) {
             return;
         }
@@ -281,6 +281,8 @@ where
         + Sink<Message, Error = sockudo_ws::Error>
         + Unpin,
 {
+    let delivery = rpc.metrics.as_ref().map(|metrics| metrics.delivery());
+    let _active_session = delivery.map(crate::metrics::delivery::Delivery::open_session);
     let mut session = rpc.events.attach();
     let lag_signal = loop {
         let draining = *phase.borrow_and_update() == Phase::Draining;
@@ -317,14 +319,24 @@ where
                 },
             }
         };
-        let Some(response) = response else { continue };
+        let Some(Outbound { text, request }) = response else {
+            continue;
+        };
 
         tokio::select! {
             biased;
             cancelled = &mut session.lagged => break Some(cancelled),
-            result = tokio::time::timeout(WRITE_TIMEOUT, socket.send(Message::text(response))) => {
+            result = tokio::time::timeout(WRITE_TIMEOUT, socket.send(Message::text(text))) => {
                 if !matches!(result, Ok(Ok(()))) {
                     break None;
+                }
+                if let Some((delivery, (started, protocol))) = delivery.zip(request) {
+                    delivery.record_request(
+                        Endpoint::RpcWebSocket,
+                        protocol.outcome.unwrap_or(Outcome::Success),
+                        protocol.rpc_items,
+                        started.elapsed(),
+                    );
                 }
             }
         }
@@ -334,25 +346,46 @@ where
     }
 }
 
-fn notification(session: &events::Session<'_>, delivery: events::Delivery) -> Option<String> {
-    session
-        .is_subscribed(delivery.id)
-        .then(|| subscriptions::notification(delivery.id, &delivery.result))
+struct Outbound {
+    text: String,
+    request: Option<(Instant, ProtocolResult)>,
 }
 
-fn dispatch_request(bytes: &[u8], rpc: &Rpc, peer: &str, session: &events::Session<'_>) -> String {
+fn notification(session: &events::Session<'_>, delivery: events::Delivery) -> Option<Outbound> {
+    session.is_subscribed(delivery.id).then(|| Outbound {
+        text: subscriptions::notification(delivery.id, &delivery.result),
+        request: None,
+    })
+}
+
+fn dispatch_request(
+    bytes: &[u8],
+    rpc: &Rpc,
+    peer: &str,
+    session: &events::Session<'_>,
+) -> Outbound {
     let start = rpc.metrics.as_ref().map(|_| Instant::now());
-    let response = std::str::from_utf8(bytes)
+    let reply = std::str::from_utf8(bytes)
         .ok()
         .and_then(request::parse)
         .map(|request| {
             session
                 .handle(&request)
-                .unwrap_or_else(|| rpc.dispatcher.dispatch_request(&request))
-        })
-        .unwrap_or_default();
-    if let Some((metrics, start)) = rpc.metrics.as_ref().zip(start) {
+                .unwrap_or_else(|| rpc.dispatcher.dispatch_reply(&request))
+        });
+    let text = reply
+        .as_ref()
+        .map_or_else(String::new, serde_json::Value::to_string);
+    let request = rpc.metrics.as_ref().zip(start).map(|(metrics, start)| {
         metrics.observe_request(bytes, peer, Connection::WebSocket, start.elapsed());
-    }
-    response
+        let protocol = reply.as_ref().map_or_else(
+            || ProtocolResult {
+                outcome: Some(Outcome::RpcError),
+                ..ProtocolResult::default()
+            },
+            observe_reply,
+        );
+        (start, protocol)
+    });
+    Outbound { text, request }
 }

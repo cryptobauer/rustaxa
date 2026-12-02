@@ -2,8 +2,12 @@
 
 use hyper::{Method, StatusCode};
 use std::net::SocketAddr;
+use std::sync::Arc;
 use std::thread;
 use std::time::Instant;
+
+use crate::metrics::Metrics;
+use crate::metrics::delivery::{Endpoint, Outcome, RpcItems, WorkerKind};
 
 #[derive(Clone, Copy)]
 pub(crate) enum Service {
@@ -49,6 +53,22 @@ impl Service {
         );
     }
 
+    pub(super) fn endpoint(self) -> Option<Endpoint> {
+        match self {
+            Self::Rpc => Some(Endpoint::RpcHttp),
+            Self::Graphql => Some(Endpoint::GraphqlHttp),
+            Self::Metrics => None,
+        }
+    }
+
+    pub(super) fn http_worker(self) -> WorkerKind {
+        match self {
+            Self::Rpc => WorkerKind::RpcHttp,
+            Self::Graphql => WorkerKind::GraphqlHttp,
+            Self::Metrics => WorkerKind::MetricsHttp,
+        }
+    }
+
     pub(super) fn request_logs_enabled(self) -> bool {
         match self {
             Self::Rpc => tracing::enabled!(target: "rustaxa::rpc", tracing::Level::DEBUG),
@@ -59,15 +79,33 @@ impl Service {
 }
 
 pub(crate) struct Worker {
-    pub service: Service,
-    pub transport: &'static str,
-    pub name: &'static str,
+    kind: WorkerKind,
+    metrics: Option<Arc<Metrics>>,
+}
+
+impl Worker {
+    pub(crate) fn new(kind: WorkerKind, metrics: Option<Arc<Metrics>>) -> Self {
+        Self { kind, metrics }
+    }
 }
 
 impl Drop for Worker {
     fn drop(&mut self) {
-        if thread::panicking() {
-            self.service.worker_exited(self.transport, self.name);
+        let unexpected = thread::panicking();
+        if let Some(metrics) = &self.metrics {
+            metrics.delivery().worker_exit(self.kind, unexpected);
+        }
+        if unexpected {
+            let service = match self.kind {
+                WorkerKind::RpcHttp | WorkerKind::RpcWebSocket => Service::Rpc,
+                WorkerKind::GraphqlHttp => Service::Graphql,
+                WorkerKind::MetricsHttp | WorkerKind::MetricsSampler => Service::Metrics,
+            };
+            let transport = match self.kind {
+                WorkerKind::MetricsSampler => "http",
+                _ => self.kind.transport_label(),
+            };
+            service.worker_exited(transport, self.kind.worker_label());
         }
     }
 }
@@ -76,7 +114,22 @@ impl Drop for Worker {
 #[derive(Clone, Copy, Default)]
 pub(crate) struct ProtocolResult {
     pub rpc_method: Option<&'static str>,
-    pub outcome: Option<&'static str>,
+    pub outcome: Option<Outcome>,
+    pub rpc_items: RpcItems,
+}
+
+impl ProtocolResult {
+    pub(super) fn outcome(self, status: StatusCode) -> Outcome {
+        self.outcome.unwrap_or_else(|| {
+            if status.is_client_error() {
+                Outcome::ClientError
+            } else if status.is_server_error() {
+                Outcome::ServerError
+            } else {
+                Outcome::Success
+            }
+        })
+    }
 }
 
 pub(super) struct RequestLog {
@@ -108,15 +161,7 @@ impl RequestLog {
 
     pub(super) fn completed(self, status: StatusCode, protocol: ProtocolResult) {
         let elapsed_ms = u64::try_from(self.started.elapsed().as_millis()).unwrap_or(u64::MAX);
-        let outcome = protocol.outcome.unwrap_or_else(|| {
-            if status.is_client_error() {
-                "client_error"
-            } else if status.is_server_error() {
-                "server_error"
-            } else {
-                "success"
-            }
-        });
+        let outcome = protocol.outcome(status).label();
         service_log!(
             self.service,
             debug,
@@ -134,12 +179,33 @@ impl RequestLog {
 
 #[cfg(test)]
 mod tests {
-    use super::{Method, RequestLog, Service};
+    use super::{Method, Metrics, RequestLog, Service, Worker, WorkerKind};
+    use std::panic::catch_unwind;
+    use std::sync::Arc;
 
     #[test]
     fn request_log_uses_fixed_names_for_http_methods() {
         let custom = Method::from_bytes(b"untrusted-method-value").unwrap();
         assert_eq!(RequestLog::new(Service::Rpc, &Method::POST).method, "POST");
         assert_eq!(RequestLog::new(Service::Rpc, &custom).method, "unknown");
+    }
+    #[test]
+    fn worker_exit_metrics_classify_normal_return_and_panic() {
+        let metrics = Arc::new(Metrics::default());
+        drop(Worker::new(WorkerKind::RpcHttp, Some(Arc::clone(&metrics))));
+        assert!(
+            catch_unwind(|| {
+                let _worker = Worker::new(WorkerKind::RpcHttp, Some(Arc::clone(&metrics)));
+                panic!("Test worker panic");
+            })
+            .is_err()
+        );
+        let scrape = metrics.scrape();
+        for outcome in ["expected", "unexpected"] {
+            let series = format!(
+                r#"rustaxa_service_worker_exits_total{{service="rpc",transport="http",worker="accept",outcome="{outcome}"}} 1"#,
+            );
+            assert!(scrape.lines().any(|line| line == series));
+        }
     }
 }

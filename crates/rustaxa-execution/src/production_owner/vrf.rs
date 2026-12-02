@@ -8,7 +8,42 @@ use rustaxa_consensus::{
     ConsensusVrfRequest,
 };
 use rustaxa_vdf::vrf::{self, VRF_SECRET_KEY_BYTES};
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU64, Ordering};
 use zeroize::Zeroizing;
+
+/// Failed requests completed by the production signing port.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct SigningFailureCounts {
+    pub digest: u64,
+    pub vrf: u64,
+}
+
+#[derive(Default)]
+struct SigningFailureCounters {
+    digest: AtomicU64,
+    vrf: AtomicU64,
+}
+
+#[derive(Default)]
+pub(super) struct SigningMetrics(OnceLock<SigningFailureCounters>);
+
+impl SigningMetrics {
+    pub(super) fn enable(&self) {
+        self.0.get_or_init(SigningFailureCounters::default);
+    }
+
+    pub(super) fn snapshot(&self) -> SigningFailureCounts {
+        self.0
+            .get()
+            .map_or_else(SigningFailureCounts::default, |counts| {
+                SigningFailureCounts {
+                    digest: counts.digest.load(Ordering::Relaxed),
+                    vrf: counts.vrf.load(Ordering::Relaxed),
+                }
+            })
+    }
+}
 
 struct Wallet {
     secret: Box<Zeroizing<[u8; VRF_SECRET_KEY_BYTES]>>,
@@ -84,6 +119,7 @@ impl ProductionVrfKeys {
 pub(super) struct ProductionSigner<'a, F> {
     pub(super) sign_digest: F,
     pub(super) keys: &'a ProductionVrfKeys,
+    pub(super) metrics: &'a SigningMetrics,
 }
 
 impl<F> ConsensusSigningPort for ProductionSigner<'_, F>
@@ -91,11 +127,23 @@ where
     F: Fn(&ConsensusSignRequest) -> Result<ConsensusSignReport>,
 {
     fn sign_digest(&self, request: &ConsensusSignRequest) -> Result<ConsensusSignReport> {
-        (self.sign_digest)(request)
+        let result = (self.sign_digest)(request);
+        if let Some(counts) = self.metrics.0.get()
+            && !result.as_ref().is_ok_and(|report| report.succeeded)
+        {
+            counts.digest.fetch_add(1, Ordering::Relaxed);
+        }
+        result
     }
 
     fn prove_vrf(&self, request: &ConsensusVrfRequest) -> Result<ConsensusVrfReport> {
-        Ok(self.keys.prove(request))
+        let report = self.keys.prove(request);
+        if let Some(counts) = self.metrics.0.get()
+            && !report.succeeded
+        {
+            counts.vrf.fetch_add(1, Ordering::Relaxed);
+        }
+        Ok(report)
     }
 }
 
@@ -103,6 +151,65 @@ where
 mod tests {
     use super::*;
     use rustaxa_consensus::ConsensusEffectId;
+
+    #[test]
+    fn signing_metrics_count_failed_leaf_requests_only() {
+        let metrics = SigningMetrics::default();
+        let signer = ProductionSigner {
+            sign_digest: |request: &ConsensusSignRequest| {
+                if request.digest[0] == 2 {
+                    anyhow::bail!("test signing port error");
+                }
+                let succeeded = request.digest[0] == 0;
+                Ok(ConsensusSignReport {
+                    effect_id: request.effect_id,
+                    succeeded,
+                    signature: if succeeded { vec![1; 65] } else { Vec::new() },
+                    error_code: String::new(),
+                })
+            },
+            keys: &ProductionVrfKeys(Vec::new()),
+            metrics: &metrics,
+        };
+        let effect_id = ConsensusEffectId {
+            generation: 1,
+            sequence: 1,
+        };
+        let mut request = ConsensusSignRequest {
+            effect_id,
+            wallet_index: 0,
+            digest: [1; 32],
+        };
+        assert!(!signer.sign_digest(&request).unwrap().succeeded);
+        assert_eq!(metrics.snapshot(), SigningFailureCounts::default());
+
+        metrics.enable();
+        request.effect_id.sequence += 1;
+        assert!(!signer.sign_digest(&request).unwrap().succeeded);
+        request.effect_id.sequence += 1;
+        request.digest = [2; 32];
+        assert!(signer.sign_digest(&request).is_err());
+        request.effect_id.sequence += 1;
+        request.digest = [0; 32];
+        assert!(signer.sign_digest(&request).unwrap().succeeded);
+        assert!(
+            !signer
+                .prove_vrf(&ConsensusVrfRequest {
+                    effect_id: ConsensusEffectId {
+                        generation: 1,
+                        sequence: 5,
+                    },
+                    wallet_index: 0,
+                    message: Vec::new(),
+                })
+                .unwrap()
+                .succeeded
+        );
+        assert_eq!(
+            metrics.snapshot(),
+            SigningFailureCounts { digest: 2, vrf: 1 }
+        );
+    }
 
     // C++ getVrfProof and strict getVrfOutput for seeds filled with 1 and 2,
     // respectively, and the binary message [0, 255, 48, 0].

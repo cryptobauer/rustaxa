@@ -13,6 +13,7 @@ use chrono::Local;
 use rustaxa_config::{HostLogging, LoggingReload};
 use std::collections::HashSet;
 use std::io::{self, Write};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, mpsc};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -46,6 +47,10 @@ impl Logging {
             return Err(error).context("install validator log subscriber");
         }
         Ok(logging)
+    }
+
+    pub(crate) fn drop_counter(&self) -> Arc<AtomicU64> {
+        self.router.drop_counter()
     }
 
     /// Reports a fatal supervisor failure even when the event is filtered out.
@@ -91,6 +96,8 @@ fn run_worker(
     mut reload: LoggingReload,
 ) -> Result<()> {
     let mut reload_failed = false;
+    let mut reported_drops = 0;
+    let drop_counter = router.drop_counter();
     let mut next_check = Instant::now() + RELOAD_INTERVAL;
     let unreserved = HashSet::new();
     loop {
@@ -104,7 +111,7 @@ fn run_worker(
             continue;
         }
         next_check = Instant::now() + RELOAD_INTERVAL;
-        report_drops(router, &outputs);
+        report_drops(&drop_counter, &mut reported_drops, &outputs);
         let replacement = reload.poll_logging().and_then(|settings| {
             settings
                 .map(|settings| Outputs::open(&settings, Some(&outputs)))
@@ -157,12 +164,17 @@ fn run_worker(
             }
         }
     }
-    report_drops(router, &outputs);
+    report_drops(&drop_counter, &mut reported_drops, &outputs);
     outputs.finish(&Default::default())
 }
 
-fn report_drops(router: &Router, outputs: &Outputs) {
-    let dropped = router.take_dropped();
+fn newly_dropped(counter: &AtomicU64, reported: &mut u64) -> u64 {
+    let total = counter.load(Ordering::Relaxed);
+    total.wrapping_sub(std::mem::replace(reported, total))
+}
+
+fn report_drops(counter: &AtomicU64, reported: &mut u64, outputs: &Outputs) {
+    let dropped = newly_dropped(counter, reported);
     if dropped > 0 {
         outputs.diagnostic(
             Level::WARN,

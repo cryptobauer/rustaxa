@@ -39,6 +39,13 @@ fn dag_query_tasks_return_owned_lock_consistent_domain_snapshots() -> Result<()>
     assert_eq!(status.max_level, 0);
     assert_eq!(status.period, 0);
     assert_eq!(status.anchors.current, genesis);
+    assert_eq!(
+        root.dag_metrics()?,
+        DagMetricsSnapshot {
+            vertex_count: 1,
+            ..DagMetricsSnapshot::default()
+        }
+    );
 
     let non_finalized = root.dag_non_finalized_index()?;
     let summary = root.dag_non_finalized_summary()?;
@@ -68,6 +75,15 @@ fn dag_query_tasks_return_owned_lock_consistent_domain_snapshots() -> Result<()>
         level: 1,
         difficulty: 1,
     })?;
+    assert_eq!(
+        root.dag_metrics()?,
+        DagMetricsSnapshot {
+            vertex_count: 2,
+            max_level: 1,
+            non_finalized_levels: 1,
+            ..DagMetricsSnapshot::default()
+        }
+    );
     save_dag_block_to_storage(storage.as_ref(), malformed_hash, 1, 0, &[0x80])?;
     let error = root
         .dag_non_finalized_sync(Vec::new())

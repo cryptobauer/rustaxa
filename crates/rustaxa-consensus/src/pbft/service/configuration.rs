@@ -262,6 +262,7 @@ impl PbftService {
             chain,
             proposed_blocks,
             verified_votes,
+            local_vote_counters: OnceLock::new(),
             slashing,
             readiness: PbftServiceReadiness::pending(),
             pillar,

@@ -50,6 +50,8 @@ impl Worker {
         let mut gossip_log = OperationLog::default();
         let mut query_log = StatusLog::default();
         let mut pressure_log = QueuePressureLog::default();
+        let metrics_enabled = runtime.sync_metrics.is_some();
+        let mut highest_target_peer = None;
         while !stop.load(Ordering::Acquire) {
             let mut guard = state
                 .lock()
@@ -66,7 +68,7 @@ impl Worker {
             if let Ok(sync) = &sync {
                 worker.socket.set_deep_sync(sync.deep_syncing);
             }
-            let target_period = worker.observe_sync(
+            let catch_up_target_period = worker.observe_sync(
                 local.ok().map(|status| status.finalized_chain_size),
                 sync.as_ref().ok(),
                 Instant::now(),
@@ -108,13 +110,21 @@ impl Worker {
                 };
                 event_log.observe("handle_event", &result, Instant::now());
                 let mut lane_counts = [0; 2];
+                let mut highest_target = None;
                 for peer in worker
                     .peers
                     .values()
                     .filter(|peer| peer.ready && worker.socket.is_live(&peer.session))
                 {
                     lane_counts[usize::from(peer.lane == 6)] += 1;
+                    if metrics_enabled
+                        && let Some(period) = peer.advertised_period
+                        && highest_target.is_none_or(|(_, best)| period > best)
+                    {
+                        highest_target = Some((&peer.session, period));
+                    }
                 }
+                highest_target_peer = highest_target.map(|(peer, period)| (peer.clone(), period));
                 worker.socket.set_ready_counts(lane_counts);
                 ready.store(lane_counts[0] + lane_counts[1], Ordering::Release);
             }
@@ -148,18 +158,39 @@ impl Worker {
                 gossip_log.observe("gossip_transactions", &worker.gossip_transactions(), now);
             }
             let depth = worker.socket.queued_packets();
-            let limit = worker.queue_limit;
+            let limit = runtime.packet_queue_limit;
             let queue_sample_at = Instant::now();
-            runtime
-                .queue_over_limit
-                .store(depth > limit, Ordering::Release);
-            let sync = SyncStatus {
-                peer: worker.sync_peer(),
-                target_period,
+            runtime.packet_queue_depth.store(depth, Ordering::Release);
+            let peer = worker.sync_peer();
+            let status = SyncStatus {
+                advertised_target_period: if metrics_enabled {
+                    let source = sync.as_ref().ok().and_then(|sync| {
+                        peer.as_ref().filter(|(peer, generation)| {
+                            sync.active
+                                && sync.has_peer
+                                && sync.generation == *generation
+                                && sync.peer_id == peer.node.0.0
+                        })
+                    });
+                    source
+                        .and_then(|(peer, _)| worker.advertised_period(peer))
+                        .or_else(|| {
+                            highest_target_peer
+                                .as_ref()
+                                .filter(|(peer, _)| worker.socket.is_live(peer))
+                                .map(|(_, period)| *period)
+                        })
+                } else {
+                    None
+                },
+                peer,
+                catch_up_target_period,
+                available: metrics_enabled && sync.is_ok(),
+                active: metrics_enabled && sync.is_ok_and(|status| status.active),
             };
             let mut published = runtime.sync.write().expect("sync snapshot lock");
-            if *published != sync {
-                *published = sync;
+            if *published != status {
+                *published = status;
             }
             drop(published);
             drop(guard);
@@ -169,5 +200,12 @@ impl Worker {
             }
         }
         Ok(())
+    }
+
+    fn advertised_period(&self, peer: &PeerRef) -> Option<u64> {
+        self.peers
+            .get(&peer.node)
+            .filter(|state| state.session == *peer && state.ready && self.socket.is_live(peer))
+            .and_then(|state| state.advertised_period)
     }
 }

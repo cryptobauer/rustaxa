@@ -32,17 +32,18 @@ impl Progress {
         }
     }
 
-    pub(super) fn record_finalization(&self, period: u64, hash: [u8; 32]) {
+    pub(super) fn record_finalization(&self, period: u64, hash: [u8; 32]) -> bool {
         {
             let mut state = self.state.lock().expect("progress lock");
             if period <= state.finalized_period {
-                return;
+                return false;
             }
             state.finalized_period = period;
             state.last_advance = Some(Instant::now());
         }
         tracing::debug!(target: "rustaxa::consensus", event = "block_finalized",
             finalized_period = period, block_hash = %hex::encode(hash), "Finalized block");
+        true
     }
 
     pub(super) fn report(

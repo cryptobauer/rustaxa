@@ -142,7 +142,7 @@ use rustaxa_storage::{Storage, StorageWriteBatch};
 use rustaxa_types::LegacyTransactionEnvelope;
 use rustaxa_types::codec::rlp::pbft::SignedPbftBlockRlp;
 use rustaxa_types::pbft::{PbftBlockLink, PbftBlockMetadata};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use tiny_keccak::{Hasher, Keccak};
 
 const SLASHING_PROOF_CACHE_MAX_SIZE: usize = 1000;
@@ -172,6 +172,8 @@ mod sync_queue;
 mod sync_reward_votes;
 mod synced_period;
 mod vote_admission;
+use vote_admission::LocalVoteCounters;
+pub use vote_admission::{ValidatorParticipationStatus, ValidatorVoteCounts};
 mod vote_queries;
 mod vote_signing;
 mod vote_validation;
@@ -324,6 +326,7 @@ pub struct PbftService {
     chain: PbftChainService,
     proposed_blocks: ProposedBlocksService,
     verified_votes: PbftVerifiedVotesService,
+    local_vote_counters: OnceLock<LocalVoteCounters>,
     slashing: SlashingProofService,
     readiness: PbftServiceReadiness,
     pillar: PillarChainService,
@@ -383,3 +386,6 @@ impl PbftService {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+pub(crate) use tests::config as test_config;

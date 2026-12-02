@@ -3,6 +3,20 @@ use crate::production_owner::test_capture::{Value, events};
 use tracing::Level;
 
 #[test]
+fn packet_queue_metrics_and_proposal_pressure_share_the_same_threshold() {
+    let runtime = RuntimeStatus::new(5, true);
+    for (depth, over_limit) in [(0, false), (4, false), (5, false), (6, true), (0, false)] {
+        runtime.packet_queue_depth.store(depth, Ordering::Release);
+        let status = runtime.metrics_status();
+        assert_eq!(status.packet_queue_depth, depth as u64);
+        assert_eq!(status.packet_queue_limit, 5);
+        assert_eq!(runtime.packet_queue_over_limit(), over_limit);
+        assert!(!status.sync_status_available);
+        assert_eq!(status.sync_target_period, None);
+    }
+}
+
+#[test]
 fn status_queries_degrade_and_recover_independently() {
     let mut log = StatusLog::default();
     let now = Instant::now();

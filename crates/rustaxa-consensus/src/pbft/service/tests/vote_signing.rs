@@ -1,6 +1,11 @@
 //! Checks local vote signing, publication, and typed errors.
 
 use super::*;
+use crate::maybe_broadcast_votes::{
+    ConsensusVoteTransportRequest, MaybeBroadcastVotesActionId, MaybeBroadcastVotesInput,
+    VoteBroadcastAcknowledgement, VoteBroadcastCounters, VoteBroadcastFamily,
+    select_maybe_broadcast_votes, validate_maybe_broadcast_votes_acknowledgements,
+};
 
 #[test]
 fn local_generated_vote_task_publishes_admission_and_own_vote_together() {
@@ -13,28 +18,40 @@ fn local_generated_vote_task_publishes_admission_and_own_vote_together() {
         5_000,
     );
     let vote = generated_vote_at_period(H256::repeat_byte(0x80), 1);
+    service.enable_validator_vote_metrics();
+    assert_eq!(
+        service.validator_participation().last_vote_unix_seconds,
+        None
+    );
+    assert_eq!(
+        service.validator_vote_counts(),
+        ValidatorVoteCounts::default()
+    );
 
-    let result = service
-        .admit_and_persist_local_generated_vote(
-            &final_chain,
-            &vote.vote_rlp,
-            vote_validation_request(false, 0),
-            PbftVoteEventFactFlags {
-                vote_already_known: false,
-                carries_proposed_block: true,
-                valid_stale_reward_vote: false,
-            },
-            PbftVoteProgressContext {
-                current_period: 1,
-                current_round: 2,
-                max_future_period_delta: u64::MAX,
-                two_t_plus_one_threshold: None,
-                require_proposed_block_sidecar: false,
-                slashing_enabled: true,
-            },
-            &[],
-        )
-        .unwrap();
+    let admit = |service: &PbftService| {
+        service
+            .admit_and_persist_local_generated_vote(
+                &final_chain,
+                &vote.vote_rlp,
+                vote_validation_request(false, 0),
+                PbftVoteEventFactFlags {
+                    vote_already_known: false,
+                    carries_proposed_block: true,
+                    valid_stale_reward_vote: false,
+                },
+                PbftVoteProgressContext {
+                    current_period: 1,
+                    current_round: 2,
+                    max_future_period_delta: u64::MAX,
+                    two_t_plus_one_threshold: None,
+                    require_proposed_block_sidecar: false,
+                    slashing_enabled: true,
+                },
+                &[],
+            )
+            .unwrap()
+    };
+    let result = admit(&service);
 
     assert!(result.validation.accepted);
     assert!(result.transaction.transition_published);
@@ -49,6 +66,79 @@ fn local_generated_vote_task_publishes_admission_and_own_vote_together() {
             .vote_rlp
     );
 
+    let expected = ValidatorVoteCounts {
+        cert: 1,
+        ..ValidatorVoteCounts::default()
+    };
+    assert_eq!(service.validator_vote_counts(), expected);
+    let participation = service.validator_participation();
+    assert!(participation.last_vote_unix_seconds.is_some());
+    let duplicate = admit(&service);
+    assert!(duplicate.transport_facts().already_present);
+    assert_eq!(service.validator_vote_counts(), expected);
+
+    let rebroadcast = |service: &PbftService| {
+        let batch = select_maybe_broadcast_votes(
+            service,
+            MaybeBroadcastVotesInput {
+                action_id: MaybeBroadcastVotesActionId(1),
+                period: 1,
+                round: 2,
+                round_elapsed_ms: 601,
+                period_elapsed_ms: 0,
+                current_round_lambda_ms: 100,
+                broadcast_lambda_threshold: 2,
+                rebroadcast_lambda_threshold: 5,
+                counters: VoteBroadcastCounters {
+                    broadcast_votes: 1,
+                    rebroadcast_votes: 1,
+                    broadcast_reward_votes: 1,
+                    rebroadcast_reward_votes: 1,
+                },
+            },
+        )
+        .unwrap()
+        .unwrap();
+        assert!(batch.requests.iter().any(|request| matches!(
+            request,
+            ConsensusVoteTransportRequest::Vote {
+                family: VoteBroadcastFamily::OwnVote,
+                canonical_vote_rlp,
+                rebroadcast: true,
+                ..
+            } if *canonical_vote_rlp == own_votes[0]
+        )));
+        validate_maybe_broadcast_votes_acknowledgements(
+            &batch,
+            &batch
+                .requests
+                .iter()
+                .map(|request| VoteBroadcastAcknowledgement {
+                    request_id: request.request_id(),
+                    family: request.family(),
+                    succeeded: true,
+                    error_code: String::new(),
+                })
+                .collect::<Vec<_>>(),
+        )
+        .unwrap();
+    };
+    rebroadcast(&service);
+    assert_eq!(service.validator_vote_counts(), expected);
+    assert_eq!(service.validator_participation(), participation);
+
+    drop(service);
+    let service = PbftService::restore(storage, config(0)).unwrap();
+    service.enable_validator_vote_metrics();
+    rebroadcast(&service);
+    assert_eq!(
+        service.validator_participation().last_vote_unix_seconds,
+        None
+    );
+    assert_eq!(
+        service.validator_vote_counts(),
+        ValidatorVoteCounts::default()
+    );
     drop(final_chain);
     drop(service);
     let _ = std::fs::remove_dir_all(path);

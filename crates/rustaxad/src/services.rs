@@ -22,7 +22,7 @@ use rustaxa_public_api::{
 use serde_json::Value;
 use std::net::IpAddr;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Instant;
 
 use progress::Progress;
@@ -48,6 +48,7 @@ impl Services {
         keys: &Arc<ProductionNodeKeys>,
         version: &Value,
         restored_period: u64,
+        log_drops: Arc<AtomicU64>,
     ) -> Result<Self> {
         let network = &settings.network;
         let address = network.listen_ip.parse::<IpAddr>()?;
@@ -70,6 +71,8 @@ impl Services {
             }),
             application,
             &host,
+            restored_period,
+            log_drops,
         )?;
 
         let mut services = Self {
@@ -174,12 +177,13 @@ impl Services {
 
     /// Queues a validated commit from the consensus callback without a storage read.
     pub(crate) fn publish_commit(&self, request: &ConsensusObservationRequest) {
-        if request.is_finalized_block() {
-            self.progress
-                .record_finalization(request.period, request.hash);
-            if let Some(metrics) = &self.metrics {
-                metrics.observe_finalization(request.period, request.hash);
-            }
+        if request.is_finalized_block()
+            && self
+                .progress
+                .record_finalization(request.period, request.hash)
+            && let Some(metrics) = &self.metrics
+        {
+            metrics.observe_finalization(request.period, request.hash);
         }
         if let Some(rpc) = &self.rpc {
             rpc.queue_observation(

@@ -84,6 +84,7 @@ pub(super) fn settings(
             persistence: Some(Path::new(&host.data_path).join("net.rust")),
         }),
         public_observations,
+        metrics_enabled: !network.prometheus.is_empty(),
     })
 }
 

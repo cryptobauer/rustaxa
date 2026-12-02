@@ -201,7 +201,7 @@ impl Events {
 }
 
 impl Session<'_> {
-    pub fn handle(&self, request: &Value) -> Option<String> {
+    pub fn handle(&self, request: &Value) -> Option<Value> {
         self.state.lock().unwrap().subscriptions.handle(request)
     }
 

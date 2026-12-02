@@ -1,0 +1,213 @@
+//! Checks proposal outcome counts at the native DAG driver boundary.
+
+use super::*;
+use crate::DagProposalCounts;
+use crate::dag::DagManagerState;
+use crate::dag_transaction_service::tests::{
+    PROPOSER_VRF_SECRET, final_chain_with_proposer, packing_fixture::insert_pack_transaction,
+    proposer_begin_input, service_config,
+};
+use ethereum_types::H256;
+use k256::ecdsa::SigningKey;
+use rustaxa_storage::{Config, Storage};
+use rustaxa_vdf::vrf;
+use std::sync::Arc;
+use std::time::Duration;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum DriverCase {
+    Idle,
+    Stopped,
+    Stale,
+    Invalid,
+    Rejected,
+}
+
+struct ProposerPorts<'a> {
+    dag: &'a DagTransactionService,
+    case: DriverCase,
+    interrupted: Cell<bool>,
+    wait_count: Cell<u16>,
+}
+
+impl ProposerPorts<'_> {
+    fn replace_pivot(&self) -> Result<()> {
+        self.dag.lock_dag()?.state = DagManagerState::new(H256::repeat_byte(9), 32)?;
+        Ok(())
+    }
+}
+
+impl ConsensusProcessPort for ProposerPorts<'_> {
+    fn now_millis(&self) -> u64 {
+        0
+    }
+
+    fn unix_time_seconds(&self) -> u64 {
+        0
+    }
+
+    fn stop_requested(&self, _: u64) -> bool {
+        if !self.interrupted.replace(true) {
+            match self.case {
+                DriverCase::Stale => self.replace_pivot().unwrap(),
+                DriverCase::Invalid => assert!(self.dag.abort_proposer_session(1).unwrap()),
+                _ => {}
+            }
+        }
+        self.case == DriverCase::Stopped
+    }
+
+    fn wait(&self, request: &ConsensusWaitRequest) -> Result<ConsensusWaitReport> {
+        let count = self.wait_count.get();
+        ensure!(count < 1_000, "test VDF must finish within the wait limit");
+        self.wait_count.set(count + 1);
+        std::thread::sleep(Duration::from_millis(1));
+        Ok(ConsensusWaitReport {
+            effect_id: request.effect_id,
+            outcome: ConsensusWaitOutcome::Elapsed,
+        })
+    }
+}
+
+impl ConsensusSigningPort for ProposerPorts<'_> {
+    fn prove_vrf(&self, request: &ConsensusVrfRequest) -> Result<ConsensusVrfReport> {
+        let proof = vrf::prove(&PROPOSER_VRF_SECRET, &request.message)?;
+        let public_key = vrf::public_key_from_secret(&PROPOSER_VRF_SECRET)?;
+        let output = vrf::verify_output(&public_key, &proof, &request.message)?
+            .context("test proposer VRF output")?;
+        Ok(ConsensusVrfReport {
+            effect_id: request.effect_id,
+            succeeded: true,
+            proof: proof.to_vec(),
+            output: output.to_vec(),
+            error_code: String::new(),
+        })
+    }
+
+    fn sign_digest(&self, request: &ConsensusSignRequest) -> Result<ConsensusSignReport> {
+        assert_eq!(self.case, DriverCase::Rejected);
+        self.replace_pivot()?;
+        let key = SigningKey::from_slice(&[0x44; 32])?;
+        let (signature, recovery_id) = key.sign_prehash_recoverable(&request.digest)?;
+        let mut signature = signature.to_bytes().to_vec();
+        signature.push(recovery_id.to_byte());
+        Ok(ConsensusSignReport {
+            effect_id: request.effect_id,
+            succeeded: true,
+            signature,
+            error_code: String::new(),
+        })
+    }
+}
+
+impl ConsensusExecutionPort for ProposerPorts<'_> {
+    fn load_pillar_anchor_state(
+        &self,
+        _: &PillarAnchorStateRequest,
+    ) -> Result<PillarAnchorStateReport> {
+        bail!("DAG proposal does not load pillar state")
+    }
+
+    fn estimate_dag_transaction_gas(
+        &self,
+        request: &DagGasEstimateRequest,
+    ) -> Result<DagGasEstimateReport> {
+        Ok(DagGasEstimateReport {
+            effect_id: request.effect_id,
+            succeeded: true,
+            observed_block: 0,
+            estimates: request
+                .transactions
+                .iter()
+                .map(|transaction| DagGasEstimateResult {
+                    hash: transaction.hash,
+                    gas_used: 21_000,
+                    result_rlp: Vec::new(),
+                })
+                .collect(),
+            error_code: String::new(),
+        })
+    }
+}
+
+#[test]
+fn dag_driver_counts_terminal_attempts_and_skips_idle_ticks() -> Result<()> {
+    for (case, expected) in [
+        (DriverCase::Idle, DagProposalCounts::default()),
+        (
+            DriverCase::Stopped,
+            DagProposalCounts {
+                cancelled: 1,
+                ..DagProposalCounts::default()
+            },
+        ),
+        (
+            DriverCase::Stale,
+            DagProposalCounts {
+                cancelled: 1,
+                ..DagProposalCounts::default()
+            },
+        ),
+        (
+            DriverCase::Invalid,
+            DagProposalCounts {
+                failed: 1,
+                ..DagProposalCounts::default()
+            },
+        ),
+        (
+            DriverCase::Rejected,
+            DagProposalCounts {
+                rejected: 1,
+                ..DagProposalCounts::default()
+            },
+        ),
+    ] {
+        let directory = tempfile::tempdir()?;
+        let storage = Arc::new(Storage::new(Config::new(directory.path().into()))?);
+        let mut config = service_config();
+        config.sortition.params.vrf.threshold_upper = u16::MAX;
+        let dag = DagTransactionService::restore(storage.clone(), config)?;
+        dag.enable_dag_proposal_metrics();
+        if case != DriverCase::Idle {
+            let key = SigningKey::from_slice(&[0x71; 32])?;
+            insert_pack_transaction(&dag, &key)?;
+        }
+        let input = proposer_begin_input();
+        let final_chain = final_chain_with_proposer(storage.clone(), input.proposer_address);
+        let pbft = PbftService::restore(storage, crate::pbft::service::test_config(0))?;
+        let runtime = ConsensusApplicationRuntime::new(vec![identity()], 100)?;
+        let ports = ProposerPorts {
+            dag: &dag,
+            case,
+            interrupted: Cell::new(false),
+            wait_count: Cell::new(0),
+        };
+        let observer = RecordingObserver {
+            requests: Mutex::new(Vec::new()),
+            fail: false,
+            stale: false,
+        };
+        let generation = runtime.begin_run()?;
+        let result = runtime.drive_dag_proposer(
+            generation,
+            0,
+            input,
+            &dag,
+            &pbft,
+            &final_chain,
+            &ports,
+            &ports,
+            &FakeTransport {
+                succeed: true,
+                stale: false,
+            },
+            &ports,
+            &observer,
+        )?;
+        assert!(!result, "{case:?}");
+        assert_eq!(dag.dag_metrics()?.proposals, expected, "{case:?}");
+        assert!(observer.requests.lock().unwrap().is_empty(), "{case:?}");
+    }
+    Ok(())
+}

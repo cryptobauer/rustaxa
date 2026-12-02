@@ -3,7 +3,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use serde_json::{Value, json};
 
-use super::{Dispatcher, Error};
+use super::{Dispatcher, Error, Outcome, RpcItems};
 
 fn dispatch(dispatcher: &Dispatcher, request: &str) -> Value {
     serde_json::from_str(&dispatcher.dispatch(request)).unwrap()
@@ -20,16 +20,24 @@ fn observed_dispatch_preserves_replies_and_uses_registered_method_names() {
     let known = r#"{"jsonrpc":"2.0","method":"eth_blockNumber","id":1}"#;
     let unknown = r#"{"jsonrpc":"2.0","method":"untrusted-method-value","id":2}"#;
     let batch = format!("[{known},{unknown}]");
-    for (request, method, outcome) in [
-        (known, Some("eth_blockNumber"), None),
-        (unknown, Some("unknown"), Some("rpc_error")),
-        (&batch, Some("batch"), Some("rpc_error")),
-        ("{", None, Some("rpc_error")),
+    let error = Some(Outcome::RpcError);
+    for (request, method, outcome, success, failures) in [
+        (known, Some("eth_blockNumber"), None, 1, 0),
+        (unknown, Some("unknown"), error, 0, 1),
+        (&batch, Some("batch"), error, 1, 1),
+        ("{", None, error, 0, 1),
     ] {
         let (reply, observation) = dispatcher.dispatch_observed(request);
         assert_eq!(reply, dispatcher.dispatch(request));
         assert_eq!(observation.rpc_method, method);
         assert_eq!(observation.outcome, outcome);
+        assert_eq!(
+            observation.rpc_items,
+            RpcItems {
+                success,
+                error: failures
+            }
+        );
     }
 }
 

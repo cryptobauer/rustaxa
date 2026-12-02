@@ -47,6 +47,7 @@ use super::{
     ProductionApplication, ProductionNetworkClient, ProductionNodeKeys, ProductionQueryClient,
 };
 pub use discovery_io::ValidatorDiscovery;
+pub use pbft_sync::{SyncBatchOutcome, SyncMetricsSnapshot, SyncRetryReason};
 pub use queries::{NetworkObservation, NetworkPeerStatus};
 
 const BAD_PROTOCOL: u8 = 2;
@@ -86,6 +87,8 @@ pub struct ProductionNetworkSettings<S = HostConfig> {
     pub discovery: Option<ValidatorDiscovery>,
     /// Retains committed transaction and DAG identities for the node shell.
     pub public_observations: bool,
+    /// Collects network metrics from the first scheduler pass.
+    pub metrics_enabled: bool,
 }
 
 /// Owns the Rust transport worker and its native application clients.
@@ -103,16 +106,67 @@ pub struct ProductionNetworkHost {
     observations: Option<Arc<Mutex<queries::ObservationQueue>>>,
 }
 
-#[derive(Default)]
 struct RuntimeStatus {
-    queue_over_limit: AtomicBool,
+    packet_queue_depth: AtomicUsize,
+    packet_queue_limit: usize,
     sync: RwLock<SyncStatus>,
+    sync_metrics: Option<Arc<Mutex<SyncMetricsSnapshot>>>,
+}
+
+impl RuntimeStatus {
+    fn new(packet_queue_limit: usize, metrics_enabled: bool) -> Self {
+        Self {
+            packet_queue_depth: AtomicUsize::new(0),
+            packet_queue_limit,
+            sync: RwLock::default(),
+            sync_metrics: metrics_enabled.then(Arc::default),
+        }
+    }
+
+    fn packet_queue_over_limit(&self) -> bool {
+        self.packet_queue_depth.load(Ordering::Acquire) > self.packet_queue_limit
+    }
+
+    fn metrics_status(&self) -> NetworkMetricsStatus {
+        let sync = self
+            .sync
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        NetworkMetricsStatus {
+            sync_status_available: sync.available,
+            sync_active: sync.active,
+            sync_target_period: sync.advertised_target_period,
+            packet_queue_available: true,
+            packet_queue_depth: self.packet_queue_depth.load(Ordering::Acquire) as u64,
+            packet_queue_limit: self.packet_queue_limit as u64,
+        }
+    }
 }
 
 #[derive(Default, PartialEq)]
 struct SyncStatus {
     peer: Option<(PeerRef, u64)>,
-    target_period: Option<u64>,
+    catch_up_target_period: Option<u64>,
+    advertised_target_period: Option<u64>,
+    available: bool,
+    active: bool,
+}
+
+/// Scheduler status for the validator metrics collector.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct NetworkMetricsStatus {
+    /// Indicates that the native PBFT sync status query succeeded.
+    pub sync_status_available: bool,
+    /// Indicates that the native PBFT sync session is active.
+    pub sync_active: bool,
+    /// Finalized period advertised by the active source or the highest ready peer.
+    pub sync_target_period: Option<u64>,
+    /// Indicates that the scheduler can supply queue samples.
+    pub packet_queue_available: bool,
+    /// Number of packets in the scheduler queue across all lanes.
+    pub packet_queue_depth: u64,
+    /// Queue threshold above which the scheduler signals pressure.
+    pub packet_queue_limit: u64,
 }
 
 impl ProductionNetworkHost {
@@ -192,6 +246,7 @@ impl ProductionNetworkHost {
         let observations = settings
             .public_observations
             .then(|| Arc::new(Mutex::new(queries::ObservationQueue::default())));
+        let runtime = Arc::new(RuntimeStatus::new(queue_limit, settings.metrics_enabled));
         let state = Arc::new(Mutex::new(Some(Worker {
             socket,
             client: application.network_client(),
@@ -212,12 +267,11 @@ impl ProductionNetworkHost {
             clock_start: Instant::now(),
             sync_session: None,
             sync_log: Default::default(),
-            queue_limit,
+            sync_metrics: runtime.sync_metrics.clone(),
             discovery,
             observations: observations.clone(),
         })));
         let worker_state = state.clone();
-        let runtime = Arc::new(RuntimeStatus::default());
         let worker_runtime = runtime.clone();
         let (malicious_reports, reports) = sync_channel(32);
         let worker_stop = stop.clone();
@@ -247,10 +301,12 @@ impl ProductionNetworkHost {
                 }
                 worker_ready.store(0, Ordering::Release);
                 worker_runtime
+                    .packet_queue_depth
+                    .store(0, Ordering::Release);
+                *worker_runtime
                     .sync
                     .write()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .target_period = None;
+                    .unwrap_or_else(std::sync::PoisonError::into_inner) = SyncStatus::default();
                 if let Err(error) = result {
                     tracing::error!(target: "rustaxa::network", event = "network_worker_failed",
                         error = %format_args!("{error:#}"), "Network worker stopped");
@@ -286,7 +342,27 @@ impl ProductionNetworkHost {
             .sync
             .read()
             .expect("sync snapshot lock")
-            .target_period
+            .catch_up_target_period
+    }
+
+    /// Reads the last scheduler sample without querying the worker or peers.
+    pub fn metrics_status(&self) -> NetworkMetricsStatus {
+        let mut status = self.runtime.metrics_status();
+        if !self.is_running() {
+            status.packet_queue_available = false;
+            status.sync_status_available = false;
+            status.sync_active = false;
+            status.sync_target_period = None;
+        }
+        status
+    }
+
+    /// Reads PBFT sync measurements without querying the scheduler or peers.
+    pub fn sync_metrics_snapshot(&self) -> Option<SyncMetricsSnapshot> {
+        self.runtime
+            .sync_metrics
+            .as_ref()
+            .map(|metrics| metrics.lock().expect("sync metrics lock").clone())
     }
 
     /// Stops new work and interrupts outstanding socket I/O without joining.
@@ -352,7 +428,7 @@ struct Worker {
     clock_start: Instant,
     sync_session: Option<pbft_sync::SyncSession>,
     sync_log: pbft_sync::SyncLog,
-    queue_limit: usize,
+    sync_metrics: Option<Arc<Mutex<SyncMetricsSnapshot>>>,
     discovery: Option<discovery_io::DiscoveryIo>,
     observations: Option<Arc<Mutex<queries::ObservationQueue>>>,
 }
@@ -363,6 +439,7 @@ struct PeerState {
     ready: bool,
     syncing: bool,
     chain_size: u64,
+    advertised_period: Option<u64>,
     dag_level: u64,
     round: u64,
     address: SocketAddr,

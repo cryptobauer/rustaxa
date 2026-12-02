@@ -147,7 +147,7 @@ impl ConsensusApplicationRuntime {
                         {
                             let block_rlp = block_rlp.clone();
                             let _operation = self.composition.mutation()?;
-                            pbft.publish_proposed_block_effect(block_rlp)
+                            pbft.publish_local_proposed_block_effect(block_rlp)
                         }?;
                     }
                     let mut resolved_submitters = None;

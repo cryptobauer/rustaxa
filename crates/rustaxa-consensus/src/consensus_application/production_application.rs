@@ -230,6 +230,37 @@ impl BoundConsensusApplication {
         self.core.consensus_vote_status()
     }
 
+    /// Enables local PBFT vote counts before the runner starts.
+    #[doc(hidden)]
+    pub fn enable_validator_vote_metrics(&self) {
+        self.core.pbft.enable_validator_vote_metrics();
+    }
+
+    /// Returns the process-local counts without querying storage.
+    #[doc(hidden)]
+    pub fn validator_vote_counts(&self) -> crate::ValidatorVoteCounts {
+        self.core.pbft.validator_vote_counts()
+    }
+
+    /// Reports the latest process-local vote and local PBFT block publication count.
+    #[doc(hidden)]
+    pub fn validator_participation(&self) -> crate::ValidatorParticipationStatus {
+        self.core.pbft.validator_participation()
+    }
+
+    /// Enables DAG proposal outcome counts before the runner starts.
+    #[doc(hidden)]
+    pub fn enable_dag_proposal_metrics(&self) {
+        self.core.dag_transaction.enable_dag_proposal_metrics();
+    }
+
+    /// Reads DAG gauges without scanning the vertices or non-finalized levels.
+    #[doc(hidden)]
+    pub fn query_dag_metrics(&self) -> Result<crate::DagMetricsSnapshot> {
+        let _action = self.source.read()?;
+        self.core.dag_transaction.dag_metrics()
+    }
+
     #[doc(hidden)]
     pub fn consensus_live_status(&self) -> Result<ConsensusLiveStatus> {
         let _action = self.source.read()?;

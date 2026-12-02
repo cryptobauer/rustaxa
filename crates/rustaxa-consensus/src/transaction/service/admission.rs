@@ -181,6 +181,10 @@ impl TransactionServiceState {
                 || !outcome.overflow_removed_hashes.is_empty()
             {
                 self.last_drop_observed = Some(Instant::now());
+                self.pool_evictions.overflow = self
+                    .pool_evictions
+                    .overflow
+                    .saturating_add(outcome.overflow_removed_hashes.len() as u64);
             }
             (outcome.status, outcome.inserted_hash)
         } else {

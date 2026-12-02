@@ -83,11 +83,13 @@ pub struct DagTransactionService {
     transaction: TransactionService,
     dag: DagService,
     sortition: SortitionService,
+    proposal_metrics: std::sync::OnceLock<proposal_metrics::DagProposalCounters>,
 }
 
 mod add_block;
 mod candidate;
 mod finalization;
+mod proposal_metrics;
 mod proposer;
 mod proposer_pack;
 mod queries;
@@ -104,6 +106,8 @@ pub use add_block::{
 pub use finalization::{
     DagTransactionSortitionFinalizationCommitRequest, DagTransactionSortitionFinalizationRequest,
 };
+pub(crate) use proposal_metrics::DagProposalOutcome;
+pub use proposal_metrics::{DagMetricsSnapshot, DagProposalCounts};
 pub use proposer_pack::DagProposerPackPrepareRequest;
 pub use queries::{
     DagAnchors, DagGhostPathRoot, DagGraphView, DagLevelHashes, DagNonFinalizedIndex,
@@ -136,6 +140,7 @@ impl DagTransactionService {
             transaction,
             dag,
             sortition,
+            proposal_metrics: Default::default(),
         })
     }
 
@@ -156,6 +161,7 @@ impl DagTransactionService {
                 transaction,
                 dag,
                 sortition,
+                proposal_metrics: Default::default(),
             },
             max_levels_per_period,
         ))
@@ -211,4 +217,4 @@ impl DagTransactionService {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

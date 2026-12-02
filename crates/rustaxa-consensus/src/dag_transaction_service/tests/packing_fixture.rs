@@ -96,7 +96,7 @@ pub(super) fn install_pack_session(root: &DagTransactionService, session_id: u64
     Ok(())
 }
 
-pub(super) fn insert_pack_transaction(
+pub(crate) fn insert_pack_transaction(
     root: &DagTransactionService,
     signing_key: &SigningKey,
 ) -> Result<LegacyTransactionEnvelope> {

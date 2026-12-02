@@ -22,6 +22,7 @@ pub(crate) fn bind(
         address,
         workers,
         http::Service::Rpc,
+        metrics.clone(),
         move |request, remote| {
             let started = Instant::now();
             let mut response = Response::builder()
