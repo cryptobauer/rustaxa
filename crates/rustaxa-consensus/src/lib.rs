@@ -20,7 +20,10 @@ pub use network::{
     application as consensus_network_api, service as network_api, vote_ingress as pbft_vote_ingress,
 };
 pub mod pbft;
-pub use pbft::service::{ValidatorParticipationStatus, ValidatorVoteCounts};
+pub use pbft::service::{
+    ValidatorNextRoundStatus, ValidatorParticipationStatus, ValidatorRoundStatus,
+    ValidatorVoteCounts, ValidatorVoteOutcomes, VoteQuorumStatus,
+};
 mod rlp_validation;
 pub use execution_configuration::{ConfigurationUnavailable, ExecutionConfiguration};
 

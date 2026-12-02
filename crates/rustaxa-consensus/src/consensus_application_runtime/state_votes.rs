@@ -314,8 +314,9 @@ impl ConsensusApplicationRuntime {
             }
             let mut egress = Vec::new();
             for vote in signed {
-                let vote_rlp = match vote {
-                    BoundStateVote::Retained(vote_rlp) => vote_rlp,
+                use crate::pbft_service::VoteHandoffSource;
+                let (vote_rlp, source) = match vote {
+                    BoundStateVote::Retained(vote_rlp) => (vote_rlp, VoteHandoffSource::Retained),
                     BoundStateVote::Signed(vote) => {
                         let admission = pbft.admit_state_vote_with_slashing_resolver(
                             final_chain,
@@ -331,15 +332,18 @@ impl ConsensusApplicationRuntime {
                         if !admission.validation.accepted {
                             continue;
                         }
-                        vote.vote_rlp
+                        (vote.vote_rlp, VoteHandoffSource::New)
                     }
                 };
-                egress.push(ProposalEgressPacket::Vote(GossipVoteRequest {
-                    effect_id: self.next_effect_in_scope(generation)?,
-                    vote_rlp,
-                    proposed_block_rlp: task.proposed_block_rlp.clone(),
-                    rebroadcast: false,
-                }));
+                egress.push(ProposalEgressPacket::Vote(
+                    GossipVoteRequest {
+                        effect_id: self.next_effect_in_scope(generation)?,
+                        vote_rlp,
+                        proposed_block_rlp: task.proposed_block_rlp.clone(),
+                        rebroadcast: false,
+                    },
+                    Some(source),
+                ));
             }
             let admitted_generation = operation
                 .generation()
@@ -380,7 +384,7 @@ impl ConsensusApplicationRuntime {
                 return Ok(OwnedVoteTransport::Stale);
             };
             let is_rewards = matches!(packet, ProposalEgressPacket::VoteBundle(_));
-            let report = packet.send(transport);
+            let report = packet.send(transport, pbft);
             let completion = lease.finish()?;
             if let Some(token) = completion.pending {
                 let _operation = self.composition.mutation()?;

@@ -244,3 +244,104 @@ fn stopped_scheduler_keeps_queue_sample_and_clears_the_target() {
     assert!(stale.contains("\nrustaxa_sync_active 1\n"));
     assert!(!stale.contains("rustaxa_sync_target_period"));
 }
+
+#[test]
+fn round_snapshot_omits_unknown_thresholds_and_clears_after_read_error() {
+    use rustaxa_consensus::{ValidatorNextRoundStatus, ValidatorRoundStatus, VoteQuorumStatus};
+
+    let metrics = Metrics::default();
+    let mut sampler = sampling::Sampler::default();
+    let round = ValidatorRoundStatus {
+        period: 21,
+        round: 4,
+        step: 5,
+        phase: "finish_polling",
+        soft_marker: Some("null"),
+        cert_marker: Some("candidate"),
+        soft: VoteQuorumStatus {
+            weight: 0,
+            threshold: None,
+        },
+        cert: VoteQuorumStatus {
+            weight: 8,
+            threshold: Some(8),
+        },
+        next_value: Some(VoteQuorumStatus {
+            weight: 7,
+            threshold: Some(8),
+        }),
+        next_null: Some(VoteQuorumStatus {
+            weight: 0,
+            threshold: Some(8),
+        }),
+        next_step_threshold: Some(5),
+        network_next_step: Some(6),
+        next_round: Some(ValidatorNextRoundStatus {
+            target_round: 5,
+            source_round: 4,
+            source_step: 4,
+            source: "next_null",
+        }),
+    };
+    let publish = |state: &mut crate::metrics::validator::Validator, status| {
+        state.pbft_round = Some(status);
+    };
+    sampler.collect(&metrics, Collector::PbftQuorum, Ok(round), publish);
+    let observed = metrics.scrape();
+    assert!(observed.contains("rustaxa_pbft_snapshot_period 21\n"));
+    assert!(observed.contains("rustaxa_pbft_snapshot_round 4\n"));
+    assert!(observed.contains("rustaxa_pbft_snapshot_step 5\n"));
+    assert!(observed.contains("rustaxa_pbft_snapshot_phase{phase=\"finish_polling\"} 1\n"));
+    assert!(observed.contains("rustaxa_pbft_quorum_max_verified_weight{kind=\"soft\"} 0\n"));
+    assert!(!observed.contains("rustaxa_pbft_quorum_threshold{kind=\"soft\"}"));
+    assert!(observed.contains("rustaxa_pbft_quorum_threshold{kind=\"cert\"} 8\n"));
+    assert!(observed.contains("rustaxa_pbft_quorum_marker{kind=\"soft\",value=\"null\"} 1\n"));
+    assert!(observed.contains("rustaxa_pbft_next_step_threshold 5\n"));
+    assert!(observed.contains("rustaxa_pbft_network_next_step 6\n"));
+    assert!(observed.contains("rustaxa_pbft_next_round_target 5\n"));
+    assert!(observed.contains("rustaxa_pbft_next_round_source_step 4\n"));
+    assert!(observed.contains("rustaxa_pbft_next_round_source{kind=\"next_null\"} 1\n"));
+
+    sampler.collect(
+        &metrics,
+        Collector::PbftQuorum,
+        Err(anyhow::anyhow!("unavailable")),
+        publish,
+    );
+    let failed = metrics.scrape();
+    assert!(!failed.contains("rustaxa_pbft_snapshot_period"));
+    assert!(!failed.contains("rustaxa_pbft_quorum_max_verified_weight"));
+    assert!(failed.contains("rustaxa_collector_errors_total{collector=\"pbft_quorum\"} 1\n"));
+    assert!(
+        failed.contains(
+            "rustaxa_collector_last_success_timestamp_seconds{collector=\"pbft_quorum\"}"
+        )
+    );
+
+    sampler.collect(
+        &metrics,
+        Collector::PbftQuorum,
+        Ok(ValidatorRoundStatus {
+            round: 5,
+            step: 1,
+            phase: "value_proposal",
+            soft_marker: None,
+            cert_marker: None,
+            next_value: None,
+            next_null: None,
+            next_step_threshold: None,
+            network_next_step: None,
+            next_round: None,
+            ..round
+        }),
+        publish,
+    );
+    let current = metrics.scrape();
+    assert!(current.contains("rustaxa_pbft_snapshot_round 5\n"));
+    assert!(!current.contains("kind=\"next_value\""));
+    assert!(!current.contains("rustaxa_pbft_next_step_threshold"));
+    assert!(!current.contains("rustaxa_pbft_network_next_step"));
+    assert!(!current.contains("rustaxa_pbft_next_round_target"));
+    assert!(!current.contains("rustaxa_pbft_quorum_marker"));
+    assert!(!current.contains("phase=\"finish_polling\""));
+}

@@ -121,6 +121,7 @@ impl MetricsService {
         let query = owner.query_client();
         query.enable_consensus_metrics();
         registry.record_operations(query.execution_metrics(), network.sync_metrics_snapshot());
+        registry.record_connection_metrics(network.connection_metrics_snapshot());
         let listener = http::Listener::bind_service(
             address,
             2,

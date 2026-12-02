@@ -223,6 +223,13 @@ impl PbftTwoTPlusOneThresholdRuntime {
         )
     }
 
+    pub(crate) fn cached_threshold(&self, period: u64, kind: PbftVoteType) -> Option<u64> {
+        self.current_thresholds
+            .get(&kind)
+            .filter(|(cached_period, _, _)| *cached_period == period)
+            .map(|(_, threshold, _)| *threshold)
+    }
+
     /// Returns the number of vote-type entries retained by the live cache.
     #[must_use]
     pub fn len(&self) -> usize {

@@ -123,6 +123,7 @@ pub struct VotesWithWeight {
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 struct StepVotes {
+    max_value_weight: u64,
     votes: BTreeMap<H256, VotesWithWeight>,
     unique_voters: BTreeMap<H160, UniqueVoterVotes>,
 }
@@ -163,6 +164,7 @@ struct RoundVerifiedVotes {
 
 /// The entries that one vote can change. Marker types have four possible values.
 pub(crate) struct VerifiedVoteCheckpoint {
+    highest_next_quorum_round: Option<u64>,
     identity: crate::pbft_vote_progress::PbftVoteIdentity,
     round: Option<RoundCheckpoint>,
 }
@@ -174,6 +176,7 @@ struct RoundCheckpoint {
 }
 
 struct StepCheckpoint {
+    max_value_weight: u64,
     voter: Option<UniqueVoterVotes>,
     bucket_weight: Option<u64>,
     vote_present: bool,
@@ -285,6 +288,7 @@ pub struct ThresholdDecisionOutcome {
 /// Rust-owned verified-votes index.
 #[derive(Debug, Clone, Default)]
 pub struct VerifiedVotes {
+    highest_next_quorum_round: BTreeMap<u64, u64>,
     votes: BTreeMap<u64, BTreeMap<u64, RoundVerifiedVotes>>,
 }
 
@@ -321,6 +325,21 @@ impl VerifiedVotesCleanupPlan {
 }
 
 impl VerifiedVotes {
+    pub(crate) fn step_weights(&self, period: u64, round: u64, step: u64) -> (u64, u64) {
+        let Some(step) = self
+            .get_round(period, round)
+            .and_then(|round| round.step_votes.get(&step))
+        else {
+            return (0, 0);
+        };
+        (
+            step.max_value_weight,
+            step.votes
+                .get(&H256::zero())
+                .map_or(0, |bucket| bucket.weight),
+        )
+    }
+
     /// Creates an empty verified-votes index.
     pub fn new() -> Self {
         Self::default()
@@ -337,6 +356,7 @@ impl VerifiedVotes {
                 let step = round.step_votes.get(&identity.step).map(|step| {
                     let bucket = step.votes.get(&identity.block_hash);
                     StepCheckpoint {
+                        max_value_weight: step.max_value_weight,
                         voter: step.unique_voters.get(&identity.voter).cloned(),
                         bucket_weight: bucket.map(|bucket| bucket.weight),
                         vote_present: bucket
@@ -349,12 +369,27 @@ impl VerifiedVotes {
                     step,
                 }
             });
-        VerifiedVoteCheckpoint { identity, round }
+        VerifiedVoteCheckpoint {
+            highest_next_quorum_round: self
+                .highest_next_quorum_round
+                .get(&identity.period)
+                .copied(),
+            identity,
+            round,
+        }
     }
 
     /// Restores the changed entries and removes branches created by admission.
     pub(crate) fn restore_vote(&mut self, checkpoint: VerifiedVoteCheckpoint) {
         let id = checkpoint.identity;
+        match checkpoint.highest_next_quorum_round {
+            Some(round) => {
+                self.highest_next_quorum_round.insert(id.period, round);
+            }
+            None => {
+                self.highest_next_quorum_round.remove(&id.period);
+            }
+        }
         let Some(rounds) = self.votes.get_mut(&id.period) else {
             return;
         };
@@ -378,6 +413,7 @@ impl VerifiedVotes {
             .step_votes
             .get_mut(&id.step)
             .expect("vote admission preserves existing steps");
+        step.max_value_weight = previous_step.max_value_weight;
         match previous_step.voter {
             Some(voter) => {
                 step.unique_voters.insert(id.voter, voter);
@@ -430,6 +466,7 @@ impl VerifiedVotes {
     /// Callers must serialize planning and application against other mutation.
     pub fn apply_cleanup_votes_by_period(&mut self, plan: &VerifiedVotesCleanupPlan) {
         for period in &plan.stale_periods {
+            self.highest_next_quorum_round.remove(period);
             self.votes.remove(period);
         }
     }

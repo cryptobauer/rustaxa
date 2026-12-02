@@ -13,9 +13,9 @@ impl ConsensusApplicationRuntime {
         generation: u64,
         batch: &MaybeBroadcastVotesBatch,
         transport: &T,
-        production: Option<(u64, &PbftService)>,
+        pbft: &PbftService,
+        mut owner_generation: Option<u64>,
     ) -> Result<Option<MaybeBroadcastVotesCommit>> {
-        let mut production = production;
         let mut acknowledgements = Vec::with_capacity(batch.requests.len());
         for request in &batch.requests {
             let effect_id = self.next_effect_in_scope(generation)?;
@@ -25,12 +25,17 @@ impl ConsensusApplicationRuntime {
                     proposed_block_rlp,
                     rebroadcast,
                     ..
-                } => ProposalEgressPacket::Vote(GossipVoteRequest {
-                    effect_id,
-                    vote_rlp: canonical_vote_rlp.clone(),
-                    proposed_block_rlp: proposed_block_rlp.clone().unwrap_or_default(),
-                    rebroadcast: *rebroadcast,
-                }),
+                } => ProposalEgressPacket::Vote(
+                    GossipVoteRequest {
+                        effect_id,
+                        vote_rlp: canonical_vote_rlp.clone(),
+                        proposed_block_rlp: proposed_block_rlp.clone().unwrap_or_default(),
+                        rebroadcast: *rebroadcast,
+                    },
+                    (request.family()
+                        == crate::maybe_broadcast_votes::VoteBroadcastFamily::OwnVote)
+                        .then_some(crate::pbft_service::VoteHandoffSource::Scheduled),
+                ),
                 ConsensusVoteTransportRequest::VoteBundle {
                     canonical_votes_bundle_rlp,
                     rebroadcast,
@@ -50,20 +55,20 @@ impl ConsensusApplicationRuntime {
                     rebroadcast: *rebroadcast,
                 }),
             };
-            let (succeeded, error_code) = if let Some((owner_generation, pbft)) = production {
+            let (succeeded, error_code) = if let Some(generation_at_start) = owner_generation {
                 match self.send_persisted_proposal(
-                    owner_generation,
+                    generation_at_start,
                     vec![packet],
                     pbft,
                     transport,
                     true,
                 )? {
-                    OwnedVoteTransport::Completed(next) => production = Some((next, pbft)),
+                    OwnedVoteTransport::Completed(next) => owner_generation = Some(next),
                     OwnedVoteTransport::Stale | OwnedVoteTransport::Incomplete => return Ok(None),
                 }
                 (true, String::new())
             } else {
-                let report = packet.send(transport)?;
+                let report = packet.send(transport, pbft)?;
                 self.validate_report(effect_id, report.effect_id)?;
                 (report.succeeded, report.error_code)
             };

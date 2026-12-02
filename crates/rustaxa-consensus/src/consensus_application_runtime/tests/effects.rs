@@ -204,6 +204,16 @@ fn scheduled_gossip_rejection_retries_without_committing_counters() {
         broadcast_reward_votes: 0,
         rebroadcast_reward_votes: 0,
     };
+    let directory = tempfile::tempdir().unwrap();
+    let storage =
+        rustaxa_storage::Storage::new(rustaxa_storage::Config::new(directory.path().into()))
+            .unwrap();
+    let pbft = PbftService::restore(
+        std::sync::Arc::new(storage),
+        crate::pbft::service::test_config(0),
+    )
+    .unwrap();
+    pbft.enable_validator_vote_metrics();
     let batch = MaybeBroadcastVotesBatch {
         requests: vec![ConsensusVoteTransportRequest::Vote {
             request_id: VoteBroadcastRequestId {
@@ -223,17 +233,25 @@ fn scheduled_gossip_rejection_retries_without_committing_counters() {
 
     assert_eq!(
         runtime
-            .dispatch_scheduled_gossip(generation, &batch, &transport, None)
+            .dispatch_scheduled_gossip(generation, &batch, &transport, &pbft, None)
             .unwrap(),
         None
     );
     assert_eq!(
         runtime
-            .dispatch_scheduled_gossip(generation, &batch, &transport, None)
+            .dispatch_scheduled_gossip(generation, &batch, &transport, &pbft, None)
             .unwrap()
             .unwrap()
             .counters,
         expected
     );
     assert_eq!(transport.calls.load(Ordering::Acquire), 2);
+    assert_eq!(
+        pbft.validator_vote_outcomes().handoff,
+        [[0, 0], [0, 0], [1, 1]]
+    );
+    assert_eq!(
+        pbft.validator_vote_counts(),
+        crate::ValidatorVoteCounts::default()
+    );
 }

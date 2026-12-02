@@ -2,7 +2,9 @@
 
 pub(crate) mod delivery;
 mod exposition;
+mod followup;
 mod operations;
+mod pbft;
 mod requests;
 mod scrapes;
 pub(crate) mod validator;
@@ -11,8 +13,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-use rustaxa_consensus::{ValidatorParticipationStatus, ValidatorVoteCounts};
-use rustaxa_execution::production_owner::socket_host::SyncMetricsSnapshot;
+use rustaxa_consensus::{ValidatorParticipationStatus, ValidatorVoteCounts, ValidatorVoteOutcomes};
+use rustaxa_execution::production_owner::socket_host::{
+    ConnectionMetricsSnapshot, SyncMetricsSnapshot,
+};
 use rustaxa_execution::production_owner::{ExecutionMetricsSnapshot, SigningFailureCounts};
 
 use requests::RequestDurations;
@@ -57,6 +61,7 @@ pub struct Metrics {
 struct Gauges {
     validator: Validator,
     operations: operations::Operations,
+    connection_metrics: Option<ConnectionMetricsSnapshot>,
     finalized_block: Option<FinalizedBlock>,
 }
 
@@ -97,14 +102,20 @@ impl Metrics {
         self.gauges.lock().unwrap().operations = operations::Operations { execution, sync };
     }
 
+    pub(crate) fn record_connection_metrics(&self, snapshot: ConnectionMetricsSnapshot) {
+        self.gauges.lock().unwrap().connection_metrics = Some(snapshot);
+    }
+
     pub(crate) fn record_participation(
         &self,
         votes: ValidatorVoteCounts,
+        outcomes: ValidatorVoteOutcomes,
         participation: ValidatorParticipationStatus,
         signing_failures: SigningFailureCounts,
     ) {
         let mut gauges = self.gauges.lock().unwrap();
         gauges.validator.vote_counts = votes;
+        gauges.validator.vote_outcomes = outcomes;
         gauges.validator.participation = participation;
         gauges.validator.signing_failures = signing_failures;
     }
@@ -125,7 +136,11 @@ impl Metrics {
     }
 
     pub(crate) fn record_sample_error(&self, collector: Collector) {
-        self.gauges.lock().unwrap().validator.collectors[collector as usize].errors += 1;
+        let mut gauges = self.gauges.lock().unwrap();
+        if matches!(collector, Collector::PbftQuorum) {
+            gauges.validator.pbft_round = None;
+        }
+        gauges.validator.collectors[collector as usize].errors += 1;
     }
 
     /// Sets all three block gauges from the same committed event.
@@ -178,9 +193,17 @@ impl Metrics {
         }
         exposition::write_gauges(&mut text, &gauges);
         validator::write_validator(&mut text, gauges.validator);
+        pbft::write_vote_outcomes(&mut text, gauges.validator.vote_outcomes);
+        if let Some(round) = gauges.validator.pbft_round {
+            pbft::write_round(&mut text, round);
+        }
         operations::write(&mut text, gauges.operations);
         self.requests.lock().unwrap().write(&mut text);
         self.delivery.write(&mut text);
+        followup::write_delivery(&mut text, &self.delivery);
+        if let Some(connections) = gauges.connection_metrics {
+            followup::write_connections(&mut text, connections);
+        }
         if let Some(counter) = self.log_drops.get() {
             exposition::write_counter(
                 &mut text,

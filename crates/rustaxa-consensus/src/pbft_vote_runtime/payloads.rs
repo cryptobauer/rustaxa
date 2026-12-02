@@ -176,6 +176,15 @@ impl PbftVoteAdmissionRuntime {
         self.threshold_runtime.plan_threshold(fact)
     }
 
+    pub(crate) fn cached_quorum(
+        &self,
+        vote_period: u64,
+        kind: rustaxa_pbft_voting::PbftVoteType,
+    ) -> Option<u64> {
+        self.threshold_runtime
+            .cached_threshold(vote_period.checked_sub(1)?, kind)
+    }
+
     /// Plans removal of votes and payloads older than `pbft_period`.
     ///
     /// Planning does not mutate runtime state. Exact stale hashes let callers

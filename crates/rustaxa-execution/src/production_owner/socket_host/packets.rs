@@ -150,6 +150,7 @@ impl Worker {
         if report.accept_peer {
             if report.initial {
                 self.socket.mark_ready(&source.peer)?;
+                self.peer_log.admit(Instant::now());
             }
             let state = self
                 .peers

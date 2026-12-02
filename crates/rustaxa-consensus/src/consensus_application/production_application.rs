@@ -242,6 +242,17 @@ impl BoundConsensusApplication {
         self.core.pbft.validator_vote_counts()
     }
 
+    #[doc(hidden)]
+    pub fn validator_round_status(&self) -> Result<crate::ValidatorRoundStatus> {
+        let _action = self.source.read()?;
+        self.core.pbft.validator_round_status()
+    }
+
+    #[doc(hidden)]
+    pub fn validator_vote_outcomes(&self) -> crate::ValidatorVoteOutcomes {
+        self.core.pbft.validator_vote_outcomes()
+    }
+
     /// Reports the latest process-local vote and local PBFT block publication count.
     #[doc(hidden)]
     pub fn validator_participation(&self) -> crate::ValidatorParticipationStatus {

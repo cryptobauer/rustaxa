@@ -27,6 +27,7 @@ use final_chain_support::{
     proposer_sortition_request, service_with_test_chain, signed_pillar_vote, vote_event_flags,
     vote_input, vote_progress_context, vote_validation_request, voter_from_secret,
 };
+mod diagnostics;
 mod dpos_threshold;
 mod finalization_support;
 mod network_vote_retry;

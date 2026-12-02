@@ -35,7 +35,10 @@ use rustaxa_consensus::network::service::{
 use rustaxa_consensus::*;
 use rustaxa_network::{
     events::{NetworkEvent, PacketSource},
-    host::{HostConfig, HostEvent, PressureConfig, SocketHost, SocketSettings, SocketShutdown},
+    host::{
+        ConnectionMetrics, HostConfig, HostEvent, PressureConfig, SocketHost, SocketSettings,
+        SocketShutdown,
+    },
     packet::PacketType,
     peers::PeerRef,
     transport::SessionInfo,
@@ -49,6 +52,7 @@ use super::{
 pub use discovery_io::ValidatorDiscovery;
 pub use pbft_sync::{SyncBatchOutcome, SyncMetricsSnapshot, SyncRetryReason};
 pub use queries::{NetworkObservation, NetworkPeerStatus};
+pub use rustaxa_network::host::{ConnectionDirectionMetrics, ConnectionMetricsSnapshot};
 
 const BAD_PROTOCOL: u8 = 2;
 const USER_REASON: u8 = 0x10;
@@ -101,6 +105,7 @@ pub struct ProductionNetworkHost {
     worker: Mutex<Option<JoinHandle<()>>>,
     state: Arc<Mutex<Option<Worker>>>,
     runtime: Arc<RuntimeStatus>,
+    connection_metrics: ConnectionMetrics,
     malicious_reports: SyncSender<(PeerRef, u64)>,
     shutdown: SocketShutdown,
     observations: Option<Arc<Mutex<queries::ObservationQueue>>>,
@@ -230,6 +235,7 @@ impl ProductionNetworkHost {
         let (mut socket, discovery) = bind(settings.socket, settings.discovery, settings.chain_id)?;
         let queue_limit = settings.pressure.queue_limit;
         socket.configure_pressure(settings.pressure);
+        let connection_metrics = socket.connection_metrics();
         let shutdown = socket.shutdown_handle();
         let worker_shutdown = shutdown.clone();
         let address = socket.address();
@@ -247,6 +253,10 @@ impl ProductionNetworkHost {
             .public_observations
             .then(|| Arc::new(Mutex::new(queries::ObservationQueue::default())));
         let runtime = Arc::new(RuntimeStatus::new(queue_limit, settings.metrics_enabled));
+        let clock_start = Instant::now();
+        let expects_peers = discovery
+            .as_ref()
+            .is_some_and(discovery_io::DiscoveryIo::expects_peers);
         let state = Arc::new(Mutex::new(Some(Worker {
             socket,
             client: application.network_client(),
@@ -264,7 +274,8 @@ impl ProductionNetworkHost {
             vote_accepting_rounds: settings.vote_accepting_rounds,
             vote_accepting_steps: settings.vote_accepting_steps,
             sync_level_size: settings.sync_level_size,
-            clock_start: Instant::now(),
+            clock_start,
+            peer_log: diagnostics::PeerLog::new(clock_start, expects_peers),
             sync_session: None,
             sync_log: Default::default(),
             sync_metrics: runtime.sync_metrics.clone(),
@@ -320,6 +331,7 @@ impl ProductionNetworkHost {
             worker: Mutex::new(Some(handle)),
             state,
             runtime,
+            connection_metrics,
             malicious_reports,
             shutdown,
             observations,
@@ -355,6 +367,11 @@ impl ProductionNetworkHost {
             status.sync_target_period = None;
         }
         status
+    }
+
+    /// Reads connection counters without querying the scheduler or peers.
+    pub fn connection_metrics_snapshot(&self) -> ConnectionMetricsSnapshot {
+        self.connection_metrics.snapshot()
     }
 
     /// Reads PBFT sync measurements without querying the scheduler or peers.
@@ -426,6 +443,7 @@ struct Worker {
     vote_accepting_steps: u64,
     sync_level_size: u64,
     clock_start: Instant,
+    peer_log: diagnostics::PeerLog,
     sync_session: Option<pbft_sync::SyncSession>,
     sync_log: pbft_sync::SyncLog,
     sync_metrics: Option<Arc<Mutex<SyncMetricsSnapshot>>>,

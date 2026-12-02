@@ -7,7 +7,7 @@ use std::thread;
 use std::time::Instant;
 
 use crate::metrics::Metrics;
-use crate::metrics::delivery::{Endpoint, Outcome, RpcItems, WorkerKind};
+use crate::metrics::delivery::{Endpoint, ListenerKind, Outcome, RpcItems, WorkerKind};
 
 #[derive(Clone, Copy)]
 pub(crate) enum Service {
@@ -67,6 +67,37 @@ impl Service {
             Self::Graphql => WorkerKind::GraphqlHttp,
             Self::Metrics => WorkerKind::MetricsHttp,
         }
+    }
+
+    pub(super) fn http_listener(self) -> ListenerKind {
+        match self {
+            Self::Rpc => ListenerKind::RpcHttp,
+            Self::Graphql => ListenerKind::GraphqlHttp,
+            Self::Metrics => ListenerKind::MetricsHttp,
+        }
+    }
+
+    pub(super) fn accept_stalled(
+        self,
+        transport: &'static str,
+        elapsed_ms: u64,
+        failures: u64,
+        error_kind: std::io::ErrorKind,
+    ) {
+        service_log!(self, warn, event = "listener_accept_stalled", transport, elapsed_ms,
+            failures, error_kind = ?error_kind, "Public listener continues to fail to accept connections");
+    }
+
+    pub(super) fn accept_recovered(self, transport: &'static str, elapsed_ms: u64, failures: u64) {
+        service_log!(
+            self,
+            info,
+            event = "listener_accept_recovered",
+            transport,
+            elapsed_ms,
+            failures,
+            "Public listener accepted a connection after repeated failures"
+        );
     }
 
     pub(super) fn request_logs_enabled(self) -> bool {

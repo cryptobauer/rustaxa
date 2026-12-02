@@ -3,6 +3,10 @@
 use super::*;
 
 impl VerifiedVotes {
+    pub(crate) fn next_step_threshold(two_t_plus_one: u64) -> u64 {
+        two_t_plus_one.div_ceil(2)
+    }
+
     /// Sets network t+1 step marker for an existing round.
     ///
     /// Returns `true` when round existed and marker was updated.
@@ -57,7 +61,7 @@ impl VerifiedVotes {
             ));
         }
 
-        let t_plus_one = ((two_t_plus_one_threshold - 1) / 2) + 1;
+        let t_plus_one = Self::next_step_threshold(two_t_plus_one_threshold);
         let t_plus_one_reached = vote.vote_type == PbftVoteType::Next && total_weight >= t_plus_one;
         let current_marker = self
             .network_t_plus_one_step(vote.period, vote.round)
@@ -133,6 +137,17 @@ impl VerifiedVotes {
             };
         }
 
+        if matches!(
+            kind,
+            TwoTPlusOneVotedBlockType::NextVotedBlock
+                | TwoTPlusOneVotedBlockType::NextVotedNullBlock
+        ) {
+            let highest = self
+                .highest_next_quorum_round
+                .entry(period)
+                .or_insert(round);
+            *highest = (*highest).max(round);
+        }
         round_votes.two_t_plus_one_voted_blocks.insert(
             kind,
             VotedBlock {
@@ -178,51 +193,43 @@ impl VerifiedVotes {
 
     /// Determines next round from next-vote 2t+1 mappings for `period`.
     ///
-    /// Behavior mirrors legacy C++:
-    /// - scan rounds from highest to lowest,
-    /// - stop with no decision once rounds are below `current_round`,
-    /// - prefer `NextVotedBlock` over `NextVotedNullBlock` in the same round.
+    /// The highest marked round takes priority. Within that round, a value takes priority over null.
     pub fn determine_new_round(
         &self,
         period: u64,
         current_round: u64,
     ) -> Option<DetermineNewRoundOutcome> {
         let rounds = self.votes.get(&period)?;
-        for (&round, round_votes) in rounds.iter().rev() {
-            if round < current_round {
-                return None;
-            }
+        let (round, marker) = rounds
+            .range(current_round..)
+            .rev()
+            .find_map(|(&round, votes)| votes.next_quorum_marker().map(|marker| (round, marker)))?;
+        Self::next_round_outcome(round, marker)
+    }
 
-            if let Some(voted) = round_votes
-                .two_t_plus_one_voted_blocks
-                .get(&TwoTPlusOneVotedBlockType::NextVotedBlock)
-            {
-                let new_round = round.checked_add(1)?;
-                return Some(DetermineNewRoundOutcome {
-                    new_round,
-                    source_round: round,
-                    source_kind: TwoTPlusOneVotedBlockType::NextVotedBlock,
-                    block_hash: voted.hash,
-                    step: voted.step,
-                });
-            }
-
-            if let Some(voted) = round_votes
-                .two_t_plus_one_voted_blocks
-                .get(&TwoTPlusOneVotedBlockType::NextVotedNullBlock)
-            {
-                let new_round = round.checked_add(1)?;
-                return Some(DetermineNewRoundOutcome {
-                    new_round,
-                    source_round: round,
-                    source_kind: TwoTPlusOneVotedBlockType::NextVotedNullBlock,
-                    block_hash: voted.hash,
-                    step: voted.step,
-                });
-            }
+    pub(crate) fn observed_next_round(
+        &self,
+        period: u64,
+        current_round: u64,
+    ) -> Option<DetermineNewRoundOutcome> {
+        let round = *self.highest_next_quorum_round.get(&period)?;
+        if round < current_round {
+            return None;
         }
+        Self::next_round_outcome(round, self.get_round(period, round)?.next_quorum_marker()?)
+    }
 
-        None
+    fn next_round_outcome(
+        round: u64,
+        (source_kind, voted): (TwoTPlusOneVotedBlockType, VotedBlock),
+    ) -> Option<DetermineNewRoundOutcome> {
+        Some(DetermineNewRoundOutcome {
+            new_round: round.checked_add(1)?,
+            source_round: round,
+            source_kind,
+            block_hash: voted.hash,
+            step: voted.step,
+        })
     }
 
     fn two_t_plus_one_kind_from_vote(vote: &VerifiedVote) -> Option<TwoTPlusOneVotedBlockType> {
@@ -235,5 +242,19 @@ impl VerifiedVotes {
             PbftVoteType::Next => Some(TwoTPlusOneVotedBlockType::NextVotedBlock),
             PbftVoteType::Invalid | PbftVoteType::Propose => None,
         }
+    }
+}
+
+impl RoundVerifiedVotes {
+    fn next_quorum_marker(&self) -> Option<(TwoTPlusOneVotedBlockType, VotedBlock)> {
+        use TwoTPlusOneVotedBlockType::{NextVotedBlock, NextVotedNullBlock};
+        [NextVotedBlock, NextVotedNullBlock]
+            .into_iter()
+            .find_map(|kind| {
+                self.two_t_plus_one_voted_blocks
+                    .get(&kind)
+                    .copied()
+                    .map(|block| (kind, block))
+            })
     }
 }

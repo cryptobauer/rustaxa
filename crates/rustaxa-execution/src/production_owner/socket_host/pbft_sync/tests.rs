@@ -1,6 +1,7 @@
 //! Checks transport failure against the native PBFT sync lifecycle.
 
 use super::*;
+use crate::production_owner::test_capture::{Value, events};
 use rustaxa_config::{ProductionStartup, StartupVersion, resolve_existing_node};
 use rustaxa_consensus::production_bootstrap::application_bootstrap_from_selected;
 use std::path::Path;
@@ -163,6 +164,98 @@ fn metrics_target_tracks_the_current_sync_source_and_ready_peers() {
     wait_for_sync_status(&host, true, Some(30));
     replacement.disconnect(&replacement_peer, USER_REASON);
     wait_for_sync_status(&host, false, None);
+}
+
+#[test]
+fn native_status_promotes_authenticated_connections_to_usable_once() {
+    let directory = tempfile::tempdir().unwrap();
+    let application =
+        ProductionApplication::open_startup(fixture_startup(directory.path())).unwrap();
+    let host = start_fixture_host(&application, false);
+    let client = application.network_client();
+    let (mut socket, peer) = connect_fixture_peer(&host, 2);
+    wait_for(|| host.connection_metrics_snapshot().inbound.authenticated == 1);
+    assert_eq!(host.ready_peers(), 0);
+    let authenticated = ConnectionDirectionMetrics {
+        attempts: 1,
+        authenticated: 1,
+        ..Default::default()
+    };
+    assert_eq!(host.connection_metrics_snapshot().inbound, authenticated);
+
+    advertise(&client, &mut socket, &peer, true, 0);
+    wait_for(|| host.ready_peers() == 1);
+    let admitted = ConnectionDirectionMetrics {
+        usable: 1,
+        ..authenticated
+    };
+    assert_eq!(host.connection_metrics_snapshot().inbound, admitted);
+    assert_eq!(socket.connection_metrics().snapshot().outbound, admitted);
+
+    advertise(&client, &mut socket, &peer, false, 0);
+    socket.disconnect(&peer, USER_REASON);
+    wait_for(|| host.ready_peers() == 0);
+    host.stop_and_join();
+    assert_eq!(host.connection_metrics_snapshot().inbound, admitted);
+}
+
+#[test]
+fn first_admission_still_counts_when_the_socket_closes_before_the_ready_sample() {
+    let directory = tempfile::tempdir().unwrap();
+    let application =
+        ProductionApplication::open_startup(fixture_startup(directory.path())).unwrap();
+    let host = start_fixture_host(&application, false);
+    let client = application.network_client();
+    let (mut remote, peer) = connect_fixture_peer(&host, 2);
+    wait_for(|| {
+        let state = host.state.lock().unwrap();
+        !state.as_ref().unwrap().peers.is_empty()
+    });
+
+    let mut state = host.state.lock().unwrap();
+    let worker = state.as_mut().unwrap();
+    advertise(&client, &mut remote, &peer, true, 0);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let packet = loop {
+        assert!(
+            Instant::now() < deadline,
+            "Timed out waiting for the initial status"
+        );
+        if let Some(HostEvent::Packet(packet)) = worker.socket.poll().unwrap() {
+            assert_eq!(packet.source().packet_type, PacketType::StatusPacket);
+            break packet;
+        }
+    };
+    let session = packet.source().peer.clone();
+    let reported = events(|| {
+        worker.dispatch(packet).unwrap();
+        assert_eq!(host.connection_metrics_snapshot().inbound.usable, 1);
+        assert!(worker.peers[&session.node].ready);
+        worker.socket.disconnect(&session, USER_REASON);
+        assert!(!worker.socket.is_live(&session));
+        assert_eq!(host.ready_peers(), 0);
+
+        let now = Instant::now();
+        let no_snapshot = || panic!("startup counters requested after admission");
+        worker.peer_log.observe(0, now, no_snapshot);
+        worker
+            .peer_log
+            .observe(0, now + Duration::from_secs(30), no_snapshot);
+    });
+    let [admitted, lost] = reported
+        .iter()
+        .filter(|event| event.level <= tracing::Level::INFO)
+        .collect::<Vec<_>>()
+        .try_into()
+        .unwrap();
+    assert_eq!(
+        admitted.fields["event"],
+        Value::Text("first_usable_peer".into())
+    );
+    assert_eq!(admitted.fields["peer_count"], Value::Number(1));
+    assert_eq!(lost.fields["event"], Value::Text("all_peers_lost".into()));
+    assert_eq!(lost.fields["peer_count"], Value::Number(0));
+    assert_eq!(lost.fields["disconnected_ms"], Value::Number(30_000));
 }
 
 #[test]

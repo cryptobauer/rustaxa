@@ -29,6 +29,16 @@ impl ProductionQueryClient {
         self.owner.inner.application.validator_vote_counts()
     }
 
+    /// Reads current round quorum inputs from the consensus owner.
+    pub fn validator_round_status(&self) -> Result<ValidatorRoundStatus> {
+        self.owner.inner.application.validator_round_status()
+    }
+
+    /// Returns bounded local voting decisions and transport handoffs.
+    pub fn validator_vote_outcomes(&self) -> ValidatorVoteOutcomes {
+        self.owner.inner.application.validator_vote_outcomes()
+    }
+
     /// Returns the latest confirmed local vote admission.
     pub fn validator_participation(&self) -> ValidatorParticipationStatus {
         self.owner.inner.application.validator_participation()

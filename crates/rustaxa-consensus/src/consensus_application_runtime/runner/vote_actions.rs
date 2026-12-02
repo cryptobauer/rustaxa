@@ -42,7 +42,8 @@ impl ConsensusApplicationRuntime {
                 generation,
                 &batch,
                 transport,
-                owner_generation.map(|owner| (owner, pbft)),
+                pbft,
+                owner_generation,
             )?;
             if let Some(commit) = commit {
                 {

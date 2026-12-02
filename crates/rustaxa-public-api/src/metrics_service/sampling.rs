@@ -44,8 +44,15 @@ impl Sampler {
         );
         registry.record_participation(
             query.validator_vote_counts(),
+            query.validator_vote_outcomes(),
             query.validator_participation(),
             query.signing_failures(),
+        );
+        self.collect(
+            registry,
+            Collector::PbftQuorum,
+            query.validator_round_status(),
+            |state, round| state.pbft_round = Some(round),
         );
         self.collect(
             registry,
@@ -71,6 +78,7 @@ impl Sampler {
             |state, value| state.dag = Some(value),
         );
         registry.record_operations(query.execution_metrics(), network.sync_metrics_snapshot());
+        registry.record_connection_metrics(network.connection_metrics_snapshot());
         self.sample_network_status(registry, network.metrics_status());
     }
 
