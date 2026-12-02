@@ -10,6 +10,7 @@ use rustaxa_consensus::network::service::{
     NETWORK_INGRESS_STATUS_DAG_SYNC_PERIOD_AHEAD, NETWORK_INGRESS_STATUS_DAG_SYNC_PERIOD_BEHIND,
     NETWORK_INGRESS_STATUS_DAG_SYNC_REQUEST_MALFORMED,
     NETWORK_INGRESS_STATUS_DAG_SYNC_REQUEST_THROTTLED, NETWORK_OBJECT_KIND_DAG_SYNC_EGRESS_REQUEST,
+    NetworkDagSyncIngressReport,
 };
 
 use super::*;
@@ -181,6 +182,15 @@ impl Worker {
             report.decision.payload_id,
             &self.source_targets(&source.peer),
         )?;
+        self.finish_dag_sync(source, report, Self::start_pbft_sync)
+    }
+
+    fn finish_dag_sync(
+        &mut self,
+        source: &PacketSource,
+        report: NetworkDagSyncIngressReport,
+        start_pbft_sync: impl FnOnce(&mut Self, u32) -> Result<bool>,
+    ) -> Result<()> {
         let Some(state) = self.current_dag_peer_mut(&source.peer) else {
             return Ok(());
         };
@@ -191,7 +201,11 @@ impl Worker {
             NETWORK_INGRESS_STATUS_DAG_SYNC_PERIOD_AHEAD => {
                 state.chain_size = state.chain_size.max(report.response_period);
                 state.dag.complete_request(report.request_period);
-                self.start_pbft_sync(source.capability_version, None)?;
+                if start_pbft_sync(self, source.capability_version)? {
+                    tracing::debug!(target: "rustaxa::sync", event = "dag_sync_batch",
+                        request_period = report.request_period, response_period = report.response_period,
+                        outcome = "pbft_handoff", "DAG sync handed off to PBFT sync");
+                }
             }
             NETWORK_INGRESS_STATUS_DAG_PACKET_MALFORMED
             | NETWORK_INGRESS_STATUS_DAG_BLOCK_REJECTED
@@ -199,11 +213,15 @@ impl Worker {
                 self.malicious_disconnect(&source.peer);
             }
             NETWORK_INGRESS_STATUS_ACCEPTED => {
+                let accepted_block_count = report.blocks.len();
                 for block in report.blocks {
                     state.dag_level = state.dag_level.max(block.block_level);
                 }
                 state.dag.synced_at = Some(Instant::now());
                 state.dag.complete_request(report.request_period);
+                tracing::debug!(target: "rustaxa::sync", event = "dag_sync_batch",
+                    request_period = report.request_period, response_period = report.response_period,
+                    accepted_block_count, outcome = "accepted", "Accepted DAG sync response");
             }
             status => anyhow::bail!("unexpected native DAG-sync status {status}"),
         }
@@ -348,18 +366,4 @@ impl Worker {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn dag_sync_completion_releases_only_the_requested_period() {
-        let mut dag = PeerDagState {
-            pending_period: Some(6),
-            ..PeerDagState::default()
-        };
-        dag.complete_request(5);
-        assert_eq!(dag.pending_period, Some(6));
-        dag.complete_request(6);
-        assert_eq!(dag.pending_period, None);
-    }
-}
+mod tests;

@@ -28,7 +28,7 @@ pub use concrete_state::{
     ConcreteStorageInventoryLimits, ConcreteStorageInventoryResource, ConcreteStorageMutation,
     ConcreteStoragePath, ConcreteTransitionBuilder, PreparedConcreteState,
     PreparedConcreteTransition, PreparedConcreteView, account_version_prefix,
-    decode_physical_account, storage_version_prefix, versioned_key,
+    capture_concrete_failure, decode_physical_account, storage_version_prefix, versioned_key,
 };
 #[cfg(feature = "synthetic-fixtures")]
 pub use concrete_state::{ConcreteCommittedPut, ConcreteCommittedReceipt};
@@ -41,7 +41,7 @@ pub use db::Storage;
 pub use db::StorageReadSnapshot;
 pub use db::StorageWriteBatch;
 pub use db::{LightHistoryPruneReport, LightHistoryPruneRequest};
-pub use error::StorageError;
+pub use error::{StorageError, storage_error_class};
 pub use final_chain::FINAL_CHAIN_BLOOM_INDEX_LEVELS;
 pub use final_chain::FINAL_CHAIN_BLOOM_INDEX_SIZE;
 pub use final_chain::FinalChainBlockPublication;

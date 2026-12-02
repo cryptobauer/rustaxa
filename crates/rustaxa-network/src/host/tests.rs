@@ -173,6 +173,16 @@ fn deep_sync_and_proposal_barrier_keep_control_live_and_retire_queued_work_on_st
     let proposals = host.packets.proposal_store();
     assert_eq!(host.queued_packets(), 128);
     assert_eq!(proposals.retained_bytes(), 128);
+    let HostEvent::Packet(proposal) = next_event(&mut host) else {
+        panic!("expected queued proposal after the barrier opens");
+    };
+    assert_eq!(
+        proposal.source().packet_type,
+        PacketType::PbftBlocksBundlePacket
+    );
+    drop(proposal);
+    assert_eq!(host.queued_packets(), 127);
+    assert_eq!(proposals.retained_bytes(), 127);
     host.shutdown_handle().stop();
     drop(host);
     assert_eq!(proposals.retained_bytes(), 0);

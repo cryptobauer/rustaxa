@@ -23,6 +23,8 @@ have different fields. Messages can change.
 the configured listener binds. A failed optional listener produces
 `validator_started_degraded`. The validator reports `finalization_progress`
 every 60 seconds. During catch-up it includes the peer target period.
+When the status sample is available, it includes the current PBFT period,
+round, and step.
 After the first advance it reports `time_since_advance_ms`. Until then,
 `time_since_advance_lower_bound_ms` reports how long this process has
 observed the restored period.

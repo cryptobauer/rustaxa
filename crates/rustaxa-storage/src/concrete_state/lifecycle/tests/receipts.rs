@@ -51,6 +51,17 @@ fn committed_receipt_is_returned_only_after_exact_success() {
 #[cfg(feature = "synthetic-fixtures")]
 #[test]
 fn committed_receipt_is_not_released_on_actual_write_error() {
+    check_commit_write_error(false);
+}
+
+#[cfg(feature = "synthetic-fixtures")]
+#[test]
+fn owner_captures_commit_write_error() {
+    check_commit_write_error(true);
+}
+
+#[cfg(feature = "synthetic-fixtures")]
+fn check_commit_write_error(capture: bool) {
     let path = TestPath::new();
     let spare = TestPath::new();
     let chain = [0x57; 32];
@@ -77,9 +88,15 @@ fn committed_receipt_is_not_released_on_actual_write_error() {
     let spare_db = std::mem::replace(&mut owner.writer.db, std::sync::Arc::new(read_only));
     drop(spare_db);
     let called = std::cell::Cell::new(false);
-    let error = owner
-        .commit_prepared_inner(prepared, approval, |_, _, _, _, _, _| called.set(true))
-        .unwrap_err();
+    let commit =
+        || owner.commit_prepared_inner(prepared, approval, |_, _, _, _, _, _| called.set(true));
+    let error = if capture {
+        let (result, operation) = crate::capture_concrete_failure(|| commit().map_err(Into::into));
+        assert_eq!(operation, Some("commit_write"));
+        result.unwrap_err().downcast::<ConcreteReadError>().unwrap()
+    } else {
+        commit().unwrap_err()
+    };
     assert!(
         matches!(error, ConcreteReadError::Io(_)),
         "expected actual RocksDB write error: {error:?}"

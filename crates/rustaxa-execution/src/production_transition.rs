@@ -210,7 +210,7 @@ fn bridge_system_transactions(
         |period, address| context.is_native(period, address),
         &transaction,
     )
-    .map_err(|error| anyhow::anyhow!("PRODUCTION_BRIDGE_SYSTEM_READ: {error}"))?;
+    .map_err(crate::production_dag_gas::FinalizedSimulationError::during_bridge_system_read)?;
     let data = match execution {
         TransactionExecutionResult::Executed(result) => result.output,
         TransactionExecutionResult::ConsensusFailure(result) => result.output,

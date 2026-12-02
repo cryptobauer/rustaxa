@@ -15,7 +15,7 @@ use rustaxa_evm::{
     },
     envelope::EnvelopeRules,
     input::{LegacyInputKind, decode_legacy_input},
-    simulation::{CorrectedSimulation, SimulationBinding, simulate_with_native},
+    simulation::{CorrectedSimulation, SimulationBinding, SimulationError, simulate_with_native},
 };
 use rustaxa_storage::{ConcreteCheckpointReaders, ConcreteStoragePath};
 use rustaxa_types::concrete_state::{
@@ -146,8 +146,38 @@ fn simulate_evm(
             |period, address| state.is_native(period, address),
             transaction,
         )
+        .map_err(Into::into)
     })
 }
+
+#[derive(Debug)]
+pub(crate) struct FinalizedSimulationError {
+    error: SimulationError,
+    prefix: &'static str,
+}
+
+impl FinalizedSimulationError {
+    pub(crate) fn new(error: SimulationError) -> Self {
+        Self { error, prefix: "" }
+    }
+
+    pub(crate) fn during_bridge_system_read(mut self) -> Self {
+        self.prefix = "PRODUCTION_BRIDGE_SYSTEM_READ: ";
+        self
+    }
+}
+
+impl std::fmt::Display for FinalizedSimulationError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            formatter,
+            "{}PRODUCTION_FINALIZED_EVM_SIMULATION: {:?}",
+            self.prefix, self.error
+        )
+    }
+}
+
+impl std::error::Error for FinalizedSimulationError {}
 
 /// Simulates a transaction against the authenticated state in `binding`.
 /// The caller supplies checkpoint readers and a fresh native session selected
@@ -159,7 +189,7 @@ pub(crate) fn simulate_at_checkpoint(
     block_hash: impl Fn(rustaxa_types::FinalChainBlockNumber) -> Result<Option<Vec<u8>>>,
     classifier: impl Fn(rustaxa_types::FinalChainBlockNumber, [u8; 20]) -> bool + Copy,
     transaction: &ExecutionTransaction,
-) -> Result<TransactionExecutionResult> {
+) -> Result<TransactionExecutionResult, FinalizedSimulationError> {
     let checkpoint = Checkpoint {
         readers,
         identity: binding.state,
@@ -194,7 +224,7 @@ pub(crate) fn simulate_at_checkpoint(
     };
     outcome
         .map(|result| result.execution)
-        .map_err(|error| anyhow::anyhow!("PRODUCTION_FINALIZED_EVM_SIMULATION: {error:?}"))
+        .map_err(FinalizedSimulationError::new)
 }
 
 pub(crate) fn trace(state: &DagGasState<'_>, request_rlp: &[u8]) -> Result<Vec<u8>> {

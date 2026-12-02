@@ -8,6 +8,12 @@ use rustaxa_execution::{ProductionApplication, ProductionQueryClient};
 use std::collections::VecDeque;
 use std::net::{IpAddr, SocketAddr};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+#[cfg(test)]
+mod tests;
+
+const OBSERVATION_STALL_THRESHOLD: Duration = Duration::from_secs(5);
 
 /// Immutable startup inputs for both JSON-RPC listeners.
 #[derive(serde::Deserialize)]
@@ -31,12 +37,95 @@ enum Commit {
     Pillar { bytes: Vec<u8>, hash: [u8; 32] },
 }
 
+impl Commit {
+    fn kind(&self) -> &'static str {
+        match self {
+            Self::Transaction(_) => "transaction",
+            Self::Dag { .. } => "dag_block",
+            Self::Finalized { .. } => "finalized_block",
+            Self::Pillar { .. } => "pillar_block",
+        }
+    }
+
+    fn period(&self) -> Option<u64> {
+        match self {
+            Self::Finalized { number, .. } => Some(*number),
+            _ => None,
+        }
+    }
+}
+
+struct BlockedObservation {
+    started_at: Instant,
+    warned: bool,
+}
+
+#[derive(Default)]
+struct Observations {
+    pending: Mutex<VecDeque<Commit>>,
+    blocked: Mutex<Option<BlockedObservation>>,
+}
+
+impl Observations {
+    fn push(&self, event: Commit) {
+        self.pending
+            .lock()
+            .expect("RPC observations")
+            .push_back(event);
+    }
+
+    fn drain(
+        &self,
+        mut deliver: impl FnMut(&Commit) -> anyhow::Result<()>,
+        now: impl Fn() -> Instant,
+    ) {
+        // Serialize drains so the same head remains first across retries.
+        let mut blocked = self.blocked.lock().expect("RPC observation drain");
+        let mut pending = std::mem::take(&mut *self.pending.lock().expect("RPC observations"));
+        while let Some(event) = pending.pop_front() {
+            if deliver(&event).is_err() {
+                let observation_kind = event.kind();
+                let period = event.period();
+                pending.push_front(event);
+                let pending_count = {
+                    let mut events = self.pending.lock().expect("RPC observations");
+                    pending.append(&mut events);
+                    let count = pending.len();
+                    *events = pending;
+                    count
+                };
+                let now = now();
+                let blocked = blocked.get_or_insert(BlockedObservation {
+                    started_at: now,
+                    warned: false,
+                });
+                let elapsed = now.duration_since(blocked.started_at);
+                if !blocked.warned && elapsed >= OBSERVATION_STALL_THRESHOLD {
+                    blocked.warned = true;
+                    tracing::warn!(target: "rustaxa::rpc", event = "observation_delivery_stalled",
+                        observation_kind, pending_count, period, elapsed_ms = u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX),
+                        "RPC observation delivery remains blocked");
+                }
+                break;
+            }
+            if let Some(blocked) = blocked.take().filter(|blocked| blocked.warned) {
+                let pending_count =
+                    pending.len() + self.pending.lock().expect("RPC observations").len();
+                tracing::info!(target: "rustaxa::rpc", event = "observation_delivery_resumed",
+                    observation_kind = event.kind(), pending_count, period = event.period(),
+                    elapsed_ms = u64::try_from(now().duration_since(blocked.started_at).as_millis()).unwrap_or(u64::MAX),
+                    "RPC observation delivery resumed");
+            }
+        }
+    }
+}
+
 /// Owns the enabled JSON-RPC sockets and their shared handler state.
 pub struct RpcService {
     filters: Arc<FilterState>,
     events: Arc<websocket::Events>,
     query: ProductionQueryClient,
-    pending: Mutex<VecDeque<Commit>>,
+    observations: Observations,
     filter_period: Mutex<Option<u64>>,
     http: Option<http::Listener>,
     websocket: Option<websocket::Listener>,
@@ -124,7 +213,7 @@ impl RpcService {
             filters,
             events,
             query,
-            pending: Mutex::default(),
+            observations: Observations::default(),
             filter_period: Mutex::default(),
             http,
             websocket,
@@ -183,18 +272,14 @@ impl RpcService {
             4 => Commit::Finalized { number, hash },
             _ => return,
         };
-        self.pending
-            .lock()
-            .expect("RPC observations")
-            .push_back(event);
+        self.observations.push(event);
     }
 
     /// Delivers committed observations in order. Retains the first failed read
     /// and the observations after it for the next dispatcher turn.
     pub fn drain_observations(&self) {
-        let mut pending = std::mem::take(&mut *self.pending.lock().expect("RPC observations"));
-        while let Some(event) = pending.front() {
-            let observed = match event {
+        self.observations.drain(
+            |event| match event {
                 Commit::Transaction(hash) => {
                     self.observe_network_transaction(*hash);
                     Ok(())
@@ -205,15 +290,9 @@ impl RpcService {
                     self.observe_pillar(bytes, *hash);
                     Ok(())
                 }
-            };
-            if observed.is_err() {
-                let mut events = self.pending.lock().expect("RPC observations");
-                pending.append(&mut events);
-                *events = pending;
-                break;
-            }
-            pending.pop_front();
-        }
+            },
+            Instant::now,
+        );
     }
 
     /// Delivers an accepted DAG block from the identity of its canonical bytes.

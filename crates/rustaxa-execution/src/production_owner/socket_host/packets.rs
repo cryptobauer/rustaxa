@@ -165,7 +165,7 @@ impl Worker {
             }
         }
         if report.request_pbft_sync {
-            self.start_pbft_sync(source.capability_version, None)?;
+            self.start_pbft_sync(source.capability_version)?;
         } else if report.request_pending_dag_blocks {
             self.request_pending_dag(&source.peer, source.packet_id)?;
         }

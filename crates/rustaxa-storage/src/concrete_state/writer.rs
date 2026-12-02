@@ -23,6 +23,7 @@ use super::codec::{
     account_version_prefix, corrupt, decode_descriptor, decode_physical_account, empty_trie_root,
     keccak256, storage_prefix_for_path, storage_trie_path, storage_version_prefix, versioned_key,
 };
+use super::diagnostics::{diagnostic_io, io_error};
 use super::physical_node::{
     InventoryLimits, PathProof, PhysicalTrieStore, SelectedVersion, TrieSchema,
     inventory_account_trie, inventory_touched_storage_trie, verify_path,
@@ -485,7 +486,7 @@ fn open_existing_database(path: &Path, read_only: bool) -> Result<DB, ConcreteRe
     let mut options = Options::default();
     options.create_if_missing(false);
     options.create_missing_column_families(false);
-    let columns = DB::list_cf(&options, path).map_err(io)?;
+    let columns = DB::list_cf(&options, path).map_err(|e| io_error(e, "writer_list_columns"))?;
     let present = columns.iter().map(String::as_str).collect::<BTreeSet<_>>();
     for required in REQUIRED_COLUMNS {
         if !present.contains(required) {
@@ -498,9 +499,10 @@ fn open_existing_database(path: &Path, read_only: bool) -> Result<DB, ConcreteRe
         .iter()
         .map(|name| ColumnFamilyDescriptor::new(name, Options::default()));
     if read_only {
-        DB::open_cf_descriptors_read_only(&options, path, descriptors, false).map_err(io)
+        DB::open_cf_descriptors_read_only(&options, path, descriptors, false)
+            .map_err(|e| io_error(e, "writer_open_read_only"))
     } else {
-        DB::open_cf_descriptors(&options, path, descriptors).map_err(io)
+        DB::open_cf_descriptors(&options, path, descriptors).map_err(|e| io_error(e, "writer_open"))
     }
 }
 
@@ -517,21 +519,6 @@ pub(super) fn encode_descriptor(identity: ConcreteStateIdentity) -> Vec<u8> {
     stream.append(&identity.period.as_u64());
     stream.append(&identity.state_root.as_slice());
     stream.out().to_vec()
-}
-
-fn diagnostic_io(
-    error: impl std::fmt::Display,
-    operation: &str,
-    column: &str,
-    key: &str,
-) -> ConcreteReadError {
-    #[cfg(feature = "synthetic-fixtures")]
-    if std::env::var_os("RUST_LIB_BACKTRACE").as_deref() == Some(std::ffi::OsStr::new("1")) {
-        eprintln!("sst_diagnostic operation={operation} column={column} key={key} error={error}");
-    }
-    #[cfg(not(feature = "synthetic-fixtures"))]
-    let _ = (operation, column, key);
-    io(error)
 }
 
 fn io(error: impl std::fmt::Display) -> ConcreteReadError {

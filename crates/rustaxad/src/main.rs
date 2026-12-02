@@ -100,11 +100,16 @@ fn run_node(
     let mut log = logging::Logging::start(&startup.host_settings().logging, reload)?;
     let result = run_logged_node(&mut startup, signals, version);
     if let Err(error) = &result {
+        let error_class = rustaxa_execution::production_owner::operator_error_class(error);
+        let detail = error_class.map_or_else(
+            || format!("{error:#}"),
+            |class| format!("Validator stopped with an error ({class})"),
+        );
         if tracing::event_enabled!(target: "rustaxa::validator", tracing::Level::ERROR) {
             tracing::error!(target: "rustaxa::validator", event = "validator_failed",
-                error = %format_args!("{error:#}"), "Validator stopped with an error");
+                error = %detail, error_class, "Validator stopped with an error");
         } else {
-            log.fatal_on_stderr("validator_failed", &format!("{error:#}"));
+            log.fatal_on_stderr("validator_failed", &detail);
         }
     }
     if let Err(error) = log.shutdown() {
@@ -257,7 +262,7 @@ fn run_consensus(
 
 fn startup_phase(phase: &'static str, started: Instant) {
     tracing::debug!(target: "rustaxa::validator", event = "startup_phase_completed",
-        phase, elapsed_ms = started.elapsed().as_millis() as u64, "Startup phase completed");
+        phase, elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX), "Startup phase completed");
 }
 
 fn shutdown_started(reason: &'static str) {
@@ -267,7 +272,7 @@ fn shutdown_started(reason: &'static str) {
 
 fn shutdown_completed(reason: &'static str, started: Instant) {
     tracing::info!(target: "rustaxa::validator", event = "validator_shutdown_completed",
-        reason, elapsed_ms = started.elapsed().as_millis() as u64, "Validator shutdown completed");
+        reason, elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX), "Validator shutdown completed");
 }
 
 /// Wakes both timer waits and peer I/O before the supervisor joins consensus.

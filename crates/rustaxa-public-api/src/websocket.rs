@@ -14,7 +14,7 @@ use socket2::{Domain, Protocol, Socket, Type};
 use sockudo_ws::{CompressedWebSocketStream, Config, Message, WebSocketStream};
 use std::io;
 use std::net::{SocketAddr, TcpListener as StdListener};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 use tokio::net::{TcpListener, TcpStream};
@@ -28,6 +28,7 @@ use crate::rpc::{Dispatcher, request};
 const MAX_MESSAGE_BYTES: usize = 16 * 1024 * 1024;
 const WRITE_TIMEOUT: Duration = Duration::from_secs(30);
 const DRAIN_TIMEOUT: Duration = Duration::from_millis(100);
+const LAG_LOG_INTERVAL: Duration = Duration::from_secs(5);
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 enum Phase {
@@ -107,6 +108,7 @@ impl Listener {
             dispatcher,
             metrics,
             events,
+            last_lag_log: Mutex::default(),
         });
         let thread = thread::Builder::new()
             .name("public-ws-accept".into())
@@ -177,6 +179,25 @@ struct Rpc {
     dispatcher: Arc<Dispatcher>,
     metrics: Option<Arc<Metrics>>,
     events: Arc<Events>,
+    last_lag_log: Mutex<Option<Instant>>,
+}
+
+impl Rpc {
+    fn report_lag(&self) {
+        if !tracing::enabled!(target: "rustaxa::rpc", tracing::Level::DEBUG) {
+            return;
+        }
+        {
+            let mut last = self.last_lag_log.lock().expect("WebSocket lag log");
+            let now = Instant::now();
+            if last.is_some_and(|previous| now.duration_since(previous) < LAG_LOG_INTERVAL) {
+                return;
+            }
+            *last = Some(now);
+        }
+        tracing::debug!(target: "rustaxa::rpc", event = "websocket_subscription_lagged",
+            transport = "websocket", "Disconnected WebSocket subscriber with a full queue");
+    }
 }
 
 async fn serve(
@@ -261,21 +282,21 @@ where
         + Unpin,
 {
     let mut session = rpc.events.attach();
-    loop {
+    let lag_signal = loop {
         let draining = *phase.borrow_and_update() == Phase::Draining;
         let response = if draining {
             let Ok(delivery) = session.notifications.try_recv() else {
                 let _ = socket.close().await;
-                break;
+                break None;
             };
             notification(&session, delivery)
         } else {
             tokio::select! {
                 biased;
-                _ = &mut session.lagged => break,
+                cancelled = &mut session.lagged => break Some(cancelled),
                 changed = phase.changed() => {
                     if changed.is_err() {
-                        break;
+                        break None;
                     }
                     continue;
                 },
@@ -287,12 +308,12 @@ where
                         }
                         Some(dispatch_request(&bytes, rpc, peer, &session))
                     }
-                    None | Some(Err(_) | Ok(Message::Close(_))) => break,
+                    None | Some(Err(_) | Ok(Message::Close(_))) => break None,
                     _ => continue,
                 },
                 delivery = session.notifications.recv() => match delivery {
                     Some(delivery) => notification(&session, delivery),
-                    None => break,
+                    None => break None,
                 },
             }
         };
@@ -300,13 +321,16 @@ where
 
         tokio::select! {
             biased;
-            _ = &mut session.lagged => break,
+            cancelled = &mut session.lagged => break Some(cancelled),
             result = tokio::time::timeout(WRITE_TIMEOUT, socket.send(Message::text(response))) => {
                 if !matches!(result, Ok(Ok(()))) {
-                    break;
+                    break None;
                 }
             }
         }
+    };
+    if let Some(Ok(())) = lag_signal {
+        rpc.report_lag();
     }
 }
 

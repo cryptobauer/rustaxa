@@ -27,6 +27,7 @@ use rustaxa_types::concrete_state::{
 };
 
 use super::codec::{corrupt, decode_descriptor};
+use super::diagnostics::{diagnostic_error, diagnostic_io, io_error};
 use super::reader::ConcreteStoragePath;
 use super::writer::{
     ConcreteObserverPhaseDelta, ConcreteStateMutationBatch, ConcreteStateWriter,
@@ -417,21 +418,6 @@ fn write_sync(db: &DB, batch: WriteBatch) -> Result<(), ConcreteReadError> {
     let mut options = WriteOptions::default();
     options.set_sync(true);
     db.write_opt(batch, &options).map_err(io)
-}
-
-fn diagnostic_io(
-    error: impl std::fmt::Display,
-    operation: &str,
-    column: &str,
-    key: &str,
-) -> ConcreteReadError {
-    #[cfg(feature = "synthetic-fixtures")]
-    if std::env::var_os("RUST_LIB_BACKTRACE").as_deref() == Some(std::ffi::OsStr::new("1")) {
-        eprintln!("sst_diagnostic operation={operation} column={column} key={key} error={error}");
-    }
-    #[cfg(not(feature = "synthetic-fixtures"))]
-    let _ = (operation, column, key);
-    io(error)
 }
 
 fn io(error: impl std::fmt::Display) -> ConcreteReadError {

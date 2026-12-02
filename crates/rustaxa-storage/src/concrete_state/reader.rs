@@ -18,6 +18,7 @@ use super::codec::{
     account_version_prefix, decode_descriptor, decode_physical_account, keccak256,
     storage_prefix_for_path, storage_trie_path, storage_version_prefix, versioned_key,
 };
+use super::diagnostics::{diagnostic_error, diagnostic_io};
 use super::physical_node::{
     InventoryError, InventoryLimits, InventoryResource, PathProof, PhysicalTrieStore,
     SelectedVersion, TrieSchema, inventory_storage_trie, verify_path,
@@ -76,7 +77,7 @@ impl ReadOwner {
         &self,
         column: &str,
         key: impl AsRef<[u8]>,
-        operation: &str,
+        operation: &'static str,
         key_label: &str,
     ) -> Result<Option<Vec<u8>>, ConcreteReadError> {
         let handle = self.db().cf_handle(column).ok_or_else(|| {
@@ -481,36 +482,6 @@ fn selected_version(
     Ok(Some(SelectedVersion {
         value: value.to_vec(),
     }))
-}
-
-fn diagnostic_error(error: &ConcreteReadError, operation: &str) {
-    #[cfg(feature = "synthetic-fixtures")]
-    if std::env::var_os("RUST_LIB_BACKTRACE").as_deref() == Some(std::ffi::OsStr::new("1")) {
-        eprintln!(
-            "sst_diagnostic operation={operation} column=unavailable key=root_authentication error={error:?}"
-        );
-    }
-    #[cfg(not(feature = "synthetic-fixtures"))]
-    let _ = (error, operation);
-}
-
-fn diagnostic_io(
-    error: impl std::fmt::Display,
-    operation: &str,
-    column: &str,
-    key: &str,
-) -> ConcreteReadError {
-    #[cfg(feature = "synthetic-fixtures")]
-    if std::env::var_os("RUST_LIB_BACKTRACE").as_deref() == Some(std::ffi::OsStr::new("1")) {
-        eprintln!("sst_diagnostic operation={operation} column={column} key={key} error={error}");
-    }
-    #[cfg(not(feature = "synthetic-fixtures"))]
-    let _ = (operation, column, key);
-    io(error)
-}
-
-fn io(error: impl std::fmt::Display) -> ConcreteReadError {
-    ConcreteReadError::Io(error.to_string())
 }
 
 #[cfg(test)]

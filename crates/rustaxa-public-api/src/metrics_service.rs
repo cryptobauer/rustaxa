@@ -15,7 +15,51 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+#[cfg(test)]
+mod tests;
+
+const UPDATE_DELAY_THRESHOLD: Duration = Duration::from_secs(5);
 type Finalization = (u64, [u8; 32]);
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum Update {
+    Failed,
+    Unchanged,
+    Published,
+}
+
+#[derive(Default)]
+struct UpdateDelay {
+    since: Option<Instant>,
+    warned: bool,
+}
+
+impl UpdateDelay {
+    fn observe(&mut self, operation: &'static str, update: Update, now: Instant) {
+        match update {
+            Update::Failed if !self.warned => {
+                let since = *self.since.get_or_insert(now);
+                let elapsed = now.duration_since(since);
+                if elapsed >= UPDATE_DELAY_THRESHOLD {
+                    self.warned = true;
+                    tracing::warn!(target: "rustaxa::metrics", event = "metrics_update_delayed",
+                        operation, elapsed_ms = u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX), "Metrics update remains delayed");
+                }
+            }
+            Update::Published => {
+                if let Some(since) = self.since.take()
+                    && std::mem::take(&mut self.warned)
+                {
+                    tracing::info!(target: "rustaxa::metrics", event = "metrics_update_resumed",
+                        operation, elapsed_ms = u64::try_from(now.duration_since(since).as_millis()).unwrap_or(u64::MAX),
+                        "Metrics update resumed");
+                }
+            }
+            Update::Unchanged if !self.warned => self.since = None,
+            _ => (),
+        }
+    }
+}
 
 /// Holds the listening socket, the sampler, and the shared scrape registry.
 pub struct MetricsService {
@@ -146,16 +190,21 @@ fn poll_metrics(
 ) {
     let mut next_sample = Instant::now();
     let mut finalization_retry: Option<Instant> = None;
+    let mut sample_delay = UpdateDelay::default();
+    let mut finalization_delay = UpdateDelay::default();
     loop {
         if Instant::now() >= next_sample {
-            if let Ok(status) = sample(query, network) {
-                registry.update_status(status);
-            }
+            let update = update_status(registry, sample(query, network));
+            sample_delay.observe("status_sample", update, Instant::now());
             next_sample = Instant::now() + interval;
         }
         if finalization_retry.is_some_and(|due| Instant::now() >= due) {
-            finalization_retry = (!update_finalization(query, registry, pending))
-                .then(|| Instant::now() + Duration::from_millis(5));
+            let update = update_finalization(registry, pending, |number, hash| {
+                read_finalization(query, number, hash)
+            });
+            finalization_delay.observe("finalization", update, Instant::now());
+            finalization_retry =
+                (update == Update::Failed).then(|| Instant::now() + Duration::from_millis(5));
         }
 
         let due = finalization_retry.map_or(next_sample, |retry| next_sample.min(retry));
@@ -168,36 +217,56 @@ fn poll_metrics(
     }
 }
 
+fn update_status(metrics: &Metrics, sample: anyhow::Result<StatusSample>) -> Update {
+    match sample {
+        Ok(status) => {
+            metrics.update_status(status);
+            Update::Published
+        }
+        Err(_) => Update::Failed,
+    }
+}
+
 fn update_finalization(
-    query: &ProductionQueryClient,
     metrics: &Metrics,
     pending: &Mutex<Option<Finalization>>,
-) -> bool {
+    read: impl FnOnce(u64, [u8; 32]) -> anyhow::Result<Option<FinalizedBlock>>,
+) -> Update {
     let latest = *pending.lock().expect("metrics finalization");
     let Some((number, hash)) = latest else {
-        return true;
+        return Update::Unchanged;
     };
-    let read = || -> anyhow::Result<()> {
-        let block = query.final_chain_block_by_number(number)?;
-        if block.found && block.hash == hash {
-            metrics.record_finalized_block(FinalizedBlock {
-                number,
-                transactions_count: query.transaction_count_by_block_number(number)?,
-                timestamp: rustaxa_types::codec::rlp::final_chain::legacy_block_timestamp(
-                    &block.header_rlp,
-                )?,
-            });
+    let update = match read(number, hash) {
+        Ok(Some(block)) => {
+            metrics.record_finalized_block(block);
+            Update::Published
         }
-        Ok(())
+        Ok(None) => Update::Unchanged,
+        Err(_) => return Update::Failed,
     };
-    let consumed = read().is_ok();
-    if consumed {
-        let mut pending = pending.lock().expect("metrics finalization");
-        if *pending == latest {
-            *pending = None;
-        }
+    let mut pending = pending.lock().expect("metrics finalization");
+    if *pending == latest {
+        *pending = None;
     }
-    consumed
+    update
+}
+
+fn read_finalization(
+    query: &ProductionQueryClient,
+    number: u64,
+    hash: [u8; 32],
+) -> anyhow::Result<Option<FinalizedBlock>> {
+    let block = query.final_chain_block_by_number(number)?;
+    if !block.found || block.hash != hash {
+        return Ok(None);
+    }
+    Ok(Some(FinalizedBlock {
+        number,
+        transactions_count: query.transaction_count_by_block_number(number)?,
+        timestamp: rustaxa_types::codec::rlp::final_chain::legacy_block_timestamp(
+            &block.header_rlp,
+        )?,
+    }))
 }
 
 fn sample(
