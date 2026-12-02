@@ -28,7 +28,7 @@ The validator runs the chain. The bootnode provides peer discovery. To start a v
 
 Install [just](https://just.systems/man/en/installation.html) for the build and check recipes and the Git pre-commit hook. Run `just --list` to see the available recipes.
 
-`just check` checks formatting, runs Clippy for all workspace targets, builds the Rustdoc documentation, and runs the workspace tests. Clippy, Rustdoc, and the tests use all features. The workspace manifest sets the lint levels. To test a single crate first, use its Cargo package name in the focused command.
+`just check` checks formatting, runs Clippy for all workspace targets, builds the Rustdoc documentation, and runs the workspace tests. Clippy checks both the default feature set and all features. Rustdoc and the tests use all features. The workspace manifest sets the lint levels. To test a single crate first, use its Cargo package name in the focused command.
 
 ```sh
 cargo test --locked -p rustaxa-network
