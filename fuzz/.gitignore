@@ -1,0 +1,4 @@
+/artifacts/
+/corpus/
+/coverage/
+/fuzz-*.log

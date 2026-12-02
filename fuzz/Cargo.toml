@@ -1,0 +1,23 @@
+[package]
+name = "rustaxa-fuzz"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.100"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[workspace]
+members = ["."]
+
+[dependencies]
+libfuzzer-sys = "0.4"
+rustaxa-types = { path = "../crates/rustaxa-types" }
+
+[[bin]]
+name = "pbft_block"
+path = "fuzz_targets/pbft_block.rs"
+test = false
+doc = false
+bench = false
