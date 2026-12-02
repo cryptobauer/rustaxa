@@ -2,6 +2,7 @@ use super::{h256_hex, hex_bytes, pillar_fixture};
 use crate::pillar::WORD_SIZE;
 use crate::pillar::block::{PillarBlock, ValidatorVoteCountChange};
 use ethereum_types::{H160, U256};
+use proptest::prelude::*;
 use rlp::RlpStream;
 
 #[test]
@@ -68,9 +69,20 @@ fn validator_vote_count_change_rlp_matches_signed_list_encoding() {
 
 #[test]
 fn validator_vote_count_change_rlp_checks_signed_limits() {
-    let min = hex_bytes("db940000000000000000000000000000000000000009c58480000000");
-    let max = hex_bytes("da940000000000000000000000000000000000000009847fffffff");
-    for (expected, delta) in [(min, i32::MIN), (max, i32::MAX)] {
+    let examples = [
+        (
+            "db940000000000000000000000000000000000000009c58480000000",
+            i32::MIN,
+        ),
+        ("d7940000000000000000000000000000000000000009c101", -1),
+        ("d694000000000000000000000000000000000000000980", 0),
+        (
+            "da940000000000000000000000000000000000000009847fffffff",
+            i32::MAX,
+        ),
+    ];
+    for (encoded, delta) in examples {
+        let expected = hex_bytes(encoded);
         let change = ValidatorVoteCountChange {
             address: H160::from_low_u64_be(9),
             vote_count_change: delta,
@@ -95,6 +107,43 @@ fn validator_vote_count_change_rlp_checks_signed_limits() {
     for (encoded, message) in cases {
         let error = ValidatorVoteCountChange::decode_rlp(&hex_bytes(encoded)).unwrap_err();
         assert_eq!(error.to_string(), message);
+    }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(64))]
+
+    #[test]
+    fn pillar_vote_delta_prop_round_trips(address in any::<[u8; 20]>(), delta in any::<i32>()) {
+        let change = ValidatorVoteCountChange {
+            address: H160::from(address),
+            vote_count_change: delta,
+        };
+
+        let decoded = ValidatorVoteCountChange::decode_rlp(&change.encode_rlp());
+        prop_assert_eq!(decoded.map_err(|error| error.to_string()), Ok(change));
+    }
+
+    #[test]
+    fn pillar_vote_delta_prop_rejects_out_of_range_magnitudes(
+        positive in (u64::from(i32::MAX.unsigned_abs()) + 1)..=u64::from(u32::MAX),
+        negative in (u64::from(i32::MIN.unsigned_abs()) + 1)..=u64::from(u32::MAX),
+    ) {
+        let cases = [
+            (false, positive, "positive signed RLP integer is outside int32 range"),
+            (true, negative, "negative signed RLP integer is outside int32 range"),
+        ];
+        for (is_negative, magnitude, message) in cases {
+            let mut stream = RlpStream::new_list(2);
+            stream.append(&H160::zero());
+            if is_negative {
+                stream.begin_list(1);
+            }
+            stream.append(&magnitude);
+
+            let decoded = ValidatorVoteCountChange::decode_rlp(&stream.out());
+            prop_assert_eq!(decoded.map_err(|error| error.to_string()), Err(message.to_owned()));
+        }
     }
 }
 
