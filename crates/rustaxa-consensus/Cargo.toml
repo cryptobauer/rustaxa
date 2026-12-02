@@ -4,6 +4,9 @@ version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
 
+[lints]
+workspace = true
+
 [features]
 production_integration_test = ["rustaxa-storage/production_integration_test"]
 synthetic-fixtures = ["rustaxa-storage/synthetic-fixtures"]

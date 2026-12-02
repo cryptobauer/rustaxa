@@ -72,7 +72,7 @@ impl Run {
 
     fn configure_namespace(work: &Path) -> Result<()> {
         let socket = std::net::UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0))?;
-        // Linux ifreq stores the interface name followed by a union.
+        // SAFETY: Zero is valid for the interface name bytes and the flags field of the union.
         let mut request: libc::ifreq = unsafe { std::mem::zeroed() };
         request.ifr_name[0] = b'l' as _;
         request.ifr_name[1] = b'o' as _;
@@ -89,6 +89,7 @@ impl Run {
         let home = work.join("home");
         fs::create_dir_all(home.join(".taraxa/data"))?;
         let passwd = work.join("passwd");
+        // SAFETY: getuid takes no arguments and has no caller requirements.
         let uid = unsafe { libc::getuid() }.to_string();
         let mut content = String::new();
         for line in fs::read_to_string("/etc/passwd")?.lines() {

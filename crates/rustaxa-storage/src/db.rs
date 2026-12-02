@@ -56,7 +56,7 @@ impl ExtraRewardVotesGuard<'_> {
     pub(crate) fn record_committed_reset(&self) -> u64 {
         let previous = self
             .reset_generation
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |generation| {
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |generation| {
                 Some(generation.saturating_add(1))
             })
             .expect("extra-reward reset generation update cannot fail");
@@ -465,7 +465,7 @@ impl Storage {
         self.db
             .raw
             .drop_cf(column.name())
-            .map_err(|error| anyhow::Error::from(error))
+            .map_err(anyhow::Error::from)
     }
 }
 

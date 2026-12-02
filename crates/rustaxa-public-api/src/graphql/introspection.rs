@@ -191,20 +191,18 @@ fn check_deprecation_arguments(
                 if matches!(
                     (parent, name),
                     ("__Field" | "__Directive", "args") | ("__Type", "inputFields")
-                ) {
-                    if let Some((argument, _)) = field
-                        .node
-                        .arguments
-                        .iter()
-                        .find(|(name, _)| name.node == "includeDeprecated")
-                    {
-                        return Err(ServerError::new(
-                            format!(
-                                "Undefined argument type: {parent} field: {name} name: includeDeprecated"
-                            ),
-                            Some(argument.pos),
-                        ));
-                    }
+                ) && let Some((argument, _)) = field
+                    .node
+                    .arguments
+                    .iter()
+                    .find(|(name, _)| name.node == "includeDeprecated")
+                {
+                    return Err(ServerError::new(
+                        format!(
+                            "Undefined argument type: {parent} field: {name} name: includeDeprecated"
+                        ),
+                        Some(argument.pos),
+                    ));
                 }
                 if let Some(meta) = registry
                     .types
