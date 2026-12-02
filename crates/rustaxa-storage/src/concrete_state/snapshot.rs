@@ -82,9 +82,12 @@ impl Drop for OwnedSnapshot {
     }
 }
 
-// SAFETY: RocksDB permits concurrent reads of an immutable snapshot. Rust
-// keeps the database and snapshot alive for each read and iterator.
+// SAFETY: RocksDB permits a snapshot to move across threads with its database.
+// The Arc keeps the database alive until the snapshot is released.
 unsafe impl Send for OwnedSnapshot {}
+
+// SAFETY: RocksDB permits concurrent reads of an immutable snapshot. Reads
+// and iterators borrow this owner, so the snapshot remains live.
 unsafe impl Sync for OwnedSnapshot {}
 
 /// Lends the checked pointer to RocksDB's public read options API.

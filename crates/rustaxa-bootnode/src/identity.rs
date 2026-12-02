@@ -98,7 +98,7 @@ fn load_default(path: &Path) -> io::Result<SecretKey> {
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
         .open(path)?;
     let metadata = file.metadata()?;
-    // geteuid gets the owner ID that applies to files created by this process.
+    // SAFETY: geteuid takes no arguments and has no caller requirements.
     let owner = unsafe { libc::geteuid() };
     if !metadata.is_file()
         || metadata.uid() != owner
