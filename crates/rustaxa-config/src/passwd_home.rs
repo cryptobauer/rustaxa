@@ -12,7 +12,7 @@ pub(super) fn default_data_dir() -> Result<PathBuf> {
     loop {
         let mut entry = MaybeUninit::<libc::passwd>::uninit();
         let mut found = std::ptr::null_mut();
-        // The reentrant lookup initializes entry and stores its strings in buffer on success.
+        // SAFETY: Each pointer refers to writable storage for the duration of the call.
         let status = unsafe {
             libc::getpwuid_r(
                 libc::getuid(),
@@ -34,7 +34,8 @@ pub(super) fn default_data_dir() -> Result<PathBuf> {
             status == 0 && !found.is_null(),
             "cannot resolve the daemon's passwd home"
         );
-        // found identifies the initialized entry and pw_dir is a NUL-terminated passwd field.
+        // SAFETY: A successful lookup with a non-null result initializes the entry.
+        // Its non-null string fields are NUL-terminated and borrow the live buffer.
         let home = unsafe {
             let directory = (*found).pw_dir;
             ensure!(!directory.is_null(), "missing passwd home");

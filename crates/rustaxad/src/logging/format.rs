@@ -110,7 +110,7 @@ impl Format {
                     write!(target, "{}", record.time.format("%Y-%m-%d %H:%M:%S%.6f"))?
                 }
                 Part::ThreadId => {
-                    // pthread_self returns the identifier of the calling POSIX thread.
+                    // SAFETY: pthread_self takes no arguments and has no caller requirements.
                     let id = unsafe { libc::pthread_self() } as usize;
                     write!(
                         target,

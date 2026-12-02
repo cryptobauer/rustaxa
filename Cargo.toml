@@ -11,6 +11,9 @@ rust-version = "1.100"
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"
 
+[workspace.lints.clippy]
+undocumented_unsafe_blocks = "deny"
+
 [workspace.dependencies]
 anyhow = "1.0.102"
 bytes = "1.11.1"
