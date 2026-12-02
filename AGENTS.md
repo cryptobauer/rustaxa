@@ -8,7 +8,7 @@ Trace the requested behavior from the production caller to its owning crate. Che
 
 Use native Rust tests for private invariants. Use independent vectors or replay for consensus and protocol bytes. Exercise public RPC, startup, and restart changes through the release validator. Preserve the failing input when a compatibility check diverges. Record the revision, command and result for a long run.
 
-Run `make check` for formatting, Clippy and workspace tests. Use `cargo test --locked -p <crate>` for focused checks. Run `make build` to build the release validator. See [build instructions](docs/building.md) and [release qualification](docs/evm_cutover_validation.md).
+Run `just check` for formatting, Clippy and workspace tests. Use `cargo test --locked -p <crate>` for focused checks. Run `just build` to build the release validator. See [build instructions](docs/building.md) and [release qualification](docs/evm_cutover_validation.md).
 
 ## Rust Design Rules
 

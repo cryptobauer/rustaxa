@@ -24,11 +24,13 @@ The validator runs the chain. The bootnode provides peer discovery. To start a v
 
 ## Development checks
 
-`make check` checks formatting, runs Clippy, and runs the workspace tests with all features. To exercise a single crate first, substitute its Cargo package name in the focused command.
+Install [just](https://just.systems/man/en/installation.html) for the build and check recipes and the Git pre-commit hook. Run `just --list` to see the available recipes.
+
+`just check` checks formatting, runs Clippy, and runs the workspace tests with all features. To exercise a single crate first, substitute its Cargo package name in the focused command.
 
 ```sh
 cargo test --locked -p rustaxa-network
-make check
+just check
 ```
 
 For wallet, proof, or VRF changes, run the [draft-03 reference vectors](vrf_compatibility.md). Toolchain or target changes also require checking that the release signer clears SHA-512 working registers on x86-64 Linux.

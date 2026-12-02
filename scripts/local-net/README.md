@@ -5,7 +5,7 @@ The launcher generates a private chain, starts validators and RPC nodes, and can
 From the repository root, build the validator and install the launcher dependencies in a virtual environment.
 
 ```sh
-make build
+just build
 python3 -m venv ~/.venvs/rustaxa-local-net
 ~/.venvs/rustaxa-local-net/bin/pip install -r scripts/local-net/requirements.txt
 ~/.venvs/rustaxa-local-net/bin/python scripts/local-net/local-net start \
