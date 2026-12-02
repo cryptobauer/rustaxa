@@ -148,7 +148,7 @@ class CheckStagedFileSizeTests(unittest.TestCase):
         self.assertIn("'rust/crates/example/src/old.rs' has 20,001 committed bytes", errors)
 
     def test_pre_commit_stops_before_cargo(self):
-        for path in ("Makefile", ".githooks/pre-commit", "scripts/check-staged-file-size"):
+        for path in ("justfile", ".githooks/pre-commit", "scripts/check-staged-file-size"):
             target = self.repo / path
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(ROOT / path, target)

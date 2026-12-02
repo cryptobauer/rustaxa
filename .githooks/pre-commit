@@ -4,7 +4,4 @@ set -eu
 repo_root="$(git rev-parse --show-toplevel)"
 cd "$repo_root"
 
-make check-staged-whitespace check-staged-file-size
-
-echo "Running Rust pre-commit checks..."
-make check
+exec just pre-commit
