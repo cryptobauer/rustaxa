@@ -1,0 +1,28 @@
+[package]
+name = "rustaxa-storage"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+
+[features]
+# Explicit synthetic fixture initialization; never enabled by production crates.
+synthetic-fixtures = []
+production_integration_test = []
+
+[dependencies]
+anyhow.workspace = true
+ethereum-types = { workspace = true, features = ["rlp"] }
+getrandom.workspace = true
+librocksdb-sys = { version = "=0.17.3", default-features = false }
+num-bigint.workspace = true
+parking_lot = "=0.12.5"
+rlp.workspace = true
+serde_json.workspace = true
+sha2 = "0.10"
+rustaxa-types.workspace = true
+thiserror.workspace = true
+rocksdb.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+hex.workspace = true

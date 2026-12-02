@@ -1,0 +1,21 @@
+[package]
+name = "rustaxa-network"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+alloy-primitives = "1.7.3"
+anyhow.workspace = true
+bytes.workspace = true
+lz4_flex = { version = "0.14.2", default-features = false, features = ["std", "safe-encode", "safe-decode"] }
+num_enum = "0.7.6"
+reth-ecies.workspace = true
+rlp.workspace = true
+rustaxa-arena.workspace = true
+rustaxa-types.workspace = true
+secp256k1 = { workspace = true, features = ["global-context", "recovery"] }
+thiserror.workspace = true
+
+[dev-dependencies]
+rtrb = "0.3.4"

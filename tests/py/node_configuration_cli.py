@@ -51,7 +51,7 @@ def cli(args):
     command(args, "help", [args.daemon, "--help"], cwd, marker=r"usage")
     output = command(args, "version", [args.daemon, "--version"], cwd)
     version, _ = json.JSONDecoder().raw_decode(output[output.index("{"):])
-    manifest = tomllib.loads((REPO / "rust/crates/rustaxad/Cargo.toml").read_text())
+    manifest = tomllib.loads((REPO / "crates/rustaxad/Cargo.toml").read_text())
     revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=REPO, text=True).strip()
     if version["version"] != manifest["package"]["version"] or version["git_commit_hash"] != revision:
         raise RuntimeError("The release version differs from the Cargo manifest or checkout")

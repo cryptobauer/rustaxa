@@ -1,6 +1,6 @@
 # Contract notices
 
-See the [corresponding source downloads](../../rust/crates/rustaxa-types/assets/native-code/README.md#corresponding-source-downloads) for the covered programs. The [MIT notices](licenses/MIT.txt) identify each MIT component and its copyright holder.
+See the [corresponding source downloads](../../crates/rustaxa-types/assets/native-code/README.md#corresponding-source-downloads) for the covered programs. The [MIT notices](licenses/MIT.txt) identify each MIT component and its copyright holder.
 
 | Embedded files | Source and notices |
 | --- | --- |

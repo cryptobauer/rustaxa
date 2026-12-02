@@ -1,0 +1,23 @@
+[package]
+name = "rustaxad"
+version = "1.14.1"
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+anyhow.workspace = true
+chrono = "0.4"
+hex.workspace = true
+libc.workspace = true
+regex = "1"
+rustaxa-config.workspace = true
+rustaxa-consensus.workspace = true
+rustaxa-execution.workspace = true
+rustaxa-network.workspace = true
+rustaxa-public-api.workspace = true
+rustaxa-types.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

@@ -14,7 +14,7 @@ import tomllib
 from node_configuration_restart import TOML, configure_namespace, copy_seed, digest, dump, load, run_case
 
 
-PRESETS = Path(__file__).resolve().parents[2] / "rust/crates/rustaxa-config/assets/genesis"
+PRESETS = Path(__file__).resolve().parents[2] / "crates/rustaxa-config/assets/genesis"
 INPUTS = ("config.toml", "genesis.json", "wallet.json")
 
 

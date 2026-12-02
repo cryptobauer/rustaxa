@@ -1,0 +1,25 @@
+[package]
+name = "rustaxa-bootnode"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+
+[[bin]]
+name = "taraxa-bootnode"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+clap = { version = "4.5", default-features = false, features = ["std", "help", "usage", "error-context"] }
+getrandom.workspace = true
+hex.workspace = true
+libc.workspace = true
+rustaxa-network.workspace = true
+rustaxa-types.workspace = true
+secp256k1.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true
+toml_edit.workspace = true
+zeroize.workspace = true

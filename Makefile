@@ -1,5 +1,3 @@
-RUST_MANIFEST ?= rust/Cargo.toml
-
 .PHONY: help
 help:  ## Show this help.
 	@awk 'BEGIN {FS = ":.*?## "} \
@@ -14,11 +12,11 @@ help:  ## Show this help.
 
 .PHONY: build
 build: ## Build the production Rust validator.
-	cargo build --manifest-path $(RUST_MANIFEST) --locked --release --bin rustaxad
+	cargo build --locked --release --bin rustaxad
 
 .PHONY: clean
 clean: ## Remove Cargo build artifacts.
-	cargo clean --manifest-path $(RUST_MANIFEST)
+	cargo clean
 
 whitespace_paths = -- . ':(exclude,glob)AI.md' ':(exclude,glob)**/AI.md' ':(exclude,glob)AI.md/**' ':(exclude,glob)**/AI.md/**'
 
@@ -36,7 +34,7 @@ audit-rust-file-size: ## Check all tracked Rust workspace source blobs for the s
 
 .PHONY: check
 check: ## Check formatting, lint the workspace and run its tests.
-	cargo fmt --manifest-path $(RUST_MANIFEST) --all --check
-	cargo clippy --manifest-path $(RUST_MANIFEST) --locked --workspace --all-targets
-	cargo test --manifest-path $(RUST_MANIFEST) --locked --workspace --all-features
+	cargo fmt --all --check
+	cargo clippy --locked --workspace --all-targets
+	cargo test --locked --workspace --all-features
 	git diff --check $(whitespace_paths)

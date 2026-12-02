@@ -9,7 +9,7 @@ make build
 python3 -m venv ~/.venvs/rustaxa-local-net
 ~/.venvs/rustaxa-local-net/bin/pip install -r scripts/local-net/requirements.txt
 ~/.venvs/rustaxa-local-net/bin/python scripts/local-net/local-net start \
-  --consensus-nodes 1 --rpc-nodes 1 rust/target/release/rustaxad
+  --consensus-nodes 1 --rpc-nodes 1 target/release/rustaxad
 ```
 
 The first consensus node serves HTTP RPC on port 7017. The first RPC node uses port 7117. From another terminal, query either node.

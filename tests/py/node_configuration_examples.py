@@ -41,7 +41,7 @@ def check_restart(daemon, seed, work):
 
     node = work / "operator"
     secrets = copy_seed(seed, node)
-    shutil.copyfile(REPO / "doc/example_config.toml", node / "config.toml")
+    shutil.copyfile(REPO / "docs/example_config.toml", node / "config.toml")
     files = [node / name for name in ("config.toml", "genesis.json", "wallet.json")]
     original = [path.read_bytes() for path in files]
     observations = []
@@ -104,7 +104,7 @@ def main():
         if args.seed:
             from node_configuration_restart import configure_namespace
             configure_namespace(work)
-        check(daemon, REPO / "doc/example_config.toml", 843, work)
+        check(daemon, REPO / "docs/example_config.toml", 843, work)
         for index in range(1, 6):
             profile = REPO / f"tests/py/config/config{index}.toml"
             check(daemon, profile, 0, work)

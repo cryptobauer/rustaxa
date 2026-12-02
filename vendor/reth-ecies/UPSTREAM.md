@@ -40,7 +40,7 @@ update.
 
 ```sh
 cargo test --locked --manifest-path vendor/reth-ecies/Cargo.toml
-cargo test --locked --manifest-path rust/Cargo.toml -p rustaxa-network
+cargo test --locked -p rustaxa-network
 ```
 
 Use the [archived interoperability matrix](https://github.com/cryptobauer/rustaxa/tree/49cb9efa49cc7f2357df7387282a219a040b8951/tests/network_transport_reference)

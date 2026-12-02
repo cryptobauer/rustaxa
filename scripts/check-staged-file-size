@@ -9,7 +9,9 @@ import sys
 
 
 MAX_BYTES = 20_000
-ATTRIBUTE_PATHS = (".gitattributes", ":(glob)rust/**/.gitattributes")
+SOURCE_DIR = "crates/"
+HISTORICAL_SOURCE_DIRS = (SOURCE_DIR, "rust/")
+ATTRIBUTE_PATHS = (".gitattributes", ":(glob)crates/**/.gitattributes")
 ATTRIBUTE_RULE = re.compile(rb'^[ \t]*(?:"([^"\\]+)"|([^ \t"\\]+))[ \t]+(.+)$')
 
 
@@ -30,9 +32,10 @@ def read_index(pathspec):
 def changed_blobs(base, head):
     # With rename detection disabled, a rename or copy destination is an addition.
     revisions = ("--cached",) if base is None else (base, head)
+    source_dirs = (SOURCE_DIR,) if head is None else HISTORICAL_SOURCE_DIRS
     raw = git(
         "diff", "--raw", "--no-abbrev", "--no-renames", "--diff-filter=AMT", "-z",
-        *revisions, "--", "rust/",
+        *revisions, "--", *source_dirs,
     )
     entries = iter(raw.split(b"\0")[:-1])
     for metadata, path in zip(entries, entries):
@@ -43,7 +46,7 @@ def changed_blobs(base, head):
 def oversized_blobs(entries):
     blobs = [
         (path, oid) for path, mode, oid in entries
-        if mode != b"160000" and path.startswith(b"rust/") and path.endswith(b".rs")
+        if mode != b"160000" and path.endswith(b".rs")
     ]
     if not blobs:
         return []
@@ -65,7 +68,7 @@ def attribute_blobs(head):
         yield from read_index(ATTRIBUTE_PATHS)
         return
 
-    for entry in git("ls-tree", "-r", "-z", head, "--", ".gitattributes", "rust/").split(b"\0")[:-1]:
+    for entry in git("ls-tree", "-r", "-z", head, "--", ".gitattributes", *HISTORICAL_SOURCE_DIRS).split(b"\0")[:-1]:
         metadata, path = entry.split(b"\t", 1)
         mode, _, oid = metadata.split()
         if path.rsplit(b"/", 1)[-1] == b".gitattributes":
@@ -116,7 +119,7 @@ def main():
             tuple(git("rev-parse", "--verify", "--end-of-options", f"{rev}^{{tree}}").strip().decode("ascii")
                   for rev in args.range) if args.range else (None, None)
         )
-        entries = read_index(("rust/",)) if args.all else changed_blobs(base, head)
+        entries = read_index((SOURCE_DIR,)) if args.all else changed_blobs(base, head)
         oversized = oversized_blobs(entries)
         exemptions = exempt_paths(oversized, head)
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
