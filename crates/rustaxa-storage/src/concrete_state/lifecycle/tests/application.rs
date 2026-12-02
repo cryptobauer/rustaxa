@@ -47,7 +47,7 @@ impl ApplicationPreparationFixture {
         self.state.as_ref().unwrap()
     }
 
-    fn rows(&self) -> Vec<(String, Vec<(Vec<u8>, Vec<u8>)>)> {
+    fn rows(&self) -> ColumnRows {
         let db = self.db.as_ref().unwrap();
         let mut names = DB::list_cf(&Options::default(), &self.concrete_path.0).unwrap();
         names.sort();

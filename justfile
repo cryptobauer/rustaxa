@@ -5,7 +5,7 @@ build:
 # Check formatting, run Clippy, and run the workspace tests.
 check:
     cargo fmt --all --check
-    cargo clippy --locked --workspace --all-targets
+    cargo clippy --locked --workspace --all-targets --all-features
     cargo test --locked --workspace --all-features
     git diff --check
 

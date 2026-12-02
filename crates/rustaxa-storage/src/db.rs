@@ -465,7 +465,7 @@ impl Storage {
         self.db
             .raw
             .drop_cf(column.name())
-            .map_err(|error| anyhow::Error::from(error))
+            .map_err(anyhow::Error::from)
     }
 }
 

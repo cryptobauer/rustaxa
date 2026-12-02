@@ -12,6 +12,7 @@ rust-version = "1.100"
 unsafe_op_in_unsafe_fn = "deny"
 
 [workspace.lints.clippy]
+all = { level = "deny", priority = -1 }
 undocumented_unsafe_blocks = "deny"
 
 [workspace.dependencies]

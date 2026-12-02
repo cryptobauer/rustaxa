@@ -29,7 +29,9 @@ impl Drop for TestPath {
     }
 }
 
-fn transition_test_rows(owner: &ConcreteStateLifecycle) -> Vec<(String, Vec<(Vec<u8>, Vec<u8>)>)> {
+type ColumnRows = Vec<(String, Vec<(Vec<u8>, Vec<u8>)>)>;
+
+fn transition_test_rows(owner: &ConcreteStateLifecycle) -> ColumnRows {
     let mut columns = DB::list_cf(&rocksdb::Options::default(), owner.writer.path()).unwrap();
     columns.sort();
     columns

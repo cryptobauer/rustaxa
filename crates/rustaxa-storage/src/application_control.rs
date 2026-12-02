@@ -412,7 +412,7 @@ mod tests {
         let completed_while_fenced = completion.recv_timeout(Duration::from_secs(2));
         drop(fence);
         let result = writer.join().expect("writer thread did not panic");
-        assert_eq!(completed_while_fenced.unwrap(), true);
+        assert!(completed_while_fenced.unwrap());
         result.unwrap();
         let read = owner.try_read(Duration::ZERO).unwrap();
         assert_ne!(read.generation(), captured);
