@@ -23,5 +23,5 @@ target/release/rustaxad --version
 Rustaxa's own code is available under the [MIT license](LICENSE), which retains the upstream Taraxa notice. Third-party material carries its own terms.
 
 - Embedded EVM contracts: [corresponding source downloads](crates/rustaxa-types/assets/native-code/README.md#corresponding-source-downloads) and [notices](third_party/contracts/NOTICES.md).
-- Consensus and cryptography: [Boost.Math binomial calculation](crates/rustaxa-pbft-voting/src/validation/binomial/LICENSE_1_0.txt), [Taraxa VDF](crates/rustaxa-vdf/LICENSE-Taraxa-VDF), [Algorand VRF](crates/rustaxa-vdf/LICENSE-Algorand-VRF) and [VRF test vectors](crates/rustaxa-vdf/tests/fixtures/vrf_draft03/LICENSE).
+- Consensus and cryptography: [Boost.Math binomial calculation](crates/rustaxa-pbft-voting/src/validation/binomial/LICENSE_1_0.txt), [Taraxa VDF](crates/rustaxa-vdf/LICENSE-Taraxa-VDF) and [Algorand VRF](crates/rustaxa-vdf/LICENSE-Algorand-VRF).
 - Peer encryption: [vendored Reth ECIES and licenses](vendor/reth-ecies/UPSTREAM.md).
