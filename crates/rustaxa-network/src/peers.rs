@@ -3,7 +3,7 @@
 //! The registry keeps long-lived peer records separate from active sessions.
 //! A peer may be known to the node without being connected, while an active
 //! session represents one currently accepted connection for that peer. The
-//! network facade uses [`PeerRef`] values to attach both peer identity and
+//! network facade uses [`PeerRef`](crate::peers::PeerRef) values to attach both peer identity and
 //! session identity to packets as they enter the ingress queue.
 
 use crate::packet::PacketType;
