@@ -198,7 +198,7 @@ impl<'a> Cluster<'a> {
             .append(&value)
             .append(&data)
             .append(&(27 + recovery.to_byte()));
-        for scalar in signature.to_bytes().chunks_exact(32) {
+        for scalar in signature.to_bytes().as_chunks::<32>().0 {
             signed.append(
                 &scalar
                     .iter()

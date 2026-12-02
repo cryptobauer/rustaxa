@@ -177,8 +177,10 @@ async fn serve<F, ReplyFuture>(
                             _ = builder.serve_connection(io, service) => (),
                             _ = sent_signal => (),
                         }
-                        if let Some(log) = &log {
-                            if !request_read.load(Ordering::Relaxed) { log.read_failed(); }
+                        if let Some(log) = &log
+                            && !request_read.load(Ordering::Relaxed)
+                        {
+                            log.read_failed();
                         }
 
                     });

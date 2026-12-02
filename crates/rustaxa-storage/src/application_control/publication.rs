@@ -34,9 +34,11 @@ pub struct CertifiedPrimaryPlan {
     reward_reset: Option<(Arc<()>, u64)>,
 }
 
+type PendingRows = BTreeMap<(String, Vec<u8>), (Column, Option<Vec<u8>>)>;
+
 struct Collect {
     names: HashMap<u32, Column>,
-    rows: BTreeMap<(String, Vec<u8>), (Column, Option<Vec<u8>>)>,
+    rows: PendingRows,
     count: usize,
     bytes: usize,
     failed: bool,

@@ -13,10 +13,9 @@ fn config() -> Config {
 
 #[test]
 fn pbft_execution_schedule_storage_preserves_namespace_snapshots_and_reopen() {
-    fn contents(
-        storage: &Storage,
-        columns: &[Column],
-    ) -> std::collections::BTreeMap<String, Vec<(Vec<u8>, Vec<u8>)>> {
+    type ColumnRows = std::collections::BTreeMap<String, Vec<(Vec<u8>, Vec<u8>)>>;
+
+    fn contents(storage: &Storage, columns: &[Column]) -> ColumnRows {
         columns
             .iter()
             .map(|column| {
