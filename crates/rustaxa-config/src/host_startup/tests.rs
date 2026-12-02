@@ -199,7 +199,7 @@ fn cargo_accepts_disabled_light_settings_without_activating_a_plugin() {
 #[test]
 fn light_uses_host_retention_after_full_node_bootstrap() {
     let fixtures =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/py/fixtures/node_configuration");
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/node_configuration");
     let temp = tempfile::tempdir().unwrap();
     let wallet = temp.path().join("wallet.json");
     std::fs::write(

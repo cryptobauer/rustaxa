@@ -17,7 +17,7 @@ use rustaxa_evm::{
     input::{LegacyInputKind, decode_legacy_input},
     simulation::{CorrectedSimulation, SimulationBinding, simulate_with_native},
 };
-use rustaxa_storage::ConcreteCheckpointReaders;
+use rustaxa_storage::{ConcreteCheckpointReaders, ConcreteStoragePath};
 use rustaxa_types::concrete_state::{
     ConcreteAccountRecord, ConcreteRead, ConcreteReadError, ConcreteStateIdentity,
     ConcreteStateRead, ConcreteStorageKey,
@@ -452,6 +452,27 @@ impl ConcreteStateRead for Checkpoint<'_> {
         key: ConcreteStorageKey,
     ) -> Result<ConcreteRead<Vec<u8>>, ConcreteReadError> {
         self.readers.storage_at(self.identity, address, key)
+    }
+
+    fn evm_storage(
+        &self,
+        address: [u8; 20],
+        key: ConcreteStorageKey,
+    ) -> Result<ConcreteRead<Vec<u8>>, ConcreteReadError> {
+        match self.storage(address, key) {
+            Err(error @ ConcreteReadError::HistoryUnavailable(identity))
+                if identity == self.identity =>
+            {
+                match self
+                    .readers
+                    .verify_storage_path_at(identity, address, key)?
+                {
+                    ConcreteStoragePath::NonMember => Ok(ConcreteRead::Absent),
+                    ConcreteStoragePath::Member(_) => Err(error),
+                }
+            }
+            result => result,
+        }
     }
 
     fn code(&self, hash: [u8; 32]) -> Result<ConcreteRead<Vec<u8>>, ConcreteReadError> {

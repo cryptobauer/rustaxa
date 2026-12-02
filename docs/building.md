@@ -39,4 +39,4 @@ For wallet, proof, or VRF changes, run the [draft-03 reference vectors](vrf_comp
 cargo test --locked -p rustaxa-vdf --test vrf-draft03
 ```
 
-Use the [Python integration tests](../tests/py/README.md) for public node behavior and the [release qualification guide](evm_cutover_validation.md) for execution and restart changes. Branch and commit conventions are in the [repository guidelines](../AGENTS.md).
+Use the [Validator black-box tests](../crates/rustaxa-blackbox/README.md) for public node behavior and the [release qualification guide](evm_cutover_validation.md) for execution and restart changes. Branch and commit conventions are in the [repository guidelines](../AGENTS.md).

@@ -399,12 +399,12 @@ mod tests {
     use super::*;
 
     const QUALIFIED: &str =
-        include_str!("../../../tests/py/fixtures/node_configuration/qualified_devnet.toml");
+        include_str!("../../../tests/fixtures/node_configuration/qualified_devnet.toml");
 
     #[test]
     fn qualified_input_selects_cli_data_path_and_preserves_defaults() {
         let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../tests/py/fixtures/node_configuration/qualified_devnet.toml");
+            .join("../../tests/fixtures/node_configuration/qualified_devnet.toml");
         let args = [
             format!("--config={}", fixture.display()),
             "--wallet=wallet.json".into(),
@@ -456,7 +456,7 @@ mod endpoint_tests {
     #[test]
     fn endpoints_are_optional_and_validate_each_present_table() {
         let fixture =
-            include_str!("../../../tests/py/fixtures/node_configuration/qualified_devnet.toml");
+            include_str!("../../../tests/fixtures/node_configuration/qualified_devnet.toml");
         let parse = |input: &str| {
             NodeSettings::parse(
                 input,

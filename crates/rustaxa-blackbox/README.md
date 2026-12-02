@@ -1,0 +1,38 @@
+# Validator black-box tests
+
+These tests start the release validator as a child process. The test crate has no dependencies on validator crates. It checks operator files and process output, then makes HTTP and WebSocket requests to the running nodes.
+
+## Run the tests
+
+Build the validator and select its executable. Run the tests on Linux with user, mount, and network namespaces available.
+
+```sh
+just build
+export RUSTAXAD="$PWD/target/release/rustaxad"
+export RUSTAXA_BLACKBOX_ARTIFACTS=/path/to/private/artifacts
+mkdir -p "$RUSTAXA_BLACKBOX_ARTIFACTS"
+
+cargo test --locked -p rustaxa-blackbox -- --ignored finalized_roots_survive_restart
+cargo test --locked -p rustaxa-blackbox -- --ignored ethereum_contract_calls_and_filters
+cargo test --locked -p rustaxa-blackbox -- --ignored operator_examples
+```
+
+Set `RUSTAXA_BLACKBOX_SEED` to a qualified Devnet height-four seed with its original `genesis.json`, `wallet.json`, and `data/db` directory. For example, use the `native-publication-9` integration seed. With that variable set, run all eight cases.
+
+```sh
+export RUSTAXA_BLACKBOX_SEED=/path/to/native-publication-9
+cargo test --locked -p rustaxa-blackbox -- --ignored
+```
+
+Each case uses a private network, a private home, and its own directory. The harness copies the seed before it starts a validator. On failure, it prints the private directory that contains the logs and test stores. The regular `just check` compiles the suite and leaves execution of the release tests to these commands.
+
+| Case | Coverage |
+| --- | --- |
+| `finalized_roots_survive_restart` | Five validators agree on roots and receipts across graceful shutdown and SIGKILL. They finalize another transaction after recovery. |
+| `ethereum_contract_calls_and_filters` | Five validators exercise signed transactions, Solidity deployment, calls, gas estimates, storage, receipts, and filters over HTTP and WebSocket. The fixture includes its Solidity source. |
+| `operator_examples` | The documented profile and the five cluster profiles generate the correct operator files. With a seed, the example starts and restarts with the documented arguments. |
+| `operator_cli` | Command dispatch, release version, key derivation, secret-safe diagnostics, and the scope of destructive maintenance flags. |
+| `operator_files` | Generation, permissions, explicit updates, preservation on failure, and restart with the updated inputs. |
+| `operator_restart` | Fresh and existing-store startup, finalized RPC results, listener ports, and refusal of invalid store pairs and genesis inputs. |
+| `operator_services` | Optional listeners, RPC modules, network overrides, logging reload, and rejection of unsupported Light mode. |
+| `operator_wallets` | Wallet ordering, overrides, secret removal from process arguments, and refusal of invalid or duplicate identities. |

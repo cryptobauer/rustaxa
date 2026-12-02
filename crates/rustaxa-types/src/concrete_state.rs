@@ -127,6 +127,16 @@ pub trait ConcreteStateRead {
         key: ConcreteStorageKey,
     ) -> Result<ConcreteRead<Vec<u8>>, ConcreteReadError>;
 
+    /// Reads an ordinary EVM slot. A reader may prove trie nonmembership
+    /// when the slot has no physical history.
+    fn evm_storage(
+        &self,
+        address: [u8; 20],
+        key: ConcreteStorageKey,
+    ) -> Result<ConcreteRead<Vec<u8>>, ConcreteReadError> {
+        self.storage(address, key)
+    }
+
     /// Reads immutable code whose bytes must hash to the requested hash. Code
     /// rows are unversioned and may have been installed after this generation;
     /// semantic reachability comes from the account at the pinned period.

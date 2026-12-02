@@ -8,7 +8,7 @@ const SECRET: [u8; 32] = [0x55; 32];
 
 fn fixture(root: &Path, certified: bool) -> Result<(SelectedProductionConfig, [u8; 64])> {
     let inputs =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/py/fixtures/node_configuration");
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/node_configuration");
     let (public, vrf) = rustaxa_vdf::vrf::keypair_from_seed(&[0x42; 32])?;
     let mut genesis: serde_json::Value = serde_json::from_slice(&std::fs::read(
         inputs.join("qualified_devnet_genesis.json"),

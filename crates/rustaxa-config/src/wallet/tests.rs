@@ -8,7 +8,7 @@ use std::{
 
 fn load_ordered(paths: &[PathBuf], keys: WalletOverrides<'_>) -> Result<Vec<Wallet>> {
     let fixtures =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/py/fixtures/node_configuration");
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/node_configuration");
     let flags = StartArgs {
         config: Some(fixtures.join("qualified_devnet.toml")),
         genesis: Some(fixtures.join("qualified_devnet_genesis.json")),

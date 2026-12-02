@@ -1,0 +1,466 @@
+use super::support::*;
+use anyhow::{Context, Result, ensure};
+use serde_json::{Value, json};
+use std::fs;
+use std::os::unix::fs::{PermissionsExt, symlink};
+use std::path::Path;
+use std::process::Command;
+use std::time::Duration;
+
+#[path = "services.rs"]
+mod service_checks;
+pub use service_checks::services;
+
+#[path = "wallets.rs"]
+mod wallets_checks;
+pub use wallets_checks::wallets;
+
+#[path = "files.rs"]
+mod files_checks;
+pub use files_checks::files;
+
+#[path = "commands.rs"]
+mod commands_checks;
+pub use commands_checks::cli;
+
+const INPUTS: [&str; 3] = ["config.toml", "genesis.json", "wallet.json"];
+const RECIPIENT: &str = "0x1111111111111111111111111111111111111111";
+const PORTS: [u16; 6] = [10002, 7777, 8777, 9777, 6777, 8888];
+const GENESIS: &str = "qualified_devnet_genesis.json";
+
+struct Observation {
+    state: Value,
+    wallets: Vec<[String; 3]>,
+}
+
+fn inputs(node: &Path, wallets: &[&str]) -> Result<Vec<Vec<u8>>> {
+    ["config.toml", "genesis.json"]
+        .into_iter()
+        .chain(wallets.iter().copied())
+        .map(|name| fs::read(node.join(name)).map_err(Into::into))
+        .collect()
+}
+
+fn launch(
+    run: &Run,
+    node: &Path,
+    label: &str,
+    data: &str,
+    wallets: &[&str],
+    extra: &[&str],
+) -> Result<Process> {
+    let mut args = vec![
+        "--config",
+        "config.toml",
+        "--genesis",
+        "genesis.json",
+        "--data-dir",
+        data,
+        "--wallet",
+    ];
+    args.extend(wallets);
+    args.extend(extra);
+    Process::start(
+        run.command(node, &args),
+        node.join(format!("{label}.stdout")),
+    )
+}
+
+fn state(genesis: bool) -> Result<Value> {
+    let (height, balance, count) = if genesis {
+        ("0x0", "0xa", 0)
+    } else {
+        ("0x4", "0x10", 3)
+    };
+    ensure!(rpc(7777, "eth_chainId", json!([]))? == "0x34b");
+    ensure!(rpc(7777, "eth_blockNumber", json!([]))? == height);
+    let coinbase = rpc(7777, "eth_coinbase", json!([]))?;
+    let mut result = None;
+    for tag in ["latest", height] {
+        let block = rpc(7777, "eth_getBlockByNumber", json!([tag, false]))?;
+        ensure!(block["number"] == height);
+        ensure!(rpc(7777, "eth_getBalance", json!([RECIPIENT, tag]))? == balance);
+        let transactions = block["transactions"]
+            .as_array()
+            .context("missing transactions")?;
+        ensure!(transactions.len() == count);
+        for value in [&block["hash"], &block["stateRoot"]]
+            .into_iter()
+            .chain(transactions)
+        {
+            let value = value
+                .as_str()
+                .context("missing block hash, state root or transaction hash")?;
+            ensure!(
+                value.starts_with("0x") && value.len() == 66 && hex::decode(&value[2..]).is_ok()
+            );
+        }
+        if genesis {
+            ensure!(
+                block["hash"]
+                    == "0x3148d326cd411389616088eafdfff6189eb31d7e8c2940592dcbdcbe4330d7ac"
+            );
+        }
+        let observed = json!({"height":height,"coinbase":coinbase,"balance":balance,
+            "hash":block["hash"],"stateRoot":block["stateRoot"],"transactions":transactions});
+        if let Some(previous) = result.as_ref() {
+            ensure!(
+                previous == &observed,
+                "latest and explicit selectors differ"
+            );
+        }
+        result = Some(observed);
+    }
+    result.context("no finalized result")
+}
+
+fn stores(run: &Run, node: &Path, pid: u32, data: &str) -> Result<()> {
+    let expected = [
+        node.join(data).join("db/db"),
+        node.join(data).join("db/state_db"),
+    ];
+    let seed = run.seed()?;
+    let mut opened = [false; 2];
+    for fd in fs::read_dir(format!("/proc/{pid}/fd"))? {
+        let Ok(target) = fs::read_link(fd?.path()) else {
+            continue;
+        };
+        ensure!(
+            !target.starts_with(&seed),
+            "validator opened the original seed"
+        );
+        ensure!(
+            !target.starts_with(&run.work) || target.starts_with(node),
+            "validator opened files outside its operator copy"
+        );
+        for (index, path) in expected.iter().enumerate() {
+            opened[index] |= target.starts_with(path);
+        }
+    }
+    ensure!(opened == [true, true], "validator must open both stores");
+    Ok(())
+}
+
+fn reported_wallets(log: &str) -> Result<Vec<[String; 3]>> {
+    let mut columns = Vec::new();
+    for label in [
+        "Node public keys:",
+        "Node addresses:",
+        "Node VRF public keys:",
+    ] {
+        let values = log
+            .lines()
+            .find_map(|line| line.split_once(label).map(|(_, values)| values))
+            .with_context(|| format!("missing {label}"))?;
+        let values = values.trim().trim_start_matches('[').trim_end_matches(']');
+        columns.push(
+            values
+                .split_whitespace()
+                .map(str::to_owned)
+                .collect::<Vec<_>>(),
+        );
+    }
+    ensure!(
+        columns
+            .iter()
+            .all(|column| column.len() == columns[0].len())
+    );
+    Ok((0..columns[0].len())
+        .map(|index| std::array::from_fn(|i| columns[i][index].clone()))
+        .collect())
+}
+
+fn observe(
+    run: &Run,
+    node: &Path,
+    label: &str,
+    data: &str,
+    wallets: &[&str],
+    extra: &[&str],
+    genesis: bool,
+) -> Result<Observation> {
+    let mut process = launch(run, node, label, data, wallets, extra)?;
+    process.ready(7777)?;
+    let state = state(genesis)?;
+    stores(run, node, process.pid(), data)?;
+    for port in PORTS {
+        connect(port)?;
+    }
+    if extra.contains(&"--node-secret") || extra.iter().any(|arg| arg.starts_with("--node-secret="))
+    {
+        let cmdline = fs::read(format!("/proc/{}/cmdline", process.pid()))?;
+        for secret in key_arguments(extra) {
+            ensure!(
+                !cmdline
+                    .windows(secret.len())
+                    .any(|part| part == secret.as_bytes()),
+                "secret remained in process arguments"
+            );
+        }
+    }
+    process.stop(true)?;
+    let mut log = process.output()?;
+    for secret in key_arguments(extra) {
+        log = log.replace(secret, "[REDACTED]");
+    }
+    fs::write(&process.log, &log)?;
+    let wallets = reported_wallets(&log)?;
+    ensure!(state["coinbase"] == format!("0x{}", wallets.first().context("missing wallet")?[1]));
+    write_json(&node.join(format!("{label}.json")), &state)?;
+    Ok(Observation { state, wallets })
+}
+
+fn key_arguments<'a>(args: &[&'a str]) -> Vec<&'a str> {
+    args.iter()
+        .enumerate()
+        .filter_map(|(index, arg)| {
+            for flag in ["--node-secret", "--vrf-secret"] {
+                if *arg == flag {
+                    return args.get(index + 1).copied();
+                }
+                if let Some(value) = arg.strip_prefix(flag).and_then(|arg| arg.strip_prefix('=')) {
+                    return Some(value);
+                }
+            }
+            None
+        })
+        .filter(|key| !key.is_empty())
+        .collect()
+}
+
+fn standard(run: &Run, node: &Path, label: &str) -> Result<Observation> {
+    observe(run, node, label, "data", &["wallet.json"], &[], false)
+}
+
+fn refused(
+    run: &Run,
+    node: &Path,
+    label: &str,
+    data: &str,
+    wallets: &[&str],
+    extra: &[&str],
+    diagnostic: &str,
+) -> Result<()> {
+    let before = inputs(node, wallets)?;
+    let mut process = launch(run, node, label, data, wallets, extra)?;
+    let status = process.wait(Duration::from_secs(30))?;
+    ensure!(
+        !status.success()
+            && process
+                .output()?
+                .to_lowercase()
+                .contains(&diagnostic.to_lowercase()),
+        "expected {diagnostic}; see {}",
+        process.log.display()
+    );
+    ensure!(
+        inputs(node, wallets)? == before,
+        "{label} changed operator inputs"
+    );
+    Ok(())
+}
+
+pub fn examples(run: &Run) -> Result<()> {
+    let profiles = Path::new(FIXTURES).join("validator_cluster");
+    let cases = std::iter::once((
+        "operator".to_owned(),
+        Path::new(REPO).join("docs/example_config.toml"),
+        "843",
+    ))
+    .chain((1..=5).map(|i| {
+        (
+            format!("profile-{i}"),
+            profiles.join(format!("config{i}.toml")),
+            "0",
+        )
+    }));
+    for (name, source, chain) in cases {
+        let dir = run.work.join(&name);
+        fs::create_dir(&dir)?;
+        let config = fs::read(source)?;
+        fs::write(dir.join("config.toml"), &config)?;
+        run.invoke(
+            &dir,
+            "generate",
+            &[
+                "--command",
+                "config",
+                "--chain-id",
+                chain,
+                "--config",
+                "config.toml",
+                "--wallet",
+                "wallet.json",
+                "--genesis",
+                "genesis.json",
+            ],
+            None,
+        )?;
+        ensure!(fs::read(dir.join("config.toml"))? == config && dir.join("wallet.json").is_file());
+        ensure!(read_json(&dir.join("genesis.json"))?["chain_id"] == chain.parse::<u64>()?);
+        ensure!(!dir.join("data/db").exists());
+    }
+    if std::env::var_os("RUSTAXA_BLACKBOX_SEED").is_some() {
+        let node = run.seeded_node("operator-restart")?;
+        fs::copy(
+            Path::new(REPO).join("docs/example_config.toml"),
+            node.join("config.toml"),
+        )?;
+        let before = inputs(&node, &["wallet.json"])?;
+        let mut expected = None;
+        for label in ["start", "restart"] {
+            let mut process = Process::start(
+                run.command(
+                    &node,
+                    &[
+                        "--config",
+                        "config.toml",
+                        "--wallet",
+                        "wallet.json",
+                        "--genesis",
+                        "genesis.json",
+                    ],
+                ),
+                node.join(format!("{label}.stdout")),
+            )?;
+            process.ready(7777)?;
+            let observed = state(false)?;
+            stores(run, &node, process.pid(), "data")?;
+            process.stop(true)?;
+            ensure!(inputs(&node, &["wallet.json"])? == before);
+            if let Some(previous) = &expected {
+                ensure!(previous == &observed);
+            }
+            expected = Some(observed);
+        }
+    }
+    Ok(())
+}
+
+pub fn restart(run: &Run) -> Result<()> {
+    let node = run.seeded_node("operator")?;
+    let before = inputs(&node, &["wallet.json"])?;
+    let first = standard(run, &node, "start")?;
+    let second = standard(run, &node, "restart")?;
+    ensure!(inputs(&node, &["wallet.json"])? == before);
+    ensure!(first.state == second.state && first.wallets == second.wallets);
+
+    let fresh = run.seeded_node("fresh")?;
+    fs::copy(operator_fixture(GENESIS), fresh.join("genesis.json"))?;
+    let before = inputs(&fresh, &["wallet.json"])?;
+    let first = observe(
+        run,
+        &fresh,
+        "first-start",
+        "new-data",
+        &["wallet.json"],
+        &[],
+        true,
+    )?;
+    let second = observe(
+        run,
+        &fresh,
+        "fresh-restart",
+        "new-data",
+        &["wallet.json"],
+        &[],
+        true,
+    )?;
+    ensure!(first.state == second.state && inputs(&fresh, &["wallet.json"])? == before);
+    let primary = fresh.join("new-data/db/db");
+    let detached = fresh.join("detached-primary");
+    fs::rename(&primary, &detached)?;
+    refused(
+        run,
+        &fresh,
+        "missing-primary",
+        "new-data",
+        &["wallet.json"],
+        &[],
+        "PRODUCTION_PRIMARY_PATH_MISSING",
+    )?;
+    ensure!(!primary.exists());
+    fs::rename(&detached, &primary)?;
+    let concrete = fresh.join("new-data/db/state_db");
+    let original = fresh.join("original-state");
+    fs::rename(&concrete, &original)?;
+    observe(
+        run,
+        &fresh,
+        "second-pair",
+        "other-data",
+        &["wallet.json"],
+        &[],
+        true,
+    )?;
+    let foreign = fresh.join("other-data/db/state_db");
+    fs::rename(&foreign, &concrete)?;
+    refused(
+        run,
+        &fresh,
+        "mismatched-pair",
+        "new-data",
+        &["wallet.json"],
+        &[],
+        "PRODUCTION_CONCRETE_PAIRING_MISMATCH",
+    )?;
+    fs::rename(&concrete, &foreign)?;
+    fs::rename(&original, &concrete)?;
+    ensure!(
+        observe(
+            run,
+            &fresh,
+            "restored-pair",
+            "new-data",
+            &["wallet.json"],
+            &[],
+            true
+        )?
+        .state
+            == first.state
+    );
+
+    let missing = run.seeded_node("missing-store")?;
+    fs::rename(
+        missing.join("data/db/state_db"),
+        missing.join("detached-state"),
+    )?;
+    refused(
+        run,
+        &missing,
+        "missing-concrete",
+        "data",
+        &["wallet.json"],
+        &[],
+        "PRODUCTION_CONCRETE_PATH_MISSING",
+    )?;
+    for (label, diagnostic) in [
+        (
+            "foreign-genesis",
+            "concrete lifecycle chain identity mismatch",
+        ),
+        (
+            "invalid-signature",
+            "PRODUCTION_SELECTED_GENESIS_SIGNATURE_INVALID",
+        ),
+    ] {
+        let node = run.seeded_node(label)?;
+        let file = node.join("genesis.json");
+        let mut genesis = read_json(&file)?;
+        if label == "foreign-genesis" {
+            let balances = genesis["initial_balances"]
+                .as_object_mut()
+                .context("missing balances")?;
+            let (_, value) = balances
+                .iter_mut()
+                .find(|(key, _)| key.trim_start_matches("0x") == &RECIPIENT[2..])
+                .context("missing fixture recipient")?;
+            *value = json!("0x11");
+        } else {
+            genesis["dag_genesis_block"]["sig"] = json!("00".repeat(65));
+        }
+        write_json(&file, &genesis)?;
+        refused(run, &node, label, "data", &["wallet.json"], &[], diagnostic)?;
+    }
+    Ok(())
+}
