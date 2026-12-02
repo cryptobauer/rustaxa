@@ -31,7 +31,8 @@ pub use self::seeds::DiscoverySeed;
 use self::seeds::SeedResolver;
 
 const WORK_LIMIT: usize = 32;
-const REQUEST_TTL: Duration = Duration::from_secs(60);
+const REQUEST_TTL_SECONDS: u32 = 60;
+const REQUEST_TTL: Duration = Duration::from_secs(REQUEST_TTL_SECONDS as u64);
 const LOOKUP_INTERVAL: Duration = Duration::from_millis(7200);
 const LOOKUP_FANOUT: usize = 3;
 const NEAREST_PEERS: usize = 16;
@@ -475,7 +476,7 @@ fn unix_time() -> io::Result<u32> {
 }
 
 fn expiration(unix_time: u32) -> u32 {
-    unix_time.saturating_add(REQUEST_TTL.as_secs() as u32)
+    unix_time.saturating_add(REQUEST_TTL_SECONDS)
 }
 
 fn send_packet(

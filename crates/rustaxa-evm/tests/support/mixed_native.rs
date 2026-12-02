@@ -47,12 +47,18 @@ use recording_read::{RecordedReads, RecordingRead};
 ///
 /// Reuses the same domain conversion and journal reader as period execution,
 /// but exposes no terminal rewards, replay-context extraction or publication.
-#[allow(dead_code)] // Shared helper is compiled by period-only fixtures too.
+#[allow(
+    dead_code,
+    reason = "Period-only fixtures compile the shared module without its simulation helpers."
+)]
 pub struct SimulationNativeExecutionPort<'a> {
     simulation: FinalChainNativeSimulation<'a>,
 }
 
-#[allow(dead_code)]
+#[allow(
+    dead_code,
+    reason = "Period-only fixtures compile the shared module without its simulation helpers."
+)]
 impl<'a> SimulationNativeExecutionPort<'a> {
     /// Consumes a fresh historical simulation authenticated by the fixture owner.
     pub fn new(simulation: FinalChainNativeSimulation<'a>) -> Self {

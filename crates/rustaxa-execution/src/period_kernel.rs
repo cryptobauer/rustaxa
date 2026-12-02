@@ -111,7 +111,10 @@ pub(super) fn prepare_native_code(
     Ok(())
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "Period execution coordinates separate state, transaction, and observer inputs."
+)]
 pub(super) fn execute_transaction_stream<'a>(
     concrete: &mut impl PeriodState,
     native: &mut impl NativeExecutionPort,

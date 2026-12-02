@@ -21,7 +21,10 @@ use rustaxa_types::{
 };
 
 #[cfg(test)]
-#[allow(dead_code)]
+#[allow(
+    dead_code,
+    reason = "These tests use a subset of the shared genesis fixtures."
+)]
 #[path = "../../rustaxa-evm/tests/support/mixed_genesis.rs"]
 mod mixed_genesis;
 #[cfg(test)]

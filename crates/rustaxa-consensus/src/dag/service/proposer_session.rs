@@ -105,7 +105,10 @@ pub(super) fn invalid_dag_proposer_report(
     proposer_session_step(session)
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "The session supplies separate graph, sortition, and transaction inputs to preparation."
+)]
 pub(super) fn domain_attempt_preparation_input(
     input: &DagProposerSessionBeginInput,
     transaction_observation: DagProposerTransactionObservation,

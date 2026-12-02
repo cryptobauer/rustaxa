@@ -28,11 +28,13 @@ pub(super) fn lookup(context: &ResolverContext<'_>, query: &ProductionQueryClien
 
 pub(super) fn range(context: &ResolverContext<'_>, query: &ProductionQueryClient) -> FieldResult {
     let latest = read(query.consensus_status())?.latest_dag_level;
-    let level = optional_long(context, "dagLevel")?.map_or(latest, |level| level as u64);
+    let level = optional_long(context, "dagLevel")?.map_or(latest, i64::cast_unsigned);
     if level > latest {
         return list([]);
     }
-    let count = optional_long(context, "count")?.map_or(0, |count| (count as u64).min(RANGE_LIMIT));
+    let count = optional_long(context, "count")?.map_or(0, |count| {
+        count.cast_unsigned().min(RANGE_LIMIT.cast_unsigned())
+    });
     let reverse = context
         .args
         .get("reverse")
@@ -57,7 +59,9 @@ pub(super) fn range(context: &ResolverContext<'_>, query: &ProductionQueryClient
 
 pub(super) fn period(context: &ResolverContext<'_>, query: &ProductionQueryClient) -> FieldResult {
     // The deployed resolver uses period zero when no argument is supplied.
-    let number = optional_long(context, "period")?.unwrap_or_default() as u64;
+    let number = optional_long(context, "period")?
+        .unwrap_or_default()
+        .cast_unsigned();
     list(
         read(query.finalized_dag_blocks_by_period(number))?
             .into_iter()

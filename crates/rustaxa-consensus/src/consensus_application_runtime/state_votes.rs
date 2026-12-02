@@ -45,7 +45,10 @@ impl ConsensusApplicationRuntime {
         )?))
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "Vote execution uses independent signing, network, and result ports."
+    )]
     pub(super) fn run_bound_state_vote<
         S: ConsensusSigningPort,
         T: ConsensusTransportPort,
@@ -128,7 +131,10 @@ impl ConsensusApplicationRuntime {
         Ok(flags)
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "Each vote uses its own task data with the current runtime and host ports."
+    )]
     fn run_bound_state_vote_task<
         S: ConsensusSigningPort,
         T: ConsensusTransportPort,

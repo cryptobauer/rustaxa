@@ -47,7 +47,10 @@ use crate::{
 /// consensus failures remain result rows and do not abort later targets.
 /// Factory errors use [`StructuredTraceRunnerError::NativeSession`]; driver errors
 /// retain the failing stage/index. OpenEthereum and RPC routing remain separate.
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "Historical replay needs separate state, native execution, and trace inputs."
+)]
 pub fn run_structured_trace_with_native<
     R: ConcreteStateRead + ?Sized,
     B: BlockHashRead,
@@ -104,7 +107,10 @@ pub enum HistoricalTraceFormat {
 /// Each target has a separate collector. Replay returns an ordered JSON result
 /// array and discards the journal. An unavailable checkpoint or execution
 /// dependency fails the request without returning partial results.
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "Historical replay needs separate state, native execution, and trace inputs."
+)]
 pub fn run_trace_with_native<
     R: ConcreteStateRead + ?Sized,
     B: BlockHashRead,

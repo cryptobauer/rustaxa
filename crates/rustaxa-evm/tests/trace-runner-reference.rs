@@ -25,7 +25,10 @@ use rustaxa_types::{
 use serde_json::Value;
 
 #[path = "support/api_fixture.rs"]
-#[allow(dead_code)]
+#[allow(
+    dead_code,
+    reason = "This test uses a subset of the shared API fixtures."
+)]
 mod api_fixture;
 
 use api_fixture::{FixtureReader, PersistedApiFixture};

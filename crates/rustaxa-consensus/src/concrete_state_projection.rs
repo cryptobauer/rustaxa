@@ -120,7 +120,10 @@ pub struct FinalChainConcreteStateProjection {
 /// digest the exact projection bytes, and all state roots must match the
 /// session-owned concrete lineage. Transaction/reward hashes are caller-owned
 /// identities and are checked independently rather than inferred from roots.
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "Pair validation compares independent projection, state, and chain identity inputs."
+)]
 pub fn validate_concrete_state_pair(
     projection_rlp: &[u8],
     provenance_rlp: &[u8],

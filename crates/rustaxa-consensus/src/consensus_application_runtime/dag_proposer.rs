@@ -17,7 +17,10 @@ impl std::error::Error for DagProposerStale {}
 
 impl ConsensusApplicationRuntime {
     /// Drives one complete native DAG proposal attempt for one configured wallet.
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "The proposer uses independent ports for process state, signing, and publication."
+    )]
     pub(super) fn drive_dag_proposer<P, S, T, E, O>(
         &self,
         generation: u64,

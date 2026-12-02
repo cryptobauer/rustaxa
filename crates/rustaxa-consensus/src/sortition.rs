@@ -110,7 +110,10 @@ impl SortitionConfig {
     /// Inputs preserve the CXX bootstrap scalars exactly; the returned value groups
     /// VRF, VDF, target-band, and interval facts without normalization. Invalid
     /// ranges remain visible to the native service's existing validation path.
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "The constructor receives the separate runtime sortition settings."
+    )]
     pub fn from_runtime_values(
         threshold_upper: u16,
         difficulty_min: u16,

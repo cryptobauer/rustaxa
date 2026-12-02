@@ -282,9 +282,6 @@ fn normalized_vdf_vote_count(vote_count: u64, total_vote_count: u64) -> Result<u
         .checked_mul(VOTES_PROPORTION)
         .context("VDF sortition vote normalization overflow")?
         / total_vote_count;
-    ensure!(
-        normalized <= u64::from(u16::MAX),
-        "VDF sortition normalized vote count exceeds u16"
-    );
-    Ok(normalized as u16)
+    u16::try_from(normalized)
+        .map_err(|_| anyhow::anyhow!("VDF sortition normalized vote count exceeds u16"))
 }

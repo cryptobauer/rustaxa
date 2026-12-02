@@ -3,7 +3,10 @@
 use super::*;
 
 impl FinalChain {
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "Genesis preparation uses independent fork settings, genesis data, and the expected root."
+    )]
     pub(super) fn prepare_genesis(
         block_gas_limit: FinalChainGas,
         genesis_timestamp: u64,

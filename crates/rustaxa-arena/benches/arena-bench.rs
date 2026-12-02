@@ -8,7 +8,10 @@ use std::thread::{self, JoinHandle};
 
 const BENCH_PACKET_INLINE_LIMIT: usize = 1960;
 
-#[allow(clippy::large_enum_variant)]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "The benchmark measures inline packet payloads."
+)]
 enum BenchPacketPayload {
     Inline {
         len: usize,

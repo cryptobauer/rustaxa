@@ -1,5 +1,11 @@
 //! Pillar blocks, validator vote-count changes, and their canonical encodings.
 
+#![deny(
+    clippy::cast_possible_truncation,
+    clippy::cast_possible_wrap,
+    clippy::cast_sign_loss
+)]
+
 use super::{WORD_SIZE, u64_word, u256_word};
 use crate::codec::rlp::list_item_count;
 use crate::crypto::keccak256;
@@ -266,10 +272,8 @@ fn signed_i32_from_word(word: &[u8]) -> Result<i32> {
 fn append_signed_i32_rlp(stream: &mut RlpStream, value: i32) {
     if value < 0 {
         stream.begin_list(1);
-        stream.append(&value.unsigned_abs());
-    } else {
-        stream.append(&(value as u32));
     }
+    stream.append(&value.unsigned_abs());
 }
 
 fn decode_signed_i32_rlp(rlp: &Rlp<'_>) -> Result<i32> {
@@ -279,22 +283,16 @@ fn decode_signed_i32_rlp(rlp: &Rlp<'_>) -> Result<i32> {
             "negative signed RLP integer must be a one-item list"
         );
         let magnitude: u32 = rlp.val_at(0)?;
-        ensure!(
-            magnitude <= (i32::MAX as u32) + 1,
-            "negative signed RLP integer is outside int32 range"
-        );
-        if magnitude == (i32::MAX as u32) + 1 {
-            Ok(i32::MIN)
-        } else {
-            Ok(-(magnitude as i32))
+        if magnitude == i32::MIN.unsigned_abs() {
+            return Ok(i32::MIN);
         }
+        let magnitude = i32::try_from(magnitude)
+            .map_err(|_| anyhow::anyhow!("negative signed RLP integer is outside int32 range"))?;
+        Ok(-magnitude)
     } else {
         let value: u32 = rlp.as_val()?;
-        ensure!(
-            value <= i32::MAX as u32,
-            "positive signed RLP integer is outside int32 range"
-        );
-        Ok(value as i32)
+        i32::try_from(value)
+            .map_err(|_| anyhow::anyhow!("positive signed RLP integer is outside int32 range"))
     }
 }
 

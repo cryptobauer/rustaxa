@@ -21,7 +21,10 @@ impl PillarVoteRetry {
 }
 
 impl ConsensusApplicationRuntime {
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "Certified block processing uses independent runtime and publication ports."
+    )]
     pub(super) fn run_certified_block<S, T, E, O>(
         &self,
         generation: u64,

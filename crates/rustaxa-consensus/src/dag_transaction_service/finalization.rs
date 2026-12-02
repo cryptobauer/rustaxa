@@ -69,7 +69,10 @@ fn dag_efficiency_for_period(
 
 impl DagTransactionService {
     /// Stages the next DAG, transaction state and their writes in the certified batch.
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "Preparation checks the owner state and applies the separate DAG and transaction effects."
+    )]
     pub(crate) fn prepare_owner_dag_successor(
         &self,
         anchor: H256,

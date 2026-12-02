@@ -93,7 +93,10 @@ impl FinalChain {
     /// Production bootstrap uses this constructor so the genesis header and
     /// every later finalized header share one concrete-root policy. The root is
     /// verified against an existing genesis header and is never rewritten.
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "Keep the expected genesis state root explicit at the initialization boundary."
+    )]
     pub fn new_with_genesis_state_root(
         storage: Arc<Storage>,
         block_gas_limit: FinalChainGas,
@@ -120,7 +123,10 @@ impl FinalChain {
     }
 
     /// Prepares immutable native configuration without storage or execution authority.
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "Native execution configuration captures independent chain and fork settings."
+    )]
     pub(crate) fn prepare_native_execution_configuration(
         block_gas_limit: FinalChainGas,
         genesis_timestamp: u64,
@@ -153,7 +159,10 @@ impl FinalChain {
     /// `ficus_activation_period` is immutable for the resulting chain, applies
     /// inclusively to native DPoS serialization, and uses
     /// `FinalChainBlockNumber::MAX` as its disabled sentinel.
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "Initialization receives both the expected root and the configured activation period."
+    )]
     pub fn new_with_genesis_state_root_and_ficus_activation(
         storage: Arc<Storage>,
         block_gas_limit: FinalChainGas,

@@ -14,7 +14,10 @@ use crate::pbft_execution_validation::PbftExecutionRequest;
 use rustaxa_storage::StorageWriteBatch;
 
 impl FinalChainFinishedNativeTransition {
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "Publication binds the verified transition to the current state and chain head."
+    )]
     pub(crate) fn prepare_owner_publication(
         &self,
         owner: &Arc<FinalChain>,

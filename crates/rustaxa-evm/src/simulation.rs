@@ -97,7 +97,10 @@ pub struct SimulationResult {
 /// System inputs are rejected. A new journal is created for every call and
 /// always discarded, making repeated gas probes independent. This API does not
 /// perform RPC defaults, format revert reasons, estimate gas or produce traces.
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "Keep simulation inputs and the selected historical state explicit at the public boundary."
+)]
 pub fn simulate_ordinary<
     R: ConcreteStateRead + ?Sized,
     B: BlockHashRead,
@@ -128,7 +131,10 @@ pub fn simulate_ordinary<
     )
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "The simulation uses separate admission, state, and trace inputs."
+)]
 fn simulate_ordinary_inner<
     R: ConcreteStateRead + ?Sized,
     B: BlockHashRead,
@@ -185,7 +191,10 @@ fn simulate_ordinary_inner<
 /// read or unsupported system input. Native infrastructure failures retain the
 /// driver's error rather than becoming a code execution result. This is an
 /// explicit composition API; it does not select application or production routes.
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "Keep the historical state and native execution port explicit at the public boundary."
+)]
 pub fn simulate_with_native<
     R: ConcreteStateRead + ?Sized,
     B: BlockHashRead,
@@ -223,7 +232,10 @@ pub fn simulate_with_native<
     )
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "The simulation uses separate admission, state, trace, and native execution inputs."
+)]
 fn simulate_with_native_inner<
     R: ConcreteStateRead + ?Sized,
     B: BlockHashRead,

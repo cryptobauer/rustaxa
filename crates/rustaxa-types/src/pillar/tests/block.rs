@@ -67,6 +67,38 @@ fn validator_vote_count_change_rlp_matches_signed_list_encoding() {
 }
 
 #[test]
+fn validator_vote_count_change_rlp_checks_signed_limits() {
+    let min = hex_bytes("db940000000000000000000000000000000000000009c58480000000");
+    let max = hex_bytes("da940000000000000000000000000000000000000009847fffffff");
+    for (expected, delta) in [(min, i32::MIN), (max, i32::MAX)] {
+        let change = ValidatorVoteCountChange {
+            address: H160::from_low_u64_be(9),
+            vote_count_change: delta,
+        };
+        assert_eq!(change.encode_rlp(), expected);
+        assert_eq!(
+            ValidatorVoteCountChange::decode_rlp(&expected).unwrap(),
+            change
+        );
+    }
+
+    let cases = [
+        (
+            "db940000000000000000000000000000000000000009c58480000001",
+            "negative signed RLP integer is outside int32 range",
+        ),
+        (
+            "da9400000000000000000000000000000000000000098480000000",
+            "positive signed RLP integer is outside int32 range",
+        ),
+    ];
+    for (encoded, message) in cases {
+        let error = ValidatorVoteCountChange::decode_rlp(&hex_bytes(encoded)).unwrap_err();
+        assert_eq!(error.to_string(), message);
+    }
+}
+
+#[test]
 fn validator_vote_count_change_rlp_rejects_shape_mismatch() {
     let mut malformed = RlpStream::new_list(1);
     malformed.append(&H160::zero());

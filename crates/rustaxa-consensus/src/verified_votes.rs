@@ -69,7 +69,10 @@ impl VerifiedVote {
     /// Creates a new verified-vote payload.
     ///
     /// `weight` must be non-zero.
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "The verified view records separate signed vote fields and verification data."
+    )]
     pub fn new(
         vote_hash: H256,
         block_hash: H256,

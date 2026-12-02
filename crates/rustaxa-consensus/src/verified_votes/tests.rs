@@ -8,7 +8,10 @@ fn h160(v: u64) -> H160 {
     H160::from_low_u64_be(v)
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "The fixture sets each vote field so tests can vary one field at a time."
+)]
 fn vote(
     vote_hash: u64,
     block_hash: u64,

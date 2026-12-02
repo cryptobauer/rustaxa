@@ -292,7 +292,10 @@ pub(crate) struct NativeExecutionConfiguration {
     seed: NativeConfigurationSeed,
 }
 impl NativeConfigurationInput {
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "The configuration captures independent gas limits, chain settings, and fork rules."
+    )]
     pub(crate) fn capture(
         block_gas_limit: FinalChainGas,
         genesis_timestamp: u64,

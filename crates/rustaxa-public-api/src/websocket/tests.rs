@@ -72,7 +72,7 @@ fn send(socket: &mut BufReader<StdStream>, first_byte: u8, data: &[u8]) {
     let mask = [10, 21, 32, 43];
     let mut bytes = vec![first_byte];
     if data.len() < 126 {
-        bytes.push(0x80 | data.len() as u8);
+        bytes.push(0x80 | u8::try_from(data.len()).unwrap());
     } else {
         bytes.push(0xfe);
         bytes.extend_from_slice(&u16::try_from(data.len()).unwrap().to_be_bytes());

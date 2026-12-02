@@ -156,10 +156,9 @@ impl ConsensusQueryApi {
         };
         let block_hash = h256_bytes(&block_hash_bytes)
             .context("CONSENSUS_QUERY_TRANSACTION_INDEX_BLOCK_HASH")?;
-        if transaction_index > u64::from(u32::MAX) {
+        let Ok(transaction_index) = u32::try_from(transaction_index) else {
             return Ok(TransactionView::default());
-        }
-        let transaction_index = transaction_index as u32;
+        };
         let regular_count = self.storage.transaction().count(block_number)?;
         let system_hashes = self.system_transaction_hashes(block_number)?;
         let total_count = regular_count

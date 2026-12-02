@@ -78,7 +78,10 @@ impl Subscriptions {
         let Some(value) = positional(params)?.first() else {
             return Ok(None);
         };
-        // The legacy endpoint narrows the unsigned argument to a 32-bit ID.
+        #[allow(
+            clippy::cast_possible_truncation,
+            reason = "The legacy endpoint uses the low 32 bits of the parsed subscription ID."
+        )]
         let id = get_uint(value)? as u32;
         let removed = self.active.remove(&id).is_some();
         Ok(Some(json!(quantity(u32::from(removed)))))
@@ -130,6 +133,11 @@ fn detail(value: &Value) -> Result<Options, String> {
     Ok(if full { Options::Full } else { Options::Basic })
 }
 
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "The legacy JSON reader truncates nonnegative reals after checking the u64 range."
+)]
 fn get_uint(value: &Value) -> Result<u64, String> {
     match value {
         Value::String(value) => legacy_number(value).map_err(error_message),

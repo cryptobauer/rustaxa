@@ -1,5 +1,11 @@
 //! Wire services for the native application and network owners.
 
+#![deny(
+    clippy::cast_possible_truncation,
+    clippy::cast_possible_wrap,
+    clippy::cast_sign_loss
+)]
+
 pub mod graphql;
 pub mod graphql_service;
 pub mod graphql_ws;

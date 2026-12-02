@@ -12,7 +12,10 @@ pub struct PreparedCertifiedState {
 
 impl ApplicationConcreteState {
     /// Validates both store plans without creating a durable marker.
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "Certified state preparation checks the proposal and its independent storage inputs together."
+    )]
     pub fn prepare_certified_state(
         &self,
         scope: &ApplicationReadScope<'_>,

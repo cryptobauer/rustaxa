@@ -42,16 +42,15 @@ pub(super) fn by_number(query: &ProductionQueryClient, number: u64) -> FieldResu
 pub(super) fn range(context: &ResolverContext<'_>, query: &ProductionQueryClient) -> FieldResult {
     let from =
         optional_long(context, "from")?.ok_or_else(|| Error::new("Missing block range start"))?;
-    let to =
-        optional_long(context, "to")?.unwrap_or_else(|| from.saturating_add(RANGE_LIMIT as i64));
+    let to = optional_long(context, "to")?.unwrap_or_else(|| from.saturating_add(RANGE_LIMIT));
     let (start, stop) = (from.min(to), from.max(to));
     let latest = read(query.final_chain_last_block_number())?;
-    let stop = stop.min(start.saturating_add(RANGE_LIMIT as i64));
+    let stop = stop.min(start.saturating_add(RANGE_LIMIT));
     let last = u64::try_from(stop).ok().map(|stop| stop.min(latest));
 
     let mut blocks = Vec::new();
     if let Some(last) = last {
-        for number in start.max(0) as u64..=last {
+        for number in u64::try_from(start).unwrap_or_default()..=last {
             blocks.push(match by_number(query, number)? {
                 Some(block) => block,
                 None => crate::graphql::compatibility::missing_block(context, blocks.len()),
@@ -81,11 +80,15 @@ pub(super) fn field(context: &ResolverContext<'_>, name: &str) -> FieldResult {
         "receiptsRoot" => scalar(hex::encode(block.receipts_root)),
         "miner" => account::object(
             block.author,
-            optional_long(context, "block")?.map(|number| number as u64),
+            optional_long(context, "block")?.map(i64::cast_unsigned),
         ),
         // The deployed GraphQL block projection leaves these header fields at their defaults.
         "extraData" => scalar(""),
         "gasLimit" | "timestamp" => scalar(0),
+        #[allow(
+            clippy::cast_possible_truncation,
+            reason = "The deployed GraphQL block projection returns the low 32 bits as an Int."
+        )]
         "gasUsed" => scalar(block.gas_used as i32),
         "logsBloom" => scalar(hex::encode(&block.log_bloom)),
         "mixHash" => scalar(hex::encode([0; 32])),

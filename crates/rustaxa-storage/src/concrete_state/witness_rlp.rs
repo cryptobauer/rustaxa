@@ -1,4 +1,10 @@
 //! Canonical RLP encoding for physical trie verification.
+
+#![deny(
+    clippy::cast_possible_truncation,
+    clippy::cast_possible_wrap,
+    clippy::cast_sign_loss
+)]
 use super::codec::corrupt;
 use rustaxa_types::concrete_state::ConcreteReadError;
 
@@ -25,11 +31,13 @@ fn data_len(bytes: &[u8]) -> Result<usize, ConcreteReadError> {
 }
 fn prefix(out: &mut Vec<u8>, length: usize, short: u8, long: u8) {
     if length < 56 {
-        out.push(short + length as u8);
+        let length = u8::try_from(length).expect("short RLP payload is at most 55 bytes");
+        out.push(short + length);
     } else {
         let raw = length.to_be_bytes();
         let first = raw.iter().position(|b| *b != 0).unwrap();
-        out.push(long + (raw.len() - first) as u8);
+        let width = u8::try_from(raw.len() - first).expect("length field fits in a machine word");
+        out.push(long + width);
         out.extend_from_slice(&raw[first..]);
     }
 }

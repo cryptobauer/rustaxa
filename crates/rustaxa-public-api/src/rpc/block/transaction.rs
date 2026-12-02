@@ -138,7 +138,7 @@ fn transaction_signature(
     let r = signature_scalar(&rlp, 7)?;
     let s = signature_scalar(&rlp, 8)?;
     let v = if is_system {
-        raw_v.low_u32() as u8
+        raw_v.byte(0)
     } else if r.is_zero() && s.is_zero() {
         0
     } else {
@@ -151,7 +151,7 @@ fn transaction_signature(
         raw_v
             .checked_sub(offset)
             .ok_or_else(|| Error::Internal("Invalid transaction recovery ID".into()))?
-            .low_u32() as u8
+            .byte(0)
     };
     Ok((r, s, v))
 }

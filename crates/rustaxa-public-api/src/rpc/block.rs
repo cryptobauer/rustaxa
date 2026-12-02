@@ -98,7 +98,10 @@ impl Dispatcher {
             "eth_getTransactionByBlockNumberAndIndex",
             &[Any, Any],
             move |args| {
-                // The legacy block-number overload takes a 32-bit index.
+                #[allow(
+                    clippy::cast_possible_truncation,
+                    reason = "The legacy block-number overload uses the low 32 bits of the parsed index."
+                )]
                 let index = number(&json_string(&args[1])?)? as u32;
                 let block =
                     resolve_block(&tx_by_block_number, block_number(&json_string(&args[0])?)?)?;

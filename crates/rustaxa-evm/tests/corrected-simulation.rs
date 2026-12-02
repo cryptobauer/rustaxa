@@ -26,7 +26,10 @@ use std::{
     collections::BTreeMap,
     sync::{Arc, Mutex},
 };
-#[allow(dead_code)]
+#[allow(
+    dead_code,
+    reason = "This test uses a subset of the shared native fixtures."
+)]
 #[path = "support/mixed_native.rs"]
 mod mixed_native;
 #[path = "../../rustaxa-storage/src/test_paths.rs"]

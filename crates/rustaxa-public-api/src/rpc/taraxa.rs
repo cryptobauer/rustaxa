@@ -297,7 +297,12 @@ fn node_versions(query: &ProductionQueryClient) -> anyhow::Result<Value> {
             nodes.push(
                 json!({"node": hex::encode(address), "version": &version, "vote_count": count}),
             );
-            votes = votes.wrapping_add(*count as u32);
+            #[allow(
+                clippy::cast_possible_truncation,
+                reason = "The legacy vote percentage uses unsigned 32-bit arithmetic."
+            )]
+            let count = *count as u32;
+            votes = votes.wrapping_add(count);
         }
         let percentage = u64::from(votes.wrapping_mul(100))
             .checked_div(total)
