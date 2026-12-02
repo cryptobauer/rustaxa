@@ -1,8 +1,10 @@
-//! Compare the public VRF API with the Taraxa C oracle at revision
-//! a05d2152a9e9273c696c2d6d8bc06fede0ea4c7b. The signing table contains
-//! the 31 test/default/vrf.c vectors and a public PBFT vote fixture for
-//! period 12, round 2, step 3. The other tables record C results for the
-//! listed inputs. All wallet bytes in these files are public test data.
+//! Compare the public VRF API with the Taraxa C implementation at
+//! a05d2152a9e9273c696c2d6d8bc06fede0ea4c7b. Public test seeds and messages
+//! are SHAKE256 outputs for the ASCII label `rustaxa/vrf/draft03/v1/{role}/{case}`.
+//! Use role `seed` for 32 bytes or `message` for the length in the case name.
+//! The PBFT message is the RLP encoding of period 42, round 3, step 2.
+//! The C implementation supplied all cryptographic results. The four invalid
+//! lengths exercise the Rust API because the C API takes fixed-size buffers.
 
 use rustaxa_vdf::vrf;
 
@@ -24,12 +26,13 @@ fn bytes(hex: &str) -> Vec<u8> {
 }
 
 #[test]
-fn signing_matches_the_taraxa_vectors_and_pbft_vote() {
+fn signing_matches_the_c_oracle() {
     const TABLE: &str = include_str!("fixtures/vrf_draft03/sign.tsv");
     assert_eq!(rows::<6>(TABLE).count(), 32);
     for [case, seed, message, key, proof, output] in rows(TABLE) {
         let seed = bytes(seed).try_into().unwrap();
         let (public, secret) = vrf::keypair_from_seed(&seed).unwrap();
+        assert!(vrf::is_valid_public_key(&public).unwrap(), "{case}");
         assert_eq!(public.as_slice(), bytes(key), "{case}");
         assert_eq!(&secret[..32], &seed, "{case}");
         assert_eq!(&secret[32..], public, "{case}");
@@ -63,7 +66,7 @@ fn signing_matches_the_taraxa_vectors_and_pbft_vote() {
 #[test]
 fn strict_verification_and_proof_hashing_match_the_c_oracle() {
     const TABLE: &str = include_str!("fixtures/vrf_draft03/verify.tsv");
-    assert_eq!(rows::<6>(TABLE).count(), 178);
+    assert_eq!(rows::<6>(TABLE).count(), 179);
     for [case, key, message, proof, verify, hash] in rows(TABLE) {
         let proof = bytes(proof);
         let verified = vrf::verify_output(&bytes(key), &proof, &bytes(message));
