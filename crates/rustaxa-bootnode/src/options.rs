@@ -4,6 +4,12 @@ use std::{net::IpAddr, path::PathBuf};
 
 use clap::{Arg, ArgAction, Command, value_parser};
 
+#[derive(Clone, Copy)]
+pub(super) enum LogFormat {
+    Compact,
+    Json,
+}
+
 pub(super) struct Options {
     pub(super) version: bool,
     pub(super) public_ip: Option<IpAddr>,
@@ -12,6 +18,7 @@ pub(super) struct Options {
     pub(super) chain_id: u32,
     pub(super) deny_local_discovery: bool,
     pub(super) log_verbosity: u8,
+    pub(super) log_format: LogFormat,
     pub(super) wallet: Option<PathBuf>,
 }
 
@@ -78,7 +85,14 @@ impl Options {
                     .value_name("LEVEL")
                     .value_parser(value_parser!(u8).range(0..=4))
                     .default_value("2")
-                    .help("Set startup log verbosity from 0 to 4"),
+                    .help("Set log verbosity from 0 (error) to 4 (trace)"),
+            )
+            .arg(
+                Arg::new("log-format")
+                    .long("log-format")
+                    .default_value("compact")
+                    .value_parser(["compact", "json"])
+                    .help("Select the stderr log format"),
             )
             .arg(
                 Arg::new("wallet")
@@ -96,6 +110,10 @@ impl Options {
             chain_id: *args.get_one("chain-id").unwrap(),
             deny_local_discovery: args.get_flag("deny-local-discovery"),
             log_verbosity: *args.get_one("log-verbosity").unwrap(),
+            log_format: match args.get_one::<String>("log-format").unwrap().as_str() {
+                "json" => LogFormat::Json,
+                _ => LogFormat::Compact,
+            },
             wallet: args.get_one("wallet").cloned(),
         }
     }

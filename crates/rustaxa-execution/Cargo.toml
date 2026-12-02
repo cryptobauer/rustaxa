@@ -6,6 +6,7 @@ rust-version.workspace = true
 publish = false
 
 [dependencies]
+tracing.workspace = true
 zeroize.workspace = true
 k256.workspace = true
 rustaxa-vdf.workspace = true

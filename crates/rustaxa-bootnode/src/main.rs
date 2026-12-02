@@ -19,23 +19,52 @@ use anyhow::{Context, Result};
 use rustaxa_network::discovery::{Discovery, DiscoveryConfig, DiscoveryEndpoint};
 use serde_json::json;
 
-use options::Options;
+use options::{LogFormat, Options};
+use tracing_subscriber::EnvFilter;
 
 const MAX_DISCOVERY_PEERS: usize = 4096;
 const POLL_INTERVAL: Duration = Duration::from_millis(10);
 
 fn main() -> ExitCode {
     let options = Options::parse();
-    let result = if options.version {
-        print_version()
-    } else {
-        run(options)
-    };
-    if let Err(error) = result {
-        eprintln!("taraxa-bootnode: {error:#}");
-        return ExitCode::FAILURE;
+    match execute(options) {
+        Ok(status) => status,
+        Err(error) => {
+            eprintln!("taraxa-bootnode: {error:#}");
+            ExitCode::FAILURE
+        }
     }
-    ExitCode::SUCCESS
+}
+
+fn execute(options: Options) -> Result<ExitCode> {
+    if options.version {
+        print_version()?;
+        return Ok(ExitCode::SUCCESS);
+    }
+    let level = ["error", "warn", "info", "debug", "trace"][usize::from(options.log_verbosity)];
+    let dependency_level = if options.log_verbosity == 0 {
+        "error"
+    } else {
+        "warn"
+    };
+    let filter = EnvFilter::try_new(format!("{dependency_level},rustaxa={level}"))?;
+    let subscriber = tracing_subscriber::fmt()
+        .with_env_filter(filter)
+        .with_writer(io::stderr)
+        .with_ansi(false);
+    match options.log_format {
+        LogFormat::Compact => subscriber.compact().try_init(),
+        LogFormat::Json => subscriber.json().try_init(),
+    }
+    .map_err(|error| anyhow::anyhow!("Cannot install bootnode logging: {error}"))?;
+    match run(options) {
+        Ok(()) => Ok(ExitCode::SUCCESS),
+        Err(error) => {
+            tracing::error!(target: "rustaxa::bootnode", event = "bootnode_failed",
+                error = %format_args!("{error:#}"), "Bootnode stopped with an error");
+            Ok(ExitCode::FAILURE)
+        }
+    }
 }
 
 /// Prints the same version fields as the C++ bootnode. CMake supplies the
@@ -83,6 +112,9 @@ fn run(options: Options) -> Result<()> {
         .with_seed_resolution(seeds, options.log_verbosity > 0)
         .with_context(|| format!("start discovery on {bind_addr}"))?;
 
+    tracing::info!(target: "rustaxa::bootnode", event = "listener_ready",
+        chain_id = options.chain_id, bound_address = %discovery.local_addr(),
+        transport = "udp", "Bootnode discovery listener is ready");
     let endpoint = discovery.advertised_endpoint().udp_addr();
     let advertised = if endpoint.ip().is_unspecified() {
         SocketAddr::new(
@@ -97,9 +129,6 @@ fn run(options: Options) -> Result<()> {
     };
     {
         let mut output = io::stdout().lock();
-        if options.log_verbosity > 0 {
-            writeln!(output, "taraxa-bootnode, a Taraxa bootnode implementation")?;
-        }
         writeln!(
             output,
             "Node ID: enode://{}@{advertised}",

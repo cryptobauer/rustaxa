@@ -57,7 +57,8 @@ impl DiscoveryIo {
         if let Some(path) = &settings.persistence
             && let Err(error) = service.load_persisted_peers(path)
         {
-            eprintln!("Rust discovery cache could not be loaded: {error}");
+            tracing::warn!(target: "rustaxa::network", event = "peer_cache_load_failed",
+                error = %error, "Could not load discovery cache");
         }
         Ok(Self {
             service,
@@ -66,6 +67,10 @@ impl DiscoveryIo {
             dial_at: Instant::now(),
             persistence: settings.persistence,
         })
+    }
+
+    pub(super) fn address(&self) -> SocketAddr {
+        self.service.local_addr()
     }
 
     pub(super) fn poll(
@@ -105,7 +110,8 @@ impl DiscoveryIo {
             && self.service.peers().next().is_some()
             && let Err(error) = self.service.save_persisted_peers(path)
         {
-            eprintln!("Rust discovery cache could not be saved: {error}");
+            tracing::warn!(target: "rustaxa::network", event = "peer_cache_save_failed",
+                error = %error, "Could not save discovery cache");
         }
     }
 }

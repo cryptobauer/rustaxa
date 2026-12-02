@@ -204,46 +204,68 @@ pub(super) struct LogProfile {
     pub outputs: Vec<LogOutput>,
 }
 
-/// Severity thresholds for a log profile and its channels.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
-#[serde(rename_all = "UPPERCASE")]
-#[repr(i8)]
+/// Severity threshold for a logging profile or target.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum LogLevel {
-    Silent = -1,
-    Error = 0,
-    Warning = 1,
-    Info = 2,
-    Debug = 3,
-    Trace = 4,
+    Off,
+    Error,
+    Warn,
+    Info,
+    Debug,
+    Trace,
 }
 
-impl TryFrom<i8> for LogLevel {
-    type Error = anyhow::Error;
+pub(super) const LOG_LEVEL_ERROR: &str = "logging verbosity must be OFF, ERROR, WARN, INFO, DEBUG, or TRACE. Replace SILENT with OFF and WARNING with WARN";
 
-    /// Decodes the selected severity. Numbers outside the log level range fail.
-    fn try_from(value: i8) -> Result<Self> {
-        Ok(match value {
-            -1 => Self::Silent,
-            0 => Self::Error,
-            1 => Self::Warning,
-            2 => Self::Info,
-            3 => Self::Debug,
-            4 => Self::Trace,
-            _ => anyhow::bail!("invalid log level {value}"),
-        })
+impl<'de> Deserialize<'de> for LogLevel {
+    fn deserialize<D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> std::result::Result<Self, D::Error> {
+        let value = String::deserialize(deserializer)?;
+        match value.as_str() {
+            "OFF" => Ok(Self::Off),
+            "ERROR" => Ok(Self::Error),
+            "WARN" => Ok(Self::Warn),
+            "INFO" => Ok(Self::Info),
+            "DEBUG" => Ok(Self::Debug),
+            "TRACE" => Ok(Self::Trace),
+            _ => Err(serde::de::Error::custom(LOG_LEVEL_ERROR)),
+        }
     }
 }
 
 impl LogLevel {
-    /// Returns the operator TOML spelling for an explicit logging edit.
     pub(super) fn as_str(self) -> &'static str {
         match self {
-            Self::Silent => "SILENT",
+            Self::Off => "OFF",
             Self::Error => "ERROR",
-            Self::Warning => "WARNING",
+            Self::Warn => "WARN",
             Self::Info => "INFO",
             Self::Debug => "DEBUG",
             Self::Trace => "TRACE",
+        }
+    }
+}
+
+/// Format for a console or file sink.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LogFormat {
+    Compact,
+    Json,
+}
+
+pub(super) const LOG_FORMAT_ERROR: &str =
+    "logging format must be compact or json. Replace Taraxa log format templates";
+
+impl<'de> Deserialize<'de> for LogFormat {
+    fn deserialize<D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> std::result::Result<Self, D::Error> {
+        let value = String::deserialize(deserializer)?;
+        match value.as_str() {
+            "compact" => Ok(Self::Compact),
+            "json" => Ok(Self::Json),
+            _ => Err(serde::de::Error::custom(LOG_FORMAT_ERROR)),
         }
     }
 }
@@ -259,10 +281,10 @@ pub(super) struct LogChannel {
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub(super) enum LogOutput {
     Console {
-        format: String,
+        format: LogFormat,
     },
     File {
-        format: String,
+        format: LogFormat,
         file_name: PathBuf,
         max_size: u64,
         rotation_size: u64,
@@ -316,7 +338,9 @@ impl NodeSettings {
             // The error display includes the input line. Report the position and
             // missing field without copying arbitrary document contents.
             let message = error.message();
-            if message.starts_with("missing field `") {
+            if let Some(error) = crate::logging::decode_error(message) {
+                error
+            } else if message.starts_with("missing field `") {
                 anyhow!("invalid TOML: {message}")
             } else {
                 let offset = error.span().map_or(0, |span| span.start);

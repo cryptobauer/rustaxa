@@ -26,6 +26,9 @@ concrete state at `data/db/state_db`, relative to the working directory.
 rustaxad --config config.toml --wallet wallet.json --genesis genesis.json
 ```
 
+The validator sends console logs to stderr. Generated configurations also write
+rotating log files under the data directory. [Logging settings](logging.md)
+
 ## Check the running node
 
 From another terminal, read the finalized height as a hexadecimal quantity.

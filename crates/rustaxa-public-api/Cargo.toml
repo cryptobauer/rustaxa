@@ -5,6 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+tracing.workspace = true
 anyhow.workspace = true
 base64 = "0.22"
 async-graphql = { version = "7.2.1", default-features = false, features = ["dynamic-schema"] }

@@ -1,5 +1,7 @@
 //! Prepares execution results and publishes them with verified certificate evidence.
 
+use std::time::Instant;
+
 use anyhow::{Result, ensure};
 use rustaxa_consensus::ApplicationTransitionContext;
 use rustaxa_consensus::concrete_state_projection::*;
@@ -157,6 +159,7 @@ pub(crate) fn execute(
     concrete: ConcreteTransitionBuilder<'_>,
     session: FinalChainPreparedNativeSession,
 ) -> Result<PreparedProductionTransition> {
+    let started = Instant::now();
     let TransactionPhase {
         mut concrete,
         native,
@@ -268,6 +271,9 @@ pub(crate) fn execute(
     let concrete = concrete.builder.seal(&marker)?;
     let request_digest = request.digest();
     let verified_certificate = context.into_verified_certificate();
+    tracing::debug!(target: "rustaxa::consensus", event = "period_execution_completed",
+        period = concrete.next_identity().period.as_u64(), transaction_count = transactions.len(),
+        elapsed_ms = started.elapsed().as_millis() as u64, "Prepared period execution");
     Ok(PreparedProductionTransition {
         concrete,
         native,

@@ -1,5 +1,7 @@
 //! Node settings shared by configuration and validator startup.
 
+use crate::node_settings::{LogFormat, LogLevel};
+
 /// Version and database schema of the daemon that opens the selected stores.
 pub struct StartupVersion {
     pub schema_major: u32,
@@ -66,16 +68,17 @@ pub struct HostNetwork {
     pub ddos: HostDdos,
 }
 
-/// Channel name and effective verbosity within a logging profile.
+/// Target name and effective verbosity within a logging profile.
+#[derive(Clone)]
 pub struct HostLogChannel {
     pub name: String,
-    pub verbosity: i8,
+    pub verbosity: LogLevel,
 }
 
 /// Console or file sink settings. File sinks include the resolved file name.
 pub struct HostLogSink {
     pub file: bool,
-    pub format: String,
+    pub format: LogFormat,
     pub file_name: String,
     pub max_size: u64,
     pub rotation_size: u64,
@@ -85,7 +88,7 @@ pub struct HostLogSink {
 /// Enabled logging profile with its filters and sinks.
 pub struct HostLogProfile {
     pub name: String,
-    pub verbosity: i8,
+    pub verbosity: LogLevel,
     pub channels: Vec<HostLogChannel>,
     pub sinks: Vec<HostLogSink>,
 }

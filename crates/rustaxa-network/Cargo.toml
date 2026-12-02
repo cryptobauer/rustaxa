@@ -5,6 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+tracing.workspace = true
 alloy-primitives = "1.7.3"
 anyhow.workspace = true
 bytes.workspace = true

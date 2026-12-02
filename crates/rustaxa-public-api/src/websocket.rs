@@ -21,6 +21,7 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{oneshot, watch};
 use tokio::task::JoinSet;
 
+use crate::http::{Service, Worker};
 use crate::metrics::{Connection, Metrics};
 use crate::rpc::{Dispatcher, request};
 
@@ -109,7 +110,15 @@ impl Listener {
         });
         let thread = thread::Builder::new()
             .name("public-ws-accept".into())
-            .spawn(move || runtime.block_on(serve(listener, stopped, phases, rpc)))?;
+            .spawn(move || {
+                let _worker = Worker {
+                    service: Service::Rpc,
+                    transport: "websocket",
+                    name: "accept",
+                };
+                runtime.block_on(serve(listener, stopped, phases, rpc));
+            })?;
+        Service::Rpc.listener_ready("websocket", address);
         Ok(Self {
             address,
             stop: Some(stop),
@@ -182,7 +191,13 @@ async fn serve(
             biased;
             _ = &mut stopped => break false,
             changed = phase.changed() => break changed.is_ok(),
-            _ = connections.join_next(), if !connections.is_empty() => (),
+            finished = connections.join_next(), if !connections.is_empty() => {
+                if let Some(Err(error)) = finished
+                    && error.is_panic()
+                {
+                    Service::Rpc.worker_exited("websocket", "connection");
+                }
+            },
             accepted = listener.accept() => match accepted {
                 Ok((stream, remote)) => {
                     connections.spawn(serve_connection(stream, remote, phase.clone(), Arc::clone(&rpc)));

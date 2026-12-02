@@ -14,6 +14,26 @@ fn register_head(dispatcher: &mut Dispatcher) {
 }
 
 #[test]
+fn observed_dispatch_preserves_replies_and_uses_registered_method_names() {
+    let mut dispatcher = Dispatcher::new();
+    register_head(&mut dispatcher);
+    let known = r#"{"jsonrpc":"2.0","method":"eth_blockNumber","id":1}"#;
+    let unknown = r#"{"jsonrpc":"2.0","method":"untrusted-method-value","id":2}"#;
+    let batch = format!("[{known},{unknown}]");
+    for (request, method, outcome) in [
+        (known, Some("eth_blockNumber"), None),
+        (unknown, Some("unknown"), Some("rpc_error")),
+        (&batch, Some("batch"), Some("rpc_error")),
+        ("{", None, Some("rpc_error")),
+    ] {
+        let (reply, observation) = dispatcher.dispatch_observed(request);
+        assert_eq!(reply, dispatcher.dispatch(request));
+        assert_eq!(observation.rpc_method, method);
+        assert_eq!(observation.outcome, outcome);
+    }
+}
+
+#[test]
 fn dispatches_the_head_then_an_unknown_method_then_another_head() {
     let mut dispatcher = Dispatcher::new();
     register_head(&mut dispatcher);

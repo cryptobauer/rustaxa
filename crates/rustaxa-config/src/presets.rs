@@ -79,6 +79,37 @@ mod tests {
                 expected.as_object_mut().unwrap().remove("is_light_node"),
                 Some(false.into())
             );
+            // Apply the tracing migration to the reference profiles. The other
+            // profile and output settings, including rotation, come from the fixture.
+            let profiles = expected["logging"]["configurations"]
+                .as_array_mut()
+                .unwrap();
+            let [standard, network, debug] = profiles.as_mut_slice() else {
+                panic!("expected standard, network and debug profiles");
+            };
+            for (profile, channels) in [
+                (
+                    standard,
+                    serde_json::json!([{ "name": "rustaxa", "verbosity": "INFO" }]),
+                ),
+                (
+                    network,
+                    serde_json::json!([
+                        { "name": "rustaxa::network", "verbosity": "DEBUG" },
+                        { "name": "rustaxa::sync", "verbosity": "DEBUG" }
+                    ]),
+                ),
+                (
+                    debug,
+                    serde_json::json!([{ "name": "rustaxa", "verbosity": "DEBUG" }]),
+                ),
+            ] {
+                profile["verbosity"] = "WARN".into();
+                profile["channels"] = channels;
+                for output in profile["outputs"].as_array_mut().unwrap() {
+                    output["format"] = "compact".into();
+                }
+            }
             let actual: Value = toml_edit::de::from_str(node_template(chain)).unwrap();
             assert_eq!(actual, expected, "{name}");
         }

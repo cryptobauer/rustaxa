@@ -91,8 +91,8 @@ Network and logging
   --public-ip IP                      Override the advertised IP for this run
   --port PORT                         Override the P2P port for this run (0 uses TOML)
   --log-configurations NAME...        Enable the named logging profiles
-  --log-channels NAME:LEVEL...        Replace channels in the first logging profile
-  --log-channels-append NAME:LEVEL... Add or update channels in the first logging profile
+  --log-channels TARGET:LEVEL...      Replace target filters in the first logging profile
+  --log-channels-append TARGET:LEVEL... Add or update target filters in the first logging profile
 
 ";
 

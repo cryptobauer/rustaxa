@@ -2,7 +2,10 @@
 
 use crate::host_startup::path_string;
 use crate::model::{HostLogChannel, HostLogProfile, HostLogSink, HostLogging};
-use crate::node_settings::{LogChannel, LogLevel, LogOutput, LoggingSettings, NodePaths};
+use crate::node_settings::{
+    LOG_FORMAT_ERROR, LOG_LEVEL_ERROR, LogChannel, LogFormat, LogLevel, LogOutput, LogProfile,
+    LoggingSettings, NodePaths,
+};
 use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
 use std::fs::OpenOptions;
@@ -35,17 +38,17 @@ impl LoggingOverrides {
                     self.channels.is_empty(),
                     "select only one log channel override"
                 );
-                ensure!(!values.is_empty(), "{flag} requires NAME:LEVEL");
+                ensure!(!values.is_empty(), "{flag} requires TARGET:LEVEL");
                 self.replace = flag == "--log-channels";
                 for value in values {
                     let (name, level) = value
-                        .split_once(':')
-                        .context("expected log channel NAME:LEVEL")?;
-                    ensure!(!name.is_empty(), "empty log channel name");
+                        .rsplit_once(':')
+                        .context("expected log channel TARGET:LEVEL")?;
+                    validate_target(name)?;
                     let level = LogLevel::deserialize(serde::de::value::StrDeserializer::<
                         serde::de::value::Error,
                     >::new(level))
-                    .context("invalid channel verbosity")?;
+                    .map_err(|_| anyhow::anyhow!(LOG_LEVEL_ERROR))?;
                     self.channels.push(LogChannel {
                         name: name.to_owned(),
                         verbosity: Some(level),
@@ -136,8 +139,26 @@ impl LoggingOverrides {
     }
 }
 
-/// Checks file sink paths and the daily rotation time before any operator
-/// inputs are replaced. Boost parses formatter expressions when it opens a sink.
+pub(super) fn decode_error(message: &str) -> Option<anyhow::Error> {
+    [LOG_LEVEL_ERROR, LOG_FORMAT_ERROR]
+        .into_iter()
+        .find(|error| message.contains(error))
+        .map(anyhow::Error::msg)
+}
+
+fn validate_target(target: &str) -> Result<()> {
+    ensure!(
+        target.split("::").all(|part| {
+            !part.is_empty()
+                && part
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.'))
+        }),
+        "logging channels require a tracing target such as rustaxa::sync"
+    );
+    Ok(())
+}
+
 fn validate_logging(settings: &LoggingSettings) -> Result<()> {
     if let Some(path) = &settings.log_path {
         let path = path.to_str().context("logging.log_path requires UTF-8")?;
@@ -147,6 +168,9 @@ fn validate_logging(settings: &LoggingSettings) -> Result<()> {
         );
     }
     for profile in &settings.configurations {
+        for channel in &profile.channels {
+            validate_target(&channel.name)?;
+        }
         for sink in &profile.outputs {
             if let LogOutput::File {
                 file_name,
@@ -204,6 +228,7 @@ impl LoggingReload {
     /// Returns new settings after an edit. A failed edit leaves the accepted
     /// version unchanged so the host can retry it.
     pub fn poll_logging(&mut self) -> Result<Option<HostLogging>> {
+        self.pending = None;
         #[derive(Deserialize)]
         struct Document {
             #[serde(default)]
@@ -224,8 +249,9 @@ impl LoggingReload {
         }
         let mut input = String::new();
         file.read_to_string(&mut input)?;
-        let document: Document =
-            toml_edit::de::from_str(&input).map_err(|_| anyhow::anyhow!("invalid logging TOML"))?;
+        let document: Document = toml_edit::de::from_str(&input).map_err(|error| {
+            decode_error(error.message()).unwrap_or_else(|| anyhow::anyhow!("invalid logging TOML"))
+        })?;
         let settings = self.project(document.logging)?;
         self.pending = Some(modified);
         Ok(Some(settings))
@@ -241,6 +267,20 @@ impl LoggingReload {
     pub(super) fn project(&self, mut settings: LoggingSettings) -> Result<HostLogging> {
         validate_logging(&settings)?;
         self.overrides.apply(&mut settings)?;
+        if settings.configurations.is_empty() {
+            settings.configurations.push(LogProfile {
+                name: "standard".to_owned(),
+                on: true,
+                verbosity: LogLevel::Warn,
+                channels: vec![LogChannel {
+                    name: "rustaxa".to_owned(),
+                    verbosity: Some(LogLevel::Info),
+                }],
+                outputs: vec![LogOutput::Console {
+                    format: LogFormat::Compact,
+                }],
+            });
+        }
         let log_path = settings
             .log_path
             .take()
@@ -257,7 +297,7 @@ impl LoggingReload {
                     .into_iter()
                     .map(|channel| HostLogChannel {
                         name: channel.name,
-                        verbosity: channel.verbosity.unwrap_or(verbosity) as i8,
+                        verbosity: channel.verbosity.unwrap_or(verbosity),
                     })
                     .collect();
                 let sinks = profile
@@ -290,7 +330,7 @@ impl LoggingReload {
                     .collect::<Result<_>>()?;
                 Ok(HostLogProfile {
                     name: profile.name,
-                    verbosity: verbosity as i8,
+                    verbosity,
                     channels,
                     sinks,
                 })

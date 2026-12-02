@@ -1,11 +1,11 @@
 //! Owns the validator's network, public listeners, and observation delivery.
 
 mod network;
+mod progress;
 mod rpc_config;
 
-use crate::logging::LogWriter;
 use anyhow::{Context, Result};
-use rustaxa_config::{HostConnection, HostStartupSettings, LogLevel};
+use rustaxa_config::{HostConnection, HostStartupSettings};
 use rustaxa_consensus::ConsensusObservationRequest;
 use rustaxa_execution::{
     ProductionApplication,
@@ -22,6 +22,10 @@ use rustaxa_public_api::{
 use serde_json::Value;
 use std::net::IpAddr;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Instant;
+
+use progress::Progress;
 
 /// Keeps the public listeners alive until the daemon stops observation delivery.
 pub(crate) struct Services {
@@ -29,6 +33,9 @@ pub(crate) struct Services {
     graphql: Option<GraphqlService>,
     metrics: Option<MetricsService>,
     host: Arc<ProductionNetworkHost>,
+    progress: Progress,
+    observation_drain_failed: AtomicBool,
+    all_listeners_bound: bool,
 }
 
 impl Services {
@@ -39,6 +46,7 @@ impl Services {
         settings: &HostStartupSettings,
         keys: &Arc<ProductionNodeKeys>,
         version: &Value,
+        restored_period: u64,
     ) -> Result<Self> {
         let network = &settings.network;
         let address = network.listen_ip.parse::<IpAddr>()?;
@@ -68,6 +76,9 @@ impl Services {
             graphql: None,
             metrics,
             host,
+            progress: Progress::new(restored_period),
+            observation_drain_failed: AtomicBool::new(false),
+            all_listeners_bound: true,
         };
         if let Some(connection) = rpc_connection {
             services.rpc = Some(RpcService::start(
@@ -102,6 +113,26 @@ impl Services {
                 services.metrics.as_ref().map(MetricsService::registry),
             )?);
         }
+        services.all_listeners_bound = [
+            (
+                rpc_connection,
+                services
+                    .rpc
+                    .as_ref()
+                    .and_then(RpcService::websocket_address),
+            ),
+            (
+                graphql_connection,
+                services
+                    .graphql
+                    .as_ref()
+                    .and_then(GraphqlService::websocket_address),
+            ),
+        ]
+        .into_iter()
+        .all(|(connection, bound)| {
+            !connection.is_some_and(|connection| connection.has_ws) || bound.is_some()
+        });
         Ok(services)
     }
 
@@ -117,60 +148,36 @@ impl Services {
         }
     }
 
-    /// Reports configured listeners and the peer host's bound TCP port.
-    pub(crate) fn log_start(
-        &self,
-        settings: &HostStartupSettings,
-        logger: &LogWriter,
-    ) -> Result<()> {
-        let identity = settings.wallets.first().context("Missing node identity")?;
-        for peer in network::boot_peers(settings) {
-            let (peer, _) = peer?;
-            logger.write(
-                LogLevel::Info,
-                "NETWORK",
-                format_args!("Adding boot node:{}:{}", peer.ip, peer.port),
-            )?;
-        }
-        let rpc = self
-            .rpc
-            .as_ref()
-            .and_then(|_| configured(&settings.network.rpc));
-        let graphql = self
-            .graphql
-            .as_ref()
-            .and_then(|_| configured(&settings.network.graphql));
-        for connection in rpc
-            .into_iter()
-            .chain(graphql)
-            .filter(|connection| connection.has_http)
-        {
-            logger.write(
-                LogLevel::Silent,
-                "HTTP",
-                format_args!(
-                    "Taraxa HttpServer started at port: {}",
-                    connection.http_port
-                ),
-            )?;
-        }
-        logger.write(
-            LogLevel::Info,
-            "NETWORK",
-            format_args!(
-                "Started node {}, listening on port {}",
-                hex::encode(identity.node_public_key),
-                self.host.address().port(),
-            ),
-        )
+    /// Reports the actual bound addresses after the consensus runner starts.
+    pub(crate) fn report_ready(&self, chain_id: u64, restored_period: u64, started: Instant) {
+        let (event, message) = if self.all_listeners_bound {
+            ("validator_ready", "Validator is ready")
+        } else {
+            (
+                "validator_started_degraded",
+                "Validator started with missing listeners",
+            )
+        };
+        tracing::info!(target: "rustaxa::validator", event,
+            version = env!("CARGO_PKG_VERSION"), chain_id, restored_period,
+            peer_address = %self.host.address(),
+            discovery_address = self.host.discovery_address().map(display),
+            rpc_http_address = self.rpc.as_ref().and_then(RpcService::http_address).map(display),
+            rpc_websocket_address = self.rpc.as_ref().and_then(RpcService::websocket_address).map(display),
+            graphql_http_address = self.graphql.as_ref().and_then(GraphqlService::http_address).map(display),
+            graphql_legacy_tcp_address = self.graphql.as_ref().and_then(GraphqlService::websocket_address).map(display),
+            metrics_address = self.metrics.as_ref().map(MetricsService::address).map(display),
+            elapsed_ms = started.elapsed().as_millis() as u64, message);
     }
 
     /// Queues a validated commit from the consensus callback without a storage read.
     pub(crate) fn publish_commit(&self, request: &ConsensusObservationRequest) {
-        if request.kind == 4
-            && let Some(metrics) = &self.metrics
-        {
-            metrics.observe_finalization(request.period, request.hash);
+        if request.is_finalized_block() {
+            self.progress
+                .record_finalization(request.period, request.hash);
+            if let Some(metrics) = &self.metrics {
+                metrics.observe_finalization(request.period, request.hash);
+            }
         }
         if let Some(rpc) = &self.rpc {
             rpc.queue_observation(
@@ -182,57 +189,43 @@ impl Services {
         }
     }
 
-    /// Delivers RPC events, network observations, and HTTP logs on the daemon tick.
-    /// Reports a failed network drain through the warning channel.
-    pub(crate) fn poll(&self, logger: &LogWriter) -> Result<()> {
+    /// Delivers network observations and reports durable progress on the daemon tick.
+    pub(crate) fn poll(&self) {
+        self.progress.report(|| self.host.sync_target_period());
         if let Some(rpc) = &self.rpc {
             rpc.drain_observations();
             match self.host.take_observations() {
                 Ok(events) => {
+                    if self.observation_drain_failed.swap(false, Ordering::Relaxed) {
+                        tracing::info!(target: "rustaxa::validator", event = "network_observations_recovered",
+                            "Recovered network observation delivery");
+                    }
                     for event in events {
                         match event {
                             NetworkObservation::Transaction(hash) => {
                                 rpc.observe_network_transaction(hash)
                             }
                             NetworkObservation::Dag(bytes) => {
-                                if let Err(error) = rpc.observe_dag_bytes(&bytes) {
-                                    logger.write(
-                                        LogLevel::Warning,
-                                        "NETWORK",
-                                        format_args!("Unable to publish DAG observation: {error}"),
-                                    )?;
+                                if rpc.observe_dag_bytes(&bytes).is_err() {
+                                    tracing::debug!(target: "rustaxa::validator", event = "dag_observation_rejected",
+                                        "Cannot deliver DAG observation");
                                 }
                             }
                         }
                     }
                 }
-                Err(error) => logger.write(
-                    LogLevel::Warning,
-                    "NETWORK",
-                    format_args!("Unable to read network observations: {error}"),
-                )?,
+                Err(_) if !self.observation_drain_failed.swap(true, Ordering::Relaxed) => {
+                    tracing::warn!(target: "rustaxa::validator", event = "network_observations_failed",
+                        "Cannot read network observations");
+                }
+                Err(_) => {}
             }
         }
-        let logs = self
-            .rpc
-            .iter()
-            .flat_map(RpcService::take_http_logs)
-            .chain(self.graphql.iter().flat_map(GraphqlService::take_http_logs));
-        for (is_error, message) in logs {
-            let level = if is_error {
-                LogLevel::Error
-            } else {
-                LogLevel::Debug
-            };
-            logger.write(level, "HTTP", message)?;
-        }
-        Ok(())
     }
 
-    /// Joins HTTP and network workers before draining their final records.
-    /// The caller must join consensus first. RPC lets upgraded WebSocket
-    /// sessions send queued notifications before closing their connections.
-    pub(crate) fn shutdown(mut self, logger: &LogWriter) -> Result<()> {
+    /// Joins services after the caller joins consensus. RPC sends queued
+    /// notifications before it closes upgraded WebSocket connections.
+    pub(crate) fn shutdown(mut self) {
         self.close_websocket_admission();
         if let Some(rpc) = &mut self.rpc {
             rpc.stop_http();
@@ -242,11 +235,10 @@ impl Services {
         }
         drop(self.metrics.take());
         self.host.stop_and_join();
-        let drained = self.poll(logger);
+        self.poll();
         if let Some(rpc) = &mut self.rpc {
             rpc.finish_websocket();
         }
-        drained
     }
 }
 

@@ -118,6 +118,38 @@ impl Dispatcher {
         self.dispatch_request(&request)
     }
 
+    pub(crate) fn dispatch_observed(&self, input: &str) -> (String, crate::http::ProtocolResult) {
+        let Some(request) = request::parse(input) else {
+            return (
+                PARSE_ERROR.encode(&Value::Null).to_string(),
+                crate::http::ProtocolResult {
+                    rpc_method: None,
+                    outcome: Some("rpc_error"),
+                },
+            );
+        };
+        let method = if request.is_array() {
+            "batch"
+        } else {
+            request["method"]
+                .as_str()
+                .and_then(|name| self.methods.get_key_value(name))
+                .map_or("unknown", |(name, _)| *name)
+        };
+        let reply = self.dispatch_reply(&request);
+        let is_error = |reply: &Value| reply.get("error").is_some();
+        let failed = reply
+            .as_array()
+            .map_or_else(|| is_error(&reply), |replies| replies.iter().any(is_error));
+        (
+            reply.to_string(),
+            crate::http::ProtocolResult {
+                rpc_method: Some(method),
+                outcome: failed.then_some("rpc_error"),
+            },
+        )
+    }
+
     /// Dispatches a WebSocket message. The legacy listener sends an empty text
     /// frame when the JSON parser rejects the message.
     #[cfg(test)]
@@ -128,6 +160,10 @@ impl Dispatcher {
     }
 
     pub(crate) fn dispatch_request(&self, request: &Value) -> String {
+        self.dispatch_reply(request).to_string()
+    }
+
+    fn dispatch_reply(&self, request: &Value) -> Value {
         let response = match request {
             Value::Array(batch) if !batch.is_empty() => batch
                 .iter()
@@ -137,11 +173,9 @@ impl Dispatcher {
             Value::Array(_) => Ok(INVALID_REQUEST.encode(&Value::Null)),
             _ => self.dispatch_one(request),
         };
-        response
-            .unwrap_or_else(|message| {
-                ReplyError::new(-32603, &message).encode(valid_id(request).unwrap_or(&Value::Null))
-            })
-            .to_string()
+        response.unwrap_or_else(|message| {
+            ReplyError::new(-32603, &message).encode(valid_id(request).unwrap_or(&Value::Null))
+        })
     }
 
     fn dispatch_one(&self, request: &Value) -> Result<Value, String> {

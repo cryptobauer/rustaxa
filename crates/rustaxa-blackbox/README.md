@@ -15,9 +15,11 @@ mkdir -p "$RUSTAXA_BLACKBOX_ARTIFACTS"
 cargo test --locked -p rustaxa-blackbox -- --ignored finalized_roots_survive_restart
 cargo test --locked -p rustaxa-blackbox -- --ignored ethereum_contract_calls_and_filters
 cargo test --locked -p rustaxa-blackbox -- --ignored operator_examples
+cargo test --locked -p rustaxa-blackbox -- --ignored operator_logging
+cargo test --locked -p rustaxa-blackbox -- --ignored operator_wallets
 ```
 
-Set `RUSTAXA_BLACKBOX_SEED` to a qualified Devnet height-four seed with its original `genesis.json`, `wallet.json`, and `data/db` directory. For example, use the `native-publication-9` integration seed. With that variable set, run all eight cases.
+Set `RUSTAXA_BLACKBOX_SEED` to a qualified Devnet height-four seed with its original `genesis.json`, `wallet.json`, and `data/db` directory. For example, use the `native-publication-9` integration seed. With that variable set, run all nine cases.
 
 ```sh
 export RUSTAXA_BLACKBOX_SEED=/path/to/native-publication-9
@@ -34,5 +36,6 @@ Each case uses a private network, a private home, and its own directory. The har
 | `operator_cli` | Command dispatch, release version, key derivation, secret-safe diagnostics, and the scope of destructive maintenance flags. |
 | `operator_files` | Generation, permissions, explicit updates, preservation on failure, and restart with the updated inputs. |
 | `operator_restart` | Fresh and existing-store startup, finalized RPC results, listener ports, and refusal of invalid store pairs and genesis inputs. |
-| `operator_services` | Optional listeners, RPC modules, network overrides, logging reload, and rejection of unsupported Light mode. |
+| `operator_services` | Optional listeners, RPC modules, network overrides, and rejection of unsupported Light mode. |
+| `operator_logging` | Structured readiness and HTTP logs, live reload, failed reload, and restart. |
 | `operator_wallets` | Wallet ordering, overrides, secret removal from process arguments, and refusal of invalid or duplicate identities. |
