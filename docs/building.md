@@ -20,6 +20,8 @@ cargo build --locked --release -p rustaxa-bootnode
 target/release/taraxa-bootnode --version
 ```
 
+Release builds check integer overflow. Use the explicit wrapping operations for arithmetic that must wrap.
+
 The validator runs the chain. The bootnode provides peer discovery. To start a validator, follow the [operator quickstart](quickstart_guide.md).
 
 ## Development checks
