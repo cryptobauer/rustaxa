@@ -1,8 +1,33 @@
 //! Runs the socket scheduler and reports peer and sync transitions.
 
-use super::diagnostics::{OperationLog, PeerLog};
+use super::diagnostics::{OperationLog, PeerLog, QueuePressureLog};
 use super::*;
 use std::sync::mpsc::Receiver;
+
+#[cfg(test)]
+mod tests;
+
+#[derive(Default)]
+struct StatusLog {
+    local: OperationLog,
+    pbft_sync: OperationLog,
+}
+
+impl StatusLog {
+    fn observe(
+        &mut self,
+        local: &Result<ConsensusLiveStatus>,
+        sync: &Result<NetworkPbftSyncSnapshot>,
+        now: Instant,
+    ) -> bool {
+        self.local
+            .observe("query_consensus_live_status", local, now);
+        self.pbft_sync.observe("query_pbft_sync_status", sync, now);
+        local
+            .as_ref()
+            .is_ok_and(|status| status.sync_queue_size == 0)
+    }
+}
 
 impl Worker {
     pub(super) fn run(
@@ -23,6 +48,8 @@ impl Worker {
         let mut sync_tick_log = OperationLog::default();
         let mut sync_retry_log = OperationLog::default();
         let mut gossip_log = OperationLog::default();
+        let mut query_log = StatusLog::default();
+        let mut pressure_log = QueuePressureLog::default();
         while !stop.load(Ordering::Acquire) {
             let mut guard = state
                 .lock()
@@ -34,16 +61,14 @@ impl Worker {
                 }
             }
             let local = worker.query.consensus_live_status();
-            let allow_proposals = local
-                .as_ref()
-                .is_ok_and(|status| status.sync_queue_size == 0);
-            let sync = worker.query.pbft_sync_status(worker.now_ms()).ok();
-            if let Some(sync) = &sync {
+            let sync = worker.query.pbft_sync_status(worker.now_ms());
+            let allow_proposals = query_log.observe(&local, &sync, Instant::now());
+            if let Ok(sync) = &sync {
                 worker.socket.set_deep_sync(sync.deep_syncing);
             }
             let target_period = worker.observe_sync(
                 local.ok().map(|status| status.finalized_chain_size),
-                sync.as_ref(),
+                sync.as_ref().ok(),
                 Instant::now(),
             );
             let observation_capacity = worker.can_observe();
@@ -81,7 +106,7 @@ impl Worker {
                         worker.close_sync(&peer)
                     }
                 };
-                event_log.observe("handle_event", result, Instant::now());
+                event_log.observe("handle_event", &result, Instant::now());
                 let mut lane_counts = [0; 2];
                 for peer in worker
                     .peers
@@ -100,7 +125,7 @@ impl Worker {
                 discovery, socket, ..
             } = worker;
             if let Some(discovery) = discovery {
-                discovery_log.observe("poll_discovery", discovery.poll(socket, active, now), now);
+                discovery_log.observe("poll_discovery", &discovery.poll(socket, active, now), now);
             }
             if now >= next_ping {
                 next_ping = now + PING_INTERVAL;
@@ -114,18 +139,20 @@ impl Worker {
                         now.duration_since(*since).as_secs() <= blacklist_timeout.as_secs()
                     });
                 }
-                status_log.observe("broadcast_status", worker.broadcast_status(), now);
-                sync_tick_log.observe("tick_pbft_sync", worker.tick_sync(), now);
+                status_log.observe("broadcast_status", &worker.broadcast_status(), now);
+                sync_tick_log.observe("tick_pbft_sync", &worker.tick_sync(), now);
             }
-            sync_retry_log.observe("retry_pbft_sync", worker.retry_sync(now), now);
+            sync_retry_log.observe("retry_pbft_sync", &worker.retry_sync(now), now);
             if now >= next_gossip {
                 next_gossip = now + interval;
-                gossip_log.observe("gossip_transactions", worker.gossip_transactions(), now);
+                gossip_log.observe("gossip_transactions", &worker.gossip_transactions(), now);
             }
-            runtime.queue_over_limit.store(
-                worker.socket.queued_packets() > worker.queue_limit,
-                Ordering::Release,
-            );
+            let depth = worker.socket.queued_packets();
+            let limit = worker.queue_limit;
+            let queue_sample_at = Instant::now();
+            runtime
+                .queue_over_limit
+                .store(depth > limit, Ordering::Release);
             let sync = SyncStatus {
                 peer: worker.sync_peer(),
                 target_period,
@@ -136,6 +163,7 @@ impl Worker {
             }
             drop(published);
             drop(guard);
+            pressure_log.observe(depth, limit, queue_sample_at);
             if idle {
                 thread::sleep(Duration::from_millis(2));
             }

@@ -215,14 +215,15 @@ impl ConcreteStateLifecycle {
         batch.put(PROVENANCE_KEY, &approval.provenance_rlp);
         batch.put(CATALOG_KEY, &approval.catalog_rlp);
         batch.delete(PENDING_KEY);
-        let write_result = write_sync(&self.writer.db, batch);
-        #[cfg(feature = "synthetic-fixtures")]
-        let write_result = write_result.inspect_err(|error| {
-            if std::env::var_os("RUST_LIB_BACKTRACE").as_deref() == Some(std::ffi::OsStr::new("1")) {
-                eprintln!("sst_diagnostic operation=commit_write column=multiple key=commit_batch error={error:?}");
-            }
-        });
-        write_result?;
+        write_sync(&self.writer.db, batch).inspect_err(|error| {
+            diagnostic_error(
+                error,
+                "commit_write",
+                "multiple",
+                "commit_batch",
+                format_args!("{error:?}"),
+            );
+        })?;
         on_commit(
             provenance.identity,
             concrete_identity(self.provenance.committed_state),

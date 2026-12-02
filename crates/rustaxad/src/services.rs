@@ -10,7 +10,7 @@ use rustaxa_consensus::ConsensusObservationRequest;
 use rustaxa_execution::{
     ProductionApplication,
     production_owner::{
-        ProductionNodeKeys,
+        ProductionNodeKeys, ProductionQueryClient,
         socket_host::{NetworkObservation, ProductionNetworkHost},
     },
 };
@@ -33,6 +33,7 @@ pub(crate) struct Services {
     graphql: Option<GraphqlService>,
     metrics: Option<MetricsService>,
     host: Arc<ProductionNetworkHost>,
+    query: ProductionQueryClient,
     progress: Progress,
     observation_drain_failed: AtomicBool,
     all_listeners_bound: bool,
@@ -76,6 +77,7 @@ impl Services {
             graphql: None,
             metrics,
             host,
+            query: application.query_client(),
             progress: Progress::new(restored_period),
             observation_drain_failed: AtomicBool::new(false),
             all_listeners_bound: true,
@@ -167,7 +169,7 @@ impl Services {
             graphql_http_address = self.graphql.as_ref().and_then(GraphqlService::http_address).map(display),
             graphql_legacy_tcp_address = self.graphql.as_ref().and_then(GraphqlService::websocket_address).map(display),
             metrics_address = self.metrics.as_ref().map(MetricsService::address).map(display),
-            elapsed_ms = started.elapsed().as_millis() as u64, message);
+            elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX), message);
     }
 
     /// Queues a validated commit from the consensus callback without a storage read.
@@ -191,7 +193,12 @@ impl Services {
 
     /// Delivers network observations and reports durable progress on the daemon tick.
     pub(crate) fn poll(&self) {
-        self.progress.report(|| self.host.sync_target_period());
+        self.progress.report(|| {
+            (
+                self.host.sync_target_period(),
+                self.query.consensus_live_status().ok(),
+            )
+        });
         if let Some(rpc) = &self.rpc {
             rpc.drain_observations();
             match self.host.take_observations() {

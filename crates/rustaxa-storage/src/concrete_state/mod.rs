@@ -10,6 +10,7 @@
 //! remains an explicit FinalChain integration boundary.
 
 mod codec;
+mod diagnostics;
 mod lifecycle;
 mod physical_node;
 mod reader;
@@ -21,6 +22,7 @@ mod writer;
 pub use codec::{
     account_version_prefix, decode_physical_account, storage_version_prefix, versioned_key,
 };
+pub use diagnostics::capture_concrete_failure;
 pub use lifecycle::{
     CertifiedConcreteCommit, ConcreteCommitApproval, ConcreteLifecycleObservation,
     ConcreteObserverAccountChange, ConcreteObserverPhaseOutput, ConcreteStateLifecycle,

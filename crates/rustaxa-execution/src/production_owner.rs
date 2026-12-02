@@ -13,6 +13,10 @@ mod query;
 /// Native socket host bound to the production application's protocol owners.
 pub mod socket_host;
 mod startup;
+#[cfg(test)]
+mod storage_logging_tests;
+#[cfg(test)]
+mod test_capture;
 mod vrf;
 use anyhow::{Result, bail, ensure};
 use rustaxa_consensus::consensus_application_runtime::{OwnedDagGasReport, OwnedDagGasRequest};
@@ -22,6 +26,7 @@ use rustaxa_consensus::{
     ConsensusRunExit, ConsensusTransportPort, PillarAnchorStateReport, PillarAnchorStateRequest,
     PublicTransactionSubmissionReport,
 };
+use rustaxa_storage::capture_concrete_failure;
 use std::path::PathBuf;
 use std::sync::{Arc, RwLock};
 use std::time::Instant;
@@ -199,6 +204,36 @@ impl ConsensusExecutionPort for ProductionExecutionState<'_> {
     }
 }
 
+/// Returns an error class safe for operator logs.
+pub fn operator_error_class(error: &anyhow::Error) -> Option<&'static str> {
+    rustaxa_storage::storage_error_class(error).or_else(|| {
+        error
+            .chain()
+            .any(|cause| cause.is::<crate::production_dag_gas::FinalizedSimulationError>())
+            .then_some("evm_simulation")
+    })
+}
+
+fn log_publication<T>(period: u64, publish: impl FnOnce() -> Result<T>) -> Result<T> {
+    let started = Instant::now();
+    let (result, storage_operation) = capture_concrete_failure(publish);
+    let elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+    match &result {
+        Ok(_) => {
+            tracing::debug!(target: "rustaxa::storage", event = "storage_operation_completed",
+            operation = "publish_commit", period, elapsed_ms, "Published storage commit")
+        }
+        Err(error) if !error.is::<ScheduledCertificateStale>() => {
+            tracing::error!(target: "rustaxa::storage", event = "storage_operation_failed",
+                operation = "publish_commit", period, elapsed_ms, storage_operation,
+                error_class = operator_error_class(error).unwrap_or("other"),
+                "Cannot publish storage commit");
+        }
+        Err(_) => {}
+    }
+    result
+}
+
 impl ProductionApplication {
     /// Publishes a checked transition and returns its committed identity.
     /// A scheduler-selected successor can continue on this owner. An interrupted
@@ -207,22 +242,9 @@ impl ProductionApplication {
         &self,
         prepared: crate::PreparedVerifiedProductionTransition,
     ) -> Result<rustaxa_types::concrete_state::ConcreteStateIdentity> {
-        let period = prepared.next_identity().period.as_u64();
-        let started = Instant::now();
-        let result = prepared.publish(&self.inner.application, &self.inner.publication, 0);
-        let elapsed_ms = started.elapsed().as_millis() as u64;
-        match &result {
-            Ok(_) => {
-                tracing::debug!(target: "rustaxa::storage", event = "storage_operation_completed",
-                operation = "publish_commit", period, elapsed_ms, "Published storage commit")
-            }
-            Err(error) if !error.is::<ScheduledCertificateStale>() => {
-                tracing::error!(target: "rustaxa::storage", event = "storage_operation_failed",
-                    operation = "publish_commit", period, elapsed_ms, "Cannot publish storage commit");
-            }
-            Err(_) => {}
-        }
-        result
+        log_publication(prepared.next_identity().period.as_u64(), || {
+            prepared.publish(&self.inner.application, &self.inner.publication, 0)
+        })
     }
 
     #[cfg(all(test, feature = "production_integration_test"))]

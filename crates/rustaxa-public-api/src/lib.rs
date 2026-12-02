@@ -18,3 +18,6 @@ pub mod rpc;
 pub mod rpc_http;
 pub mod rpc_service;
 pub mod websocket;
+
+#[cfg(test)]
+mod test_events;

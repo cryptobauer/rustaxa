@@ -1,6 +1,9 @@
 //! Opens and restores the paired validator stores.
 
-use super::{ProductionApplication, ProductionBootstrapConfig, ProductionOwnerInner, vrf};
+use super::{
+    ProductionApplication, ProductionBootstrapConfig, ProductionOwnerInner,
+    capture_concrete_failure, operator_error_class, vrf,
+};
 use anyhow::{Result, ensure};
 use rustaxa_consensus::BoundConsensusApplication;
 use rustaxa_storage::{
@@ -51,15 +54,19 @@ impl ProductionApplication {
         let started = Instant::now();
         tracing::info!(target: "rustaxa::storage", event = "storage_recovery_started",
             "Starting storage recovery");
-        let result = Self::restore(config, keys, initialize_if_empty, &mut starting_period);
-        let elapsed_ms = started.elapsed().as_millis() as u64;
+        let (result, storage_operation) = capture_concrete_failure(|| {
+            Self::restore(config, keys, initialize_if_empty, &mut starting_period)
+        });
+        let elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
         match &result {
             Ok(_) => tracing::info!(target: "rustaxa::storage",
                 event = "storage_recovery_completed", starting_period,
                 elapsed_ms, "Storage recovery completed"),
-            Err(_) => {
+            Err(error) => {
                 tracing::error!(target: "rustaxa::storage", event = "storage_operation_failed",
-                operation = "restore", period = starting_period, elapsed_ms, "Cannot restore storage")
+                    operation = "restore", period = starting_period, elapsed_ms, storage_operation,
+                    error_class = operator_error_class(error).unwrap_or("other"),
+                    "Cannot restore storage")
             }
         }
         result
@@ -123,7 +130,7 @@ impl ProductionApplication {
         )?;
         tracing::debug!(target: "rustaxa::storage", event = "storage_recovery_step",
             operation = "recover_publication", starting_period = inspected.committed.period.as_u64(),
-            elapsed_ms = publication_started.elapsed().as_millis() as u64,
+            elapsed_ms = u64::try_from(publication_started.elapsed().as_millis()).unwrap_or(u64::MAX),
             "Checked incomplete publication");
         let restore_started = Instant::now();
         let concrete = Arc::new(ApplicationConcreteState::new(
@@ -145,7 +152,7 @@ impl ProductionApplication {
                 concrete,
             )?;
         tracing::debug!(target: "rustaxa::storage", event = "storage_recovery_step",
-            operation = "restore_application", elapsed_ms = restore_started.elapsed().as_millis() as u64,
+            operation = "restore_application", elapsed_ms = u64::try_from(restore_started.elapsed().as_millis()).unwrap_or(u64::MAX),
             "Restored application state");
         Ok(Self {
             inner: Arc::new(ProductionOwnerInner {

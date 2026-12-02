@@ -170,7 +170,8 @@ impl ConcreteStateLifecycle {
         let mut options = Options::default();
         options.create_if_missing(false);
         options.create_missing_column_families(false);
-        let columns = DB::list_cf(&options, path).map_err(io)?;
+        let columns =
+            DB::list_cf(&options, path).map_err(|e| io_error(e, "lifecycle_list_columns"))?;
         let present = columns.iter().map(String::as_str).collect::<BTreeSet<_>>();
         for required in REQUIRED_COLUMNS {
             if !present.contains(required) {
@@ -182,8 +183,8 @@ impl ConcreteStateLifecycle {
         let descriptors = columns
             .iter()
             .map(|name| ColumnFamilyDescriptor::new(name, Options::default()));
-        let db =
-            DB::open_cf_descriptors_read_only(&options, path, descriptors, false).map_err(io)?;
+        let db = DB::open_cf_descriptors_read_only(&options, path, descriptors, false)
+            .map_err(|e| io_error(e, "lifecycle_open_read_only"))?;
         let loaded = load_lifecycle(&db, expected_chain_id, None)?;
         Ok(ConcreteLifecycleObservation {
             identity: loaded.provenance.identity,
@@ -201,7 +202,7 @@ fn load_lifecycle(
     expected_chain_id: [u8; 32],
     expected_committed: Option<ConcreteStateIdentity>,
 ) -> Result<LoadedLifecycle, ConcreteReadError> {
-    let descriptor_rlp = required_default(db, DESCRIPTOR_KEY, "descriptor")?;
+    let descriptor_rlp = required_default(db, DESCRIPTOR_KEY, "descriptor", "descriptor_get")?;
     let committed = decode_descriptor(&descriptor_rlp)?;
     if encode_descriptor(committed) != descriptor_rlp {
         return Err(corrupt(
@@ -217,7 +218,7 @@ fn load_lifecycle(
         });
     }
 
-    let provenance_rlp = required_default(db, PROVENANCE_KEY, "provenance")?;
+    let provenance_rlp = required_default(db, PROVENANCE_KEY, "provenance", "provenance_get")?;
     let provenance = decode_concrete_state_provenance(&provenance_rlp).map_err(corrupt)?;
     if provenance.identity.chain_id != expected_chain_id {
         return Err(corrupt("concrete lifecycle chain identity mismatch"));
@@ -228,13 +229,16 @@ fn load_lifecycle(
         ));
     }
 
-    let catalog_rlp = required_default(db, CATALOG_KEY, "storage catalog")?;
+    let catalog_rlp = required_default(db, CATALOG_KEY, "storage catalog", "catalog_get")?;
     let catalog = decode_concrete_storage_catalog(&catalog_rlp).map_err(corrupt)?;
     if concrete_state_bytes_digest(&catalog_rlp) != provenance.catalog_hash {
         return Err(corrupt("concrete lifecycle storage catalog hash mismatch"));
     }
 
-    let (pending, pending_rlp) = match db.get(PENDING_KEY).map_err(io)? {
+    let (pending, pending_rlp) = match db
+        .get(PENDING_KEY)
+        .map_err(|e| io_error(e, "pending_marker_get"))?
+    {
         None => (None, Vec::new()),
         Some(bytes) => {
             let marker = decode_concrete_execution_marker(&bytes).map_err(corrupt)?;
@@ -254,9 +258,14 @@ fn load_lifecycle(
     })
 }
 
-fn required_default(db: &DB, key: &[u8], label: &str) -> Result<Vec<u8>, ConcreteReadError> {
+fn required_default(
+    db: &DB,
+    key: &[u8],
+    label: &str,
+    operation: &'static str,
+) -> Result<Vec<u8>, ConcreteReadError> {
     db.get(key)
-        .map_err(io)?
+        .map_err(|e| io_error(e, operation))?
         .ok_or_else(|| corrupt(format!("concrete lifecycle {label} is missing")))
 }
 

@@ -77,7 +77,13 @@ impl ConcreteCheckpointReaders {
         for identity in identities.values().copied() {
             let pinned = PinnedDatabase { db: &db, identity };
             read_account(&pinned, [0; 20]).inspect_err(|e| {
-                diagnostic_error(e, "root_authentication");
+                diagnostic_error(
+                    e,
+                    "root_authentication",
+                    "unavailable",
+                    "root_authentication",
+                    format_args!("{e:?}"),
+                );
             })?;
         }
 

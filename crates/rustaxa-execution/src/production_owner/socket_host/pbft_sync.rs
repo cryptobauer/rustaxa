@@ -59,7 +59,7 @@ impl Worker {
     }
 
     pub(super) fn now_ms(&self) -> u64 {
-        self.clock_start.elapsed().as_millis() as u64
+        u64::try_from(self.clock_start.elapsed().as_millis()).unwrap_or(u64::MAX)
     }
 
     pub(super) fn pbft_packet(&mut self, source: &PacketSource, payload: &[u8]) -> Result<()> {
@@ -109,11 +109,12 @@ impl Worker {
         Ok(())
     }
 
-    pub(super) fn start_pbft_sync(&mut self, lane: u32, preferred: Option<&PeerRef>) -> Result<()> {
-        if let Some(outcome) = self.begin_sync_session(lane, preferred)? {
+    pub(super) fn start_pbft_sync(&mut self, lane: u32) -> Result<bool> {
+        if let Some(outcome) = self.begin_sync_session(lane, None)? {
             self.request_sync_period(outcome.request_period)?;
+            return Ok(true);
         }
-        Ok(())
+        Ok(false)
     }
 
     fn begin_sync_session(
@@ -447,7 +448,7 @@ impl Worker {
             }
         }
         if outcome.restart_sync {
-            self.start_pbft_sync(lane, None)?;
+            self.start_pbft_sync(lane)?;
         }
         if outcome.request_pending_dag_if_idle
             && !self.query.pbft_sync_status(self.now_ms())?.active
@@ -494,7 +495,7 @@ impl Worker {
             );
         }
         if outcome.restart_sync {
-            self.start_pbft_sync(lane, None)?;
+            self.start_pbft_sync(lane)?;
         }
         Ok(())
     }
@@ -526,7 +527,7 @@ impl Worker {
             self.sync_log.interrupt_retries();
             self.sync_session = None;
             if outcome.restart_sync {
-                self.start_pbft_sync(lane, None)?;
+                self.start_pbft_sync(lane)?;
             }
         }
         Ok(())
