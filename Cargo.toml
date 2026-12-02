@@ -58,3 +58,6 @@ zeroize = "1"
 
 [profile.release]
 overflow-checks = true
+
+[profile.release.package."*"]
+overflow-checks = false
