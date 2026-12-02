@@ -723,3 +723,78 @@ index 9915fc4..af2acbd 100644
 +    use crate::peer_id::pk2id;
      use secp256k1::SECP256K1;
      use tokio::net::{TcpListener, TcpStream};
+diff --git a/Cargo.toml b/Cargo.toml
+index 04feb98..9011d95 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -20,2 +19,0 @@ tracing = { version = "0.1.0", features = ["attributes"] }
+-generic-array = "0.14"
+-typenum = "1.15.0"
+diff --git a/src/algorithm.rs b/src/algorithm.rs
+index 7a67b97..fa13a17 100644
+--- a/src/algorithm.rs
++++ b/src/algorithm.rs
+@@ -16 +16 @@ use alloy_rlp::{Encodable, Rlp, RlpEncodable, RlpMaxEncodedLen};
+-use byteorder::{BigEndian, ByteOrder, ReadBytesExt};
++use byteorder::{BigEndian, ByteOrder};
+@@ -777,10 +777,4 @@ impl FrameIngress {
+-        // If the data is not large enough to fit the header and mac bytes, return an error
+-        //
+-        // The header is 16 bytes, and the mac is 16 bytes, so the data must be at least 32 bytes
+-        if data.len() < 32 {
+-            return Err(ECIESErrorImpl::InvalidHeader.into())
+-        }
+-
+-        let (header_bytes, mac_bytes) = split_at_mut(data, 16)?;
+-        let header = HeaderBytes::from_mut_slice(header_bytes);
+-        let mac = B128::from_slice(&mac_bytes[..16]);
++        let (header, mac_bytes) = data
++            .split_first_chunk_mut::<16>()
++            .ok_or(ECIESErrorImpl::InvalidHeader)?;
++        let mac = B128::from_slice(mac_bytes.get(..16).ok_or(ECIESErrorImpl::InvalidHeader)?);
+@@ -795,5 +789 @@ impl FrameIngress {
+-        if header.as_slice().len() < 3 {
+-            return Err(ECIESErrorImpl::InvalidHeader.into())
+-        }
+-
+-        let body_size = usize::try_from(header.as_slice().read_uint::<BigEndian>(3)?)?;
++        let body_size = usize::try_from(BigEndian::read_uint(header, 3))?;
+@@ -855 +845 @@ impl FrameEgress {
+-        let mut header = [0u8; 16];
++        let mut header: HeaderBytes = [0; 16];
+@@ -859 +848,0 @@ impl FrameEgress {
+-        let mut header = HeaderBytes::from(header);
+@@ -865 +854 @@ impl FrameEgress {
+-        out.extend_from_slice(&header[..]);
++        out.extend_from_slice(&header);
+diff --git a/src/mac.rs b/src/mac.rs
+index 03847d0..d081487 100644
+--- a/src/mac.rs
++++ b/src/mac.rs
+@@ -17 +16,0 @@ use digest::KeyInit;
+-use generic_array::GenericArray;
+@@ -19 +17,0 @@ use sha3::{Digest, Keccak256};
+-use typenum::U16;
+@@ -21,6 +19,2 @@ use typenum::U16;
+-/// Type alias for a fixed-size array of 16 bytes used as headers.
+-///
+-/// This type is defined as [`GenericArray<u8, U16>`] and is commonly employed in Ethereum `RLPx`
+-/// protocol-related structures for headers. It represents 16 bytes of data used in various
+-/// cryptographic operations, such as MAC (Message Authentication Code) computation.
+-pub type HeaderBytes = GenericArray<u8, U16>;
++/// The 16 authenticated header bytes of an RLPx frame.
++pub type HeaderBytes = [u8; 16];
+@@ -44 +38,4 @@ impl MAC {
+-        Self { secret, hasher: Keccak256::new() }
++        Self {
++            secret,
++            hasher: Keccak256::new(),
++        }
+@@ -57 +54,2 @@ impl MAC {
+-        aes.encrypt_padded::<NoPadding>(&mut encrypted, B128::len_bytes()).unwrap();
++        aes.encrypt_padded::<NoPadding>(&mut encrypted, B128::len_bytes())
++            .unwrap();
+@@ -71 +69,2 @@ impl MAC {
+-        aes.encrypt_padded::<NoPadding>(&mut encrypted, B128::len_bytes()).unwrap();
++        aes.encrypt_padded::<NoPadding>(&mut encrypted, B128::len_bytes())
++            .unwrap();

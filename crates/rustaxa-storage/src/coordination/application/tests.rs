@@ -64,9 +64,9 @@ fn protected_modes_reject_all_generic_writes_and_preserve_complete_contents() {
         .batch_put_raw(&mut batch, Column::DefaultColumn, b"owned", b"published")
         .unwrap();
     effects.commit_batch(&storage, batch, true).unwrap();
-    let (read, receipt) = effects.finish().unwrap();
+    let read = effects.finish().unwrap();
     assert_eq!(read.generation(), generation + 1);
-    assert!(read.accepts(&receipt));
+    assert!(read.matches_owner(&owner));
     assert!(storage.metadata().write_status_field(0, 3).is_err());
     drop(read);
     DbWriter::put(&storage, Column::DefaultColumn, b"fresh", b"valid").unwrap();
@@ -103,9 +103,10 @@ fn queued_writer_cannot_enter_during_either_handoff() {
     assert!(done_rx.try_recv().is_err());
     let effects = read.begin_owned_effects().unwrap();
     assert!(done_rx.try_recv().is_err());
-    let (read, receipt) = effects.finish().unwrap();
-    assert!(read.accepts(&receipt));
+    let read = effects.finish().unwrap();
+    assert!(read.matches_owner(&owner));
     assert!(done_rx.try_recv().is_err());
+    let generation = read.generation();
     drop(read);
     done_rx
         .recv_timeout(Duration::from_secs(5))
@@ -116,7 +117,8 @@ fn queued_writer_cannot_enter_during_either_handoff() {
         .mutation_coordinator()
         .try_reserve_application_read_for(&owner, Duration::ZERO)
         .unwrap();
-    assert!(!later.accepts(&receipt));
+    assert!(later.matches_owner(&owner));
+    assert_eq!(later.generation(), generation + 1);
 }
 
 #[test]
@@ -139,7 +141,7 @@ fn foreign_store_is_refused_before_write_and_does_not_poison_owner() {
     assert!(effects.commit_batch(&b, batch, true).is_err());
     assert_eq!(contents(&a, Column::all()), before_a);
     assert_eq!(contents(&b, Column::all()), before_b);
-    let (read, _) = effects.finish().unwrap();
+    let read = effects.finish().unwrap();
     assert!(read.is_current());
 }
 

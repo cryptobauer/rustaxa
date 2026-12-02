@@ -154,7 +154,7 @@ impl ApplicationConcreteState {
         })();
         match result {
             Ok((successor, committed)) => {
-                let (scope, _) = effects.finish()?;
+                let scope = effects.finish()?;
                 let reset_generation = reward_reset.map(|reset| reset.record_committed_reset());
                 *lifecycle = Some(successor);
                 Ok((committed, scope, reset_generation))
