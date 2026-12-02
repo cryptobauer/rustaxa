@@ -3,7 +3,66 @@ use crate::db::DbWriter;
 use crate::{Column, Config, LightHistoryPruneRequest, Storage, StorageError};
 use ethereum_types::H256;
 use std::sync::{Arc, mpsc};
-use std::time::Instant;
+use std::time::{Duration, Instant};
+
+impl StorageCoordinator {
+    fn try_reserve_storage_read_for(
+        &self,
+        wait: Duration,
+    ) -> Result<StorageReadReservation<'_>, StorageCoordinationError> {
+        let guard = self
+            .state
+            .try_lock_for(wait)
+            .ok_or(StorageCoordinationError::ReadUnavailable)?;
+        let generation;
+        {
+            let mut state = guard.borrow_mut();
+            if state.reserved_read || state.mutation_depth != 0 {
+                return Err(StorageCoordinationError::ReadUnavailable);
+            }
+            state.reserved_read = true;
+            generation = state.generation;
+        }
+        Ok(StorageReadReservation {
+            owner: self,
+            guard,
+            generation,
+        })
+    }
+}
+
+#[derive(Debug)]
+struct StorageReadReservation<'a> {
+    owner: &'a StorageCoordinator,
+    guard: ReentrantMutexGuard<'a, RefCell<State>>,
+    generation: u64,
+}
+
+impl StorageReadReservation<'_> {
+    fn is_from(&self, owner: &StorageCoordinator) -> bool {
+        std::ptr::eq(self.owner, owner)
+    }
+
+    fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    fn is_current(&self) -> bool {
+        let state = self.guard.borrow();
+        state.reserved_read && state.mutation_depth == 0 && state.generation == self.generation
+    }
+}
+
+impl Drop for StorageReadReservation<'_> {
+    fn drop(&mut self) {
+        let mut state = self.guard.borrow_mut();
+        assert!(
+            state.reserved_read,
+            "storage read guard owns its reservation"
+        );
+        state.reserved_read = false;
+    }
+}
 
 pub(super) fn configuration() -> Config {
     let path = crate::test_paths::new_path("storage_coordination");

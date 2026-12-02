@@ -13,7 +13,7 @@ use alloy_primitives::{
     bytes::{BufMut, Bytes, BytesMut},
 };
 use alloy_rlp::{Encodable, Rlp, RlpEncodable, RlpMaxEncodedLen};
-use byteorder::{BigEndian, ByteOrder, ReadBytesExt};
+use byteorder::{BigEndian, ByteOrder};
 use ctr::Ctr64BE;
 use digest::{Digest, crypto_common::KeyIvInit};
 use rand_08::{Rng, thread_rng as rng};
@@ -804,16 +804,10 @@ impl FrameIngress {
     /// Authenticate and decrypt the first 16 bytes in place. Return the body size.
     /// After success, bytes 3..16 contain the frame header data.
     pub fn read_header(&mut self, data: &mut [u8]) -> Result<usize, ECIESError> {
-        // If the data is not large enough to fit the header and mac bytes, return an error
-        //
-        // The header is 16 bytes, and the mac is 16 bytes, so the data must be at least 32 bytes
-        if data.len() < 32 {
-            return Err(ECIESErrorImpl::InvalidHeader.into());
-        }
-
-        let (header_bytes, mac_bytes) = split_at_mut(data, 16)?;
-        let header = HeaderBytes::from_mut_slice(header_bytes);
-        let mac = B128::from_slice(&mac_bytes[..16]);
+        let (header, mac_bytes) = data
+            .split_first_chunk_mut::<16>()
+            .ok_or(ECIESErrorImpl::InvalidHeader)?;
+        let mac = B128::from_slice(mac_bytes.get(..16).ok_or(ECIESErrorImpl::InvalidHeader)?);
 
         self.mac.update_header(header);
         let check_mac = self.mac.digest();
@@ -822,11 +816,7 @@ impl FrameIngress {
         }
 
         self.aes.apply_keystream(header);
-        if header.as_slice().len() < 3 {
-            return Err(ECIESErrorImpl::InvalidHeader.into());
-        }
-
-        let body_size = usize::try_from(header.as_slice().read_uint::<BigEndian>(3)?)?;
+        let body_size = usize::try_from(BigEndian::read_uint(header, 3))?;
 
         self.body_size = Some(body_size);
 
@@ -884,17 +874,16 @@ impl FrameEgress {
 
         let mut buf = [0u8; 8];
         BigEndian::write_uint(&mut buf, size as u64, 3);
-        let mut header = [0u8; 16];
+        let mut header: HeaderBytes = [0; 16];
         header[..3].copy_from_slice(&buf[..3]);
         header[3..].copy_from_slice(&data);
 
-        let mut header = HeaderBytes::from(header);
         self.aes.apply_keystream(&mut header);
         self.mac.update_header(&header);
         let tag = self.mac.digest();
 
         out.reserve(ECIES::header_len());
-        out.extend_from_slice(&header[..]);
+        out.extend_from_slice(&header);
         out.extend_from_slice(tag.as_slice());
         Ok(())
     }

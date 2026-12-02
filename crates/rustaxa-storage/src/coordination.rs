@@ -3,7 +3,6 @@
 use std::cell::RefCell;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Weak};
-use std::time::Duration;
 
 mod application;
 pub(crate) use application::ApplicationOwnerKey;
@@ -98,32 +97,6 @@ impl StorageCoordinator {
         }
     }
 
-    /// Storage-only reservation. Native services and host callbacks must not
-    /// run under this guard; their whole operations are not yet enrolled here.
-    pub(crate) fn try_reserve_storage_read_for(
-        &self,
-        wait: Duration,
-    ) -> Result<StorageReadReservation<'_>, StorageCoordinationError> {
-        let guard = self
-            .state
-            .try_lock_for(wait)
-            .ok_or(StorageCoordinationError::ReadUnavailable)?;
-        let generation;
-        {
-            let mut state = guard.borrow_mut();
-            if state.reserved_read || state.mutation_depth != 0 {
-                return Err(StorageCoordinationError::ReadUnavailable);
-            }
-            state.reserved_read = true;
-            generation = state.generation;
-        }
-        Ok(StorageReadReservation {
-            owner: self,
-            guard,
-            generation,
-        })
-    }
-
     pub fn generation(&self) -> u64 {
         self.state.lock().borrow().generation
     }
@@ -165,39 +138,6 @@ impl Drop for StorageMutationGuard<'_> {
 #[derive(Debug)]
 pub(crate) struct StorageObservationGuard<'a> {
     _guard: ReentrantMutexGuard<'a, RefCell<State>>,
-}
-
-#[derive(Debug)]
-pub(crate) struct StorageReadReservation<'a> {
-    owner: &'a StorageCoordinator,
-    guard: ReentrantMutexGuard<'a, RefCell<State>>,
-    generation: u64,
-}
-
-impl StorageReadReservation<'_> {
-    pub(crate) fn is_from(&self, owner: &StorageCoordinator) -> bool {
-        std::ptr::eq(self.owner, owner)
-    }
-
-    pub(crate) fn generation(&self) -> u64 {
-        self.generation
-    }
-
-    pub(crate) fn is_current(&self) -> bool {
-        let state = self.guard.borrow();
-        state.reserved_read && state.mutation_depth == 0 && state.generation == self.generation
-    }
-}
-
-impl Drop for StorageReadReservation<'_> {
-    fn drop(&mut self) {
-        let mut state = self.guard.borrow_mut();
-        assert!(
-            state.reserved_read,
-            "storage read guard owns its reservation"
-        );
-        state.reserved_read = false;
-    }
 }
 
 #[cfg(test)]

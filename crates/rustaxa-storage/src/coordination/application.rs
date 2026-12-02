@@ -5,6 +5,7 @@ use super::*;
 use std::marker::PhantomData;
 use std::rc::Rc;
 use std::sync::{Arc, Weak};
+use std::time::Duration;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum ApplicationPhase {
@@ -39,16 +40,6 @@ pub struct OwnedEffectScope<'a> {
     guard: Option<Guard<'a>>,
     generation: u64,
     write_attempted: bool,
-}
-
-/// Storage evidence only. The production owner must also bind exact effects,
-/// task, phase and canonical bytes before transport or other external effects.
-#[derive(Debug)]
-pub(crate) struct ApplicationEffectReceipt {
-    coordinator: Arc<()>,
-    issuer: Arc<()>,
-    generation: u64,
-    _same_thread: PhantomData<Rc<()>>,
 }
 
 impl StorageCoordinator {
@@ -197,13 +188,6 @@ impl<'a> ApplicationReadScope<'a> {
             write_attempted: false,
         })
     }
-
-    pub(crate) fn accepts(&self, receipt: &ApplicationEffectReceipt) -> bool {
-        self.is_current()
-            && self.generation == receipt.generation
-            && Arc::ptr_eq(&self.coordinator.identity, &receipt.coordinator)
-            && Arc::ptr_eq(&self.issuer, &receipt.issuer)
-    }
 }
 
 impl<'a> OwnedEffectScope<'a> {
@@ -247,12 +231,8 @@ impl<'a> OwnedEffectScope<'a> {
         storage.commit_owned_effect_batch(self, batch, sync)
     }
 
-    /// Returns to protected read mode without unlocking. Only a successful exact
-    /// private effect operation may use the receipt for its later host handoff.
-    pub(crate) fn finish(
-        mut self,
-    ) -> Result<(ApplicationReadScope<'a>, ApplicationEffectReceipt), StorageCoordinationError>
-    {
+    /// Returns to protected read mode without unlocking.
+    pub(crate) fn finish(mut self) -> Result<ApplicationReadScope<'a>, StorageCoordinationError> {
         {
             let guard = self.guard.as_ref().expect("effect scope owns the gate");
             let mut state = guard.borrow_mut();
@@ -265,19 +245,12 @@ impl<'a> OwnedEffectScope<'a> {
             state.mutation_depth = 0;
             state.application_phase = Some(ApplicationPhase::Read);
         }
-        let receipt = ApplicationEffectReceipt {
-            coordinator: Arc::clone(&self.coordinator.identity),
-            issuer: Arc::clone(&self.issuer),
-            generation: self.generation,
-            _same_thread: PhantomData,
-        };
-        let read = ApplicationReadScope {
+        Ok(ApplicationReadScope {
             coordinator: self.coordinator,
             issuer: Arc::clone(&self.issuer),
             guard: self.guard.take(),
             generation: self.generation,
-        };
-        Ok((read, receipt))
+        })
     }
 }
 
