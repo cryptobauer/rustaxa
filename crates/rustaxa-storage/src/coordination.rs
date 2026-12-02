@@ -62,7 +62,7 @@ impl StorageCoordinator {
     pub fn begin_mutation(&self) -> Result<StorageMutationGuard<'_>, StorageCoordinationError> {
         self.ensure_not_waiting()?;
         self.mutation_attempts
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |value| {
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |value| {
                 Some(value.saturating_add(1))
             })
             .expect("storage mutation attempt update cannot fail");

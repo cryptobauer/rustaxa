@@ -192,10 +192,8 @@ impl Events {
                 .as_ref()
                 .iter()
                 .all(|event| state.enqueue(event));
-            if !delivered {
-                if let Some(cancel) = state.lagged.take() {
-                    let _ = cancel.send(());
-                }
+            if !delivered && let Some(cancel) = state.lagged.take() {
+                let _ = cancel.send(());
             }
             delivered
         });
