@@ -4,6 +4,8 @@ use crate::consensus_application::production_application::{
     ApplicationOperationScope, ApplicationScopeSource,
 };
 
+use super::CONSENSUS_OBSERVATION_KIND_FINALIZED_BLOCK;
+
 /// Stable identity of one host effect within a restartable runtime generation.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct ConsensusEffectId {
@@ -188,6 +190,12 @@ pub struct ConsensusObservationRequest {
     pub period: u64,
     pub hash: [u8; 32],
     pub canonical_rlp: Vec<u8>,
+}
+
+impl ConsensusObservationRequest {
+    pub fn is_finalized_block(&self) -> bool {
+        self.kind == CONSENSUS_OBSERVATION_KIND_FINALIZED_BLOCK
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

@@ -38,14 +38,13 @@ pub struct RpcService {
     query: ProductionQueryClient,
     pending: Mutex<VecDeque<Commit>>,
     filter_period: Mutex<Option<u64>>,
-    http_logs: Arc<http::Log>,
     http: Option<http::Listener>,
     websocket: Option<websocket::Listener>,
 }
 
 impl RpcService {
-    /// Registers methods once and binds the selected endpoints. A bind error
-    /// drops any sockets that opened during this attempt.
+    /// Registers methods once and binds the selected endpoints. An HTTP bind
+    /// error fails startup. A WebSocket bind error leaves HTTP available.
     pub fn start(
         settings: RpcSettings,
         owner: &ProductionApplication,
@@ -94,7 +93,6 @@ impl RpcService {
         }
 
         let dispatcher = Arc::new(dispatcher);
-        let http_logs = Arc::new(http::Log::default());
         let http = settings
             .http_port
             .map(|port| {
@@ -103,40 +101,37 @@ impl RpcService {
                     settings.workers,
                     Arc::clone(&dispatcher),
                     metrics.clone(),
-                    Arc::clone(&http_logs),
                 )
             })
             .transpose()?;
-        let websocket = settings
-            .ws_port
-            .map(|port| {
-                websocket::Listener::bind_with_events(
-                    SocketAddr::new(settings.address, port),
-                    settings.workers,
-                    dispatcher,
-                    metrics,
-                    Arc::clone(&events),
-                )
-            })
-            .transpose()
-            .unwrap_or_else(|error| {
-                eprintln!("Cannot listen on the JSON-RPC WebSocket port: {error}");
-                None
-            });
+        let websocket = settings.ws_port.and_then(|port| {
+            let address = SocketAddr::new(settings.address, port);
+            match websocket::Listener::bind_with_events(
+                address,
+                settings.workers,
+                dispatcher,
+                metrics,
+                Arc::clone(&events),
+            ) {
+                Ok(listener) => Some(listener),
+                Err(error) => {
+                    http::Service::Rpc.bind_failed("websocket", address, &error);
+                    None
+                }
+            }
+        });
         Ok(Self {
             filters,
             events,
             query,
             pending: Mutex::default(),
             filter_period: Mutex::default(),
-            http_logs,
             http,
             websocket,
         })
     }
 
-    /// Closes the HTTP socket and joins its workers. Completed records and
-    /// the WebSocket listener are available for the final observation drain.
+    /// Closes the HTTP socket and joins its workers.
     pub fn stop_http(&mut self) {
         drop(self.http.take());
     }
@@ -157,9 +152,14 @@ impl RpcService {
         }
     }
 
-    /// Transfers completed HTTP records to the daemon logging sink.
-    pub fn take_http_logs(&self) -> Vec<(bool, String)> {
-        self.http_logs.take()
+    /// Returns the bound HTTP address when it is available.
+    pub fn http_address(&self) -> Option<SocketAddr> {
+        self.http.as_ref().map(http::Listener::address)
+    }
+
+    /// Returns the bound WebSocket address when it is available.
+    pub fn websocket_address(&self) -> Option<SocketAddr> {
+        self.websocket.as_ref().map(websocket::Listener::address)
     }
 
     /// Delivers an accepted network transaction to filters and subscribers.
@@ -240,8 +240,10 @@ impl RpcService {
             Ok(data) if data.pillar_block.hash().0 == hash => {
                 self.events.observe_pillar_block(data)
             }
-            Ok(_) => eprintln!("Observed pillar identity does not match the block"),
-            Err(error) => eprintln!("Unable to decode observed pillar block: {error}"),
+            Ok(_) => tracing::warn!(target: "rustaxa::rpc", event = "pillar_observation_rejected",
+                reason = "hash_mismatch", "Cannot publish pillar observation"),
+            Err(_) => tracing::warn!(target: "rustaxa::rpc", event = "pillar_observation_rejected",
+                reason = "invalid_encoding", "Cannot publish pillar observation"),
         }
     }
 }

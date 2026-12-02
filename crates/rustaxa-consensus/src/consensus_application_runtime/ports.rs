@@ -10,6 +10,9 @@ pub trait ConsensusProcessPort {
     fn unix_time_seconds(&self) -> u64;
     fn wait(&self, request: &ConsensusWaitRequest) -> Result<ConsensusWaitReport>;
     fn stop_requested(&self, generation: u64) -> bool;
+
+    /// Signals that the runner restored its startup state and can start ticking.
+    fn startup_complete(&self) {}
 }
 
 /// Exact key-custody operations. Implementations retain all private keys.

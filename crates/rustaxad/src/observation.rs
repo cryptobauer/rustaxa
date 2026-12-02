@@ -24,8 +24,13 @@ impl<F: Fn(&ConsensusObservationRequest)> ConsensusObserverPort for Observer<F> 
                 _ => "OBSERVED_PILLAR_BLOCK_HASH_MISMATCH",
             },
             // The runner obtains the hash from the durable FinalChain block before delivery.
-            4 if request.period != 0 && request.canonical_rlp.is_empty() => "",
-            4 => "OBSERVED_FINALIZED_BLOCK_INVALID",
+            _ if request.is_finalized_block() => {
+                if request.period != 0 && request.canonical_rlp.is_empty() {
+                    ""
+                } else {
+                    "OBSERVED_FINALIZED_BLOCK_INVALID"
+                }
+            }
             _ => "OBSERVATION_KIND_UNSUPPORTED",
         };
         let succeeded = error_code.is_empty();

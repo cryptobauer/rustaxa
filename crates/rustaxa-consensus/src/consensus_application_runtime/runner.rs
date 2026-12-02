@@ -69,6 +69,7 @@ impl ConsensusApplicationRuntime {
         if production {
             self.recover_owned_pillar_anchor(generation, pbft, final_chain, evm)?;
         }
+        process.startup_complete();
         let mut announced_pillar = None;
         let mut rejected_certificate = None;
         let mut pillar_vote_retry = certificates::PillarVoteRetry::default();

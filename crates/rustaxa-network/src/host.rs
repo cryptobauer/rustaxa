@@ -176,6 +176,7 @@ impl SocketHost {
         for session in self.active.values_mut() {
             if session.alive.load(Ordering::Acquire) && session.writer.send_ping().is_err() {
                 session.alive.store(false, Ordering::Release);
+                log_disconnect(&session.peer, "ping_failed", None, None);
             }
         }
     }
@@ -254,6 +255,7 @@ impl SocketHost {
         if self.is_live(peer) {
             let session = self.active.get_mut(&peer.node).expect("live session");
             session.alive.store(false, Ordering::Release);
+            log_disconnect(peer, "local_disconnect", Some(reason), None);
             let _ = session.writer.send_disconnect(reason);
             let _ = session.writer.close();
         }
@@ -394,6 +396,7 @@ impl SocketHost {
                 && session.writer.send_pong().is_err()
             {
                 session.alive.store(false, Ordering::Release);
+                log_disconnect(&session.peer, "pong_failed", None, None);
             }
             !session.alive.load(Ordering::Acquire)
                 || session.fault_due.load(Ordering::Acquire)
@@ -407,6 +410,12 @@ impl SocketHost {
             }
             let mut malicious = false;
             if let Ok(Some((_reader, fault))) = session.worker.join() {
+                let reason = match fault {
+                    IngressFault::PendingTraffic => "status_required",
+                    IngressFault::OversizedControl => "oversized_control_packet",
+                    IngressFault::QueuePressure => "packet_queue_pressure",
+                };
+                log_disconnect(&session.peer, reason, None, None);
                 malicious = matches!(fault, IngressFault::OversizedControl);
                 let _ = writer.send_disconnect(if malicious { 2 } else { 0x10 });
             }
@@ -470,8 +479,14 @@ impl SessionIngress {
 
     fn receive(&self, reader: &mut SessionReader) -> Option<IngressFault> {
         while self.alive.load(Ordering::Acquire) {
-            let Ok((message, _)) = reader.receive() else {
-                break;
+            let message = match reader.receive() {
+                Ok((message, _)) => message,
+                Err(error) => {
+                    if self.alive.load(Ordering::Acquire) {
+                        log_disconnect(&self.peer, "receive_failed", None, Some(&error));
+                    }
+                    break;
+                }
             };
             match message {
                 Message::Packet {
@@ -516,10 +531,24 @@ impl SessionIngress {
                 }
                 Message::Ping => self.pong_due.store(true, Ordering::Release),
                 Message::Pong => continue,
-                Message::Disconnect { .. } => break,
+                Message::Disconnect { reason } => {
+                    log_disconnect(&self.peer, "remote_disconnect", Some(reason), None);
+                    break;
+                }
             }
             let _ = self.wake.try_send(());
         }
         None
     }
+}
+
+fn log_disconnect(
+    peer: &PeerRef,
+    reason: &str,
+    reason_code: Option<u8>,
+    error: Option<&anyhow::Error>,
+) {
+    tracing::debug!(target: "rustaxa::network", event = "peer_disconnected",
+        peer = %format_args!("{:#x}", peer.node.0), session = peer.session.0, reason, reason_code,
+        error = error.map(tracing::field::display), "Peer disconnected");
 }

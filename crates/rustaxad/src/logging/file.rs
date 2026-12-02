@@ -29,11 +29,7 @@ struct OpenFile {
 }
 
 impl FileSink {
-    pub(super) fn open(
-        settings: &HostLogSink,
-        retention: &mut Retention,
-        now: NaiveDateTime,
-    ) -> Result<Self> {
+    pub(super) fn prepare(settings: &HostLogSink, retention: &mut Retention) -> Result<Self> {
         let path = Path::new(&settings.file_name);
         let file_name = path
             .file_name()
@@ -48,10 +44,27 @@ impl FileSink {
             .with_context(|| format!("create log directory {}", directory.display()))?;
         let directory = directory.canonicalize()?;
         let rotation_time = rotation_time(&settings.time_based_rotation)?;
-        let active = pattern.last_counter(&directory)?;
+        retention.add(archive_pattern, settings.max_size);
+        Ok(Self {
+            directory,
+            pattern,
+            rotation_size: settings.rotation_size,
+            rotation_times: vec![rotation_time],
+            counter: 0,
+            current: None,
+        })
+    }
+
+    pub(super) fn start(
+        &mut self,
+        retention: &Retention,
+        now: NaiveDateTime,
+        occupied: impl Fn(&Path) -> bool,
+    ) -> Result<()> {
+        let active = self.pattern.last_counter(&self.directory)?;
         let mut counter = active;
-        if directory != retention.directory {
-            let archived = pattern.last_counter(&retention.directory)?;
+        if self.directory != retention.directory {
+            let archived = self.pattern.last_counter(&retention.directory)?;
             if archived.is_some_and(|archived| counter.is_none_or(|active| archived >= active)) {
                 counter = archived
                     .map(|archived| {
@@ -62,41 +75,36 @@ impl FileSink {
                     .transpose()?;
             }
         }
-        let mut sink = Self {
-            directory,
-            pattern,
-            rotation_size: settings.rotation_size,
-            rotation_times: vec![rotation_time],
-            counter: counter.unwrap_or(0),
-            current: None,
-        };
+        self.counter = counter.unwrap_or(0);
         // A new timestamp can start a new file even when the counter is unchanged.
         // Increment the counter when an earlier file already used it.
-        let name = sink.file_path(now, sink.counter);
-        if sink.pattern.has_counter && counter.is_some() && !name.exists() && active == counter {
-            sink.counter = sink
+        let name = self.file_path(now, self.counter);
+        if self.pattern.has_counter && counter.is_some() && !name.exists() && active == counter {
+            self.counter = self
                 .counter
                 .checked_add(1)
                 .context("log file counter exhausted")?;
         }
-        sink.open_file(now)?;
-        retention.add(archive_pattern, settings.max_size);
-        Ok(sink)
+        self.open_file(now, &occupied)
     }
 
-    /// Profiles with the same file pattern share one open file and use the
-    /// earliest configured size or daily rotation trigger.
-    pub(super) fn merge(&mut self, output: &Self) -> bool {
-        if self.directory != output.directory || self.pattern.parts != output.pattern.parts {
-            return false;
-        }
+    pub(super) fn matches(&self, other: &Self) -> bool {
+        self.directory == other.directory && self.pattern.parts == other.pattern.parts
+    }
+
+    /// A shared file uses the earliest configured rotation trigger.
+    pub(super) fn merge(&mut self, output: Self) {
         self.rotation_size = self.rotation_size.min(output.rotation_size);
-        for time in &output.rotation_times {
-            if !self.rotation_times.contains(time) {
-                self.rotation_times.push(*time);
+        for time in output.rotation_times {
+            if !self.rotation_times.contains(&time) {
+                self.rotation_times.push(time);
             }
         }
-        true
+    }
+
+    pub(super) fn resume_from(&mut self, previous: &mut Self) {
+        self.counter = previous.counter;
+        self.current = previous.current.take();
     }
 
     pub(super) fn path(&self) -> Option<&Path> {
@@ -108,9 +116,10 @@ impl FileSink {
         retention: &Retention,
         now: NaiveDateTime,
         message: &[u8],
+        occupied: impl Fn(&Path) -> bool,
     ) -> Result<Option<PathBuf>> {
         if self.current.is_none() {
-            self.open_file(now)?;
+            self.open_file(now, &occupied)?;
         }
         let current = self.current.as_ref().expect("open log file");
         let size = message.len() as u64;
@@ -125,10 +134,11 @@ impl FileSink {
                 .checked_add(1)
                 .context("log file counter exhausted")?;
             let next_path = self.file_path(now, next_counter);
+            check_path(&next_path, &occupied)?;
             let same_name = next_path == current.path;
             let archive = self.close(retention, same_name, &HashSet::new())?;
             self.counter = next_counter;
-            self.open_file(now)?;
+            self.open_file(now, &occupied)?;
             archive
         } else {
             None
@@ -176,8 +186,9 @@ impl FileSink {
         self.directory.join(self.pattern.name(now, counter))
     }
 
-    fn open_file(&mut self, now: NaiveDateTime) -> Result<()> {
+    fn open_file(&mut self, now: NaiveDateTime, occupied: &impl Fn(&Path) -> bool) -> Result<()> {
         let path = self.file_path(now, self.counter);
+        check_path(&path, occupied)?;
         let file = OpenOptions::new()
             .create(true)
             .append(true)
@@ -205,6 +216,15 @@ impl FileSink {
         });
         Ok(())
     }
+}
+
+fn check_path(path: &Path, occupied: &impl Fn(&Path) -> bool) -> Result<()> {
+    ensure!(
+        !occupied(path),
+        "log file {} is already open for another sink. Use a different file_name pattern",
+        path.display(),
+    );
+    Ok(())
 }
 
 fn rotation_time(input: &str) -> Result<NaiveTime> {
@@ -349,6 +369,10 @@ pub(super) struct Retention {
 }
 
 impl Retention {
+    pub(super) fn same_directory(&self, other: &Self) -> bool {
+        self.directory == other.directory
+    }
+
     pub(super) fn new(directory: PathBuf) -> Self {
         Self {
             directory,

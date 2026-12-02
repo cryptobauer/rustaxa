@@ -125,9 +125,10 @@ impl ConsensusTransportPort for ProductionNetworkHost {
     ) -> Result<ConsensusTransportReport> {
         let peer = self
             .runtime
-            .sync_peer
+            .sync
             .read()
             .expect("sync snapshot lock")
+            .peer
             .as_ref()
             .filter(|(peer, generation)| {
                 peer.node == NodeId::new(request.peer_id) && *generation == request.sync_generation

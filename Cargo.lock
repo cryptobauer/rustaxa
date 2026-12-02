@@ -2580,6 +2580,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f56455fff36934a9500d69062aec1c77037179b6f0669e4d5d6b72b84722d6a3"
 
 [[package]]
+name = "matchers"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d1525a2a28c7f4fa0fc98bb91ae755d1e2d1505079e05539e35bc876b5d65ae9"
+dependencies = [
+ "regex-automata",
+]
+
+[[package]]
 name = "memchr"
 version = "2.7.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3676,6 +3685,8 @@ dependencies = [
  "serde_json",
  "tempfile",
  "toml_edit",
+ "tracing",
+ "tracing-subscriber",
  "zeroize",
 ]
 
@@ -3763,6 +3774,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tiny-keccak",
+ "tracing",
  "zeroize",
 ]
 
@@ -3782,6 +3794,7 @@ dependencies = [
  "rustaxa-types",
  "secp256k1 0.30.0",
  "thiserror",
+ "tracing",
 ]
 
 [[package]]
@@ -3823,6 +3836,7 @@ dependencies = [
  "socket2",
  "sockudo-ws",
  "tokio",
+ "tracing",
 ]
 
 [[package]]
@@ -3890,6 +3904,8 @@ dependencies = [
  "rustaxa-types",
  "serde_json",
  "tempfile",
+ "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]
@@ -4678,17 +4694,34 @@ dependencies = [
 ]
 
 [[package]]
+name = "tracing-serde"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "704b1aeb7be0d0a84fc9828cae51dab5970fee5088f83d1dd7ee6f6246fc6ff1"
+dependencies = [
+ "serde",
+ "tracing-core",
+]
+
+[[package]]
 name = "tracing-subscriber"
 version = "0.3.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cb7f578e5945fb242538965c2d0b04418d38ec25c79d160cd279bf0731c8d319"
 dependencies = [
+ "matchers",
  "nu-ansi-term",
+ "once_cell",
+ "regex-automata",
+ "serde",
+ "serde_json",
  "sharded-slab",
  "smallvec",
  "thread_local",
+ "tracing",
  "tracing-core",
  "tracing-log",
+ "tracing-serde",
 ]
 
 [[package]]

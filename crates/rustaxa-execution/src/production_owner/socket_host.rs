@@ -1,12 +1,14 @@
 //! Runs the Rust socket scheduler against the validator's native application owners.
 
 mod dag;
+mod diagnostics;
 mod discovery_io;
 mod effects;
 mod packets;
 mod pbft_sync;
 mod queries;
 mod runtime_transport;
+mod scheduler;
 mod vote_slashing;
 mod votes;
 
@@ -16,7 +18,7 @@ use std::{
     sync::{
         Arc, Mutex, RwLock,
         atomic::{AtomicBool, AtomicUsize, Ordering},
-        mpsc::{Receiver, SyncSender, sync_channel},
+        mpsc::{SyncSender, sync_channel},
     },
     thread::{self, JoinHandle},
     time::{Duration, Instant},
@@ -90,6 +92,7 @@ pub struct ProductionNetworkSettings<S = HostConfig> {
 /// Dropping the handle stops socket activity and waits for packet cleanup.
 pub struct ProductionNetworkHost {
     address: SocketAddr,
+    discovery_address: Option<SocketAddr>,
     ready: Arc<AtomicUsize>,
     stop: Arc<AtomicBool>,
     worker: Mutex<Option<JoinHandle<()>>>,
@@ -103,7 +106,13 @@ pub struct ProductionNetworkHost {
 #[derive(Default)]
 struct RuntimeStatus {
     queue_over_limit: AtomicBool,
-    sync_peer: RwLock<Option<(PeerRef, u64)>>,
+    sync: RwLock<SyncStatus>,
+}
+
+#[derive(Default, PartialEq)]
+struct SyncStatus {
+    peer: Option<(PeerRef, u64)>,
+    target_period: Option<u64>,
 }
 
 impl ProductionNetworkHost {
@@ -170,6 +179,7 @@ impl ProductionNetworkHost {
         let shutdown = socket.shutdown_handle();
         let worker_shutdown = shutdown.clone();
         let address = socket.address();
+        let discovery_address = discovery.as_ref().map(discovery_io::DiscoveryIo::address);
         let stop = Arc::new(AtomicBool::new(false));
         let ready = Arc::new(AtomicUsize::new(0));
         let keys = match keys {
@@ -201,6 +211,7 @@ impl ProductionNetworkHost {
             sync_level_size: settings.sync_level_size,
             clock_start: Instant::now(),
             sync_session: None,
+            sync_log: Default::default(),
             queue_limit,
             discovery,
             observations: observations.clone(),
@@ -235,12 +246,19 @@ impl ProductionNetworkHost {
                     worker.end_host_sync();
                 }
                 worker_ready.store(0, Ordering::Release);
+                worker_runtime
+                    .sync
+                    .write()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .target_period = None;
                 if let Err(error) = result {
-                    eprintln!("Rust network scheduler stopped: {error:#}");
+                    tracing::error!(target: "rustaxa::network", event = "network_worker_failed",
+                        error = %format_args!("{error:#}"), "Network worker stopped");
                 }
             })?;
         Ok(Self {
             address,
+            discovery_address,
             ready,
             stop,
             worker: Mutex::new(Some(handle)),
@@ -257,6 +275,20 @@ impl ProductionNetworkHost {
         self.address
     }
 
+    /// Returns the bound UDP address when discovery is enabled.
+    pub fn discovery_address(&self) -> Option<SocketAddr> {
+        self.discovery_address
+    }
+
+    /// Returns the peer-advertised period while PBFT catch-up is in progress.
+    pub fn sync_target_period(&self) -> Option<u64> {
+        self.runtime
+            .sync
+            .read()
+            .expect("sync snapshot lock")
+            .target_period
+    }
+
     /// Stops new work and interrupts outstanding socket I/O without joining.
     pub fn request_stop(&self) {
         self.stop.store(true, Ordering::Release);
@@ -267,8 +299,11 @@ impl ProductionNetworkHost {
     pub fn stop_and_join(&self) {
         self.request_stop();
         let mut worker = self.worker.lock().expect("network worker lock");
-        if let Some(handle) = worker.take() {
-            let _ = handle.join();
+        if let Some(handle) = worker.take()
+            && handle.join().is_err()
+        {
+            tracing::error!(target: "rustaxa::network", event = "network_worker_panicked",
+                "Network worker panicked");
         }
     }
 
@@ -316,6 +351,7 @@ struct Worker {
     sync_level_size: u64,
     clock_start: Instant,
     sync_session: Option<pbft_sync::SyncSession>,
+    sync_log: pbft_sync::SyncLog,
     queue_limit: usize,
     discovery: Option<discovery_io::DiscoveryIo>,
     observations: Option<Arc<Mutex<queries::ObservationQueue>>>,
@@ -414,139 +450,5 @@ impl Worker {
         if !self.disable_peer_blacklist {
             self.blacklist.insert(peer.node, Instant::now());
         }
-    }
-
-    fn run(
-        state: &Mutex<Option<Self>>,
-        stop: &AtomicBool,
-        ready: &AtomicUsize,
-        interval: Duration,
-        runtime: &RuntimeStatus,
-        malicious_reports: Receiver<(PeerRef, u64)>,
-    ) -> Result<()> {
-        let mut next_ping = Instant::now() + PING_INTERVAL;
-        let mut next_status = Instant::now() + STATUS_INTERVAL;
-        let mut next_gossip = Instant::now() + interval;
-        while !stop.load(Ordering::Acquire) {
-            let mut guard = state
-                .lock()
-                .map_err(|_| anyhow::anyhow!("network scheduler lock poisoned"))?;
-            let worker = guard.as_mut().context("network scheduler stopped")?;
-            for source in malicious_reports.try_iter().take(32) {
-                if worker.sync_peer().as_ref() == Some(&source) {
-                    worker.malicious_disconnect(&source.0);
-                }
-            }
-            let allow_proposals = worker
-                .query
-                .consensus_live_status()
-                .is_ok_and(|status| status.sync_queue_size == 0);
-            if let Ok(sync) = worker.query.pbft_sync_status(worker.now_ms()) {
-                worker.socket.set_deep_sync(sync.deep_syncing);
-            }
-            let observation_capacity = worker.can_observe();
-            let event = worker.socket.try_poll_filtered(allow_proposals, |kind| {
-                observation_capacity
-                    || !matches!(
-                        kind,
-                        PacketType::TransactionPacket
-                            | PacketType::DagBlockPacket
-                            | PacketType::DagSyncPacket
-                    )
-            })?;
-            let idle = event.is_none();
-            if let Some(event) = event {
-                let result = match event {
-                    HostEvent::Open(peer, info) => worker.open(peer, info),
-                    HostEvent::Packet(packet) => worker.dispatch(packet),
-                    HostEvent::Close { peer, malicious } => {
-                        if malicious {
-                            worker.mark_malicious(&peer);
-                        }
-                        if worker
-                            .peers
-                            .get(&peer.node)
-                            .is_some_and(|state| state.session == peer)
-                        {
-                            worker.peers.remove(&peer.node);
-                        }
-                        worker.close_sync(&peer)
-                    }
-                };
-                if let Err(error) = result {
-                    eprintln!("Rust network event failed: {error:#}");
-                }
-                ready.store(
-                    worker
-                        .peers
-                        .values()
-                        .filter(|peer| peer.ready && worker.socket.is_live(&peer.session))
-                        .count(),
-                    Ordering::Release,
-                );
-                let mut lane_counts = [0; 2];
-                for peer in worker
-                    .peers
-                    .values()
-                    .filter(|peer| peer.ready && worker.socket.is_live(&peer.session))
-                {
-                    lane_counts[usize::from(peer.lane == 6)] += 1;
-                }
-                worker.socket.set_ready_counts(lane_counts);
-            }
-            let now = Instant::now();
-            let active = ready.load(Ordering::Acquire);
-            let Worker {
-                discovery, socket, ..
-            } = worker;
-            if let Some(discovery) = discovery
-                && let Err(error) = discovery.poll(socket, active, now)
-            {
-                eprintln!("Rust discovery poll failed: {error:#}");
-            }
-            if now >= next_ping {
-                next_ping = now + PING_INTERVAL;
-                worker.socket.ping_all();
-            }
-            if now >= next_status {
-                next_status = now + STATUS_INTERVAL;
-                let blacklist_timeout = worker.blacklist_timeout;
-                if !blacklist_timeout.is_zero() {
-                    worker.blacklist.retain(|_, since| {
-                        now.duration_since(*since).as_secs() <= blacklist_timeout.as_secs()
-                    });
-                }
-                if let Err(error) = worker.broadcast_status() {
-                    eprintln!("Rust status broadcast failed: {error:#}");
-                }
-                if let Err(error) = worker.tick_sync() {
-                    eprintln!("Rust PBFT sync tick failed: {error:#}");
-                }
-            }
-            if let Err(error) = worker.retry_sync(now) {
-                eprintln!("Rust PBFT sync retry failed: {error:#}");
-            }
-            if now >= next_gossip {
-                next_gossip = now + interval;
-                if let Err(error) = worker.gossip_transactions() {
-                    eprintln!("Rust transaction gossip failed: {error:#}");
-                }
-            }
-            runtime.queue_over_limit.store(
-                worker.socket.queued_packets() > worker.queue_limit,
-                Ordering::Release,
-            );
-            let sync_peer = worker.sync_peer();
-            let mut published = runtime.sync_peer.write().expect("sync snapshot lock");
-            if *published != sync_peer {
-                *published = sync_peer;
-            }
-            drop(published);
-            drop(guard);
-            if idle {
-                thread::sleep(Duration::from_millis(2));
-            }
-        }
-        Ok(())
     }
 }

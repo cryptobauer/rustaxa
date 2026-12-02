@@ -1,0 +1,159 @@
+//! Opens and restores the paired validator stores.
+
+use super::{ProductionApplication, ProductionBootstrapConfig, ProductionOwnerInner, vrf};
+use anyhow::{Result, ensure};
+use rustaxa_consensus::BoundConsensusApplication;
+use rustaxa_storage::{
+    ConcreteStateLifecycle, Config, Storage, application_control::ApplicationConcreteState,
+};
+use std::sync::{Arc, RwLock};
+use std::time::Instant;
+
+impl ProductionApplication {
+    /// Opens the selected chain. An unused storage root receives a genesis pair.
+    /// Partial stores follow the existing qualification checks and fail startup.
+    pub fn open<'a>(
+        config: ProductionBootstrapConfig,
+        keys: impl ExactSizeIterator<Item = &'a [u8]>,
+    ) -> Result<Self> {
+        Self::open_selected(config, keys, true)
+    }
+
+    /// Opens the selected chain and takes custody of its ordered VRF keys.
+    /// An unused storage root receives a genesis pair.
+    pub fn open_startup(startup: rustaxa_config::ProductionStartup) -> Result<Self> {
+        let (selected, concrete_path, keys) = startup.into_parts();
+        Self::open(
+            ProductionBootstrapConfig {
+                selected: Arc::from(selected),
+                concrete_path,
+            },
+            keys.iter().map(|key| key.as_slice()),
+        )
+    }
+
+    /// Restores an existing chain and takes custody of its ordered VRF keys.
+    /// Each borrowed key must match the selected wallet identity. A mismatch
+    /// fails startup before the owner opens storage.
+    pub fn open_existing<'a>(
+        config: ProductionBootstrapConfig,
+        keys: impl ExactSizeIterator<Item = &'a [u8]>,
+    ) -> Result<Self> {
+        Self::open_selected(config, keys, false)
+    }
+
+    fn open_selected<'a>(
+        config: ProductionBootstrapConfig,
+        keys: impl ExactSizeIterator<Item = &'a [u8]>,
+        initialize_if_empty: bool,
+    ) -> Result<Self> {
+        let mut starting_period = None;
+        let started = Instant::now();
+        tracing::info!(target: "rustaxa::storage", event = "storage_recovery_started",
+            "Starting storage recovery");
+        let result = Self::restore(config, keys, initialize_if_empty, &mut starting_period);
+        let elapsed_ms = started.elapsed().as_millis() as u64;
+        match &result {
+            Ok(_) => tracing::info!(target: "rustaxa::storage",
+                event = "storage_recovery_completed", starting_period,
+                elapsed_ms, "Storage recovery completed"),
+            Err(_) => {
+                tracing::error!(target: "rustaxa::storage", event = "storage_operation_failed",
+                operation = "restore", period = starting_period, elapsed_ms, "Cannot restore storage")
+            }
+        }
+        result
+    }
+
+    fn restore<'a>(
+        config: ProductionBootstrapConfig,
+        keys: impl ExactSizeIterator<Item = &'a [u8]>,
+        initialize_if_empty: bool,
+        starting_period: &mut Option<u64>,
+    ) -> Result<Self> {
+        let vrf =
+            vrf::ProductionVrfKeys::bind(&config.selected.bootstrap().signing_identities, keys)?;
+        let bootstrap =
+            rustaxa_consensus::production_bootstrap::application_bootstrap_from_selected(
+                &config.selected,
+            )?;
+        ensure!(
+            bootstrap.schema_major != 0,
+            "CONSENSUS_APPLICATION_SCHEMA_MAJOR_ZERO"
+        );
+        let storage_path = bootstrap.storage_path.clone();
+        let genesis_hash = bootstrap.storage_genesis_hash;
+        let primary_path = storage_path.join("db");
+        if initialize_if_empty && !primary_path.exists() && !config.concrete_path.exists() {
+            ensure!(
+                config.concrete_path == storage_path.join("state_db"),
+                "PRODUCTION_CONCRETE_PATH_MISMATCH"
+            );
+            bootstrap.initialize_fresh()?;
+        }
+        ensure!(primary_path.is_dir(), "PRODUCTION_PRIMARY_PATH_MISSING");
+        ensure!(
+            config.concrete_path.is_dir(),
+            "PRODUCTION_CONCRETE_PATH_MISSING"
+        );
+        ensure!(
+            primary_path.canonicalize()? != config.concrete_path.canonicalize()?,
+            "PRODUCTION_DATABASE_PATHS_OVERLAP"
+        );
+        let chain = rustaxa_types::concrete_lifecycle::concrete_chain_config_identity(genesis_hash);
+        let inspected = ConcreteStateLifecycle::inspect_existing(&config.concrete_path, chain)?;
+        *starting_period = Some(inspected.committed.period.as_u64());
+        tracing::info!(target: "rustaxa::storage", event = "storage_recovery_head",
+            starting_period = inspected.committed.period.as_u64(), "Read durable starting period");
+        let storage = Arc::new(Storage::open_existing(Config::new(storage_path))?);
+        let owner = Arc::new(storage.claim_application_owner()?);
+        let mut lifecycle =
+            ConcreteStateLifecycle::open(&config.concrete_path, chain, inspected.committed)?;
+        let owned = lifecycle.observation()?;
+        ensure!(
+            owned == inspected,
+            "PRODUCTION_CONCRETE_CHANGED_DURING_OPEN"
+        );
+        let publication_started = Instant::now();
+        BoundConsensusApplication::recover_existing_publication(
+            &config.selected,
+            &storage,
+            &owner,
+            &mut lifecycle,
+        )?;
+        tracing::debug!(target: "rustaxa::storage", event = "storage_recovery_step",
+            operation = "recover_publication", starting_period = inspected.committed.period.as_u64(),
+            elapsed_ms = publication_started.elapsed().as_millis() as u64,
+            "Checked incomplete publication");
+        let restore_started = Instant::now();
+        let concrete = Arc::new(ApplicationConcreteState::new(
+            Arc::clone(&owner),
+            lifecycle,
+        )?);
+        let schedule = BoundConsensusApplication::prepare_existing_schedule(
+            &config.selected,
+            &storage,
+            &owner,
+            &concrete,
+        )?;
+        let (application, publication) =
+            BoundConsensusApplication::restore_existing_for_execution_owner(
+                &config.selected,
+                storage,
+                owner,
+                schedule,
+                concrete,
+            )?;
+        tracing::debug!(target: "rustaxa::storage", event = "storage_recovery_step",
+            operation = "restore_application", elapsed_ms = restore_started.elapsed().as_millis() as u64,
+            "Restored application state");
+        Ok(Self {
+            inner: Arc::new(ProductionOwnerInner {
+                application,
+                publication,
+                vrf,
+                public_submission: RwLock::default(),
+            }),
+        })
+    }
+}

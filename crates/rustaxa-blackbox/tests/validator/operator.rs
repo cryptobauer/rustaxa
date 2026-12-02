@@ -9,7 +9,7 @@ use std::time::Duration;
 
 #[path = "services.rs"]
 mod service_checks;
-pub use service_checks::services;
+pub use service_checks::{logging, services};
 
 #[path = "wallets.rs"]
 mod wallets_checks;
@@ -119,14 +119,16 @@ fn stores(run: &Run, node: &Path, pid: u32, data: &str) -> Result<()> {
         node.join(data).join("db/db"),
         node.join(data).join("db/state_db"),
     ];
-    let seed = run.seed()?;
+    let seed = std::env::var_os("RUSTAXA_BLACKBOX_SEED")
+        .map(|_| run.seed())
+        .transpose()?;
     let mut opened = [false; 2];
     for fd in fs::read_dir(format!("/proc/{pid}/fd"))? {
         let Ok(target) = fs::read_link(fd?.path()) else {
             continue;
         };
         ensure!(
-            !target.starts_with(&seed),
+            !seed.as_ref().is_some_and(|seed| target.starts_with(seed)),
             "validator opened the original seed"
         );
         ensure!(
@@ -141,33 +143,79 @@ fn stores(run: &Run, node: &Path, pid: u32, data: &str) -> Result<()> {
     Ok(())
 }
 
-fn reported_wallets(log: &str) -> Result<Vec<[String; 3]>> {
-    let mut columns = Vec::new();
-    for label in [
-        "Node public keys:",
-        "Node addresses:",
-        "Node VRF public keys:",
-    ] {
-        let values = log
-            .lines()
-            .find_map(|line| line.split_once(label).map(|(_, values)| values))
-            .with_context(|| format!("missing {label}"))?;
-        let values = values.trim().trim_start_matches('[').trim_end_matches(']');
-        columns.push(
-            values
-                .split_whitespace()
-                .map(str::to_owned)
-                .collect::<Vec<_>>(),
-        );
+fn fresh_operator_node(run: &Run, name: &str) -> Result<std::path::PathBuf> {
+    let node = run.work.join(name);
+    fs::create_dir(&node)?;
+    fs::copy(
+        operator_fixture("qualified_devnet.toml"),
+        node.join("config.toml"),
+    )?;
+    fs::copy(operator_fixture(GENESIS), node.join("genesis.json"))?;
+    Ok(node)
+}
+
+fn log_records(node: &Path, prefix: &str, target: &str, event: &str) -> Result<Vec<Value>> {
+    let mut records = Vec::new();
+    let directory = node.join("data/logs");
+    if !directory.exists() {
+        return Ok(records);
     }
-    ensure!(
-        columns
-            .iter()
-            .all(|column| column.len() == columns[0].len())
-    );
-    Ok((0..columns[0].len())
-        .map(|index| std::array::from_fn(|i| columns[i][index].clone()))
-        .collect())
+    for file in fs::read_dir(directory)? {
+        let file = file?;
+        if !file.file_name().to_string_lossy().starts_with(prefix) {
+            continue;
+        }
+        let bytes = fs::read(file.path())?;
+        for line in bytes.split_inclusive(|byte| *byte == b'\n') {
+            if !line.ends_with(b"\n") {
+                continue;
+            }
+            let record: Value = serde_json::from_slice(line)
+                .with_context(|| format!("invalid JSON log in {}", file.path().display()))?;
+            if record["target"] == target && record["fields"]["event"] == event {
+                records.push(record);
+            }
+        }
+    }
+    Ok(records)
+}
+
+fn reported_wallets(log: &str) -> Result<Vec<[String; 3]>> {
+    let mut records: Vec<Value> = log
+        .lines()
+        .filter(|line| line.starts_with('{'))
+        .map(serde_json::from_str::<Value>)
+        .collect::<serde_json::Result<Vec<_>>>()?
+        .into_iter()
+        .filter(|record| {
+            record["target"] == "rustaxa::validator"
+                && record["fields"]["event"] == "wallet_selected"
+        })
+        .collect();
+    records.sort_by_key(|record| record["fields"]["wallet_index"].as_u64());
+    ensure!(!records.is_empty(), "missing wallet selection records");
+    records
+        .into_iter()
+        .enumerate()
+        .map(|(index, record)| {
+            let fields = &record["fields"];
+            ensure!(fields["wallet_index"] == index);
+            Ok([
+                fields["node_public_key"]
+                    .as_str()
+                    .context("missing node public key")?
+                    .into(),
+                fields["address"]
+                    .as_str()
+                    .context("missing address")?
+                    .into(),
+                fields["vrf_public_key"]
+                    .as_str()
+                    .context("missing VRF public key")?
+                    .into(),
+            ])
+        })
+        .collect()
 }
 
 fn observe(
@@ -179,7 +227,9 @@ fn observe(
     extra: &[&str],
     genesis: bool,
 ) -> Result<Observation> {
-    let mut process = launch(run, node, label, data, wallets, extra)?;
+    let mut logging = vec!["--log-channels-append", "rustaxa::validator:DEBUG"];
+    logging.extend_from_slice(extra);
+    let mut process = launch(run, node, label, data, wallets, &logging)?;
     process.ready(7777)?;
     let state = state(genesis)?;
     stores(run, node, process.pid(), data)?;

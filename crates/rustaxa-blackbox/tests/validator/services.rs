@@ -100,15 +100,21 @@ pub fn services(run: &Run) -> Result<()> {
             "--boot-nodes",
             BOOT,
             "--log-channels-append",
-            "NETWORK:INFO",
+            "rustaxa::network:DEBUG",
         ],
     )?;
     endpoints(&[10012, 7777, 8777, 9777, 6777, 8888])?;
     process.stop(true)?;
     ensure!(
-        process
-            .output()?
-            .contains("Adding boot node:127.0.0.1:10022")
+        log_records(
+            &node,
+            "Taraxa_N1_",
+            "rustaxa::network",
+            "discovery_seed_configured"
+        )?
+        .iter()
+        .any(|record| record["fields"]["seed"] == "127.0.0.1"
+            && record["fields"]["seed_port"] == 10022)
     );
     ensure!(fs::read(config)? == initial);
     let mut process = launch(run, &node, "network-restart", "data", &["wallet.json"], &[])?;
@@ -116,45 +122,78 @@ pub fn services(run: &Run) -> Result<()> {
     ensure!(connect(10012).is_err());
     process.stop(true)?;
 
-    let node = run.seeded_node("logging")?;
+    Ok(())
+}
+
+pub fn logging(run: &Run) -> Result<()> {
+    let node = fresh_operator_node(run, "logging")?;
+    run.invoke(
+        &node,
+        "generate-wallet",
+        &[
+            "--command",
+            "config",
+            "--config",
+            "config.toml",
+            "--genesis",
+            "genesis.json",
+            "--wallet",
+            "wallet.json",
+        ],
+        None,
+    )?;
     let config = node.join("config.toml");
     let before = fs::read_to_string(&config)?;
     let mut process = launch(run, &node, "logging", "data", &["wallet.json"], &[])?;
     process.ready(7777)?;
-    ensure!(log_count(&node, "Taraxa_N1_", "Taraxa HttpServer started")? != 0);
-    send_marker("before-reload")?;
-    ensure!(log_count(&node, "Taraxa_N1_", "before-reload")? == 0);
-    fs::write(&config, "[logging\n")?;
+    poll(Duration::from_secs(10), || {
+        Ok(
+            (!log_records(&node, "Taraxa_N1_", "rustaxa::validator", "validator_ready")?
+                .is_empty())
+            .then_some(()),
+        )
+    })?;
+    send_marker()?;
+
+    let mut changed = before.parse::<toml_edit::DocumentMut>()?;
+    let profile = &mut changed["logging"]["configurations"][0];
+    let channels = profile["channels"]
+        .as_array_of_tables_mut()
+        .context("missing target filters")?;
+    let mut channel = toml_edit::Table::new();
+    channel["name"] = toml_edit::value("rustaxa::rpc");
+    channel["verbosity"] = toml_edit::value("DEBUG");
+    channels.push(channel);
+    profile["outputs"][1]["file_name"] = toml_edit::value("reloaded_%5N.log");
+    let changed = changed.to_string();
+    let pending = config.with_extension("new");
+    fs::write(&pending, &changed)?;
+    fs::rename(&pending, &config)?;
+    check_reload(&node, 0)?;
+    ensure!(request_records(&node, "Taraxa_N1_")?.is_empty());
+
+    fs::write(&pending, "[logging\n")?;
+    fs::rename(&pending, &config)?;
     poll(Duration::from_secs(10), || {
         Ok(process
             .output()?
-            .contains("Logging reload failed")
+            .contains(r#""log_reload_failed""#)
             .then_some(()))
     })?;
-    ensure!(rpc(7777, "eth_blockNumber", json!([]))? == "0x4");
-    let count = log_count(&node, "Taraxa_N1_", "HttpConnection connection read fail")?;
-    connect(7777)?;
-    poll(Duration::from_secs(3), || {
-        Ok(
-            (log_count(&node, "Taraxa_N1_", "HttpConnection connection read fail")? > count)
-                .then_some(()),
-        )
-    })?;
-    let changed = before
-        .replace(
-            "name = \"SUMMARY\"\nverbosity = \"INFO\"",
-            "name = \"HTTP\"\nverbosity = \"DEBUG\"",
-        )
-        .replace("Taraxa_N1_%m%d%Y_%H%M%S_%5N.log", "reloaded_%5N.log");
-    let pending = config.with_extension("new");
+    let count = request_records(&node, "reloaded_")?.len();
+    check_reload(&node, count)?;
+    ensure!(rpc(7777, "eth_blockNumber", json!([]))? == "0x0");
+    process.stop(true)?;
+    ensure!(!process.output()?.contains(REQUEST_ID));
+
     fs::write(&pending, changed)?;
-    fs::rename(pending, config)?;
-    check_reload(&node, "live-reload")?;
-    process.stop(true)?;
+    fs::rename(&pending, config)?;
+    let count = request_records(&node, "reloaded_")?.len();
     let mut process = launch(run, &node, "logging-restart", "data", &["wallet.json"], &[])?;
-    endpoints(&PORTS)?;
-    check_reload(&node, "restart-reload")?;
+    process.ready(7777)?;
+    check_reload(&node, count)?;
     process.stop(true)?;
+    ensure!(!process.output()?.contains(REQUEST_ID));
     Ok(())
 }
 
@@ -199,31 +238,38 @@ fn endpoints(enabled: &[u16]) -> Result<()> {
     Ok(())
 }
 
-fn log_count(node: &Path, prefix: &str, marker: &str) -> Result<usize> {
-    let mut count = 0;
-    for file in fs::read_dir(node.join("data/logs"))? {
-        let file = file?;
-        if file.file_name().to_string_lossy().starts_with(prefix) {
-            count += String::from_utf8_lossy(&fs::read(file.path())?)
-                .matches(marker)
-                .count();
-        }
-    }
-    Ok(count)
-}
+const REQUEST_ID: &str = "request-id-excluded-from-logs";
 
-fn send_marker(marker: &str) -> Result<()> {
+fn send_marker() -> Result<()> {
     let mut payload = request("eth_blockNumber", json!([]));
-    payload["id"] = json!(marker);
+    payload["id"] = json!(REQUEST_ID);
     let (status, _) = http(7777, "POST", "/", &payload.to_string())?;
     ensure!(status == 200);
     Ok(())
 }
 
-fn check_reload(node: &Path, marker: &str) -> Result<()> {
+fn request_records(node: &Path, prefix: &str) -> Result<Vec<Value>> {
+    let records = log_records(node, prefix, "rustaxa::rpc", "request_completed")?;
+    Ok(records
+        .into_iter()
+        .filter(|record| record["fields"]["rpc_method"] == "eth_blockNumber")
+        .collect())
+}
+
+fn check_reload(node: &Path, previous: usize) -> Result<()> {
     poll(Duration::from_secs(10), || {
-        send_marker(marker)?;
-        Ok((log_count(node, "reloaded_", marker)? != 0).then_some(()))
+        send_marker()?;
+        let records = request_records(node, "reloaded_")?;
+        for record in &records {
+            ensure!(
+                record["level"] == "DEBUG"
+                    && record["fields"]["outcome"] == "success"
+                    && record["fields"]["status"] == 200
+                    && record["fields"]["elapsed_ms"].is_u64()
+                    && !record.to_string().contains(REQUEST_ID)
+            );
+        }
+        Ok((records.len() > previous).then_some(()))
     })
-    .with_context(|| format!("the file sink missed {marker}"))
+    .context("the reloaded sink missed an HTTP completion")
 }

@@ -22,7 +22,7 @@ pub use host_startup::{
     HostStartup, ProductionStartup, resolve_existing_node, resolve_process_arguments,
 };
 pub use logging::LoggingReload;
-pub use node_settings::LogLevel;
+pub use node_settings::{LogFormat, LogLevel};
 
 pub use model::{
     ConsensusApplicationBootstrapConfig, DagProposerConfig, FinalChainRewardsConfig,

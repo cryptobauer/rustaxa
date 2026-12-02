@@ -10,6 +10,8 @@ name = "taraxa-bootnode"
 path = "src/main.rs"
 
 [dependencies]
+tracing.workspace = true
+tracing-subscriber.workspace = true
 anyhow.workspace = true
 clap = { version = "4.5", default-features = false, features = ["std", "help", "usage", "error-context"] }
 getrandom.workspace = true

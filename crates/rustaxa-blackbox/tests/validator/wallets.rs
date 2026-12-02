@@ -14,8 +14,7 @@ pub fn wallets(run: &Run) -> Result<()> {
     let b = wallet(0x44, 1);
     let c = wallet(0x88, 2);
     let prepare = |name: &str, a: &Value, b: &Value| -> Result<_> {
-        let node = run.seeded_node(name)?;
-        fs::remove_file(node.join("wallet.json"))?;
+        let node = fresh_operator_node(run, name)?;
         for (file, value) in [("a.json", a), ("b.json", b)] {
             write_json(&node.join(file), value)?;
             fs::set_permissions(node.join(file), fs::Permissions::from_mode(0o600))?;
@@ -42,7 +41,7 @@ pub fn wallets(run: &Run) -> Result<()> {
     ] {
         let node = prepare(name, &a, &b)?;
         let before = inputs(&node, &order)?;
-        observed.push(observe(run, &node, name, "data", &order, options, false)?.wallets);
+        observed.push(observe(run, &node, name, "data", &order, options, true)?.wallets);
         ensure!(inputs(&node, &order)? == before);
     }
     observed[1].reverse();

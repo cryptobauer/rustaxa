@@ -11,6 +11,7 @@ use rustaxa_consensus::pbft_vote_generation::{
     PbftVoteGenerationInput, PbftVoteWeightFacts, generate_pbft_vote_with_weight,
 };
 use rustaxa_consensus::verified_votes::PbftVoteType;
+use rustaxa_storage::{Config, Storage};
 use rustaxa_types::codec::rlp::pbft::SignedPbftBlockRlp;
 
 const SECOND_VRF: [u8; 64] = [

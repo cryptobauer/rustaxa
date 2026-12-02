@@ -68,11 +68,15 @@ impl SeedResolver {
                             return false;
                         }
                         if let Some(address) = address {
+                            tracing::debug!(target: "rustaxa::network", event = "discovery_seed_resolved",
+                                seed = %seed.address, seed_port = seed.port, resolved_address = %address,
+                                "Resolved discovery seed");
                             let _ = results.send((seed.peer(address), seed.trusted));
                             return false;
                         }
                         if report {
-                            eprintln!("Discovery seed {} has no usable IP address", seed.address);
+                            tracing::debug!(target: "rustaxa::network", event = "discovery_seed_unresolved",
+                                seed = %seed.address, seed_port = seed.port, "Discovery seed has no usable address");
                         }
                         true
                     });
@@ -120,7 +124,10 @@ impl Discovery {
                 if !self.valid_endpoint(peer.endpoint) {
                     return Err(invalid_config("invalid discovery seed endpoint"));
                 }
-                self.configure_seed(peer, seed.trusted);
+                if self.configure_seed(peer, seed.trusted) {
+                    tracing::debug!(target: "rustaxa::network", event = "discovery_seed_configured",
+                        seed = %seed.address, seed_port = seed.port, "Configured discovery seed");
+                }
             } else {
                 pending.push(seed);
             }
@@ -163,7 +170,9 @@ impl Discovery {
                 break;
             };
             match resolver.resolved.try_recv() {
-                Ok((peer, trusted)) => self.configure_seed(peer, trusted),
+                Ok((peer, trusted)) => {
+                    self.configure_seed(peer, trusted);
+                }
                 Err(TryRecvError::Empty) => break,
                 Err(TryRecvError::Disconnected) => {
                     self.seed_resolver = None;
@@ -174,14 +183,14 @@ impl Discovery {
         }
     }
 
-    fn configure_seed(&mut self, peer: DiscoveryPeer, trusted: bool) {
+    fn configure_seed(&mut self, peer: DiscoveryPeer, trusted: bool) -> bool {
         let route = Route::from(peer.endpoint);
         let record = self
             .records
             .entry(peer.node)
             .or_insert_with(|| PeerState::new(peer.node, route));
         if record.trusted && !trusted {
-            return;
+            return false;
         }
         if record.candidate.observed != route.observed {
             record.probe = None;
@@ -189,6 +198,7 @@ impl Discovery {
         record.candidate = route;
         record.configured = Some(route.advertised);
         record.trusted = trusted;
+        true
     }
 }
 

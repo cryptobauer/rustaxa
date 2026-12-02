@@ -22,11 +22,10 @@ pub struct GraphqlSettings {
     pub chain_id: u64,
 }
 
-/// Owns the enabled GraphQL sockets and their bounded daemon log queue.
+/// Owns the enabled GraphQL sockets.
 pub struct GraphqlService {
     http: Option<Listener>,
-    websocket: Option<TcpListener>,
-    logs: Arc<http::Log>,
+    websocket: Option<(TcpListener, SocketAddr)>,
 }
 
 impl GraphqlService {
@@ -52,12 +51,15 @@ impl GraphqlService {
         network: &Arc<ProductionNetworkHost>,
         metrics: Option<Arc<Metrics>>,
     ) -> anyhow::Result<Self> {
-        let logs = Arc::new(http::Log::default());
         let websocket = settings.ws_port.and_then(|port| {
-            match crate::graphql_ws::bind(SocketAddr::new(settings.address, port)) {
+            let address = SocketAddr::new(settings.address, port);
+            match crate::graphql_ws::bind(address).and_then(|socket| {
+                let address = socket.local_addr()?;
+                Ok((socket, address))
+            }) {
                 Ok(socket) => Some(socket),
                 Err(error) => {
-                    eprintln!("Cannot listen on the GraphQL WebSocket port: {error}");
+                    http::Service::Graphql.bind_failed("tcp", address, &error);
                     None
                 }
             }
@@ -72,27 +74,32 @@ impl GraphqlService {
                     owner,
                     network,
                     metrics,
-                    Arc::clone(&logs),
                 )
             })
             .transpose()?;
-        Ok(Self {
-            http,
-            websocket,
-            logs,
-        })
+        if let Some(listener) = &http {
+            http::Service::Graphql.listener_ready("http", listener.address());
+        }
+        if let Some((_, address)) = &websocket {
+            http::Service::Graphql.listener_ready("tcp", *address);
+        }
+        Ok(Self { http, websocket })
     }
 
-    /// Closes both sockets and joins HTTP workers. Completed records remain
-    /// available through `take_http_logs`. Repeated calls do nothing.
+    /// Closes both sockets and joins HTTP workers. Repeated calls do nothing.
     pub fn stop(&mut self) {
         drop(self.http.take());
         drop(self.websocket.take());
     }
 
-    /// Transfers completed request records to the daemon logging sink.
-    pub fn take_http_logs(&self) -> Vec<(bool, String)> {
-        self.logs.take()
+    /// Returns the bound HTTP address when it is available.
+    pub fn http_address(&self) -> Option<SocketAddr> {
+        self.http.as_ref().map(Listener::address)
+    }
+
+    /// Returns the bound address of the TCP-only WebSocket port.
+    pub fn websocket_address(&self) -> Option<SocketAddr> {
+        self.websocket.as_ref().map(|(_, address)| *address)
     }
 }
 
@@ -103,7 +110,6 @@ fn bind_http(
     owner: &ProductionApplication,
     network: &Arc<ProductionNetworkHost>,
     metrics: Option<Arc<Metrics>>,
-    logs: Arc<http::Log>,
 ) -> anyhow::Result<Listener> {
     let schema = Arc::new(Graphql::new(
         chain_id,
@@ -134,10 +140,10 @@ fn bind_http(
             }
         },
     )?);
-    Ok(Listener::bind_with_log(
+    Ok(Listener::bind_service(
         address,
         workers,
-        Some(Arc::clone(&logs)),
+        http::Service::Graphql,
         move |request, remote| {
             let schema = Arc::clone(&schema);
             let metrics = metrics.clone();
@@ -161,7 +167,15 @@ fn bind_http(
                         started.elapsed(),
                     );
                 }
-                Response::builder()
+                let protocol = request
+                    .extensions()
+                    .get::<http::ObserveRequest>()
+                    .filter(|_| response.get("errors").is_some())
+                    .map(|_| http::ProtocolResult {
+                        rpc_method: None,
+                        outcome: Some("graphql_error"),
+                    });
+                let mut response = Response::builder()
                     .header("Content-Type", "application/json")
                     .header("Access-Control-Allow-Origin", "*")
                     .header(
@@ -170,7 +184,11 @@ fn bind_http(
                     )
                     .header("Connection", "close")
                     .body(Full::new(Bytes::from(response.to_string())))
-                    .expect("static GraphQL response headers")
+                    .expect("static GraphQL response headers");
+                if let Some(protocol) = protocol {
+                    response.extensions_mut().insert(protocol);
+                }
+                response
             }
         },
     )?)

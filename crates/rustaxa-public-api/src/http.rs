@@ -1,21 +1,21 @@
 //! HTTP/1 socket lifecycle shared by the public wire services.
 
 mod log;
-pub(crate) use log::Log;
+use log::RequestLog;
+pub(crate) use log::{ProtocolResult, Service, Worker};
 
 use bytes::Bytes;
 use http_body_util::{BodyExt, Full, Limited};
 use hyper::body::Incoming;
 use hyper::server::conn::http1;
 use hyper::service::service_fn;
-use hyper::{Request, Response};
+use hyper::{Request, Response, StatusCode};
 use hyper_util::rt::{TokioIo, TokioTimer};
 use std::convert::Infallible;
 use std::future::Future;
 use std::io;
 use std::net::SocketAddr;
 use std::pin::Pin;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll};
 use std::thread::{self, JoinHandle};
@@ -31,6 +31,10 @@ type Reply = Response<Full<Bytes>>;
 /// also closes the connection without adding a Connection header.
 #[derive(Clone)]
 pub(crate) struct CloseAfterResponseSent(pub Arc<dyn Fn() + Send + Sync>);
+
+/// Allows handlers to skip collecting protocol metadata when logging is disabled.
+#[derive(Clone, Copy)]
+pub(crate) struct ObserveRequest;
 
 pub(crate) fn client_ip(request: &Request<Bytes>, remote: SocketAddr) -> String {
     request
@@ -56,13 +60,26 @@ impl Listener {
         F: Fn(Request<Bytes>, SocketAddr) -> ReplyFuture + Send + Sync + 'static,
         ReplyFuture: Future<Output = Reply> + Send + 'static,
     {
-        Self::bind_with_log(address, workers, None, handler)
+        Self::bind_inner(address, workers, None, handler)
     }
 
-    pub(crate) fn bind_with_log<F, ReplyFuture>(
+    pub(crate) fn bind_service<F, ReplyFuture>(
         address: SocketAddr,
         workers: usize,
-        log: Option<Arc<Log>>,
+        service: Service,
+        handler: F,
+    ) -> io::Result<Self>
+    where
+        F: Fn(Request<Bytes>, SocketAddr) -> ReplyFuture + Send + Sync + 'static,
+        ReplyFuture: Future<Output = Reply> + Send + 'static,
+    {
+        Self::bind_inner(address, workers, Some(service), handler)
+    }
+
+    fn bind_inner<F, ReplyFuture>(
+        address: SocketAddr,
+        workers: usize,
+        service: Option<Service>,
         handler: F,
     ) -> io::Result<Self>
     where
@@ -92,7 +109,14 @@ impl Listener {
         let (stop, stopped) = oneshot::channel();
         let thread = thread::Builder::new()
             .name("public-http-accept".into())
-            .spawn(move || runtime.block_on(serve(listener, stopped, Arc::new(handler), log)))?;
+            .spawn(move || {
+                let _worker = service.map(|service| Worker {
+                    service,
+                    transport: "http",
+                    name: "accept",
+                });
+                runtime.block_on(serve(listener, stopped, Arc::new(handler), service));
+            })?;
         Ok(Self {
             address,
             stop: Some(stop),
@@ -126,7 +150,7 @@ async fn serve<F, ReplyFuture>(
     listener: TcpListener,
     mut stopped: oneshot::Receiver<()>,
     handler: Arc<F>,
-    log: Option<Arc<Log>>,
+    owner: Option<Service>,
 ) where
     F: Fn(Request<Bytes>, SocketAddr) -> ReplyFuture + Send + Sync + 'static,
     ReplyFuture: Future<Output = Reply> + Send + 'static,
@@ -136,30 +160,39 @@ async fn serve<F, ReplyFuture>(
         tokio::select! {
             biased;
             _ = &mut stopped => break,
-            _ = connections.join_next(), if !connections.is_empty() => (),
+            finished = connections.join_next(), if !connections.is_empty() => {
+                if let (Some(owner), Some(Err(error))) = (owner, finished)
+                    && error.is_panic()
+                {
+                    owner.worker_exited("http", "connection");
+                }
+            },
             accepted = listener.accept() => match accepted {
                 Ok((stream, remote)) => {
                     let handler = Arc::clone(&handler);
-                    let log = log.clone();
                     connections.spawn(async move {
                         let (sent, sent_signal) = oneshot::channel();
                         let completion = Mutex::new(None);
-                        let request_read = AtomicBool::new(false);
                         let service = service_fn(|request: Request<Incoming>| async {
-                            let (parts, body) = request.into_parts();
+                            let (mut parts, body) = request.into_parts();
+                            let log = owner.filter(|owner| owner.request_logs_enabled())
+                                .map(|owner| RequestLog::new(owner, &parts.method));
+                            if log.is_some() {
+                                parts.extensions.insert(ObserveRequest);
+                            }
                             let mut response = match Limited::new(body, REQUEST_LIMIT).collect().await {
-                                Ok(body) => {
-                                    request_read.store(true, Ordering::Relaxed);
-                                    let bytes = body.to_bytes();
-                                    if let Some(log) = &log { log.request(&bytes); }
-                                    handler(Request::from_parts(parts, bytes), remote).await
-                                }
+                                Ok(body) => handler(Request::from_parts(parts, body.to_bytes()), remote).await,
                                 Err(_) => Response::builder().status(413)
                                     .header(hyper::header::CONNECTION, "close")
                                     .body(Full::default()).expect("static error response"),
                             };
-                            *completion.lock().expect("HTTP response completion") =
-                                response.extensions_mut().remove::<CloseAfterResponseSent>();
+                            let close = response.extensions_mut().remove::<CloseAfterResponseSent>();
+                            *completion.lock().expect("HTTP response completion") = (close.is_some() || log.is_some()).then(|| Completion {
+                                close,
+                                log,
+                                status: response.status(),
+                                protocol: response.extensions_mut().remove::<ProtocolResult>().unwrap_or_default(),
+                            });
                             Ok::<_, Infallible>(response)
                         });
                         let io = ResponseSocket {
@@ -177,10 +210,6 @@ async fn serve<F, ReplyFuture>(
                             _ = builder.serve_connection(io, service) => (),
                             _ = sent_signal => (),
                         }
-                        if let Some(log) = &log {
-                            if !request_read.load(Ordering::Relaxed) { log.read_failed(); }
-                        }
-
                     });
                 }
                 Err(_) => {
@@ -194,11 +223,18 @@ async fn serve<F, ReplyFuture>(
     connections.shutdown().await;
 }
 
+struct Completion {
+    close: Option<CloseAfterResponseSent>,
+    log: Option<RequestLog>,
+    status: StatusCode,
+    protocol: ProtocolResult,
+}
+
 /// Observes the flush of a complete bounded response before the connection
 /// task closes the socket. A failed or interrupted write leaves no record.
 struct ResponseSocket<'a> {
     io: TokioIo<tokio::net::TcpStream>,
-    completion: &'a Mutex<Option<CloseAfterResponseSent>>,
+    completion: &'a Mutex<Option<Completion>>,
     sent: Option<oneshot::Sender<()>>,
     wrote_bytes: bool,
 }
@@ -234,10 +270,21 @@ impl hyper::rt::Write for ResponseSocket<'_> {
                 .lock()
                 .expect("HTTP response completion")
                 .take();
-            if let Some(completion) = completion {
-                (completion.0)();
-                if let Some(sent) = self.sent.take() {
-                    let _ = sent.send(());
+            if let Some(Completion {
+                close,
+                log,
+                status,
+                protocol,
+            }) = completion
+            {
+                if let Some(close) = close {
+                    (close.0)();
+                    if let Some(sent) = self.sent.take() {
+                        let _ = sent.send(());
+                    }
+                }
+                if let Some(log) = log {
+                    log.completed(status, protocol);
                 }
             }
         }

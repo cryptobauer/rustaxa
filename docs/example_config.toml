@@ -28,9 +28,9 @@ max_packets_queue_size = 100
 [[logging.configurations]]
 name = "standard"
 on = true
-verbosity = "ERROR"
-channels = [{ name = "SUMMARY", verbosity = "INFO" }]
+verbosity = "WARN"
+channels = [{ name = "rustaxa", verbosity = "INFO" }]
 
 [[logging.configurations.outputs]]
 type = "console"
-format = "%Channel% [%TimeStamp%] %SeverityStr%: %Message%"
+format = "compact"

@@ -60,7 +60,7 @@ impl MetricsService {
         network: Arc<ProductionNetworkHost>,
     ) -> io::Result<Self> {
         let registry = Arc::new(Metrics::default());
-        let listener = http::Listener::bind(address, 2, {
+        let listener = http::Listener::bind_service(address, 2, http::Service::Metrics, {
             let registry = Arc::clone(&registry);
             move |request, _| std::future::ready(scrape(Arc::clone(&registry), &request))
         })?;
@@ -73,6 +73,11 @@ impl MetricsService {
                 let query = owner.query_client();
                 let pending_finalization = Arc::clone(&pending_finalization);
                 move || {
+                    let _worker = http::Worker {
+                        service: http::Service::Metrics,
+                        transport: "http",
+                        name: "sampler",
+                    };
                     poll_metrics(
                         &query,
                         &network,
@@ -83,6 +88,7 @@ impl MetricsService {
                     );
                 }
             })?;
+        http::Service::Metrics.listener_ready("http", listener.address());
         Ok(Self {
             registry,
             pending_finalization,
@@ -90,6 +96,11 @@ impl MetricsService {
             wake: Some(wake),
             poller: Some(poller),
         })
+    }
+
+    /// Returns the bound metrics address.
+    pub fn address(&self) -> SocketAddr {
+        self.listener.address()
     }
 
     /// Shares the registry for native HTTP and WebSocket request metrics.

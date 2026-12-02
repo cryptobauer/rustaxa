@@ -7,7 +7,7 @@ mod process;
 mod services;
 
 use anyhow::{Context, Result, ensure};
-use rustaxa_config::{HostStartup, LogLevel, StartupVersion};
+use rustaxa_config::{HostStartup, StartupVersion};
 use rustaxa_execution::{ProductionApplication, production_owner::ProductionNodeKeys};
 use serde_json::json;
 use std::ffi::CString;
@@ -15,7 +15,7 @@ use std::io::{self, Write};
 use std::mem::MaybeUninit;
 use std::process::ExitCode;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const VERSION: StartupVersion = StartupVersion {
     schema_major: 1,
@@ -50,16 +50,19 @@ fn check_disk_space(path: &str) -> Result<()> {
             "Insufficient disk space at {path}"
         );
     } else {
-        eprintln!("Filesystem error: {}", io::Error::last_os_error());
+        tracing::warn!(target: "rustaxa::storage", event = "disk_space_check_failed",
+            error = %io::Error::last_os_error(), "Cannot check free disk space");
     }
     Ok(())
 }
 
 fn main() -> ExitCode {
     match run() {
-        Ok(()) => {
-            println!("Taraxa Node exited ...");
-            ExitCode::SUCCESS
+        Ok(status) => {
+            if status == ExitCode::SUCCESS {
+                println!("Taraxa Node exited ...");
+            }
+            status
         }
         Err(error) => {
             eprintln!("{error:#}");
@@ -68,7 +71,7 @@ fn main() -> ExitCode {
     }
 }
 
-fn run() -> Result<()> {
+fn run() -> Result<ExitCode> {
     let signals = process::StopSignals::block()?;
     let version = version_json();
     let threads = std::thread::available_parallelism()
@@ -83,78 +86,103 @@ fn run() -> Result<()> {
         })
     }?;
     if let Some(startup) = startup {
-        run_node(startup, &signals, &version)?;
+        return run_node(startup, &signals, &version);
     }
-    Ok(())
+    Ok(ExitCode::SUCCESS)
 }
 
 fn run_node(
     mut startup: Box<HostStartup>,
     signals: &process::StopSignals,
     version: &serde_json::Value,
+) -> Result<ExitCode> {
+    let reload = startup.take_logging_reload()?;
+    let mut log = logging::Logging::start(&startup.host_settings().logging, reload)?;
+    let result = run_logged_node(&mut startup, signals, version);
+    if let Err(error) = &result {
+        if tracing::event_enabled!(target: "rustaxa::validator", tracing::Level::ERROR) {
+            tracing::error!(target: "rustaxa::validator", event = "validator_failed",
+                error = %format_args!("{error:#}"), "Validator stopped with an error");
+        } else {
+            log.fatal_on_stderr("validator_failed", &format!("{error:#}"));
+        }
+    }
+    if let Err(error) = log.shutdown() {
+        log.fatal_on_stderr(
+            "log_shutdown_failed",
+            &format!("Cannot stop logging: {error:#}"),
+        );
+    }
+    Ok(if result.is_ok() {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    })
+}
+
+fn run_logged_node(
+    startup: &mut HostStartup,
+    signals: &process::StopSignals,
+    version: &serde_json::Value,
 ) -> Result<()> {
-    if signals.wait(Duration::ZERO)? {
+    if let Some(reason) = signals.wait(Duration::ZERO)? {
+        shutdown_started(reason);
+        shutdown_completed(reason, Instant::now());
         return Ok(());
     }
+    let started = Instant::now();
     check_disk_space(&startup.host_settings().data_path)?;
     let selected_keys = startup.take_node_keys()?;
     let identities = &startup.host_settings().wallets;
     let keys = Arc::new(ProductionNodeKeys::bind(identities, selected_keys)?);
-    let node = identities.first().context("No validator wallet")?.address;
+    for identity in identities {
+        tracing::debug!(target: "rustaxa::validator", event = "wallet_selected",
+            wallet_index = identity.wallet_index, node_public_key = %hex::encode(identity.node_public_key),
+            address = %hex::encode(identity.address), vrf_public_key = %hex::encode(identity.vrf_public_key),
+            "Selected validator wallet");
+    }
+    let phase_started = Instant::now();
     let owner = ProductionApplication::open_startup(*startup.take_production_startup()?)?;
-    if signals.wait(Duration::ZERO)? {
+    let restored_period = owner
+        .query_client()
+        .consensus_live_status()?
+        .finalized_chain_size;
+    startup_phase("restore", phase_started);
+    if let Some(reason) = signals.wait(Duration::ZERO)? {
+        let stopping = Instant::now();
+        shutdown_started(reason);
+        drop(owner);
+        shutdown_completed(reason, stopping);
         return Ok(());
     }
 
-    let reload = startup.take_logging_reload()?;
     let settings = startup.host_settings();
-    let mut log = logging::Logging::start(&settings.logging, reload, node)?;
-    let logger = log.writer();
-    let wallet_fields = |field: fn(&rustaxa_config::SigningIdentity) -> String| {
-        settings
-            .wallets
-            .iter()
-            .map(field)
-            .collect::<Vec<_>>()
-            .join(" ")
-    };
-    report_log_error(logger.write(
-        LogLevel::Silent,
-        "FULLND",
-        format_args!(
-            "Node public keys: [{} ]\nNode addresses: [{} ]\nNode VRF public keys: [{} ]",
-            wallet_fields(|wallet| hex::encode(wallet.node_public_key)),
-            wallet_fields(|wallet| hex::encode(wallet.address)),
-            wallet_fields(|wallet| hex::encode(wallet.vrf_public_key)),
-        ),
-    ));
-    let services = services::Services::start(&owner, settings, &keys, version)?;
-    let run_result = (|| {
-        report_log_error(services.log_start(settings, &logger));
-        if signals.wait(Duration::ZERO)? {
-            return Ok(());
-        }
-        run_consensus(&owner, &keys, &services, &logger, signals)
-    })();
-    let service_result = services.shutdown(&logger);
-    report_log_error(service_result);
-    report_log_error(log.write(LogLevel::Info, "SUMMARY", "Node stopped"));
-    report_log_error(log.shutdown());
-    run_result
+    let phase_started = Instant::now();
+    let services = services::Services::start(&owner, settings, &keys, version, restored_period)?;
+    startup_phase("bind_listeners", phase_started);
+    let ready = || services.report_ready(settings.chain_id, restored_period, started);
+    let (result, reason, stopping) = run_consensus(&owner, &keys, &services, signals, ready);
+    services.shutdown();
+    drop(owner);
+    shutdown_completed(reason, stopping);
+    result
 }
 
 fn run_consensus(
     owner: &ProductionApplication,
     keys: &ProductionNodeKeys,
     services: &services::Services,
-    logger: &logging::LogWriter,
     signals: &process::StopSignals,
-) -> Result<()> {
+    ready: impl FnOnce(),
+) -> (Result<()>, &'static str, Instant) {
     use rustaxa_consensus::{ConsensusObservationRequest, ConsensusRunReason};
 
     let process = process::Process::new();
-    report_log_error(logger.write(LogLevel::Info, "SUMMARY", "Node started ... "));
-    std::thread::scope(|scope| -> Result<()> {
+    let mut reason = "consensus_finished";
+    let mut stopping = Instant::now();
+    let mut announced_stop = false;
+    let result = std::thread::scope(|scope| -> Result<()> {
+        let phase_started = Instant::now();
         let worker = std::thread::Builder::new()
             .name("taraxa-consensus".into())
             .spawn_scoped(scope, || {
@@ -168,21 +196,45 @@ fn run_consensus(
                     &observer,
                 )
             })?;
+        let stop = StopWorkers {
+            process: &process,
+            services,
+        };
         let monitor_result = (|| -> Result<()> {
-            let _stop = StopWorkers {
-                process: &process,
-                services,
-            };
-            writeln!(io::stdout(), "Taraxa node started")?;
-            while !worker.is_finished() && !signals.wait(Duration::from_millis(20))? {
+            let mut on_ready = Some(ready);
+            loop {
+                if let Some(signal) = signals.wait(Duration::from_millis(20))? {
+                    reason = signal;
+                    break;
+                }
+                if worker.is_finished() {
+                    break;
+                }
                 ensure!(
                     services.host().is_running(),
                     "Native network worker stopped"
                 );
-                report_log_error(services.poll(logger));
+                if process.is_ready()
+                    && let Some(ready) = on_ready.take()
+                {
+                    startup_phase("start_consensus", phase_started);
+                    ready();
+                    writeln!(io::stdout(), "Taraxa node started")?;
+                }
+                services.poll();
             }
             Ok(())
         })();
+
+        if monitor_result.is_err() {
+            reason = "service_failed";
+        }
+        if reason != "consensus_finished" {
+            stopping = Instant::now();
+            shutdown_started(reason);
+            announced_stop = true;
+        }
+        drop(stop);
 
         let report = worker
             .join()
@@ -192,13 +244,30 @@ fn run_consensus(
         match report.reason {
             ConsensusRunReason::Stopped | ConsensusRunReason::Completed => Ok(()),
         }
-    })
+    });
+    if !announced_stop {
+        if result.is_err() {
+            reason = "consensus_failed";
+        }
+        stopping = Instant::now();
+        shutdown_started(reason);
+    }
+    (result, reason, stopping)
 }
 
-fn report_log_error(result: Result<()>) {
-    if let Err(error) = result {
-        eprintln!("Cannot write service log: {error:#}");
-    }
+fn startup_phase(phase: &'static str, started: Instant) {
+    tracing::debug!(target: "rustaxa::validator", event = "startup_phase_completed",
+        phase, elapsed_ms = started.elapsed().as_millis() as u64, "Startup phase completed");
+}
+
+fn shutdown_started(reason: &'static str) {
+    tracing::info!(target: "rustaxa::validator", event = "validator_shutdown_started",
+        reason, "Stopping validator");
+}
+
+fn shutdown_completed(reason: &'static str, started: Instant) {
+    tracing::info!(target: "rustaxa::validator", event = "validator_shutdown_completed",
+        reason, elapsed_ms = started.elapsed().as_millis() as u64, "Validator shutdown completed");
 }
 
 /// Wakes both timer waits and peer I/O before the supervisor joins consensus.

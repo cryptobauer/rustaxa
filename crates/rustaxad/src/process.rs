@@ -6,6 +6,7 @@ use rustaxa_consensus::{
 };
 use std::io;
 use std::mem::MaybeUninit;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Condvar, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -32,20 +33,23 @@ impl StopSignals {
         }
     }
 
-    /// Consumes a pending stop signal or returns false at the end of a bounded wait.
-    pub fn wait(&self, timeout: Duration) -> io::Result<bool> {
+    /// Returns the name of a pending stop signal, if one arrives before timeout.
+    pub fn wait(&self, timeout: Duration) -> io::Result<Option<&'static str>> {
         let timeout = libc::timespec {
             tv_sec: timeout.as_secs() as libc::time_t,
             tv_nsec: timeout.subsec_nanos().into(),
         };
         // SAFETY: the signal set and timeout are initialized and live for the call.
-        if unsafe { libc::sigtimedwait(&self.0, std::ptr::null_mut(), &timeout) } >= 0 {
-            return Ok(true);
-        }
-        let error = io::Error::last_os_error();
-        match error.raw_os_error() {
-            Some(libc::EAGAIN | libc::EINTR) => Ok(false),
-            _ => Err(error),
+        match unsafe { libc::sigtimedwait(&self.0, std::ptr::null_mut(), &timeout) } {
+            libc::SIGINT => Ok(Some("sigint")),
+            libc::SIGTERM => Ok(Some("sigterm")),
+            _ => {
+                let error = io::Error::last_os_error();
+                match error.raw_os_error() {
+                    Some(libc::EAGAIN | libc::EINTR) => Ok(None),
+                    _ => Err(error),
+                }
+            }
         }
     }
 }
@@ -55,6 +59,7 @@ pub struct Process {
     started: Instant,
     stopped: Mutex<bool>,
     wake: Condvar,
+    ready: AtomicBool,
 }
 
 impl Process {
@@ -63,7 +68,12 @@ impl Process {
             started: Instant::now(),
             stopped: Mutex::new(false),
             wake: Condvar::new(),
+            ready: AtomicBool::new(false),
         }
+    }
+
+    pub fn is_ready(&self) -> bool {
+        self.ready.load(Ordering::Acquire)
     }
 
     /// Cancels existing and subsequent waits.
@@ -105,5 +115,9 @@ impl ConsensusProcessPort for Process {
 
     fn stop_requested(&self, _generation: u64) -> bool {
         *self.stopped.lock().expect("consensus stop state")
+    }
+
+    fn startup_complete(&self) {
+        self.ready.store(true, Ordering::Release);
     }
 }
