@@ -160,7 +160,10 @@ fn openethereum_gas_quote<R: ConcreteExecutionRead, B: BlockHashRead>(
     ))
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "Opcode tracing needs both interpreter state and frame context."
+)]
 pub(super) fn observe_openethereum_step<R: ConcreteExecutionRead, B: BlockHashRead>(
     observer: &mut dyn ExecutionTraceObserver,
     host: &mut JournalHost<'_, R, B>,

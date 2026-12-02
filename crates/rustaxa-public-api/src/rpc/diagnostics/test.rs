@@ -282,6 +282,11 @@ fn parse_word(digits: &str, radix: u32, negative: bool) -> Result<U256, Error> {
     })
 }
 
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "The legacy JSON reader truncates nonnegative reals after checking the u64 range."
+)]
 fn unsigned(value: &Value) -> Result<u64, Error> {
     match value {
         Value::Null => Ok(0),

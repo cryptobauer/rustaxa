@@ -156,7 +156,10 @@ impl FinalChain {
     /// The caller must qualify the checkpoint source and epoch/generation with
     /// its concrete owner. These integers alone do not prove owner authority.
     /// The caller must also recheck the full context before using any result.
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "The probe takes the historical basis and the full execution context."
+    )]
     pub fn begin_native_execution_probe(
         &self,
         request_id: [u8; 32],

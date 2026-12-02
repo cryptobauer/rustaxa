@@ -28,7 +28,10 @@ use rustaxa_types::concrete_state::execution::ConcreteExecutionRead;
 /// The caller supplies admitted gas, the selected rules and the pending journal.
 /// Code failures return a settled transaction result. A driver error requires
 /// the caller to discard the pending journal.
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "The admitted creation uses separate state, block, trace, and native execution inputs."
+)]
 pub(crate) fn execute_admitted_create<
     R: ConcreteExecutionRead,
     B: BlockHashRead,
@@ -179,7 +182,10 @@ pub(crate) fn execute_admitted_create<
 /// The caller supplies admitted gas, the selected rules and the pending journal.
 /// Code failures return a settled transaction result. A driver error requires
 /// the caller to discard the pending journal.
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "The admitted call uses separate state, block, trace, and native execution inputs."
+)]
 pub(crate) fn execute_admitted_call<
     R: ConcreteExecutionRead,
     B: BlockHashRead,

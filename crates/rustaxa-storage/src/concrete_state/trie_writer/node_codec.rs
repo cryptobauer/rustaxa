@@ -47,13 +47,13 @@ fn decode_node<S: TrieWriteStore>(
     match rlp.item_count().map_err(corrupt)? {
         16 => {
             let mut children = empty_children();
-            for (index, child) in children.iter_mut().enumerate() {
+            for (nibble, child) in (0_u8..).zip(&mut children) {
                 let mut child_prefix = prefix.to_vec();
-                child_prefix.push(index as u8);
+                child_prefix.push(nibble);
                 *child = decode_node(
                     store,
                     schema,
-                    rlp.at(index).map_err(corrupt)?.as_raw(),
+                    rlp.at(usize::from(nibble)).map_err(corrupt)?.as_raw(),
                     &child_prefix,
                 )?;
             }

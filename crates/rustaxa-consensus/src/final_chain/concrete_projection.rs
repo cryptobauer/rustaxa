@@ -35,7 +35,10 @@ impl FinalChain {
         )
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "The projection uses the historical basis and the verified execution output."
+    )]
     pub(crate) fn external_evm_concrete_projection_with_basis(
         &self,
         identity: FinalChainProjectionIdentity,

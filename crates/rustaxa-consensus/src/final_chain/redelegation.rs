@@ -18,7 +18,10 @@ impl FinalChain {
     /// The original loaded node is additionally restored for the exact bounded
     /// source-current full/new or full/existing profiles selected by the shared
     /// eligibility helpers. Other distinct-validator histories retain their policy.
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "Redelegation needs separate validator identities and the current execution state."
+    )]
     pub(super) fn apply_dpos_redelegate(
         &self,
         snapshot: &mut DposSnapshot,

@@ -4,6 +4,12 @@
 //! (42197415102b7a20be42e4fe919f024b81ceb55b). The Taraxa ping has a
 //! chain ID between the protocol version and the source endpoint.
 
+#![deny(
+    clippy::cast_possible_truncation,
+    clippy::cast_possible_wrap,
+    clippy::cast_sign_loss
+)]
+
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
 use alloy_primitives::{B256, keccak256};
@@ -217,7 +223,8 @@ fn sign(kind: u8, body: &[u8], secret: &SecretKey) -> (Vec<u8>, B256) {
         .sign_ecdsa_recoverable(&digest, secret)
         .serialize_compact();
     packet[HASH_END..SIGNATURE_END].copy_from_slice(&signature);
-    packet[SIGNATURE_END] = i32::from(recovery_id) as u8;
+    packet[SIGNATURE_END] =
+        u8::try_from(i32::from(recovery_id)).expect("recovery ID fits two bits");
 
     let hash = keccak256(&packet[HASH_END..]);
     packet[..HASH_END].copy_from_slice(hash.as_slice());

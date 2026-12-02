@@ -27,7 +27,10 @@ use revm::primitives::{Address, Bytes, U256};
 use rustaxa_types::FinalChainGas;
 use rustaxa_types::concrete_state::execution::ConcreteExecutionRead;
 
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "Frame admission uses the journal, parent context, call input, and native classifier."
+)]
 pub(super) fn prepare_call_frame<R: ConcreteExecutionRead, N: NativeAddressClassifier>(
     journal: &mut ExecutionJournal<R>,
     native_addresses: &N,

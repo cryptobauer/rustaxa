@@ -3,7 +3,10 @@
 use super::*;
 
 impl ConsensusApplicationRuntime {
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "Waiting uses independent runtime deadlines and process signals."
+    )]
     pub(super) fn wait_for_runtime_action<P: ConsensusProcessPort>(
         &self,
         action: PbftManagerRuntimeAction,

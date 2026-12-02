@@ -135,7 +135,10 @@ struct OwnedStructuredResult {
 /// supports only the default structured mode; it does not route native calls,
 /// implement OpenEthereum modes, open historical storage, or replay bytecode to
 /// infer missing facts.
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "Trace replay needs independent historical state, block context, and transaction inputs."
+)]
 pub fn run_structured_trace<
     R: ConcreteStateRead + ?Sized,
     B: BlockHashRead,
@@ -231,7 +234,10 @@ fn preceding_state(
     Ok(state)
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "Replay shares the frame inputs with traced execution."
+)]
 fn execute_untraced<R: ConcreteExecutionRead, B: BlockHashRead, N: NativeAddressClassifier>(
     journal: &mut ExecutionJournal<R>,
     block_hashes: &B,
@@ -264,7 +270,10 @@ fn execute_untraced<R: ConcreteExecutionRead, B: BlockHashRead, N: NativeAddress
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "Tracing adds an observer to the normal frame inputs."
+)]
 fn execute_traced<R: ConcreteExecutionRead, B: BlockHashRead, N: NativeAddressClassifier>(
     journal: &mut ExecutionJournal<R>,
     block_hashes: &B,

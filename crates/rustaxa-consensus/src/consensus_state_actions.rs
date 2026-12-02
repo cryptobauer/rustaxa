@@ -216,7 +216,10 @@ fn compose_state_action(
     })
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "Vote composition checks the target, timing, and delegation inputs together."
+)]
 fn compose_vote_task(
     service: &PbftService,
     final_chain: &FinalChain,

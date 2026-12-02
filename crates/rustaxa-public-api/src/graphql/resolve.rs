@@ -12,7 +12,7 @@ mod transaction;
 
 use super::{MaxPeerChainSize, SubmitTransaction};
 
-const RANGE_LIMIT: u64 = 100;
+const RANGE_LIMIT: i64 = 100;
 type FieldResult = Result<Option<FieldValue<'static>>>;
 
 pub(super) fn field(
@@ -69,7 +69,7 @@ fn query_field(context: &ResolverContext<'_>, name: &str, chain_id: u64) -> Fiel
         }
         "account" => account::object(
             fixed_hex(context.args.try_get("address")?.string()?)?,
-            optional_long(context, "block")?.map(|number| number as u64),
+            optional_long(context, "block")?.map(i64::cast_unsigned),
         ),
         "gasPrice" => scalar(quantity(
             &read(query.transaction_pool_status())?.gas_price_bid,

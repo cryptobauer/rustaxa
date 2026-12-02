@@ -112,7 +112,6 @@ pub(super) enum DposContractError {
 
 impl DposContractError {
     /// Renders the byte-for-byte legacy Go error text for direct call results.
-    #[allow(dead_code)]
     pub(super) fn legacy_message(&self) -> String {
         match self {
             Self::NonExistentValidator => "Validator does not exist".to_owned(),

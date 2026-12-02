@@ -32,7 +32,10 @@ use revm::primitives::hardfork::SpecId;
 use revm::primitives::{Address, Bytes, U256};
 use rustaxa_types::concrete_state::execution::ConcreteExecutionRead;
 
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "Keep the interpreter state and its execution ports explicit for each frame."
+)]
 pub(super) fn run_revm<R: ConcreteExecutionRead, B: BlockHashRead, N: NativeAddressClassifier>(
     journal: &mut ExecutionJournal<R>,
     block_hashes: &B,
@@ -277,7 +280,10 @@ pub(super) fn run_revm<R: ConcreteExecutionRead, B: BlockHashRead, N: NativeAddr
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "The interpreter step uses the live frame state and optional trace sinks."
+)]
 fn run_until_action<R: ConcreteExecutionRead, B: BlockHashRead>(
     interpreter: &mut Interpreter<EthInterpreter>,
     memory: &mut crate::borrowed_memory::FrameMemory,

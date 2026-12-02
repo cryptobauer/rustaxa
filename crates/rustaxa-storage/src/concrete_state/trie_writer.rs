@@ -5,6 +5,12 @@
 //! 16-child physical encoding and 17-child canonical hash encoding. Values are
 //! supplied separately because Taraxa versions them outside trie nodes.
 
+#![deny(
+    clippy::cast_possible_truncation,
+    clippy::cast_possible_wrap,
+    clippy::cast_sign_loss
+)]
+
 use rlp::{Rlp, RlpStream};
 use rustaxa_types::concrete_state::ConcreteReadError;
 
@@ -354,22 +360,23 @@ fn delete<S: TrieWriteStore>(
             }
             let only = present[0];
             let mut child = std::mem::replace(&mut children[only], Node::Empty);
+            let nibble = u8::try_from(only).expect("trie branch has 16 children");
             if let Node::Hash(hash) = child {
                 let mut only_prefix = prefix.to_vec();
-                only_prefix.push(only as u8);
+                only_prefix.push(nibble);
                 child = resolve_hash(store, node_column, schema, hash, &only_prefix)?;
             }
             let result = match child {
                 Node::Leaf { part, value } => Node::Leaf {
-                    part: [vec![only as u8], part].concat(),
+                    part: [vec![nibble], part].concat(),
                     value,
                 },
                 Node::Extension { part, child } => Node::Extension {
-                    part: [vec![only as u8], part].concat(),
+                    part: [vec![nibble], part].concat(),
                     child,
                 },
                 child => Node::Extension {
-                    part: vec![only as u8],
+                    part: vec![nibble],
                     child: Box::new(child),
                 },
             };

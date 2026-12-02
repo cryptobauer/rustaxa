@@ -29,7 +29,10 @@ pub struct FinalChainFinishedNativeTransition {
 }
 
 impl FinalChainPreparedNativeSession {
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "The transition records distinct outputs from the same captured session."
+    )]
     pub(in crate::final_chain) fn from_captured_session(
         mut session: FinalChainNativeSession<'_>,
         owner: &Arc<FinalChain>,

@@ -1,0 +1,21 @@
+#!/bin/sh
+set -eu
+
+if [ "$#" -ne 1 ] || [ "$1" != report ]; then
+    printf '%s\n' 'Usage: check-rust-dependencies report' >&2
+    exit 2
+fi
+
+required_version=0.22.2
+if ! installed_version=$(cargo-deny --version 2>/dev/null) ||
+    [ "$installed_version" != "cargo-deny $required_version" ]; then
+    printf 'Cargo Deny %s is required. Install it with:\n' "$required_version" >&2
+    printf '  cargo install --locked cargo-deny --version %s\n' "$required_version" >&2
+    exit 1
+fi
+
+repo_dir=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+cd "$repo_dir"
+
+exec cargo-deny --locked --format json --config deny.toml \
+    check --show-stats advisories sources

@@ -7,7 +7,10 @@ impl BoundConsensusApplication {
     /// the graph before the first write. Only a qualified live successor can
     /// reactivate it. No host callback is used.
     #[doc(hidden)]
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "Publication checks the certificate, prepared state, and current owner together."
+    )]
     pub fn publish_verified_transition(
         &self,
         authority: &ProductionOwnerPublicationAuthority,

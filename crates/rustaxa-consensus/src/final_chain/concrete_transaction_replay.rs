@@ -8,7 +8,10 @@ impl FinalChain {
     ///
     /// Keeps one set of delayed eligibility and slashing snapshots across the
     /// transaction loop and returns the account and DPoS state after the effects.
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "Replay combines the historical state with separate transaction and block inputs."
+    )]
     pub(super) fn replay_concrete_transaction_effects(
         &self,
         identity: &FinalChainProjectionIdentity,

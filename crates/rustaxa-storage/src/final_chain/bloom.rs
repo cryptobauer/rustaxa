@@ -1,5 +1,11 @@
 //! Legacy FinalChain log bloom encoding and batch updates.
 
+#![deny(
+    clippy::cast_possible_truncation,
+    clippy::cast_possible_wrap,
+    clippy::cast_sign_loss
+)]
+
 use super::*;
 
 /// Number of bloom entries stored in one legacy FinalChain bloom-index chunk.
@@ -90,7 +96,8 @@ impl<D: DbReader + DbWriter> FinalChainRepository<D> {
             let chunk_id = final_chain_log_bloom_chunk_id(level, chunk_index)?;
             let raw = self.log_blooms_chunk_raw(chunk_id)?;
             let mut chunk = decode_final_chain_log_bloom_chunk(raw.as_deref())?;
-            let slot = (index % FINAL_CHAIN_BLOOM_INDEX_SIZE as u64) as usize;
+            let slot = usize::try_from(index % FINAL_CHAIN_BLOOM_INDEX_SIZE as u64)
+                .expect("bloom slot is smaller than the chunk size");
             for (stored, added) in chunk[slot].as_mut().iter_mut().zip(update.bloom.as_ref()) {
                 *stored |= *added;
             }

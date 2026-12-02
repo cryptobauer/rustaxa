@@ -1,0 +1,130 @@
+#!/usr/bin/env python3
+"""Check PIE, full RELRO, and a non-executable stack in Linux release binaries."""
+
+import argparse
+import json
+import os
+from pathlib import Path
+import shutil
+import stat
+import subprocess
+import sys
+
+
+def hardening_failures(output):
+    rows = [line.split() for line in output.splitlines() if line.strip()]
+    is_dynamic = any(row[:2] == ["Type:", "DYN"] for row in rows)
+    flags = {"(FLAGS)": set(), "(FLAGS_1)": set()}
+    bind_now = False
+    for row in rows:
+        if len(row) >= 2 and row[0].startswith("0x"):
+            tag = row[1]
+            if tag in flags:
+                flags[tag].update(row[2:])
+            if tag == "(BIND_NOW)":
+                bind_now = True
+
+    if not is_dynamic or "PIE" not in flags["(FLAGS_1)"]:
+        yield "PIE requires ELF type DYN and the PIE flag"
+    if not any(row[0] == "GNU_RELRO" for row in rows):
+        yield "Full RELRO requires a GNU_RELRO program header"
+    if not (bind_now or "BIND_NOW" in flags["(FLAGS)"] or "NOW" in flags["(FLAGS_1)"]):
+        yield "Full RELRO requires immediate binding (BIND_NOW or NOW)"
+
+    stack_headers = [row for row in rows if row[0] == "GNU_STACK"]
+    if not stack_headers:
+        yield "A non-executable stack requires a GNU_STACK program header"
+    # The flags follow five numeric fields and precede the alignment field.
+    elif any("E" in "".join(row[6:-1]) for row in stack_headers):
+        yield "The GNU_STACK program header enables stack execution"
+
+
+def check_binary(readelf, role, path):
+    label = f"{role} ({path})"
+    try:
+        mode = path.stat().st_mode
+    except FileNotFoundError:
+        print(f"{label}: File does not exist", file=sys.stderr)
+        return False
+    if not stat.S_ISREG(mode):
+        print(f"{label}: Expected a regular file", file=sys.stderr)
+        return False
+
+    result = subprocess.run(
+        [readelf, "-h", "-l", "-d", "-W", "--", str(path.absolute())],
+        capture_output=True,
+        text=True,
+        errors="replace",
+        env={**os.environ, "LC_ALL": "C"},
+    )
+    if result.returncode != 0 or result.stderr:
+        detail = result.stderr.strip() or f"readelf exited with status {result.returncode}"
+        print(f"{label}: Cannot inspect the ELF file. {detail}", file=sys.stderr)
+        return False
+    # For an archive, readelf lists the members before their ELF headers.
+    if not result.stdout.startswith("ELF Header:\n"):
+        print(f"{label}: Expected one ELF executable", file=sys.stderr)
+        return False
+
+    failures = list(hardening_failures(result.stdout))
+    for failure in failures:
+        print(f"{label}: {failure}", file=sys.stderr)
+    if not failures:
+        print(f"{label}: PIE, full RELRO, and a non-executable stack verified")
+    return not failures
+
+
+def build_binary(package, binary):
+    result = subprocess.run(
+        [
+            "cargo", "build", "--locked", "--release", "--package", package,
+            "--bin", binary, "--message-format=json-render-diagnostics",
+        ],
+        stdout=subprocess.PIPE,
+        text=True,
+        check=True,
+    )
+    paths = set()
+    for line in result.stdout.splitlines():
+        artifact = json.loads(line)
+        if (
+            artifact["reason"] == "compiler-artifact"
+            and artifact["target"]["name"] == binary
+            and "bin" in artifact["target"]["kind"]
+            and artifact.get("executable")
+        ):
+            paths.add(Path(artifact["executable"]))
+    if len(paths) != 1:
+        raise ValueError(f"Expected one release executable for {binary}, found {len(paths)}")
+    return paths.pop()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--build", action="store_true", help="Build and check both release binaries")
+    parser.add_argument("validator", type=Path, nargs="?")
+    parser.add_argument("bootnode", type=Path, nargs="?")
+    args = parser.parse_args()
+    if args.build and (args.validator is not None or args.bootnode is not None):
+        parser.error("Pass either --build or both binary paths")
+    if not args.build and (args.validator is None or args.bootnode is None):
+        parser.error("Pass either --build or both binary paths")
+
+    readelf = shutil.which("readelf")
+    if readelf is None:
+        parser.exit(1, "Cannot check release hardening. Install GNU readelf (binutils).\n")
+
+    try:
+        validator = build_binary("rustaxad", "rustaxad") if args.build else args.validator
+        bootnode = build_binary("rustaxa-bootnode", "taraxa-bootnode") if args.build else args.bootnode
+        validator_ok = check_binary(readelf, "Validator", validator)
+        bootnode_ok = check_binary(readelf, "Bootnode", bootnode)
+    except subprocess.CalledProcessError as error:
+        return error.returncode
+    except (OSError, ValueError) as error:
+        parser.exit(1, f"Cannot check release hardening. {error}\n")
+    return int(not (validator_ok and bootnode_ok))
+
+
+if __name__ == "__main__":
+    sys.exit(main())

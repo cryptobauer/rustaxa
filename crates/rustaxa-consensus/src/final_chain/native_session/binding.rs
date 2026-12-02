@@ -342,7 +342,10 @@ impl FinalChain {
         )
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "The session binds separate historical states and transition inputs."
+    )]
     pub(super) fn native_session_from_states(
         &self,
         request_id: Option<[u8; 32]>,

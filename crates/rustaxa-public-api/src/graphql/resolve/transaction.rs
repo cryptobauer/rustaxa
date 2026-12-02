@@ -95,7 +95,7 @@ impl Transaction {
             Ok(raw_v
                 .checked_sub(offset)
                 .ok_or_else(|| Error::new("Invalid transaction recovery ID"))?
-                .low_u32() as u8)
+                .byte(0))
         }
     }
 }

@@ -3,7 +3,10 @@
 use super::*;
 
 impl ConsensusApplicationRuntime {
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "Packing uses the current attempt, transactions, and the proposer ports."
+    )]
     pub(super) fn pack_dag_proposal<'a, P, T, E>(
         &self,
         generation: u64,

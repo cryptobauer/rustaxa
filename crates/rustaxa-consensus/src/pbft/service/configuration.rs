@@ -74,7 +74,10 @@ impl PbftServiceConfig {
     /// are checked before construction. Overflow returns a stable field-specific
     /// startup error and no partial configuration; all remaining inputs are
     /// preserved exactly in the returned PBFT and synced-processing policies.
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "The constructor receives the separate runtime PBFT timing and sync settings."
+    )]
     pub fn from_runtime_values(
         genesis_lambda_ms: u64,
         cacti_lambda_max_ms: u64,

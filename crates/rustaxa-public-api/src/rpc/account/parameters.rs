@@ -71,7 +71,7 @@ fn real_string(value: f64) -> String {
     let (mantissa, exponent) = scientific.split_once('e').unwrap();
     let exponent: i32 = exponent.parse().unwrap();
     if (-4..17).contains(&exponent) {
-        let precision = (16 - exponent) as usize;
+        let precision = usize::try_from(16 - exponent).expect("precision is between 0 and 20");
         let fixed = format!("{value:.precision$}");
         if precision == 0 {
             return format!("{fixed}.0");
@@ -166,7 +166,7 @@ fn decode_hex<const N: usize>(digits: &[u8]) -> Option<[u8; N]> {
     let mut output = &mut bytes[start..];
     let mut pairs = digits;
     if digits.len() % 2 == 1 {
-        output[0] = char::from(digits[0]).to_digit(16)? as u8;
+        hex::decode_to_slice([b'0', digits[0]], &mut output[..1]).ok()?;
         output = &mut output[1..];
         pairs = &digits[1..];
     }

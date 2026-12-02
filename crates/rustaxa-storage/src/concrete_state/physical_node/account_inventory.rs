@@ -142,11 +142,11 @@ impl<S: PhysicalTrieStore, F: Fn([u8; 32]) -> [u8; 32] + Copy> AccountInventoryC
             return Err(corrupt("physical branch extends past a complete key").into());
         }
         let mut stream = RlpStream::new_list(17);
-        for index in 0..16 {
+        for nibble in 0_u8..16 {
             let mut child_prefix = prefix.to_vec();
-            child_prefix.push(index as u8);
+            child_prefix.push(nibble);
             let child = self.child(
-                rlp.at(index).map_err(corrupt)?.as_raw(),
+                rlp.at(usize::from(nibble)).map_err(corrupt)?.as_raw(),
                 &child_prefix,
                 depth + 1,
             )?;

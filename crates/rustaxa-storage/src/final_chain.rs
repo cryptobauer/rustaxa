@@ -404,7 +404,10 @@ impl<D: DbReader + DbWriter> FinalChainRepository<D> {
     /// storage batch so conformance setup no longer needs a CXX-visible generic
     /// batch registry. It is intentionally narrow: production FinalChain
     /// publication should continue using typed block-publication writers.
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "The conformance lookup rows are written in one batch."
+    )]
     pub fn write_conformance_lookup_rows(
         &self,
         meta_key: u32,

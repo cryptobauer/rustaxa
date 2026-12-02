@@ -55,7 +55,10 @@ impl ConsensusNetworkApi {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "Sync enqueue checks packet effects against the peer and the current sync state."
+    )]
     pub(super) fn enqueue_pbft_sync_egress_effects<P>(
         &mut self,
         request: NetworkGetPbftSyncRequest<P>,

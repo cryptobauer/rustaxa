@@ -121,7 +121,7 @@ pub(super) fn dag_hash(text: &str) -> Result<[u8; 32], Error> {
     let mut result = [0; 32];
     match digits.len() {
         63 => {
-            result[0] = char::from(digits[0]).to_digit(16).unwrap() as u8;
+            hex::decode_to_slice([b'0', digits[0]], &mut result[..1]).map_err(invalid_params)?;
             hex::decode_to_slice(&digits[1..], &mut result[1..]).map_err(invalid_params)?;
         }
         64 => hex::decode_to_slice(digits, &mut result).map_err(invalid_params)?,

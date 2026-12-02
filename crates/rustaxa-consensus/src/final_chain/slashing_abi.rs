@@ -11,7 +11,6 @@ pub(super) fn selector_hex(selector: [u8; 4]) -> String {
 }
 
 /// Formats a twenty-byte address without a `0x` prefix.
-#[allow(dead_code)]
 pub(super) fn address_hex(address: &[u8; 20]) -> String {
     address
         .iter()

@@ -52,7 +52,7 @@ pub(in crate::rpc) fn bytes(text: &str) -> Result<Vec<u8>, Error> {
     let mut result = vec![0; digits.len().div_ceil(2)];
     let mut output = result.as_mut_slice();
     if !digits.len().is_multiple_of(2) {
-        output[0] = char::from(digits[0]).to_digit(16).ok_or_else(invalid)? as u8;
+        hex::decode_to_slice([b'0', digits[0]], &mut output[..1]).map_err(|_| invalid())?;
         output = &mut output[1..];
         digits = &digits[1..];
     }

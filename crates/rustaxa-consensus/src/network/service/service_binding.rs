@@ -11,7 +11,10 @@ impl ConsensusNetworkService {
     /// nonzero; light-node history is interpreted only when `is_light_node` is
     /// true. The sibling handles must come from the same restoration graph;
     /// clones then observe their shared native state.
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "The network service binds independent service ports at startup."
+    )]
     pub(crate) fn new(
         pillar: PillarChainService,
         verified_votes: PbftVerifiedVotesService,

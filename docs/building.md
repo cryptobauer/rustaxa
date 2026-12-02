@@ -8,7 +8,7 @@ Install the native build tools for RocksDB, bindgen, and GMP. Install rustup bef
 
 ```sh
 sudo apt-get update
-sudo apt-get install build-essential clang-18 cmake libclang-18-dev m4 pkg-config
+sudo apt-get install binutils build-essential clang-18 cmake libclang-18-dev m4 pkg-config python3
 ```
 
 ## Release executables
@@ -20,6 +20,8 @@ cargo build --locked --release -p rustaxa-bootnode
 target/release/taraxa-bootnode --version
 ```
 
+Run `just check-release` to build both Linux release executables and verify that they are position-independent, use full RELRO, and have a non-executable stack. To check binaries from a packaging build, pass their paths to `scripts/check-release-hardening` in validator and bootnode order.
+
 Release builds check integer overflow in workspace crates. Use explicit wrapping operations for arithmetic that must wrap.
 
 The validator runs the chain. The bootnode provides peer discovery. To start a validator, follow the [operator quickstart](quickstart_guide.md).
@@ -28,7 +30,9 @@ The validator runs the chain. The bootnode provides peer discovery. To start a v
 
 Install [just](https://just.systems/man/en/installation.html) for the build and check recipes and the Git pre-commit hook. Run `just --list` to see the available recipes.
 
-`just check` checks formatting, runs Clippy for all workspace targets, builds the Rustdoc documentation, and runs the workspace tests. Clippy checks both the default feature set and all features. Rustdoc and the tests use all features. The workspace manifest sets the lint levels. To test a single crate first, use its Cargo package name in the focused command.
+`just check` checks formatting, runs Clippy, builds the Rustdoc documentation, and runs the workspace tests. Clippy checks production libraries and binaries with the default features. It also checks all targets with the default features and with all features. Rustdoc and the tests use all features. The workspace manifest sets the lint levels. To test a single crate first, use its Cargo package name in the focused command.
+
+Cargo treats lint warnings in local packages as errors. This applies to workspace crates and vendored path dependencies, including when you run Cargo directly.
 
 ```sh
 cargo test --locked -p rustaxa-network
@@ -42,3 +46,14 @@ cargo test --locked -p rustaxa-vdf --test vrf-draft03
 ```
 
 Use the [Validator black-box tests](../crates/rustaxa-blackbox/README.md) for public node behavior and the [release qualification guide](evm_cutover_validation.md) for execution and restart changes. Branch and commit conventions are in the [repository guidelines](../AGENTS.md).
+
+## Dependency audit
+
+Install Cargo Deny 0.22.2, then run the report from the repository root.
+
+```sh
+cargo install cargo-deny --locked --version 0.22.2
+just audit-dependencies
+```
+
+The report checks the locked dependency graph for RustSec advisories and approved sources. It returns Cargo Deny's exit status. To save the JSON report, run `scripts/check-rust-dependencies report 2> dependency-audit.jsonl`. Review the report separately from `just check`.

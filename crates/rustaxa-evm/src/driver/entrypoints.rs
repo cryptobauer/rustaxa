@@ -58,7 +58,10 @@ pub fn execute_top_level_call<
 /// facts for gas-admission failures or nested CALL/CREATE opcodes whose reference
 /// cost boundary is not yet witnessed. The caller must discard the journal and
 /// collector after such an error.
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "Keep the call inputs and trace observer explicit at the execution boundary."
+)]
 pub fn execute_top_level_call_with_trace<
     R: ConcreteExecutionRead,
     B: BlockHashRead,
@@ -98,7 +101,10 @@ pub fn execute_top_level_call_with_trace<
 /// between consensus and reviewed stateless addresses is an integrity error.
 /// The caller owns one [`PeriodConsensusSequence`] for the pending period and must
 /// discard the journal, port and sequence together after any returned error.
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "Keep the call inputs and native dispatch ports explicit at the execution boundary."
+)]
 pub fn execute_top_level_call_with_native<
     R: ConcreteExecutionRead,
     B: BlockHashRead,
@@ -140,7 +146,10 @@ pub fn execute_top_level_call_with_native<
 /// The caller supplies exact bytes from its authenticated system plan. Shape,
 /// fixed sender, zero price/value, gas limit and decoded facts are checked before
 /// journal access. This entry grants no authority to select a bridge or method.
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "System calls require independent state, native dispatch, block, and message inputs."
+)]
 pub fn execute_top_level_system_call_with_native<
     R: ConcreteExecutionRead,
     B: BlockHashRead,
@@ -217,7 +226,10 @@ pub fn execute_top_level_create<
 /// depth and exact opcode rows. Nested CALL/CREATE opcode tracing and
 /// gas-admission failures remain explicit unsupported trace facts under the same
 /// discard requirement as [`execute_top_level_call_with_trace`].
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "Keep the creation inputs and trace observer explicit at the execution boundary."
+)]
 pub fn execute_top_level_create_with_trace<
     R: ConcreteExecutionRead,
     B: BlockHashRead,
@@ -252,7 +264,10 @@ pub fn execute_top_level_create_with_trace<
 /// [`execute_top_level_call_with_native`]. CREATE itself is ordinary; this port
 /// and reviewed helpers at addresses 1–9 are available to CALL-family actions
 /// yielded by its initcode descendants.
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "Keep the creation inputs and native dispatch ports explicit at the execution boundary."
+)]
 pub fn execute_top_level_create_with_native<
     R: ConcreteExecutionRead,
     B: BlockHashRead,
@@ -295,7 +310,10 @@ enum RootKind<'a> {
     System(&'a [u8]),
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "The root frame uses the execution state, block context, and independent execution ports."
+)]
 fn execute_root<R: ConcreteExecutionRead, B: BlockHashRead, N: NativeAddressClassifier>(
     journal: &mut ExecutionJournal<R>,
     block_hashes: &B,

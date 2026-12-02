@@ -6,6 +6,12 @@
 //! root. Hashed sibling subtrees remain unopened; embedded siblings are decoded
 //! because their canonical bytes contribute directly to an ancestor hash.
 
+#![deny(
+    clippy::cast_possible_truncation,
+    clippy::cast_possible_wrap,
+    clippy::cast_sign_loss
+)]
+
 use rlp::{Rlp, RlpStream};
 use rustaxa_types::FinalChainBlockNumber;
 use rustaxa_types::concrete_state::{ConcreteReadError, ConcreteStateIdentity};
@@ -222,16 +228,16 @@ impl<S: PhysicalTrieStore, F: Fn([u8; 32]) -> [u8; 32] + Copy> Context<'_, S, F>
         if prefix.len() >= 64 {
             return Err(corrupt("physical branch extends past a complete key"));
         }
-        let selected = follows_target.then(|| self.target[prefix.len()] as usize);
+        let selected = follows_target.then(|| self.target[prefix.len()]);
         let mut children: [Option<VerifiedNode>; 16] = std::array::from_fn(|_| None);
         let mut proof = None;
-        for (index, slot) in children.iter_mut().enumerate() {
+        for (nibble, slot) in (0_u8..).zip(&mut children) {
             let mut child_prefix = [0_u8; 64];
             child_prefix[..prefix.len()].copy_from_slice(prefix);
-            child_prefix[prefix.len()] = index as u8;
-            let child_follows = selected == Some(index);
+            child_prefix[prefix.len()] = nibble;
+            let child_follows = selected == Some(nibble);
             let mut child = self.child(
-                rlp.at(index).map_err(corrupt)?.as_raw(),
+                rlp.at(usize::from(nibble)).map_err(corrupt)?.as_raw(),
                 &child_prefix[..prefix.len() + 1],
                 child_follows,
                 depth + 1,
