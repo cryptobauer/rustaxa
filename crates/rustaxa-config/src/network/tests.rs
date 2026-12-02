@@ -4,7 +4,7 @@ use crate::node_settings::NodeSettings;
 use std::{fs, path::Path};
 
 const FIXTURE: &str =
-    include_str!("../../../../tests/py/fixtures/node_configuration/qualified_devnet.toml");
+    include_str!("../../../../tests/fixtures/node_configuration/qualified_devnet.toml");
 
 fn resolve(input: &str, cli: &[&str], threads: u32) -> Result<NetworkSettings> {
     let directory = tempfile::tempdir()?;

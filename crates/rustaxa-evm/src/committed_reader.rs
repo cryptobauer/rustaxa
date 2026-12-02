@@ -28,6 +28,14 @@ impl<R: ConcreteStateRead + ?Sized> ConcreteStateRead for BorrowedCommitted<'_, 
         self.0.storage(address, key)
     }
 
+    fn evm_storage(
+        &self,
+        address: [u8; 20],
+        key: ConcreteStorageKey,
+    ) -> Result<ConcreteRead<Vec<u8>>, ConcreteReadError> {
+        self.0.evm_storage(address, key)
+    }
+
     fn code(&self, hash: [u8; 32]) -> Result<ConcreteRead<Vec<u8>>, ConcreteReadError> {
         self.0.code(hash)
     }

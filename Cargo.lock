@@ -3646,6 +3646,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "rustaxa-blackbox"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "hex",
+ "k256",
+ "libc",
+ "rlp 0.6.1",
+ "serde_json",
+ "tempfile",
+ "tiny-keccak",
+ "toml_edit",
+]
+
+[[package]]
 name = "rustaxa-bootnode"
 version = "0.1.0"
 dependencies = [

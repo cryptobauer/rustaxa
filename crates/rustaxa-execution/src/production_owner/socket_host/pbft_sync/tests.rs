@@ -9,7 +9,7 @@ use std::path::Path;
 fn future_vote_sync_effect_failure_stops_started_generation() {
     let directory = tempfile::tempdir().unwrap();
     let fixtures =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/py/fixtures/node_configuration");
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/node_configuration");
     let mut args = [
         format!(
             "--config={}",

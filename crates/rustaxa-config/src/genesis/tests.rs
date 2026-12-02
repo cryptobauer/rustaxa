@@ -1,9 +1,9 @@
 use super::*;
 
 const QUALIFIED: &str =
-    include_str!("../../../../tests/py/fixtures/node_configuration/qualified_devnet_genesis.json");
+    include_str!("../../../../tests/fixtures/node_configuration/qualified_devnet_genesis.json");
 const REFERENCE: &str =
-    include_str!("../../../../tests/py/fixtures/node_configuration/qualified_devnet_identity.json");
+    include_str!("../../../../tests/fixtures/node_configuration/qualified_devnet_identity.json");
 
 #[test]
 fn qualified_genesis_matches_reference_bytes_and_hashes() {
@@ -43,27 +43,23 @@ fn all_presets_match_canonical_cpp_bytes_hashes_and_validation() {
     const PRESETS: &[(u64, &str, &[u8])] = &[
         (
             841,
-            include_str!("../../../../tests/py/fixtures/node_configuration/presets/mainnet.json"),
-            include_bytes!("../../../../tests/py/fixtures/node_configuration/presets/mainnet.rlp"),
+            include_str!("../../../../tests/fixtures/node_configuration/presets/mainnet.json"),
+            include_bytes!("../../../../tests/fixtures/node_configuration/presets/mainnet.rlp"),
         ),
         (
             842,
-            include_str!("../../../../tests/py/fixtures/node_configuration/presets/testnet.json"),
-            include_bytes!("../../../../tests/py/fixtures/node_configuration/presets/testnet.rlp"),
+            include_str!("../../../../tests/fixtures/node_configuration/presets/testnet.json"),
+            include_bytes!("../../../../tests/fixtures/node_configuration/presets/testnet.rlp"),
         ),
         (
             843,
-            include_str!("../../../../tests/py/fixtures/node_configuration/presets/devnet.json"),
-            include_bytes!("../../../../tests/py/fixtures/node_configuration/presets/devnet.rlp"),
+            include_str!("../../../../tests/fixtures/node_configuration/presets/devnet.json"),
+            include_bytes!("../../../../tests/fixtures/node_configuration/presets/devnet.rlp"),
         ),
         (
             7777,
-            include_str!(
-                "../../../../tests/py/fixtures/node_configuration/presets/custom-7777.json"
-            ),
-            include_bytes!(
-                "../../../../tests/py/fixtures/node_configuration/presets/custom-7777.rlp"
-            ),
+            include_str!("../../../../tests/fixtures/node_configuration/presets/custom-7777.json"),
+            include_bytes!("../../../../tests/fixtures/node_configuration/presets/custom-7777.rlp"),
         ),
     ];
     for &(chain, reference, bytes) in PRESETS {

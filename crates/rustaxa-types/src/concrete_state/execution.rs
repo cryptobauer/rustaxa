@@ -78,6 +78,14 @@ impl<T: ConcreteStateRead + ?Sized> ConcreteExecutionRead for T {
         ConcreteStateRead::storage(self, address, key)
     }
 
+    fn ordinary_storage(
+        &self,
+        address: [u8; 20],
+        key: ConcreteStorageKey,
+    ) -> Result<ConcreteRead<Vec<u8>>, ConcreteReadError> {
+        self.evm_storage(address, key)
+    }
+
     fn code(&self, code_hash: [u8; 32]) -> Result<ConcreteRead<Vec<u8>>, ConcreteReadError> {
         ConcreteStateRead::code(self, code_hash)
     }

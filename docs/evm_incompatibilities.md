@@ -8,7 +8,7 @@ Finalized DAG order can leave gaps in a sender's transaction nonces. Under Cornu
 
 ## Compiling contracts
 
-Select an EVM target as well as a Solidity compiler version. The Python JSON-RPC suite compiles its contract with Solidity 0.6.12 and the Byzantium target. This combination is a tested example. [Integration compiler settings](../tests/py/common/eth/solidity.py)
+Select an EVM target as well as a Solidity compiler version. The JSON-RPC black-box test uses contract bytecode built with Solidity 0.6.12 and the Byzantium target. [Solidity test fixture](../crates/rustaxa-blackbox/tests/fixtures/Greeter.sol)
 
 ## Slashing proof signatures
 

@@ -5,7 +5,7 @@ use std::path::Path;
 #[test]
 fn qualified_snapshot_matches_all_fields_and_limits_from_the_native_projection() {
     let root =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/py/fixtures/node_configuration");
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/node_configuration");
     let args = [
         format!("--config={}", root.join("qualified_devnet.toml").display()),
         format!(

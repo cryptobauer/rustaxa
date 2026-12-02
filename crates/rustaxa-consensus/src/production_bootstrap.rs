@@ -350,8 +350,8 @@ mod tests {
 
     #[test]
     fn qualified_toml_selection_converts_to_consensus_and_final_chain() {
-        let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../tests/py/fixtures/node_configuration");
+        let fixture =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/node_configuration");
         let work = tempfile::tempdir().unwrap();
         let wallet_path = work.path().join("wallet.json");
         let node_secret = "55".repeat(32);
