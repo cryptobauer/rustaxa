@@ -1,6 +1,7 @@
 //! Wire checks with a raw TCP client and an independent DEFLATE codec.
 
 mod lag;
+mod lifecycle;
 mod shutdown;
 
 use super::*;

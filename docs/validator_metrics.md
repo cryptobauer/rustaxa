@@ -10,8 +10,8 @@ New families use the `rustaxa_` prefix. The tables omit that prefix. The series 
 
 | Family | Type and maximum series | Owner and meaning |
 | --- | --- | --- |
-| `collector_last_success_timestamp_seconds` | Gauge, 8 | Unix time of the most recent successful read. Sampler label `collector` is one of `network`, `consensus`, `vote_weight`, `pool`, `dag`, `sync`, `packet_queue`, or `finalized_detail`. The detail sample requires a matching block identity and a complete block read. |
-| `collector_errors_total` | Counter, 8 | Failed read attempts. It uses the same collector labels. A missing or mismatched block counts as one failed detail read. A storage read error leaves the detail sample pending for retry. |
+| `collector_last_success_timestamp_seconds` | Gauge, 9 | Unix time of the most recent successful read. Sampler label `collector` is one of `network`, `consensus`, `vote_weight`, `pool`, `dag`, `sync`, `packet_queue`, `finalized_detail`, or `pbft_quorum`. The detail sample requires a matching block identity and a complete block read. |
+| `collector_errors_total` | Counter, 9 | Failed read attempts. It uses the same collector labels. A missing or mismatched block counts as one failed detail read. A storage read error leaves the detail sample pending for retry. |
 | `finalized_period` | Gauge, 1 | Durable PBFT period from startup recovery and the validated commit observer. Available when the endpoint starts. |
 | `finalization_advances_total` | Counter, 1 | Strict advances of the durable head observed by the validator after startup. Duplicate and older observations are excluded. |
 | `finalization_last_advance_timestamp_seconds` | Gauge, 1 | Local Unix time of the last observed durable advance. Absent until the first new durable head after startup. |
@@ -64,7 +64,7 @@ Public delivery counters and histograms use a fixed set of series. A zero for a 
 | `service_worker_exits_total` | Counter, 10 | Ten valid combinations of `service`, `transport`, `worker`, and `outcome`. RPC HTTP, RPC WebSocket, GraphQL HTTP, and metrics HTTP use `worker="accept"`. The metrics sampler uses `transport="none",worker="sampler"`. Outcomes are `expected` and `unexpected`. Process loss is visible through `up`. |
 | `log_records_dropped_total` | Counter, 1 | Records rejected by a full logging output queue. Reporting an interval in logs leaves this lifetime counter intact. |
 
-The tables cover at most 156 new series per validator. They exclude legacy request histograms, which retain their existing transport, IP, and raw method labels and overflow behavior. Legacy PBFT block detail is sampled separately and can skip intermediate blocks. It retains the header timestamp and transaction count semantics.
+These original families, including the eight original collector labels, cover at most 156 series per validator. The follow-up adds at most 85 series per validator, including two series for the `pbft_quorum` collector. They exclude legacy request histograms, which retain their existing transport, IP, and raw method labels and overflow behavior. Legacy PBFT block detail is sampled separately and can skip intermediate blocks. It retains the header timestamp and transaction count semantics.
 
 ## Dashboard queries
 
@@ -73,3 +73,61 @@ The tables cover at most 156 new series per validator. They exclude legacy reque
 - **Durable progress** — `rustaxa_finalized_period` with `pbft_round`, `pbft_step`, and `network_peers_count`. A flat head during fresh sampling warrants investigation when a peer target is ahead or other validators continue to advance.
 - **Local participation** — `sum by (job, instance) (increase(rustaxa_validator_votes_total[10m]))`. Pair zero new votes with `rustaxa_validator_vote_weight_known == 1` and `pbft_votes_count > 0`. Use the sync state and other validators to assess whether there was a voting opportunity.
 - **Commit latency** — `histogram_quantile(0.95, sum by (job, instance, le) (rate(rustaxa_storage_commit_duration_seconds_bucket[5m])))`. Check the observation count and execution latency before interpreting a percentile.
+
+## PBFT round diagnosis
+
+Use the diagnostic snapshot to examine a connected, eligible validator with a flat durable head. The period, round, step, phase, and vote weights come from one read of the PBFT state. Use these identity gauges with the quorum rows instead of joining to legacy PBFT gauges from another sample.
+
+| Family | Type and maximum series | Meaning |
+| --- | --- | --- |
+| `rustaxa_pbft_snapshot_period`, `rustaxa_pbft_snapshot_round`, `rustaxa_pbft_snapshot_step` | Gauge, 1 each | The snapshot identity. Period, round, and step are values. |
+| `rustaxa_pbft_snapshot_phase` | Gauge, 6 possible | Current phase has value 1. The phase label is `value_proposal`, `filter`, `certify`, `finish`, `finish_polling`, or `unknown`. A scrape includes one phase. |
+| `rustaxa_pbft_quorum_max_verified_weight` | Gauge, 4 | Largest verified vote weight for a single eligible value. `kind` is `soft`, `cert`, `next_value`, or `next_null`. Soft and cert show non-null candidates. Zero means the selected lane has no verified support. |
+| `rustaxa_pbft_quorum_threshold` | Gauge, 4 | Minimum quorum weight for the same `kind`. Equality meets the threshold. A threshold is absent until the protocol has a cached threshold for that vote family and period. |
+| `rustaxa_pbft_quorum_marker` | Gauge, 4 possible | The recorded soft or cert quorum has value 1. The labels are `kind=soft\|cert` and `value=candidate\|null`. A marker is absent until it is recorded. |
+| `rustaxa_pbft_next_step_threshold` | Gauge, 1 | Weight required by the next-vote step advancement marker. This threshold is distinct from a next-vote quorum. |
+| `rustaxa_pbft_network_next_step` | Gauge, 1 | Highest recorded next-vote step marker in the current round. Absent until the verified votes produce a marker. |
+| `rustaxa_pbft_next_round_target`, `rustaxa_pbft_next_round_source_round`, `rustaxa_pbft_next_round_source_step` | Gauge, 1 each | Target round and the source round and step of the verified quorum selected by the round advancement rule. Absent until a quorum can advance the round. |
+| `rustaxa_pbft_next_round_source` | Gauge, 2 possible | Selected quorum value kind has value 1. The kind is `next_value` or `next_null`. A scrape includes one kind when a quorum can advance the round. |
+| `rustaxa_validator_vote_selections_total` | Counter, 20 | One completed local eligibility or sortition decision for a wallet. `kind` is `propose`, `soft`, `cert`, or `next`. Outcomes are `selected`, `zero_weight`, `zero_stake`, `zero_total`, and `unavailable`. |
+| `rustaxa_validator_vote_handoffs_total` | Counter, 6 | Local transport attempts by `source` and `outcome`. Source is `new`, `retained`, or `scheduled`. Outcome is `accepted` or `failed`. |
+
+Value proposal chooses a leader and has no summed-weight quorum. The soft and certificate rows show their fixed vote steps, 2 and 3, in the current round. Certify uses soft quorum to decide whether to sign a certificate vote. Certificate votes supply quorum evidence for finalization. The marker shows what verified votes established, including a null value. A non-null marker still requires an available, valid proposal before certification or finalization can continue. The next weight rows are present at next-vote steps. They show support at the local snapshot step, with separate rows for the null protocol value and the strongest individual non-null candidate. Keep the two weights separate. The quorum threshold called `2t+1` is `floor(2 * sortition_threshold / 3) + 1`. The next-step marker called `t+1` uses half that weight rounded up, on a single value. For advancement, check the recorded network step and next-round target. A retained marker can come from a different step or a higher round even when local step support is zero. The round target reports the selected vote evidence. The cursor still shows the current round until the advance takes effect.
+
+The round rows are absent before a successful read and disappear on a failed read. Check `rustaxa_collector_errors_total{collector="pbft_quorum"}` and the corresponding last-success timestamp. A new period, round, or step replaces the snapshot. Counters start at zero and reset with the process.
+
+A selected wallet passed its eligibility or sortition check. A repeated check contributes only when the owner performs the check again. Signing, proposal selection, or durable admission can still fail. A zero-weight result denotes a known draw with no weight. Use the existing `rustaxa_validator_votes_total` for newly admitted durable votes. Handoffs distinguish a freshly signed vote, retained own vote, and scheduled own-vote delivery. The denominator is one actual local vote transport call. Scheduled reward bundles and pillar votes use other paths. A retry counts only if it makes another actual transport attempt. A locally accepted handoff does not establish peer receipt or acceptance.
+
+Compare `rustaxa_pbft_quorum_max_verified_weight < bool rustaxa_pbft_quorum_threshold` for the protocol value of interest. The comparison returns 1 for support below threshold, 0 for support at or above threshold, and no series when the threshold is unavailable. Check the corresponding snapshot phase, then compare recent selections, admitted votes and handoffs. A zero-weight draw can explain eligible stake with no new vote. Failed handoffs can explain durable local votes with poor delivery.
+
+## Peer startup
+
+`rustaxa_network_connection_attempts_total{direction}` counts accepted inbound TCP sockets and outbound TCP dials that the host actually starts. `direction` is `inbound` or `outbound`. Reads before the first event show zero. These counters reset on process start.
+
+`rustaxa_network_connection_outcomes_total{direction,outcome}` exposes the connection stages. Outbound dials can report `tcp_dial_failed`. Both directions can report `handshake_failed`, `authenticated`, `setup_failed`, or `cancelled`. Authentication covers the RLPx session and Hello handshake. A shutdown that interrupts a pending attempt can report cancellation. Peer pressure can refuse the authenticated session (`pressure_refused`). Successful status admission records `usable` once for that session. Pressure refusal and usable admission occur downstream of authentication, so each is a separate event. Attempts have two series. Outcomes have thirteen. Backlogged inbound sockets, skipped outbound dials, and outbound workers that fail to start contribute no attempts. An inbound handshake worker that fails to start records a setup failure after acceptance. If the session reader fails to start after authentication, the same direction records both `authenticated` and `setup_failed`. The session never reaches `usable`.
+
+Use `increase(rustaxa_network_connection_attempts_total[5m])` with `network_peers_count` and `increase(rustaxa_network_connection_outcomes_total[5m])`. Zero attempts and zero usable peers point to discovery or peer configuration. Failed TCP dials and handshakes identify later stages. Authentication with zero usable admissions points to the status or admission stage.
+
+## Public request lifecycle
+
+| Family | Type and maximum series | Meaning |
+| --- | --- | --- |
+| `rustaxa_api_requests_in_flight` | Gauge, 3 | Started requests awaiting reply completion. HTTP starts at the parsed request headers before body collection and ends when the reply flushes. WebSocket starts with a complete RPC request message and ends after a successful reply send. |
+| `rustaxa_api_requests_unfinished_total` | Counter, 3 | Started requests settled by disconnect, timeout, cancellation or teardown before reply completion. |
+| `rustaxa_listener_accept_failures_total` | Counter, 4 | Actual failed socket accepts per listening transport. Repeated failed accept calls each contribute one. |
+| `rustaxa_listener_accept_available` | Gauge, 4 | Active accept loop status. The loop starts at 1, falls to 0 on an accept error, and returns to 1 on a successful accept. No client activity preserves the last evidence. The series is absent before the listener starts and after it stops. |
+
+Labels are `service,transport`. Request families use `rpc,http`, `rpc,websocket`, and `graphql,http`. Listener families also include `metrics,http`. Request metrics exclude the metrics endpoint, accepted sockets without requests, WebSocket handshakes, control frames and subscription notifications. Each JSON-RPC batch is one request. An unfinished request contributes no completed request or reply items. An uninterruptible handler can stay in flight until its reply fails or its task ends. Counters start at zero on process start. Request gauges start at zero.
+
+Compare the in-flight gauge with `rate(rustaxa_api_requests_total[5m])` and `rate(rustaxa_api_requests_unfinished_total[5m])`. Rising in-flight requests with flat completion counts point to work waiting for completion. Unfinished requests show failures after a request began. Check listener accept metrics separately to identify socket accept failures.
+
+From the RPC client's network, run a time-bounded read-only probe against its RPC endpoint while a separate process scrapes the metrics endpoint. Replace the example host and port with the configured RPC listener.
+
+```sh
+curl --connect-timeout 2 --max-time 5 --fail-with-body --silent --show-error \
+  -H 'Content-Type: application/json' \
+  --data '{"jsonrpc":"2.0","method":"eth_blockNumber","params":[],"id":1}' \
+  http://validator.example:7777/
+```
+
+Check for a JSON-RPC `result` that contains the block number. A successful reply increments `rustaxa_api_requests_total{service="rpc",transport="http",outcome="success"}`. A client timeout alone does not establish whether the server started or finished the request. Use the separate scrape to check.

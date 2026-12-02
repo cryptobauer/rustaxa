@@ -127,6 +127,26 @@ impl PbftService {
         request: PbftVoteVrfRequest,
         vrf_proof: Vec<u8>,
     ) -> Result<Option<PbftVoteSigningRequest>> {
+        let kind = request.input().vote_type;
+        let result = self.state_vote_selection(final_chain, request, vrf_proof);
+        // The proposal action screens proposer eligibility before preparing its signing digest.
+        if kind != PbftVoteType::Propose {
+            self.record_selection(
+                kind,
+                result
+                    .as_ref()
+                    .map_or(VoteSelectionOutcome::Unavailable, |(_, outcome)| *outcome),
+            );
+        }
+        result.map(|(signing, _)| signing)
+    }
+
+    fn state_vote_selection(
+        &self,
+        final_chain: &FinalChain,
+        request: PbftVoteVrfRequest,
+        vrf_proof: Vec<u8>,
+    ) -> Result<(Option<PbftVoteSigningRequest>, VoteSelectionOutcome)> {
         let vrf_proof: [u8; rustaxa_vdf::vrf::VRF_PROOF_BYTES] = vrf_proof
             .try_into()
             .map_err(|_| anyhow::anyhow!("PBFT_VOTE_GENERATION_INVALID_VRF_PROOF_LENGTH"))?;
@@ -149,7 +169,7 @@ impl PbftService {
                 })?
                 .ok_or_else(|| anyhow::anyhow!("PBFT_FINAL_CHAIN_TOTAL_VOTES_FACT_FUTURE_PERIOD"))?
         };
-        prepare_pbft_vote_signing(
+        let signing = prepare_pbft_vote_signing(
             request,
             vrf_proof,
             PbftVoteWeightFacts {
@@ -158,7 +178,17 @@ impl PbftService {
                 committee_size: self.committee_size,
                 number_of_proposers: self.number_of_proposers,
             },
-        )
+        )?;
+        let outcome = if signing.is_some() {
+            VoteSelectionOutcome::Selected
+        } else if voter_dpos_vote_count == 0 {
+            VoteSelectionOutcome::ZeroStake
+        } else if total_dpos_vote_count == 0 {
+            VoteSelectionOutcome::ZeroTotal
+        } else {
+            VoteSelectionOutcome::ZeroWeight
+        };
+        Ok((signing, outcome))
     }
 
     /// Admits one generated state vote without publishing its task-level marker.

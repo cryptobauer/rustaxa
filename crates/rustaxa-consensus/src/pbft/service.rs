@@ -152,6 +152,7 @@ mod block_validation;
 mod candidate_dag;
 mod chain;
 mod configuration;
+mod diagnostics;
 mod dpos;
 mod finalization_plan;
 mod finalization_runtime;
@@ -171,6 +172,10 @@ mod sync_ingress;
 mod sync_queue;
 mod sync_reward_votes;
 mod synced_period;
+pub use diagnostics::{
+    ValidatorNextRoundStatus, ValidatorRoundStatus, ValidatorVoteOutcomes, VoteQuorumStatus,
+};
+pub(crate) use diagnostics::{VoteHandoffSource, VoteSelectionOutcome};
 mod vote_admission;
 use vote_admission::LocalVoteCounters;
 pub use vote_admission::{ValidatorParticipationStatus, ValidatorVoteCounts};

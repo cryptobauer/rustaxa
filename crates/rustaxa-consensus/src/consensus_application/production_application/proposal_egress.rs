@@ -8,7 +8,10 @@ use std::cell::RefCell;
 #[derive(Clone)]
 pub(crate) enum ProposalEgressPacket {
     Dag(GossipDagBlockRequest),
-    Vote(GossipVoteRequest),
+    Vote(
+        GossipVoteRequest,
+        Option<crate::pbft_service::VoteHandoffSource>,
+    ),
     VoteBundle(GossipVoteBundleRequest),
     Pillar(GossipPillarVoteRequest),
 }
@@ -17,7 +20,7 @@ impl ProposalEgressPacket {
     pub(crate) fn effect_id(&self) -> ConsensusEffectId {
         match self {
             Self::Dag(request) => request.effect_id,
-            Self::Vote(request) => request.effect_id,
+            Self::Vote(request, _) => request.effect_id,
             Self::VoteBundle(request) => request.effect_id,
             Self::Pillar(request) => request.effect_id,
         }
@@ -26,10 +29,20 @@ impl ProposalEgressPacket {
     pub(crate) fn send(
         &self,
         transport: &impl ConsensusTransportPort,
+        pbft: &crate::pbft_service::PbftService,
     ) -> Result<ConsensusTransportReport> {
         match self {
             Self::Dag(request) => transport.gossip_dag_block(request),
-            Self::Vote(request) => transport.gossip_vote(request),
+            Self::Vote(request, source) => {
+                let report = transport.gossip_vote(request);
+                if let Some(source) = source {
+                    let accepted = report.as_ref().is_ok_and(|report| {
+                        report.succeeded && report.effect_id == request.effect_id
+                    });
+                    pbft.record_vote_handoff(*source, accepted);
+                }
+                report
+            }
             Self::VoteBundle(request) => transport.gossip_vote_bundle(request),
             Self::Pillar(request) => transport.gossip_pillar_vote(request),
         }
@@ -49,7 +62,7 @@ impl ProposalEgressPacket {
                     && request.payload_bytes == dag.block_rlp
                     && request.related_payload_bytes.is_empty()
             }
-            Self::Vote(vote) => {
+            Self::Vote(vote, _) => {
                 request.family == NETWORK_EGRESS_FAMILY_PBFT_VOTE
                     && request.object_hash == [0; 32]
                     && request.rebroadcast == vote.rebroadcast

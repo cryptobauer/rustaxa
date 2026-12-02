@@ -21,8 +21,10 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{oneshot, watch};
 use tokio::task::JoinSet;
 
-use crate::http::{ProtocolResult, Service, Worker};
-use crate::metrics::delivery::{Endpoint, Outcome, WorkerKind};
+use crate::http::{AcceptStatus, ProtocolResult, Service, Worker};
+use crate::metrics::delivery::{
+    Endpoint, ListenerKind, Outcome, Request as RequestMetric, WorkerKind,
+};
 use crate::metrics::{Connection, Metrics};
 use crate::rpc::{Dispatcher, observe_reply, request};
 
@@ -207,6 +209,10 @@ async fn serve(
     rpc: Arc<Rpc>,
 ) {
     let mut connections = JoinSet::new();
+    let mut accepts = AcceptStatus::new(
+        ListenerKind::RpcWebSocket,
+        rpc.metrics.as_deref().map(Metrics::delivery),
+    );
     let graceful = loop {
         tokio::select! {
             biased;
@@ -219,17 +225,18 @@ async fn serve(
                     Service::Rpc.worker_exited("websocket", "connection");
                 }
             },
-            accepted = listener.accept() => match accepted {
-                Ok((stream, remote)) => {
+            accepted = listener.accept() => {
+                accepts.observe(&accepted, Instant::now);
+                if let Ok((stream, remote)) = accepted {
                     connections.spawn(serve_connection(stream, remote, phase.clone(), Arc::clone(&rpc)));
-                }
-                Err(_) => {
+                } else {
                     tokio::time::sleep(Duration::from_millis(50)).await;
                 }
             }
         }
     };
     drop(listener);
+    drop(accepts);
     if graceful {
         tokio::select! {
             biased;
@@ -330,12 +337,10 @@ where
                 if !matches!(result, Ok(Ok(()))) {
                     break None;
                 }
-                if let Some((delivery, (started, protocol))) = delivery.zip(request) {
-                    delivery.record_request(
-                        Endpoint::RpcWebSocket,
+                if let Some((request, protocol)) = request {
+                    request.complete(
                         protocol.outcome.unwrap_or(Outcome::Success),
                         protocol.rpc_items,
-                        started.elapsed(),
                     );
                 }
             }
@@ -346,25 +351,29 @@ where
     }
 }
 
-struct Outbound {
+struct Outbound<'a> {
     text: String,
-    request: Option<(Instant, ProtocolResult)>,
+    request: Option<(RequestMetric<'a>, ProtocolResult)>,
 }
 
-fn notification(session: &events::Session<'_>, delivery: events::Delivery) -> Option<Outbound> {
+fn notification(
+    session: &events::Session<'_>,
+    delivery: events::Delivery,
+) -> Option<Outbound<'static>> {
     session.is_subscribed(delivery.id).then(|| Outbound {
         text: subscriptions::notification(delivery.id, &delivery.result),
         request: None,
     })
 }
 
-fn dispatch_request(
+fn dispatch_request<'a>(
     bytes: &[u8],
-    rpc: &Rpc,
+    rpc: &'a Rpc,
     peer: &str,
     session: &events::Session<'_>,
-) -> Outbound {
-    let start = rpc.metrics.as_ref().map(|_| Instant::now());
+) -> Outbound<'a> {
+    let metrics = rpc.metrics.as_deref();
+    let started = metrics.map(|metrics| metrics.delivery().start_request(Endpoint::RpcWebSocket));
     let reply = std::str::from_utf8(bytes)
         .ok()
         .and_then(request::parse)
@@ -376,8 +385,8 @@ fn dispatch_request(
     let text = reply
         .as_ref()
         .map_or_else(String::new, serde_json::Value::to_string);
-    let request = rpc.metrics.as_ref().zip(start).map(|(metrics, start)| {
-        metrics.observe_request(bytes, peer, Connection::WebSocket, start.elapsed());
+    let request = metrics.zip(started).map(|(metrics, request)| {
+        metrics.observe_request(bytes, peer, Connection::WebSocket, request.elapsed());
         let protocol = reply.as_ref().map_or_else(
             || ProtocolResult {
                 outcome: Some(Outcome::RpcError),
@@ -385,7 +394,7 @@ fn dispatch_request(
             },
             observe_reply,
         );
-        (start, protocol)
+        (request, protocol)
     });
     Outbound { text, request }
 }

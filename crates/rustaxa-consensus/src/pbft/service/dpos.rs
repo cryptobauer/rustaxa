@@ -66,6 +66,27 @@ impl PbftService {
         request: crate::pbft_vote_validation::PbftPublicProposerVrfRequest,
         proof: Vec<u8>,
     ) -> Result<PbftProposerSortitionResult> {
+        let result = self.public_proposer_selection(final_chain, request, proof);
+        use crate::pbft_vote_validation::PbftProposerSortitionStatus as Status;
+        let outcome = match result.as_ref().map(|screen| screen.status) {
+            Ok(Status::Valid) => VoteSelectionOutcome::Selected,
+            Ok(Status::ZeroWeight) => VoteSelectionOutcome::ZeroWeight,
+            Ok(Status::ZeroStake) => VoteSelectionOutcome::ZeroStake,
+            Ok(Status::ZeroTotalDpos) => VoteSelectionOutcome::ZeroTotal,
+            Ok(Status::FutureDposState | Status::Pending | Status::UnknownError) | Err(_) => {
+                VoteSelectionOutcome::Unavailable
+            }
+        };
+        self.record_selection(PbftVoteType::Propose, outcome);
+        result
+    }
+
+    fn public_proposer_selection(
+        &self,
+        final_chain: &FinalChain,
+        request: crate::pbft_vote_validation::PbftPublicProposerVrfRequest,
+        proof: Vec<u8>,
+    ) -> Result<PbftProposerSortitionResult> {
         let proof: [u8; rustaxa_vdf::vrf::VRF_PROOF_BYTES] = proof
             .try_into()
             .map_err(|_| anyhow::anyhow!("PBFT_PROPOSER_SORTITION_INVALID_VRF_PROOF_LENGTH"))?;

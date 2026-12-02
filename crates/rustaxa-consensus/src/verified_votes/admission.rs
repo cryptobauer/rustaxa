@@ -228,6 +228,9 @@ impl StepVotes {
                     vote.block_hash
                 )
             })?;
+        if !vote.block_hash.is_zero() {
+            self.max_value_weight = self.max_value_weight.max(votes_with_weight.weight);
+        }
         votes_with_weight.votes.insert(vote.vote_hash, vote);
 
         Ok(VotedValueInsertOutcome {

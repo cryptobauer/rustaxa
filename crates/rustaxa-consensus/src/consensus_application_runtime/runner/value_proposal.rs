@@ -201,12 +201,15 @@ impl ConsensusApplicationRuntime {
                                 },
                             ));
                         }
-                        production_egress.push(ProposalEgressPacket::Vote(GossipVoteRequest {
-                            effect_id: self.next_effect_in_scope(generation)?,
-                            vote_rlp: generated.vote_rlp,
-                            proposed_block_rlp: block_rlp,
-                            rebroadcast: false,
-                        }));
+                        production_egress.push(ProposalEgressPacket::Vote(
+                            GossipVoteRequest {
+                                effect_id: self.next_effect_in_scope(generation)?,
+                                vote_rlp: generated.vote_rlp,
+                                proposed_block_rlp: block_rlp,
+                                rebroadcast: false,
+                            },
+                            Some(crate::pbft_service::VoteHandoffSource::New),
+                        ));
                     } else if admission.validation.accepted {
                         // Admission is durable before transport. A failed gossip must
                         // not retry with a new timestamp and create a conflicting vote;

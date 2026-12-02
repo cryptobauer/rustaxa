@@ -24,7 +24,9 @@ the configured listener binds. A failed optional listener produces
 `validator_started_degraded`. The validator reports `finalization_progress`
 every 60 seconds. During catch-up it includes the peer target period.
 When the status sample is available, it includes the current PBFT period,
-round, and step.
+round, and step. Use the PBFT snapshot and vote outcome metrics to compare
+verified support for a single value with the applicable threshold. See the
+[validator metrics guide](validator_metrics.md#pbft-round-diagnosis).
 After the first advance it reports `time_since_advance_ms`. Until then,
 `time_since_advance_lower_bound_ms` reports how long this process has
 observed the restored period.
@@ -104,3 +106,24 @@ enode URLs from stdout.
 The bootnode sends logs to stderr and accepts `--log-format compact` or
 `--log-format json`. Set `-v` to 0 for ERROR, 1 for WARN, 2 for INFO, 3 for
 DEBUG, or 4 for TRACE. It uses its CLI settings at startup.
+
+## Startup peers and listener accepts
+
+A validator that expects peers emits one
+`no_usable_peers_at_startup` warning after 30 seconds without a usable peer.
+The warning includes elapsed time and connection-stage counts. Use the
+counts to distinguish discovery with no TCP attempts from failed dialing
+or authentication. Configured remote boot or priority peers arm the warning.
+When the validator seeks optional peers, a valid restored cache entry or a
+new discovery dial candidate also arms it. An isolated node with none of
+these peers stays quiet. The existing `first_usable_peer`
+event records the late first peer, with `startup_grace_expired=true` if
+that peer arrived after the grace period. Log filters control which
+records reach the sink. Later peer loss and recovery use
+`all_peers_lost` and `peers_recovered`.
+
+When an HTTP or WebSocket listener keeps failing to accept connections,
+`listener_accept_stalled` reports one warning after five seconds. The
+first successful accept after a warning emits `listener_accept_recovered`.
+The records identify the service and transport. Metrics record individual
+failures, including transients that finish before the warning threshold.

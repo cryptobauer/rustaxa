@@ -59,6 +59,7 @@ impl SocketHost {
             wake,
             wakeups,
             shutdown: SocketShutdown::default(),
+            connection_metrics: ConnectionMetrics::default(),
             pressure: Arc::new(Pressure::new(PressureConfig::default())),
         })
     }

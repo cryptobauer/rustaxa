@@ -1,6 +1,6 @@
 //! Runs the socket scheduler and reports peer and sync transitions.
 
-use super::diagnostics::{OperationLog, PeerLog, QueuePressureLog};
+use super::diagnostics::{OperationLog, QueuePressureLog};
 use super::*;
 use std::sync::mpsc::Receiver;
 
@@ -41,7 +41,6 @@ impl Worker {
         let mut next_ping = Instant::now() + PING_INTERVAL;
         let mut next_status = Instant::now() + STATUS_INTERVAL;
         let mut next_gossip = Instant::now() + interval;
-        let mut peer_log = PeerLog::default();
         let mut event_log = OperationLog::default();
         let mut discovery_log = OperationLog::default();
         let mut status_log = OperationLog::default();
@@ -130,12 +129,22 @@ impl Worker {
             }
             let now = Instant::now();
             let active = ready.load(Ordering::Acquire);
-            peer_log.observe(active, now);
+            worker.peer_log.observe(active, now, || {
+                (!stop.load(Ordering::Acquire))
+                    .then(|| worker.socket.connection_metrics().snapshot())
+            });
             let Worker {
-                discovery, socket, ..
+                discovery,
+                socket,
+                peer_log,
+                ..
             } = worker;
             if let Some(discovery) = discovery {
-                discovery_log.observe("poll_discovery", &discovery.poll(socket, active, now), now);
+                discovery_log.observe(
+                    "poll_discovery",
+                    &discovery.poll(socket, peer_log, active, now),
+                    now,
+                );
             }
             if now >= next_ping {
                 next_ping = now + PING_INTERVAL;

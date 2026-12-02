@@ -1,5 +1,7 @@
 //! Bounded delivery metrics for public listeners and RPC observations.
 
+mod lifecycle;
+
 use std::fmt::Write;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
@@ -8,6 +10,8 @@ use std::time::{Duration, Instant};
 use rustaxa_types::metrics::DurationHistogram;
 
 use super::exposition::{write_counter, write_family, write_gauge, write_histogram};
+pub(crate) use lifecycle::{AcceptAvailability, ListenerKind, Request};
+use lifecycle::{ListenerAccept, RequestLifecycle};
 
 #[derive(Clone, Copy)]
 pub(crate) enum Endpoint {
@@ -17,9 +21,9 @@ pub(crate) enum Endpoint {
 }
 
 impl Endpoint {
-    const ALL: [Self; 3] = [Self::RpcHttp, Self::RpcWebSocket, Self::GraphqlHttp];
+    pub(crate) const ALL: [Self; 3] = [Self::RpcHttp, Self::RpcWebSocket, Self::GraphqlHttp];
 
-    fn labels(self) -> &'static str {
+    pub(crate) fn labels(self) -> &'static str {
         match self {
             Self::RpcHttp => r#"service="rpc",transport="http""#,
             Self::RpcWebSocket => r#"service="rpc",transport="websocket""#,
@@ -122,6 +126,8 @@ struct ObservationBacklog {
 #[derive(Default)]
 pub(crate) struct Delivery {
     requests: Mutex<[EndpointRequests; Endpoint::ALL.len()]>,
+    request_lifecycle: [RequestLifecycle; Endpoint::ALL.len()],
+    listener_accepts: [ListenerAccept; ListenerKind::ALL.len()],
     observation_backlog: Mutex<ObservationBacklog>,
     observation_retries: AtomicU64,
     active_sessions: AtomicU64,
@@ -130,7 +136,7 @@ pub(crate) struct Delivery {
 }
 
 impl Delivery {
-    pub(crate) fn record_request(
+    fn record_request(
         &self,
         endpoint: Endpoint,
         outcome: Outcome,

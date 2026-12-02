@@ -5,7 +5,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use rustaxa_consensus::{
     ConsensusLiveStatus, ConsensusVoteStatus, DagMetricsSnapshot, PoolEvictionCounts,
-    ValidatorParticipationStatus, ValidatorVoteCounts,
+    ValidatorParticipationStatus, ValidatorRoundStatus, ValidatorVoteCounts, ValidatorVoteOutcomes,
 };
 use rustaxa_execution::production_owner::SigningFailureCounts;
 
@@ -22,12 +22,13 @@ pub(crate) enum Collector {
     Sync,
     PacketQueue,
     FinalizedDetail,
+    PbftQuorum,
 }
 
 impl Collector {
     pub(crate) const COUNT: usize = Self::ALL.len();
 
-    const ALL: [Self; 8] = [
+    const ALL: [Self; 9] = [
         Self::Network,
         Self::Consensus,
         Self::VoteWeight,
@@ -36,6 +37,7 @@ impl Collector {
         Self::Sync,
         Self::PacketQueue,
         Self::FinalizedDetail,
+        Self::PbftQuorum,
     ];
 
     pub(crate) fn label(self) -> &'static str {
@@ -48,6 +50,7 @@ impl Collector {
             Self::Sync => "sync",
             Self::PacketQueue => "packet_queue",
             Self::FinalizedDetail => "finalized_detail",
+            Self::PbftQuorum => "pbft_quorum",
         }
     }
 }
@@ -80,6 +83,8 @@ pub(crate) struct Validator {
     pub(crate) consensus: Option<ConsensusLiveStatus>,
     pub(crate) votes: Option<ConsensusVoteStatus>,
     pub(crate) vote_counts: ValidatorVoteCounts,
+    pub(crate) vote_outcomes: ValidatorVoteOutcomes,
+    pub(crate) pbft_round: Option<ValidatorRoundStatus>,
     pub(crate) participation: ValidatorParticipationStatus,
     pub(crate) signing_failures: SigningFailureCounts,
     pub(crate) pool: Option<Pool>,

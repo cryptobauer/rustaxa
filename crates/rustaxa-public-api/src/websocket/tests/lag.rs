@@ -27,7 +27,7 @@ fn slow_session_exits_during_reads_and_writes_while_a_fast_session_continues() {
                 assert!(futures_util::poll!(&mut slow_session).is_pending());
                 assert!(futures_util::poll!(&mut fast_session).is_pending());
                 assert!(futures_util::poll!(&mut other_session).is_pending());
-                assert_metrics(&rpc, 3, 0);
+                assert_metrics(&rpc, 3, 0, 3);
                 assert_eq!(slow.writes.get(), 1);
                 assert_eq!(fast.writes.get(), 1);
 
@@ -49,14 +49,14 @@ fn slow_session_exits_during_reads_and_writes_while_a_fast_session_continues() {
                 }
                 assert!(futures_util::poll!(&mut slow_session).is_ready());
                 assert!(futures_util::poll!(&mut other_session).is_ready());
-                assert_metrics(&rpc, 1, 2);
+                assert_metrics(&rpc, 1, 2, 3);
                 rpc.events.observe_pending_transaction([66; 32]);
                 assert!(futures_util::poll!(&mut fast_session).is_pending());
                 assert_eq!(fast.writes.get(), 68);
 
                 phase.send_replace(Phase::Draining);
                 assert!(futures_util::poll!(&mut fast_session).is_ready());
-                assert_metrics(&rpc, 0, 2);
+                assert_metrics(&rpc, 0, 2, 3);
             });
         });
         assert_eq!(logs.len(), 1);
@@ -79,23 +79,32 @@ fn normal_session_shutdown_does_not_log_lag() {
             let socket = SocketState::default();
             let mut session = pin!(serve_messages(socket.connect(), &rpc, "", phases));
             assert!(futures_util::poll!(&mut session).is_pending());
-            assert_metrics(&rpc, 1, 0);
+            assert_metrics(&rpc, 1, 0, 1);
             phase.send_replace(Phase::Draining);
             assert!(futures_util::poll!(&mut session).is_ready());
-            assert_metrics(&rpc, 0, 0);
+            assert_metrics(&rpc, 0, 0, 1);
         });
     });
     assert!(logs.is_empty());
 }
 
-fn assert_metrics(rpc: &Rpc, sessions: u64, lag_disconnects: u64) {
-    let scrape = rpc.metrics.as_ref().unwrap().scrape();
+fn assert_metrics(rpc: &Rpc, sessions: u64, lag_disconnects: u64, replies: u64) {
+    let metrics = rpc.metrics.as_ref().unwrap();
+    let scrape = metrics.scrape();
     for (name, count) in [
         ("rustaxa_websocket_active_sessions", sessions),
         ("rustaxa_websocket_lag_disconnects_total", lag_disconnects),
     ] {
         assert!(scrape.lines().any(|line| line == format!("{name} {count}")));
     }
+    let lifecycle = metrics.delivery().request_lifecycle()[Endpoint::RpcWebSocket as usize];
+    assert_eq!(lifecycle.in_flight, 0);
+    assert_eq!(lifecycle.unfinished, 0);
+    assert!(scrape.lines().any(|line| line
+        == format!(
+            "rustaxa_api_requests_total{{{},outcome=\"success\"}} {replies}",
+            Endpoint::RpcWebSocket.labels(),
+        )));
 }
 
 fn rpc() -> Rpc {

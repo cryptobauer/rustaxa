@@ -28,6 +28,7 @@ pub(super) struct LocalVoteCounters {
     next: AtomicU64,
     last_vote: AtomicU64,
     pbft_blocks_proposed: AtomicU64,
+    pub(super) outcomes: diagnostics::VoteOutcomeCounters,
 }
 
 impl LocalVoteCounters {

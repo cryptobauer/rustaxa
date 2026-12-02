@@ -1,6 +1,8 @@
 //! Accepts authenticated sockets and schedules owned packets for one native consumer.
 
 mod bind;
+mod connection_metrics;
+mod connections;
 mod pressure;
 mod queue;
 mod shutdown;
@@ -9,7 +11,6 @@ mod tests;
 
 use std::{
     collections::{HashMap, VecDeque},
-    io::ErrorKind,
     net::{SocketAddr, TcpListener, TcpStream},
     sync::{
         Arc, Mutex,
@@ -28,10 +29,15 @@ use crate::{
     events::{NetworkEvent, PacketSource},
     packet::PacketType,
     peers::{PeerRef, PeerRegistry},
-    transport::{Message, Session, SessionConfig, SessionInfo, SessionReader, SessionWriter},
+    transport::{Message, Session, SessionInfo, SessionReader, SessionWriter},
 };
 
 pub use self::bind::{HostConfig, SocketSettings};
+pub use self::connection_metrics::{
+    ConnectionDirectionMetrics, ConnectionMetrics, ConnectionMetricsSnapshot,
+};
+use self::connection_metrics::{Direction, Outcome};
+use self::connections::HandshakeSource;
 pub use self::pressure::PressureConfig;
 use self::pressure::{Pressure, Processing};
 use self::queue::PacketQueue;
@@ -58,13 +64,18 @@ pub enum HostEvent {
 struct Pending {
     cancel: Arc<Mutex<PendingSocket>>,
     target: Option<NodeId>,
+    direction: Direction,
     worker: JoinHandle<Result<Session>>,
 }
 
+type ReaderWorker = JoinHandle<Option<(SessionReader, IngressFault)>>;
+
 struct Active {
     peer: PeerRef,
+    direction: Direction,
+    ready: AtomicBool,
     writer: SessionWriter,
-    worker: JoinHandle<Option<(SessionReader, IngressFault)>>,
+    worker: ReaderWorker,
     alive: Arc<AtomicBool>,
     fault_due: Arc<AtomicBool>,
     pong_due: Arc<AtomicBool>,
@@ -89,6 +100,7 @@ pub struct SocketHost {
     wake: SyncSender<()>,
     wakeups: Receiver<()>,
     shutdown: SocketShutdown,
+    connection_metrics: ConnectionMetrics,
     pressure: Arc<Pressure>,
 }
 
@@ -101,6 +113,11 @@ impl SocketHost {
     /// Gives the application a stop signal that does not need the scheduler lock.
     pub fn shutdown_handle(&self) -> SocketShutdown {
         self.shutdown.clone()
+    }
+
+    /// Shares connection counters without sharing the socket scheduler lock.
+    pub fn connection_metrics(&self) -> ConnectionMetrics {
+        self.connection_metrics.clone()
     }
 
     /// Sets overload handling before the host starts accepting sockets.
@@ -203,7 +220,7 @@ impl SocketHost {
         {
             return Ok(false);
         }
-        self.start_handshake(None, Some((peer, address)))?;
+        self.start_handshake(HandshakeSource::Outbound { peer, address })?;
         Ok(true)
     }
 
@@ -228,7 +245,13 @@ impl SocketHost {
     /// Allows the same connection to send non-status packets after initial admission.
     pub fn mark_ready(&self, peer: &PeerRef) -> Result<()> {
         ensure!(self.is_live(peer), "network session closed during status");
-        Ok(self.registry.mark_ready(peer)?)
+        self.registry.mark_ready(peer)?;
+        let active = self.active.get(&peer.node).expect("live session");
+        if !active.ready.swap(true, Ordering::Relaxed) {
+            self.connection_metrics
+                .record(active.direction, Outcome::Usable);
+        }
+        Ok(())
     }
 
     /// Stops packet dispatch for a live session while its disconnect effect is pending.
@@ -258,134 +281,6 @@ impl SocketHost {
             log_disconnect(peer, "local_disconnect", Some(reason), None);
             let _ = session.writer.send_disconnect(reason);
             let _ = session.writer.close();
-        }
-    }
-
-    fn accept_connections(&mut self) -> Result<()> {
-        while self.active.len() + self.pending.len() < self.max_peers {
-            let (socket, _) = match self.listener.accept() {
-                Ok(connection) => connection,
-                Err(error) if error.kind() == ErrorKind::WouldBlock => break,
-                Err(error) => return Err(error).context("accept RLPx socket"),
-            };
-            self.start_handshake(Some(socket), None)?;
-        }
-        Ok(())
-    }
-
-    fn start_handshake(
-        &mut self,
-        accepted: Option<TcpStream>,
-        target: Option<(NodeId, SocketAddr)>,
-    ) -> Result<()> {
-        let cancel = Arc::new(Mutex::new(PendingSocket {
-            stopped: false,
-            socket: accepted.as_ref().map(TcpStream::try_clone).transpose()?,
-        }));
-        self.shutdown.register(&cancel)?;
-        let pending_io = cancel.clone();
-        let secret = self.secret;
-        let port = self.address.port();
-        let wake = self.wake.clone();
-        let worker = thread::Builder::new()
-            .name("rlpx-handshake".into())
-            .spawn(move || {
-                let config = SessionConfig {
-                    listen_port: port,
-                    ..SessionConfig::default()
-                };
-                let result = match target {
-                    Some((peer, address)) => (|| {
-                        let socket = TcpStream::connect_timeout(&address, Duration::from_secs(2))?;
-                        {
-                            let mut pending =
-                                pending_io.lock().expect("handshake cancellation lock");
-                            ensure!(!pending.stopped, "host stopped during TCP dial");
-                            pending.socket = Some(socket.try_clone()?);
-                        }
-                        Session::connect(socket, secret, peer, &config)
-                    })(),
-                    None => {
-                        Session::accept(accepted.expect("accepted TCP stream"), secret, &config)
-                    }
-                };
-                let _ = wake.try_send(());
-                result
-            })?;
-        self.pending.push(Pending {
-            cancel,
-            target: target.map(|(peer, _)| peer),
-            worker,
-        });
-        Ok(())
-    }
-
-    fn start_sessions(&mut self) {
-        let mut index = 0;
-        while index < self.pending.len() {
-            if !self.pending[index].worker.is_finished() {
-                index += 1;
-                continue;
-            }
-            let pending = self.pending.swap_remove(index);
-            if let Ok(Ok(session)) = pending.worker.join() {
-                self.start_session(session, pending.cancel);
-            }
-        }
-    }
-
-    fn start_session(&mut self, session: Session, cancellation: Arc<Mutex<PendingSocket>>) {
-        let (info, reader, mut writer) = session.into_parts();
-        if !self
-            .pressure
-            .may_open(info.version.into(), self.packets.len())
-        {
-            let _ = writer.send_disconnect(0x10);
-            return;
-        }
-        let Ok(peer) = self.registry.connect_socket(info.peer) else {
-            return;
-        };
-        let alive = Arc::new(AtomicBool::new(true));
-        let fault_due = Arc::new(AtomicBool::new(false));
-        let pong_due = Arc::new(AtomicBool::new(false));
-        let processing = Arc::new(Processing::default());
-        let receive = SessionIngress {
-            peer: peer.clone(),
-            lane: info.version.into(),
-            alive: alive.clone(),
-            fault_due: fault_due.clone(),
-            pong_due: pong_due.clone(),
-            registry: self.registry.clone(),
-            deep_sync: self.deep_sync.clone(),
-            pressure: self.pressure.clone(),
-            processing: processing.clone(),
-            packets: self.packets.clone(),
-            wake: self.wake.clone(),
-        };
-        match thread::Builder::new()
-            .name("rlpx-reader".into())
-            .spawn(move || receive.run(reader))
-        {
-            Ok(worker) => {
-                self.active.insert(
-                    peer.node,
-                    Active {
-                        peer: peer.clone(),
-                        writer,
-                        worker,
-                        alive,
-                        fault_due,
-                        pong_due,
-                        processing,
-                        _cancellation: cancellation,
-                    },
-                );
-                self.lifecycle.push_back(HostEvent::Open(peer, info));
-            }
-            Err(_) => {
-                let _ = self.registry.disconnect_session(&peer);
-            }
         }
     }
 
