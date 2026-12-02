@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check the shipped entrypoint, command dispatch and scoped maintenance on private operator copies."""
+"""Check validator commands and maintenance on private copies of node data."""
 
 import argparse
 import json
@@ -8,15 +8,13 @@ from pathlib import Path
 import pwd
 import re
 import shutil
-import signal
 import subprocess
 import sys
-import tempfile
 import tomllib
 from types import SimpleNamespace
 
 from node_configuration_restart import (
-    GENESIS, configure_namespace, copy_seed, digest, dump, load, observe, observe_paths, redact, run_case, wait_for_rpc,
+    GENESIS, configure_namespace, copy_seed, digest, dump, load, run_case,
 )
 
 REPO = Path(__file__).resolve().parents[2]
@@ -145,102 +143,10 @@ def maintenance(args):
     removal(args, "destroy-node", ["--destroy-db"], removed=["selected/db"])
 
 
-def daemon_pid(wrapper, binary):
-    pending = [wrapper.pid]
-    while pending:
-        pid = pending.pop()
-        process = Path(f"/proc/{pid}")
-        try:
-            if (process / "exe").resolve(strict=True) == binary:
-                return pid
-            children = (process / f"task/{pid}/children").read_text()
-        except FileNotFoundError:
-            continue
-        pending.extend(map(int, children.split()))
-    raise RuntimeError("The packaged entrypoint did not run the selected release")
-
-
-def launch(args, name, mode, env, node, secrets, reference):
-    run_dir = args.work / "entrypoint"
-    run_dir.mkdir(exist_ok=True)
-    with tempfile.TemporaryFile(dir=run_dir) as output:
-        command_line = ["bash", args.entrypoint, *mode]
-        wrapper = subprocess.Popen(command_line, cwd=run_dir, env=env, stdout=output, stderr=subprocess.STDOUT,
-                                   start_new_session=True)
-        report = {"command": [str(value) for value in command_line], "config_path": env.get("TARAXA_CONF_PATH")}
-        try:
-            report["rpc"] = observe(wait_for_rpc(wrapper))
-            pid = daemon_pid(wrapper, args.daemon)
-            # The restart driver inspects the PID of the daemon with open RocksDB files.
-            report["stores"] = observe_paths(SimpleNamespace(pid=pid), node, args.work, args.seed)
-            if report["rpc"] != reference:
-                raise RuntimeError(f"{name} differs from the qualified restart reference")
-        finally:
-            try:
-                os.killpg(wrapper.pid, signal.SIGTERM)
-            except ProcessLookupError:
-                pass
-            try:
-                wrapper.wait(timeout=10)
-            except subprocess.TimeoutExpired:
-                os.killpg(wrapper.pid, signal.SIGKILL)
-                wrapper.wait()
-                raise RuntimeError(f"{name} did not stop within ten seconds") from None
-            finally:
-                report["exit"] = wrapper.returncode
-                output.seek(0)
-                (args.out / f"{name}.log").write_text(redact(output.read(), secrets))
-                dump(args.out / f"{name}.json", report)
-    return report
-
-
-def packaged(args):
-    home = Path(pwd.getpwuid(os.getuid()).pw_dir)
-    node = home / ".taraxa"
-    secrets = copy_seed(args.seed, node)
-    config = node / "config.toml"
-    config.write_text(config.read_text().replace('data_path = "unused-data"\n', ""))
-    before = [digest(node / f) for f in INPUTS]
-    reference = load(args.reference)["rpc"]
-    env = {**os.environ, "PATH": str(args.daemon.parent) + os.pathsep + os.environ["PATH"],
-           "HOSTNAME": "private-1", "TARAXA_COPY_COREDUMPS": "false", "TARAXA_SLEEP_DIAGNOSE": "false"}
-    for name in ("TARAXA_CONF_PATH", "ADVERTISED_IP_1", "ADVERTISED_PORT_1"):
-        env.pop(name, None)
-    for name in ("default-start", "default-restart"):
-        launch(args, name, ["single"], env, node, secrets, reference)
-        if before != [digest(node / f) for f in INPUTS]:
-            raise RuntimeError(f"{name} changed an operator input")
-    launch(args, "zero-periods", ["rustaxad", "--rebuild-db-period", "0", "--revert-to-period", "0"],
-           env, node, secrets, reference)
-    custom = node / "custom settings.toml"
-    config.rename(custom)
-    env["TARAXA_CONF_PATH"] = str(custom)
-    launch(args, "explicit-join", ["join", "843"], env, node, secrets, reference)
-    if digest(custom) != before[0] or config.exists():
-        raise RuntimeError("The explicit settings path was rewritten or ignored")
-    custom.write_text("[network\n")
-    command(args, "entrypoint-startup-error", ["bash", args.entrypoint, "single"], args.work, success=False,
-            marker=r"TOML|node settings", env=env)
-    custom.unlink()
-    legacy = node / "config.json"
-    shutil.copyfile(args.seed / "config.json", legacy)
-    preserved = [legacy, node / "wallet.json", node / "genesis.json"]
-    original = {path.name: digest(path) for path in preserved}
-    for name, selected in (("explicit-json", legacy), ("legacy-directory", None)):
-        if selected:
-            env["TARAXA_CONF_PATH"] = str(selected)
-        else:
-            env.pop("TARAXA_CONF_PATH")
-        command(args, name, ["bash", args.entrypoint, "single"], args.work, success=False, marker="TOML", env=env)
-        if list(node.glob("*.toml")) or original != {path.name: digest(path) for path in preserved}:
-            raise RuntimeError(f"{name} changed the legacy operator inputs")
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    for name in ("daemon", "seed", "work", "out", "reference"):
+    for name in ("daemon", "seed", "work", "out"):
         parser.add_argument(f"--{name}", required=True, type=lambda value: Path(value).resolve())
-    parser.add_argument("--entrypoint", default=REPO / "docker-entrypoint.sh", type=lambda value: Path(value).resolve())
     parser.add_argument("--isolated", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
     if not args.isolated:
@@ -255,10 +161,8 @@ def main():
     configure_namespace(args.work)
     cli(args)
     maintenance(args)
-    packaged(args)
-    dump(args.out / "manifest.json", {"daemon_sha256": digest(args.daemon), "entrypoint_sha256": digest(args.entrypoint),
-                                       "reference_sha256": digest(args.reference)})
-    print(f"Verified CLI, maintenance and packaged restart. Evidence saved in {args.out}.")
+    dump(args.out / "manifest.json", {"daemon_sha256": digest(args.daemon)})
+    print(f"Verified validator commands and maintenance. Evidence saved in {args.out}.")
 
 
 if __name__ == "__main__":

@@ -9,7 +9,7 @@ rust/target/release/rustaxad --version
 
 | Task | Guide |
 | --- | --- |
-| Install build tools, build either executable, or build the container | [Build and test](doc/building.md) |
+| Install build tools and build either executable | [Build and test](doc/building.md) |
 | Start one node, query its finalized height, or reopen its stores | [Operator quickstart](doc/quickstart_guide.md) |
 | Start several nodes on a private chain with a funded faucet | [Local development network](scripts/local-net/README.md) |
 | Call the node or subscribe to events | [JSON-RPC and WebSocket](doc/RPC.md) |

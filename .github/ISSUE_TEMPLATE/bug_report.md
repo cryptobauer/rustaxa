@@ -40,9 +40,7 @@ Would be awesome to link screenshots here and/or error messages received.
 
 #### Node version
 
-**Use docker command to find node image version:**
-
-> docker images --format '{{.ID}}' 'taraxa/taraxa-node:latest'
+Include the output of `rustaxad --version`.
 
 #### Operating System details.
 
