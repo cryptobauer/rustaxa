@@ -1,7 +1,10 @@
 //! Prometheus HTTP service and cancellable sampling for the native daemon.
 
 use crate::http;
-use crate::metrics::{FinalizedBlock, Metrics, StatusSample};
+use crate::metrics::delivery::WorkerKind;
+use crate::metrics::validator::Collector;
+use crate::metrics::{FinalizedBlock, Metrics};
+
 use bytes::Bytes;
 use flate2::Compression;
 use flate2::write::GzEncoder;
@@ -11,9 +14,12 @@ use rustaxa_execution::production_owner::ProductionQueryClient;
 use rustaxa_execution::production_owner::socket_host::ProductionNetworkHost;
 use std::io::{self, Write};
 use std::net::SocketAddr;
+use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
+
+mod sampling;
 
 #[cfg(test)]
 mod tests;
@@ -77,6 +83,8 @@ impl MetricsService {
         settings: Option<(&str, u16, u16)>,
         owner: &rustaxa_execution::ProductionApplication,
         network: &Arc<ProductionNetworkHost>,
+        restored_period: u64,
+        log_drops: Arc<AtomicU64>,
     ) -> anyhow::Result<Option<Self>> {
         use std::net::ToSocketAddrs;
         let Some((address, port, interval_ms)) = settings else {
@@ -92,6 +100,8 @@ impl MetricsService {
             Duration::from_millis(interval_ms.into()),
             owner,
             Arc::clone(network),
+            restored_period,
+            log_drops,
         )?))
     }
 
@@ -102,26 +112,35 @@ impl MetricsService {
         interval: Duration,
         owner: &rustaxa_execution::ProductionApplication,
         network: Arc<ProductionNetworkHost>,
+        restored_period: u64,
+        log_drops: Arc<AtomicU64>,
     ) -> io::Result<Self> {
         let registry = Arc::new(Metrics::default());
-        let listener = http::Listener::bind_service(address, 2, http::Service::Metrics, {
-            let registry = Arc::clone(&registry);
-            move |request, _| std::future::ready(scrape(Arc::clone(&registry), &request))
-        })?;
+        registry.initialize_finalized_period(restored_period);
+        registry.link_log_drops(log_drops);
+        let query = owner.query_client();
+        query.enable_consensus_metrics();
+        registry.record_operations(query.execution_metrics(), network.sync_metrics_snapshot());
+        let listener = http::Listener::bind_service(
+            address,
+            2,
+            http::Service::Metrics,
+            Some(Arc::clone(&registry)),
+            {
+                let registry = Arc::clone(&registry);
+                move |request, _| std::future::ready(scrape(Arc::clone(&registry), &request))
+            },
+        )?;
         let pending_finalization = Arc::new(Mutex::new(None));
         let (wake, notifications) = mpsc::sync_channel(1);
         let poller = thread::Builder::new()
             .name("metrics-sample".into())
             .spawn({
                 let registry = Arc::clone(&registry);
-                let query = owner.query_client();
                 let pending_finalization = Arc::clone(&pending_finalization);
                 move || {
-                    let _worker = http::Worker {
-                        service: http::Service::Metrics,
-                        transport: "http",
-                        name: "sampler",
-                    };
+                    let _worker =
+                        http::Worker::new(WorkerKind::MetricsSampler, Some(Arc::clone(&registry)));
                     poll_metrics(
                         &query,
                         &network,
@@ -155,11 +174,9 @@ impl MetricsService {
     /// Queues the latest committed identity. The poller reads the block
     /// after the consensus callback releases its reserved storage scope.
     pub fn observe_finalization(&self, number: u64, hash: [u8; 32]) {
-        *self
-            .pending_finalization
-            .lock()
-            .expect("metrics finalization") = Some((number, hash));
-        if let Some(wake) = &self.wake {
+        if queue_finalization(&self.registry, &self.pending_finalization, number, hash)
+            && let Some(wake) = &self.wake
+        {
             let _ = wake.try_send(());
         }
     }
@@ -190,12 +207,11 @@ fn poll_metrics(
 ) {
     let mut next_sample = Instant::now();
     let mut finalization_retry: Option<Instant> = None;
-    let mut sample_delay = UpdateDelay::default();
+    let mut sampler = sampling::Sampler::default();
     let mut finalization_delay = UpdateDelay::default();
     loop {
         if Instant::now() >= next_sample {
-            let update = update_status(registry, sample(query, network));
-            sample_delay.observe("status_sample", update, Instant::now());
+            sampler.sample(query, network, registry);
             next_sample = Instant::now() + interval;
         }
         if finalization_retry.is_some_and(|due| Instant::now() >= due) {
@@ -217,14 +233,18 @@ fn poll_metrics(
     }
 }
 
-fn update_status(metrics: &Metrics, sample: anyhow::Result<StatusSample>) -> Update {
-    match sample {
-        Ok(status) => {
-            metrics.update_status(status);
-            Update::Published
-        }
-        Err(_) => Update::Failed,
+fn queue_finalization(
+    registry: &Metrics,
+    pending: &Mutex<Option<Finalization>>,
+    number: u64,
+    hash: [u8; 32],
+) -> bool {
+    let mut pending = pending.lock().expect("metrics finalization");
+    if !registry.advance_finalized_period(number) {
+        return false;
     }
+    *pending = Some((number, hash));
+    true
 }
 
 fn update_finalization(
@@ -241,8 +261,14 @@ fn update_finalization(
             metrics.record_finalized_block(block);
             Update::Published
         }
-        Ok(None) => Update::Unchanged,
-        Err(_) => return Update::Failed,
+        Ok(None) => {
+            metrics.record_sample_error(Collector::FinalizedDetail);
+            Update::Unchanged
+        }
+        Err(_) => {
+            metrics.record_sample_error(Collector::FinalizedDetail);
+            return Update::Failed;
+        }
     };
     let mut pending = pending.lock().expect("metrics finalization");
     if *pending == latest {
@@ -267,29 +293,6 @@ fn read_finalization(
             &block.header_rlp,
         )?,
     }))
-}
-
-fn sample(
-    query: &ProductionQueryClient,
-    network: &ProductionNetworkHost,
-) -> anyhow::Result<StatusSample> {
-    let transactions = query.transaction_pool_status()?;
-    let consensus = query.consensus_live_status()?;
-    let votes = query.consensus_vote_status()?;
-    Ok(StatusSample {
-        peers_count: network.ready_peers() as u64,
-        discovered_peers_count: network.nodes()?.len() as u64,
-        syncing_duration_sec: network.sync_status()?.elapsed_ms / 1000,
-        queue_transactions_count: transactions.queue_size,
-        gas_price: transactions
-            .gas_price_bid
-            .iter()
-            .fold(0.0, |value, byte| value * 256.0 + f64::from(*byte)),
-        pbft_period: consensus.period,
-        pbft_round: consensus.round,
-        pbft_step: consensus.step,
-        pbft_votes_count: votes.current_node_votes.unwrap_or_default(),
-    })
 }
 
 fn scrape(registry: Arc<Metrics>, request: &Request<Bytes>) -> Response<Full<Bytes>> {

@@ -19,10 +19,13 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::net::TcpListener;
 use tokio::sync::oneshot;
 use tokio::task::JoinSet;
+
+use crate::metrics::Metrics;
+use crate::metrics::delivery::Endpoint;
 
 const REQUEST_LIMIT: usize = 1024 * 1024;
 type Reply = Response<Full<Bytes>>;
@@ -32,7 +35,7 @@ type Reply = Response<Full<Bytes>>;
 #[derive(Clone)]
 pub(crate) struct CloseAfterResponseSent(pub Arc<dyn Fn() + Send + Sync>);
 
-/// Allows handlers to skip collecting protocol metadata when logging is disabled.
+/// Collect protocol metadata for the response log or delivery metrics.
 #[derive(Clone, Copy)]
 pub(crate) struct ObserveRequest;
 
@@ -60,26 +63,28 @@ impl Listener {
         F: Fn(Request<Bytes>, SocketAddr) -> ReplyFuture + Send + Sync + 'static,
         ReplyFuture: Future<Output = Reply> + Send + 'static,
     {
-        Self::bind_inner(address, workers, None, handler)
+        Self::bind_inner(address, workers, None, None, handler)
     }
 
     pub(crate) fn bind_service<F, ReplyFuture>(
         address: SocketAddr,
         workers: usize,
         service: Service,
+        metrics: Option<Arc<Metrics>>,
         handler: F,
     ) -> io::Result<Self>
     where
         F: Fn(Request<Bytes>, SocketAddr) -> ReplyFuture + Send + Sync + 'static,
         ReplyFuture: Future<Output = Reply> + Send + 'static,
     {
-        Self::bind_inner(address, workers, Some(service), handler)
+        Self::bind_inner(address, workers, Some(service), metrics, handler)
     }
 
     fn bind_inner<F, ReplyFuture>(
         address: SocketAddr,
         workers: usize,
         service: Option<Service>,
+        metrics: Option<Arc<Metrics>>,
         handler: F,
     ) -> io::Result<Self>
     where
@@ -110,12 +115,15 @@ impl Listener {
         let thread = thread::Builder::new()
             .name("public-http-accept".into())
             .spawn(move || {
-                let _worker = service.map(|service| Worker {
+                let _worker =
+                    service.map(|service| Worker::new(service.http_worker(), metrics.clone()));
+                runtime.block_on(serve(
+                    listener,
+                    stopped,
+                    Arc::new(handler),
                     service,
-                    transport: "http",
-                    name: "accept",
-                });
-                runtime.block_on(serve(listener, stopped, Arc::new(handler), service));
+                    metrics,
+                ));
             })?;
         Ok(Self {
             address,
@@ -151,11 +159,13 @@ async fn serve<F, ReplyFuture>(
     mut stopped: oneshot::Receiver<()>,
     handler: Arc<F>,
     owner: Option<Service>,
+    metrics: Option<Arc<Metrics>>,
 ) where
     F: Fn(Request<Bytes>, SocketAddr) -> ReplyFuture + Send + Sync + 'static,
     ReplyFuture: Future<Output = Reply> + Send + 'static,
 {
     let mut connections = JoinSet::new();
+    let endpoint = owner.and_then(Service::endpoint);
     loop {
         tokio::select! {
             biased;
@@ -170,6 +180,7 @@ async fn serve<F, ReplyFuture>(
             accepted = listener.accept() => match accepted {
                 Ok((stream, remote)) => {
                     let handler = Arc::clone(&handler);
+                    let metrics = metrics.clone();
                     connections.spawn(async move {
                         let (sent, sent_signal) = oneshot::channel();
                         let completion = Mutex::new(None);
@@ -177,7 +188,9 @@ async fn serve<F, ReplyFuture>(
                             let (mut parts, body) = request.into_parts();
                             let log = owner.filter(|owner| owner.request_logs_enabled())
                                 .map(|owner| RequestLog::new(owner, &parts.method));
-                            if log.is_some() {
+                            let started = metrics.as_ref().zip(endpoint)
+                                .map(|(_, endpoint)| (endpoint, Instant::now()));
+                            if log.is_some() || started.is_some() {
                                 parts.extensions.insert(ObserveRequest);
                             }
                             let mut response = match Limited::new(body, REQUEST_LIMIT).collect().await {
@@ -187,17 +200,20 @@ async fn serve<F, ReplyFuture>(
                                     .body(Full::default()).expect("static error response"),
                             };
                             let close = response.extensions_mut().remove::<CloseAfterResponseSent>();
-                            *completion.lock().expect("HTTP response completion") = (close.is_some() || log.is_some()).then(|| Completion {
-                                close,
-                                log,
-                                status: response.status(),
-                                protocol: response.extensions_mut().remove::<ProtocolResult>().unwrap_or_default(),
-                            });
+                            *completion.lock().expect("HTTP response completion") =
+                                (close.is_some() || log.is_some() || started.is_some()).then(|| Completion {
+                                    close,
+                                    log,
+                                    started,
+                                    status: response.status(),
+                                    protocol: response.extensions_mut().remove::<ProtocolResult>().unwrap_or_default(),
+                                });
                             Ok::<_, Infallible>(response)
                         });
                         let io = ResponseSocket {
                             io: TokioIo::new(stream),
                             completion: &completion,
+                            metrics: metrics.as_deref(),
                             sent: Some(sent),
                             wrote_bytes: false,
                         };
@@ -226,6 +242,7 @@ async fn serve<F, ReplyFuture>(
 struct Completion {
     close: Option<CloseAfterResponseSent>,
     log: Option<RequestLog>,
+    started: Option<(Endpoint, Instant)>,
     status: StatusCode,
     protocol: ProtocolResult,
 }
@@ -235,6 +252,7 @@ struct Completion {
 struct ResponseSocket<'a> {
     io: TokioIo<tokio::net::TcpStream>,
     completion: &'a Mutex<Option<Completion>>,
+    metrics: Option<&'a Metrics>,
     sent: Option<oneshot::Sender<()>>,
     wrote_bytes: bool,
 }
@@ -273,10 +291,19 @@ impl hyper::rt::Write for ResponseSocket<'_> {
             if let Some(Completion {
                 close,
                 log,
+                started,
                 status,
                 protocol,
             }) = completion
             {
+                if let Some((metrics, (endpoint, started))) = self.metrics.zip(started) {
+                    metrics.delivery().record_request(
+                        endpoint,
+                        protocol.outcome(status),
+                        protocol.rpc_items,
+                        started.elapsed(),
+                    );
+                }
                 if let Some(close) = close {
                     (close.0)();
                     if let Some(sent) = self.sent.take() {

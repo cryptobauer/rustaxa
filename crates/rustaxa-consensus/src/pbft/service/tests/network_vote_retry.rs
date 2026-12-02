@@ -9,6 +9,7 @@ fn network_retries_the_same_future_vote_after_final_chain_advances() -> Result<(
     let mut policy = config(0);
     policy.committee_size = 5;
     let service = PbftService::restore_with_deferred_manager_step(storage.clone(), policy)?;
+    service.enable_validator_vote_metrics();
     let chain = final_chain_with_vote_validator(
         storage,
         voter_from_secret(&NODE_SECRET),
@@ -30,5 +31,9 @@ fn network_retries_the_same_future_vote_after_final_chain_advances() -> Result<(
     assert!(retry.validation.accepted, "{:?}", retry.validation.status);
     assert!(retry.transport_facts().accepted);
     assert!(retry.transaction.outcome.replay.inserted);
+    assert_eq!(
+        service.validator_vote_counts(),
+        ValidatorVoteCounts::default()
+    );
     Ok(())
 }

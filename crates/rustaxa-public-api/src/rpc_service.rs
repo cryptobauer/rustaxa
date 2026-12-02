@@ -1,6 +1,7 @@
 //! Native JSON-RPC registration and shared HTTP/WebSocket method state.
 
 use crate::metrics::Metrics;
+use crate::metrics::delivery::Delivery;
 use crate::rpc::{Dispatcher, FilterState, taraxa::TaraxaRpcConfig};
 use crate::{http, rpc_http, websocket};
 use rustaxa_execution::production_owner::socket_host::ProductionNetworkHost;
@@ -60,18 +61,51 @@ struct BlockedObservation {
     warned: bool,
 }
 
+struct QueuedObservation {
+    event: Commit,
+    queued_at: Option<Instant>,
+}
+
+#[derive(Default)]
+struct PendingObservations {
+    queue: VecDeque<QueuedObservation>,
+    in_flight: usize,
+    oldest_in_flight: Option<Instant>,
+}
+
+impl PendingObservations {
+    fn set_in_flight(&mut self, in_flight: &VecDeque<QueuedObservation>) {
+        self.in_flight = in_flight.len();
+        self.oldest_in_flight = in_flight.front().and_then(|item| item.queued_at);
+    }
+
+    fn update_metrics(&self, metrics: &Delivery) {
+        metrics.update_observations(
+            self.in_flight + self.queue.len(),
+            self.oldest_in_flight
+                .or_else(|| self.queue.front().and_then(|item| item.queued_at)),
+        );
+    }
+}
+
 #[derive(Default)]
 struct Observations {
-    pending: Mutex<VecDeque<Commit>>,
+    pending: Mutex<PendingObservations>,
     blocked: Mutex<Option<BlockedObservation>>,
+    metrics: Option<Arc<Metrics>>,
 }
 
 impl Observations {
     fn push(&self, event: Commit) {
-        self.pending
-            .lock()
-            .expect("RPC observations")
-            .push_back(event);
+        let metrics = self.metrics.as_ref().map(|metrics| metrics.delivery());
+        let mut pending = self.pending.lock().expect("RPC observations");
+        pending.queue.push_back(QueuedObservation {
+            event,
+            queued_at: metrics.map(|_| Instant::now()),
+        });
+        if let Some(metrics) = metrics {
+            pending.update_metrics(metrics);
+        }
     }
 
     fn drain(
@@ -81,17 +115,33 @@ impl Observations {
     ) {
         // Serialize drains so the same head remains first across retries.
         let mut blocked = self.blocked.lock().expect("RPC observation drain");
-        let mut pending = std::mem::take(&mut *self.pending.lock().expect("RPC observations"));
-        while let Some(event) = pending.pop_front() {
-            if deliver(&event).is_err() {
-                let observation_kind = event.kind();
-                let period = event.period();
-                pending.push_front(event);
+        let metrics = self.metrics.as_ref().map(|metrics| metrics.delivery());
+        let mut pending = {
+            let mut state = self.pending.lock().expect("RPC observations");
+            let queue = std::mem::take(&mut state.queue);
+            if metrics.is_some() {
+                state.set_in_flight(&queue);
+            }
+            queue
+        };
+        while let Some(item) = pending.pop_front() {
+            if let Some(metrics) = metrics.filter(|_| blocked.is_some()) {
+                metrics.retry_observation();
+            }
+            if deliver(&item.event).is_err() {
+                let observation_kind = item.event.kind();
+                let period = item.event.period();
+                pending.push_front(item);
                 let pending_count = {
-                    let mut events = self.pending.lock().expect("RPC observations");
-                    pending.append(&mut events);
+                    let mut state = self.pending.lock().expect("RPC observations");
+                    pending.append(&mut state.queue);
                     let count = pending.len();
-                    *events = pending;
+                    state.queue = pending;
+                    if let Some(metrics) = metrics {
+                        state.in_flight = 0;
+                        state.oldest_in_flight = None;
+                        state.update_metrics(metrics);
+                    }
                     count
                 };
                 let now = now();
@@ -108,11 +158,16 @@ impl Observations {
                 }
                 break;
             }
+            if let Some(metrics) = metrics {
+                let mut state = self.pending.lock().expect("RPC observations");
+                state.set_in_flight(&pending);
+                state.update_metrics(metrics);
+            }
             if let Some(blocked) = blocked.take().filter(|blocked| blocked.warned) {
                 let pending_count =
-                    pending.len() + self.pending.lock().expect("RPC observations").len();
+                    pending.len() + self.pending.lock().expect("RPC observations").queue.len();
                 tracing::info!(target: "rustaxa::rpc", event = "observation_delivery_resumed",
-                    observation_kind = event.kind(), pending_count, period = event.period(),
+                    observation_kind = item.event.kind(), pending_count, period = item.event.period(),
                     elapsed_ms = u64::try_from(now().duration_since(blocked.started_at).as_millis()).unwrap_or(u64::MAX),
                     "RPC observation delivery resumed");
             }
@@ -193,6 +248,10 @@ impl RpcService {
                 )
             })
             .transpose()?;
+        let observations = Observations {
+            metrics: metrics.clone(),
+            ..Observations::default()
+        };
         let websocket = settings.ws_port.and_then(|port| {
             let address = SocketAddr::new(settings.address, port);
             match websocket::Listener::bind_with_events(
@@ -213,7 +272,7 @@ impl RpcService {
             filters,
             events,
             query,
-            observations: Observations::default(),
+            observations,
             filter_period: Mutex::default(),
             http,
             websocket,

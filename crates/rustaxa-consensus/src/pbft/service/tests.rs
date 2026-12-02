@@ -143,7 +143,7 @@ fn temp_storage(name: &str) -> (PathBuf, Arc<Storage>) {
     (path, storage)
 }
 
-fn config(cacti_block: u64) -> PbftServiceConfig {
+pub(crate) fn config(cacti_block: u64) -> PbftServiceConfig {
     PbftServiceConfig {
         genesis_lambda_ms: 100,
         cacti_lambda_max_ms: 1_500,

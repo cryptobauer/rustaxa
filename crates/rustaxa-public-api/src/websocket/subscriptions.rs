@@ -38,7 +38,7 @@ pub(super) struct Subscriptions {
 }
 
 impl Subscriptions {
-    pub fn handle(&mut self, request: &Value) -> Option<String> {
+    pub fn handle(&mut self, request: &Value) -> Option<Value> {
         let params = &request["params"];
         let result = match request["method"].as_str()? {
             "eth_subscribe" => self.subscribe(params).map(Some),
@@ -53,7 +53,7 @@ impl Subscriptions {
             Ok(None) => {}
             Err(message) => response["error"] = json!({"code": -32603, "message": message}),
         }
-        Some(response.to_string())
+        Some(response)
     }
 
     fn subscribe(&mut self, params: &Value) -> Result<Value, String> {

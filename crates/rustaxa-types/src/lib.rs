@@ -9,6 +9,7 @@ mod crypto;
 pub mod dag;
 pub mod ethereum;
 pub mod final_chain;
+pub mod metrics;
 pub mod native_code;
 pub mod pbft;
 pub mod pillar;

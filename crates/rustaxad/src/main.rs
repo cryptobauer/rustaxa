@@ -98,7 +98,7 @@ fn run_node(
 ) -> Result<ExitCode> {
     let reload = startup.take_logging_reload()?;
     let mut log = logging::Logging::start(&startup.host_settings().logging, reload)?;
-    let result = run_logged_node(&mut startup, signals, version);
+    let result = run_logged_node(&mut startup, signals, version, &log);
     if let Err(error) = &result {
         let error_class = rustaxa_execution::production_owner::operator_error_class(error);
         let detail = error_class.map_or_else(
@@ -129,6 +129,7 @@ fn run_logged_node(
     startup: &mut HostStartup,
     signals: &process::StopSignals,
     version: &serde_json::Value,
+    log: &logging::Logging,
 ) -> Result<()> {
     if let Some(reason) = signals.wait(Duration::ZERO)? {
         shutdown_started(reason);
@@ -147,7 +148,11 @@ fn run_logged_node(
             "Selected validator wallet");
     }
     let phase_started = Instant::now();
-    let owner = ProductionApplication::open_startup(*startup.take_production_startup()?)?;
+    let metrics_enabled = !startup.host_settings().network.prometheus.is_empty();
+    let owner = ProductionApplication::open_startup_with_metrics(
+        *startup.take_production_startup()?,
+        metrics_enabled,
+    )?;
     let restored_period = owner
         .query_client()
         .consensus_live_status()?
@@ -163,7 +168,14 @@ fn run_logged_node(
 
     let settings = startup.host_settings();
     let phase_started = Instant::now();
-    let services = services::Services::start(&owner, settings, &keys, version, restored_period)?;
+    let services = services::Services::start(
+        &owner,
+        settings,
+        &keys,
+        version,
+        restored_period,
+        log.drop_counter(),
+    )?;
     startup_phase("bind_listeners", phase_started);
     let ready = || services.report_ready(settings.chain_id, restored_period, started);
     let (result, reason, stopping) = run_consensus(&owner, &keys, &services, signals, ready);

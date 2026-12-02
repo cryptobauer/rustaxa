@@ -162,8 +162,16 @@ pub struct TransactionServiceState {
     pub storage: Arc<Storage>,
     /// Last queue-drop observation used by compatibility telemetry.
     pub last_drop_observed: Option<Instant>,
+    pub(crate) pool_evictions: PoolEvictionCounts,
     /// Native owner of the current proposal-packing session.
     pub transaction_packing: TransactionPackingService,
+}
+
+/// Process-lifetime removals from the pending transaction queue.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct PoolEvictionCounts {
+    pub overflow: u64,
+    pub stale_nonce: u64,
 }
 
 /// Prepared persistence retained until a shared DAG/transaction batch commits.
@@ -194,6 +202,10 @@ impl PreparedFinalizedTransactionUpdate {
     ) -> TransactionServiceFinalizedStatusReport {
         state.queue = self.queue;
         state.sidecar = self.sidecar;
+        state.pool_evictions.stale_nonce = state
+            .pool_evictions
+            .stale_nonce
+            .saturating_add(self.report.finalized_account_purged.len() as u64);
         self.report
     }
 }
@@ -287,6 +299,7 @@ impl TransactionServiceState {
             proposal_dag_gas_limit: config.proposal_dag_gas_limit,
             storage,
             last_drop_observed: None,
+            pool_evictions: PoolEvictionCounts::default(),
             transaction_packing: TransactionPackingService::new(),
         })
     }

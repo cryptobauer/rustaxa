@@ -1,8 +1,96 @@
 //! Persists validated network and local votes and handles slashing.
 
 use super::*;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+/// New local PBFT votes published since metrics collection started.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct ValidatorVoteCounts {
+    pub propose: u64,
+    pub soft: u64,
+    pub cert: u64,
+    pub next: u64,
+}
+
+/// Latest local vote time and newly published local PBFT block count.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct ValidatorParticipationStatus {
+    pub last_vote_unix_seconds: Option<u64>,
+    pub pbft_blocks_proposed: u64,
+}
+
+#[derive(Default)]
+pub(super) struct LocalVoteCounters {
+    propose: AtomicU64,
+    soft: AtomicU64,
+    cert: AtomicU64,
+    next: AtomicU64,
+    last_vote: AtomicU64,
+    pbft_blocks_proposed: AtomicU64,
+}
+
+impl LocalVoteCounters {
+    fn record(&self, vote_type: PbftVoteType) {
+        let counter = match vote_type {
+            PbftVoteType::Propose => &self.propose,
+            PbftVoteType::Soft => &self.soft,
+            PbftVoteType::Cert => &self.cert,
+            PbftVoteType::Next => &self.next,
+            PbftVoteType::Invalid => return,
+        };
+        counter.fetch_add(1, Ordering::Relaxed);
+        if let Ok(elapsed) = SystemTime::now().duration_since(UNIX_EPOCH) {
+            // Encode the epoch as one so zero means no observed vote.
+            self.last_vote
+                .store(elapsed.as_secs().saturating_add(1), Ordering::Relaxed);
+        }
+    }
+
+    fn snapshot(&self) -> ValidatorVoteCounts {
+        ValidatorVoteCounts {
+            propose: self.propose.load(Ordering::Relaxed),
+            soft: self.soft.load(Ordering::Relaxed),
+            cert: self.cert.load(Ordering::Relaxed),
+            next: self.next.load(Ordering::Relaxed),
+        }
+    }
+
+    fn participation(&self) -> ValidatorParticipationStatus {
+        ValidatorParticipationStatus {
+            last_vote_unix_seconds: self.last_vote.load(Ordering::Relaxed).checked_sub(1),
+            pbft_blocks_proposed: self.pbft_blocks_proposed.load(Ordering::Relaxed),
+        }
+    }
+}
 
 impl PbftService {
+    pub(crate) fn enable_validator_vote_metrics(&self) {
+        self.local_vote_counters
+            .get_or_init(LocalVoteCounters::default);
+    }
+
+    pub(crate) fn validator_vote_counts(&self) -> ValidatorVoteCounts {
+        self.local_vote_counters
+            .get()
+            .map_or_else(ValidatorVoteCounts::default, LocalVoteCounters::snapshot)
+    }
+
+    pub(crate) fn validator_participation(&self) -> ValidatorParticipationStatus {
+        self.local_vote_counters.get().map_or_else(
+            ValidatorParticipationStatus::default,
+            LocalVoteCounters::participation,
+        )
+    }
+
+    pub(super) fn record_local_pbft_block_proposal(&self) {
+        if let Some(counters) = self.local_vote_counters.get() {
+            counters
+                .pbft_blocks_proposed
+                .fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
     /// Validates and persists one canonical PBFT vote through Rust-owned FinalChain
     /// composition.
     ///
@@ -124,7 +212,7 @@ impl PbftService {
         } else {
             None
         };
-        self.admit_validated_vote_with_slashing_resolver(
+        let result = self.admit_validated_vote_with_slashing_resolver(
             canonical_vote_rlp,
             &validation,
             flags,
@@ -140,7 +228,21 @@ impl PbftService {
                     })
                     .collect())
             },
-        )
+        )?;
+        if let Some(counters) = self.local_vote_counters.get()
+            && result.validation.accepted
+            && result.validation.weight_calculated
+            && result.transaction.transition_published
+            && result
+                .transaction
+                .outcome
+                .add_outcome
+                .as_ref()
+                .is_some_and(|add| add.inserted)
+        {
+            counters.record(result.validation.vote_type);
+        }
+        Ok(result)
     }
 
     /// Publishes one validated vote transition and resolves slashing accounts

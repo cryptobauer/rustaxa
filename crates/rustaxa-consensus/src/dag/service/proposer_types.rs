@@ -175,6 +175,12 @@ pub struct DagProposerSessionStep {
     pub error_code: String,
 }
 
+impl DagProposerSessionStep {
+    pub(crate) fn has_valid_completion(&self) -> bool {
+        self.status == DAG_PROPOSER_SESSION_STATUS_COMPLETE
+    }
+}
+
 /// Transaction-pressure snapshot retained by a proposer cursor.
 #[derive(Clone, Copy)]
 pub struct DagProposerTransactionObservation {

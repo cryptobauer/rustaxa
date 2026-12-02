@@ -1,6 +1,6 @@
 //! Shared fixtures for DAG and transaction service tests.
 
-mod packing_fixture;
+pub(crate) mod packing_fixture;
 mod restore;
 use packing_fixture::{insert_pack_transaction, insert_verify_transaction, install_pack_session};
 mod candidate_fixture;
@@ -72,7 +72,7 @@ fn unique_temp_dir(name: &str) -> PathBuf {
     crate::test_paths::new_path(name)
 }
 
-fn service_config() -> DagTransactionServiceConfig {
+pub(crate) fn service_config() -> DagTransactionServiceConfig {
     DagTransactionServiceConfig {
         transaction: TransactionServiceConfig {
             queue_max_size: 16,
@@ -157,7 +157,7 @@ fn signed_legacy_transaction_rlp(signing_key: &SigningKey) -> Vec<u8> {
     signed.out().to_vec()
 }
 
-const PROPOSER_VRF_SECRET: [u8; 64] = [
+pub(crate) const PROPOSER_VRF_SECRET: [u8; 64] = [
     0x90, 0xf5, 0x9a, 0x7e, 0xe7, 0xa3, 0x92, 0xc8, 0x11, 0xc5, 0xd2, 0x99, 0xb5, 0x57, 0xa4, 0xe0,
     0x9e, 0x61, 0x0d, 0xe7, 0xd1, 0x09, 0xd6, 0xb3, 0xfc, 0xb1, 0x9a, 0xb8, 0xd5, 0x1c, 0x9a, 0x0d,
     0x93, 0x1f, 0x5e, 0x7d, 0xb0, 0x7c, 0x99, 0x69, 0xe4, 0x38, 0xdb, 0x7e, 0x28, 0x7e, 0xab, 0xba,
@@ -174,7 +174,7 @@ fn proposer_address() -> [u8; 20] {
     signing_address(&SigningKey::from_slice(&[0x44; 32]).expect("proposer signing key"))
 }
 
-fn proposer_begin_input() -> DagProposerSessionBeginInput {
+pub(crate) fn proposer_begin_input() -> DagProposerSessionBeginInput {
     DagProposerSessionBeginInput {
         max_non_finalized_transactions: 100,
         dag_expiry_level_limit: 100,
@@ -216,7 +216,7 @@ fn report_proposer_facts_and_vrf(
     )
 }
 
-fn final_chain_with_proposer(storage: Arc<Storage>, address: [u8; 20]) -> FinalChain {
+pub(crate) fn final_chain_with_proposer(storage: Arc<Storage>, address: [u8; 20]) -> FinalChain {
     let stake = U256::from(10_000u64).to_big_endian().to_vec();
     FinalChain::new(
         storage,

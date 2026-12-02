@@ -1,25 +1,16 @@
 //! Exercises certified publication and recovery in the production owner.
 
+mod candidate;
 mod database_images;
+
+use candidate::{PublicationCandidate, admit_certificate, candidate, prepare_scheduled};
 
 pub(super) use database_images::save_image;
 use database_images::{images, raw_images};
 
 use super::*;
 use anyhow::Context;
-use rustaxa_consensus::pbft_vote_generation::{
-    PbftVoteGenerationInput, PbftVoteWeightFacts, generate_pbft_vote_with_weight,
-};
-use rustaxa_consensus::verified_votes::PbftVoteType;
 use rustaxa_storage::{Config, Storage};
-use rustaxa_types::codec::rlp::pbft::SignedPbftBlockRlp;
-
-const SECOND_VRF: [u8; 64] = [
-    0x90, 0xf5, 0x9a, 0x7e, 0xe7, 0xa3, 0x92, 0xc8, 0x11, 0xc5, 0xd2, 0x99, 0xb5, 0x57, 0xa4, 0xe0,
-    0x9e, 0x61, 0x0d, 0xe7, 0xd1, 0x09, 0xd6, 0xb3, 0xfc, 0xb1, 0x9a, 0xb8, 0xd5, 0x1c, 0x9a, 0x0d,
-    0x93, 0x1f, 0x5e, 0x7d, 0xb0, 0x7c, 0x99, 0x69, 0xe4, 0x38, 0xdb, 0x7e, 0x28, 0x7e, 0xab, 0xba,
-    0xac, 0xa4, 0x9c, 0xa4, 0x14, 0xf5, 0xf3, 0xa4, 0x02, 0xea, 0x69, 0x97, 0xad, 0xe4, 0x00, 0x81,
-];
 
 fn open(
     selected: &Arc<rustaxa_config::SelectedProductionConfig>,
@@ -27,12 +18,14 @@ fn open(
 ) -> Result<ProductionApplication> {
     let config =
         rustaxa_consensus::production_bootstrap::application_bootstrap_from_selected(selected)?;
-    ProductionApplication::open_existing(
+    ProductionApplication::open_selected(
         ProductionBootstrapConfig {
             selected: Arc::clone(selected),
             concrete_path: config.storage_path.join("state_db"),
         },
         std::iter::once(vrf.as_slice()),
+        false,
+        true,
     )
 }
 
@@ -94,131 +87,6 @@ fn corrupt_recovery_record(
         _ => bail!("PUBLICATION_TEST_CORRUPTION_KIND"),
     }
     Ok(())
-}
-
-fn admit_certificate(
-    application: &ProductionApplication,
-    selected: &rustaxa_config::SelectedProductionConfig,
-    candidate: &[u8],
-    vrf: [u8; 64],
-) -> Result<()> {
-    let votes = fixture_round_votes(application, selected, candidate, vrf, PbftVoteType::Cert, 3)?;
-    application
-        .inner
-        .application
-        .integration_admit_current_certificate(candidate, votes)
-}
-
-fn fixture_round_votes(
-    application: &ProductionApplication,
-    selected: &rustaxa_config::SelectedProductionConfig,
-    candidate: &[u8],
-    vrf: [u8; 64],
-    vote_type: PbftVoteType,
-    step: u64,
-) -> Result<Vec<Vec<u8>>> {
-    let config =
-        rustaxa_consensus::production_bootstrap::application_bootstrap_from_selected(selected)?;
-    let link = rustaxa_types::pbft::PbftBlockLink::try_from(SignedPbftBlockRlp::new(candidate))?;
-    let total = application
-        .query_client()
-        .final_chain_dpos_eligible_total_vote_count(link.period - 1)?;
-    let validators = &selected.bootstrap().final_chain_genesis_validators;
-    ensure!(validators.len() == 2, "PUBLICATION_TEST_TWO_VALIDATORS");
-    let mut votes = Vec::new();
-    for (index, secret) in [[0x66; 32], [0x77; 32]].into_iter().enumerate() {
-        let count = application
-            .query_client()
-            .final_chain_dpos_eligible_vote_count(link.period - 1, validators[index].address)?;
-        let vote = generate_pbft_vote_with_weight(
-            PbftVoteGenerationInput {
-                block_hash: link.block_hash,
-                vote_type,
-                period: link.period,
-                round: 1,
-                step,
-                node_secret: secret,
-                vrf_secret: if index == 0 { vrf } else { SECOND_VRF },
-                expected_voter: ethereum_types::H160(validators[index].address),
-                expected_vrf_public_key: validators[index].vrf_key,
-            },
-            PbftVoteWeightFacts {
-                voter_dpos_vote_count: count,
-                total_dpos_vote_count: total,
-                committee_size: config.consensus.pbft.committee_size,
-                number_of_proposers: config.consensus.pbft.number_of_proposers,
-            },
-        )?;
-        ensure!(
-            vote.accepted && vote.has_weight && vote.weight > 0,
-            "PUBLICATION_TEST_CERT_GENERATION:{}",
-            vote.error_code
-        );
-        votes.push(vote.vote_rlp);
-    }
-    Ok(votes)
-}
-
-struct PublicationCandidate {
-    block: Vec<u8>,
-    transactions: Vec<Vec<u8>>,
-    bad_order: Vec<u8>,
-}
-
-fn candidate(
-    application: &ProductionApplication,
-    selected: &rustaxa_config::SelectedProductionConfig,
-    secret: [u8; 32],
-    first_nonce: u64,
-    vrf: [u8; 64],
-    deploy_bridge: bool,
-) -> Result<PublicationCandidate> {
-    let config =
-        rustaxa_consensus::production_bootstrap::application_bootstrap_from_selected(selected)?;
-    let mut transactions = Vec::new();
-    for nonce in first_nonce..first_nonce + 3 {
-        let request = if deploy_bridge && nonce == 0 {
-            rustaxa_consensus::production_bootstrap::signed_fixture_bridge_creation(
-                selected, secret,
-            )?
-        } else {
-            rustaxa_consensus::production_bootstrap::signed_fixture_transaction(
-                selected, secret, nonce,
-            )?
-        };
-        let report = application
-            .network_client()
-            .submit_transaction_from_native_state(request.clone())?;
-        ensure!(
-            report.accepted && report.transaction_observed,
-            "PUBLICATION_TEST_NORMAL_INGRESS:{}",
-            report.message
-        );
-        transactions.push(request);
-    }
-    let period = application
-        .query_client()
-        .final_chain_last_block_number()?
-        .checked_add(1)
-        .context("test period")?;
-    let (block, _, bad) = application
-        .inner
-        .application
-        .integration_transition_candidates(
-            &transactions,
-            [0x66; 32],
-            config
-                .final_chain
-                .genesis_timestamp
-                .checked_add(period)
-                .context("test timestamp")?,
-        )?;
-    admit_certificate(application, selected, &block, vrf)?;
-    Ok(PublicationCandidate {
-        block,
-        transactions,
-        bad_order: bad,
-    })
 }
 
 fn check_committed(
@@ -302,11 +170,18 @@ pub fn run_publication_fixture_checks(
     let evidence = config.storage_path.join("publication-evidence");
     std::fs::create_dir(&evidence)?;
     let application = open(&selected, &vrf)?;
+    let query = application.query_client();
     let PublicationCandidate {
         block,
         transactions,
         bad_order,
     } = candidate(&application, &selected, secret, 0, vrf, false)?;
+    if stop == 0 {
+        application
+            .inner
+            .application
+            .integration_retain_finalization_candidate(&block)?;
+    }
     let before = images(&application)?;
     save_image(&before.0, &evidence.join("before-primary.rlp"))?;
     save_image(&before.1, &evidence.join("before-concrete.rlp"))?;
@@ -320,6 +195,10 @@ pub fn run_publication_fixture_checks(
         images(&application)? == before,
         "PUBLICATION_TEST_REJECTED_ATTEMPT_WROTE"
     );
+    assert_eq!(
+        query.execution_metrics().unwrap().period_execution.count(),
+        0
+    );
     let stale = application.prepare_verified_certified_transition(&block, 1)?;
     let _ = application
         .network_client()
@@ -332,6 +211,21 @@ pub fn run_publication_fixture_checks(
         images(&application)? == before,
         "PUBLICATION_TEST_STALE_ATTEMPT_WROTE"
     );
+    if stop == 0 {
+        let scheduled = prepare_scheduled(&application, &block)?;
+        application
+            .network_client()
+            .submit_transaction_from_native_state(transactions[0].clone())?;
+        let error = application
+            .publish_verified_transition(scheduled)
+            .err()
+            .context("scheduled publication accepted after generation change")?;
+        assert!(error.is::<ScheduledCertificateStale>());
+        ensure!(
+            images(&application)? == before,
+            "Scheduled stale publication changed the database"
+        );
+    }
     if let Some(foreign) = foreign {
         let foreign = Arc::new(foreign);
         let other = open(&foreign, &vrf)?;
@@ -359,12 +253,31 @@ pub fn run_publication_fixture_checks(
     let prepared = application.prepare_verified_certified_transition(&block, 1)?;
     let next = prepared.next_identity();
     let retained = application.network_client();
-    let result = application.integration_publish_at(prepared, if stop >= 5 { 3 } else { stop });
+    let metrics = query.execution_metrics().unwrap();
+    assert_eq!(
+        metrics.period_execution.count(),
+        if stop == 0 { 4 } else { 2 }
+    );
+    assert!(metrics.period_execution.sum_seconds() > 0.0);
+    assert_eq!(metrics.storage_commit.count(), 1);
+    assert_eq!(metrics.storage_failed, 1);
+    let result = if stop == 0 {
+        application.publish_verified_transition(prepared)
+    } else {
+        application.publish_transition_at(prepared, if stop >= 5 { 3 } else { stop })
+    };
     if stop == 0 {
         ensure!(result? == next, "PUBLICATION_TEST_COMMIT_IDENTITY");
     } else {
         ensure!(result.is_err(), "PUBLICATION_TEST_FAULT_DID_NOT_STOP");
     }
+    let published = query.execution_metrics().unwrap();
+    assert_eq!(published.storage_commit.count(), 2);
+    assert!(published.storage_commit.sum_seconds() > metrics.storage_commit.sum_seconds());
+    assert_eq!(published.storage_committed, u64::from(stop == 0));
+    assert_eq!(published.storage_failed, 1 + u64::from(stop != 0));
+    assert_eq!(published.storage_stale, u64::from(stop == 0));
+    drop(query);
     ensure!(
         retained
             .submit_transaction_from_native_state(transactions[0].clone())
@@ -437,6 +350,14 @@ pub fn run_publication_fixture_checks(
     save_image(&recovered.0, &evidence.join("recovered-primary.rlp"))?;
     save_image(&recovered.1, &evidence.join("recovered-concrete.rlp"))?;
     let head = if matches!(stop, 1 | 2) { 0 } else { 1 };
+    let metrics = application.query_client().execution_metrics().unwrap();
+    assert_eq!(metrics.storage_recovery_restored_period, head);
+    assert!(!metrics.storage_recovery_duration.is_zero());
+    assert_eq!(metrics.period_execution.count(), 0);
+    assert_eq!(metrics.storage_commit.count(), 0);
+    assert_eq!(metrics.storage_committed, 0);
+    assert_eq!(metrics.storage_failed, 0);
+    assert_eq!(metrics.storage_stale, 0);
     ensure!(
         application.query_client().final_chain_last_block_number()? == head,
         "PUBLICATION_TEST_RECOVERY_HEAD"

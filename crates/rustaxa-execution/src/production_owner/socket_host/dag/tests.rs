@@ -37,6 +37,7 @@ fn dag_sync_reports_accepted_blocks_and_successful_handoff() {
         pressure: PressureConfig::default(),
         discovery: None,
         public_observations: false,
+        metrics_enabled: false,
     };
     let host = ProductionNetworkHost::start(&application, settings).unwrap();
     let mut remote = SocketHost::bind(host_config(2)).unwrap();

@@ -94,7 +94,7 @@ fn native_admission_owns_mutation_and_public_error_precedence() -> Result<()> {
 }
 
 #[test]
-fn native_admission_records_queue_overflow_drop_window() -> Result<()> {
+fn native_admission_counts_overflow_removals_and_records_drop_window() -> Result<()> {
     let (service, path) = build_service_with_defaults(
         None,
         1,
@@ -108,9 +108,9 @@ fn native_admission_records_queue_overflow_drop_window() -> Result<()> {
     )?;
     assert!(!service.queue_transactions_dropped()?);
 
-    for identity in 1_u64..=2 {
+    for identity in 1_u64..=3 {
         let hash = H256::from_low_u64_be(identity);
-        service.execute_admission(
+        let report = service.execute_admission(
             TransactionServiceValidatedAdmissionFact {
                 tx_hash: hash,
                 transaction_nonce: U256::zero(),
@@ -131,15 +131,28 @@ fn native_admission_records_queue_overflow_drop_window() -> Result<()> {
                 nonce: U256::zero(),
                 gas_price: U256::from(identity + 1),
                 gas: 21_000,
-                data_size: 0,
+                data_size: if identity == 2 { 1_025 } else { 0 },
                 rlp: vec![0xc0],
                 last_block_number: 0,
             },
         )?;
+        let expected = if identity == 3 {
+            TransactionQueueInsertStatus::Overflow
+        } else {
+            TransactionQueueInsertStatus::Inserted
+        };
+        assert_eq!(report.transaction_status, expected);
     }
 
     assert_eq!(service.queue_size()?, 1);
     assert!(service.queue_transactions_dropped()?);
+    assert_eq!(
+        service.lock()?.pool_evictions,
+        PoolEvictionCounts {
+            overflow: 1,
+            stale_nonce: 0,
+        }
+    );
 
     drop(service);
     std::fs::remove_dir_all(path)?;

@@ -472,7 +472,7 @@ fn websocket_subscription_queue_disconnects_only_the_lagging_session() {
     for session in [&slow, &fast] {
         let response =
             session.handle(&json!({"method":"eth_subscribe","params":["newPendingTransactions"]}));
-        assert!(response.unwrap().contains("\"0x1\""));
+        assert_eq!(response.unwrap()["result"], "0x1");
     }
     for index in 0..=64 {
         events.observe_pending_transaction([index; 32]);

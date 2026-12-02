@@ -115,7 +115,7 @@ impl ConsensusTransportPort for ProductionNetworkHost {
     fn transport_status(&self) -> ConsensusTransportStatus {
         ConsensusTransportStatus {
             available: !self.stop.load(Ordering::Acquire),
-            packet_queue_over_limit: self.runtime.queue_over_limit.load(Ordering::Acquire),
+            packet_queue_over_limit: self.runtime.packet_queue_over_limit(),
         }
     }
 

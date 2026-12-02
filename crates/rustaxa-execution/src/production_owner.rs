@@ -6,6 +6,9 @@ mod integration_tests;
 #[cfg(all(test, feature = "production_integration_test"))]
 mod publication_tests;
 
+mod metrics;
+pub use metrics::ExecutionMetricsSnapshot;
+use metrics::{ExecutionMetrics, PublicationOutcome};
 mod network;
 mod node_keys;
 pub use node_keys::ProductionNodeKeys;
@@ -18,8 +21,12 @@ mod storage_logging_tests;
 #[cfg(test)]
 mod test_capture;
 mod vrf;
+use crate::production_transition::{ProductionTransitionHardError, execute as execute_period};
 use anyhow::{Result, bail, ensure};
-use rustaxa_consensus::consensus_application_runtime::{OwnedDagGasReport, OwnedDagGasRequest};
+use rustaxa_consensus::consensus_application_runtime::{
+    OwnedDagGasReport, OwnedDagGasRequest, ScheduledCertificate, ScheduledCertificateRejected,
+    ScheduledSyncedCertificate, SyncedCertificateRejected,
+};
 use rustaxa_consensus::*;
 use rustaxa_consensus::{
     BoundConsensusApplication, ConsensusExecutionPort, ConsensusObserverPort, ConsensusProcessPort,
@@ -29,9 +36,10 @@ use rustaxa_consensus::{
 use rustaxa_storage::capture_concrete_failure;
 use std::path::PathBuf;
 use std::sync::{Arc, RwLock};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 #[cfg(all(test, feature = "production_integration_test"))]
 use tiny_keccak::{Hasher, Keccak};
+pub use vrf::SigningFailureCounts;
 
 pub struct ProductionBootstrapConfig {
     pub selected: Arc<rustaxa_config::SelectedProductionConfig>,
@@ -49,7 +57,9 @@ struct ProductionOwnerInner {
     application: BoundConsensusApplication,
     publication: ProductionOwnerPublicationAuthority,
     vrf: vrf::ProductionVrfKeys,
+    signing_metrics: vrf::SigningMetrics,
     public_submission: RwLock<Option<Arc<SubmissionObserver>>>,
+    metrics: Option<Box<ExecutionMetrics>>,
 }
 
 enum ProductionExecutionState<'a> {
@@ -89,27 +99,26 @@ impl ConsensusExecutionPort for ProductionExecutionState<'_> {
             )
     }
 
-    fn publish_scheduled_certificate(
-        &self,
-        selection: rustaxa_consensus::consensus_application_runtime::ScheduledCertificate<'_>,
-    ) -> Result<bool> {
+    fn publish_scheduled_certificate(&self, selection: ScheduledCertificate<'_>) -> Result<bool> {
         let Self::Scheduler(owner) = self else {
             bail!("PRODUCTION_EXECUTION_PLAN_UNAVAILABLE: certified preparation before writes");
         };
-        let prepared = owner
-            .inner
-            .application
-            .with_scheduled_certificate_preparation(&selection, |context, concrete, native| {
-                crate::production_transition::execute(context, concrete, native)
-                    .map_err(|error| {
-                        if error.is::<crate::production_transition::ProductionTransitionHardError>() {
-                            rustaxa_consensus::consensus_application_runtime::ScheduledCertificateRejected(error.to_string()).into()
-                        } else {
-                            error
-                        }
-                    })?
-                    .into_verified()
-            })?;
+        let prepared = owner.with_period_timing(|elapsed| {
+            owner
+                .inner
+                .application
+                .with_scheduled_certificate_preparation(&selection, |context, concrete, native| {
+                    execute_period(context, concrete, native, elapsed)
+                        .map_err(|error| {
+                            if error.is::<ProductionTransitionHardError>() {
+                                ScheduledCertificateRejected(error.to_string()).into()
+                            } else {
+                                error
+                            }
+                        })?
+                        .into_verified()
+                })
+        })?;
         let Some(prepared) = prepared else {
             return Ok(false);
         };
@@ -120,27 +129,26 @@ impl ConsensusExecutionPort for ProductionExecutionState<'_> {
         }
     }
 
-    fn publish_synced_certificate(
-        &self,
-        selection: &rustaxa_consensus::consensus_application_runtime::ScheduledSyncedCertificate,
-    ) -> Result<bool> {
+    fn publish_synced_certificate(&self, selection: &ScheduledSyncedCertificate) -> Result<bool> {
         let Self::Scheduler(owner) = self else {
             bail!("PRODUCTION_EXECUTION_PLAN_UNAVAILABLE: synced certificate");
         };
-        let prepared = owner
-            .inner
-            .application
-            .with_synced_certificate_preparation(selection, |context, concrete, native| {
-                crate::production_transition::execute(context, concrete, native)
-                    .map_err(|error| {
-                        if error.is::<crate::production_transition::ProductionTransitionHardError>() {
-                            rustaxa_consensus::consensus_application_runtime::SyncedCertificateRejected(error.to_string()).into()
-                        } else {
-                            error
-                        }
-                    })?
-                    .into_verified()
-            })?;
+        let prepared = owner.with_period_timing(|elapsed| {
+            owner.inner.application.with_synced_certificate_preparation(
+                selection,
+                |context, concrete, native| {
+                    execute_period(context, concrete, native, elapsed)
+                        .map_err(|error| {
+                            if error.is::<ProductionTransitionHardError>() {
+                                SyncedCertificateRejected(error.to_string()).into()
+                            } else {
+                                error
+                            }
+                        })?
+                        .into_verified()
+                },
+            )
+        })?;
         let Some(prepared) = prepared else {
             return Ok(false);
         };
@@ -214,27 +222,52 @@ pub fn operator_error_class(error: &anyhow::Error) -> Option<&'static str> {
     })
 }
 
-fn log_publication<T>(period: u64, publish: impl FnOnce() -> Result<T>) -> Result<T> {
+fn log_publication<T>(
+    period: u64,
+    metrics: Option<&ExecutionMetrics>,
+    publish: impl FnOnce() -> Result<T>,
+) -> Result<T> {
     let started = Instant::now();
     let (result, storage_operation) = capture_concrete_failure(publish);
-    let elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
-    match &result {
+    let elapsed = started.elapsed();
+    let elapsed_ms = u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX);
+    let outcome = match &result {
         Ok(_) => {
             tracing::debug!(target: "rustaxa::storage", event = "storage_operation_completed",
-            operation = "publish_commit", period, elapsed_ms, "Published storage commit")
+                operation = "publish_commit", period, elapsed_ms, "Published storage commit");
+            PublicationOutcome::Committed
         }
         Err(error) if !error.is::<ScheduledCertificateStale>() => {
             tracing::error!(target: "rustaxa::storage", event = "storage_operation_failed",
                 operation = "publish_commit", period, elapsed_ms, storage_operation,
                 error_class = operator_error_class(error).unwrap_or("other"),
                 "Cannot publish storage commit");
+            PublicationOutcome::Failed
         }
-        Err(_) => {}
+        Err(_) => PublicationOutcome::Stale,
+    };
+    if let Some(metrics) = metrics {
+        metrics.observe_publication(outcome, elapsed);
     }
     result
 }
 
 impl ProductionApplication {
+    fn with_period_timing<T>(
+        &self,
+        prepare: impl FnOnce(Option<&mut Option<Duration>>) -> Result<T>,
+    ) -> Result<T> {
+        let Some(metrics) = self.inner.metrics.as_deref() else {
+            return prepare(None);
+        };
+        let mut elapsed = None;
+        let result = prepare(Some(&mut elapsed));
+        if let Some(elapsed) = elapsed {
+            metrics.observe_execution(elapsed);
+        }
+        result
+    }
+
     /// Publishes a checked transition and returns its committed identity.
     /// A scheduler-selected successor can continue on this owner. An interrupted
     /// publication or a transition without a live successor requires reopen.
@@ -242,18 +275,19 @@ impl ProductionApplication {
         &self,
         prepared: crate::PreparedVerifiedProductionTransition,
     ) -> Result<rustaxa_types::concrete_state::ConcreteStateIdentity> {
-        log_publication(prepared.next_identity().period.as_u64(), || {
-            prepared.publish(&self.inner.application, &self.inner.publication, 0)
-        })
+        self.publish_transition_at(prepared, 0)
     }
 
-    #[cfg(all(test, feature = "production_integration_test"))]
-    pub fn integration_publish_at(
+    fn publish_transition_at(
         &self,
         prepared: crate::PreparedVerifiedProductionTransition,
         stop: u8,
     ) -> Result<rustaxa_types::concrete_state::ConcreteStateIdentity> {
-        prepared.publish(&self.inner.application, &self.inner.publication, stop)
+        log_publication(
+            prepared.next_identity().period.as_u64(),
+            self.inner.metrics.as_deref(),
+            || prepared.publish(&self.inner.application, &self.inner.publication, stop),
+        )
     }
     /// Executes an exact candidate's ordered transactions under one current
     /// owner read scope. The result has no effect or publication authority.
@@ -275,12 +309,13 @@ impl ProductionApplication {
         &self,
         block_rlp: &[u8],
     ) -> Result<crate::PreparedProductionTransition> {
-        self.inner.application.with_transition_preparation(
-            block_rlp,
-            |context, concrete, native| {
-                crate::production_transition::execute(context, concrete, native)
-            },
-        )
+        self.with_period_timing(|elapsed| {
+            self.inner
+                .application
+                .with_transition_preparation(block_rlp, |context, concrete, native| {
+                    execute_period(context, concrete, native, elapsed)
+                })
+        })
     }
     /// Computes with an admitted current certificate. The result cannot publish.
     #[cfg(all(test, feature = "production_integration_test"))]
@@ -289,15 +324,15 @@ impl ProductionApplication {
         block_rlp: &[u8],
         certified_round: u64,
     ) -> Result<crate::PreparedProductionTransition> {
-        self.inner
-            .application
-            .with_certified_transition_preparation(
-                block_rlp,
-                certified_round,
-                |context, concrete, native| {
-                    crate::production_transition::execute(context, concrete, native)
-                },
-            )
+        self.with_period_timing(|elapsed| {
+            self.inner
+                .application
+                .with_certified_transition_preparation(
+                    block_rlp,
+                    certified_round,
+                    |context, concrete, native| execute_period(context, concrete, native, elapsed),
+                )
+        })
     }
 
     /// Prepares a verified transition for publication by the same owner.
@@ -308,16 +343,17 @@ impl ProductionApplication {
         block_rlp: &[u8],
         certified_round: u64,
     ) -> Result<crate::PreparedVerifiedProductionTransition> {
-        self.inner
-            .application
-            .with_verified_certified_transition_preparation(
-                block_rlp,
-                certified_round,
-                |context, concrete, native| {
-                    crate::production_transition::execute(context, concrete, native)?
-                        .into_verified()
-                },
-            )
+        self.with_period_timing(|elapsed| {
+            self.inner
+                .application
+                .with_verified_certified_transition_preparation(
+                    block_rlp,
+                    certified_round,
+                    |context, concrete, native| {
+                        execute_period(context, concrete, native, elapsed)?.into_verified()
+                    },
+                )
+        })
     }
 
     pub fn network_client(&self) -> ProductionNetworkClient {
@@ -388,6 +424,7 @@ impl ProductionApplication {
             &vrf::ProductionSigner {
                 sign_digest,
                 keys: &self.inner.vrf,
+                metrics: &self.inner.signing_metrics,
             },
             transport,
             &ProductionExecutionState::Scheduler(self),

@@ -3,16 +3,35 @@ use super::*;
 #[test]
 fn first_scrape_matches_baseline_without_rpc() {
     let metrics = Metrics::default();
-    metrics.update_status(StatusSample {
-        gas_price: 1_000_000_000.0,
-        pbft_period: 5,
-        pbft_round: 1,
-        pbft_step: 1,
-        ..StatusSample::default()
+    metrics.record_sample(Collector::Network, 1.0, |state| {
+        state.network = Some(validator::Network {
+            peers: 0,
+            discovered: 0,
+            syncing_seconds: 0,
+        });
+        state.consensus = Some(rustaxa_consensus::ConsensusLiveStatus {
+            period: 5,
+            round: 1,
+            step: 1,
+            finalized_chain_size: 4,
+            syncing_period: 4,
+            sync_queue_size: 0,
+        });
+        state.votes = Some(rustaxa_consensus::ConsensusVoteStatus {
+            current_node_votes: None,
+            total_eligible_votes: None,
+        });
+        state.pool = Some(validator::Pool {
+            queued: 0,
+            gas_price: 1_000_000_000.0,
+            non_finalized: 0,
+            non_proposable_over_limit: false,
+            evictions: Default::default(),
+        });
     });
 
     assert_eq!(
-        metrics.scrape(),
+        metrics.scrape().split("# HELP rustaxa_").next().unwrap(),
         r#"# HELP exposer_transferred_bytes_total Transferred bytes to metrics services
 # TYPE exposer_transferred_bytes_total counter
 exposer_transferred_bytes_total 0
@@ -75,7 +94,6 @@ fn finalized_block_gauges_change_together() {
         transactions_count: 0,
         timestamp: 124,
     });
-    metrics.update_status(StatusSample::default());
     let second = metrics.scrape();
     assert!(second.contains("pbft_block_number 6\n"));
     assert!(second.contains("pbft_block_transactions_count 0\n"));

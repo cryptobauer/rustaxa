@@ -5,9 +5,40 @@ use rustaxa_consensus::pbft::voting::PbftVoteType;
 use rustaxa_consensus::*;
 use rustaxa_types::DposValidatorStake;
 
-use super::ProductionQueryClient;
+use super::{ExecutionMetricsSnapshot, ProductionQueryClient, SigningFailureCounts};
 
 impl ProductionQueryClient {
+    /// Reads process-lifetime execution and storage metrics when enabled.
+    pub fn execution_metrics(&self) -> Option<ExecutionMetricsSnapshot> {
+        self.owner
+            .inner
+            .metrics
+            .as_ref()
+            .map(|metrics| metrics.snapshot())
+    }
+
+    /// Enables vote admission, signing failure, and DAG proposal metrics.
+    pub fn enable_consensus_metrics(&self) {
+        self.owner.inner.application.enable_validator_vote_metrics();
+        self.owner.inner.application.enable_dag_proposal_metrics();
+        self.owner.inner.signing_metrics.enable();
+    }
+
+    /// Returns counts from the local vote admission owner.
+    pub fn validator_vote_counts(&self) -> rustaxa_consensus::ValidatorVoteCounts {
+        self.owner.inner.application.validator_vote_counts()
+    }
+
+    /// Returns the latest confirmed local vote admission.
+    pub fn validator_participation(&self) -> ValidatorParticipationStatus {
+        self.owner.inner.application.validator_participation()
+    }
+
+    /// Returns local signing failures by operation.
+    pub fn signing_failures(&self) -> SigningFailureCounts {
+        self.owner.inner.signing_metrics.snapshot()
+    }
+
     pub fn consensus_vote_status(&self) -> Result<rustaxa_consensus::ConsensusVoteStatus> {
         self.owner.inner.application.consensus_vote_status()
     }
@@ -99,6 +130,9 @@ impl ProductionQueryClient {
 
     pub fn dag_live_status(&self) -> Result<DagRuntimeStatus> {
         self.owner.inner.application.query_dag_live_status()
+    }
+    pub fn dag_metrics(&self) -> Result<DagMetricsSnapshot> {
+        self.owner.inner.application.query_dag_metrics()
     }
     pub fn dag_live_non_finalized_index(&self) -> Result<DagNonFinalizedIndex> {
         self.owner

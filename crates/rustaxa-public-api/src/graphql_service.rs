@@ -2,6 +2,7 @@
 
 use crate::graphql::Graphql;
 use crate::http::{self, Listener};
+use crate::metrics::delivery::Outcome;
 use crate::metrics::{Connection, Metrics};
 use bytes::Bytes;
 use http_body_util::Full;
@@ -144,6 +145,7 @@ fn bind_http(
         address,
         workers,
         http::Service::Graphql,
+        metrics.clone(),
         move |request, remote| {
             let schema = Arc::clone(&schema);
             let metrics = metrics.clone();
@@ -172,8 +174,8 @@ fn bind_http(
                     .get::<http::ObserveRequest>()
                     .filter(|_| response.get("errors").is_some())
                     .map(|_| http::ProtocolResult {
-                        rpc_method: None,
-                        outcome: Some("graphql_error"),
+                        outcome: Some(Outcome::GraphqlError),
+                        ..http::ProtocolResult::default()
                     });
                 let mut response = Response::builder()
                     .header("Content-Type", "application/json")

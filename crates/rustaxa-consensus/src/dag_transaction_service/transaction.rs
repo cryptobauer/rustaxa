@@ -92,6 +92,7 @@ pub struct TransactionPoolStatus {
     pub gas_price_bid: [u8; 32],
     pub transactions_dropped: bool,
     pub non_proposable_over_limit: bool,
+    pub evictions: crate::PoolEvictionCounts,
 }
 
 /// Canonical queued transaction selected for periodic gossip.
@@ -206,6 +207,7 @@ impl DagTransactionService {
             gas_price_bid: transaction.gas_price_bid(),
             transactions_dropped: transaction.queue_transactions_dropped(),
             non_proposable_over_limit: transaction.queue_non_proposable_over_limit(),
+            evictions: transaction.pool_evictions,
         })
     }
 

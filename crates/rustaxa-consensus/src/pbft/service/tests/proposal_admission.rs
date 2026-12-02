@@ -6,6 +6,7 @@ use super::*;
 fn proposed_block_effect_derives_identity_and_preserves_duplicate_semantics() {
     let (path, storage) = temp_storage("rustaxa_pbft_proposed_effect");
     let service = PbftService::restore(storage.clone(), config(10)).unwrap();
+    service.enable_validator_vote_metrics();
     let (block_rlp, link) = pbft_block_rlp(2, 7);
 
     assert!(
@@ -25,8 +26,25 @@ fn proposed_block_effect_derives_identity_and_preserves_duplicate_semantics() {
     );
     assert!(service.publish_proposed_block_effect(vec![0x01]).is_err());
     assert_eq!(service.proposed_blocks().snapshot_entries().len(), 1);
+    assert_eq!(service.validator_participation().pbft_blocks_proposed, 0);
+
+    let (local_rlp, _) = pbft_block_rlp(3, 7);
+    service
+        .publish_local_proposed_block_effect(local_rlp.clone())
+        .unwrap();
+    service
+        .publish_local_proposed_block_effect(local_rlp)
+        .unwrap();
+    assert!(
+        service
+            .publish_local_proposed_block_effect(vec![0x01])
+            .is_err()
+    );
+    assert_eq!(service.validator_participation().pbft_blocks_proposed, 1);
 
     let restored = PbftService::restore(storage, config(10)).unwrap();
+    restored.enable_validator_vote_metrics();
+    assert_eq!(restored.validator_participation().pbft_blocks_proposed, 0);
     assert!(
         restored
             .proposed_block(link.period, link.block_hash)

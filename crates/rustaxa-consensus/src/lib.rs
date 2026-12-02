@@ -20,6 +20,7 @@ pub use network::{
     application as consensus_network_api, service as network_api, vote_ingress as pbft_vote_ingress,
 };
 pub mod pbft;
+pub use pbft::service::{ValidatorParticipationStatus, ValidatorVoteCounts};
 mod rlp_validation;
 pub use execution_configuration::{ConfigurationUnavailable, ExecutionConfiguration};
 
@@ -37,6 +38,7 @@ pub mod rewards_stats;
 pub mod slashing;
 pub mod sortition;
 pub mod transaction;
+pub use transaction::service::PoolEvictionCounts;
 pub(crate) mod vdf_executor;
 pub mod verified_votes;
 
@@ -94,10 +96,11 @@ pub use consensus_value_proposal::{
 pub(crate) use dag::service as dag_service;
 pub use dag::service::DagServiceConfig;
 pub use dag_transaction_service::{
-    DagAnchors, DagGhostPathRoot, DagGraphView, DagLevelHashes, DagNonFinalizedIndex,
-    DagNonFinalizedSummary, DagRuntimeStatus, DagTransactionServiceConfig,
-    PublicTransactionSubmissionReport, PublicTransactionSubmissionRequest,
-    TransactionGossipAccount, TransactionGossipEntry, TransactionPoolStatus,
+    DagAnchors, DagGhostPathRoot, DagGraphView, DagLevelHashes, DagMetricsSnapshot,
+    DagNonFinalizedIndex, DagNonFinalizedSummary, DagProposalCounts, DagRuntimeStatus,
+    DagTransactionServiceConfig, PublicTransactionSubmissionReport,
+    PublicTransactionSubmissionRequest, TransactionGossipAccount, TransactionGossipEntry,
+    TransactionPoolStatus,
 };
 pub(crate) use final_chain::dpos_reward_graph;
 pub use final_chain::native_session;
