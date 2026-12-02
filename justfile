@@ -16,6 +16,14 @@ check:
     cargo test --locked --workspace --all-features
     git diff --check
 
+# Check the fixed PBFT parser inputs without starting a fuzz campaign.
+fuzz-pbft-fixtures:
+    cargo test --locked --manifest-path fuzz/Cargo.toml --test pbft_fixtures
+
+# Run one bounded PBFT fuzz campaign and save its inputs and logs.
+fuzz-pbft:
+    scripts/run-pbft-fuzz
+
 # Report known advisories and dependency sources.
 audit-dependencies:
     scripts/check-rust-dependencies report

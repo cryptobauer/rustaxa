@@ -1,0 +1,93 @@
+#!/bin/sh
+set -eu
+
+umask 077
+
+repo_root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+artifact_root=${PBFT_FUZZ_ARTIFACT_ROOT:-/home/devbox/artifacts/rustaxa-cleanup/pbft-fuzz-runs}
+seconds=${PBFT_FUZZ_SECONDS:-600}
+
+case "$seconds" in
+    ''|*[!0-9]*)
+        printf 'PBFT_FUZZ_SECONDS must be a positive integer.\n' >&2
+        exit 2
+        ;;
+esac
+if [ "$seconds" -eq 0 ]; then
+    printf 'PBFT_FUZZ_SECONDS must be a positive integer.\n' >&2
+    exit 2
+fi
+
+mkdir -p "$artifact_root"
+run_dir=$(mktemp -d "$artifact_root/run-$(date -u +%Y%m%dT%H%M%SZ)-XXXXXX")
+mkdir -p "$run_dir/seed" "$run_dir/working" "$run_dir/crashes"
+printf 'PBFT fuzz artifacts: %s\n' "$run_dir"
+
+if [ -n "${PBFT_FUZZ_INPUT_CORPUS:-}" ]; then
+    for input in "$PBFT_FUZZ_INPUT_CORPUS"/*; do
+        [ -f "$input" ] || continue
+        cp "$input" "$run_dir/seed/"
+    done
+    seed_source=$PBFT_FUZZ_INPUT_CORPUS
+else
+    cp "$repo_root"/fuzz/fixtures/pbft_block/*.rlp "$run_dir/seed/"
+    seed_source=$repo_root/fuzz/fixtures/pbft_block
+fi
+set -- "$run_dir"/seed/*
+if [ ! -f "$1" ]; then
+    printf 'The input corpus has no files.\n' >&2
+    exit 2
+fi
+cp "$run_dir"/seed/* "$run_dir/working/"
+for input in "$run_dir"/seed/*; do
+    if [ "$(wc -c < "$input")" -gt 4096 ]; then
+        printf 'Seed exceeds the 4096-byte input limit: %s\n' "$input" >&2
+        exit 2
+    fi
+done
+sha256sum "$run_dir"/seed/* > "$run_dir/seed-sha256.txt"
+chmod 444 "$run_dir"/seed/*
+chmod 555 "$run_dir/seed"
+
+git -C "$repo_root" rev-parse HEAD > "$run_dir/revision.txt"
+printf 'nightly=nightly-2026-11-28\nseconds=%s\nmax_len=4096\nrss_limit_mb=2048\nworkers=1\n' \
+    "$seconds" > "$run_dir/settings.txt"
+printf 'seed_source=%s\n' "$seed_source" >> "$run_dir/settings.txt"
+{
+    rustc +nightly-2026-11-28 -Vv
+    cargo +nightly-2026-11-28 -V
+    cargo +nightly-2026-11-28 fuzz --version
+} > "$run_dir/tool-versions.txt" 2>&1
+
+run_step() {
+    label=$1
+    shift
+    printf '%s\n' "$@" > "$run_dir/$label.args"
+    start=$(date +%s)
+    if "$@" > "$run_dir/$label.log" 2>&1; then
+        status=0
+    else
+        status=$?
+    fi
+    end=$(date +%s)
+    printf 'start_utc=%s\nend_utc=%s\nwall_seconds=%s\nexit_code=%s\n' \
+        "$(date -u -d "@$start" +%Y-%m-%dT%H:%M:%SZ)" \
+        "$(date -u -d "@$end" +%Y-%m-%dT%H:%M:%SZ)" \
+        "$((end - start))" "$status" > "$run_dir/$label.result"
+    printf '%s exit code: %s\n' "$label" "$status"
+    return "$status"
+}
+
+cd "$repo_root"
+run_step fixtures env CARGO_TARGET_DIR="$run_dir/fixture-target" \
+    cargo test --locked --manifest-path fuzz/Cargo.toml --test pbft_fixtures || exit $?
+run_step build cargo +nightly-2026-11-28 fuzz build \
+    --target-dir "$run_dir/build-target" pbft_block || exit $?
+
+status=0
+run_step campaign cargo +nightly-2026-11-28 fuzz run \
+    --target-dir "$run_dir/build-target" pbft_block "$run_dir/working" -- \
+    "-max_total_time=$seconds" -max_len=4096 -rss_limit_mb=2048 \
+    "-artifact_prefix=$run_dir/crashes/" || status=$?
+sha256sum "$run_dir"/working/* > "$run_dir/working-sha256.txt"
+exit "$status"
