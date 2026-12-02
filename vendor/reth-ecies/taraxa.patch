@@ -1,0 +1,725 @@
+diff --git a/Cargo.toml b/Cargo.toml
+index a55e5fa..04feb98 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -1,44 +1,36 @@
+ [package]
+ name = "reth-ecies"
+-version.workspace = true
+-edition.workspace = true
+-rust-version.workspace = true
+-license.workspace = true
+-homepage.workspace = true
+-repository.workspace = true
+-
+-[lints]
+-workspace = true
++version = "1.8.3"
++edition = "2024"
++rust-version = "1.88"
++license = "MIT OR Apache-2.0"
++repository = "https://github.com/paradigmxyz/reth"
++publish = false
+
+ [dependencies]
+-reth-network-peers = { workspace = true, features = ["secp256k1"] }
++alloy-primitives = { version = "1.3.1", features = ["rand", "rlp"] }
++alloy-rlp = { version = "0.3.10", features = ["derive", "arrayvec", "core-net"] }
++futures = "0.3"
++thiserror = "2.0.0"
++tokio = { version = "1.44.2", features = ["time"] }
++tokio-stream = "0.1.11"
++tokio-util = { version = "0.7.4", features = ["codec"] }
++pin-project = "1.0.12"
++tracing = { version = "0.1.0", features = ["attributes"] }
++generic-array = "0.14"
++typenum = "1.15.0"
++byteorder = "1"
++ctr = "0.9.2"
++digest = "0.10.5"
++secp256k1 = { version = "0.30", features = ["global-context", "std", "recovery", "rand"] }
++rand_08 = { package = "rand", version = "0.8" }
++concat-kdf = "0.1.0"
++sha2 = "0.10"
++sha3 = "0.10.5"
++aes = "0.8.1"
++hmac = "0.12.1"
++block-padding = "0.3.2"
++cipher = { version = "0.4.3", features = ["block-padding"] }
+
+-alloy-primitives = { workspace = true, features = ["rand", "rlp"] }
+-alloy-rlp = { workspace = true, features = ["derive", "arrayvec"] }
+-
+-futures.workspace = true
+-thiserror.workspace = true
+-tokio = { workspace = true, features = ["time"] }
+-tokio-stream.workspace = true
+-tokio-util = { workspace = true, features = ["codec"] }
+-pin-project.workspace = true
+-
+-tracing = { workspace = true, features = ["attributes"] }
+-
+-# HeaderBytes
+-generic-array.workspace = true
+-typenum.workspace = true
+-byteorder.workspace = true
+-
+-# crypto
+-ctr.workspace = true
+-digest.workspace = true
+-secp256k1 = { workspace = true, features = ["global-context", "std", "recovery", "rand"] }
+-rand_08.workspace = true
+-concat-kdf.workspace = true
+-sha2.workspace = true
+-sha3.workspace = true
+-aes.workspace = true
+-hmac.workspace = true
+-block-padding.workspace = true
+-cipher = { workspace = true, features = ["block-padding"] }
++[dev-dependencies]
++tokio = { version = "1.44.2", features = ["macros", "net", "rt"] }
+diff --git a/src/algorithm.rs b/src/algorithm.rs
+index 350cd3f..7a67b97 100644
+--- a/src/algorithm.rs
++++ b/src/algorithm.rs
+@@ -4,4 +4,5 @@ use crate::{
+     error::ECIESErrorImpl,
+     mac::{HeaderBytes, MAC},
++    peer_id::{id2pk, pk2id},
+     util::{hmac_sha256, sha256},
+     ECIESError,
+@@ -17,5 +18,4 @@ use ctr::Ctr64BE;
+ use digest::{crypto_common::KeyIvInit, Digest};
+ use rand_08::{thread_rng as rng, Rng};
+-use reth_network_peers::{id2pk, pk2id};
+ use secp256k1::{
+     ecdsa::{RecoverableSignature, RecoveryId},
+@@ -26,4 +26,12 @@ use sha3::Keccak256;
+
+ const PROTOCOL_VERSION: usize = 4;
++const ECIES_OVERHEAD: usize = 65 + 16 + 32;
++const LEGACY_AUTH_PLAINTEXT_LEN: usize = 65 + 32 + 64 + 32 + 1;
++const LEGACY_ACK_PLAINTEXT_LEN: usize = 64 + 32 + 1;
++
++/// Wire length of a fixed-size RLPx auth message.
++pub const LEGACY_AUTH_LEN: usize = LEGACY_AUTH_PLAINTEXT_LEN + ECIES_OVERHEAD;
++/// Wire length of a fixed-size RLPx ack message.
++pub const LEGACY_ACK_LEN: usize = LEGACY_ACK_PLAINTEXT_LEN + ECIES_OVERHEAD;
+
+ /// Computes the shared secret with ECDH and strips the y coordinate after computing the shared
+@@ -66,13 +74,9 @@ pub struct ECIES {
+     remote_nonce: Option<B256>,
+
+-    ingress_aes: Option<Ctr64BE<Aes256>>,
+-    egress_aes: Option<Ctr64BE<Aes256>>,
+-    ingress_mac: Option<MAC>,
+-    egress_mac: Option<MAC>,
++    ingress: Option<FrameIngress>,
++    egress: Option<FrameEgress>,
+
+     init_msg: Option<Bytes>,
+     remote_init_msg: Option<Bytes>,
+-
+-    body_size: Option<usize>,
+ }
+
+@@ -89,9 +93,6 @@ impl core::fmt::Debug for ECIES {
+             .field("nonce", &self.nonce)
+             .field("remote_nonce", &self.remote_nonce)
+-            .field("ingress_mac", &self.ingress_mac)
+-            .field("egress_mac", &self.egress_mac)
+             .field("init_msg", &self.init_msg)
+             .field("remote_init_msg", &self.remote_init_msg)
+-            .field("body_size", &self.body_size)
+             .finish()
+     }
+@@ -118,8 +119,8 @@ pub struct EncryptedMessage<'a> {
+     /// The auth data, used when checking the `tag` with HMAC-SHA256.
+     ///
+-    /// This is not mentioned in the `RLPx` spec, but included in implementations.
++    /// This is the EIP-8 length prefix. Fixed-size messages use an empty slice.
+     ///
+     /// See source comments of [`Self::check_integrity`] for more information.
+-    auth_data: [u8; 2],
++    auth_data: &'a [u8],
+     /// The remote secp256k1 public key
+     public_key: PublicKey,
+@@ -136,15 +137,13 @@ impl<'a> EncryptedMessage<'a> {
+     ///
+     /// If the data is not long enough to contain the expected fields, this returns an error.
+-    pub fn parse(data: &mut [u8]) -> Result<EncryptedMessage<'_>, ECIESError> {
+-        // Auth data is 2 bytes, public key is 65 bytes
+-        if data.len() < 65 + 2 {
++    pub fn parse(data: &'a mut [u8]) -> Result<Self, ECIESError> {
++        let (auth_data, encrypted) = split_at_mut(data, 2)?;
++        Self::parse_encrypted(encrypted, auth_data)
++    }
++
++    fn parse_encrypted(encrypted: &'a mut [u8], auth_data: &'a [u8]) -> Result<Self, ECIESError> {
++        if encrypted.len() < ECIES_OVERHEAD {
+             return Err(ECIESErrorImpl::EncryptedDataTooSmall.into())
+         }
+-        let (auth_data, encrypted) = data.split_at_mut(2);
+-
+-        // convert the auth data to a fixed size array
+-        //
+-        // NOTE: this will not panic because we've already checked that the data is long enough
+-        let auth_data = auth_data.try_into().unwrap();
+
+         let (pubkey_bytes, encrypted) = encrypted.split_at_mut(65);
+@@ -232,5 +231,5 @@ impl<'a> EncryptedMessage<'a> {
+             keys.mac_key.as_ref(),
+             &[self.iv.as_slice(), self.encrypted_data],
+-            &self.auth_data,
++            self.auth_data,
+         );
+         if check_tag != self.tag {
+@@ -303,9 +302,6 @@ impl ECIES {
+             remote_id: Some(remote_id),
+
+-            body_size: None,
+-            egress_aes: None,
+-            ingress_aes: None,
+-            egress_mac: None,
+-            ingress_mac: None,
++            ingress: None,
++            egress: None,
+         })
+     }
+@@ -346,9 +342,6 @@ impl ECIES {
+             remote_id: None,
+
+-            body_size: None,
+-            egress_aes: None,
+-            ingress_aes: None,
+-            egress_mac: None,
+-            ingress_mac: None,
++            ingress: None,
++            egress: None,
+         })
+     }
+@@ -368,7 +361,12 @@ impl ECIES {
+
+     fn encrypt_message(&self, data: &[u8], out: &mut BytesMut) {
++        let total_size = u16::try_from(ECIES_OVERHEAD + data.len()).unwrap();
++        self.encrypt_message_with_auth_data(data, out, &total_size.to_be_bytes());
++    }
++
++    fn encrypt_message_with_auth_data(&self, data: &[u8], out: &mut BytesMut, auth_data: &[u8]) {
+         let mut rng = rng();
+
+-        out.reserve(secp256k1::constants::UNCOMPRESSED_PUBLIC_KEY_SIZE + 16 + data.len() + 32);
++        out.reserve(ECIES_OVERHEAD + data.len());
+
+         let secret_key = SecretKey::new(&mut rng);
+@@ -390,8 +388,5 @@ impl ECIES {
+         encryptor.apply_keystream(&mut encrypted);
+
+-        let total_size: u16 = u16::try_from(65 + 16 + data.len() + 32).unwrap();
+-
+-        let tag =
+-            hmac_sha256(mac_key.as_ref(), &[iv.as_slice(), &encrypted], &total_size.to_be_bytes());
++        let tag = hmac_sha256(mac_key.as_ref(), &[iv.as_slice(), &encrypted], auth_data);
+
+         out.extend_from_slice(iv.as_slice());
+@@ -411,5 +406,5 @@ impl ECIES {
+     }
+
+-    fn create_auth_unencrypted(&self) -> BytesMut {
++    fn auth_signature(&self) -> [u8; 65] {
+         let x = ecdh_x(&self.remote_public_key.unwrap(), &self.secret_key);
+         let msg = x ^ self.nonce;
+@@ -424,5 +419,9 @@ impl ECIES {
+         sig_bytes[..64].copy_from_slice(&sig);
+         sig_bytes[64] = i32::from(rec_id) as u8;
++        sig_bytes
++    }
+
++    fn create_auth_unencrypted(&self) -> BytesMut {
++        let sig_bytes = self.auth_signature();
+         let id = pk2id(&self.public_key);
+
+@@ -478,13 +477,23 @@ impl ECIES {
+         let mut data = Rlp::new(data)?;
+
+-        let sigdata = data.get_next::<[u8; 65]>()?.ok_or(ECIESErrorImpl::InvalidAuthData)?;
+-        let signature = RecoverableSignature::from_compact(
+-            &sigdata[..64],
+-            RecoveryId::try_from(sigdata[64] as i32)?,
+-        )?;
++        let signature = data.get_next()?.ok_or(ECIESErrorImpl::InvalidAuthData)?;
+         let remote_id = data.get_next()?.ok_or(ECIESErrorImpl::InvalidAuthData)?;
++        let nonce = data.get_next()?.ok_or(ECIESErrorImpl::InvalidAuthData)?;
++        self.set_auth_values(&signature, remote_id, nonce)
++    }
++
++    fn set_auth_values(
++        &mut self,
++        signature: &[u8; 65],
++        remote_id: PeerId,
++        nonce: B256,
++    ) -> Result<(), ECIESError> {
++        let signature = RecoverableSignature::from_compact(
++            &signature[..64],
++            RecoveryId::try_from(signature[64] as i32)?,
++        )?;
+         self.remote_id = Some(remote_id);
+         self.remote_public_key = Some(id2pk(remote_id)?);
+-        self.remote_nonce = Some(data.get_next()?.ok_or(ECIESErrorImpl::InvalidAuthData)?);
++        self.remote_nonce = Some(nonce);
+
+         let x = ecdh_x(&self.remote_public_key.unwrap(), &self.secret_key);
+@@ -507,4 +516,43 @@ impl ECIES {
+     }
+
++    /// Append fixed-size auth and retain its ciphertext for frame key setup.
++    pub fn write_legacy_auth(&mut self, out: &mut BytesMut) {
++        let mut data = [0u8; LEGACY_AUTH_PLAINTEXT_LEN];
++        data[..65].copy_from_slice(&self.auth_signature());
++        let ephemeral_id = pk2id(&self.ephemeral_public_key);
++        data[65..97].copy_from_slice(&Keccak256::digest(ephemeral_id.as_slice()));
++        data[97..161].copy_from_slice(pk2id(&self.public_key).as_slice());
++        data[161..193].copy_from_slice(self.nonce.as_slice());
++
++        self.write_legacy_message(&data, out);
++    }
++
++    /// Verify fixed-size auth and record the remote identity, nonce and ephemeral key.
++    pub fn read_legacy_auth(&mut self, data: &mut [u8]) -> Result<(), ECIESError> {
++        if data.len() != LEGACY_AUTH_LEN {
++            return Err(ECIESErrorImpl::InvalidAuthData.into())
++        }
++
++        let data = self.read_legacy_message(data)?;
++        self.set_auth_values(
++            data[..65].try_into().unwrap(),
++            PeerId::from_slice(&data[97..161]),
++            B256::from_slice(&data[161..193]),
++        )
++    }
++
++    fn write_legacy_message(&mut self, data: &[u8], out: &mut BytesMut) {
++        let start = out.len();
++        self.encrypt_message_with_auth_data(data, out, &[]);
++        self.init_msg = Some(Bytes::copy_from_slice(&out[start..]));
++    }
++
++    fn read_legacy_message<'a>(&mut self, data: &'a mut [u8]) -> Result<&'a mut [u8], ECIESError> {
++        self.remote_init_msg = Some(Bytes::copy_from_slice(data));
++        let message = EncryptedMessage::parse_encrypted(data, &[])?;
++        let keys = message.derive_keys(&self.secret_key);
++        message.check_and_decrypt(keys)
++    }
++
+     /// Create an `ack` message using the internal nonce, local ephemeral public key, and `RLPx`
+     /// ECIES protocol version.
+@@ -562,10 +610,14 @@ impl ECIES {
+     fn parse_ack_unencrypted(&mut self, data: &[u8]) -> Result<(), ECIESError> {
+         let mut data = Rlp::new(data)?;
+-        self.remote_ephemeral_public_key =
+-            Some(id2pk(data.get_next()?.ok_or(ECIESErrorImpl::InvalidAckData)?)?);
+-        self.remote_nonce = Some(data.get_next()?.ok_or(ECIESErrorImpl::InvalidAckData)?);
++        let remote_ephemeral_id = data.get_next()?.ok_or(ECIESErrorImpl::InvalidAckData)?;
++        let nonce = data.get_next()?.ok_or(ECIESErrorImpl::InvalidAckData)?;
++        self.set_ack_values(remote_ephemeral_id, nonce)
++    }
+
+-        self.ephemeral_shared_secret =
+-            Some(ecdh_x(&self.remote_ephemeral_public_key.unwrap(), &self.ephemeral_secret_key));
++    fn set_ack_values(&mut self, remote_ephemeral_id: PeerId, nonce: B256) -> Result<(), ECIESError> {
++        let remote_ephemeral_key = id2pk(remote_ephemeral_id)?;
++        self.remote_ephemeral_public_key = Some(remote_ephemeral_key);
++        self.remote_nonce = Some(nonce);
++        self.ephemeral_shared_secret = Some(ecdh_x(&remote_ephemeral_key, &self.ephemeral_secret_key));
+         Ok(())
+     }
+@@ -581,4 +633,25 @@ impl ECIES {
+     }
+
++    /// Append fixed-size ack and initialize the server frame keys after auth succeeds.
++    pub fn write_legacy_ack(&mut self, out: &mut BytesMut) {
++        let mut data = [0u8; LEGACY_ACK_PLAINTEXT_LEN];
++        data[..64].copy_from_slice(pk2id(&self.ephemeral_public_key).as_slice());
++        data[64..96].copy_from_slice(self.nonce.as_slice());
++        self.write_legacy_message(&data, out);
++        self.setup_frame(true);
++    }
++
++    /// Verify fixed-size ack and initialize the client frame keys after sending auth.
++    pub fn read_legacy_ack(&mut self, data: &mut [u8]) -> Result<(), ECIESError> {
++        if data.len() != LEGACY_ACK_LEN {
++            return Err(ECIESErrorImpl::InvalidAckData.into())
++        }
++
++        let data = self.read_legacy_message(data)?;
++        self.set_ack_values(PeerId::from_slice(&data[..64]), B256::from_slice(&data[64..96]))?;
++        self.setup_frame(false);
++        Ok(())
++    }
++
+     fn setup_frame(&mut self, incoming: bool) {
+         let mut hasher = Keccak256::new();
+@@ -606,6 +679,4 @@ impl ECIES {
+             B256::from(hasher.finalize().as_ref())
+         };
+-        self.ingress_aes = Some(Ctr64BE::<Aes256>::new((&aes_secret.0).into(), (&iv.0).into()));
+-        self.egress_aes = Some(Ctr64BE::<Aes256>::new((&aes_secret.0).into(), (&iv.0).into()));
+
+         let mac_secret: B256 = {
+@@ -615,13 +686,27 @@ impl ECIES {
+             B256::from(hasher.finalize().as_ref())
+         };
+-        self.ingress_mac = Some(MAC::new(mac_secret));
+-        self.ingress_mac.as_mut().unwrap().update((mac_secret ^ self.nonce).as_ref());
+-        self.ingress_mac.as_mut().unwrap().update(self.remote_init_msg.as_ref().unwrap());
+-        self.egress_mac = Some(MAC::new(mac_secret));
+-        self.egress_mac
+-            .as_mut()
+-            .unwrap()
+-            .update((mac_secret ^ self.remote_nonce.unwrap()).as_ref());
+-        self.egress_mac.as_mut().unwrap().update(self.init_msg.as_ref().unwrap());
++        let mut ingress_mac = MAC::new(mac_secret);
++        ingress_mac.update((mac_secret ^ self.nonce).as_ref());
++        ingress_mac.update(self.remote_init_msg.as_ref().unwrap());
++        self.ingress = Some(FrameIngress {
++            aes: Ctr64BE::<Aes256>::new((&aes_secret.0).into(), (&iv.0).into()),
++            mac: ingress_mac,
++            body_size: None,
++        });
++        let mut egress_mac = MAC::new(mac_secret);
++        egress_mac.update((mac_secret ^ self.remote_nonce.unwrap()).as_ref());
++        egress_mac.update(self.init_msg.as_ref().unwrap());
++        self.egress = Some(FrameEgress {
++            aes: Ctr64BE::<Aes256>::new((&aes_secret.0).into(), (&iv.0).into()),
++            mac: egress_mac,
++        });
++    }
++
++    /// Transfer the frame states after auth and ack. Return an error if keys are not ready.
++    pub fn into_frame_states(self) -> Result<(FrameIngress, FrameEgress), ECIESError> {
++        match (self.ingress, self.egress) {
++            (Some(ingress), Some(egress)) => Ok((ingress, egress)),
++            _ => Err(ECIESErrorImpl::InvalidHeader.into()),
++        }
+     }
+
+@@ -634,22 +719,59 @@ impl ECIES {
+
+     pub fn write_header(&mut self, out: &mut BytesMut, size: usize) {
+-        let mut buf = [0u8; 8];
+-        BigEndian::write_uint(&mut buf, size as u64, 3);
+-        let mut header = [0u8; 16];
+-        header[..3].copy_from_slice(&buf[..3]);
+-        header[3..6].copy_from_slice(&[194, 128, 128]);
+-
+-        let mut header = HeaderBytes::from(header);
+-        self.egress_aes.as_mut().unwrap().apply_keystream(&mut header);
+-        self.egress_mac.as_mut().unwrap().update_header(&header);
+-        let tag = self.egress_mac.as_mut().unwrap().digest();
+-
+-        out.reserve(Self::header_len());
+-        out.extend_from_slice(&header[..]);
+-        out.extend_from_slice(tag.as_slice());
++        let mut data = [0u8; 13];
++        data[..3].copy_from_slice(&[194, 128, 128]);
++        self.write_header_with_data(out, size, data)
++            .expect("frame size exceeds 24 bits");
+     }
+
+-    /// Reads the `RLPx` header from the slice, setting up the MAC and AES, returning the body
+-    /// size contained in the header.
++    /// Append an authenticated frame header with custom data.
++    pub fn write_header_with_data(
++        &mut self,
++        out: &mut BytesMut,
++        size: usize,
++        data: [u8; 13],
++    ) -> Result<(), ECIESError> {
++        self.egress.as_mut().unwrap().write_header_with_data(out, size, data)
++    }
++
++    /// Verify and decrypt the frame header.
++    pub fn read_header(&mut self, data: &mut [u8]) -> Result<usize, ECIESError> {
++        self.ingress.as_mut().unwrap().read_header(data)
++    }
++
++    pub const fn header_len() -> usize {
++        32
++    }
++
++    pub const fn body_len(&self) -> usize {
++        self.ingress.as_ref().unwrap().body_len()
++    }
++
++    #[cfg(test)]
++    fn create_body(&mut self, data: &[u8]) -> BytesMut {
++        let mut out = BytesMut::new();
++        self.write_body(&mut out, data);
++        out
++    }
++
++    pub fn write_body(&mut self, out: &mut BytesMut, data: &[u8]) {
++        self.egress.as_mut().unwrap().write_body(out, data);
++    }
++
++    pub fn read_body<'a>(&mut self, data: &'a mut [u8]) -> Result<&'a mut [u8], ECIESError> {
++        self.ingress.as_mut().unwrap().read_body(data)
++    }
++}
++
++/// Frame cipher and authentication state for reading one connection.
++pub struct FrameIngress {
++    aes: Ctr64BE<Aes256>,
++    mac: MAC,
++    body_size: Option<usize>,
++}
++
++impl FrameIngress {
++    /// Authenticate and decrypt the first 16 bytes in place. Return the body size.
++    /// After success, bytes 3..16 contain the frame header data.
+     pub fn read_header(&mut self, data: &mut [u8]) -> Result<usize, ECIESError> {
+         // If the data is not large enough to fit the header and mac bytes, return an error
+@@ -664,11 +786,11 @@ impl ECIES {
+         let mac = B128::from_slice(&mac_bytes[..16]);
+
+-        self.ingress_mac.as_mut().unwrap().update_header(header);
+-        let check_mac = self.ingress_mac.as_mut().unwrap().digest();
++        self.mac.update_header(header);
++        let check_mac = self.mac.digest();
+         if check_mac != mac {
+             return Err(ECIESErrorImpl::TagCheckHeaderFailed.into())
+         }
+
+-        self.ingress_aes.as_mut().unwrap().apply_keystream(header);
++        self.aes.apply_keystream(header);
+         if header.as_slice().len() < 3 {
+             return Err(ECIESErrorImpl::InvalidHeader.into())
+@@ -682,18 +804,66 @@ impl ECIES {
+     }
+
+-    pub const fn header_len() -> usize {
+-        32
+-    }
+-
+     pub const fn body_len(&self) -> usize {
+         let len = self.body_size.unwrap();
+-        Self::align_16(len) + 16
++        FrameEgress::align_16(len) + 16
+     }
+
+-    #[cfg(test)]
+-    fn create_body(&mut self, data: &[u8]) -> BytesMut {
+-        let mut out = BytesMut::new();
+-        self.write_body(&mut out, data);
+-        out
++    pub fn read_body<'a>(&mut self, data: &'a mut [u8]) -> Result<&'a mut [u8], ECIESError> {
++        // error if the data is too small to contain the tag
++        // TODO: create a custom type similar to EncryptedMessage for parsing, checking MACs, and
++        // decrypting the body
++        let mac_index = data.len().checked_sub(16).ok_or(ECIESErrorImpl::EncryptedDataTooSmall)?;
++        let (body, mac_bytes) = split_at_mut(data, mac_index)?;
++        let mac = B128::from_slice(mac_bytes);
++        self.mac.update_body(body);
++        let check_mac = self.mac.digest();
++        if check_mac != mac {
++            return Err(ECIESErrorImpl::TagCheckBodyFailed.into())
++        }
++
++        let size = self.body_size.unwrap();
++        self.body_size = None;
++        let ret = body;
++        self.aes.apply_keystream(ret);
++        Ok(split_at_mut(ret, size)?.0)
++    }
++
++}
++
++/// Frame cipher and authentication state for writing one connection.
++pub struct FrameEgress {
++    aes: Ctr64BE<Aes256>,
++    mac: MAC,
++}
++
++impl FrameEgress {
++    /// Append an authenticated frame header with custom data after the 24-bit body size.
++    ///
++    /// The frame keys must be ready. Return an error for a body size that exceeds the field.
++    pub fn write_header_with_data(
++        &mut self,
++        out: &mut BytesMut,
++        size: usize,
++        data: [u8; 13],
++    ) -> Result<(), ECIESError> {
++        if size > 0xff_ffff {
++            return Err(ECIESErrorImpl::InvalidHeader.into())
++        }
++
++        let mut buf = [0u8; 8];
++        BigEndian::write_uint(&mut buf, size as u64, 3);
++        let mut header = [0u8; 16];
++        header[..3].copy_from_slice(&buf[..3]);
++        header[3..].copy_from_slice(&data);
++
++        let mut header = HeaderBytes::from(header);
++        self.aes.apply_keystream(&mut header);
++        self.mac.update_header(&header);
++        let tag = self.mac.digest();
++
++        out.reserve(ECIES::header_len());
++        out.extend_from_slice(&header[..]);
++        out.extend_from_slice(tag.as_slice());
++        Ok(())
+     }
+
+@@ -706,31 +876,11 @@ impl ECIES {
+         encrypted[..data.len()].copy_from_slice(data);
+
+-        self.egress_aes.as_mut().unwrap().apply_keystream(encrypted);
+-        self.egress_mac.as_mut().unwrap().update_body(encrypted);
+-        let tag = self.egress_mac.as_mut().unwrap().digest();
++        self.aes.apply_keystream(encrypted);
++        self.mac.update_body(encrypted);
++        let tag = self.mac.digest();
+
+         out.extend_from_slice(tag.as_slice());
+     }
+
+-    pub fn read_body<'a>(&mut self, data: &'a mut [u8]) -> Result<&'a mut [u8], ECIESError> {
+-        // error if the data is too small to contain the tag
+-        // TODO: create a custom type similar to EncryptedMessage for parsing, checking MACs, and
+-        // decrypting the body
+-        let mac_index = data.len().checked_sub(16).ok_or(ECIESErrorImpl::EncryptedDataTooSmall)?;
+-        let (body, mac_bytes) = split_at_mut(data, mac_index)?;
+-        let mac = B128::from_slice(mac_bytes);
+-        self.ingress_mac.as_mut().unwrap().update_body(body);
+-        let check_mac = self.ingress_mac.as_mut().unwrap().digest();
+-        if check_mac != mac {
+-            return Err(ECIESErrorImpl::TagCheckBodyFailed.into())
+-        }
+-
+-        let size = self.body_size.unwrap();
+-        self.body_size = None;
+-        let ret = body;
+-        self.ingress_aes.as_mut().unwrap().apply_keystream(ret);
+-        Ok(split_at_mut(ret, size)?.0)
+-    }
+-
+     /// Returns `num` aligned to 16.
+     ///
+diff --git b/src/legacy_tests.rs b/src/legacy_tests.rs
+new file mode 100644
+index 0000000..996d086
+--- /dev/null
++++ b/src/legacy_tests.rs
+@@ -0,0 +1,61 @@
++use crate::{
++    algorithm::{ECIES, LEGACY_ACK_LEN, LEGACY_AUTH_LEN},
++    peer_id::pk2id,
++};
++use alloy_primitives::bytes::BytesMut;
++use secp256k1::{PublicKey, SECP256K1, SecretKey};
++
++#[test]
++fn legacy_handshake_preserves_bidirectional_frame_data() {
++    let server_key = SecretKey::from_byte_array(&[1; 32]).unwrap();
++    let client_key = SecretKey::from_byte_array(&[2; 32]).unwrap();
++    let server_id = pk2id(&PublicKey::from_secret_key(SECP256K1, &server_key));
++    let client_id = pk2id(&PublicKey::from_secret_key(SECP256K1, &client_key));
++    let mut server = ECIES::new_server(server_key).unwrap();
++    let mut client = ECIES::new_client(client_key, server_id).unwrap();
++
++    let mut auth = BytesMut::from(&b"prefix"[..]);
++    client.write_legacy_auth(&mut auth);
++    assert_eq!(auth.len() - 6, LEGACY_AUTH_LEN);
++    assert!(server.read_legacy_auth(&mut auth[6..]).is_ok());
++    assert_eq!(server.remote_id(), client_id);
++
++    let mut ack = BytesMut::new();
++    server.write_legacy_ack(&mut ack);
++    assert_eq!(ack.len(), LEGACY_ACK_LEN);
++    assert!(client.read_legacy_ack(&mut ack).is_ok());
++
++    exchange(&mut server, &mut client, [0xc1, 0x80], b"hello");
++    exchange(&mut client, &mut server, [0xc1, 0x80], b"hello");
++    exchange(&mut server, &mut client, [0xc1, 0x01], b"first payload");
++    exchange(&mut client, &mut server, [0xc1, 0x02], b"second payload");
++}
++
++fn exchange(sender: &mut ECIES, receiver: &mut ECIES, rlp: [u8; 2], payload: &[u8]) {
++    let mut metadata = [0; 13];
++    metadata[..2].copy_from_slice(&rlp);
++
++    let mut wire = BytesMut::new();
++    assert!(
++        sender
++            .write_header_with_data(&mut wire, 0x100_0000, metadata)
++            .is_err()
++    );
++    assert!(wire.is_empty());
++    sender
++        .write_header_with_data(&mut wire, payload.len(), metadata)
++        .unwrap();
++    sender.write_body(&mut wire, payload);
++
++    let body_len = receiver
++        .read_header(&mut wire[..ECIES::header_len()])
++        .unwrap();
++    assert_eq!(body_len, payload.len());
++    assert_eq!(wire[3..16], metadata);
++    assert_eq!(wire.len() - ECIES::header_len(), receiver.body_len());
++
++    let body = receiver
++        .read_body(&mut wire[ECIES::header_len()..])
++        .unwrap();
++    assert_eq!(body, payload);
++}
+diff --git a/src/lib.rs b/src/lib.rs
+index b2dcdac..0dcd499 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -15,4 +15,5 @@ pub mod util;
+
+ mod error;
++mod peer_id;
+ pub use error::{ECIESError, ECIESErrorImpl};
+
+@@ -45,2 +46,5 @@ pub enum IngressECIESValue {
+     Message(BytesMut),
+ }
++
++#[cfg(test)]
++mod legacy_tests;
+diff --git b/src/peer_id.rs b/src/peer_id.rs
+new file mode 100644
+index 0000000..c548e2e
+--- /dev/null
++++ b/src/peer_id.rs
+@@ -0,0 +1,17 @@
++// Adapted from crates/net/peers/src/lib.rs in Reth v1.8.3.
++
++use alloy_primitives::B512 as PeerId;
++use secp256k1::{PublicKey, constants::UNCOMPRESSED_PUBLIC_KEY_SIZE};
++
++const UNCOMPRESSED_PUBLIC_KEY_TAG: u8 = 4;
++
++pub(crate) fn pk2id(key: &PublicKey) -> PeerId {
++    PeerId::from_slice(&key.serialize_uncompressed()[1..])
++}
++
++pub(crate) fn id2pk(id: PeerId) -> Result<PublicKey, secp256k1::Error> {
++    let mut key = [0u8; UNCOMPRESSED_PUBLIC_KEY_SIZE];
++    key[0] = UNCOMPRESSED_PUBLIC_KEY_TAG;
++    key[1..].copy_from_slice(id.as_slice());
++    PublicKey::from_slice(&key)
++}
+diff --git a/src/stream.rs b/src/stream.rs
+index 9915fc4..af2acbd 100644
+--- a/src/stream.rs
++++ b/src/stream.rs
+@@ -173,5 +173,5 @@ where
+ mod tests {
+     use super::*;
+-    use reth_network_peers::pk2id;
++    use crate::peer_id::pk2id;
+     use secp256k1::SECP256K1;
+     use tokio::net::{TcpListener, TcpStream};

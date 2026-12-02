@@ -1,0 +1,209 @@
+//! Plans storage-first finalized status changes and decodes canonical transaction facts.
+
+use super::*;
+
+/// Canonical payload fact for finalized-status publication.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct TransactionServiceFinalizedStatusFact {
+    /// Caller-owned position used to preserve payload/action identity.
+    pub input_index: u64,
+    /// Canonical transaction hash.
+    pub hash: H256,
+    /// Canonical transaction RLP retained in the recently-finalized sidecar.
+    pub tx_rlp: Vec<u8>,
+}
+
+/// Native effects produced after finalized-status persistence and publication.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct TransactionServiceFinalizedStatusReport {
+    /// Hashes removed from the non-finalized sidecar.
+    pub removed_non_finalized: Vec<H256>,
+    /// Hashes erased directly from the live queue.
+    pub queue_erased: Vec<H256>,
+    /// Hashes purged because their account nonce finalized.
+    pub finalized_account_purged: Vec<H256>,
+    /// Number of accepted finalized payloads.
+    pub accepted_count: u64,
+}
+
+/// Decodes canonical finalized transaction facts from one legacy `PeriodData` payload.
+///
+/// The transaction list is read from the canonical period-data position and
+/// each raw transaction item is inspected with the shared legacy envelope
+/// decoder. Outputs preserve input order and canonical bytes while deriving
+/// hashes natively. Malformed period data or transaction RLP returns an error
+/// before transaction state is locked or mutated.
+pub fn finalized_status_facts_from_period_data(
+    period_data_rlp: &[u8],
+) -> Result<Vec<TransactionServiceFinalizedStatusFact>> {
+    let period_data = Rlp::new(period_data_rlp);
+    let transactions = period_data
+        .at(TRANSACTIONS_POS_IN_PERIOD_DATA)
+        .context("TM_FINALIZED_STATUS_PERIOD_DATA_TRANSACTIONS")?;
+    finalized_status_facts_from_rlp_list(transactions)
+}
+
+/// Decodes canonical finalized transaction facts from one RLP transaction list.
+///
+/// This supports the retained non-PBFT C++ compatibility method when its
+/// caller owns only a partially populated `PeriodData` object that cannot be
+/// canonically serialized. Each transaction is still decoded and hashed in
+/// Rust; malformed list or transaction RLP fails before state mutation.
+pub fn finalized_status_facts_from_transaction_list_rlp(
+    transaction_list_rlp: &[u8],
+) -> Result<Vec<TransactionServiceFinalizedStatusFact>> {
+    finalized_status_facts_from_rlp_list(Rlp::new(transaction_list_rlp))
+}
+
+fn finalized_status_facts_from_rlp_list(
+    transactions: Rlp<'_>,
+) -> Result<Vec<TransactionServiceFinalizedStatusFact>> {
+    let count = transactions
+        .item_count()
+        .context("TM_FINALIZED_STATUS_PERIOD_DATA_TRANSACTION_COUNT")?;
+    (0..count)
+        .map(|index| {
+            let tx_rlp = transactions
+                .at(index)
+                .with_context(|| format!("TM_FINALIZED_STATUS_TRANSACTION_AT_{index}"))?
+                .as_raw()
+                .to_vec();
+            let envelope = LegacyTransactionEnvelope::decode(&tx_rlp)
+                .with_context(|| format!("TM_FINALIZED_STATUS_TRANSACTION_DECODE_{index}"))?;
+            Ok(TransactionServiceFinalizedStatusFact {
+                input_index: index as u64,
+                hash: envelope.hash,
+                tx_rlp,
+            })
+        })
+        .collect()
+}
+
+impl TransactionServiceState {
+    pub(super) fn update_finalized_status(
+        &mut self,
+        period: u64,
+        retention_window: u64,
+        account_nonce_facts: Vec<TransactionServiceAccountNonceFact>,
+        facts: Vec<TransactionServiceFinalizedStatusFact>,
+    ) -> Result<TransactionServiceFinalizedStatusReport> {
+        let update = self.prepare_finalized_status(
+            period,
+            retention_window,
+            account_nonce_facts,
+            facts,
+            &[],
+        )?;
+        if let Some(count) = update.count_write {
+            save_transaction_count(self.storage.as_ref(), count)
+                .context("TM_FINALIZED_STATUS_TRXCOUNT_WRITE")?;
+        }
+        Ok(update.install(self))
+    }
+
+    pub(crate) fn prepare_finalized_status(
+        &self,
+        period: u64,
+        retention_window: u64,
+        account_nonce_facts: Vec<TransactionServiceAccountNonceFact>,
+        facts: Vec<TransactionServiceFinalizedStatusFact>,
+        expired: &[H256],
+    ) -> Result<PreparedFinalizedTransactionUpdate> {
+        let plan: FinalizedTransactionStatusPlan = plan_finalized_transactions_status(
+            facts
+                .iter()
+                .map(|fact| FinalizedTransactionStatusFact {
+                    input_index: fact.input_index,
+                    hash: fact.hash,
+                    in_non_finalized_cache: self.sidecar.contains_non_finalized(fact.hash),
+                })
+                .collect(),
+            self.sidecar.transaction_count(),
+            period,
+            retention_window,
+        )?;
+        let validated_facts = plan
+            .accepted_transactions
+            .iter()
+            .map(|action| {
+                let fact = facts
+                    .get(action.input_index as usize)
+                    .context("TM_RUNTIME_FINALIZED_STATUS_INPUT_INDEX")?;
+                ensure!(
+                    fact.hash == action.hash,
+                    "TM_RUNTIME_FINALIZED_STATUS_HASH_MISMATCH"
+                );
+                Ok(fact)
+            })
+            .collect::<Result<Vec<_>>>()?;
+        let count_write =
+            (!plan.accepted_transactions.is_empty()).then_some(plan.target_transaction_count);
+        let mut queue = self.queue.clone();
+        let mut sidecar = self.sidecar.clone();
+        for hash in expired {
+            sidecar.remove_non_finalized(*hash);
+        }
+        if let Some(stale_period) = plan.stale_period {
+            sidecar.evict_recently_finalized_stale_period(stale_period);
+        }
+
+        let mut removed_non_finalized = Vec::new();
+        let mut queue_erased = Vec::new();
+        for (action, fact) in plan.accepted_transactions.iter().zip(validated_facts) {
+            sidecar
+                .insert_recently_finalized(period, fact.hash, fact.tx_rlp.clone())
+                .context("TM_RUNTIME_FINALIZED_STATUS_INSERT")?;
+            queue.mark_transaction_known(fact.hash);
+            if queue.erase(fact.hash) {
+                queue_erased.push(fact.hash);
+            }
+            if action.removed_non_finalized {
+                removed_non_finalized.push(fact.hash);
+            }
+        }
+        sidecar.set_transaction_count(plan.target_transaction_count);
+
+        let supplied: HashMap<H160, (bool, U256)> = account_nonce_facts
+            .into_iter()
+            .map(|fact| {
+                (
+                    H160::from(fact.sender),
+                    (
+                        fact.account_found,
+                        U256::from_big_endian(&fact.account_nonce),
+                    ),
+                )
+            })
+            .collect();
+        let purge_facts = queue
+            .proposable_accounts()
+            .into_iter()
+            .map(|sender| {
+                let (account_found, account_nonce) =
+                    supplied.get(&sender).copied().unwrap_or_default();
+                crate::transaction::queue::TransactionQueueAccountNonceFact {
+                    sender,
+                    account_found,
+                    account_nonce,
+                }
+            })
+            .collect::<Vec<_>>();
+        let finalized_account_purged = if plan.purge_transactions {
+            queue.purge_accounts_plan(&purge_facts).removed_hashes
+        } else {
+            Vec::new()
+        };
+
+        Ok(PreparedFinalizedTransactionUpdate {
+            queue,
+            sidecar,
+            count_write,
+            report: TransactionServiceFinalizedStatusReport {
+                removed_non_finalized,
+                queue_erased,
+                finalized_account_purged,
+                accepted_count: plan.accepted_transactions.len() as u64,
+            },
+        })
+    }
+}

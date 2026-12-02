@@ -1,0 +1,129 @@
+//! Encodes transaction results for the period result digest.
+
+use rlp::RlpStream;
+use rustaxa_evm::contracts::{
+    CodeExecutionError, CodeExecutionStatus, ConsensusFailure, ExecutionLog, ExecutionTransaction,
+    TransactionExecutionResult,
+};
+use rustaxa_types::concrete_state::ConcreteStateIdentity;
+
+/// Returns the gas used for an executed transaction or a consensus failure.
+pub(crate) fn gas_used(result: &TransactionExecutionResult) -> u64 {
+    match result {
+        TransactionExecutionResult::Executed(r) => r.gas_used.as_u64(),
+        TransactionExecutionResult::ConsensusFailure(r) => r.gas_used.as_u64(),
+    }
+}
+
+/// Hashes the version-1 result table for an exact proposal request.
+pub(super) fn result_digest<'a>(
+    request_digest: [u8; 32],
+    results: impl ExactSizeIterator<
+        Item = (
+            &'a ExecutionTransaction,
+            &'a TransactionExecutionResult,
+            ConcreteStateIdentity,
+        ),
+    >,
+) -> [u8; 32] {
+    let mut encoded = RlpStream::new_list(4);
+    encoded
+        .append(&b"rustaxa-pbft-probe-results".as_slice())
+        .append(&1_u8)
+        .append(&request_digest.as_slice())
+        .begin_list(results.len());
+    for (transaction, result, state) in results {
+        append_result(&mut encoded, transaction, result, state);
+    }
+    rustaxa_types::keccak256(&encoded.out()).0
+}
+
+#[cfg(test)]
+mod tests;
+
+fn append_result(
+    out: &mut RlpStream,
+    transaction: &ExecutionTransaction,
+    result: &TransactionExecutionResult,
+    identity: ConcreteStateIdentity,
+) {
+    out.begin_list(9)
+        .append(&transaction.hash.as_slice())
+        .append(&gas_used(result))
+        .append(&identity.state_root.as_slice());
+    let (category, status, detail, output, refund, created, logs) = match result {
+        TransactionExecutionResult::Executed(r) => {
+            let (status, detail) = match &r.status {
+                CodeExecutionStatus::Success => (0_u8, &[][..]),
+                CodeExecutionStatus::Failure(error) => code_status(error),
+            };
+            (
+                0_u8,
+                status,
+                detail,
+                &r.output,
+                r.refund_applied.as_u64(),
+                r.attempted_contract_address,
+                r.logs.as_slice(),
+            )
+        }
+        TransactionExecutionResult::ConsensusFailure(r) => {
+            let status = match r.error {
+                ConsensusFailure::InsufficientBalanceForGas => 0_u8,
+                ConsensusFailure::NonceTooLow => 1,
+                ConsensusFailure::IntrinsicGasOverflow => 2,
+                ConsensusFailure::IntrinsicGas => 3,
+                ConsensusFailure::InsufficientBalanceForTransfer => 4,
+            };
+            (
+                1_u8,
+                status,
+                &[][..],
+                &r.output,
+                0,
+                r.attempted_contract_address,
+                &[] as &[ExecutionLog],
+            )
+        }
+    };
+    out.begin_list(3)
+        .append(&category)
+        .append(&status)
+        .append(&detail);
+    out.append(output).append(&refund);
+    out.begin_list(usize::from(created.is_some()));
+    if let Some(created) = created {
+        out.append(&created.as_slice());
+    }
+    out.begin_list(logs.len());
+    for log in logs {
+        out.begin_list(3)
+            .append(&log.address.as_slice())
+            .begin_list(log.topics.len());
+        for topic in &log.topics {
+            out.append(&topic.as_slice());
+        }
+        out.append(&log.data);
+    }
+    out.append(&transaction.position.as_u32());
+}
+
+fn code_status(error: &CodeExecutionError) -> (u8, &[u8]) {
+    use CodeExecutionError::*;
+    match error {
+        Revert => (1, &[]),
+        OutOfGas => (2, &[]),
+        InvalidOpcode(opcode) => (3, std::slice::from_ref(opcode)),
+        StackUnderflow => (4, &[]),
+        StackOverflow => (5, &[]),
+        StaticViolation => (6, &[]),
+        Depth => (7, &[]),
+        CreateCollision => (8, &[]),
+        ContractSize => (9, &[]),
+        CodeDepositOutOfGas => (10, &[]),
+        InvalidJump => (11, &[]),
+        ReturnDataOutOfBounds => (12, &[]),
+        GasUintOverflow => (13, &[]),
+        Native(error) => (14, error.error.as_bytes()),
+    }
+}

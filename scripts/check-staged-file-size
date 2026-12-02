@@ -1,0 +1,141 @@
+#!/usr/bin/env python3
+"""Check the sizes of Rust workspace source blobs in the index or a commit."""
+
+import argparse
+import os
+import re
+import subprocess
+import sys
+
+
+MAX_BYTES = 20_000
+SOURCE_DIR = "crates/"
+HISTORICAL_SOURCE_DIRS = (SOURCE_DIR, "rust/")
+ATTRIBUTE_PATHS = (".gitattributes", ":(glob)crates/**/.gitattributes")
+ATTRIBUTE_RULE = re.compile(rb'^[ \t]*(?:"([^"\\]+)"|([^ \t"\\]+))[ \t]+(.+)$')
+
+
+def git(*args, data=None):
+    return subprocess.run(
+        ["git", "--no-replace-objects", *args], input=data, stdout=subprocess.PIPE, check=True
+    ).stdout
+
+
+def read_index(pathspec):
+    for entry in git("ls-files", "--stage", "-z", "--", *pathspec).split(b"\0")[:-1]:
+        metadata, path = entry.split(b"\t", 1)
+        mode, oid, stage = metadata.split()
+        if stage == b"0":
+            yield path, mode, oid
+
+
+def changed_blobs(base, head):
+    # With rename detection disabled, a rename or copy destination is an addition.
+    revisions = ("--cached",) if base is None else (base, head)
+    source_dirs = (SOURCE_DIR,) if head is None else HISTORICAL_SOURCE_DIRS
+    raw = git(
+        "diff", "--raw", "--no-abbrev", "--no-renames", "--diff-filter=AMT", "-z",
+        *revisions, "--", *source_dirs,
+    )
+    entries = iter(raw.split(b"\0")[:-1])
+    for metadata, path in zip(entries, entries):
+        _, mode, _, oid, _ = metadata.split()
+        yield path, mode, oid
+
+
+def oversized_blobs(entries):
+    blobs = [
+        (path, oid) for path, mode, oid in entries
+        if mode != b"160000" and path.endswith(b".rs")
+    ]
+    if not blobs:
+        return []
+
+    object_ids = dict.fromkeys(oid for _, oid in blobs)
+    sizes = {}
+    output = git("cat-file", "--batch-check=%(objectname) %(objecttype) %(objectsize)",
+                 data=b"\n".join(object_ids) + b"\n")
+    for line in output.splitlines():
+        oid, kind, *fields = line.split()
+        if kind != b"blob":
+            raise ValueError(f"Git object {oid.decode('ascii')} is {kind.decode('ascii')}, expected a blob")
+        sizes[oid] = int(fields[0])
+    return [(path, sizes[oid]) for path, oid in blobs if sizes[oid] > MAX_BYTES]
+
+
+def attribute_blobs(head):
+    if head is None:
+        yield from read_index(ATTRIBUTE_PATHS)
+        return
+
+    for entry in git("ls-tree", "-r", "-z", head, "--", ".gitattributes", *HISTORICAL_SOURCE_DIRS).split(b"\0")[:-1]:
+        metadata, path = entry.split(b"\t", 1)
+        mode, _, oid = metadata.split()
+        if path.rsplit(b"/", 1)[-1] == b".gitattributes":
+            yield path, mode, oid
+
+
+def literal_exemptions(head):
+    for attributes_path, mode, oid in attribute_blobs(head):
+        if mode not in (b"100644", b"100755"):
+            continue
+        directory = attributes_path.removesuffix(b".gitattributes")
+        for line in git("cat-file", "blob", oid).splitlines():
+            rule = ATTRIBUTE_RULE.fullmatch(line)
+            if rule is None:
+                continue
+            quoted, unquoted, attributes = rule.groups()
+            pattern = quoted if quoted is not None else unquoted
+            if pattern.startswith((b"#", b"!")) or b"-token-limit" not in attributes.split():
+                continue
+            # A pattern without a slash can also match in subdirectories.
+            if b"/" in pattern and not any(char in pattern for char in (b"*", b"?", b"[")):
+                yield directory + pattern.removeprefix(b"/")
+
+
+def exempt_paths(oversized, head):
+    if not oversized:
+        return set()
+    paths = {path for path, _ in oversized}.intersection(literal_exemptions(head))
+    if not paths:
+        return set()
+
+    source = "--cached" if head is None else f"--source={head}"
+    fields = git("check-attr", source, "--stdin", "-z", "token-limit", data=b"\0".join(paths) + b"\0")
+    records = iter(fields.split(b"\0")[:-1])
+    return {path for path, _, value in zip(records, records, records) if value == b"unset"}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--all", action="store_true", help="audit all tracked source blobs in the index")
+    mode.add_argument("--range", nargs=2, metavar=("BASE", "HEAD"), help="check changed blobs from HEAD")
+    args = parser.parse_args()
+
+    try:
+        os.chdir(os.fsdecode(git("rev-parse", "--show-toplevel").removesuffix(b"\n")))
+        base, head = (
+            tuple(git("rev-parse", "--verify", "--end-of-options", f"{rev}^{{tree}}").strip().decode("ascii")
+                  for rev in args.range) if args.range else (None, None)
+        )
+        entries = read_index((SOURCE_DIR,)) if args.all else changed_blobs(base, head)
+        oversized = oversized_blobs(entries)
+        exemptions = exempt_paths(oversized, head)
+    except (OSError, ValueError, subprocess.CalledProcessError) as error:
+        print(f"File size check could not finish. {error}", file=sys.stderr)
+        return 2
+
+    failed = False
+    source = "committed" if head is not None else "staged"
+    for path, size in oversized:
+        if path in exemptions:
+            continue
+        print(f"{os.fsdecode(path)!r} has {size:,} {source} bytes (about {size / 4:,.2f} tokens). "
+              f"The limit is {MAX_BYTES:,} bytes.", file=sys.stderr)
+        failed = True
+    return int(failed)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

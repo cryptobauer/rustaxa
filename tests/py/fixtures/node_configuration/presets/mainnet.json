@@ -1,0 +1,61 @@
+{
+  "dag_genesis_hash": "c4eecede7504dfe1afc00334e10d93ed01f7ccfb4df02f1dc6be45c6951a0a50",
+  "hardforks": {
+    "aspen_hf": {
+      "block_num_part_one": "0x7bdef0",
+      "block_num_part_two": "0x82cc60",
+      "generated_rewards": "0x105674788d280ae305a6ec0",
+      "max_supply": "0x26c62ad77dc602dae0000000"
+    },
+    "cacti_hf": {
+      "block_num": "0x1739051",
+      "block_propagation_max": "0x4268",
+      "block_propagation_min": "0xfa0",
+      "consensus_delay": "0x190",
+      "delegation_locking_period": "0x3d860",
+      "jail_time": "0x3d860",
+      "lambda_change": "0xa",
+      "lambda_change_interval": "0x12c",
+      "lambda_default": "0x7d0",
+      "lambda_max": "0x5dc",
+      "lambda_min": "0x1f4"
+    },
+    "cornus_hf": {
+      "block_num": "0xee3090",
+      "dag_gas_limit": "0x1908b100",
+      "delegation_locking_period": "0x27e83",
+      "pbft_gas_limit": "0x7d2b7500"
+    },
+    "ficus_hf": {
+      "block_num": "0xb13f00",
+      "bridge_contract_address": "0xe126e0baeae904b8cfd619be1a8667a173b763a1",
+      "pillar_blocks_interval": "0xfa0"
+    },
+    "fix_claim_all_block_num": "0x73f780",
+    "fix_redelegate_block_num": "0x2f2a38",
+    "initial_validators": [],
+    "magnolia_hf": {
+      "block_num": "0x576ed0",
+      "jail_time": "0x27e83"
+    },
+    "phalaenopsis_hf_block_num": "0x69f118",
+    "redelegations": [
+      {
+        "amount": "0x3e8",
+        "delegator": "0xaf5a5cd6da86838efac0ea91a712857d6aca53ac",
+        "validator": "0x6671df8b597c0a14a9361b4b98f97af1360e4352"
+      }
+    ],
+    "rewards_distribution_frequency": {
+      "5730000": 100
+    },
+    "soleirolia_hf": {
+      "block_num": "0x10932a0",
+      "trx_max_gas_limit": "0x1e0a6e0",
+      "trx_min_gas_price": "0x3b9aca00"
+    }
+  },
+  "schedule_valid": true,
+  "signature_valid": true,
+  "storage_genesis_hash": "8129076db1332837152b0212faad56ab882c1d511e0aac495f200f0a08cb6377"
+}

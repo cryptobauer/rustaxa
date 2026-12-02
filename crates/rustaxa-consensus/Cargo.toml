@@ -1,0 +1,31 @@
+[package]
+name = "rustaxa-consensus"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+
+[features]
+production_integration_test = ["rustaxa-storage/production_integration_test"]
+synthetic-fixtures = ["rustaxa-storage/synthetic-fixtures"]
+
+[dependencies]
+tempfile.workspace = true
+rustaxa-pbft-voting.workspace = true
+rustaxa-config.workspace = true
+anyhow.workspace = true
+ethereum-types = { workspace = true, features = ["rlp"] }
+k256.workspace = true
+keccak-hasher = "0.15.3"
+rlp.workspace = true
+rustaxa-storage.workspace = true
+rustaxa-types.workspace = true
+rustaxa-vdf.workspace = true
+serde_json.workspace = true
+num-bigint.workspace = true
+rand = "0.9"
+tiny-keccak.workspace = true
+triehash = "0.8.4"
+
+[dev-dependencies]
+flate2.workspace = true
+rocksdb.workspace = true

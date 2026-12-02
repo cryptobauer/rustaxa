@@ -1,0 +1,236 @@
+//! Concrete store preparation, publication, and recovery.
+
+use super::*;
+
+/// A storage-only preparation bound to one live owner scope.
+pub struct PreparedCertifiedState {
+    issuer: std::sync::Arc<()>,
+    generation: u64,
+    concrete: CertifiedConcreteCommit,
+    intent: CertifiedPublicationIntent,
+}
+
+impl ApplicationConcreteState {
+    /// Validates both store plans without creating a durable marker.
+    #[allow(clippy::too_many_arguments)]
+    pub fn prepare_certified_state(
+        &self,
+        scope: &ApplicationReadScope<'_>,
+        prepared: PreparedConcreteTransition,
+        projection_hash: [u8; 32],
+        catalog: Vec<u8>,
+        primary: CertifiedPrimaryPlan,
+        binding: Vec<u8>,
+    ) -> Result<PreparedCertifiedState> {
+        ensure!(
+            scope.matches_owner(&self.owner.key) && scope.is_current(),
+            "CERTIFIED_STATE_OWNER"
+        );
+        ensure!(
+            primary
+                .reward_reset
+                .as_ref()
+                .is_none_or(
+                    |(issuer, generation)| Arc::ptr_eq(issuer, &self.owner.key.issuer)
+                        && *generation == scope.generation()
+                ),
+            "CERTIFIED_REWARD_RESET_STALE_PLAN"
+        );
+        let guard = self
+            .lifecycle
+            .lock()
+            .map_err(|_| anyhow::anyhow!("APPLICATION_CONCRETE_LOCK_POISONED"))?;
+        let lifecycle = guard
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("APPLICATION_CONCRETE_REOPEN_REQUIRED"))?;
+        let concrete = lifecycle.prepare_certified_commit(prepared, projection_hash, catalog)?;
+        let approval = concrete.approval();
+        let intent = CertifiedPublicationIntent {
+            binding,
+            prior: decode_concrete_state_provenance(&concrete.prior().provenance_rlp)?,
+            marker: approval.marker_rlp.clone(),
+            provenance: approval.provenance_rlp.clone(),
+            legacy_catalogs: None,
+            primary,
+        };
+        ensure!(intent.binding.len() <= MAX_BYTES, "CERTIFIED_INTENT_BYTES");
+        let encoded = intent.encode();
+        CertifiedPublicationIntent::decode(&encoded)?;
+        drop(intent.primary.batch(&self.owner.storage)?);
+        ensure!(
+            self.owner
+                .storage
+                .get_raw(Column::Status, PBFT_CERTIFIED_INTENT_KEY)?
+                .is_none(),
+            "CERTIFIED_INTENT_ALREADY_PENDING"
+        );
+        Ok(PreparedCertifiedState {
+            issuer: std::sync::Arc::clone(&self.owner.key.issuer),
+            generation: scope.generation(),
+            concrete,
+            intent,
+        })
+    }
+
+    /// Holds the same coordinator gate across success-only native state installation.
+    #[doc(hidden)]
+    pub fn publish_certified_state_retaining_scope<'owner>(
+        &self,
+        scope: ApplicationReadScope<'owner>,
+        prepared: PreparedCertifiedState,
+        stop: u8,
+    ) -> Result<(
+        ConcreteStateIdentity,
+        ApplicationReadScope<'owner>,
+        Option<u64>,
+    )> {
+        #[cfg(feature = "production_integration_test")]
+        ensure!(stop <= 4, "CERTIFIED_TEST_STOP_POINT");
+        #[cfg(not(feature = "production_integration_test"))]
+        ensure!(stop == 0, "CERTIFIED_TEST_STOP_POINT");
+        ensure!(
+            scope.matches_owner(&self.owner.key)
+                && scope.generation() == prepared.generation
+                && std::sync::Arc::ptr_eq(&prepared.issuer, &self.owner.key.issuer),
+            "CERTIFIED_STATE_STALE_OWNER"
+        );
+        let mut lifecycle = self
+            .lifecycle
+            .lock()
+            .map_err(|_| anyhow::anyhow!("APPLICATION_CONCRETE_LOCK_POISONED"))?;
+        ensure!(
+            lifecycle
+                .as_ref()
+                .ok_or_else(|| anyhow::anyhow!("APPLICATION_CONCRETE_REOPEN_REQUIRED"))?
+                .observation()?
+                == *prepared.concrete.prior(),
+            "CERTIFIED_STATE_CONCRETE_CHANGED"
+        );
+        let raw = prepared.intent.encode();
+        let mut final_batch = prepared.intent.primary.batch(&self.owner.storage)?;
+        let reward_reset = prepared
+            .intent
+            .primary
+            .reward_reset
+            .is_some()
+            .then(|| self.owner.storage.lock_extra_reward_votes())
+            .transpose()?;
+        ensure!(
+            reward_reset.is_none()
+                || self.owner.storage.extra_reward_votes_reset_generation() < u64::MAX,
+            "CERTIFIED_REWARD_RESET_GENERATION_EXHAUSTED"
+        );
+        self.owner.storage.batch_delete_raw(
+            &mut final_batch,
+            Column::Status,
+            PBFT_CERTIFIED_INTENT_KEY,
+        )?;
+        let mut intent_batch = self.owner.storage.create_write_batch();
+        self.owner.storage.batch_put_raw(
+            &mut intent_batch,
+            Column::Status,
+            PBFT_CERTIFIED_INTENT_KEY,
+            &raw,
+        )?;
+        let mut effects = scope.begin_owned_effects()?;
+        let result = (|| {
+            effects.commit_batch(&self.owner.storage, intent_batch, true)?;
+            ensure!(stop != 1, "CERTIFIED_TEST_AFTER_INTENT");
+            let mut owned = lifecycle
+                .take()
+                .ok_or_else(|| anyhow::anyhow!("APPLICATION_CONCRETE_REOPEN_REQUIRED"))?;
+            owned.stage_execution(&prepared.intent.marker)?;
+            ensure!(stop != 2, "CERTIFIED_TEST_AFTER_CONCRETE_MARKER");
+            let (successor, committed) = owned.commit_certified_retaining(prepared.concrete)?;
+            ensure!(
+                committed.committed == prepared.intent.next_identity()?
+                    && committed.provenance_rlp == prepared.intent.provenance,
+                "CERTIFIED_CONCRETE_COMMIT_MISMATCH"
+            );
+            ensure!(stop != 3, "CERTIFIED_TEST_AFTER_CONCRETE_COMMIT");
+            effects.commit_batch(&self.owner.storage, final_batch, true)?;
+            ensure!(stop != 4, "CERTIFIED_TEST_AFTER_PRIMARY_COMMIT");
+            Ok((successor, committed.committed))
+        })();
+        match result {
+            Ok((successor, committed)) => {
+                let (scope, _) = effects.finish()?;
+                let reset_generation = reward_reset.map(|reset| reset.record_committed_reset());
+                *lifecycle = Some(successor);
+                Ok((committed, scope, reset_generation))
+            }
+            Err(error) => {
+                effects.poison();
+                Err(error)
+            }
+        }
+    }
+}
+
+impl ApplicationOwner {
+    /// Resolves an exact durable intent before clients exist. The application
+    /// must independently qualify its certificate, configuration and schedule.
+    pub fn recover_certified_state(
+        &self,
+        read: ApplicationReadScope<'_>,
+        lifecycle: &mut ConcreteStateLifecycle,
+        intent: CertifiedPublicationIntent,
+    ) -> Result<()> {
+        ensure!(
+            read.matches_owner(&self.key) && read.is_current(),
+            "CERTIFIED_RECOVERY_OWNER_SCOPE"
+        );
+        let raw = intent.encode();
+        let current = crate::db::DbReader::get(
+            self.storage.as_ref(),
+            Column::Status,
+            PBFT_CERTIFIED_INTENT_KEY,
+        )?;
+        ensure!(
+            current.as_ref().map(|p| p.as_ref()) == Some(raw.as_slice()),
+            "CERTIFIED_RECOVERY_INTENT_CHANGED"
+        );
+        let observed = lifecycle.observation()?;
+        // Opening the lifecycle verifies the stored catalog against the exact
+        // canonical provenance. Legacy intents also carry both original images.
+        let is_prior = observed.provenance_rlp == encode_concrete_state_provenance(&intent.prior)
+            && intent
+                .legacy_catalogs
+                .as_ref()
+                .is_none_or(|(prior, _)| prior == &observed.catalog_rlp);
+        let is_next = observed.provenance_rlp == intent.provenance
+            && intent
+                .legacy_catalogs
+                .as_ref()
+                .is_none_or(|(_, next)| next == &observed.catalog_rlp)
+            && observed.pending_marker_rlp.is_empty();
+        ensure!(is_prior || is_next, "CERTIFIED_RECOVERY_CONCRETE_CONFLICT");
+        ensure!(
+            observed.pending_marker_rlp.is_empty() || observed.pending_marker_rlp == intent.marker,
+            "CERTIFIED_RECOVERY_MARKER_CONFLICT"
+        );
+        let mut batch = if is_next {
+            intent.primary.batch(&self.storage)?
+        } else {
+            drop(intent.primary.batch(&self.storage)?);
+            self.storage.create_write_batch()
+        };
+        self.storage
+            .batch_delete_raw(&mut batch, Column::Status, PBFT_CERTIFIED_INTENT_KEY)?;
+        let mut effects = read.begin_owned_effects()?;
+        let result = (|| {
+            if is_prior && !observed.pending_marker_rlp.is_empty() {
+                effects.note_write_attempt();
+                lifecycle.discard_execution(&intent.marker)?;
+            }
+            effects.commit_batch(&self.storage, batch, true)
+        })();
+        if result.is_err() {
+            effects.poison();
+        }
+        if result.is_ok() {
+            drop(effects.finish()?);
+        }
+        result
+    }
+}

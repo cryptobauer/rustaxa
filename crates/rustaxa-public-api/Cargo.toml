@@ -1,0 +1,29 @@
+[package]
+name = "rustaxa-public-api"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+base64 = "0.22"
+async-graphql = { version = "7.2.1", default-features = false, features = ["dynamic-schema"] }
+async-graphql-parser = "7.2.1"
+bytes.workspace = true
+ethereum-types.workspace = true
+flate2.workspace = true
+futures-util = { version = "0.3", features = ["sink"] }
+hex.workspace = true
+http-body-util = "0.1"
+httpdate = "1"
+hyper = { version = "1", features = ["http1", "server"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+rlp.workspace = true
+rustaxa-consensus.workspace = true
+rustaxa-types.workspace = true
+rustaxa-execution.workspace = true
+socket2 = "0.6"
+sockudo-ws = { version = "3.1.1", default-features = false, features = ["tokio-runtime", "permessage-deflate"] }
+serde.workspace = true
+serde_json.workspace = true
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "sync", "time"] }

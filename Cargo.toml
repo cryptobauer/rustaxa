@@ -1,0 +1,44 @@
+[workspace]
+members = ["crates/*"]
+default-members = ["crates/rustaxad"]
+exclude = ["vendor/reth-ecies"]
+resolver = "3"
+
+[workspace.package]
+edition = "2024"
+rust-version = "1.100"
+
+[workspace.dependencies]
+anyhow = "1.0.102"
+bytes = "1.11.1"
+ethereum-types = "0.16.0"
+flate2 = "1.1"
+getrandom = "0.3"
+hex = "0.4"
+k256 = { version = "0.13", default-features = false, features = ["ecdsa", "precomputed-tables", "std"] }
+libc = "0.2"
+num-bigint = "0.4.6"
+reth-ecies = { version = "=1.8.3", path = "vendor/reth-ecies" }
+revm = { git = "https://github.com/bluealloy/revm.git", rev = "6014612c86f3690e4e9173a8c4deade396af398d", default-features = false, features = ["std"] }
+rlp = "0.6.1"
+rocksdb = { version = "0.24.0", default-features = false, features = ["lz4"] }
+rug = { version = "1.27.0", default-features = false }
+rustaxa-arena = { version = "0.1.0", path = "crates/rustaxa-arena" }
+rustaxa-config = { path = "crates/rustaxa-config" }
+rustaxa-consensus = { path = "crates/rustaxa-consensus" }
+rustaxa-evm = { path = "crates/rustaxa-evm" }
+rustaxa-execution = { path = "crates/rustaxa-execution" }
+rustaxa-network = { path = "crates/rustaxa-network" }
+rustaxa-pbft-voting = { path = "crates/rustaxa-pbft-voting" }
+rustaxa-public-api = { path = "crates/rustaxa-public-api" }
+rustaxa-storage = { version = "0.1.0", path = "crates/rustaxa-storage" }
+rustaxa-types = { version = "0.1.0", path = "crates/rustaxa-types" }
+rustaxa-vdf = { version = "0.1.0", path = "crates/rustaxa-vdf" }
+secp256k1 = "0.30"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1.0.145"
+tempfile = "3"
+thiserror = "2.0.18"
+tiny-keccak = { version = "2.0.2", features = ["keccak"] }
+toml_edit = { version = "0.23.10", features = ["serde"] }
+zeroize = "1"

@@ -1,0 +1,287 @@
+use super::*;
+
+#[test]
+fn probe_ordered_phases_read_prefix_account_code_and_raw_storage() {
+    use rustaxa_types::concrete_state::execution::ConcreteExecutionRead;
+    let database = TestDb::new();
+    let address = [0x61; 20];
+    let (first, committed, _) = seed_two_periods(&database, address);
+    let mut probe =
+        ConcreteExecutionProbe::open_read_only(&database.path, committed, first).unwrap();
+    assert_eq!(probe.committed_identity(), committed);
+    assert_eq!(probe.historical_identity(), first);
+    let prior = probe.current_view().unwrap();
+    assert_eq!(prior.identity(), first);
+    assert_eq!(
+        prior.account(address).unwrap(),
+        ConcreteRead::Present(account(0, 100, None, None, 0))
+    );
+    assert_eq!(prior.account([0; 20]).unwrap(), ConcreteRead::Absent);
+    assert!(
+        matches!(prior.code([0x55; 32]), Err(ConcreteReadError::HistoryUnavailable(id)) if id == first)
+    );
+    let key = ConcreteStorageKey([1; 32]);
+    let code = vec![0x60, 1, 0];
+    let code_hash = keccak256(&code);
+    probe
+        .prepare_observer_phase(ConcreteObserverPhaseDelta {
+            accounts: vec![ConcreteAccountMutation::Upsert {
+                address,
+                record: account(2, 70, None, Some(code_hash), code.len() as u64),
+            }],
+            storage: vec![
+                ConcreteStorageMutation {
+                    address,
+                    key,
+                    value: Some(vec![1]),
+                },
+                ConcreteStorageMutation {
+                    address,
+                    key,
+                    value: Some(vec![2]),
+                },
+            ],
+            code: vec![ConcreteCodeInsertion {
+                code_hash,
+                code: code.clone(),
+            }],
+        })
+        .unwrap();
+    let prefix = probe.current_view().unwrap();
+    let prefix_identity = prefix.identity();
+    assert_eq!(prefix_identity.period, committed.period);
+    assert_eq!(
+        prefix.storage(address, key).unwrap(),
+        ConcreteRead::Present(vec![2])
+    );
+    assert_eq!(
+        prefix.verify_storage_path(address, key).unwrap(),
+        ConcreteStoragePath::Member(vec![2])
+    );
+    assert_eq!(
+        prefix.code(code_hash).unwrap(),
+        ConcreteRead::Present(code.clone())
+    );
+    let ConcreteRead::Present(prefix_account) = prefix.account(address).unwrap() else {
+        panic!("missing prefix account")
+    };
+    assert_eq!(prefix_account.account.nonce, FinalChainNonce::from_u64(2));
+    assert_eq!(prefix_account.account.code_hash, Some(code_hash));
+    probe
+        .prepare_observer_phase(ConcreteObserverPhaseDelta {
+            accounts: vec![ConcreteAccountMutation::Upsert {
+                address,
+                record: account(3, 60, None, Some(code_hash), code.len() as u64),
+            }],
+            storage: vec![
+                ConcreteStorageMutation {
+                    address,
+                    key,
+                    value: None,
+                },
+                ConcreteStorageMutation {
+                    address,
+                    key,
+                    value: Some(vec![3]),
+                },
+            ],
+            ..Default::default()
+        })
+        .unwrap();
+    let view = probe.current_view().unwrap();
+    assert_ne!(view.identity().state_root, prefix_identity.state_root);
+    assert_eq!(view.code(code_hash).unwrap(), ConcreteRead::Present(code));
+    assert_eq!(
+        view.storage(address, key).unwrap(),
+        ConcreteRead::Present(vec![3])
+    );
+    assert_eq!(
+        view.verify_storage_path(address, key).unwrap(),
+        ConcreteStoragePath::Member(vec![3])
+    );
+}
+
+#[test]
+fn probe_deleted_account_keeps_raw_history_without_inferred_absence() {
+    use rustaxa_types::concrete_state::execution::ConcreteExecutionRead;
+    let database = TestDb::new();
+    let address = [0x62; 20];
+    let (_, committed, _) = seed_two_periods(&database, address);
+    let mut probe =
+        ConcreteExecutionProbe::open_read_only(&database.path, committed, committed).unwrap();
+    let key = ConcreteStorageKey([1; 32]);
+    let missing = ConcreteStorageKey([2; 32]);
+    assert_eq!(
+        probe
+            .current_view()
+            .unwrap()
+            .verify_storage_path(address, missing)
+            .unwrap(),
+        ConcreteStoragePath::NonMember
+    );
+    assert!(
+        matches!(probe.current_view().unwrap().storage(address, missing), Err(ConcreteReadError::HistoryUnavailable(id)) if id == committed)
+    );
+    assert_eq!(
+        probe
+            .current_view()
+            .unwrap()
+            .ordinary_storage(address, missing)
+            .unwrap(),
+        ConcreteRead::Absent
+    );
+    probe
+        .prepare_observer_phase(ConcreteObserverPhaseDelta {
+            storage: vec![ConcreteStorageMutation {
+                address,
+                key,
+                value: Some(vec![9]),
+            }],
+            ..Default::default()
+        })
+        .unwrap();
+    probe
+        .prepare_observer_phase(ConcreteObserverPhaseDelta {
+            accounts: vec![ConcreteAccountMutation::Delete { address }],
+            ..Default::default()
+        })
+        .unwrap();
+    let view = probe.current_view().unwrap();
+    assert_eq!(view.account(address).unwrap(), ConcreteRead::Tombstone);
+    assert_eq!(
+        view.storage(address, key).unwrap(),
+        ConcreteRead::Present(vec![9])
+    );
+    assert_eq!(
+        view.verify_storage_path(address, key).unwrap(),
+        ConcreteStoragePath::NonMember
+    );
+    assert!(
+        matches!(view.storage(address, missing), Err(ConcreteReadError::HistoryUnavailable(id)) if id == view.identity())
+    );
+    assert_eq!(
+        view.ordinary_storage(address, missing).unwrap(),
+        ConcreteRead::Absent
+    );
+}
+
+#[test]
+fn probe_failed_phase_preserves_prior_view() {
+    use rustaxa_types::concrete_state::execution::ConcreteExecutionRead;
+    let database = TestDb::new();
+    let address = [0x63; 20];
+    let (_, committed, _) = seed_two_periods(&database, address);
+    let mut probe =
+        ConcreteExecutionProbe::open_read_only(&database.path, committed, committed).unwrap();
+    let key = ConcreteStorageKey([1; 32]);
+    let code = vec![0x60, 2, 0];
+    let code_hash = keccak256(&code);
+    probe
+        .prepare_observer_phase(ConcreteObserverPhaseDelta {
+            storage: vec![ConcreteStorageMutation {
+                address,
+                key,
+                value: Some(vec![7]),
+            }],
+            code: vec![ConcreteCodeInsertion {
+                code_hash,
+                code: code.clone(),
+            }],
+            ..Default::default()
+        })
+        .unwrap();
+    let identity = probe.current_view().unwrap().identity();
+    let record = probe.current_view().unwrap().account(address).unwrap();
+    assert!(
+        probe
+            .prepare_observer_phase(ConcreteObserverPhaseDelta {
+                storage: vec![ConcreteStorageMutation {
+                    address,
+                    key,
+                    value: Some(vec![])
+                }],
+                ..Default::default()
+            })
+            .is_err()
+    );
+    assert!(
+        probe
+            .prepare_observer_phase(ConcreteObserverPhaseDelta {
+                accounts: vec![
+                    ConcreteAccountMutation::Delete { address },
+                    ConcreteAccountMutation::Delete { address }
+                ],
+                ..Default::default()
+            })
+            .is_err()
+    );
+    let view = probe.current_view().unwrap();
+    assert_eq!(view.identity(), identity);
+    assert_eq!(view.account(address).unwrap(), record);
+    assert_eq!(
+        view.storage(address, key).unwrap(),
+        ConcreteRead::Present(vec![7])
+    );
+    assert_eq!(view.code(code_hash).unwrap(), ConcreteRead::Present(code));
+    probe
+        .prepare_observer_phase(ConcreteObserverPhaseDelta::default())
+        .unwrap();
+    assert_eq!(probe.current_view().unwrap().identity(), identity);
+}
+
+#[test]
+fn probe_open_exact_and_historical_errors() {
+    let database = TestDb::new();
+    let (first, committed, _) = seed_two_periods(&database, [0x64; 20]);
+    let wrong = ConcreteStateIdentity {
+        state_root: [0x77; 32],
+        ..committed
+    };
+    assert!(matches!(
+        ConcreteExecutionProbe::open_read_only(&database.path, wrong, first),
+        Err(ConcreteReadError::IdentityMismatch { .. })
+    ));
+    assert!(matches!(
+        ConcreteExecutionProbe::open_read_only(&database.path, committed, wrong),
+        Err(ConcreteReadError::IdentityMismatch { .. })
+    ));
+    let future = ConcreteStateIdentity {
+        period: committed.period.checked_next().unwrap(),
+        ..committed
+    };
+    assert!(matches!(
+        ConcreteExecutionProbe::open_read_only(&database.path, committed, future),
+        Err(ConcreteReadError::FuturePeriod { .. })
+    ));
+    let missing = ConcreteStateIdentity {
+        state_root: [0x55; 32],
+        ..first
+    };
+    assert!(
+        matches!(ConcreteExecutionProbe::open_read_only(&database.path, committed, missing), Err(ConcreteReadError::HistoryUnavailable(id)) if id == missing)
+    );
+    let corrupt_root = ConcreteStateIdentity {
+        state_root: [0x66; 32],
+        ..first
+    };
+    let db = open_existing_database(&database.path, false).unwrap();
+    db.put_cf(
+        &db.cf_handle("2").unwrap(),
+        corrupt_root.state_root,
+        [1, 2, 3],
+    )
+    .unwrap();
+    drop(db);
+    assert!(matches!(
+        ConcreteExecutionProbe::open_read_only(&database.path, committed, corrupt_root),
+        Err(ConcreteReadError::Corrupt(_))
+    ));
+    let overflow = ConcreteStateIdentity {
+        period: FinalChainBlockNumber::new(u64::MAX),
+        ..committed
+    };
+    assert!(matches!(
+        ConcreteExecutionProbe::open_read_only(&database.path, overflow, overflow),
+        Err(ConcreteReadError::Corrupt(_))
+    ));
+}

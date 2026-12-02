@@ -1,0 +1,205 @@
+//! Isolated preparation and sealed import into the original state writer.
+
+use super::*;
+
+pub(in crate::concrete_state) struct ConcreteTransitionWriter {
+    writer: ConcreteStateWriter,
+    prepared: Option<PreparedConcreteState>,
+    source_token: (u64, u64),
+    next_period: FinalChainBlockNumber,
+}
+
+pub(in crate::concrete_state) struct SealedConcreteTransition {
+    source_token: (u64, u64),
+    prior: ConcreteStateIdentity,
+    next: ConcreteStateIdentity,
+    changed_accounts: Vec<([u8; 20], ConcreteRead<ConcreteAccountRecord>)>,
+    storage_owners: BTreeSet<[u8; 20]>,
+    rows: BTreeMap<RowKey, Vec<u8>>,
+}
+
+impl SealedConcreteTransition {
+    pub(in crate::concrete_state) fn account_update(
+        &self,
+        address: [u8; 20],
+    ) -> Result<Option<ConcreteRead<ConcreteAccountRecord>>, ConcreteReadError> {
+        let key = RowKey {
+            column: "3",
+            key: versioned_key(account_version_prefix(address), self.next.period).to_vec(),
+        };
+        match self.rows.get(&key) {
+            None => Ok(None),
+            Some(row) if row.is_empty() => Ok(Some(ConcreteRead::Tombstone)),
+            Some(row) => decode_physical_account(row)
+                .map(ConcreteRead::Present)
+                .map(Some),
+        }
+    }
+
+    pub(in crate::concrete_state) fn next_identity(&self) -> ConcreteStateIdentity {
+        self.next
+    }
+}
+
+impl ConcreteTransitionWriter {
+    pub(in crate::concrete_state) fn verify_source(
+        &self,
+        owner: &ConcreteStateWriter,
+    ) -> Result<(), ConcreteReadError> {
+        if owner.transition_source_token()? != self.source_token {
+            return Err(corrupt("concrete transition source changed"));
+        }
+        Ok(())
+    }
+
+    pub(in crate::concrete_state) fn current_view(
+        &self,
+    ) -> Result<ConcreteExecutionProbeView<'_>, ConcreteReadError> {
+        match self.prepared.as_ref() {
+            Some(prepared) => self.writer.validate_prepared(prepared)?,
+            None => {
+                self.writer.transition_source_token()?;
+            }
+        }
+        Ok(ConcreteExecutionProbeView {
+            writer: &self.writer,
+            prepared: self.prepared.as_ref(),
+        })
+    }
+
+    pub(in crate::concrete_state) fn apply_phase(
+        &mut self,
+        delta: ConcreteObserverPhaseDelta,
+    ) -> Result<&PreparedConcreteState, ConcreteReadError> {
+        let prepared =
+            self.writer
+                .prepare_observer_phase(self.next_period, self.prepared.as_mut(), delta)?;
+        self.prepared = Some(prepared);
+        self.latest()
+    }
+
+    pub(in crate::concrete_state) fn latest(
+        &self,
+    ) -> Result<&PreparedConcreteState, ConcreteReadError> {
+        let prepared = self
+            .prepared
+            .as_ref()
+            .ok_or_else(|| corrupt("concrete transition has no successful phase"))?;
+        self.writer.validate_prepared(prepared)?;
+        Ok(prepared)
+    }
+
+    pub(in crate::concrete_state) fn seal(
+        self,
+    ) -> Result<SealedConcreteTransition, ConcreteReadError> {
+        self.latest()?;
+        let prepared = self
+            .prepared
+            .ok_or_else(|| corrupt("concrete transition has no successful phase"))?;
+        Ok(SealedConcreteTransition {
+            source_token: self.source_token,
+            prior: prepared.prior,
+            next: prepared.next,
+            changed_accounts: prepared.changed_accounts,
+            storage_owners: prepared.storage_owners,
+            rows: prepared.rows,
+        })
+    }
+}
+
+impl ConcreteStateWriter {
+    pub(in crate::concrete_state) fn transition_source_token(
+        &self,
+    ) -> Result<(u64, u64), ConcreteReadError> {
+        self.ensure_durable_prior()?;
+        if current_identity(&self.db)? != self.durable_prior
+            || self.persisted_sequence.get().is_some()
+        {
+            return Err(corrupt(
+                "concrete transition source is not clean and committed",
+            ));
+        }
+        Ok((self.writer_id, self.sequence.get()))
+    }
+
+    pub(in crate::concrete_state) fn begin_isolated_transition(
+        &self,
+    ) -> Result<ConcreteTransitionWriter, ConcreteReadError> {
+        let source_token = self.transition_source_token()?;
+        let next_period = self
+            .prior
+            .period
+            .checked_next()
+            .ok_or_else(|| corrupt("concrete transition prior period overflow"))?;
+        Ok(ConcreteTransitionWriter {
+            writer: Self {
+                db: Arc::clone(&self.db),
+                path: self.path.clone(),
+                prior: self.prior,
+                durable_prior: self.durable_prior,
+                writer_id: NEXT_WRITER_ID.fetch_add(1, Ordering::Relaxed),
+                sequence: Cell::new(0),
+                persisted_sequence: Cell::new(None),
+            },
+            prepared: None,
+            source_token,
+            next_period,
+        })
+    }
+
+    pub(in crate::concrete_state) fn prepare_transition_import(
+        &self,
+        sealed: SealedConcreteTransition,
+    ) -> Result<PreparedConcreteState, ConcreteReadError> {
+        if self.transition_source_token()? != sealed.source_token
+            || sealed.prior != self.prior
+            || self.prior.period.checked_next() != Some(sealed.next.period)
+        {
+            return Err(corrupt("concrete transition source is stale or foreign"));
+        }
+        let sequence = self
+            .sequence
+            .get()
+            .checked_add(1)
+            .ok_or_else(|| corrupt("concrete writer preparation sequence overflow"))?;
+        Ok(PreparedConcreteState {
+            prior: sealed.prior,
+            next: sealed.next,
+            writer_id: self.writer_id,
+            sequence,
+            changed_accounts: sealed.changed_accounts,
+            storage_owners: sealed.storage_owners,
+            rows: sealed.rows,
+        })
+    }
+
+    pub(in crate::concrete_state) fn verify_transition_import(
+        &self,
+        prepared: &PreparedConcreteState,
+    ) -> Result<(), ConcreteReadError> {
+        let (writer_id, sequence) = self.transition_source_token()?;
+        if prepared.writer_id != writer_id
+            || sequence.checked_add(1) != Some(prepared.sequence)
+            || prepared.prior != self.prior
+            || self.prior.period.checked_next() != Some(prepared.next.period)
+        {
+            return Err(corrupt("certified concrete import is stale or foreign"));
+        }
+        Ok(())
+    }
+
+    pub(in crate::concrete_state) fn install_transition_sequence(
+        &self,
+        prepared: &PreparedConcreteState,
+    ) {
+        self.sequence.set(prepared.sequence);
+    }
+
+    pub(in crate::concrete_state) fn install_committed_identity(
+        &mut self,
+        committed: ConcreteStateIdentity,
+    ) {
+        self.prior = committed;
+        self.durable_prior = committed;
+    }
+}

@@ -1,0 +1,18 @@
+[package]
+name = "rustaxa-arena"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+crossbeam-utils = "0.8.21"
+thiserror.workspace = true
+
+[dev-dependencies]
+bytes.workspace = true
+criterion = "0.7"
+
+[[bench]]
+name = "arena-bench"
+harness = false

@@ -1,0 +1,226 @@
+//! Checks canonical candidate rows, limits and retained transactions.
+
+use super::*;
+
+#[test]
+fn pbft_execution_inputs_ordered_dag_and_first_occurrence() -> Result<()> {
+    use crate::pbft_execution_validation::PbftExecutionTransactionLookup as L;
+    let f = InputFixture::new()?;
+    let a = InputFixture::tx(0x51);
+    let b = InputFixture::tx(0x52);
+    let ah = f.include(&a)?;
+    let bh = f.include(&b)?;
+    let first = f.block(service_config().dag.genesis_hash, 1, &[ah, bh, ah])?;
+    let last = f.block(first, 2, &[bh, ah])?;
+    let raw = f.candidate(last)?;
+    let inputs = f.ready(&raw)?;
+    assert_eq!(inputs.block_rlp(), raw);
+    assert_eq!(
+        inputs
+            .dag_blocks()
+            .iter()
+            .map(|b| b.hash)
+            .collect::<Vec<_>>(),
+        vec![first, last]
+    );
+    assert_eq!(
+        inputs.lookups(),
+        &[
+            L::Included { hash: ah, rlp: a },
+            L::Included { hash: bh, rlp: b }
+        ]
+    );
+    assert_eq!(inputs.prior().period.as_u64(), 1);
+    assert_eq!(inputs.prior().state_root, [0x31; 32]);
+    assert!(inputs.finalized_payloads().is_empty());
+    assert!(!inputs.captured_heads().0.is_empty());
+    f.finish()
+}
+
+#[test]
+fn pbft_execution_inputs_durable_prior_exclusion_wins_over_sidecar() -> Result<()> {
+    use crate::pbft_execution_validation::PbftExecutionTransactionLookup as L;
+    let f = InputFixture::new()?;
+    let a = InputFixture::tx(0x53);
+    let hash = f.include(&a)?;
+    f.root
+        .lock_transaction()?
+        .sidecar
+        .insert_non_finalized(hash, vec![0x80])?;
+    f.storage.transaction().write_location(hash, 1, 0, false)?;
+    f.raw_put(
+        rustaxa_storage::Column::PeriodData,
+        &1_u64.to_le_bytes(),
+        &InputFixture::period_data(std::slice::from_ref(&a)),
+    )?;
+    let mut system = RlpStream::new_list(9);
+    system
+        .append(&1_u64)
+        .append(&0_u8)
+        .append(&1_000_000_u64)
+        .append(&H160::repeat_byte(0xfe))
+        .append(&0_u8)
+        .append(&Vec::<u8>::new())
+        .append(&0_u8)
+        .append(&0_u8)
+        .append(&0_u8);
+    let system = system.out().to_vec();
+    let system_hash = keccak256(&system);
+    f.storage
+        .transaction()
+        .write_location(system_hash, 1, 1, true)?;
+    f.storage.transaction().write_system(system_hash, &system)?;
+    let mut hashes = RlpStream::new_list(1);
+    hashes.append(&system_hash);
+    f.storage
+        .transaction()
+        .write_period_system_hashes(1, &hashes.out())?;
+    let block = f.block(
+        service_config().dag.genesis_hash,
+        1,
+        &[hash, system_hash, hash],
+    )?;
+    let inputs = f.ready(&f.candidate(block)?)?;
+    assert_eq!(inputs.lookups().len(), 2);
+    assert!(
+        matches!(&inputs.lookups()[0],L::Finalized{hash:h,period,..} if *h==hash&&period.as_u64()==1)
+    );
+    assert!(matches!(&inputs.lookups()[1],L::Finalized{hash:h,..} if *h==system_hash));
+    assert_eq!(
+        inputs.finalized_payloads(),
+        &[(hash, a), (system_hash, system)]
+    );
+    f.finish()
+}
+
+#[test]
+fn pbft_execution_inputs_missing_is_unavailable() -> Result<()> {
+    let f = InputFixture::new()?;
+    let hash = H256::repeat_byte(0x61);
+    let block = f.block(service_config().dag.genesis_hash, 1, &[hash])?;
+    assert!(
+        matches!(f.capture(&f.candidate(block)?,InputFixture::limits())?,crate::pbft_execution_inputs::PbftInputCapture::Unavailable(crate::pbft_execution_inputs::PbftInputUnavailable::MissingTransaction(h)) if h==hash)
+    );
+    f.finish()
+}
+
+#[test]
+fn pbft_execution_inputs_queue_only_is_unavailable() -> Result<()> {
+    let f = InputFixture::new()?;
+    let tx = insert_pack_transaction(&f.root, &SigningKey::from_slice(&[0x54; 32]).unwrap())?;
+    let block = f.block(service_config().dag.genesis_hash, 1, &[tx.hash])?;
+    assert!(
+        matches!(f.capture(&f.candidate(block)?,InputFixture::limits())?,crate::pbft_execution_inputs::PbftInputCapture::Unavailable(crate::pbft_execution_inputs::PbftInputUnavailable::MissingTransaction(h)) if h==tx.hash)
+    );
+    f.finish()
+}
+
+#[test]
+fn pbft_execution_inputs_pending_only_is_unavailable() -> Result<()> {
+    let f = InputFixture::new()?;
+    let a = InputFixture::tx(0x55);
+    let hash = keccak256(&a);
+    f.storage.transaction().write(hash, &a)?;
+    let block = f.block(service_config().dag.genesis_hash, 1, &[hash])?;
+    assert!(
+        matches!(f.capture(&f.candidate(block)?,InputFixture::limits())?,crate::pbft_execution_inputs::PbftInputCapture::Unavailable(crate::pbft_execution_inputs::PbftInputUnavailable::MissingTransaction(h)) if h==hash)
+    );
+    f.finish()
+}
+
+#[test]
+fn pbft_execution_inputs_recent_sidecar_without_durable_location_is_unavailable() -> Result<()> {
+    let f = InputFixture::new()?;
+    let a = InputFixture::tx(0x56);
+    let hash = keccak256(&a);
+    f.root
+        .lock_transaction()?
+        .sidecar
+        .insert_recently_finalized(1, hash, a)?;
+    let block = f.block(service_config().dag.genesis_hash, 1, &[hash])?;
+    assert!(
+        matches!(f.capture(&f.candidate(block)?,InputFixture::limits())?,crate::pbft_execution_inputs::PbftInputCapture::Unavailable(crate::pbft_execution_inputs::PbftInputUnavailable::MissingTransaction(h)) if h==hash)
+    );
+    f.finish()
+}
+
+#[test]
+fn pbft_execution_inputs_future_location_is_unavailable() -> Result<()> {
+    let f = InputFixture::new()?;
+    let a = InputFixture::tx(0x57);
+    let hash = f.include(&a)?;
+    f.storage.transaction().write_location(hash, 2, 0, false)?;
+    let block = f.block(service_config().dag.genesis_hash, 1, &[hash])?;
+    assert!(
+        matches!(f.capture(&f.candidate(block)?,InputFixture::limits())?,crate::pbft_execution_inputs::PbftInputCapture::Unavailable(crate::pbft_execution_inputs::PbftInputUnavailable::FutureLocation(h)) if h==hash)
+    );
+    f.finish()
+}
+
+#[test]
+fn pbft_execution_inputs_bad_location_is_operational_error() -> Result<()> {
+    let f = InputFixture::new()?;
+    let a = InputFixture::tx(0x58);
+    let hash = f.include(&a)?;
+    let block = f.block(service_config().dag.genesis_hash, 1, &[hash])?;
+    let raw = f.candidate(block)?;
+    f.raw_put(rustaxa_storage::Column::TrxPeriod, hash.as_bytes(), &[0xc0])?;
+    assert!(f.capture(&raw, InputFixture::limits()).is_err());
+    f.raw_put(
+        rustaxa_storage::Column::TrxPeriod,
+        hash.as_bytes(),
+        &[0xc3, 0x81, 0x01, 0x80],
+    )?;
+    assert!(f.capture(&raw, InputFixture::limits()).is_err());
+    f.storage.transaction().write_location(hash, 1, 0, false)?;
+    f.raw_put(
+        rustaxa_storage::Column::PeriodData,
+        &1_u64.to_le_bytes(),
+        &InputFixture::period_data(&[InputFixture::tx(0x59)]),
+    )?;
+    assert!(f.capture(&raw, InputFixture::limits()).is_err());
+    f.storage.transaction().write_location(hash, 1, 3, false)?;
+    assert!(f.capture(&raw, InputFixture::limits()).is_err());
+    f.finish()
+}
+
+#[test]
+fn pbft_execution_inputs_head_or_pending_mismatch_is_unavailable() -> Result<()> {
+    use crate::pbft_execution_inputs::PbftInputCapture as C;
+    let f = InputFixture::new()?;
+    let raw = f.candidate(H256::zero())?;
+    f.storage
+        .final_chain()
+        .write_external_evm_pending_publication(
+            rustaxa_storage::FinalChainExternalEvmPendingPublication {
+                payload: b"pending",
+            },
+        )?;
+    assert!(matches!(
+        f.capture(&raw, InputFixture::limits())?,
+        C::Unavailable(_)
+    ));
+    f.storage
+        .final_chain()
+        .delete_external_evm_pending_publication()?;
+    f.raw_put(
+        rustaxa_storage::Column::FinalChainMeta,
+        &FinalChain::DB_META_LAST_NUMBER.to_le_bytes(),
+        &0_u64.to_le_bytes(),
+    )?;
+    assert!(matches!(
+        f.capture(&raw, InputFixture::limits())?,
+        C::Unavailable(_)
+    ));
+    f.raw_put(
+        rustaxa_storage::Column::FinalChainMeta,
+        &FinalChain::DB_META_LAST_NUMBER.to_le_bytes(),
+        &1_u64.to_le_bytes(),
+    )?;
+    f.root.lock_dag()?.state.advance_empty_period(2)?;
+    assert!(matches!(
+        f.capture(&raw, InputFixture::limits())?,
+        C::Unavailable(_)
+    ));
+    f.finish()
+}

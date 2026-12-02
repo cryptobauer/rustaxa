@@ -1,0 +1,206 @@
+//! Admits canonical network and public transactions through the native owner.
+
+use super::*;
+use crate::dag_transaction_service::PublicTransactionRules;
+use rustaxa_types::FinalChainBlockNumber;
+
+/// Immutable limits for signed transactions. Cornus activates at its configured period.
+pub(super) struct TransactionAdmissionPolicy {
+    pub(super) chain_id: u64,
+    pub(super) maximum_gas: u64,
+    pub(super) minimum_price: U256,
+    pub(super) cornus_period: u64,
+}
+
+impl TransactionAdmissionPolicy {
+    fn rules_at_head(&self, head: u64) -> PublicTransactionRules {
+        PublicTransactionRules {
+            expected_chain_id: self.chain_id,
+            maximum_gas_limit: self.maximum_gas,
+            minimum_gas_price: self.minimum_price,
+            last_block_number: head,
+            cornus_active: head >= self.cornus_period,
+        }
+    }
+
+    pub(super) fn at_head(
+        &self,
+        transaction_rlp: Vec<u8>,
+        head: u64,
+    ) -> PublicTransactionSubmissionRequest {
+        let rules = self.rules_at_head(head);
+        PublicTransactionSubmissionRequest {
+            transaction_rlp,
+            expected_chain_id: rules.expected_chain_id,
+            maximum_gas_limit: rules.maximum_gas_limit,
+            minimum_gas_price: rules.minimum_gas_price,
+            last_block_number: rules.last_block_number,
+            cornus_active: rules.cornus_active,
+        }
+    }
+}
+
+impl ConsensusIngressService {
+    /// Takes the current FinalChain head for signed bytes or one packet's admission policy.
+    pub(crate) fn transaction_request(
+        &self,
+        transaction_rlp: Vec<u8>,
+    ) -> Result<PublicTransactionSubmissionRequest> {
+        let head = self.final_chain.last_block_number_typed()?;
+        Ok(self
+            .transaction_policy
+            .at_head(transaction_rlp, head.as_u64()))
+    }
+
+    /// Admits signed bytes using the configured policy and accounts at the observed head.
+    pub fn submit_public_transaction_from_native_state(
+        &self,
+        transaction_rlp: Vec<u8>,
+    ) -> Result<PublicTransactionSubmissionReport> {
+        self.submit_packet_member_at_head(transaction_rlp, &mut None)
+    }
+
+    /// Captures the first valid member's head and rejects later members if finalization advances.
+    pub(crate) fn submit_packet_member_at_head(
+        &self,
+        transaction_rlp: Vec<u8>,
+        packet_head: &mut Option<u64>,
+    ) -> Result<PublicTransactionSubmissionReport> {
+        let _operation = self.composition.mutation()?;
+        let (envelope, sender, observed) = self.transaction_context(transaction_rlp)?;
+        let head = *packet_head.get_or_insert(observed.as_u64());
+        let rules = self.transaction_policy.rules_at_head(head);
+        self.admit_at_observed_head(envelope, rules, sender, observed)
+    }
+
+    /// Admits one canonical transaction packet and selects exact transport and
+    /// public-observer leaves without exposing transaction-manager state.
+    pub fn ingest_transaction_packet(
+        &self,
+        request: TransactionPacketIngressRequest,
+    ) -> Result<TransactionPacketIngressReport> {
+        let _operation = self.composition.mutation()?;
+        let transaction_rlp = request.submission.transaction_rlp.clone();
+        let peer_id = request.peer_id;
+        let submission = self.submit_transaction_at_head(request.submission)?;
+        let newly_inserted = submission.transaction_observed;
+        Ok(TransactionPacketIngressReport {
+            submission,
+            peer_id,
+            observe_transaction: newly_inserted,
+            transaction_rlp,
+        })
+    }
+
+    /// Submits signed bytes with explicit account facts to exercise admission and sender validation.
+    #[cfg(test)]
+    pub(crate) fn submit_public_transaction(
+        &self,
+        request: PublicTransactionSubmissionRequest,
+        final_chain_facts: PublicTransactionFinalChainFacts,
+    ) -> Result<PublicTransactionSubmissionReport> {
+        let _operation = self.composition.mutation()?;
+        let (bytes, rules) = request.into_parts();
+        let envelope = LegacyTransactionEnvelope::decode_owned(bytes)
+            .context("PUBLIC_TRANSACTION_DECODE_FAILED")?;
+        self.dag_transaction
+            .submit_decoded_public_transaction(envelope, rules, final_chain_facts)
+    }
+
+    /// Rejects a changed head before account lookup or queue mutation.
+    pub(super) fn submit_transaction_at_head(
+        &self,
+        request: PublicTransactionSubmissionRequest,
+    ) -> Result<PublicTransactionSubmissionReport> {
+        let _operation = self.composition.mutation()?;
+        let (bytes, rules) = request.into_parts();
+        let (envelope, sender, observed) = self.transaction_context(bytes)?;
+        self.admit_at_observed_head(envelope, rules, sender, observed)
+    }
+
+    /// Validates the envelope and recovers its sender before reading the finalized head.
+    fn transaction_context(
+        &self,
+        transaction_rlp: Vec<u8>,
+    ) -> Result<(LegacyTransactionEnvelope, [u8; 20], FinalChainBlockNumber)> {
+        let envelope = LegacyTransactionEnvelope::decode_owned(transaction_rlp)
+            .context("PUBLIC_TRANSACTION_DECODE_FAILED")?;
+        let sender = envelope
+            .sender
+            .context("PUBLIC_TRANSACTION_SENDER_MISSING")?;
+        Ok((
+            envelope,
+            sender.0,
+            self.final_chain.last_block_number_typed()?,
+        ))
+    }
+
+    fn admit_at_observed_head(
+        &self,
+        envelope: LegacyTransactionEnvelope,
+        rules: PublicTransactionRules,
+        sender: [u8; 20],
+        observed_block: FinalChainBlockNumber,
+    ) -> Result<PublicTransactionSubmissionReport> {
+        ensure!(
+            observed_block.as_u64() == rules.last_block_number,
+            "PUBLIC_TRANSACTION_ACCOUNT_FACTS_HEAD_MISMATCH"
+        );
+        let facts = if let production_application::ApplicationComposition::Production(source) =
+            &self.composition
+        {
+            let records = source.account_records(observed_block, &[sender])?;
+            let account = records.into_iter().next().flatten();
+            let finalized_period = self
+                .final_chain
+                .transaction_location(envelope.hash.0)?
+                .map(|raw| Rlp::new(&raw).val_at::<u64>(0))
+                .transpose()?;
+            let nonce = account
+                .as_ref()
+                .map(|row| row.account.nonce.to_bytes())
+                .unwrap_or_default();
+            let balance = account
+                .as_ref()
+                .map(|row| row.account.balance.value().to_bytes_be())
+                .unwrap_or_default();
+            PublicTransactionFinalChainFacts {
+                sender,
+                account_found: account.is_some(),
+                account_nonce: production_application::bounded_account_integer(&nonce)?,
+                account_balance: production_application::bounded_account_integer(&balance)?,
+                finalized_period,
+            }
+        } else {
+            let account = self.final_chain.account_at_block(observed_block, sender)?;
+            let finalized_period = self
+                .final_chain
+                .transaction_location(envelope.hash.0)?
+                .map(|bytes| {
+                    Rlp::new(&bytes)
+                        .val_at::<u64>(0)
+                        .context("PUBLIC_TRANSACTION_FINALIZED_LOCATION_DECODE")
+                })
+                .transpose()?;
+            PublicTransactionFinalChainFacts {
+                sender,
+                account_found: account.is_some(),
+                account_nonce: account
+                    .as_ref()
+                    .map(|account| {
+                        production_application::bounded_account_integer(&account.nonce.to_bytes())
+                    })
+                    .transpose()?
+                    .unwrap_or_default(),
+                account_balance: account
+                    .as_ref()
+                    .map(|account| *account.balance.as_u256())
+                    .unwrap_or_default(),
+                finalized_period,
+            }
+        };
+        let _operation = self.composition.mutation()?;
+        self.dag_transaction
+            .submit_decoded_public_transaction(envelope, rules, facts)
+    }
+}
