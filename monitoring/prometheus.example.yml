@@ -1,0 +1,62 @@
+global:
+  scrape_interval: 30s
+  evaluation_interval: 30s
+
+rule_files:
+  - rustaxa.rules.yml
+
+scrape_configs:
+  - job_name: rustaxa
+    static_configs:
+      - targets: [validator-metrics.example.invalid:9091]
+        labels:
+          validator: validator-1
+          network: replace-with-network
+
+  - job_name: rustaxa-chain
+    scrape_interval: 1m
+    scrape_timeout: 15s
+    static_configs:
+      - targets: [chain-check.example.invalid:9821]
+        labels:
+          validator: validator-1
+          network: replace-with-network
+
+  - job_name: rustaxa-rpc
+    scrape_timeout: 8s
+    static_configs:
+      - targets: [client-network-check.example.invalid:9822]
+        labels:
+          validator: validator-1
+          network: replace-with-network
+
+  # Reuse the host's node exporter. Keep one confirmed mount and disk series per validator.
+  - job_name: rustaxa-volume
+    static_configs:
+      - targets: [validator-host-exporter.example.invalid:9100]
+        labels:
+          validator: validator-1
+          network: replace-with-network
+          volume_device: /dev/mapper/replace-with-data-volume
+          volume_mountpoint: /srv/validator-data
+          volume_fstype: ext4
+          io_device: dm-0
+    metric_relabel_configs:
+      - source_labels: [__name__]
+        regex: node_filesystem_(avail_bytes|size_bytes|files|files_free|device_error)|node_disk_(write_time_seconds_total|writes_completed_total)
+        action: keep
+      - source_labels: [volume_device, volume_mountpoint, volume_fstype]
+        target_label: __tmp_expected
+      - source_labels: [device, mountpoint, fstype]
+        target_label: __tmp_observed
+      - source_labels: [__name__, io_device]
+        regex: 'node_disk_.*;(.*)'
+        target_label: __tmp_expected
+      - source_labels: [__name__, device]
+        regex: 'node_disk_.*;(.*)'
+        target_label: __tmp_observed
+      - source_labels: [__tmp_observed]
+        target_label: __tmp_expected
+        action: keepequal
+      - regex: '__tmp_(expected|observed)|volume_(device|mountpoint|fstype)|io_device'
+        action: labeldrop

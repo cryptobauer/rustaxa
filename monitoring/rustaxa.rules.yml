@@ -1,0 +1,93 @@
+groups:
+  - name: rustaxa-deployment
+    rules:
+      - record: rustaxa:data_available_bytes
+        expr: max by (validator, network) (node_filesystem_avail_bytes{job="rustaxa-volume"})
+      - record: rustaxa:data_size_bytes
+        expr: max by (validator, network) (node_filesystem_size_bytes{job="rustaxa-volume"})
+      - record: rustaxa:data_inodes_free_ratio
+        expr: |
+          max by (validator, network) (
+            node_filesystem_files_free{job="rustaxa-volume"}
+              / (node_filesystem_files{job="rustaxa-volume"} > 0)
+          )
+      - record: rustaxa:data_writes_per_second
+        expr: max by (validator, network) (rate(node_disk_writes_completed_total{job="rustaxa-volume"}[5m]))
+      - record: rustaxa:data_write_latency_seconds
+        expr: |
+          max by (validator, network) (
+            rate(node_disk_write_time_seconds_total{job="rustaxa-volume"}[5m])
+              / (rate(node_disk_writes_completed_total{job="rustaxa-volume"}[5m]) > 0)
+          )
+      - record: rustaxa:commit_p95_seconds
+        expr: |
+          histogram_quantile(0.95,
+            sum by (validator, network, le) (rate(rustaxa_storage_commit_duration_seconds_bucket{job="rustaxa"}[5m]))
+          )
+      # Provisional until volume growth and healthy I/O are measured on the deployment.
+      - record: rustaxa:data_reserve_bytes
+        expr: clamp_min(0.05 * rustaxa:data_size_bytes, 10 * 1024 ^ 3)
+      - alert: RustaxaFinalizedChainMismatch
+        expr: max by (validator, network) (rustaxa_monitor_chain_outcome{job="rustaxa-chain",outcome="mismatch"}) == 1
+        for: 2m
+        annotations:
+          summary: Finalized Ethereum hashes differ at the same height
+      - alert: RustaxaFinalizedComparisonUnavailable
+        expr: |
+          max by (validator, network) (
+            (rustaxa_monitor_chain_outcome{job="rustaxa-chain",outcome="unavailable"} == 1)
+              or (up{job="rustaxa-chain"} == 0)
+              or (up{job="rustaxa-chain"} unless on (instance, job)
+                rustaxa_monitor_chain_outcome{job="rustaxa-chain",outcome="unavailable"})
+          )
+        for: 5m
+        annotations:
+          summary: Finalized-chain comparison is unavailable
+      - alert: RustaxaExternalRpcFailed
+        expr: |
+          max by (validator, network) (
+            (rustaxa_monitor_rpc_success{job="rustaxa-rpc"} == 0)
+              or (up{job="rustaxa-rpc"} == 0)
+              or (up{job="rustaxa-rpc"} unless on (instance, job) rustaxa_monitor_rpc_success{job="rustaxa-rpc"})
+          )
+        for: 2m
+        annotations:
+          summary: External RPC check failed or is unavailable
+      - alert: RustaxaDataCapacityLow
+        expr: |
+          rustaxa:data_available_bytes < rustaxa:data_reserve_bytes
+            or (
+              predict_linear(rustaxa:data_available_bytes[6h], 48 * 3600) < rustaxa:data_reserve_bytes
+                and deriv(rustaxa:data_available_bytes[6h]) < 0
+                and count_over_time(rustaxa:data_available_bytes[6h]) >= 600
+            )
+        for: 15m
+        annotations:
+          summary: Validator data filesystem is at or approaching its byte reserve
+      - alert: RustaxaDataInodesLow
+        expr: rustaxa:data_inodes_free_ratio < 0.05
+        for: 15m
+        annotations:
+          summary: Validator data filesystem has less than five percent free inodes
+      - alert: RustaxaDataWriteLatencyHigh
+        expr: rustaxa:data_write_latency_seconds > 0.025 and rustaxa:data_writes_per_second >= 1
+        for: 15m
+        annotations:
+          summary: Validator backing device has sustained write latency above 25 ms
+      - alert: RustaxaDataVolumeTelemetryMissing
+        expr: |
+          max by (validator, network) (
+            (up{job="rustaxa-volume"} == 0)
+              or (node_filesystem_device_error{job="rustaxa-volume"} > 0)
+              or (up{job="rustaxa-volume"} unless on (instance, job, validator, network)
+                node_filesystem_avail_bytes{job="rustaxa-volume"})
+              or (up{job="rustaxa-volume"} unless on (instance, job, validator, network)
+                node_filesystem_size_bytes{job="rustaxa-volume"})
+              or (up{job="rustaxa-volume"} unless on (instance, job, validator, network)
+                node_disk_write_time_seconds_total{job="rustaxa-volume"})
+              or (up{job="rustaxa-volume"} unless on (instance, job, validator, network)
+                node_disk_writes_completed_total{job="rustaxa-volume"})
+          )
+        for: 5m
+        annotations:
+          summary: Mapped validator filesystem or disk samples are missing or unreadable
