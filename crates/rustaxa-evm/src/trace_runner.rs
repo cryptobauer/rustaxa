@@ -25,7 +25,7 @@ use crate::{
     },
     envelope::EnvelopeRules,
     journal::ExecutionJournal,
-    profile::{CorrectionStage, TaraxaProfile},
+    profile::{CorrectionStage, ExecutionProfile},
     structured_trace::{
         StructuredTraceResult, StructuredTraceSerializationError, serialize_results,
     },
@@ -151,7 +151,7 @@ pub fn run_structured_trace<
     prefix: &[ExecutionTransaction],
     targets: &[ExecutionTransaction],
     envelope_rules: EnvelopeRules,
-    profile: TaraxaProfile,
+    profile: ExecutionProfile,
 ) -> Result<StructuredTraceRun, StructuredTraceRunnerError> {
     let state = preceding_state(reader, block, profile)?;
 
@@ -214,7 +214,7 @@ fn finish_structured(
 fn preceding_state(
     reader: &(impl ConcreteStateRead + ?Sized),
     block: &ExecutionBlockContext,
-    profile: TaraxaProfile,
+    profile: ExecutionProfile,
 ) -> Result<ConcreteStateIdentity, StructuredTraceRunnerError> {
     if profile.correction_stage() != CorrectionStage::Historical {
         return Err(StructuredTraceRunnerError::UnsupportedCorrectionStage(
@@ -245,7 +245,7 @@ fn execute_untraced<R: ConcreteExecutionRead, B: BlockHashRead, N: NativeAddress
     block: &ExecutionBlockContext,
     transaction: &ExecutionTransaction,
     envelope_rules: EnvelopeRules,
-    profile: TaraxaProfile,
+    profile: ExecutionProfile,
 ) -> Result<TransactionExecutionResult, ExecutionDriverError> {
     match transaction.kind {
         ExecutionTransactionKind::Call => execute_top_level_call(
@@ -281,7 +281,7 @@ fn execute_traced<R: ConcreteExecutionRead, B: BlockHashRead, N: NativeAddressCl
     block: &ExecutionBlockContext,
     transaction: &ExecutionTransaction,
     envelope_rules: EnvelopeRules,
-    profile: TaraxaProfile,
+    profile: ExecutionProfile,
     observer: &mut dyn ExecutionTraceObserver,
 ) -> Result<TransactionExecutionResult, ExecutionDriverError> {
     match transaction.kind {

@@ -75,7 +75,7 @@ operation. When profiles share one file, a record writes once and uses the
 earliest rotation trigger. Distinct filename patterns must resolve to different
 active paths, including at rotation.
 
-## Migrate a Taraxa configuration
+## Migrate a legacy logging configuration
 
 - Replace the old format template on every console and file output with
   `compact` or `json`. Use a new file pattern when you change a file's format.

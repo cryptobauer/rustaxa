@@ -15,7 +15,7 @@ mod schema;
 type MaxPeerChainSize = dyn Fn() -> Option<u64> + Send + Sync;
 type SubmitTransaction = dyn Fn(&[u8]) -> Result<[u8; 32], String> + Send + Sync;
 
-/// Executes requests against the public Taraxa GraphQL schema.
+/// Executes requests against the public GraphQL schema.
 pub struct Graphql {
     schema: Schema,
 }

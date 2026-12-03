@@ -29,7 +29,7 @@ use rustaxa_evm::{
     envelope::EnvelopeRules,
     falcon::{FALCON_VERIFY_ADDRESS, PreparedFalconCall},
     journal::ExecutionJournal,
-    profile::{CorrectionStage, TaraxaPhase, TaraxaProfile},
+    profile::{CorrectionStage, ExecutionProfile, InstructionPhase},
     simulation::{SimulationError, simulate_ordinary, simulate_with_native},
     trace::{TraceCollector, TraceEvent, TraceOpcodePhase},
     trace_runner::{
@@ -166,8 +166,8 @@ impl NativeExecutionPort for UnusedPort {
     }
 }
 
-fn profile(stage: CorrectionStage, phase: TaraxaPhase) -> TaraxaProfile {
-    TaraxaProfile::for_phase(phase).with_correction_stage(stage)
+fn profile(stage: CorrectionStage, phase: InstructionPhase) -> ExecutionProfile {
+    ExecutionProfile::for_phase(phase).with_correction_stage(stage)
 }
 fn block() -> ExecutionBlockContext {
     ExecutionBlockContext {
@@ -201,7 +201,7 @@ fn transaction(create: bool) -> ExecutionTransaction {
 fn execute(
     journal: &mut ExecutionJournal<Reader>,
     tx: &ExecutionTransaction,
-    phase: TaraxaPhase,
+    phase: InstructionPhase,
 ) -> ExecutedTransactionResult {
     let run = if tx.kind == ExecutionTransactionKind::Create {
         execute_top_level_create

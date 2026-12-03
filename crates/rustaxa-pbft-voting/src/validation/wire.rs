@@ -241,7 +241,7 @@ fn signed_vote_stream(
 
 /// Encodes the legacy PBFT VRF message `[period, round, step]`.
 ///
-/// This is the exact message signed by Taraxa VRF for PBFT vote sortition.
+/// This is the exact message signed by VRF for PBFT vote sortition.
 pub(crate) fn legacy_vrf_message_rlp(period: u64, round: u64, step: u64) -> Vec<u8> {
     let mut stream = RlpStream::new_list(3);
     stream.append(&period);

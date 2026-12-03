@@ -94,7 +94,7 @@ fn all_entry_variants_reject_both_mismatch_directions_before_effects() {
             let mut sequence = PeriodConsensusSequence::new(block().period);
             let mut port = UnusedPort;
             let tx = transaction(variant >= 3);
-            let p = profile(requested, TaraxaPhase::Cacti);
+            let p = profile(requested, InstructionPhase::Cacti);
             let result = match variant {
                 0 => execute_top_level_call(
                     &mut journal,
@@ -200,7 +200,7 @@ fn historical_wrappers_reject_corrections_before_reads_or_native_factory() {
         CorrectionStage::BoundedFalconAbi,
     ] {
         let reader = Reader::funded();
-        let p = profile(stage, TaraxaPhase::Ficus);
+        let p = profile(stage, InstructionPhase::Ficus);
         let tx = transaction(false);
         assert_eq!(
             simulate_ordinary(&reader, &NoExternal, &NoExternal, &block(), &tx, RULES, p),

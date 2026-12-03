@@ -1,7 +1,7 @@
 use super::*;
 
 #[test]
-fn taraxa_period_preserves_legacy_json_and_number_conversions() {
+fn period_preserves_legacy_json_and_number_conversions() {
     for (value, expected) in [
         (json!("10"), 10),
         (json!("  +10 "), 16),
@@ -27,7 +27,7 @@ fn taraxa_period_preserves_legacy_json_and_number_conversions() {
 }
 
 #[test]
-fn taraxa_dag_hash_matches_fixed_hash_length_and_nibble_rules() {
+fn dag_hash_matches_fixed_hash_length_and_nibble_rules() {
     assert_eq!(dag_hash("0x0").unwrap(), [0; 32]);
     assert_eq!(dag_hash("ab").unwrap(), [0; 32]);
     assert_eq!(dag_hash(&"be".repeat(32)).unwrap(), [0xbe; 32]);
@@ -39,7 +39,7 @@ fn taraxa_dag_hash_matches_fixed_hash_length_and_nibble_rules() {
 }
 
 #[test]
-fn taraxa_non_finalized_dag_block_uses_negative_period() {
+fn non_finalized_dag_block_uses_negative_period() {
     let view = rustaxa_consensus::DagBlockView {
         has_vdf: true,
         vdf_sol1: vec![0x00, 0xab],

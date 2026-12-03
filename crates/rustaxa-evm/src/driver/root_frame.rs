@@ -17,7 +17,7 @@ use crate::envelope::{AdmittedTransaction, FrameSettlement, FrameSettlementStatu
 use crate::frame::{CreateScheme, create_address, settle_code_deposit};
 use crate::journal::{ExecutionJournal, JournalCheckpoint, JournalError};
 use crate::native::invoke_native;
-use crate::profile::TaraxaProfile;
+use crate::profile::ExecutionProfile;
 use crate::trace::{ExecutionTraceObserver, TraceFrameEnter, TraceFrameKind};
 use num_bigint::BigInt;
 use rustaxa_types::FinalChainGas;
@@ -43,7 +43,7 @@ pub(crate) fn execute_admitted_create<
     block: &ExecutionBlockContext,
     transaction: &ExecutionTransaction,
     admitted: &AdmittedTransaction,
-    profile: TaraxaProfile,
+    profile: ExecutionProfile,
     mut native: Option<NativeExecution<'_>>,
     mut observer: Option<&mut dyn ExecutionTraceObserver>,
 ) -> Result<TransactionExecutionResult, ExecutionDriverError> {
@@ -197,7 +197,7 @@ pub(crate) fn execute_admitted_call<
     block: &ExecutionBlockContext,
     transaction: &ExecutionTransaction,
     admitted: &AdmittedTransaction,
-    profile: TaraxaProfile,
+    profile: ExecutionProfile,
     mut native: Option<NativeExecution<'_>>,
     mut observer: Option<&mut dyn ExecutionTraceObserver>,
 ) -> Result<TransactionExecutionResult, ExecutionDriverError> {

@@ -18,7 +18,7 @@ pub struct FinalChainSystemTransactionRequest {
 /// System transaction RLPs reported by the bridge boundary.
 ///
 /// The report is side-effect-free. Rust validates identity and period, decodes
-/// every payload using the fixed Taraxa system sender, and rejects malformed
+/// every payload using the fixed system sender, and rejects malformed
 /// bytes before constructing the external EVM request.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FinalChainSystemTransactionReport {
@@ -109,7 +109,7 @@ pub fn plan_external_evm_system_transactions(
 /// external EVM request over regular plus appended system transactions.
 ///
 /// The function does not execute or persist system transactions. It decodes
-/// canonical RLP bytes with the fixed Taraxa system sender, rejects malformed
+/// canonical RLP bytes with the fixed system sender, rejects malformed
 /// reports, and includes the resulting facts in the EVM request identity so
 /// stale executor reports cannot be replayed across different system payloads.
 pub fn final_chain_execution_session_report_system_transactions(

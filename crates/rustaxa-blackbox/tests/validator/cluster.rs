@@ -108,7 +108,7 @@ impl<'a> Cluster<'a> {
                 json!(format!("0x{:x}", stake + 0x1ff_ffff_ffff_ffff)),
             );
             validators.push(json!({"address":address,"commission":"0x0","delegations":{address:stake_hex},
-                "description":format!("Taraxa integration validator {}", i + 1),"endpoint":"","owner":address,"vrf_key":node.vrf}));
+                "description":format!("Rustaxa integration validator {}", i + 1),"endpoint":"","owner":address,"vrf_key":node.vrf}));
         }
         genesis["initial_balances"] = balances.into();
         genesis["dpos"]["initial_validators"] = validators.into();

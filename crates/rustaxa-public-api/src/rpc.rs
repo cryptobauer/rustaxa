@@ -3,11 +3,11 @@
 mod account;
 pub(crate) mod block;
 mod calls;
+pub mod chain;
 pub mod diagnostics;
 pub(crate) mod filters;
 mod methods;
 pub(crate) mod request;
-pub mod taraxa;
 
 pub(crate) use account::parameters::number as legacy_number;
 

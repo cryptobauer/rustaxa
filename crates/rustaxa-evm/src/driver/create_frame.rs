@@ -5,7 +5,7 @@ use super::frame_trace::observe_frame_enter;
 use super::{ActiveFrame, ExecutionDriverError, ParentInsertion, PendingFrameKind, big_uint};
 use crate::frame::{CreateScheme, create_address};
 use crate::journal::ExecutionJournal;
-use crate::profile::TaraxaProfile;
+use crate::profile::ExecutionProfile;
 use crate::trace::{ExecutionTraceObserver, TraceFrameEnter, TraceFrameKind};
 use num_bigint::BigInt;
 use revm::bytecode::Bytecode;
@@ -17,7 +17,7 @@ use rustaxa_types::concrete_state::execution::ConcreteExecutionRead;
 
 pub(super) fn prepare_create_frame<R: ConcreteExecutionRead>(
     journal: &mut ExecutionJournal<R>,
-    profile: TaraxaProfile,
+    profile: ExecutionProfile,
     parent: &mut ActiveFrame,
     inputs: CreateInputs,
     observer: &mut Option<&mut dyn ExecutionTraceObserver>,

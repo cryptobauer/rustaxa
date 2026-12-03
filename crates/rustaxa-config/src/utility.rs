@@ -30,13 +30,13 @@ pub(super) fn execute(
             let version = metadata["version"]
                 .as_str()
                 .context("missing build version")?;
-            let (daemon, services) = match local_light {
-                LocalLight::LegacyPlugin => ("taraxad", LEGACY_SERVICES_HELP),
-                LocalLight::Unsupported => ("rustaxad", CARGO_SERVICES_HELP),
+            let services = match local_light {
+                LocalLight::LegacyPlugin => LEGACY_SERVICES_HELP,
+                LocalLight::Unsupported => CARGO_SERVICES_HELP,
             };
             writeln!(
                 output,
-                "NAME:\n  {daemon} - Taraxa blockchain full node implementation\nVERSION:\n  {version}\nUSAGE:\n  {daemon} [options]\n\n{HELP}{services}{MAINTENANCE_HELP}"
+                "NAME:\n  rustaxad - Rustaxa validator\nVERSION:\n  {version}\nUSAGE:\n  rustaxad [options]\n\n{HELP}{services}{MAINTENANCE_HELP}"
             )?;
         }
         Utility::Version => writeln!(output, "{version_json}")?,
@@ -75,10 +75,10 @@ const HELP: &str = "\
   --command vrf [KEY]                 Generate or derive a VRF key pair
 
 Operator files and paths
-  --config PATH                       Node TOML (default ~/.taraxa/config.toml)
-  --genesis PATH                      Genesis JSON (default ~/.taraxa/genesis.json)
-  --wallet PATH...                    Ordered JSON wallets (default ~/.taraxa/wallet.json)
-  --data-dir PATH                     Override the TOML data path (default ~/.taraxa/data)
+  --config PATH                       Node TOML (default ~/.rustaxa/config.toml)
+  --genesis PATH                      Genesis JSON (default ~/.rustaxa/genesis.json)
+  --wallet PATH...                    Ordered JSON wallets (default ~/.rustaxa/wallet.json)
+  --data-dir PATH                     Override the TOML data path (default ~/.rustaxa/data)
   --chain NAME                        Select mainnet (default), testnet, or devnet for generation
   --chain-id ID                       Select a numeric chain for generation
   --node-secret HEX                   Override wallet zero's 32-byte node secret

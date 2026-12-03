@@ -2,7 +2,7 @@
 
 use crate::metrics::Metrics;
 use crate::metrics::delivery::Delivery;
-use crate::rpc::{Dispatcher, FilterState, taraxa::TaraxaRpcConfig};
+use crate::rpc::{Dispatcher, FilterState, chain::ChainRpcConfig};
 use crate::{http, rpc_http, websocket};
 use rustaxa_execution::production_owner::socket_host::ProductionNetworkHost;
 use rustaxa_execution::{ProductionApplication, ProductionQueryClient};
@@ -28,7 +28,7 @@ pub struct RpcSettings {
     pub gas_limit: u64,
     pub test: bool,
     pub debug: bool,
-    pub taraxa: TaraxaRpcConfig,
+    pub chain: ChainRpcConfig,
 }
 
 enum Commit {
@@ -222,7 +222,7 @@ impl RpcService {
         dispatcher.register_eth_submission(owner.clone(), observe);
         dispatcher.register_eth_filters(query.clone(), Arc::clone(&filters));
         dispatcher.register_network_status(query.clone(), Some(Arc::clone(network)));
-        dispatcher.register_taraxa(query.clone(), settings.taraxa);
+        dispatcher.register_chain_methods(query.clone(), settings.chain);
         if settings.test {
             dispatcher.register_test_methods(
                 owner.clone(),

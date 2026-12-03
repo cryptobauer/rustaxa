@@ -1,4 +1,4 @@
-//! Activation and invocation of stateless precompiles under Taraxa rules.
+//! Activation and invocation of stateless precompiles under the chain rules.
 
 use super::ExecutionDriverError;
 use crate::bls::{BlsPrecompile, BlsRegistry, PreparedBlsCall};
@@ -11,7 +11,7 @@ use crate::falcon::{FALCON_VERIFY_ADDRESS, PreparedFalconCall};
 use crate::modexp::PreparedModexpCall;
 use crate::native::NativeFrameOutcome;
 use crate::p256::{P256_VERIFY_ADDRESS, PreparedP256Call};
-use crate::profile::TaraxaProfile;
+use crate::profile::ExecutionProfile;
 use crate::stateless::{OriginalStatelessPrecompile, PreparedStatelessCall};
 use rustaxa_types::FinalChainGas;
 
@@ -26,7 +26,7 @@ pub(super) enum StatelessPrecompile {
 }
 
 impl StatelessPrecompile {
-    pub(super) fn at_address(address: [u8; 20], profile: TaraxaProfile) -> Option<Self> {
+    pub(super) fn at_address(address: [u8; 20], profile: ExecutionProfile) -> Option<Self> {
         if OriginalStatelessPrecompile::at_address(address).is_some() {
             return Some(Self::Original);
         }
@@ -53,7 +53,7 @@ impl StatelessPrecompile {
     fn invoke(
         self,
         invocation: StatelessInvocation,
-        profile: TaraxaProfile,
+        profile: ExecutionProfile,
     ) -> Result<(StatelessGasQuote, NativeInvocationResult), NativePortError> {
         match self {
             Self::Original => {
@@ -88,12 +88,12 @@ impl StatelessPrecompile {
     }
 }
 
-/// Reports whether the default Taraxa registry activates a stateless address.
+/// Reports whether the default registry activates a stateless address.
 ///
 /// The instruction phase selects the registry. BLAKE2F is active from Ficus,
 /// even though the driver can execute it earlier when an explicit classifier
 /// selects it. This check does not classify consensus-owned native addresses.
-pub fn is_active_stateless_precompile(address: [u8; 20], profile: TaraxaProfile) -> bool {
+pub fn is_active_stateless_precompile(address: [u8; 20], profile: ExecutionProfile) -> bool {
     match StatelessPrecompile::at_address(address, profile) {
         Some(StatelessPrecompile::Curve(OriginalCurvePrecompile::Blake2F)) => profile.ficus(),
         Some(_) => true,
@@ -104,7 +104,7 @@ pub fn is_active_stateless_precompile(address: [u8; 20], profile: TaraxaProfile)
 pub(super) fn invoke_stateless(
     primitive: StatelessPrecompile,
     invocation: StatelessInvocation,
-    profile: TaraxaProfile,
+    profile: ExecutionProfile,
 ) -> Result<NativeFrameOutcome, ExecutionDriverError> {
     let id = invocation.id;
     let supplied_gas = invocation.supplied_gas;
@@ -149,13 +149,13 @@ pub(super) fn invoke_stateless(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::profile::TaraxaPhase;
+    use crate::profile::InstructionPhase;
 
     #[test]
     fn default_registry_tracks_phase_without_restricting_explicit_blake2f() {
-        let californicum = TaraxaProfile::for_phase(TaraxaPhase::Californicum);
-        let ficus = TaraxaProfile::for_phase(TaraxaPhase::Ficus);
-        let cacti = TaraxaProfile::for_phase(TaraxaPhase::Cacti);
+        let californicum = ExecutionProfile::for_phase(InstructionPhase::Californicum);
+        let ficus = ExecutionProfile::for_phase(InstructionPhase::Ficus);
+        let cacti = ExecutionProfile::for_phase(InstructionPhase::Cacti);
         let address = |low| {
             let mut bytes = [0; 20];
             bytes[19] = low;

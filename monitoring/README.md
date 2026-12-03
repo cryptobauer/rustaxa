@@ -17,7 +17,7 @@ the deployment's separate change process.
    `chain_id` and Ethereum block-zero `genesis_hash` from trusted network
    configuration or a known-good network record. Set the validator RPC URL
    and an independently operated full-history reference URL with the same
-   Taraxa FinalChain RPC semantics. Confirm ownership and the reference's
+   FinalChain RPC semantics. Confirm ownership and the reference's
    ability to serve the comparison height. Use the direct validator endpoint
    so a load balancer cannot swap it for another node.
 3. Copy [the RPC configuration](rpc.example.json) to a runner in the client

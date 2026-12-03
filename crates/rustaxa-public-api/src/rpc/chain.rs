@@ -1,4 +1,4 @@
-//! Taraxa chain queries and live network status for the public JSON-RPC dispatcher.
+//! Chain queries and live network status for the public JSON-RPC dispatcher.
 
 mod encoding;
 
@@ -17,14 +17,14 @@ pub(crate) use encoding::dag_block_json;
 use encoding::{dag_block_with_transactions, dag_hash, hex_data, quantity};
 pub use encoding::{pbft_schedule_block_json, pillar_block_json};
 
-/// Selected genesis and build information for the Taraxa RPC namespace.
+/// Selected genesis and build information for the `taraxa` RPC namespace.
 #[derive(serde::Deserialize)]
-pub struct TaraxaRpcConfig {
-    /// Compiled Taraxa network protocol version.
+pub struct ChainRpcConfig {
+    /// Compiled network protocol version.
     pub protocol_version: u64,
     /// The build metadata object returned by the daemon.
     pub version: Value,
-    /// The selected genesis in the public Taraxa JSON format.
+    /// The selected genesis in the public JSON format.
     pub genesis: Value,
     /// Activation period of the Ficus hardfork.
     pub ficus_activation_period: u64,
@@ -33,10 +33,10 @@ pub struct TaraxaRpcConfig {
 }
 
 impl Dispatcher {
-    /// Registers Taraxa RPC methods from the selected genesis and native chain queries.
+    /// Registers RPC methods from the selected genesis and native chain queries.
     /// The methods retain their individual JSON results for absent records.
-    pub fn register_taraxa(&mut self, query: ProductionQueryClient, config: TaraxaRpcConfig) {
-        let TaraxaRpcConfig {
+    pub fn register_chain_methods(&mut self, query: ProductionQueryClient, config: ChainRpcConfig) {
+        let ChainRpcConfig {
             protocol_version,
             version,
             genesis,

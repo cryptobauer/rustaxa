@@ -108,7 +108,7 @@ pub fn services(run: &Run) -> Result<()> {
     ensure!(
         log_records(
             &node,
-            "Taraxa_N1_",
+            "Rustaxa_N1_",
             "rustaxa::network",
             "discovery_seed_configured"
         )?
@@ -147,11 +147,14 @@ pub fn logging(run: &Run) -> Result<()> {
     let mut process = launch(run, &node, "logging", "data", &["wallet.json"], &[])?;
     process.ready(7777)?;
     poll(Duration::from_secs(10), || {
-        Ok(
-            (!log_records(&node, "Taraxa_N1_", "rustaxa::validator", "validator_ready")?
-                .is_empty())
-            .then_some(()),
-        )
+        Ok((!log_records(
+            &node,
+            "Rustaxa_N1_",
+            "rustaxa::validator",
+            "validator_ready",
+        )?
+        .is_empty())
+        .then_some(()))
     })?;
     send_marker()?;
 
@@ -170,7 +173,7 @@ pub fn logging(run: &Run) -> Result<()> {
     fs::write(&pending, &changed)?;
     fs::rename(&pending, &config)?;
     check_reload(&node, 0)?;
-    ensure!(request_records(&node, "Taraxa_N1_")?.is_empty());
+    ensure!(request_records(&node, "Rustaxa_N1_")?.is_empty());
 
     fs::write(&pending, "[logging\n")?;
     fs::rename(&pending, &config)?;
@@ -184,7 +187,10 @@ pub fn logging(run: &Run) -> Result<()> {
     check_reload(&node, count)?;
     ensure!(rpc(7777, "eth_blockNumber", json!([]))? == "0x0");
     process.stop(true)?;
-    ensure!(!process.output()?.contains(REQUEST_ID));
+    let output = process.output()?;
+    ensure!(output.lines().any(|line| line == "Rustaxa node started"));
+    ensure!(output.lines().any(|line| line == "Rustaxa node exited"));
+    ensure!(!output.contains(REQUEST_ID));
 
     fs::write(&pending, changed)?;
     fs::rename(&pending, config)?;

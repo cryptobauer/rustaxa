@@ -1,4 +1,4 @@
-//! Signed UDP peer discovery for the Taraxa network.
+//! Signed UDP peer discovery.
 //!
 //! A caller supplies the same static key as the TCP host and polls its socket.
 //! Peer records become visible after a signed pong answers a live challenge on

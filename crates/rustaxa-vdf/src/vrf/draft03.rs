@@ -1,4 +1,4 @@
-//! Taraxa draft-03 point encoding, proof construction, and verification.
+//! Draft-03 point encoding, proof construction, and verification.
 //! Wallets contain a seed followed by the stored public key.
 
 #![deny(deprecated)]
@@ -30,7 +30,7 @@ fn map(mut input: [u8; 32]) -> Option<EdwardsPoint> {
     Some(point.mul_by_cofactor())
 }
 
-/// Decode the legacy masked y range. Preserve the Taraxa sign-bit behavior for x = 0.
+/// Decode the legacy masked y range. Preserve the sign-bit behavior for x = 0.
 fn point(bytes: &[u8; 32]) -> Option<EdwardsPoint> {
     let mut y = *bytes;
     y[31] &= 127;

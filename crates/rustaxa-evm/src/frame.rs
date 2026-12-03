@@ -1,6 +1,6 @@
 //! Frame-level CREATE addressing and child settlement primitives.
 //!
-//! These helpers preserve Taraxa's arbitrary-width creator nonce outside
+//! These helpers preserve the chain's arbitrary-width creator nonce outside
 //! REVM's bounded account type. They also centralize child gas, return-data and
 //! code-deposit rules used by the later iterative frame driver. This module does
 //! not execute bytecode or route production execution.

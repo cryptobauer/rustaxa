@@ -28,7 +28,7 @@ use rustaxa_evm::{
     },
     envelope::EnvelopeRules,
     journal::ExecutionJournal,
-    profile::TaraxaProfile,
+    profile::ExecutionProfile,
     simulation::{SimulationError, simulate_with_native},
 };
 use rustaxa_types::{
@@ -241,7 +241,7 @@ fn native_simulation_consumes_fresh_sessions_on_success_and_failure() {
             context,
             &request,
             EnvelopeRules { cornus: true },
-            TaraxaProfile::new(false),
+            ExecutionProfile::new(false),
         )
     };
     let first = run(&block(), false).unwrap();

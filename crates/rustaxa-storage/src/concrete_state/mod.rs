@@ -1,4 +1,4 @@
-//! Compatible access to Taraxa's concrete state database.
+//! Compatible access to the chain's concrete state database.
 //!
 //! The reader preserves the existing separate RocksDB layout and pins the
 //! descriptor supplied by FinalChain. Physical codecs keep arbitrary-width

@@ -25,8 +25,24 @@ pub(super) fn load(wallet: Option<&Path>) -> Result<SecretKey> {
         home.is_absolute(),
         "home directory must be an absolute path"
     );
-    let directory = home.join(".taraxa");
-    let path = directory.join("taraxa-bootnode.key");
+    load_home_key(&home)
+}
+
+fn load_home_key(home: &Path) -> Result<SecretKey> {
+    let directory = home.join(".rustaxa");
+    let path = directory.join("rustaxa-bootnode.key");
+    if matches!(path.symlink_metadata(), Err(error) if error.kind() == io::ErrorKind::NotFound) {
+        // Keep the advertised node ID when an existing bootnode upgrades.
+        let legacy = home.join(".taraxa/taraxa-bootnode.key");
+        match load_default(&legacy) {
+            Ok(key) => return Ok(key),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => {
+                return Err(error)
+                    .with_context(|| format!("load bootnode key {}", legacy.display()));
+            }
+        }
+    }
     load_or_create(&directory, &path)
         .with_context(|| format!("load bootnode key {}", path.display()))
 }
@@ -117,8 +133,22 @@ fn load_default(path: &Path) -> io::Result<SecretKey> {
 
 #[cfg(test)]
 mod tests {
-    use super::{load_default, load_or_create, load_wallet};
+    use super::{load_default, load_home_key, load_or_create, load_wallet};
     use std::{fs, sync::Barrier, thread};
+
+    #[test]
+    fn reuses_legacy_key_until_the_current_key_exists() {
+        let home = tempfile::tempdir().unwrap();
+        let legacy = home.path().join(".taraxa");
+        let legacy_path = legacy.join("taraxa-bootnode.key");
+        let legacy_key = load_or_create(&legacy, &legacy_path).unwrap();
+        let directory = home.path().join(".rustaxa");
+        assert_eq!(load_home_key(home.path()).unwrap(), legacy_key);
+        assert!(!directory.exists());
+
+        let current = load_or_create(&directory, &directory.join("rustaxa-bootnode.key")).unwrap();
+        assert_eq!(load_home_key(home.path()).unwrap(), current);
+    }
 
     #[test]
     fn invalid_wallet_hex_omits_the_offending_character() {
@@ -140,8 +170,8 @@ mod tests {
     #[test]
     fn simultaneous_first_starts_use_one_private_key() {
         let home = tempfile::tempdir().unwrap();
-        let directory = home.path().join(".taraxa");
-        let path = directory.join("taraxa-bootnode.key");
+        let directory = home.path().join(".rustaxa");
+        let path = directory.join("rustaxa-bootnode.key");
         let start = Barrier::new(2);
         thread::scope(|scope| {
             let load = || {

@@ -23,7 +23,7 @@ use crate::{
     },
     envelope::EnvelopeRules,
     journal::{ExecutionJournal, JournalError},
-    profile::{CorrectionStage, TaraxaProfile},
+    profile::{CorrectionStage, ExecutionProfile},
 };
 
 mod corrected;
@@ -112,7 +112,7 @@ pub fn simulate_ordinary<
     block: &ExecutionBlockContext,
     transaction: &ExecutionTransaction,
     envelope_rules: EnvelopeRules,
-    profile: TaraxaProfile,
+    profile: ExecutionProfile,
 ) -> Result<SimulationResult, SimulationError> {
     if profile.correction_stage() != CorrectionStage::Historical {
         return Err(SimulationError::UnsupportedCorrectionStage(
@@ -147,7 +147,7 @@ fn simulate_ordinary_inner<
     block: &ExecutionBlockContext,
     transaction: &ExecutionTransaction,
     envelope_rules: EnvelopeRules,
-    profile: TaraxaProfile,
+    profile: ExecutionProfile,
 ) -> Result<SimulationResult, SimulationError> {
     let (mut journal, request) = prepare_request(reader, state, block, transaction, profile)?;
     let execution = match request.kind {
@@ -211,7 +211,7 @@ pub fn simulate_with_native<
     block: &ExecutionBlockContext,
     transaction: &ExecutionTransaction,
     envelope_rules: EnvelopeRules,
-    profile: TaraxaProfile,
+    profile: ExecutionProfile,
 ) -> Result<SimulationResult, SimulationError> {
     if profile.correction_stage() != CorrectionStage::Historical {
         return Err(SimulationError::UnsupportedCorrectionStage(
@@ -253,7 +253,7 @@ fn simulate_with_native_inner<
     block: &ExecutionBlockContext,
     transaction: &ExecutionTransaction,
     envelope_rules: EnvelopeRules,
-    profile: TaraxaProfile,
+    profile: ExecutionProfile,
 ) -> Result<SimulationResult, SimulationError> {
     let (mut journal, request) = prepare_request(reader, state, block, transaction, profile)?;
     if !matches!(
@@ -302,7 +302,7 @@ fn prepare_request<'a, R: ConcreteStateRead + ?Sized>(
     state: ConcreteStateIdentity,
     block: &ExecutionBlockContext,
     transaction: &ExecutionTransaction,
-    profile: TaraxaProfile,
+    profile: ExecutionProfile,
 ) -> Result<
     (
         ExecutionJournal<BorrowedCommitted<'a, R>>,

@@ -5,7 +5,7 @@ use super::opcode_trace::{TraceBeforeOpcode, attempted_sstore, trace_depth, trac
 use crate::contracts::BlockHashRead;
 use crate::host::{HostError, JournalHost};
 use crate::openethereum_trace::stack_effect;
-use crate::profile::TaraxaProfile;
+use crate::profile::ExecutionProfile;
 use crate::trace::{ExecutionTraceObserver, TraceEvent, TraceOpcode, TraceOpcodePhase, TraceWord};
 use revm::context_interface::{
     Host,
@@ -17,7 +17,7 @@ use revm::interpreter::{InstructionResult, Interpreter};
 use revm::primitives::U256;
 use rustaxa_types::concrete_state::execution::ConcreteExecutionRead;
 
-fn openethereum_opcode_available(opcode: u8, profile: TaraxaProfile) -> bool {
+fn openethereum_opcode_available(opcode: u8, profile: ExecutionProfile) -> bool {
     match opcode {
         0x5c | 0x5d => profile.cacti(),
         0x5e => profile.ficus(),
@@ -172,7 +172,7 @@ pub(super) fn observe_openethereum_step<R: ConcreteExecutionRead, B: BlockHashRe
     step: Result<(), InstructionResult>,
     forwarded_create_gas: u64,
     static_cost: u16,
-    profile: TaraxaProfile,
+    profile: ExecutionProfile,
     previous_cost: &mut u64,
 ) -> Result<(), ExecutionDriverError> {
     use InstructionResult as I;
@@ -284,7 +284,7 @@ mod tests {
         // The reference value comes from core/vm/gas_test.go, TestMemoryGasCost.
         let words = 0xff_ffff_ffe0 / 32;
         assert_eq!(
-            trace_memory_cost(words, &TaraxaProfile::new(false).gas_params()),
+            trace_memory_cost(words, &ExecutionProfile::new(false).gas_params()),
             36_028_899_963_961_341
         );
     }

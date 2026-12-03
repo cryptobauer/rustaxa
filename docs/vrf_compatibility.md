@@ -1,17 +1,17 @@
-# Taraxa VRF compatibility and signer decisions
+# VRF compatibility and signer decisions
 
 ## Protocol compatibility
 
-Taraxa PBFT and DAG sortition use the ECVRF-ED25519-SHA512-Elligator2 draft-03
+PBFT and DAG sortition use the ECVRF-ED25519-SHA512-Elligator2 draft-03
 behavior of the pinned C implementation. The backend replacement preserves that
 protocol. Adopting RFC 9381 or changing accepted encodings requires a separate
 consensus decision. Use the pinned C revision when checking a case beyond the
 recorded vectors. [C oracle at a05d2152](https://github.com/cryptobauer/taraxa-vrf/tree/a05d2152a9e9273c696c2d6d8bc06fede0ea4c7b)
 
-Taraxa owns the draft-03 layer over upstream Dalek and crypto-bigint. Other
+Rustaxa implements the draft-03 layer over upstream Dalek and crypto-bigint. Other
 draft-03 implementations matched the ordinary signing vectors but differed on
 point decoding or response-scalar reduction. Dalek's public Montgomery lift and
-the field arithmetic crate let Taraxa reproduce the legacy map without a fork.
+the field arithmetic crate let Rustaxa reproduce the legacy map without a fork.
 The recorded PBFT comparison covered both values of the digest sign bit. The
 legacy map masks that bit and fixes the Edwards x sign to zero.
 [Implementation](../crates/rustaxa-vdf/src/vrf/draft03.rs)

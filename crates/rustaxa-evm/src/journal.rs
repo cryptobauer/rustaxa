@@ -1,7 +1,7 @@
 //! Transaction-local concrete execution state and rollback rules.
 //!
 //! The journal keeps ordinary account/storage changes, native raw bytes and
-//! transient state in distinct lanes because the pinned Taraxa EVM gives them
+//! transient state in distinct lanes because the pinned EVM gives them
 //! different read, rollback and persistence behavior. It reads immutable state
 //! through [`ConcreteExecutionRead`] and emits a typed write plan; it never writes a
 //! database or publishes a FinalChain generation.

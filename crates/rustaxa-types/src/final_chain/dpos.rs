@@ -7,7 +7,7 @@ use ethereum_types::U256;
 ///
 /// These fields mirror the user-visible DPoS validator info returned by
 /// `getValidator(address)`. The owner address is encoded in canonical
-/// Ethereum/Taraxa address order, `commission` is the Solidity `uint16`
+/// Ethereum address order, `commission` is the Solidity `uint16`
 /// percentage value, and the text fields are stored as UTF-8 strings supplied
 /// by the external genesis configuration boundary.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]

@@ -1,4 +1,4 @@
-//! Execution-side contracts for Taraxa's concrete EVM backend.
+//! Execution-side contracts for the chain's concrete EVM backend.
 //!
 //! These types preserve the wider Go transaction/account domain above REVM's
 //! 256-bit operand stack. They also keep application block history and native
@@ -45,7 +45,7 @@ pub enum ExecutionTransactionKind {
     System,
 }
 
-/// General transaction input consumed by the Taraxa envelope.
+/// General transaction input consumed by the envelope.
 ///
 /// Nonce, gas price and value retain the reference widths. `canonical_rlp` is
 /// optional because read-only simulations may not originate from a signed wire
@@ -122,7 +122,7 @@ pub enum CodeExecutionError {
     StackOverflow,
     /// A state-changing instruction violated effective static execution.
     StaticViolation,
-    /// Call/create depth exceeded the Taraxa limit.
+    /// Call/create depth exceeded the limit.
     Depth,
     /// CREATE/CREATE2 found nonzero nonce or nonempty code at the target.
     CreateCollision,

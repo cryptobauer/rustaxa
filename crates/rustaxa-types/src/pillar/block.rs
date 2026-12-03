@@ -20,7 +20,7 @@ const PILLAR_BLOCK_RLP_FIELDS: usize = 6;
 
 /// Validator vote-count delta carried by a pillar block.
 ///
-/// The address is encoded in canonical Ethereum/Taraxa byte order. The
+/// The address is encoded in canonical Ethereum byte order. The
 /// `vote_count_change` value mirrors the C++ `int32_t` field and may be
 /// positive or negative. RLP uses Aleth's legacy signed-integer convention,
 /// while Solidity compatibility encoding uses a sign-extended 256-bit word.

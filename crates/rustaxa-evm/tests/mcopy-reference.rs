@@ -1,19 +1,19 @@
 //! Check that later instruction phases include earlier phases.
 
-use rustaxa_evm::profile::{TaraxaPhase, TaraxaProfile};
+use rustaxa_evm::profile::{ExecutionProfile, InstructionPhase};
 
 /// Pins the cumulative phase API while preserving the legacy boolean creator.
 #[test]
 fn explicit_phase_api_is_cumulative_and_compatible() {
-    let californicum = TaraxaProfile::for_phase(TaraxaPhase::Californicum);
-    let ficus = TaraxaProfile::for_phase(TaraxaPhase::Ficus);
-    let cacti = TaraxaProfile::for_phase(TaraxaPhase::Cacti);
+    let californicum = ExecutionProfile::for_phase(InstructionPhase::Californicum);
+    let ficus = ExecutionProfile::for_phase(InstructionPhase::Ficus);
+    let cacti = ExecutionProfile::for_phase(InstructionPhase::Cacti);
 
-    assert_eq!(TaraxaProfile::new(false), californicum);
-    assert_eq!(TaraxaProfile::new(true), cacti);
-    assert_eq!(californicum.phase(), TaraxaPhase::Californicum);
-    assert_eq!(ficus.phase(), TaraxaPhase::Ficus);
-    assert_eq!(cacti.phase(), TaraxaPhase::Cacti);
+    assert_eq!(ExecutionProfile::new(false), californicum);
+    assert_eq!(ExecutionProfile::new(true), cacti);
+    assert_eq!(californicum.phase(), InstructionPhase::Californicum);
+    assert_eq!(ficus.phase(), InstructionPhase::Ficus);
+    assert_eq!(cacti.phase(), InstructionPhase::Cacti);
     assert!(!californicum.ficus());
     assert!(ficus.ficus());
     assert!(cacti.ficus());

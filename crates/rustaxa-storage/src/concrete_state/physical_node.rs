@@ -1,6 +1,6 @@
-//! Verification of one key path through Taraxa's persisted trie-node encoding.
+//! Verification of one key path through the chain's persisted trie-node encoding.
 //!
-//! Taraxa stores 16-child branches and may replace a leaf's physical value with
+//! The database stores 16-child branches and may replace a leaf's physical value with
 //! a hash hint. Verification reconstructs the canonical 17-child/hash-value
 //! encoding along one requested path and authenticates it against the pinned
 //! root. Hashed sibling subtrees remain unopened; embedded siblings are decoded

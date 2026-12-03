@@ -14,7 +14,7 @@ use rustaxa_evm::{
     envelope::EnvelopeRules,
     host::HostError,
     journal::ExecutionJournal,
-    profile::TaraxaProfile,
+    profile::ExecutionProfile,
     trace::{TraceCollector, TraceEvent, TraceOpcode},
 };
 use rustaxa_types::{
@@ -251,7 +251,7 @@ fn unsupported_gas_failure_emits_no_guessed_fault_row() {
         &block(),
         &transaction,
         EnvelopeRules { cornus: true },
-        TaraxaProfile::new(false),
+        ExecutionProfile::new(false),
         &mut collector,
     )
     .unwrap_err();
@@ -283,7 +283,7 @@ fn unsupported_nested_call_emits_no_guessed_call_row() {
         &block(),
         &transaction(&fixture, Some(target), vec![]),
         EnvelopeRules { cornus: true },
-        TaraxaProfile::new(false),
+        ExecutionProfile::new(false),
         &mut collector,
     )
     .unwrap_err();
@@ -315,7 +315,7 @@ fn host_failure_keeps_exact_error_and_emits_no_opcode_row() {
         &block(),
         &transaction(&fixture, Some(target), vec![]),
         EnvelopeRules { cornus: true },
-        TaraxaProfile::new(false),
+        ExecutionProfile::new(false),
         &mut collector,
     )
     .unwrap_err();
@@ -369,7 +369,7 @@ fn invalid_cumulative_refund_reverts_root_checkpoint() {
             &block(),
             &transaction(&fixture, Some(target), vec![]),
             EnvelopeRules { cornus: true },
-            TaraxaProfile::new(false),
+            ExecutionProfile::new(false),
         )
         .unwrap_err();
         assert_eq!(error, expected);
@@ -396,7 +396,7 @@ fn empty_code_has_no_synthetic_stop_trace_row() {
         &block(),
         &transaction(&fixture, Some(target), vec![]),
         EnvelopeRules { cornus: true },
-        TaraxaProfile::new(false),
+        ExecutionProfile::new(false),
         &mut collector,
     )
     .unwrap();

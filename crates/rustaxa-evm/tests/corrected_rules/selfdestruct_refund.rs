@@ -44,7 +44,7 @@ fn refund_stage_grants_one_refund_per_account_and_preserves_the_existing_cap() {
             selfdestruct_reader(parent.clone(), beneficiary),
             stage,
         );
-        let result = execute(&mut journal, &transaction(false), TaraxaPhase::Cacti);
+        let result = execute(&mut journal, &transaction(false), InstructionPhase::Cacti);
         assert_eq!(result.status, CodeExecutionStatus::Success);
         // Intrinsic 21000 + 30000 JUMPDEST + 2*(7 PUSH*3 + CALL700 + POP2)
         // + one-word memory3 + 2*(PUSH20*3 + SELFDESTRUCT5000).
@@ -100,7 +100,7 @@ fn refund_stage_keeps_distinct_account_eligibility_and_self_beneficiary_rules() 
             CorrectionStage::SingleSelfDestructRefund,
         );
         assert_eq!(
-            execute(&mut journal, &transaction(false), TaraxaPhase::Cacti).status,
+            execute(&mut journal, &transaction(false), InstructionPhase::Cacti).status,
             CodeExecutionStatus::Success
         );
         assert_eq!(
@@ -135,7 +135,7 @@ fn refund_stage_restores_eligibility_balance_and_refund_after_parent_revert() {
         CorrectionStage::SingleSelfDestructRefund,
     );
     assert_eq!(
-        execute(&mut journal, &transaction(false), TaraxaPhase::Cacti).status,
+        execute(&mut journal, &transaction(false), InstructionPhase::Cacti).status,
         CodeExecutionStatus::Success
     );
     assert_eq!(journal.refund(), 24_000);
@@ -166,7 +166,7 @@ fn refund_stage_static_and_unfunded_destruction_leave_no_effects() {
             CorrectionStage::SingleSelfDestructRefund,
         );
         assert_eq!(
-            execute(&mut journal, &transaction(false), TaraxaPhase::Cacti).status,
+            execute(&mut journal, &transaction(false), InstructionPhase::Cacti).status,
             CodeExecutionStatus::Success
         );
         assert_eq!(journal.refund(), 0);
@@ -206,7 +206,7 @@ fn refund_stage_preserves_zero_and_signed_balance_rules() {
                 rustaxa_evm::contracts::ExecutionBalance::new(num_bigint::BigInt::from(balance)),
             )
             .unwrap();
-        let result = execute(&mut journal, &transaction(false), TaraxaPhase::Cacti);
+        let result = execute(&mut journal, &transaction(false), InstructionPhase::Cacti);
         if balance < 0 {
             assert_eq!(
                 result.status,

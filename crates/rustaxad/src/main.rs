@@ -1,4 +1,4 @@
-//! Cargo entry point for the Taraxa validator.
+//! Cargo entry point for the Rustaxa validator.
 
 mod arguments;
 mod logging;
@@ -60,7 +60,7 @@ fn main() -> ExitCode {
     match run() {
         Ok(status) => {
             if status == ExitCode::SUCCESS {
-                println!("Taraxa Node exited ...");
+                println!("Rustaxa node exited");
             }
             status
         }
@@ -201,7 +201,7 @@ fn run_consensus(
     let result = std::thread::scope(|scope| -> Result<()> {
         let phase_started = Instant::now();
         let worker = std::thread::Builder::new()
-            .name("taraxa-consensus".into())
+            .name("rustaxa-consensus".into())
             .spawn_scoped(scope, || {
                 let observer = observation::Observer(
                     |request: &ConsensusObservationRequest,
@@ -239,7 +239,7 @@ fn run_consensus(
                 {
                     startup_phase("start_consensus", phase_started);
                     ready();
-                    writeln!(io::stdout(), "Taraxa node started")?;
+                    writeln!(io::stdout(), "Rustaxa node started")?;
                 }
                 services.poll();
             }

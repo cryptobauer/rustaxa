@@ -24,12 +24,18 @@ that contains `libclang.dylib`.
 cargo build --locked --release
 target/release/rustaxad --version
 cargo build --locked --release -p rustaxa-bootnode
-target/release/taraxa-bootnode --version
+target/release/rustaxa-bootnode --version
 ```
 
 Run `just check-release` to build both Linux release executables and verify that they are position-independent, use full RELRO, and have a non-executable stack. To check binaries from a packaging build, pass their paths to `scripts/check-release-hardening` in validator and bootnode order.
 
 Release builds check integer overflow in workspace crates. Use explicit wrapping operations for arithmetic that must wrap.
+
+New installations use `~/.rustaxa` for validator files and the bootnode key.
+The validator looks for operator files and chain data in `~/.rustaxa` first,
+then in an existing `~/.taraxa` installation.
+The bootnode uses an existing `~/.taraxa/taraxa-bootnode.key` when the new key is absent.
+Update service commands to use the `rustaxa-bootnode` executable.
 
 The validator runs the chain. The bootnode provides peer discovery. To start a validator, follow the [operator quickstart](quickstart_guide.md).
 

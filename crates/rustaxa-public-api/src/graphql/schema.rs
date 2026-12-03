@@ -12,7 +12,7 @@ use async_graphql_parser::types::{
 
 use super::{compatibility, introspection, resolve};
 
-pub(super) const SDL: &str = include_str!("schema.taraxa.graphql");
+pub(super) const SDL: &str = include_str!("schema.graphql");
 
 pub(super) fn build(chain_id: u64) -> Result<SchemaBuilder, SchemaError> {
     let document = parse_schema(SDL).map_err(|error| SchemaError(error.to_string()))?;

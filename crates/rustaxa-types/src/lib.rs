@@ -1,4 +1,4 @@
-//! Domain values shared by the Taraxa protocol, execution and persistence crates.
+//! Domain values shared by the protocol, execution and persistence crates.
 //! Codecs define the canonical bytes used for hashing, signing and storage.
 //! Decoders and checked constructors report invalid representations to callers.
 
@@ -37,7 +37,7 @@ pub use pillar::{
     encode_optimized_pillar_votes_bundle_rlp,
 };
 pub use transaction::{
-    LegacySystemTransactionInput, LegacyTransactionEnvelope, TARAXA_SYSTEM_ACCOUNT,
+    LegacySystemTransactionInput, LegacyTransactionEnvelope, SYSTEM_ACCOUNT,
     encode_legacy_system_transaction, intrinsic_gas,
 };
 

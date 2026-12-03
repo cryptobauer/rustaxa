@@ -39,8 +39,8 @@ fn decode_pbft_block_fields(rlp_bytes: &[u8]) -> Result<(H256, H256, u64, u64)> 
 fn main() -> Result<()> {
     let db_path = std::env::args()
         .nth(1)
-        .unwrap_or_else(|| "/data/taraxa/db".to_string());
-    println!("=== Taraxa Chain Diagnostic Tool ===");
+        .unwrap_or_else(|| "/data/rustaxa/db".to_string());
+    println!("=== Rustaxa Chain Diagnostic Tool ===");
     println!("Database path: {db_path}");
 
     let mut config = Config::new(

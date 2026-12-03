@@ -107,7 +107,7 @@ fn native_input_alias_survives_parent_return_and_revert() {
             &block(),
             &transaction(PARENT, ExecutionValue::default()),
             EnvelopeRules { cornus: true },
-            TaraxaProfile::new(false),
+            ExecutionProfile::new(false),
         )
         .unwrap();
         let TransactionExecutionResult::Executed(result) = result else {
@@ -170,7 +170,7 @@ fn native_input_alias_rejects_pending_shared_memory_and_allows_owned_input() {
             &block(),
             &request,
             EnvelopeRules { cornus: true },
-            TaraxaProfile::new(false),
+            ExecutionProfile::new(false),
         );
         if borrowed {
             assert_eq!(

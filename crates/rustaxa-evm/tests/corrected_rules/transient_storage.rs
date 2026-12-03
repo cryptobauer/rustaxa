@@ -5,11 +5,11 @@ use super::*;
 #[test]
 fn frame_rollback_and_address_scope_hold_for_all_call_kinds_and_aliases() {
     for phase in [
-        TaraxaPhase::Californicum,
-        TaraxaPhase::Ficus,
-        TaraxaPhase::Cacti,
+        InstructionPhase::Californicum,
+        InstructionPhase::Ficus,
+        InstructionPhase::Cacti,
     ] {
-        let aliases: &[(u8, u8)] = if phase == TaraxaPhase::Cacti {
+        let aliases: &[(u8, u8)] = if phase == InstructionPhase::Cacti {
             &[(0xb3, 0xb4), (0x5c, 0x5d)]
         } else {
             &[(0xb3, 0xb4)]
@@ -77,7 +77,7 @@ fn parent_revert_undoes_committed_delegate_write_and_sibling_sees_restored_value
         let mut journal =
             ExecutionJournal::new_with_correction_stage(reader, CorrectionStage::TransientRollback);
         journal.set_transient_storage(PARENT, slot_one(), word(7));
-        let result = execute(&mut journal, &transaction(false), TaraxaPhase::Cacti);
+        let result = execute(&mut journal, &transaction(false), InstructionPhase::Cacti);
         assert_eq!(result.output, word(if parent_revert { 2 } else { 1 }));
         assert_eq!(
             result.status,
@@ -112,7 +112,7 @@ fn static_child_loads_but_cannot_store_transient_values() {
         let mut journal =
             ExecutionJournal::new_with_correction_stage(reader, CorrectionStage::TransientRollback);
         journal.set_transient_storage(CHILD, slot_one(), word(7));
-        let result = execute(&mut journal, &transaction(false), TaraxaPhase::Cacti);
+        let result = execute(&mut journal, &transaction(false), InstructionPhase::Cacti);
         assert_eq!(result.status, CodeExecutionStatus::Success);
         assert_eq!(result.output, if write { ZERO } else { word(7) });
         assert_eq!(journal.transient_storage(CHILD, slot_one()), word(7));
@@ -122,13 +122,13 @@ fn static_child_loads_but_cannot_store_transient_values() {
 #[test]
 fn historical_defaults_keep_the_accepted_transient_lifetime() {
     assert_eq!(
-        TaraxaProfile::default().correction_stage(),
+        ExecutionProfile::default().correction_stage(),
         CorrectionStage::Historical
     );
     for p in [
-        TaraxaProfile::new(false),
-        TaraxaProfile::new(true),
-        TaraxaProfile::for_phase(TaraxaPhase::Ficus),
+        ExecutionProfile::new(false),
+        ExecutionProfile::new(true),
+        ExecutionProfile::for_phase(InstructionPhase::Ficus),
     ] {
         assert_eq!(p.correction_stage(), CorrectionStage::Historical);
     }
@@ -158,7 +158,7 @@ fn top_level_creation_restores_transient_state_on_failure_and_resets_on_settleme
             CorrectionStage::TransientRollback,
         );
         journal.set_transient_storage(created, slot_one(), word(7));
-        let result = execute(&mut journal, &tx, TaraxaPhase::Cacti);
+        let result = execute(&mut journal, &tx, InstructionPhase::Cacti);
         assert_eq!(result.attempted_contract_address, Some(created));
         assert_eq!(
             result.status,
@@ -218,7 +218,7 @@ fn reverted_create2_can_retry_without_retaining_the_first_initcode_write() {
     reader.add_code(PARENT, parent);
     let mut journal =
         ExecutionJournal::new_with_correction_stage(reader, CorrectionStage::TransientRollback);
-    let result = execute(&mut journal, &transaction(false), TaraxaPhase::Cacti);
+    let result = execute(&mut journal, &transaction(false), InstructionPhase::Cacti);
     assert_eq!(result.status, CodeExecutionStatus::Success);
     assert_eq!(result.output, ZERO);
     assert_eq!(journal.transient_storage(created, slot_one()), ZERO);
@@ -235,7 +235,7 @@ fn both_cacti_aliases_share_one_transient_slot() {
         let mut journal =
             ExecutionJournal::new_with_correction_stage(reader, CorrectionStage::TransientRollback);
         assert_eq!(
-            execute(&mut journal, &transaction(false), TaraxaPhase::Cacti).output,
+            execute(&mut journal, &transaction(false), InstructionPhase::Cacti).output,
             word(3)
         );
         journal.settle_transaction().unwrap();
@@ -256,7 +256,7 @@ fn next_transaction_reads_zero_after_success_or_failure_settlement() {
         for nonce in [1, 2] {
             let mut tx = transaction(false);
             tx.nonce = FinalChainNonce::from_u64(nonce);
-            let result = execute(&mut journal, &tx, TaraxaPhase::Cacti);
+            let result = execute(&mut journal, &tx, InstructionPhase::Cacti);
             assert_eq!(
                 result.status,
                 match terminal {
@@ -299,7 +299,7 @@ fn direct_corrected_trace_uses_the_same_rollback_and_result_as_execution() {
             ExecutionJournal::new_with_correction_stage(reader, CorrectionStage::TransientRollback);
         plain.set_transient_storage(PARENT, slot_one(), word(7));
         traced.set_transient_storage(PARENT, slot_one(), word(7));
-        let expected = execute(&mut plain, &transaction(false), TaraxaPhase::Cacti);
+        let expected = execute(&mut plain, &transaction(false), InstructionPhase::Cacti);
         let mut observer = TraceCollector::default();
         let result = execute_top_level_call_with_trace(
             &mut traced,
@@ -308,7 +308,7 @@ fn direct_corrected_trace_uses_the_same_rollback_and_result_as_execution() {
             &block(),
             &transaction(false),
             RULES,
-            profile(CorrectionStage::TransientRollback, TaraxaPhase::Cacti),
+            profile(CorrectionStage::TransientRollback, InstructionPhase::Cacti),
             &mut observer,
         )
         .unwrap();

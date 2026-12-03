@@ -96,7 +96,7 @@ fn execution_request_id_preserves_minimal_zero_gas_system_preimage() {
     let transaction = FinalChainEvmTransactionInput {
         position: 0.into(),
         hash: [9; 32],
-        sender: rustaxa_types::TARAXA_SYSTEM_ACCOUNT,
+        sender: rustaxa_types::SYSTEM_ACCOUNT,
         receiver: Some([8; 20]),
         nonce: FinalChainNonce::from_u64(4),
         value: U256::zero().into(),

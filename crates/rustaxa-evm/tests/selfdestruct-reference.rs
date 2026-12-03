@@ -13,7 +13,7 @@ use rustaxa_evm::{
     driver::{NativeAddressClassifier, execute_top_level_call},
     envelope::EnvelopeRules,
     journal::ExecutionJournal,
-    profile::TaraxaProfile,
+    profile::ExecutionProfile,
 };
 use rustaxa_types::{
     FinalChainBlockNumber, FinalChainGas, FinalChainNonce, FinalChainTransactionPosition,
@@ -128,7 +128,7 @@ fn beneficiary_quote_needs_only_emptiness_metadata() {
         &block(),
         &transaction(),
         EnvelopeRules { cornus: true },
-        TaraxaProfile::new(false),
+        ExecutionProfile::new(false),
     )
     .unwrap() else {
         panic!("must execute")

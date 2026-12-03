@@ -283,7 +283,7 @@ impl TryFrom<usize> for FinalChainTransactionPosition {
 pub struct FinalChainCallRequest {
     /// Block number used for historical reads.
     pub block_number: FinalChainBlockNumber,
-    /// Caller address bytes in canonical Ethereum/Taraxa address order.
+    /// Caller address bytes in canonical Ethereum address order.
     pub sender: [u8; 20],
     /// Optional receiver address. `None` represents contract creation.
     pub receiver: Option<[u8; 20]>,

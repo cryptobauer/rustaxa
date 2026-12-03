@@ -9,7 +9,7 @@ publish = false
 workspace = true
 
 [[bin]]
-name = "taraxa-bootnode"
+name = "rustaxa-bootnode"
 path = "src/main.rs"
 
 [dependencies]

@@ -5,7 +5,7 @@ use rustaxa_evm::{
     input::{LegacyInputKind, decode_legacy_input},
 };
 use rustaxa_types::{
-    LegacySystemTransactionInput, TARAXA_SYSTEM_ACCOUNT, encode_legacy_system_transaction,
+    LegacySystemTransactionInput, SYSTEM_ACCOUNT, encode_legacy_system_transaction,
 };
 
 fn system_input(target: [u8; 20], nonce: u64, gas: u64, input: Vec<u8>) -> ExecutionTransaction {
@@ -56,7 +56,7 @@ fn execute(
 fn system_call_keeps_normal_gas_nonce_output_and_settlement() {
     let owner = Owner::new();
     let mut reader = Reader::funded();
-    reader.accounts.insert(TARAXA_SYSTEM_ACCOUNT, account(7, 0));
+    reader.accounts.insert(SYSTEM_ACCOUNT, account(7, 0));
     reader.add_code(
         PARENT,
         vec![
@@ -71,15 +71,11 @@ fn system_call_keeps_normal_gas_nonce_output_and_settlement() {
     assert_eq!(execution.output.len(), 32);
     assert_eq!(execution.output[31], 0x2a);
     assert_eq!(
-        system.account(TARAXA_SYSTEM_ACCOUNT).unwrap().nonce,
+        system.account(SYSTEM_ACCOUNT).unwrap().nonce,
         FinalChainNonce::from_u64(8)
     );
     assert_eq!(
-        system
-            .account(TARAXA_SYSTEM_ACCOUNT)
-            .unwrap()
-            .balance
-            .value(),
+        system.account(SYSTEM_ACCOUNT).unwrap().balance.value(),
         &0.into()
     );
     assert_eq!(
@@ -126,7 +122,7 @@ fn system_empty_code_revert_and_out_of_gas_keep_call_rules() {
         ),
     ] {
         let mut reader = Reader::funded();
-        reader.accounts.insert(TARAXA_SYSTEM_ACCOUNT, account(7, 0));
+        reader.accounts.insert(SYSTEM_ACCOUNT, account(7, 0));
         if !code.is_empty() {
             reader.add_code(PARENT, code);
         }
@@ -135,7 +131,7 @@ fn system_empty_code_revert_and_out_of_gas_keep_call_rules() {
         let execution = completed(result);
         assert_eq!(execution.status, expected);
         assert_eq!(
-            journal.account(TARAXA_SYSTEM_ACCOUNT).unwrap().nonce,
+            journal.account(SYSTEM_ACCOUNT).unwrap().nonce,
             FinalChainNonce::from_u64(8)
         );
         assert_eq!(
@@ -147,7 +143,7 @@ fn system_empty_code_revert_and_out_of_gas_keep_call_rules() {
         }
     }
     let mut reader = Reader::funded();
-    reader.accounts.insert(TARAXA_SYSTEM_ACCOUNT, account(7, 0));
+    reader.accounts.insert(SYSTEM_ACCOUNT, account(7, 0));
     reader.add_code(PARENT, vec![0x5b, 0x60, 0, 0x56]);
     let transaction = system_input(PARENT, 7, 22_000, vec![]);
     let mut context = block();
@@ -158,7 +154,7 @@ fn system_empty_code_revert_and_out_of_gas_keep_call_rules() {
         CodeExecutionStatus::Failure(CodeExecutionError::OutOfGas)
     );
     assert_eq!(
-        journal.account(TARAXA_SYSTEM_ACCOUNT).unwrap().nonce,
+        journal.account(SYSTEM_ACCOUNT).unwrap().nonce,
         FinalChainNonce::from_u64(8)
     );
 }
@@ -171,7 +167,7 @@ fn system_envelope_failure_keeps_nonce_and_intrinsic_rules() {
         (7, 20_000, ConsensusFailure::IntrinsicGas, 8),
     ] {
         let mut reader = Reader::funded();
-        reader.accounts.insert(TARAXA_SYSTEM_ACCOUNT, account(7, 0));
+        reader.accounts.insert(SYSTEM_ACCOUNT, account(7, 0));
         let transaction = system_input(PARENT, nonce, gas, vec![]);
         let mut context = block();
         context.gas_limit = gas.into();
@@ -181,7 +177,7 @@ fn system_envelope_failure_keeps_nonce_and_intrinsic_rules() {
         };
         assert_eq!(result.error, expected);
         assert_eq!(
-            journal.account(TARAXA_SYSTEM_ACCOUNT).unwrap().nonce,
+            journal.account(SYSTEM_ACCOUNT).unwrap().nonce,
             FinalChainNonce::from_u64(next)
         );
     }
@@ -243,7 +239,7 @@ fn inconsistent_system_facts_fail_before_state_reads() {
 fn system_real_nested_native_hard_error_stays_typed() {
     let owner = Owner::new();
     let mut reader = Reader::funded();
-    reader.accounts.insert(TARAXA_SYSTEM_ACCOUNT, account(7, 0));
+    reader.accounts.insert(SYSTEM_ACCOUNT, account(7, 0));
     reader.add_code(PARENT, parent_code(20_000));
     let transaction = system_input(
         PARENT,

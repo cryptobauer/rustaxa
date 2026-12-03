@@ -44,7 +44,7 @@ fn wallet_identity(path: &Path) -> Result<[String; 2]> {
 
 pub fn files(run: &Run) -> Result<()> {
     run.invoke(&run.work, "passwd-home", &["--command", "config"], None)?;
-    let home = run.work.join("home/.taraxa");
+    let home = run.work.join("home/.rustaxa");
     ensure!(INPUTS.iter().all(|name| home.join(name).is_file()));
     ensure!(
         read_json(&home.join("genesis.json"))?["chain_id"] == 841 && !home.join("data/db").exists()
@@ -220,7 +220,7 @@ pub fn files(run: &Run) -> Result<()> {
         ("[network\n".to_owned(), "TOML"),
         (
             fs::read_to_string(operator_fixture("qualified_devnet.toml"))?.replace(
-                "file_name = \"Taraxa_N1_%m%d%Y_%H%M%S_%5N.log\"",
+                "file_name = \"Rustaxa_N1_%m%d%Y_%H%M%S_%5N.log\"",
                 "file_name = \"\"",
             ),
             "log",

@@ -1,6 +1,6 @@
 //! Prepared execution of the four original stateless precompiles.
 //!
-//! Taraxa's pinned registries all contain ECRECOVER, SHA-256, RIPEMD-160 and
+//! The chain's pinned registries all contain ECRECOVER, SHA-256, RIPEMD-160 and
 //! identity at addresses 1–4. This module reuses individual pinned REVM
 //! primitives without selecting an Ethereum registry or fork. The application
 //! dispatcher owns invocation ordering and native registration; the frame owns
@@ -15,7 +15,7 @@ use crate::contracts::{
     StatelessInvocation,
 };
 
-/// One of the four original primitives shared by every pinned Taraxa registry.
+/// One of the four original primitives shared by every pinned registry.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum OriginalStatelessPrecompile {
     /// Address 1: recover a secp256k1 address, accepting high-S signatures.

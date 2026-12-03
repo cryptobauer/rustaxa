@@ -23,7 +23,7 @@ fn zero_value_call_to_absent_ordinary_account_does_not_touch_target() {
         &test_block(),
         &call_transaction(TARGET),
         EnvelopeRules { cornus: true },
-        TaraxaProfile::new(false),
+        ExecutionProfile::new(false),
     )
     .unwrap();
     let TransactionExecutionResult::Executed(result) = result else {
@@ -52,7 +52,7 @@ fn call_preentry_funds_check_precedes_referenced_code_loading() {
         &test_block(),
         &call_transaction([0xcc; 20]),
         EnvelopeRules { cornus: true },
-        TaraxaProfile::new(false),
+        ExecutionProfile::new(false),
     )
     .unwrap();
     let TransactionExecutionResult::Executed(result) = result else {
@@ -138,7 +138,7 @@ fn call_value_new_account_gas_uses_full_width_eip161_emptiness() {
             &test_block(),
             &call_transaction(parent_address),
             EnvelopeRules { cornus: true },
-            TaraxaProfile::new(false),
+            ExecutionProfile::new(false),
         )
         .unwrap();
         let TransactionExecutionResult::Executed(result) = result else {
@@ -164,7 +164,7 @@ fn admitted_call_loads_and_rejects_unavailable_referenced_code() {
             &test_block(),
             &call_transaction([0xcc; 20]),
             EnvelopeRules { cornus: true },
-            TaraxaProfile::new(false),
+            ExecutionProfile::new(false),
         ),
         Err(ExecutionDriverError::Journal(
             JournalError::ReferencedCodeMissing { .. }
@@ -192,7 +192,7 @@ fn admitted_call_loads_and_rejects_unavailable_referenced_code() {
             &test_block(),
             &call_transaction(TARGET),
             EnvelopeRules { cornus: true },
-            TaraxaProfile::new(false),
+            ExecutionProfile::new(false),
         ),
         Err(ExecutionDriverError::Journal(
             JournalError::ReferencedCodeMissing { .. }
@@ -218,7 +218,7 @@ fn call_preflight_scope_restores_before_strict_extcodesize_loading() {
             &test_block(),
             &call_transaction([0xcc; 20]),
             EnvelopeRules { cornus: true },
-            TaraxaProfile::new(false),
+            ExecutionProfile::new(false),
         ),
         Err(ExecutionDriverError::Host(HostError::Journal(
             JournalError::ReferencedCodeMissing { .. }
@@ -284,7 +284,7 @@ fn depth_preentry_does_not_load_the_rejected_target_code() {
         &block,
         &transaction,
         EnvelopeRules { cornus: true },
-        TaraxaProfile::new(false),
+        ExecutionProfile::new(false),
     )
     .unwrap();
     assert!(matches!(

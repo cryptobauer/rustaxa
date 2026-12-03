@@ -11,7 +11,7 @@ format = "compact"
 
 [[logging.configurations.outputs]]
 type = "file"
-file_name = "Taraxa_N1_%m%d%Y_%H%M%S_%5N.log"
+file_name = "Rustaxa_N1_%m%d%Y_%H%M%S_%5N.log"
 format = "compact"
 rotation_size = 10000000
 max_size = 1000000000
@@ -32,7 +32,7 @@ format = "compact"
 
 [[logging.configurations.outputs]]
 type = "file"
-file_name = "TaraxaNetwork_N1_%m%d%Y_%H%M%S_%5N.log"
+file_name = "RustaxaNetwork_N1_%m%d%Y_%H%M%S_%5N.log"
 format = "compact"
 rotation_size = 10000000
 max_size = 1000000000
@@ -46,7 +46,7 @@ channels = [{ name = "rustaxa", verbosity = "DEBUG" }]
 
 [[logging.configurations.outputs]]
 type = "file"
-file_name = "debug/TaraxaDebug_N1_%m%d%Y_%H%M%S_%5N.log"
+file_name = "debug/RustaxaDebug_N1_%m%d%Y_%H%M%S_%5N.log"
 format = "compact"
 rotation_size = 10000000
 max_size = 1000000000

@@ -101,7 +101,7 @@ fn host_preserves_transient_logs_code_hash_and_selfdestruct_failure() {
             &BlockHashes,
             &block,
             &transaction,
-            TaraxaProfile::new(false).gas_params(),
+            ExecutionProfile::new(false).gas_params(),
         );
         let key = U256::from(1_u8);
         host.tstore(Address::from(TARGET), key, U256::from(0x55_u8));
@@ -184,7 +184,7 @@ fn extcodehash_uses_full_width_eip161_emptiness() {
         &test_block(),
         &call_transaction(TARGET),
         EnvelopeRules { cornus: true },
-        TaraxaProfile::new(false),
+        ExecutionProfile::new(false),
     )
     .unwrap();
     let TransactionExecutionResult::Executed(result) = result else {
@@ -238,7 +238,7 @@ fn ef01_prefixes_remain_legacy_invalid_opcodes() {
             &test_block(),
             &call_transaction(TARGET),
             EnvelopeRules { cornus: true },
-            TaraxaProfile::new(false),
+            ExecutionProfile::new(false),
         )
         .unwrap();
         let TransactionExecutionResult::Executed(result) = result else {
@@ -268,7 +268,7 @@ fn sstore_preserves_wide_gas_relations_and_writes_the_evm_word() {
             &BlockHashes,
             &block,
             &transaction,
-            TaraxaProfile::new(false).gas_params(),
+            ExecutionProfile::new(false).gas_params(),
         );
         let result = host
             .sstore_skip_cold_load(Address::from(TARGET), U256::ZERO, U256::from(1_u8), false)

@@ -128,7 +128,7 @@ impl Services {
                     gas_limit: settings.dag_gas_limit,
                     test: settings.plugins.test_rpc,
                     debug: settings.plugins.debug_rpc,
-                    taraxa: rpc_config::taraxa_config(settings, version)?,
+                    chain: rpc_config::chain_config(settings, version)?,
                 },
                 application,
                 &services.host,

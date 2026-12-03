@@ -1,4 +1,4 @@
-//! Taraxa EVM execution, transaction admission rules and journaled state changes.
+//! EVM execution, transaction admission rules and journaled state changes.
 //! Callers supply the state view and execution profile for a transaction,
 //! simulation or trace. They own durable publication of the resulting state.
 

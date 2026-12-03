@@ -14,7 +14,7 @@ The base response lists `eth`, `net`, and `taraxa`. A node with optional diagnos
 | Task | Methods and behavior |
 | --- | --- |
 | Identify the chain | `eth_chainId` returns a hex quantity, or null for chain zero. `net_version` returns a decimal string. |
-| Read the finalized chain | `eth_blockNumber`, `eth_getBlockByNumber`, `eth_getBlockByHash`, `eth_getTransactionByHash`, `eth_getTransactionReceipt`, and `eth_getBlockReceipts`. Block responses include the Taraxa `totalReward` field. |
+| Read the finalized chain | `eth_blockNumber`, `eth_getBlockByNumber`, `eth_getBlockByHash`, `eth_getTransactionByHash`, `eth_getTransactionReceipt`, and `eth_getBlockReceipts`. Block responses include the `totalReward` field. |
 | Read account state | `eth_getBalance`, `eth_getTransactionCount`, `eth_getCode`, `eth_getStorageAt`, and `eth_getStorageRoot`. For account reads, `pending` selects the same state as `latest`. |
 | Execute or submit | `eth_call`, `eth_estimateGas`, `eth_gasPrice`, and `eth_sendRawTransaction`. Submit a signed legacy transaction envelope. |
 | Read logs | Use `eth_getLogs` for a query, or create a filter with `eth_newFilter` and poll it with `eth_getFilterChanges`. Release the filter with `eth_uninstallFilter`. |
@@ -22,7 +22,7 @@ The base response lists `eth`, `net`, and `taraxa`. A node with optional diagnos
 
 For parameter decoding, result fields, and additional registered methods, see the [RPC handlers](../crates/rustaxa-public-api/src/rpc). For transaction encoding, see [EVM compatibility](evm_incompatibilities.md).
 
-## Taraxa methods
+## Chain RPC methods
 
 Use hexadecimal strings such as `"0x10"` for period and level arguments. Pass boolean flags as JSON booleans. Missing data has a method-specific result.
 
@@ -42,7 +42,7 @@ Use hexadecimal strings such as `"0x10"` for period and level arguments. Pass bo
 | `taraxa_yield`, `taraxa_totalSupply` | period | DPoS yield or total supply as a hex quantity |
 | `taraxa_getPillarBlockData` | period, include signatures | Pillar data, or null if unavailable or outside a pillar period |
 
-For example, `["0x10",false]` requests the DAG blocks at level 16 with transaction hashes. [Taraxa handlers](../crates/rustaxa-public-api/src/rpc/taraxa.rs)
+For example, `["0x10",false]` requests the DAG blocks at level 16 with transaction hashes. [Chain RPC handlers](../crates/rustaxa-public-api/src/rpc/chain.rs)
 
 ## WebSocket subscriptions
 

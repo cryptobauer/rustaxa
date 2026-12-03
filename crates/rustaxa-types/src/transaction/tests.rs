@@ -134,7 +134,7 @@ fn legacy_transaction_envelope_accepts_zero_padded_signature_scalars() {
 fn legacy_transaction_envelope_decodes_system_sender() {
     let envelope = LegacyTransactionEnvelope::decode_system(&system_transaction_rlp(3)).unwrap();
 
-    assert_eq!(envelope.sender, Some(H160::from(TARAXA_SYSTEM_ACCOUNT)));
+    assert_eq!(envelope.sender, Some(H160::from(SYSTEM_ACCOUNT)));
     assert_eq!(envelope.nonce, U256::from(3u64));
     assert!(envelope.signature_valid);
 }
@@ -154,7 +154,7 @@ fn legacy_system_transaction_encoder_matches_cpp_unsigned_shape() {
     });
     let envelope = LegacyTransactionEnvelope::decode_system(&rlp).unwrap();
 
-    assert_eq!(envelope.sender, Some(H160::from(TARAXA_SYSTEM_ACCOUNT)));
+    assert_eq!(envelope.sender, Some(H160::from(SYSTEM_ACCOUNT)));
     assert_eq!(envelope.nonce, U256::from(4u64));
     assert_eq!(envelope.gas_price, U256::zero());
     assert_eq!(envelope.gas, 1_000_000);

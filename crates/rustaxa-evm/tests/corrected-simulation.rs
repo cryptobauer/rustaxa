@@ -11,7 +11,7 @@ use rustaxa_evm::{
     driver::NativeAddressClassifier,
     envelope::EnvelopeRules,
     estimate::{EstimateError, EstimateProbe},
-    profile::{CorrectionStage, TaraxaProfile},
+    profile::{CorrectionStage, ExecutionProfile},
     simulation::{
         CorrectedSimulation, CorrectedSimulationNative, SimulationBinding, SimulationError,
         simulate_ordinary, simulate_with_native,
@@ -158,7 +158,7 @@ fn binding(reader: &Reader, stage: CorrectionStage) -> SimulationBinding {
             chain_id: 666,
             difficulty: BigUint::default(),
         },
-        profile: TaraxaProfile::new(false).with_correction_stage(stage),
+        profile: ExecutionProfile::new(false).with_correction_stage(stage),
         envelope_rules: EnvelopeRules { cornus: true },
     }
 }
@@ -362,7 +362,7 @@ fn native_binding_and_all_correction_stage_mismatches_precede_execution() {
                             1 => changed.block.chain_id += 1,
                             2 => {
                                 changed.profile =
-                                    TaraxaProfile::new(true).with_correction_stage(stage)
+                                    ExecutionProfile::new(true).with_correction_stage(stage)
                             }
                             3 => changed.envelope_rules.cornus = false,
                             _ => changed.state.period = 1.into(),

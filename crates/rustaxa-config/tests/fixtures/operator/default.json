@@ -61,7 +61,7 @@
           },
           {
             "type": "file",
-            "file_name": "Taraxa_N1_%m%d%Y_%H%M%S_%5N.log",
+            "file_name": "Rustaxa_N1_%m%d%Y_%H%M%S_%5N.log",
             "rotation_size": 10000000,
             "time_based_rotation": "0,0,0",
             "format": "%ThreadID% %ShortNodeId% %Channel% [%TimeStamp%] %SeverityStr%: %Message%",
@@ -134,7 +134,7 @@
           },
           {
             "type": "file",
-            "file_name": "TaraxaNetwork_N1_%m%d%Y_%H%M%S_%5N.log",
+            "file_name": "RustaxaNetwork_N1_%m%d%Y_%H%M%S_%5N.log",
             "rotation_size": 10000000,
             "time_based_rotation": "0,0,0",
             "format": "%ThreadID% %ShortNodeId% %Channel% [%TimeStamp%] %SeverityStr%: %Message%",
@@ -149,7 +149,7 @@
         "outputs": [
           {
             "type": "file",
-            "file_name": "debug/TaraxaDebug_N1_%m%d%Y_%H%M%S_%5N.log",
+            "file_name": "debug/RustaxaDebug_N1_%m%d%Y_%H%M%S_%5N.log",
             "rotation_size": 10000000,
             "time_based_rotation": "0,0,0",
             "format": "%ThreadID% %ShortNodeId% %Channel% [%TimeStamp%] %SeverityStr%: %Message%",

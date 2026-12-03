@@ -1,5 +1,5 @@
 name = "blockchain-engineer"
-description = "Implement and verify Taraxa consensus, finalization, and execution behavior."
+description = "Implement and verify consensus, finalization, and execution behavior."
 model = "gpt-6.2-astra"
 model_reasoning_effort = "high"
 sandbox_mode = "workspace-write"

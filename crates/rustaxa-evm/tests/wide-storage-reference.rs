@@ -1,8 +1,8 @@
 //! Full-width ordinary SSTORE gas and rollback checks.
 //!
-//! Taraxa persists arbitrary-width positive storage integers even though EVM
+//! The state database stores arbitrary-width positive storage integers even though EVM
 //! stack operands remain 256-bit words. These tests verify that the REVM host
-//! preserves the full-width equality and zero relations used by Taraxa's gas
+//! preserves the full-width equality and zero relations used by the chain's gas
 //! rules while the journal stores the actual new EVM word.
 
 use std::collections::BTreeMap;
@@ -19,7 +19,7 @@ use rustaxa_evm::{
     },
     host::JournalHost,
     journal::ExecutionJournal,
-    profile::TaraxaProfile,
+    profile::ExecutionProfile,
 };
 use rustaxa_types::{
     FinalChainBlockNumber, FinalChainGas, FinalChainNonce, FinalChainTransactionPosition,
@@ -156,7 +156,7 @@ fn sstore(original: BigUint, present: BigUint, new_value: U256) -> (SStoreResult
             &NoHistory,
             &block,
             &transaction,
-            TaraxaProfile::new(false).gas_params(),
+            ExecutionProfile::new(false).gas_params(),
         );
         host.sstore_skip_cold_load(Address::from(TARGET), U256::ZERO, new_value, false)
             .unwrap()

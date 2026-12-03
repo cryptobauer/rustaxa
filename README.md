@@ -1,6 +1,6 @@
 # Rustaxa
 
-Rustaxa runs a Taraxa blockchain validator (`rustaxad`) and a peer discovery service (`taraxa-bootnode`). The Cargo workspace is at the repository root, with packages under `crates/`. Build the validator with Cargo.
+Rustaxa provides a validator (`rustaxad`) and a peer discovery service (`rustaxa-bootnode`) for the Taraxa chain. The Cargo workspace is at the repository root, with packages under `crates/`. Build the validator with Cargo.
 
 ```sh
 cargo build --locked --release
@@ -20,7 +20,7 @@ target/release/rustaxad --version
 
 ## License
 
-Rustaxa's own code is available under the [MIT license](LICENSE), which retains the upstream Taraxa notice. Third-party material carries its own terms.
+Rustaxa's own code is available under the [MIT license](LICENSE), which retains the upstream copyright notice. Third-party material carries its own terms.
 
 - Embedded EVM contracts: [corresponding source downloads](crates/rustaxa-types/assets/native-code/README.md#corresponding-source-downloads) and [notices](third_party/contracts/NOTICES.md).
 - Consensus and cryptography: [Boost.Math binomial calculation](crates/rustaxa-pbft-voting/src/validation/binomial/LICENSE_1_0.txt), [Taraxa VDF](crates/rustaxa-vdf/LICENSE-Taraxa-VDF) and [Algorand VRF](crates/rustaxa-vdf/LICENSE-Algorand-VRF).

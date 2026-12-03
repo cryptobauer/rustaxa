@@ -1,4 +1,4 @@
-//! Prepared execution of Taraxa's original BN254 and Ficus BLAKE2F primitives.
+//! Prepared execution of the chain's original BN254 and Ficus BLAKE2F primitives.
 //!
 //! This module selects exact addresses 6–9 and preserves the pinned Go gas,
 //! padding, validation and error surface while reusing REVM's cryptographic
@@ -46,7 +46,7 @@ impl OriginalCurvePrecompile {
     /// Selects only exact addresses 6–9.
     ///
     /// Returning `Some(Blake2F)` does not activate Ficus. Returning `None`
-    /// makes no statement about later Taraxa precompile registries.
+    /// makes no statement about later precompile registries.
     pub fn at_address(address: [u8; 20]) -> Option<Self> {
         if address[..19] != [0; 19] {
             return None;
@@ -101,7 +101,7 @@ pub struct PreparedCurvePrecompileCall {
 }
 
 impl PreparedCurvePrecompileCall {
-    /// Takes ownership of every invocation fact and computes Taraxa's quote.
+    /// Takes ownership of every invocation fact and computes the chain's quote.
     ///
     /// Address selection is exact. Pairing quotes use the number of complete
     /// 192-byte elements even when execution will reject a trailing remainder.

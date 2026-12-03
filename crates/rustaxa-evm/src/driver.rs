@@ -1,4 +1,4 @@
-//! Bounded top-level Taraxa bytecode execution through REVM.
+//! Bounded top-level bytecode execution through REVM.
 //!
 //! This driver composes the reviewed envelope, profile and journal for an
 //! ordinary top-level CALL or CREATE. It executes real REVM legacy bytecode,
@@ -10,7 +10,7 @@
 //! journal-owned historical lifecycle.
 //!
 //! CALL-family opcode preparation reads authoritative account metadata while
-//! deferring referenced code bytes. The driver applies Taraxa's depth and
+//! deferring referenced code bytes. The driver applies the chain's depth and
 //! balance pre-entry checks first, then loads and validates code before any
 //! child interpreter starts. EXTCODE operations continue to use the host's
 //! immediate authoritative code path.
@@ -23,7 +23,7 @@ use crate::envelope::{EnvelopeError, FrameSettlementStatus};
 use crate::host::HostError;
 use crate::journal::{ExecutionJournal, JournalCheckpoint, JournalError};
 use crate::native::{NativeAdapterError, NativeFrameOutcome};
-use crate::profile::{CorrectionStage, TaraxaProfile};
+use crate::profile::{CorrectionStage, ExecutionProfile};
 use revm::interpreter::interpreter::EthInterpreter;
 use revm::interpreter::{InstructionResult, Interpreter};
 use revm::primitives::U256;
@@ -107,7 +107,7 @@ pub enum ExecutionDriverError {
     StatelessEffects { address: [u8; 20] },
     /// REVM yielded a malformed or explicitly unsupported frame action.
     PendingFrameUnavailable(PendingFrameKind),
-    /// REVM returned a terminal category that has no reviewed Taraxa mapping yet.
+    /// REVM returned a terminal category that has no reviewed mapping yet.
     UnsupportedTerminal(String),
     /// The pinned reference would panic for this opcode; discard the session.
     ReferenceInstructionPanic(u8),
@@ -215,7 +215,7 @@ impl TransactionStatelessSequence {
 /// Checks rule identity before admission or any execution side effect.
 pub(crate) fn validate_profile<R: ConcreteExecutionRead>(
     journal: &ExecutionJournal<R>,
-    profile: TaraxaProfile,
+    profile: ExecutionProfile,
 ) -> Result<(), ExecutionDriverError> {
     if journal.correction_stage() != profile.correction_stage() {
         return Err(ExecutionDriverError::CorrectionStageMismatch {
@@ -244,7 +244,7 @@ fn classify_native<N: NativeAddressClassifier>(
     native: Option<&NativeExecution<'_>>,
     period: rustaxa_types::FinalChainBlockNumber,
     address: [u8; 20],
-    profile: TaraxaProfile,
+    profile: ExecutionProfile,
 ) -> Result<NativeRoute, ExecutionDriverError> {
     let all_native = all_native_addresses.is_native_address(period, address);
     let consensus_native = native.is_some_and(|execution| {

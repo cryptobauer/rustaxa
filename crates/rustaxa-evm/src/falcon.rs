@@ -1,4 +1,4 @@
-//! Taraxa's Cacti Falcon-512 signature-verification precompile.
+//! Falcon-512 signature verification for the Cacti precompile.
 //!
 //! This module owns the exact address-`0xfa1c` stateless contract evidenced by
 //! the pinned Go implementation. It quotes 1,465 gas plus 6 gas for each
@@ -22,7 +22,7 @@ use crate::contracts::{
     StatelessGasQuote, StatelessInvocation,
 };
 
-/// Exact address of Taraxa's Cacti Falcon-512 verifier.
+/// Exact address of the chain's Cacti Falcon-512 verifier.
 pub const FALCON_VERIFY_ADDRESS: [u8; 20] = [
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xfa, 0x1c,
 ];
