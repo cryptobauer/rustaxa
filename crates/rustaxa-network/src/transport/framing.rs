@@ -10,7 +10,7 @@ use rlp::{Rlp, RlpStream};
 
 use super::{FRAME_LIMIT, FrameStats, PACKET_LIMIT};
 
-const COMPRESSION_THRESHOLD: usize = 500;
+pub(super) const COMPRESSION_THRESHOLD: usize = 500;
 // Aleth allocates each compressed frame with LZ4_compressBound.
 const WIRE_FRAME_LIMIT: usize = FRAME_LIMIT + FRAME_LIMIT / 255 + 16;
 pub(super) const SINGLE_FRAME: [u8; 13] = [0xc1, 0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
