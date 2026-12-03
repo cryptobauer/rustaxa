@@ -246,6 +246,79 @@ pub struct DagBlockIngressRequest {
     pub proposed: bool,
 }
 
+/// Observed graph facts for a committed DAG block.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DagBlockObservation {
+    pub hash: [u8; 32],
+    pub level: u64,
+    pub author: [u8; 20],
+    pub pivot: [u8; 32],
+    pub tips: Vec<H256>,
+    pub omitted_tips: usize,
+    pub transaction_count: usize,
+}
+
+impl DagBlockObservation {
+    pub const TIP_LIMIT: usize = 16;
+}
+
+/// Work performed during the admission of a sampled DAG packet.
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum DagIngressStage {
+    PacketDecode,
+    SyncTransactionValidation,
+    SyncTransactionSelection,
+    BlockDecode,
+    Precheck,
+    TransactionResolution,
+    ProposerAuthorization,
+    VdfVerification,
+    GasChecks,
+    DurablePublication,
+}
+
+/// Decision made at one DAG ingress stage.
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum DagIngressDecision {
+    Decoded,
+    Passed,
+    Committed,
+    Duplicate,
+    Rejected,
+    Malformed,
+    HandlerError,
+}
+
+/// Records DAG ingress stages on the capture for the current packet.
+#[doc(hidden)]
+pub trait DagIngressTrace {
+    fn start(&mut self, stage: DagIngressStage) -> Option<usize>;
+    fn finish(&mut self, stage: usize, decision: DagIngressDecision);
+}
+
+pub(crate) fn observe_dag_ingress<T>(
+    trace: &mut Option<&mut dyn DagIngressTrace>,
+    stage: DagIngressStage,
+    operation: impl FnOnce() -> Result<T>,
+    decision: impl FnOnce(&T) -> DagIngressDecision,
+) -> Result<T> {
+    let Some(trace) = trace.as_mut() else {
+        return operation();
+    };
+    let stage = trace.start(stage);
+    let result = operation();
+    if let Some(stage) = stage {
+        let decision = match &result {
+            Ok(value) => decision(value),
+            Err(_) => DagIngressDecision::HandlerError,
+        };
+        trace.finish(stage, decision);
+    }
+    result
+}
+
 /// Terminal DAG admission and exact public/transport leaf selection.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct DagBlockIngressReport {
@@ -256,6 +329,7 @@ pub struct DagBlockIngressReport {
     pub duplicate: bool,
     pub reject_code: u32,
     pub observe_block: bool,
+    pub observation: Option<DagBlockObservation>,
     pub gossip_block: bool,
     pub block_rlp: Vec<u8>,
 }

@@ -1,9 +1,12 @@
 //! Runs the Rust socket scheduler against the validator's native application owners.
 
+mod startup;
+
 mod dag;
 mod diagnostics;
 mod discovery_io;
 mod effects;
+mod packet_observation;
 mod packets;
 mod pbft_sync;
 mod queries;
@@ -40,7 +43,8 @@ use rustaxa_network::{
         SocketShutdown,
     },
     packet::PacketType,
-    peers::PeerRef,
+    peers::{PeerRef, SessionId},
+    telemetry::PacketCollector,
     transport::SessionInfo,
 };
 use rustaxa_types::ethereum::NodeId;
@@ -95,6 +99,24 @@ pub struct ProductionNetworkSettings<S = HostConfig> {
     pub metrics_enabled: bool,
 }
 
+/// Receives verified committed DAG block facts. The second argument indicates sync replay.
+pub type CommittedDagObserver = dyn Fn(&DagBlockObservation, bool) + Send + Sync;
+
+/// Optional observations for the local validator dashboard.
+#[derive(Default)]
+pub struct ProductionNetworkObservers {
+    /// Packet counters and sampled paths.
+    pub packets: Option<Arc<PacketCollector>>,
+    /// Independent best-effort sink for committed DAG blocks.
+    pub dag: Option<Arc<CommittedDagObserver>>,
+}
+
+impl ProductionNetworkObservers {
+    fn enabled(&self) -> bool {
+        self.packets.is_some() || self.dag.is_some()
+    }
+}
+
 /// Owns the Rust transport worker and its native application clients.
 /// Dropping the handle stops socket activity and waits for packet cleanup.
 pub struct ProductionNetworkHost {
@@ -116,15 +138,19 @@ struct RuntimeStatus {
     packet_queue_limit: usize,
     sync: RwLock<SyncStatus>,
     sync_metrics: Option<Arc<Mutex<SyncMetricsSnapshot>>>,
+    dashboard_peers: Option<Mutex<Option<DashboardPeerSample>>>,
 }
 
+type DashboardPeerSample = (usize, Option<u64>);
+
 impl RuntimeStatus {
-    fn new(packet_queue_limit: usize, metrics_enabled: bool) -> Self {
+    fn new(packet_queue_limit: usize, metrics_enabled: bool, dashboard_enabled: bool) -> Self {
         Self {
             packet_queue_depth: AtomicUsize::new(0),
             packet_queue_limit,
             sync: RwLock::default(),
             sync_metrics: metrics_enabled.then(Arc::default),
+            dashboard_peers: dashboard_enabled.then(Mutex::default),
         }
     }
 
@@ -175,169 +201,6 @@ pub struct NetworkMetricsStatus {
 }
 
 impl ProductionNetworkHost {
-    /// Binds a listener and starts network work on a dedicated Rust thread.
-    pub fn start(
-        application: &ProductionApplication,
-        settings: ProductionNetworkSettings,
-    ) -> Result<Self> {
-        Self::start_inner(
-            application,
-            settings,
-            None,
-            |socket, discovery, chain_id| {
-                bind_transport(
-                    SocketSettings {
-                        listen: socket.listen,
-                        max_peers: socket.max_peers,
-                    },
-                    &socket.secret,
-                    discovery,
-                    chain_id,
-                )
-            },
-        )
-    }
-
-    /// Starts TCP and discovery with wallet zero of the consensus key owner.
-    /// Slashing uses the same owner's ordered wallets.
-    pub fn start_with_keys(
-        application: &ProductionApplication,
-        settings: ProductionNetworkSettings<SocketSettings>,
-        keys: Arc<ProductionNodeKeys>,
-    ) -> Result<Self> {
-        ensure!(
-            settings.wallet_secrets.is_empty(),
-            "native network requires a single key owner"
-        );
-        let key = keys.network_key()?;
-        Self::start_inner(
-            application,
-            settings,
-            Some(keys),
-            move |socket, discovery, chain_id| bind_transport(socket, &key, discovery, chain_id),
-        )
-    }
-
-    fn start_inner<S>(
-        application: &ProductionApplication,
-        settings: ProductionNetworkSettings<S>,
-        keys: Option<Arc<ProductionNodeKeys>>,
-        bind: impl FnOnce(
-            S,
-            Option<ValidatorDiscovery>,
-            u64,
-        ) -> Result<(SocketHost, Option<discovery_io::DiscoveryIo>)>,
-    ) -> Result<Self> {
-        ensure!(
-            !settings.transaction_interval.is_zero(),
-            "zero transaction gossip interval"
-        );
-        let (mut socket, discovery) = bind(settings.socket, settings.discovery, settings.chain_id)?;
-        let queue_limit = settings.pressure.queue_limit;
-        socket.configure_pressure(settings.pressure);
-        let connection_metrics = socket.connection_metrics();
-        let shutdown = socket.shutdown_handle();
-        let worker_shutdown = shutdown.clone();
-        let address = socket.address();
-        let discovery_address = discovery.as_ref().map(discovery_io::DiscoveryIo::address);
-        let stop = Arc::new(AtomicBool::new(false));
-        let ready = Arc::new(AtomicUsize::new(0));
-        let keys = match keys {
-            Some(keys) => keys,
-            None => Arc::new(ProductionNodeKeys::from_legacy_keys(
-                settings.wallet_secrets,
-            )?),
-        };
-        let slashing_submitters = vote_slashing::slashing_submitters(&keys);
-        let observations = settings
-            .public_observations
-            .then(|| Arc::new(Mutex::new(queries::ObservationQueue::default())));
-        let runtime = Arc::new(RuntimeStatus::new(queue_limit, settings.metrics_enabled));
-        let clock_start = Instant::now();
-        let expects_peers = discovery
-            .as_ref()
-            .is_some_and(discovery_io::DiscoveryIo::expects_peers);
-        let state = Arc::new(Mutex::new(Some(Worker {
-            socket,
-            client: application.network_client(),
-            query: application.query_client(),
-            peers: BTreeMap::new(),
-            blacklist: HashMap::new(),
-            blacklist_timeout: settings.peer_blacklist_timeout,
-            disable_peer_blacklist: settings.disable_peer_blacklist,
-            transaction_cache_size: settings.transaction_cache_size,
-            next_egress_id: 1 << 63,
-            chain_id: settings.chain_id,
-            keys,
-            slashing_submitters,
-            vote_accepting_periods: settings.vote_accepting_periods,
-            vote_accepting_rounds: settings.vote_accepting_rounds,
-            vote_accepting_steps: settings.vote_accepting_steps,
-            sync_level_size: settings.sync_level_size,
-            clock_start,
-            peer_log: diagnostics::PeerLog::new(clock_start, expects_peers),
-            sync_session: None,
-            sync_log: Default::default(),
-            sync_metrics: runtime.sync_metrics.clone(),
-            discovery,
-            observations: observations.clone(),
-        })));
-        let worker_state = state.clone();
-        let worker_runtime = runtime.clone();
-        let (malicious_reports, reports) = sync_channel(32);
-        let worker_stop = stop.clone();
-        let worker_ready = ready.clone();
-        let handle = thread::Builder::new()
-            .name("tarcap-scheduler".into())
-            .spawn(move || {
-                let result = Worker::run(
-                    &worker_state,
-                    &worker_stop,
-                    &worker_ready,
-                    settings.transaction_interval,
-                    &worker_runtime,
-                    reports,
-                );
-                worker_stop.store(true, Ordering::Release);
-                worker_shutdown.stop();
-                let stopped_worker = worker_state
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .take();
-                if let Some(mut worker) = stopped_worker {
-                    if let Some(discovery) = &worker.discovery {
-                        discovery.save();
-                    }
-                    worker.end_host_sync();
-                }
-                worker_ready.store(0, Ordering::Release);
-                worker_runtime
-                    .packet_queue_depth
-                    .store(0, Ordering::Release);
-                *worker_runtime
-                    .sync
-                    .write()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner) = SyncStatus::default();
-                if let Err(error) = result {
-                    tracing::error!(target: "rustaxa::network", event = "network_worker_failed",
-                        error = %format_args!("{error:#}"), "Network worker stopped");
-                }
-            })?;
-        Ok(Self {
-            address,
-            discovery_address,
-            ready,
-            stop,
-            worker: Mutex::new(Some(handle)),
-            state,
-            runtime,
-            connection_metrics,
-            malicious_reports,
-            shutdown,
-            observations,
-        })
-    }
-
     /// Returns the actual TCP listener address.
     pub fn address(&self) -> SocketAddr {
         self.address
@@ -400,6 +263,14 @@ impl ProductionNetworkHost {
         }
     }
 
+    /// Reads the scheduler's count and highest period reported by ready live peers.
+    pub fn dashboard_peer_sample(&self) -> Option<(usize, Option<u64>)> {
+        if self.stop.load(Ordering::Acquire) {
+            return None;
+        }
+        *self.runtime.dashboard_peers.as_ref()?.try_lock().ok()?
+    }
+
     /// Returns a snapshot of peers that completed native status admission.
     pub fn ready_peers(&self) -> usize {
         self.ready.load(Ordering::Acquire)
@@ -449,6 +320,8 @@ struct Worker {
     sync_metrics: Option<Arc<Mutex<SyncMetricsSnapshot>>>,
     discovery: Option<discovery_io::DiscoveryIo>,
     observations: Option<Arc<Mutex<queries::ObservationQueue>>>,
+    observers: ProductionNetworkObservers,
+    packet_observation: packet_observation::DispatchObservation,
 }
 
 struct PeerState {
@@ -537,7 +410,7 @@ impl Worker {
     fn malicious_disconnect(&mut self, peer: &PeerRef) {
         if self.socket.is_live(peer) {
             self.mark_malicious(peer);
-            self.socket.disconnect(peer, USER_REASON);
+            self.disconnect_packet_peer(peer, USER_REASON);
         }
     }
 

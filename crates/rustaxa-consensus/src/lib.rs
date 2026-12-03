@@ -66,7 +66,8 @@ pub use consensus_application::production_application::DagGasState;
 pub use consensus_application::{
     ConsensusApplication, ConsensusApplicationBootstrap, ConsensusApplicationConfig,
     ConsensusFinalChainConfig, ConsensusLiveStatus, ConsensusVoteStatus, DagBlockIngressReport,
-    DagBlockIngressRequest, DagProposerConfig, DagSyncIngressReport, DagSyncIngressRequest,
+    DagBlockIngressRequest, DagBlockObservation, DagIngressDecision, DagIngressStage,
+    DagIngressTrace, DagProposerConfig, DagSyncIngressReport, DagSyncIngressRequest,
     StorageConformanceObservation, TransactionPacketIngressReport, TransactionPacketIngressRequest,
 };
 pub use consensus_application_runtime::{

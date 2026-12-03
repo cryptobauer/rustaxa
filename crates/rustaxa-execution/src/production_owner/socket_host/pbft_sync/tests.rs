@@ -1,5 +1,7 @@
 //! Checks transport failure against the native PBFT sync lifecycle.
 
+mod dashboard;
+
 use super::*;
 use crate::production_owner::test_capture::{Value, events};
 use rustaxa_config::{ProductionStartup, StartupVersion, resolve_existing_node};
@@ -354,8 +356,16 @@ fn start_fixture_host(
     application: &ProductionApplication,
     metrics_enabled: bool,
 ) -> ProductionNetworkHost {
-    let settings = ProductionNetworkSettings {
-        socket: fixture_socket_config(1),
+    ProductionNetworkHost::start(
+        application,
+        fixture_host_settings(fixture_socket_config(1), metrics_enabled),
+    )
+    .unwrap()
+}
+
+fn fixture_host_settings<S>(socket: S, metrics_enabled: bool) -> ProductionNetworkSettings<S> {
+    ProductionNetworkSettings {
+        socket,
         transaction_interval: Duration::from_secs(60),
         peer_blacklist_timeout: Duration::ZERO,
         disable_peer_blacklist: true,
@@ -370,8 +380,7 @@ fn start_fixture_host(
         discovery: None,
         public_observations: false,
         metrics_enabled,
-    };
-    ProductionNetworkHost::start(application, settings).unwrap()
+    }
 }
 
 fn fixture_socket_config(secret: u8) -> HostConfig {

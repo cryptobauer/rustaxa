@@ -3,7 +3,7 @@
 use std::{io::Write, time::Instant};
 
 use super::*;
-use crate::transport::{SessionConfig, node_id};
+use crate::transport::{SessionConfig, TarcapVersion, node_id};
 
 fn next_event(host: &mut SocketHost) -> HostEvent {
     let deadline = Instant::now() + Duration::from_secs(5);
@@ -16,6 +16,14 @@ fn next_event(host: &mut SocketHost) -> HostEvent {
 }
 
 fn dial(host: &mut SocketHost, peer_secret: SecretKey) -> (PeerRef, SessionReader, SessionWriter) {
+    dial_versions(host, peer_secret, &[TarcapVersion::V5, TarcapVersion::V6])
+}
+
+fn dial_versions(
+    host: &mut SocketHost,
+    peer_secret: SecretKey,
+    versions: &'static [TarcapVersion],
+) -> (PeerRef, SessionReader, SessionWriter) {
     let address = host.address();
     let expected = node_id(&host.secret);
     let dial = thread::spawn(move || {
@@ -23,7 +31,16 @@ fn dial(host: &mut SocketHost, peer_secret: SecretKey) -> (PeerRef, SessionReade
         socket
             .set_read_timeout(Some(Duration::from_secs(5)))
             .unwrap();
-        Session::connect(socket, peer_secret, expected, &SessionConfig::default()).unwrap()
+        Session::connect(
+            socket,
+            peer_secret,
+            expected,
+            &SessionConfig {
+                versions,
+                ..Default::default()
+            },
+        )
+        .unwrap()
     });
     let HostEvent::Open(peer, _) = next_event(host) else {
         panic!("expected negotiated session");
@@ -351,4 +368,180 @@ fn wait_for_handshakes(host: &mut SocketHost, condition: impl Fn(&SocketHost) ->
             return;
         }
     }
+}
+
+#[test]
+fn packet_observations_distinguish_versions_filters_queueing_and_writes() {
+    let mut host = SocketHost::bind(HostConfig {
+        listen: "127.0.0.1:0".parse().unwrap(),
+        secret: [1; 32],
+        max_peers: 2,
+    })
+    .unwrap();
+    let collector = Arc::new(PacketCollector::default());
+    host.configure_packet_collector(Some(collector.clone()));
+    assert_eq!(collector.snapshot().rows.len(), 27);
+
+    let (v5, mut reader, mut v5_writer) = dial_versions(
+        &mut host,
+        SecretKey::from_byte_array(&[2; 32]).unwrap(),
+        &[TarcapVersion::V5],
+    );
+    let (v6, _v6_reader, mut v6_writer) = dial_versions(
+        &mut host,
+        SecretKey::from_byte_array(&[3; 32]).unwrap(),
+        &[TarcapVersion::V6],
+    );
+    host.set_deep_sync(true);
+    v5_writer
+        .send_packet(PacketType::TransactionPacket, &[0xc0])
+        .unwrap();
+    v5_writer
+        .send_packet(PacketType::StatusPacket, &[0xc0])
+        .unwrap();
+    let HostEvent::Packet(mut control) = next_event(&mut host) else {
+        panic!("expected status");
+    };
+    control
+        .take_capture()
+        .unwrap()
+        .finish(PacketOutcome::DomainAccepted);
+    let first = collector.snapshot();
+    let transaction = first
+        .rows
+        .iter()
+        .find(|row| row.version == 5 && row.kind == "TransactionPacket")
+        .unwrap();
+    assert_eq!(
+        (
+            transaction.received,
+            transaction.received_delta,
+            transaction.admitted
+        ),
+        (1, 1, 0)
+    );
+    assert_eq!(transaction.outcomes["reader_deep_sync"], 1);
+    let filtered = first
+        .traces
+        .iter()
+        .find(|trace| trace.kind == "TransactionPacket")
+        .unwrap();
+    assert_eq!(filtered.source.peer, v5);
+    assert!(filtered.source.packet_id >= (1 << 63));
+    assert_eq!(filtered.stages[0].decision, "reader_deep_sync");
+
+    host.set_deep_sync(false);
+    let mut expected = 0;
+    for (version, writer) in [(5, &mut v5_writer), (6, &mut v6_writer)] {
+        for value in 0..u8::from(PacketType::PacketCount) {
+            let kind = PacketType::try_from(value).unwrap();
+            if kind.is_priority_marker()
+                || (version == 5 && kind == PacketType::PbftBlocksBundlePacket)
+            {
+                continue;
+            }
+            writer.send_packet(kind, &[0xc0]).unwrap();
+            expected += 1;
+        }
+    }
+    for _ in 0..expected {
+        let HostEvent::Packet(mut packet) = next_event(&mut host) else {
+            panic!("expected packet");
+        };
+        let packet_id = packet.source().packet_id;
+        if let Some(capture) = packet.take_capture() {
+            assert_eq!(capture.packet_id(), packet_id);
+            capture.finish(PacketOutcome::DomainAccepted);
+        }
+        assert_eq!(
+            packet.dispatch(
+                |source| host.accepts(source),
+                |_, payload| payload == [0xc0]
+            ),
+            Ok(Some(true))
+        );
+    }
+    assert!(host.send(&v5, PacketType::StatusPacket, &[0xc1]).is_err());
+    host.send(&v5, PacketType::StatusPacket, &[0xc0]).unwrap();
+    assert!(matches!(
+        reader.receive().unwrap().0,
+        Message::Packet {
+            packet_type: PacketType::StatusPacket,
+            ..
+        }
+    ));
+    let snapshot = collector.snapshot();
+    assert_eq!(snapshot.queue_depth, [0; 3]);
+    assert_eq!(snapshot.rows.len(), expected);
+    for row in &snapshot.rows {
+        assert_eq!(row.received_delta, 1);
+        assert_eq!(
+            row.outbound,
+            u64::from(row.version == 5 && row.kind == "StatusPacket")
+        );
+    }
+    let bundle = snapshot
+        .traces
+        .iter()
+        .find(|trace| trace.kind == "PbftBlocksBundlePacket")
+        .unwrap();
+    assert_eq!(bundle.source.peer, v6);
+    assert!(bundle.complete);
+    assert_eq!(bundle.stages[0].decision, "admitted");
+    assert_eq!(bundle.stages[1].decision, "dequeued");
+    assert!(bundle.stages[0].end_us <= bundle.stages[1].start_us);
+}
+
+#[test]
+fn packet_observations_count_queue_capacity_rejection_and_shutdown_gaps() {
+    let mut host = SocketHost::bind(HostConfig {
+        listen: "127.0.0.1:0".parse().unwrap(),
+        secret: [1; 32],
+        max_peers: 1,
+    })
+    .unwrap();
+    let collector = Arc::new(PacketCollector::default());
+    host.configure_packet_collector(Some(collector.clone()));
+    let source = PacketSource {
+        peer: PeerRef::new(NodeId::new([0x42; 64]), crate::peers::SessionId(1)),
+        capability_version: 6,
+        packet_type: PacketType::PbftBlocksBundlePacket,
+        packet_id: 0,
+    };
+    for index in 0..=128 {
+        let capture = collector.receive(&source);
+        let admission = host.packets.push_observed(
+            source.clone(),
+            bytes::Bytes::from_static(&[0xc0]),
+            Some(&collector),
+            capture,
+        );
+        assert_eq!(admission.is_ok(), index < 128);
+    }
+    let snapshot = collector.snapshot();
+    let row = snapshot
+        .rows
+        .iter()
+        .find(|row| row.kind == "PbftBlocksBundlePacket")
+        .unwrap();
+    assert_eq!((row.received, row.admitted), (129, 128));
+    assert_eq!(row.outcomes["queue_rejected"], 1);
+    assert_eq!(snapshot.queue_depth, [0, 0, 128]);
+    assert_eq!(snapshot.capture_drops, 0);
+    assert_eq!(snapshot.traces.len(), 1);
+    assert_eq!(snapshot.traces[0].stages[0].to, "packet_queue");
+    assert_eq!(snapshot.traces[0].outcome, "queue_rejected");
+
+    drop(host);
+    let stopped = collector.snapshot();
+    assert_eq!(stopped.queue_depth, [0; 3]);
+    assert_eq!(stopped.capture_drops, 8);
+    assert_eq!(
+        stopped
+            .traces
+            .iter()
+            .filter(|trace| !trace.complete)
+            .count(),
+        8
+    );
 }

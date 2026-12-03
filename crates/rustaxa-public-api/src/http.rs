@@ -68,7 +68,7 @@ impl Listener {
         F: Fn(Request<Bytes>, SocketAddr) -> ReplyFuture + Send + Sync + 'static,
         ReplyFuture: Future<Output = Reply> + Send + 'static,
     {
-        Self::bind_inner(address, workers, None, None, handler)
+        Self::bind_inner(address, workers, None, None, handler, None)
     }
 
     pub(crate) fn bind_service<F, ReplyFuture>(
@@ -82,7 +82,18 @@ impl Listener {
         F: Fn(Request<Bytes>, SocketAddr) -> ReplyFuture + Send + Sync + 'static,
         ReplyFuture: Future<Output = Reply> + Send + 'static,
     {
-        Self::bind_inner(address, workers, Some(service), metrics, handler)
+        Self::bind_inner(address, workers, Some(service), metrics, handler, None)
+    }
+
+    pub(crate) fn bind_read_only<F, ReplyFuture>(
+        address: SocketAddr,
+        handler: F,
+    ) -> io::Result<Self>
+    where
+        F: Fn(Request<Bytes>, SocketAddr) -> ReplyFuture + Send + Sync + 'static,
+        ReplyFuture: Future<Output = Reply> + Send + 'static,
+    {
+        Self::bind_inner(address, 1, None, None, handler, Some(32))
     }
 
     fn bind_inner<F, ReplyFuture>(
@@ -91,6 +102,7 @@ impl Listener {
         service: Option<Service>,
         metrics: Option<Arc<Metrics>>,
         handler: F,
+        connection_limit: Option<usize>,
     ) -> io::Result<Self>
     where
         F: Fn(Request<Bytes>, SocketAddr) -> ReplyFuture + Send + Sync + 'static,
@@ -128,6 +140,7 @@ impl Listener {
                     Arc::new(handler),
                     service,
                     metrics,
+                    connection_limit,
                 ));
             })?;
         Ok(Self {
@@ -165,6 +178,7 @@ async fn serve<F, ReplyFuture>(
     handler: Arc<F>,
     owner: Option<Service>,
     metrics: Option<Arc<Metrics>>,
+    connection_limit: Option<usize>,
 ) where
     F: Fn(Request<Bytes>, SocketAddr) -> ReplyFuture + Send + Sync + 'static,
     ReplyFuture: Future<Output = Reply> + Send + 'static,
@@ -193,6 +207,9 @@ async fn serve<F, ReplyFuture>(
                     accepts.observe(&accepted, Instant::now);
                 }
                 if let Ok((stream, remote)) = accepted {
+                    if connection_limit.is_some_and(|limit| connections.len() >= limit) {
+                        continue;
+                    }
                     let handler = Arc::clone(&handler);
                     let metrics = metrics.clone();
                     connections.spawn(async move {
@@ -208,7 +225,8 @@ async fn serve<F, ReplyFuture>(
                             if log.is_some() || request.is_some() {
                                 parts.extensions.insert(ObserveRequest);
                             }
-                            let mut response = match Limited::new(body, REQUEST_LIMIT).collect().await {
+                            let request_limit = connection_limit.map_or(REQUEST_LIMIT, |_| 0);
+                            let mut response = match Limited::new(body, request_limit).collect().await {
                                 Ok(body) => handler(Request::from_parts(parts, body.to_bytes()), remote).await,
                                 Err(_) => Response::builder().status(413)
                                     .header(hyper::header::CONNECTION, "close")
@@ -238,6 +256,7 @@ async fn serve<F, ReplyFuture>(
                             .header_read_timeout(Duration::from_secs(30));
                         tokio::select! {
                             _ = builder.serve_connection(io, service) => (),
+                            _ = tokio::time::sleep(Duration::from_secs(10)), if connection_limit.is_some() => (),
                             _ = sent_signal => (),
                         }
                     });

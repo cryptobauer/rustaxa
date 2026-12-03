@@ -187,13 +187,22 @@ impl ProductionNetworkClient {
         context: NetworkDagBlockIngressContext,
         packet_rlp: &[u8],
     ) -> Result<NetworkDagBlockIngressReport> {
+        self.ingest_dag_block_packet_observed(context, packet_rlp, None)
+    }
+    pub(super) fn ingest_dag_block_packet_observed(
+        &self,
+        context: NetworkDagBlockIngressContext,
+        packet_rlp: &[u8],
+        trace: Option<&mut dyn DagIngressTrace>,
+    ) -> Result<NetworkDagBlockIngressReport> {
         self.owner
             .inner
             .application
-            .network_ingest_dag_block_packet(
+            .network_ingest_dag_block_packet_observed(
                 context,
                 packet_rlp,
                 &ProductionExecutionState::Network(&self.owner),
+                trace,
             )
     }
     pub fn ingest_dag_sync_packet(
@@ -201,11 +210,23 @@ impl ProductionNetworkClient {
         context: NetworkDagBlockIngressContext,
         packet_rlp: &[u8],
     ) -> Result<NetworkDagSyncIngressReport> {
-        self.owner.inner.application.network_ingest_dag_sync_packet(
-            context,
-            packet_rlp,
-            &ProductionExecutionState::Network(&self.owner),
-        )
+        self.ingest_dag_sync_packet_observed(context, packet_rlp, None)
+    }
+    pub(super) fn ingest_dag_sync_packet_observed(
+        &self,
+        context: NetworkDagBlockIngressContext,
+        packet_rlp: &[u8],
+        trace: Option<&mut dyn DagIngressTrace>,
+    ) -> Result<NetworkDagSyncIngressReport> {
+        self.owner
+            .inner
+            .application
+            .network_ingest_dag_sync_packet_observed(
+                context,
+                packet_rlp,
+                &ProductionExecutionState::Network(&self.owner),
+                trace,
+            )
     }
     pub fn transaction_gas_price_bid(&self) -> Result<[u8; 32]> {
         self.owner

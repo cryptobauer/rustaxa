@@ -65,19 +65,55 @@ impl ConsensusIngressService {
         request: DagSyncIngressRequest,
         execution: &E,
     ) -> Result<DagSyncIngressReport> {
+        self.ingest_dag_sync_packet_observed(request, execution, &mut None)
+    }
+
+    pub(crate) fn ingest_dag_sync_packet_observed<E: ConsensusExecutionPort>(
+        &self,
+        request: DagSyncIngressRequest,
+        execution: &E,
+        trace: &mut Option<&mut dyn DagIngressTrace>,
+    ) -> Result<DagSyncIngressReport> {
         let _operation = self.composition.mutation()?;
-        let mut transactions = Vec::with_capacity(request.transactions.len());
-        for transaction in request.transactions {
-            let report = self.validate_dag_sync_transaction(transaction)?;
-            let rejected = !report.submission.accepted;
-            transactions.push(report);
-            if rejected {
-                return Ok(DagSyncIngressReport {
-                    transactions,
-                    blocks: Vec::new(),
-                    accepted: false,
-                });
-            }
+        let transactions = if request.transactions.is_empty() {
+            Vec::new()
+        } else {
+            observe_dag_ingress(
+                trace,
+                DagIngressStage::SyncTransactionValidation,
+                || {
+                    let mut transactions = Vec::with_capacity(request.transactions.len());
+                    for transaction in request.transactions {
+                        let report = self.validate_dag_sync_transaction(transaction)?;
+                        let rejected = !report.submission.accepted;
+                        transactions.push(report);
+                        if rejected {
+                            break;
+                        }
+                    }
+                    Ok(transactions)
+                },
+                |reports| {
+                    if reports
+                        .last()
+                        .is_some_and(|report| !report.submission.accepted)
+                    {
+                        DagIngressDecision::Rejected
+                    } else {
+                        DagIngressDecision::Passed
+                    }
+                },
+            )?
+        };
+        if transactions
+            .last()
+            .is_some_and(|report| !report.submission.accepted)
+        {
+            return Ok(DagSyncIngressReport {
+                transactions,
+                blocks: Vec::new(),
+                accepted: false,
+            });
         }
         let mut payloads = std::collections::HashMap::new();
         for report in &transactions {
@@ -88,11 +124,18 @@ impl ConsensusIngressService {
         let mut blocks = Vec::with_capacity(request.blocks.len());
         let mut accepted = true;
         for mut block in request.blocks {
-            block.transaction_rlps = select_dag_sync_transaction_payloads(
-                &crate::dag::dag_block_transaction_hashes(&block.block_rlp)?,
-                &payloads,
-            );
-            let report = self.ingest_dag_block_packet(block, execution)?;
+            block.transaction_rlps = observe_dag_ingress(
+                trace,
+                DagIngressStage::SyncTransactionSelection,
+                || {
+                    Ok(select_dag_sync_transaction_payloads(
+                        &crate::dag::dag_block_transaction_hashes(&block.block_rlp)?,
+                        &payloads,
+                    ))
+                },
+                |_| DagIngressDecision::Passed,
+            )?;
+            let report = self.ingest_dag_block_packet_observed(block, execution, trace)?;
             accepted &= report.accepted;
             let rejected = !report.accepted;
             blocks.push(report);

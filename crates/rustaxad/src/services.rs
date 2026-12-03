@@ -1,17 +1,18 @@
 //! Owns the validator's network, public listeners, and observation delivery.
 
+mod dashboard;
 mod network;
 mod progress;
 mod rpc_config;
 
 use anyhow::{Context, Result};
 use rustaxa_config::{HostConnection, HostStartupSettings};
-use rustaxa_consensus::ConsensusObservationRequest;
+use rustaxa_consensus::{ConsensusObservationRequest, DagBlockView};
 use rustaxa_execution::{
     ProductionApplication,
     production_owner::{
         ProductionNodeKeys, ProductionQueryClient,
-        socket_host::{NetworkObservation, ProductionNetworkHost},
+        socket_host::{NetworkObservation, ProductionNetworkHost, ProductionNetworkObservers},
     },
 };
 use rustaxa_public_api::{
@@ -32,6 +33,7 @@ pub(crate) struct Services {
     rpc: Option<RpcService>,
     graphql: Option<GraphqlService>,
     metrics: Option<MetricsService>,
+    dashboard: Option<dashboard::Dashboard>,
     host: Arc<ProductionNetworkHost>,
     query: ProductionQueryClient,
     progress: Progress,
@@ -56,10 +58,38 @@ impl Services {
         let rpc_plugin = settings.plugins.active.iter().any(|plugin| plugin == "RPC");
         let rpc_connection = configured(&network.rpc).filter(|_| rpc_plugin);
         let graphql_connection = configured(&network.graphql).filter(|_| rpc_plugin);
-        let host = Arc::new(ProductionNetworkHost::start_with_keys(
+        let dashboard = network
+            .dashboard_port
+            .map(|port| {
+                dashboard::Dashboard::bind(
+                    port,
+                    settings.chain_id,
+                    identity.address,
+                    settings
+                        .wallets
+                        .iter()
+                        .map(|wallet| wallet.address)
+                        .collect(),
+                )
+            })
+            .transpose()?;
+        let observers =
+            dashboard
+                .as_ref()
+                .map_or_else(ProductionNetworkObservers::default, |dashboard| {
+                    let observations = Arc::clone(&dashboard.observations);
+                    ProductionNetworkObservers {
+                        packets: Some(Arc::clone(&dashboard.packets)),
+                        dag: Some(Arc::new(move |bytes, historical| {
+                            observations.peer_dag(bytes, historical)
+                        })),
+                    }
+                });
+        let host = Arc::new(ProductionNetworkHost::start_with_keys_and_observers(
             application,
             network::settings(settings, address, rpc_connection.is_some())?,
             Arc::clone(keys),
+            observers,
         )?);
         let metrics = MetricsService::bind_configured(
             network.prometheus.first().map(|config| {
@@ -79,6 +109,7 @@ impl Services {
             rpc: None,
             graphql: None,
             metrics,
+            dashboard,
             host,
             query: application.query_client(),
             progress: Progress::new(restored_period),
@@ -172,18 +203,34 @@ impl Services {
             graphql_http_address = self.graphql.as_ref().and_then(GraphqlService::http_address).map(display),
             graphql_legacy_tcp_address = self.graphql.as_ref().and_then(GraphqlService::websocket_address).map(display),
             metrics_address = self.metrics.as_ref().map(MetricsService::address).map(display),
+            dashboard_address = self.dashboard.as_ref().map(|dashboard| display(dashboard.listener.address())),
             elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX), message);
     }
 
     /// Queues a validated commit from the consensus callback without a storage read.
-    pub(crate) fn publish_commit(&self, request: &ConsensusObservationRequest) {
+    pub(crate) fn publish_commit(
+        &self,
+        request: &ConsensusObservationRequest,
+        dag: Option<&DagBlockView>,
+    ) {
         if request.is_finalized_block()
             && self
                 .progress
                 .record_finalization(request.period, request.hash)
-            && let Some(metrics) = &self.metrics
         {
-            metrics.observe_finalization(request.period, request.hash);
+            if let Some(metrics) = &self.metrics {
+                metrics.observe_finalization(request.period, request.hash);
+            }
+            if let Some(dashboard) = &self.dashboard {
+                dashboard
+                    .observations
+                    .finalized(request.period, request.hash);
+            }
+        }
+        if let Some(dashboard) = &self.dashboard
+            && let Some(dag) = dag
+        {
+            dashboard.observations.dag(dag, true, false);
         }
         if let Some(rpc) = &self.rpc {
             rpc.queue_observation(
@@ -197,6 +244,9 @@ impl Services {
 
     /// Delivers network observations and reports durable progress on the daemon tick.
     pub(crate) fn poll(&self) {
+        if let Some(dashboard) = &self.dashboard {
+            dashboard.poll(&self.host, || self.progress.finalization(), &self.query);
+        }
         self.progress.report(|| {
             (
                 self.host.sync_target_period(),
@@ -244,6 +294,7 @@ impl Services {
         if let Some(graphql) = &mut self.graphql {
             graphql.stop();
         }
+        drop(self.dashboard.take());
         drop(self.metrics.take());
         self.host.stop_and_join();
         self.poll();

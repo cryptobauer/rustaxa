@@ -46,6 +46,11 @@ impl Progress {
         true
     }
 
+    pub(super) fn finalization(&self) -> (u64, Option<Instant>) {
+        let state = self.state.lock().expect("progress lock");
+        (state.finalized_period, state.last_advance)
+    }
+
     pub(super) fn report(
         &self,
         sample: impl FnOnce() -> (Option<u64>, Option<ConsensusLiveStatus>),

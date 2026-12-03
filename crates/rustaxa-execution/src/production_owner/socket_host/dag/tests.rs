@@ -68,7 +68,7 @@ fn dag_sync_reports_accepted_blocks_and_successful_handoff() {
         let mut report = report(NETWORK_INGRESS_STATUS_ACCEPTED, period, period);
         report.blocks = [7, 9].into_iter().map(admitted_block).collect();
         worker
-            .finish_dag_sync(&source, report, |_, _| panic!("unexpected PBFT handoff"))
+            .finish_dag_sync(&source, report, |_, _, _| panic!("unexpected PBFT handoff"))
             .unwrap();
     });
     assert_eq!(accepted.len(), 1);
@@ -94,7 +94,10 @@ fn dag_sync_reports_accepted_blocks_and_successful_handoff() {
             .finish_dag_sync(
                 &source,
                 report(NETWORK_INGRESS_STATUS_DAG_SYNC_PERIOD_AHEAD, period, ahead),
-                |_, _| anyhow::bail!("injected PBFT handoff failure"),
+                |_, _, packet_id| {
+                    assert_eq!(packet_id, Some(source.packet_id));
+                    anyhow::bail!("injected PBFT handoff failure")
+                },
             )
             .unwrap_err();
         assert_eq!(error.to_string(), "injected PBFT handoff failure");
@@ -104,7 +107,7 @@ fn dag_sync_reports_accepted_blocks_and_successful_handoff() {
             .finish_dag_sync(
                 &source,
                 report(NETWORK_INGRESS_STATUS_DAG_SYNC_LOCAL_STALE, period, period),
-                |_, _| panic!("unexpected PBFT handoff"),
+                |_, _, _| panic!("unexpected PBFT handoff"),
             )
             .unwrap();
     });
@@ -156,6 +159,7 @@ fn admitted_block(block_level: u64) -> DagBlockIngressReport {
         duplicate: false,
         reject_code: 0,
         observe_block: true,
+        observation: None,
         gossip_block: false,
         block_rlp: Vec::new(),
     }

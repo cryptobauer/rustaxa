@@ -301,6 +301,10 @@ fn host_network(network: crate::node_settings::NetworkSettings) -> HostNetwork {
                 polling_interval_ms: value.polling_interval_ms,
             })
             .collect(),
+        dashboard_port: network
+            .dashboard
+            .filter(|config| config.enabled)
+            .and_then(|config| config.port),
         ddos: HostDdos {
             vote_accepting_periods: ddos.vote_accepting_periods,
             vote_accepting_rounds: ddos.vote_accepting_rounds,

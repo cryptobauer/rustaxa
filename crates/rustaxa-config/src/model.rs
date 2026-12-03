@@ -65,6 +65,7 @@ pub struct HostNetwork {
     pub rpc: Vec<HostConnection>,
     pub graphql: Vec<HostConnection>,
     pub prometheus: Vec<HostMetrics>,
+    pub dashboard_port: Option<u16>,
     pub ddos: HostDdos,
 }
 

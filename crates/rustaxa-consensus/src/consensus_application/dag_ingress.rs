@@ -1,5 +1,7 @@
 //! Resolves, verifies, and publishes an ingress DAG block and its transactions.
 
+mod gas;
+
 use super::*;
 
 impl ConsensusIngressService {
@@ -14,30 +16,55 @@ impl ConsensusIngressService {
         request: DagBlockIngressRequest,
         execution: &E,
     ) -> Result<DagBlockIngressReport> {
+        self.ingest_dag_block_packet_observed(request, execution, &mut None)
+    }
+
+    pub(crate) fn ingest_dag_block_packet_observed<E: ConsensusExecutionPort>(
+        &self,
+        request: DagBlockIngressRequest,
+        execution: &E,
+        trace: &mut Option<&mut dyn DagIngressTrace>,
+    ) -> Result<DagBlockIngressReport> {
         let operation = self.composition.mutation()?;
-        let block = rustaxa_types::dag::DagBlock::try_from(
-            rustaxa_types::codec::rlp::dag::DagBlockRlp::new(&request.block_rlp),
+        let (block, block_hash, supplied_payloads) = observe_dag_ingress(
+            trace,
+            DagIngressStage::BlockDecode,
+            || {
+                let block = rustaxa_types::dag::DagBlock::try_from(
+                    rustaxa_types::codec::rlp::dag::DagBlockRlp::new(&request.block_rlp),
+                )?;
+                let block_hash = crate::dag::dag_manager_block_from_rlp(&request.block_rlp)?.hash;
+                let supplied_payloads = request
+                    .transaction_rlps
+                    .iter()
+                    .map(|bytes| {
+                        LegacyTransactionEnvelope::decode(bytes)
+                            .map(|value| (value.hash, bytes.clone()))
+                    })
+                    .collect::<Result<std::collections::HashMap<_, _>>>()?;
+                Ok((block, block_hash, supplied_payloads))
+            },
+            |_| DagIngressDecision::Decoded,
         )?;
-        let block_hash = crate::dag::dag_manager_block_from_rlp(&request.block_rlp)?.hash;
-        let supplied_payloads = request
-            .transaction_rlps
-            .iter()
-            .map(|bytes| {
-                LegacyTransactionEnvelope::decode(bytes).map(|value| (value.hash, bytes.clone()))
-            })
-            .collect::<Result<std::collections::HashMap<_, _>>>()?;
-        let supplied = supplied_payloads.keys().copied().collect::<Vec<_>>();
-        self.dag_transaction
-            .begin_verify_block_session(DagVerifyBlockSessionInput {
-                block_hash: block_hash.0,
-                block_level: block.level,
-                pivot: block.pivot.0,
-                tips: block.tips.clone(),
-                block_transaction_hashes: block.transactions.clone(),
-                supplied_transaction_hashes: supplied.clone(),
-                block_rlp: request.block_rlp.clone(),
-            })?;
-        let initial = self.dag_transaction.next_verify_block_session()?;
+        let initial = observe_dag_ingress(
+            trace,
+            DagIngressStage::Precheck,
+            || {
+                let supplied = supplied_payloads.keys().copied().collect::<Vec<_>>();
+                self.dag_transaction
+                    .begin_verify_block_session(DagVerifyBlockSessionInput {
+                        block_hash: block_hash.0,
+                        block_level: block.level,
+                        pivot: block.pivot.0,
+                        tips: block.tips.clone(),
+                        block_transaction_hashes: block.transactions.clone(),
+                        supplied_transaction_hashes: supplied.clone(),
+                        block_rlp: request.block_rlp.clone(),
+                    })?;
+                self.dag_transaction.next_verify_block_session()
+            },
+            verifier_decision,
+        )?;
         if initial.complete {
             return Ok(DagBlockIngressReport {
                 block_hash,
@@ -46,133 +73,92 @@ impl ConsensusIngressService {
                 duplicate: false,
                 reject_code: initial.reject_code,
                 observe_block: false,
+                observation: None,
                 gossip_block: false,
                 block_rlp: request.block_rlp,
             });
         }
         let result = (|| {
-            let transaction_query = self.dag_transaction.prepare_verify_block_transactions()?;
-            let account_nonce_facts =
-                self.dag_verification_nonce_facts(&operation, &transaction_query)?;
-            let views = transaction_query.transactions;
-            let native_payloads = views
-                .iter()
-                .filter(|view| view.found && !view.tx_rlp.is_empty())
-                .map(|view| (H256::from(view.hash), view.tx_rlp.clone()))
-                .collect::<std::collections::HashMap<_, _>>();
-            let resolved_transactions = resolve_dag_block_transaction_payloads(
-                &block.transactions,
-                &supplied_payloads,
-                &native_payloads,
-            );
-            let mut step = self.dag_transaction.complete_verify_block_transactions(
-                DagVerifyBlockTransactionCompletionReport {
-                    cursor_id: transaction_query.cursor_id,
-                    proposal_period: transaction_query.proposal_period,
-                    account_nonce_facts,
-                },
-            )?;
-            if !step.complete {
-                step = self
-                    .dag_transaction
-                    .report_verify_block_authorization_with_final_chain(&self.final_chain)?;
-            }
-            if !step.complete {
-                let period_hash = self
-                    .dag_transaction
-                    .dag_period_block_hash(step.proposal_period)?;
-                if !period_hash.found {
-                    bail!("DAG_BLOCK_INGRESS_PROPOSAL_PERIOD_HASH_MISSING");
-                }
-                step = self
-                    .dag_transaction
-                    .verify_block_vdf(DagVerifyBlockVdfRequest {
-                        cursor_id: step.cursor_id,
-                        block_rlp: request.block_rlp.clone(),
-                        block_level: block.level,
-                        proposal_period_hash: period_hash.hash,
-                    })?;
-            }
-            if !step.complete {
-                let (mut estimated_transactions_weight, estimate_requests) =
-                    plan_dag_verification_gas(&resolved_transactions)?;
-                if !estimate_requests.is_empty() {
-                    let effect_id = self.runtime.next_operation_effect()?;
-                    let request = crate::DagGasEstimateRequest {
-                        effect_id,
-                        proposal_period: step.proposal_period,
-                        transactions: estimate_requests,
-                    };
-                    let (reported_id, estimates): (_, Vec<_>) = match &self.composition {
-                        production_application::ApplicationComposition::Production(source) => {
-                            let report = execution
-                                .estimate_owned_dag_transaction_gas(OwnedDagGasRequest {
-                                    source,
-                                    generation: operation
-                                        .generation()
-                                        .context("PRODUCTION_DAG_GAS_GENERATION_MISSING")?,
-                                    committed_period: self.final_chain.last_block_number()?,
-                                    origin: OwnedDagGasOrigin::Verify {
-                                        scope: &operation,
-                                        cursor_id: step.cursor_id,
-                                        block_hash,
-                                    },
-                                    request: &request,
-                                })?
-                                .context("PRODUCTION_DAG_GAS_VERIFICATION_UNAVAILABLE")?;
-                            (
-                                report.effect_id,
-                                report
-                                    .estimates
-                                    .into_iter()
-                                    .map(|v| (v.hash, v.gas_used))
-                                    .collect(),
-                            )
-                        }
-                        production_application::ApplicationComposition::Historical => {
-                            let report = execution.estimate_dag_transaction_gas(&request)?;
-                            self.runtime
-                                .validate_operation_report(effect_id, report.effect_id)?;
-                            ensure!(
-                                report.succeeded,
-                                "DAG_BLOCK_INGRESS_GAS_FAILED: {}",
-                                report.error_code
-                            );
-                            (
-                                report.effect_id,
-                                report
-                                    .estimates
-                                    .into_iter()
-                                    .map(|v| (v.hash, v.gas_used))
-                                    .collect(),
-                            )
-                        }
-                    };
-                    self.runtime
-                        .validate_operation_report(effect_id, reported_id)?;
-                    ensure!(
-                        estimates.len() == request.transactions.len()
-                            && estimates
-                                .iter()
-                                .zip(&request.transactions)
-                                .all(|((hash, _), input)| *hash == input.hash),
-                        "DAG_BLOCK_INGRESS_GAS_SEQUENCE_MISMATCH"
+            let (mut step, resolved_transactions) = observe_dag_ingress(
+                trace,
+                DagIngressStage::TransactionResolution,
+                || {
+                    let transaction_query =
+                        self.dag_transaction.prepare_verify_block_transactions()?;
+                    let account_nonce_facts =
+                        self.dag_verification_nonce_facts(&operation, &transaction_query)?;
+                    let views = transaction_query.transactions;
+                    let native_payloads = views
+                        .iter()
+                        .filter(|view| view.found && !view.tx_rlp.is_empty())
+                        .map(|view| (H256::from(view.hash), view.tx_rlp.clone()))
+                        .collect::<std::collections::HashMap<_, _>>();
+                    let resolved_transactions = resolve_dag_block_transaction_payloads(
+                        &block.transactions,
+                        &supplied_payloads,
+                        &native_payloads,
                     );
-                    estimated_transactions_weight = estimates
-                        .into_iter()
-                        .try_fold(estimated_transactions_weight, |sum, (_, gas)| {
-                            sum.checked_add(gas)
-                        })
-                        .context("DAG_BLOCK_INGRESS_GAS_OVERFLOW")?;
-                }
-                step = self
-                    .dag_transaction
-                    .report_verify_block_gas(DagVerifyBlockGasReport {
-                        block_gas_estimation: block.gas_estimation,
-                        estimated_transactions_weight,
-                        dag_gas_limit: self.runtime.dag_gas_limit(step.proposal_period),
-                        pbft_gas_limit: self.runtime.pbft_gas_limit(step.proposal_period),
-                    })?;
+                    let step = self.dag_transaction.complete_verify_block_transactions(
+                        DagVerifyBlockTransactionCompletionReport {
+                            cursor_id: transaction_query.cursor_id,
+                            proposal_period: transaction_query.proposal_period,
+                            account_nonce_facts,
+                        },
+                    )?;
+                    Ok((step, resolved_transactions))
+                },
+                |(step, _)| verifier_decision(step),
+            )?;
+            let mut author = None;
+            if !step.complete {
+                (step, author) = observe_dag_ingress(
+                    trace,
+                    DagIngressStage::ProposerAuthorization,
+                    || {
+                        self.dag_transaction
+                            .verify_block_authorization_and_sender(&self.final_chain)
+                    },
+                    |(step, _)| verifier_decision(step),
+                )?;
+            }
+            if !step.complete {
+                step = observe_dag_ingress(
+                    trace,
+                    DagIngressStage::VdfVerification,
+                    || {
+                        let period_hash = self
+                            .dag_transaction
+                            .dag_period_block_hash(step.proposal_period)?;
+                        if !period_hash.found {
+                            bail!("DAG_BLOCK_INGRESS_PROPOSAL_PERIOD_HASH_MISSING");
+                        }
+                        self.dag_transaction
+                            .verify_block_vdf(DagVerifyBlockVdfRequest {
+                                cursor_id: step.cursor_id,
+                                block_rlp: request.block_rlp.clone(),
+                                block_level: block.level,
+                                proposal_period_hash: period_hash.hash,
+                            })
+                    },
+                    verifier_decision,
+                )?;
+            }
+            if !step.complete {
+                step = observe_dag_ingress(
+                    trace,
+                    DagIngressStage::GasChecks,
+                    || {
+                        self.verify_dag_ingress_gas(
+                            &operation,
+                            execution,
+                            &step,
+                            block_hash,
+                            block.gas_estimation,
+                            &resolved_transactions,
+                        )
+                    },
+                    verifier_decision,
+                )?;
             }
             if step.reject_code != 0 {
                 return Ok(DagBlockIngressReport {
@@ -182,85 +168,136 @@ impl ConsensusIngressService {
                     duplicate: false,
                     reject_code: step.reject_code,
                     observe_block: false,
+                    observation: None,
                     gossip_block: false,
                     block_rlp: request.block_rlp,
                 });
             }
-            let prepared = self
-                .dag_transaction
-                .prepare_add_block(DagAddBlockPrepareRequest {
-                    expected_hash: block_hash,
-                    block_rlp: request.block_rlp.clone(),
-                    validate_hash: true,
-                    save: true,
-                    proposed: request.proposed,
-                    transactions: resolved_transactions,
-                })?;
-            if prepared.cursor_id == 0 {
-                let reject_code = if prepared.expired {
-                    crate::dag::DAG_VERIFY_REJECT_EXPIRED_BLOCK
-                } else if !prepared.accepted && !prepared.missing_references.is_empty() {
-                    crate::dag::DAG_VERIFY_REJECT_MISSING_TIP
-                } else if !prepared.accepted {
-                    crate::dag::DAG_VERIFY_REJECT_ADD_BLOCK_METADATA
-                } else {
-                    0
-                };
-                return Ok(DagBlockIngressReport {
-                    block_hash,
-                    block_level: block.level,
-                    accepted: prepared.accepted,
-                    duplicate: prepared.duplicate,
-                    reject_code,
-                    observe_block: false,
-                    gossip_block: false,
-                    block_rlp: request.block_rlp,
-                });
-            }
-            let commit = (|| {
-                let nonces = self.load_operation_account_nonces(
-                    prepared
-                        .account_requests
-                        .iter()
-                        .map(|value| value.sender.0)
-                        .collect(),
-                )?;
-                self.dag_transaction
-                    .complete_add_block(DagAddBlockCompletion {
-                        cursor_id: prepared.cursor_id,
-                        account_nonce_facts: nonces
-                            .into_iter()
-                            .enumerate()
-                            .map(|(input_index, account_nonce)| DagAddBlockAccountNonceFact {
-                                input_index: input_index as u64,
-                                account_nonce,
-                            })
-                            .collect(),
-                    })
-            })();
-            let commit = match commit {
-                Ok(commit) => commit,
-                Err(error) => {
-                    self.dag_transaction.abort_add_block(prepared.cursor_id)?;
-                    return Err(error);
-                }
-            };
-            Ok(DagBlockIngressReport {
-                block_hash,
-                block_level: block.level,
-                accepted: commit.accepted,
-                duplicate: false,
-                reject_code: 0,
-                observe_block: commit.emit_verified,
-                gossip_block: commit.gossip,
-                block_rlp: request.block_rlp,
-            })
+            observe_dag_ingress(
+                trace,
+                DagIngressStage::DurablePublication,
+                || {
+                    self.publish_dag_ingress_block(
+                        request,
+                        block,
+                        block_hash,
+                        author,
+                        resolved_transactions,
+                    )
+                },
+                |report| {
+                    if report.duplicate {
+                        DagIngressDecision::Duplicate
+                    } else if report.accepted {
+                        DagIngressDecision::Committed
+                    } else {
+                        DagIngressDecision::Rejected
+                    }
+                },
+            )
         })();
         if result.is_err() {
             self.dag_transaction
                 .abort_block_verification(initial.cursor_id, block_hash)?;
         }
         result
+    }
+
+    fn publish_dag_ingress_block(
+        &self,
+        request: DagBlockIngressRequest,
+        mut block: rustaxa_types::dag::DagBlock,
+        block_hash: H256,
+        author: Option<ethereum_types::H160>,
+        resolved_transactions: Vec<DagAddBlockTransactionPayload>,
+    ) -> Result<DagBlockIngressReport> {
+        let prepared = self
+            .dag_transaction
+            .prepare_add_block(DagAddBlockPrepareRequest {
+                expected_hash: block_hash,
+                block_rlp: request.block_rlp.clone(),
+                validate_hash: true,
+                save: true,
+                proposed: request.proposed,
+                transactions: resolved_transactions,
+            })?;
+        if prepared.cursor_id == 0 {
+            let reject_code = if prepared.expired {
+                crate::dag::DAG_VERIFY_REJECT_EXPIRED_BLOCK
+            } else if !prepared.accepted && !prepared.missing_references.is_empty() {
+                crate::dag::DAG_VERIFY_REJECT_MISSING_TIP
+            } else if !prepared.accepted {
+                crate::dag::DAG_VERIFY_REJECT_ADD_BLOCK_METADATA
+            } else {
+                0
+            };
+            return Ok(DagBlockIngressReport {
+                block_hash,
+                block_level: block.level,
+                accepted: prepared.accepted,
+                duplicate: prepared.duplicate,
+                reject_code,
+                observe_block: false,
+                observation: None,
+                gossip_block: false,
+                block_rlp: request.block_rlp,
+            });
+        }
+        let commit = (|| {
+            let nonces = self.load_operation_account_nonces(
+                prepared
+                    .account_requests
+                    .iter()
+                    .map(|value| value.sender.0)
+                    .collect(),
+            )?;
+            self.dag_transaction
+                .complete_add_block(DagAddBlockCompletion {
+                    cursor_id: prepared.cursor_id,
+                    account_nonce_facts: nonces
+                        .into_iter()
+                        .enumerate()
+                        .map(|(input_index, account_nonce)| DagAddBlockAccountNonceFact {
+                            input_index: input_index as u64,
+                            account_nonce,
+                        })
+                        .collect(),
+                })
+        })();
+        let commit = match commit {
+            Ok(commit) => commit,
+            Err(error) => {
+                self.dag_transaction.abort_add_block(prepared.cursor_id)?;
+                return Err(error);
+            }
+        };
+        let observation = author.filter(|_| commit.emit_verified).map(|author| {
+            let omitted_tips = block
+                .tips
+                .len()
+                .saturating_sub(DagBlockObservation::TIP_LIMIT);
+            block.tips.truncate(DagBlockObservation::TIP_LIMIT);
+            DagBlockObservation {
+                hash: block_hash.0,
+                level: block.level,
+                author: author.0,
+                pivot: block.pivot.0,
+                tips: block.tips,
+                omitted_tips,
+                transaction_count: block.transactions.len(),
+            }
+        });
+        Ok(DagBlockIngressReport {
+            block_hash,
+            block_level: block.level,
+            accepted: commit.accepted,
+            duplicate: false,
+            reject_code: 0,
+            observe_block: commit.emit_verified,
+            observation,
+            gossip_block: commit.gossip,
+            block_rlp: request.block_rlp,
+        })
     }
 
     fn dag_verification_nonce_facts(
@@ -341,6 +378,14 @@ impl ConsensusIngressService {
                     .unwrap_or_default())
             })
             .collect()
+    }
+}
+
+fn verifier_decision(step: &crate::dag_service::DagVerifyBlockSessionStep) -> DagIngressDecision {
+    if step.reject_code == 0 {
+        DagIngressDecision::Passed
+    } else {
+        DagIngressDecision::Rejected
     }
 }
 

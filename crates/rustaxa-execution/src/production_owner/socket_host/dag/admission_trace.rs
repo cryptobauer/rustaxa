@@ -1,0 +1,58 @@
+//! Records native DAG admission stages for a sampled packet.
+
+use super::*;
+
+use rustaxa_consensus::{DagIngressDecision, DagIngressStage};
+use rustaxa_network::telemetry::PacketCapture;
+
+pub(super) struct DagAdmissionTrace<'a> {
+    capture: &'a mut PacketCapture,
+    admission: usize,
+}
+
+impl DagIngressTrace for DagAdmissionTrace<'_> {
+    fn start(&mut self, stage: DagIngressStage) -> Option<usize> {
+        let label = match stage {
+            DagIngressStage::PacketDecode => "dag_packet_decode",
+            DagIngressStage::SyncTransactionValidation => "dag_sync_transaction_validation",
+            DagIngressStage::SyncTransactionSelection => "dag_sync_transaction_selection",
+            DagIngressStage::BlockDecode => "dag_block_decode",
+            DagIngressStage::Precheck => "dag_precheck",
+            DagIngressStage::TransactionResolution => "dag_transaction_resolution",
+            DagIngressStage::ProposerAuthorization => "dag_proposer_authorization",
+            DagIngressStage::VdfVerification => "dag_vdf_verification",
+            DagIngressStage::GasChecks => "dag_gas_checks",
+            DagIngressStage::DurablePublication => "dag_durable_publication",
+        };
+        self.capture.stage(
+            "dag_admission",
+            label,
+            "started",
+            Instant::now(),
+            Some(self.admission),
+        )
+    }
+
+    fn finish(&mut self, stage: usize, decision: DagIngressDecision) {
+        let label = match decision {
+            DagIngressDecision::Decoded => "decoded",
+            DagIngressDecision::Passed => "passed",
+            DagIngressDecision::Committed => "committed",
+            DagIngressDecision::Duplicate => PacketOutcome::DomainDuplicate.label(),
+            DagIngressDecision::Rejected => PacketOutcome::DomainRejected.label(),
+            DagIngressDecision::Malformed => PacketOutcome::DomainMalformed.label(),
+            DagIngressDecision::HandlerError => PacketOutcome::HandlerError.label(),
+        };
+        self.capture.end_stage(stage, label);
+    }
+}
+
+pub(super) fn dag_admission_trace<'a>(
+    capture: &'a mut Option<Box<PacketCapture>>,
+    admission: Option<usize>,
+    source: &PacketSource,
+) -> Option<DagAdmissionTrace<'a>> {
+    let capture = capture.as_deref_mut()?;
+    let admission = admission?;
+    (capture.packet_id() == source.packet_id).then_some(DagAdmissionTrace { capture, admission })
+}

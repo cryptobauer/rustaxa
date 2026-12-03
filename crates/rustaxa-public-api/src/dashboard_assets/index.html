@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Rustaxa validator dashboard</title>
+  <link rel="stylesheet" href="/dashboard.css">
+  <script src="/dashboard.js" defer></script>
+</head>
+<body>
+  <header class="site-header">
+    <div class="header-inner">
+      <span class="brand"><span aria-hidden="true">◈</span> rustaxa</span>
+      <nav aria-label="Dashboard">
+        <a href="#packets">Packets</a>
+        <a href="#dag">DAG</a>
+        <a href="#activity">Activity</a>
+      </nav>
+      <span id="freshness" class="status" role="status">Waiting for first sample</span>
+    </div>
+  </header>
+  <main>
+    <div class="intro">
+      <p class="eyebrow" id="validator">Validator</p>
+      <h1 id="state">Starting</h1>
+      <p id="state-detail">Waiting for validator observations.</p>
+    </div>
+
+    <section class="panel sync" id="catch-up" aria-labelledby="sync-title" hidden>
+      <div class="section-header">
+        <h2 id="sync-title">Sync progress</h2>
+        <span id="gap-window" class="muted"></span>
+      </div>
+      <div class="sync-values">
+        <div><strong id="gap" class="number"></strong><span>Period gap</span></div>
+        <div><strong id="gap-change" class="number"></strong><span>Change in period gap</span></div>
+      </div>
+      <progress id="sync-progress" hidden></progress>
+      <p id="sync-detail"></p>
+    </section>
+
+    <dl class="panel stats" aria-label="Validator status">
+      <div><dt>Finalized period</dt><dd id="finalized">—</dd><small id="finalized-age"></small></div>
+      <div><dt>Best peer period</dt><dd id="target">—</dd><small id="target-note"></small></div>
+      <div><dt>Ready peers</dt><dd id="peer-count">—</dd></div>
+      <div><dt>Last observed local production</dt><dd id="local-age">—</dd></div>
+    </dl>
+
+    <section class="panel" id="packets" aria-labelledby="packets-title">
+      <div class="section-header">
+        <div>
+          <p class="eyebrow">Network · tarcap</p>
+          <h2 id="packets-title" tabindex="-1">Packet flow</h2>
+        </div>
+        <div class="controls" role="group" aria-label="DAG and packet view controls">
+          <button id="pause" type="button" aria-pressed="false" disabled>Pause views</button>
+          <button id="step" type="button" disabled>Step forward</button>
+        </div>
+      </div>
+      <p id="view-status" class="notice" role="status" hidden></p>
+      <p id="packet-summary" class="subheading">Waiting for a sample.</p>
+      <div id="packet-content" hidden>
+        <div class="filters">
+          <label for="kind">Packet kind<select id="kind"><option value="">All kinds</option></select></label>
+          <label for="version">Capability<select id="version"><option value="">All versions</option></select></label>
+          <label for="priority">Queue priority<select id="priority"><option value="">All priorities</option></select></label>
+          <label for="peer">Source peer · session<select id="peer"><option value="">All sampled sessions</option></select></label>
+        </div>
+        <div class="flow" role="group" aria-labelledby="packet-summary">
+          <div class="flow-headings" aria-hidden="true">
+            <span>Source peer</span><span>Queue priority</span><span>Dispatch / handler</span><span>Outcome</span>
+          </div>
+          <ul id="packet-routes" tabindex="-1" aria-label="Matching packet paths, newest first"></ul>
+          <p id="flow-empty" class="muted" hidden>No packet samples match these filters.</p>
+        </div>
+        <p id="sample-summary" class="subheading samples"></p>
+      </div>
+    </section>
+
+    <section class="panel" id="dag" aria-labelledby="dag-title">
+      <div class="section-header">
+        <div>
+          <h2 id="dag-title">DAG production</h2>
+          <p class="subheading" id="dag-summary">Waiting for a sample.</p>
+        </div>
+      </div>
+      <div id="dag-scroll" class="dag-scroll" hidden>
+        <svg id="dag-graph" tabindex="-1" role="group" aria-label="Observed blocks by DAG level"></svg>
+      </div>
+      <ul id="block-list" tabindex="-1" class="block-list" aria-label="Recent DAG blocks"></ul>
+      <div id="dag-legend" class="legend" hidden>
+        <span><span class="local-mark" aria-hidden="true">◆</span> Local production</span>
+        <span><span class="author-mark" aria-hidden="true">◇</span> Local author</span>
+        <span><span class="remote-mark" aria-hidden="true">●</span> Remote author</span>
+        <span><span aria-hidden="true">━</span> Pivot</span>
+        <span><span aria-hidden="true">┄</span> Tip</span>
+      </div>
+      <div class="inspector" aria-labelledby="block-title">
+        <h3 id="block-title">Block details</h3>
+        <p id="block-detail">Select a block to inspect it.</p>
+        <dl class="facts" id="block-facts" hidden></dl>
+        <div id="references" hidden>
+          <h4>References</h4>
+          <ul id="reference-list" tabindex="-1" class="reference-list"></ul>
+          <p id="reference-omissions" class="muted"></p>
+        </div>
+      </div>
+    </section>
+
+    <section class="panel pbft" aria-labelledby="pbft-title">
+      <div>
+        <h2 id="pbft-title">PBFT activity</h2>
+        <p class="subheading" id="pbft-status">Waiting for a sample.</p>
+      </div>
+      <dl class="pbft-values" id="pbft-values" hidden>
+        <div><dt>Period</dt><dd id="pbft-period"></dd></div>
+        <div><dt>Round</dt><dd id="pbft-round"></dd></div>
+        <div><dt>Step</dt><dd id="pbft-step"></dd></div>
+      </dl>
+    </section>
+
+    <section class="panel" aria-labelledby="counter-title">
+      <h2 id="counter-title">Packet counters</h2>
+      <div id="packet-counters" hidden>
+        <dl class="queue-depth" aria-label="Queue depth by priority">
+          <div><dt>High queue</dt><dd id="queue-high"></dd></div>
+          <div><dt>Medium queue</dt><dd id="queue-medium"></dd></div>
+          <div><dt>Low queue</dt><dd id="queue-low"></dd></div>
+        </dl>
+        <p class="table-note" id="counter-note">Exact counts for all source sessions. Outbound totals count local socket writes independently.</p>
+        <div class="table-scroll" tabindex="0" role="region" aria-label="Packet counters">
+          <table aria-describedby="counter-note">
+            <thead>
+              <tr><th scope="col">Packet</th><th scope="col">Version</th><th scope="col">Priority</th><th scope="col">Received/s</th><th scope="col">Received</th><th scope="col">Admitted</th><th scope="col">Outbound</th><th scope="col">Outcomes</th></tr>
+            </thead>
+            <tbody id="packet-rows"></tbody>
+          </table>
+        </div>
+        <div class="sample-picker">
+          <label for="sample">Recent packet sample<select id="sample" disabled><option value="">Choose a sample</option></select></label>
+          <button id="pin" type="button" disabled>Pin sample</button>
+        </div>
+      </div>
+
+      <div class="inspector" id="packet-inspector" aria-labelledby="handoff-title">
+        <div class="section-header">
+          <h3 id="handoff-title">Packet handoffs</h3>
+          <button id="unpin" type="button" hidden>Clear pin</button>
+        </div>
+        <p id="trace-status">Pin a packet sample to inspect its handoffs.</p>
+        <div id="trace-content" hidden>
+          <dl id="trace-facts" class="facts"></dl>
+          <div class="section-header timeline-caption">
+            <span>Elapsed time from receipt</span>
+            <span id="trace-duration"></span>
+          </div>
+          <div id="waterfall" class="waterfall" role="group" aria-label="Observed handoffs"></div>
+          <dl class="facts stage-detail" id="stage-facts" hidden></dl>
+        </div>
+      </div>
+    </section>
+
+    <section class="panel" id="activity" aria-labelledby="activity-title">
+      <div class="section-header">
+        <h2 id="activity-title">Recent activity</h2>
+        <span id="activity-summary" class="muted">Waiting for a sample.</span>
+      </div>
+      <ul id="activity-list" class="activity-list"></ul>
+    </section>
+
+    <footer id="sample-time">Waiting for first sample</footer>
+  </main>
+</body>
+</html>

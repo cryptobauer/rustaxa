@@ -16,5 +16,7 @@ pub mod host;
 pub mod packet;
 /// Peer registry and session tracking.
 pub mod peers;
+/// Packet measurements for local operator displays.
+pub mod telemetry;
 /// Authenticated TCP sessions and tarcap framing.
 pub mod transport;

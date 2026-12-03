@@ -30,7 +30,7 @@ use super::service::{
     NetworkTransactionPacketContext, NetworkTransactionPacketReport, NetworkVotePacketReport,
 };
 use crate::consensus_application::{
-    ConsensusIngressService, DagBlockIngressRequest, DagSyncIngressRequest,
+    ConsensusIngressService, DagBlockIngressRequest, DagIngressTrace, DagSyncIngressRequest,
     TransactionPacketIngressReport, TransactionPacketIngressRequest,
 };
 use crate::consensus_application_runtime::ConsensusExecutionPort;
@@ -300,17 +300,32 @@ impl ConsensusNetworkApi {
         packet_rlp: &[u8],
         execution: &E,
     ) -> Result<NetworkDagBlockIngressReport> {
-        self.network
-            .ingest_dag_block_packet(context, packet_rlp, |block_rlp, transaction_rlps| {
-                self.ingress.ingest_dag_block_packet(
+        self.ingest_dag_block_packet_observed(context, packet_rlp, execution, &mut None)
+    }
+
+    pub(crate) fn ingest_dag_block_packet_observed<E: ConsensusExecutionPort>(
+        &self,
+        context: NetworkDagBlockIngressContext,
+        packet_rlp: &[u8],
+        execution: &E,
+        trace: &mut Option<&mut dyn DagIngressTrace>,
+    ) -> Result<NetworkDagBlockIngressReport> {
+        self.network.ingest_dag_block_packet_observed(
+            context,
+            packet_rlp,
+            trace,
+            |block_rlp, transaction_rlps, trace| {
+                self.ingress.ingest_dag_block_packet_observed(
                     DagBlockIngressRequest {
                         block_rlp,
                         transaction_rlps,
                         proposed: false,
                     },
                     execution,
+                    trace,
                 )
-            })
+            },
+        )
     }
 
     /// Decodes and admits one DAG-sync bundle with sequential partial commits.
@@ -321,14 +336,32 @@ impl ConsensusNetworkApi {
         execution: &E,
         owner_period: Option<u64>,
     ) -> Result<NetworkDagSyncIngressReport> {
+        self.ingest_dag_sync_packet_observed(
+            context,
+            packet_rlp,
+            execution,
+            owner_period,
+            &mut None,
+        )
+    }
+
+    pub(crate) fn ingest_dag_sync_packet_observed<E: ConsensusExecutionPort>(
+        &self,
+        context: NetworkDagBlockIngressContext,
+        packet_rlp: &[u8],
+        execution: &E,
+        owner_period: Option<u64>,
+        trace: &mut Option<&mut dyn DagIngressTrace>,
+    ) -> Result<NetworkDagSyncIngressReport> {
         let peer_id = context.peer_id;
         let policy = self.ingress.transaction_request(Vec::new())?;
-        self.network.ingest_dag_sync_packet(
+        self.network.ingest_dag_sync_packet_observed(
             context,
             packet_rlp,
             owner_period,
-            |transactions, blocks| {
-                self.ingress.ingest_dag_sync_packet(
+            trace,
+            |transactions, blocks, trace| {
+                self.ingress.ingest_dag_sync_packet_observed(
                     DagSyncIngressRequest {
                         transactions: transactions
                             .into_iter()
@@ -350,6 +383,7 @@ impl ConsensusNetworkApi {
                             .collect(),
                     },
                     execution,
+                    trace,
                 )
             },
         )

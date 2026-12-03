@@ -11,6 +11,7 @@ use bytes::Bytes;
 use crate::{
     events::{NetworkEvent, PacketSource, PacketStore},
     packet::PacketType,
+    telemetry::{PacketCapture, PacketCollector, PacketOutcome, priority},
 };
 
 const SLOTS: usize = 128;
@@ -49,8 +50,20 @@ impl PacketQueue {
         })
     }
 
+    #[cfg(test)]
     pub(super) fn push(&self, source: PacketSource, payload: Bytes) -> Result<()> {
+        self.push_observed(source, payload, None, None)
+    }
+
+    pub(super) fn push_observed(
+        &self,
+        source: PacketSource,
+        payload: Bytes,
+        collector: Option<&PacketCollector>,
+        capture: Option<PacketCapture>,
+    ) -> Result<()> {
         let packet_type = source.packet_type;
+        let version = source.capability_version;
         let index = match packet_type {
             PacketType::StatusPacket => 0,
             PacketType::GetNextVotesSyncPacket => 1,
@@ -62,23 +75,43 @@ impl PacketQueue {
             PacketType::PillarVotePacket | PacketType::PillarVotesBundlePacket => 7,
             _ => 8,
         };
-        let mut packet = self.stores[index].store_owned(source, payload)?;
-        let priority = match u8::from(packet_type) {
-            1..=3 => 0,
-            5..=7 => 1,
-            _ => 2,
+        let mut packet = match self.stores[index].store_owned(source, payload) {
+            Ok(packet) => packet,
+            Err(error) => {
+                if let Some(collector) = collector {
+                    collector.outcome_for(version, packet_type, PacketOutcome::QueueRejected);
+                }
+                if let Some(capture) = capture {
+                    capture.reject(PacketOutcome::QueueRejected);
+                }
+                return Err(error.into());
+            }
         };
+        let priority = priority(packet_type);
+        let mut capture = capture.map(Box::new);
         let mut queues = self.queues.lock().expect("packet scheduler lock");
         queues.last_id = queues
             .last_id
             .checked_add(1)
             .expect("scheduler packet IDs exhausted");
         packet.set_packet_id(queues.last_id);
-        queues.by_priority[priority].push_back(packet);
+        if let Some(capture) = &mut capture {
+            capture.enqueued(queues.last_id);
+        }
+        packet.capture = capture;
+        let queue = &mut queues.by_priority[priority];
+        if let Some(collector) = collector {
+            collector.admitted(packet.source(), queue.len() + 1);
+        }
+        queue.push_back(packet);
         Ok(())
     }
 
-    pub(super) fn pop(&self, ready: impl Fn(&PacketSource) -> bool) -> Option<NetworkEvent> {
+    pub(super) fn pop(
+        &self,
+        collector: Option<&PacketCollector>,
+        ready: impl Fn(&PacketSource) -> bool,
+    ) -> Option<NetworkEvent> {
         let mut queues = self.queues.lock().expect("packet scheduler lock");
         for _ in PRIORITY_BURST {
             let priority = queues.priority;
@@ -87,12 +120,18 @@ impl PacketQueue {
                 .iter()
                 .position(|event| ready(event.source()))
                 .and_then(|position| queue.remove(position));
-            if packet.is_some() {
+            if let Some(mut packet) = packet {
+                if let Some(collector) = collector {
+                    collector.set_depth(priority, queue.len());
+                }
+                if let Some(capture) = &mut packet.capture {
+                    capture.dequeued();
+                }
                 queues.served += 1;
                 if queues.served == PRIORITY_BURST[priority] {
                     queues.next_priority();
                 }
-                return packet;
+                return Some(packet);
             }
             queues.next_priority();
         }

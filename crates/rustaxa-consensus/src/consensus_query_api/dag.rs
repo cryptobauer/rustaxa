@@ -62,17 +62,31 @@ impl ConsensusQueryApi {
     /// or DAG bundle bytes are returned as errors for public adapters to map to
     /// their existing invalid-params behavior.
     pub fn finalized_dag_blocks_by_period(&self, period: u64) -> Result<Vec<DagBlockView>> {
-        let period_data = self.storage.period().data_raw(period)?;
+        let bytes = self.finalized_period_bytes(period)?;
+        Self::decode_finalized_dag_block_window(&bytes, period, usize::MAX)
+            .map(|(blocks, _)| blocks)
+    }
+
+    pub(crate) fn finalized_period_bytes(&self, period: u64) -> Result<Vec<u8>> {
+        self.storage.period().data_raw(period)
+    }
+
+    pub(crate) fn decode_finalized_dag_block_window(
+        period_data: &[u8],
+        period: u64,
+        limit: usize,
+    ) -> Result<(Vec<DagBlockView>, usize)> {
         if period_data.is_empty() {
-            return Ok(Vec::new());
+            return Ok((Vec::new(), 0));
         }
-        let period_rlp = Rlp::new(&period_data);
+        let period_rlp = Rlp::new(period_data);
         finalized_dag_block_views(
             period_rlp
                 .at(DAG_BLOCKS_POS_IN_PERIOD_DATA)
                 .context("CONSENSUS_QUERY_PERIOD_DAG_BUNDLE")?
                 .as_raw(),
             period,
+            limit,
         )
     }
 }
@@ -97,10 +111,14 @@ pub(super) fn finalized_dag_hashes(dag_bundle_rlp: &[u8]) -> Result<Vec<H256>> {
     Ok(out)
 }
 
-fn finalized_dag_block_views(dag_bundle_rlp: &[u8], period: u64) -> Result<Vec<DagBlockView>> {
+fn finalized_dag_block_views(
+    dag_bundle_rlp: &[u8],
+    period: u64,
+    limit: usize,
+) -> Result<(Vec<DagBlockView>, usize)> {
     let bundle = Rlp::new(dag_bundle_rlp);
     if dag_bundle_is_empty(&bundle)? {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), 0));
     }
     anyhow::ensure!(
         bundle.item_count()? == 3,
@@ -109,15 +127,16 @@ fn finalized_dag_block_views(dag_bundle_rlp: &[u8], period: u64) -> Result<Vec<D
     let blocks = FinalizedDagBlockBundleRlp::new(dag_bundle_rlp)
         .canonical_blocks()
         .context("CONSENSUS_QUERY_FINALIZED_DAG_COMPACT_BLOCKS")?;
-    let mut out = Vec::with_capacity(blocks.len());
-    for (position, block) in blocks.enumerate() {
+    let omitted = blocks.len().saturating_sub(limit);
+    let mut out = Vec::with_capacity(blocks.len() - omitted);
+    for (position, block) in blocks.enumerate().skip(omitted) {
         let canonical = block.context("CONSENSUS_QUERY_FINALIZED_DAG_CANONICAL_BLOCK")?;
         out.push(decode_block_view(
             canonical,
             Some((period, position as u32)),
         )?);
     }
-    Ok(out)
+    Ok((out, omitted))
 }
 
 fn decode_block_view(block_rlp: Vec<u8>, finalized: Option<(u64, u32)>) -> Result<DagBlockView> {

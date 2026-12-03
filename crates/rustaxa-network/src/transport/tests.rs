@@ -425,3 +425,21 @@ fn base_protocol_controls_accept_extension_fields() {
         assert_eq!(decode_message(Bytes::from_static(bytes)).unwrap(), expected);
     }
 }
+
+#[test]
+fn local_writer_distinguishes_validation_rejection_from_socket_failure() {
+    let (socket, _receiver) = sockets();
+    let (egress, _) = frame_states();
+    let mut writer = SessionWriter {
+        socket,
+        egress,
+        packet_timeout: Duration::from_secs(1),
+    };
+    let (outcome, result) = writer.send_packet_with_status(PacketType::StatusPacket, &[0xc1]);
+    assert_eq!(outcome, PacketWriteOutcome::Rejected);
+    assert!(result.is_err());
+    writer.close().unwrap();
+    let (outcome, result) = writer.send_packet_with_status(PacketType::StatusPacket, &[0xc0]);
+    assert_eq!(outcome, PacketWriteOutcome::Failed);
+    assert!(result.is_err());
+}
