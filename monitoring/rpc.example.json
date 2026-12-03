@@ -1,0 +1,5 @@
+{
+  "mode": "rpc",
+  "timeout_seconds": 5,
+  "endpoint": {"url": "https://public-rpc.example.invalid/"}
+}

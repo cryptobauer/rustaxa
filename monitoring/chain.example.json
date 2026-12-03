@@ -1,0 +1,8 @@
+{
+  "mode": "chain",
+  "timeout_seconds": 12,
+  "chain_id": "0x1",
+  "genesis_hash": "0x0000000000000000000000000000000000000000000000000000000000000000",
+  "validator": {"url": "http://validator-rpc.example.invalid:7777/"},
+  "reference": {"url": "https://independent-reference.example.invalid/"}
+}

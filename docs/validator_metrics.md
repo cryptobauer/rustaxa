@@ -131,3 +131,12 @@ curl --connect-timeout 2 --max-time 5 --fail-with-body --silent --show-error \
 ```
 
 Check for a JSON-RPC `result` that contains the block number. A successful reply increments `rustaxa_api_requests_total{service="rpc",transport="http",outcome="success"}`. A client timeout alone does not establish whether the server started or finished the request. Use the separate scrape to check.
+
+## Deployment monitoring
+
+Use the [deployment monitoring configuration and runbook](../monitoring/README.md)
+to compare finalized Ethereum hashes with an independent reference, probe the
+public RPC path from a client network, and match the data directory to its
+host filesystem and block device. The Prometheus rules use a common
+`validator,network` label pair to correlate these checks with validator
+request and commit metrics.
