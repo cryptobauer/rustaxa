@@ -5,10 +5,12 @@ use std::time::Duration;
 
 use alloy_primitives::B512;
 use bytes::BytesMut;
+use proptest::prelude::*;
 use reth_ecies::algorithm::ECIES;
 
 use super::framing::{
-    SINGLE_FRAME, read_body, read_header, read_packet, write_frame, write_packet,
+    COMPRESSION_THRESHOLD, SINGLE_FRAME, read_body, read_header, read_packet, write_frame,
+    write_packet,
 };
 use super::*;
 
@@ -257,6 +259,88 @@ fn reader_rejects_corrupted_frame_body() {
     wire[ECIES::header_len()] ^= 1;
     let error = read_packet(&mut Cursor::new(wire), &mut reader).unwrap_err();
     assert!(error.to_string().contains("verify frame body"));
+}
+
+fn packet_round_trip(payload: &[u8]) -> (Bytes, FrameStats, FrameStats) {
+    let (mut writer, mut reader) = frame_states();
+    let mut wire = Vec::new();
+    let sent = write_packet(&mut wire, &mut writer, CAPABILITY_OFFSET, payload).unwrap();
+    let mut wire = Cursor::new(wire);
+    let (packet, received) = read_packet(&mut wire, &mut reader).unwrap();
+    assert_eq!(wire.position() as usize, wire.get_ref().len());
+    (packet, sent, received)
+}
+
+const PROPERTY_PAYLOAD_LIMIT: usize = 4 * 1024;
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(64))]
+
+    #[test]
+    fn bounded_payload_round_trips(
+        data in prop::collection::vec(any::<u8>(), 0..=PROPERTY_PAYLOAD_LIMIT - 3),
+    ) {
+        // The RLP byte string prefix uses at most three bytes for these inputs.
+        let payload = rlp::encode(&data.as_slice());
+        prop_assert!(payload.len() <= PROPERTY_PAYLOAD_LIMIT);
+        let (packet, sent, received) = packet_round_trip(&payload);
+        prop_assert_eq!(packet.split_first(), Some((&CAPABILITY_OFFSET, payload.as_ref())));
+        prop_assert_eq!(sent, received);
+        prop_assert_eq!(sent.frames, 1);
+    }
+}
+
+fn check_packet_size(payload_len: usize, rlp_prefix_len: usize, expected: FrameStats) {
+    let data = vec![0x42; payload_len - rlp_prefix_len];
+    let payload = rlp::encode(&data.as_slice());
+    assert_eq!(payload.len(), payload_len);
+    let (packet, sent, received) = packet_round_trip(&payload);
+    assert!(
+        packet.split_first() == Some((&CAPABILITY_OFFSET, payload.as_ref())),
+        "packet bytes changed at payload length {payload_len}"
+    );
+    assert_eq!(sent, expected, "payload length {payload_len}");
+    assert_eq!(received, expected, "payload length {payload_len}");
+}
+
+#[test]
+fn compression_starts_at_threshold_including_message_id() {
+    check_packet_size(
+        COMPRESSION_THRESHOLD - 2,
+        3,
+        FrameStats {
+            frames: 1,
+            compressed: 0,
+        },
+    );
+    check_packet_size(
+        COMPRESSION_THRESHOLD - 1,
+        3,
+        FrameStats {
+            frames: 1,
+            compressed: 1,
+        },
+    );
+}
+
+#[test]
+fn fragmentation_boundary_round_trips() {
+    check_packet_size(
+        FRAME_LIMIT - 2,
+        4,
+        FrameStats {
+            frames: 1,
+            compressed: 1,
+        },
+    );
+    check_packet_size(
+        FRAME_LIMIT,
+        4,
+        FrameStats {
+            frames: 2,
+            compressed: 1,
+        },
+    );
 }
 
 #[test]
