@@ -282,6 +282,36 @@ fn standard(run: &Run, node: &Path, label: &str) -> Result<Observation> {
     observe(run, node, label, "data", &["wallet.json"], &[], false)
 }
 
+#[derive(Debug)]
+enum Refusal {
+    Message(&'static str),
+    CorruptStoreOnRestore,
+}
+
+impl From<&'static str> for Refusal {
+    fn from(message: &'static str) -> Self {
+        Self::Message(message)
+    }
+}
+
+impl Refusal {
+    fn matches(&self, output: &str) -> bool {
+        match self {
+            Self::Message(message) => output.to_lowercase().contains(&message.to_lowercase()),
+            Self::CorruptStoreOnRestore => output
+                .lines()
+                .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+                .any(|record| {
+                    record["target"] == "rustaxa::storage"
+                        && record["level"] == "ERROR"
+                        && record["fields"]["event"] == "storage_operation_failed"
+                        && record["fields"]["operation"] == "restore"
+                        && record["fields"]["error_class"] == "corrupt"
+                }),
+        }
+    }
+}
+
 fn refused(
     run: &Run,
     node: &Path,
@@ -289,24 +319,22 @@ fn refused(
     data: &str,
     wallets: &[&str],
     extra: &[&str],
-    diagnostic: &str,
+    expected: impl Into<Refusal>,
 ) -> Result<()> {
+    let expected = expected.into();
     let before = inputs(node, wallets)?;
     let mut process = launch(run, node, label, data, wallets, extra)?;
     let status = process.wait(Duration::from_secs(30))?;
     ensure!(
-        !status.success()
-            && process
-                .output()?
-                .to_lowercase()
-                .contains(&diagnostic.to_lowercase()),
-        "expected {diagnostic}; see {}",
+        status.code().is_some_and(|code| code != 0) && expected.matches(&process.output()?),
+        "{label}: expected {expected:?}, got {status}; see {}",
         process.log.display()
     );
     ensure!(
         inputs(node, wallets)? == before,
         "{label} changed operator inputs"
     );
+    println!("{label}: refused startup and preserved operator inputs");
     Ok(())
 }
 
@@ -484,14 +512,11 @@ pub fn restart(run: &Run) -> Result<()> {
         &[],
         "PRODUCTION_CONCRETE_PATH_MISSING",
     )?;
-    for (label, diagnostic) in [
-        (
-            "foreign-genesis",
-            "concrete lifecycle chain identity mismatch",
-        ),
+    for (label, expected) in [
+        ("foreign-genesis", Refusal::CorruptStoreOnRestore),
         (
             "invalid-signature",
-            "PRODUCTION_SELECTED_GENESIS_SIGNATURE_INVALID",
+            Refusal::Message("PRODUCTION_SELECTED_GENESIS_SIGNATURE_INVALID"),
         ),
     ] {
         let node = run.seeded_node(label)?;
@@ -510,7 +535,7 @@ pub fn restart(run: &Run) -> Result<()> {
             genesis["dag_genesis_block"]["sig"] = json!("00".repeat(65));
         }
         write_json(&file, &genesis)?;
-        refused(run, &node, label, "data", &["wallet.json"], &[], diagnostic)?;
+        refused(run, &node, label, "data", &["wallet.json"], &[], expected)?;
     }
     Ok(())
 }

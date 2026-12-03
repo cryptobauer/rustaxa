@@ -101,7 +101,11 @@ fn inspection_rejects_foreign_chain_and_missing_or_corrupt_metadata() {
     .unwrap();
     drop(lifecycle);
 
-    assert!(ConcreteStateLifecycle::inspect_existing(&missing.0, [0x32; 32]).is_err());
+    assert!(matches!(
+        ConcreteStateLifecycle::inspect_existing(&missing.0, [0x32; 32]),
+        Err(ConcreteReadError::Corrupt(reason))
+            if reason == "concrete lifecycle chain identity mismatch"
+    ));
     mutate_default(&missing.0, PROVENANCE_KEY, None);
     assert!(ConcreteStateLifecycle::inspect_existing(&missing.0, chain_id).is_err());
 
