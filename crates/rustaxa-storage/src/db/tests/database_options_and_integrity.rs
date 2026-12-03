@@ -164,3 +164,46 @@ fn prune_accepts_both_historical_period_layouts() -> Result<()> {
     fs::remove_dir_all(path)?;
     Ok(())
 }
+
+#[test]
+fn descriptor_comparator_releases_after_close_and_failed_open() -> Result<()> {
+    use std::sync::atomic::AtomicUsize;
+
+    use rocksdb::{ColumnFamilyDescriptor, DB};
+
+    struct DropCount(Arc<AtomicUsize>);
+
+    impl Drop for DropCount {
+        fn drop(&mut self) {
+            self.0.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    let dir = tempfile::tempdir()?;
+    let drops = Arc::new(AtomicUsize::new(0));
+    let descriptor = || {
+        let count = DropCount(drops.clone());
+        let mut descriptor = ColumnFamilyDescriptor::new("ordered", Options::default());
+        descriptor.set_comparator("test.ordered", move |left, right| {
+            let _keep_alive = &count;
+            left.cmp(right)
+        });
+        descriptor
+    };
+    let mut options = Options::default();
+    options.create_if_missing(true);
+    options.create_missing_column_families(true);
+    let db = DB::open_cf_descriptors(&options, dir.path(), [descriptor()])?;
+    let family = db.cf_handle("ordered").unwrap();
+    db.put_cf(&family, b"b", b"2")?;
+    db.put_cf(&family, b"a", b"1")?;
+    assert_eq!(drops.load(Ordering::Relaxed), 0);
+    drop(db);
+    assert_eq!(drops.load(Ordering::Relaxed), 1);
+
+    options.create_missing_column_families(false);
+    let missing = ColumnFamilyDescriptor::new("missing", Options::default());
+    assert!(DB::open_cf_descriptors(&options, dir.path(), [descriptor(), missing]).is_err());
+    assert_eq!(drops.load(Ordering::Relaxed), 2);
+    Ok(())
+}

@@ -1,7 +1,7 @@
 [workspace]
 members = ["crates/*"]
 default-members = ["crates/rustaxad"]
-exclude = ["vendor/reth-ecies"]
+exclude = ["vendor/reth-ecies", "vendor/rocksdb"]
 resolver = "3"
 
 [workspace.package]
@@ -36,7 +36,7 @@ num-bigint = "0.4.6"
 reth-ecies = { version = "=1.8.3", path = "vendor/reth-ecies" }
 revm = { git = "https://github.com/bluealloy/revm.git", rev = "6014612c86f3690e4e9173a8c4deade396af398d", default-features = false, features = ["std"] }
 rlp = "0.6.1"
-rocksdb = { version = "0.24.0", default-features = false, features = ["lz4"] }
+rocksdb = { version = "=0.24.0", path = "vendor/rocksdb", default-features = false, features = ["lz4"] }
 rug = { version = "1.27.0", default-features = false }
 rustaxa-arena = { version = "0.1.0", path = "crates/rustaxa-arena" }
 rustaxa-config = { path = "crates/rustaxa-config" }

@@ -78,8 +78,6 @@ pub enum Column {
     RoundsCountDynamicLambda,
 }
 
-type ComparatorFn = Box<dyn Fn(&[u8], &[u8]) -> Ordering>;
-
 impl Column {
     /// Returns the column family name.
     pub fn name(&self) -> &'static str {
@@ -249,27 +247,25 @@ impl Column {
 
     /// Creates a ColumnFamilyDescriptor for this column.
     pub fn descriptor(&self, opts: &rocksdb::Options) -> rocksdb::ColumnFamilyDescriptor {
-        let mut opts = opts.clone();
+        let mut descriptor = rocksdb::ColumnFamilyDescriptor::new(self.name(), opts.clone());
         if self.uses_uint64_comparator() {
-            opts.set_comparator("taraxa.UintComparator", Self::uint64_comparator());
+            descriptor.set_comparator("taraxa.UintComparator", Self::compare_uint64_keys);
         }
-        rocksdb::ColumnFamilyDescriptor::new(self.name(), opts)
+        descriptor
     }
 
     /// Returns a comparator for uint64-based keys, matching C++ UintComparator<u64> behavior.
     /// C++ implementation uses `memcpy` to interpret bytes, which results in Little Endian
     /// interpretation on x64/ARM64. To match this sort order, we must decode as LE.
-    fn uint64_comparator() -> ComparatorFn {
-        Box::new(|a, b| {
-            // Place malformed keys before numeric keys so a damaged database
-            // still has a total order when RocksDB invokes this callback.
-            match (a.try_into(), b.try_into()) {
-                (Ok(a), Ok(b)) => u64::from_le_bytes(a).cmp(&u64::from_le_bytes(b)),
-                (Err(_), Ok(_)) => Ordering::Less,
-                (Ok(_), Err(_)) => Ordering::Greater,
-                (Err(_), Err(_)) => a.cmp(b),
-            }
-        })
+    fn compare_uint64_keys(a: &[u8], b: &[u8]) -> Ordering {
+        // Place malformed keys before numeric keys so a damaged database
+        // still has a total order when RocksDB invokes this callback.
+        match (a.try_into(), b.try_into()) {
+            (Ok(a), Ok(b)) => u64::from_le_bytes(a).cmp(&u64::from_le_bytes(b)),
+            (Err(_), Ok(_)) => Ordering::Less,
+            (Ok(_), Err(_)) => Ordering::Greater,
+            (Err(_), Err(_)) => a.cmp(b),
+        }
     }
 }
 
@@ -373,7 +369,7 @@ mod tests {
 
     #[test]
     fn test_uint64_comparator_orders_little_endian_keys_numerically() {
-        let comparator = Column::uint64_comparator();
+        let comparator = Column::compare_uint64_keys;
         let lower = 255u64.to_le_bytes();
         let higher = 256u64.to_le_bytes();
 
