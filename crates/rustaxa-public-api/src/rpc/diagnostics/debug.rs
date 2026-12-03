@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 
 use super::super::account::parameters::number;
 use super::super::block::format_receipt_with_transaction;
-use super::super::taraxa::dag_block_json;
+use super::super::chain::dag_block_json;
 use super::super::{Dispatcher, Error, ParameterType};
 use super::{internal, invalid_params};
 

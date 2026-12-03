@@ -1,4 +1,4 @@
-//! Standalone Taraxa UDP discovery service.
+//! Standalone Rustaxa UDP discovery service.
 //!
 //! The executable loads one persistent identity, selects the chain's seed
 //! peers, and polls a bounded discovery table on one UDP socket.
@@ -30,7 +30,7 @@ fn main() -> ExitCode {
     match execute(options) {
         Ok(status) => status,
         Err(error) => {
-            eprintln!("taraxa-bootnode: {error:#}");
+            eprintln!("rustaxa-bootnode: {error:#}");
             ExitCode::FAILURE
         }
     }
@@ -71,11 +71,11 @@ fn execute(options: Options) -> Result<ExitCode> {
 /// release and Git metadata. Direct Cargo builds use the package version.
 fn print_version() -> Result<()> {
     let version = json!({
-        "version": option_env!("TARAXA_BOOTNODE_VERSION").unwrap_or(env!("CARGO_PKG_VERSION")),
-        "git_branch": option_env!("TARAXA_BOOTNODE_GIT_BRANCH").unwrap_or_default(),
-        "git_commit_hash": option_env!("TARAXA_BOOTNODE_GIT_COMMIT_HASH").unwrap_or_default(),
-        "git_commit_date": option_env!("TARAXA_BOOTNODE_GIT_COMMIT_DATE").unwrap_or_default(),
-        "git_description": option_env!("TARAXA_BOOTNODE_GIT_DESCRIPTION").unwrap_or_default(),
+        "version": option_env!("RUSTAXA_BOOTNODE_VERSION").unwrap_or(env!("CARGO_PKG_VERSION")),
+        "git_branch": option_env!("RUSTAXA_BOOTNODE_GIT_BRANCH").unwrap_or_default(),
+        "git_commit_hash": option_env!("RUSTAXA_BOOTNODE_GIT_COMMIT_HASH").unwrap_or_default(),
+        "git_commit_date": option_env!("RUSTAXA_BOOTNODE_GIT_COMMIT_DATE").unwrap_or_default(),
+        "git_description": option_env!("RUSTAXA_BOOTNODE_GIT_DESCRIPTION").unwrap_or_default(),
     });
     let mut output = io::stdout().lock();
     serde_json::to_writer_pretty(&mut output, &version)?;

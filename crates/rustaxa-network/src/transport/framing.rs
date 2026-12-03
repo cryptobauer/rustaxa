@@ -1,4 +1,4 @@
-//! Authenticated Taraxa frame metadata, raw LZ4 blocks, and packet assembly.
+//! Authenticated frame metadata, raw LZ4 blocks, and packet assembly.
 
 use std::io::{Read, Write};
 

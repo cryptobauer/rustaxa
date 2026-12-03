@@ -238,7 +238,7 @@ impl TryFrom<LegacyBlockHeaderRlpInput<'_>> for LegacyBlockHeaderRlp {
     }
 }
 
-// Ethereum hashes fifteen fields. The public Taraxa header also contains this hash and the reward.
+// Ethereum hashes fifteen fields. The public header also contains this hash and the reward.
 fn ethereum_header_hash_input(header: &FinalChainBlockHeader) -> RlpStream {
     let empty_uncles_hash = H256::from(EMPTY_UNCLES_HASH);
     let zero_hash = H256::zero();

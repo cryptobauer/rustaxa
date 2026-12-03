@@ -249,7 +249,7 @@ fn bounded_falcon_frames_keep_value_for_invalid_success_and_revert_it_on_parent_
                     &block(),
                     &transaction(false),
                     RULES,
-                    profile(CorrectionStage::BoundedFalconAbi, TaraxaPhase::Cacti),
+                    profile(CorrectionStage::BoundedFalconAbi, InstructionPhase::Cacti),
                 )
                 .unwrap();
                 let TransactionExecutionResult::Executed(result) = result else {
@@ -298,7 +298,7 @@ fn bounded_falcon_frames_keep_value_for_invalid_success_and_revert_it_on_parent_
 
 #[test]
 fn bounded_falcon_preserves_phase_selection_and_prior_corrected_arithmetic() {
-    for phase in [TaraxaPhase::Californicum, TaraxaPhase::Ficus] {
+    for phase in [InstructionPhase::Californicum, InstructionPhase::Ficus] {
         let mut journal = ExecutionJournal::new_with_correction_stage(
             Reader::funded(),
             CorrectionStage::BoundedFalconAbi,
@@ -326,7 +326,7 @@ fn bounded_falcon_preserves_phase_selection_and_prior_corrected_arithmetic() {
     let mut journal =
         ExecutionJournal::new_with_correction_stage(reader, CorrectionStage::BoundedFalconAbi);
     assert_eq!(
-        execute(&mut journal, &transaction(false), TaraxaPhase::Cacti).status,
+        execute(&mut journal, &transaction(false), InstructionPhase::Cacti).status,
         CodeExecutionStatus::Failure(CodeExecutionError::GasUintOverflow)
     );
 }

@@ -86,7 +86,7 @@ fn owner_registry_routes_slashing_by_period_with_ordinary_account_semantics() {
                 &block(),
                 &transaction(slash, ExecutionValue::new(BigUint::from(value))),
                 EnvelopeRules { cornus: true },
-                TaraxaProfile::new(false),
+                ExecutionProfile::new(false),
             )
             .unwrap();
             let TransactionExecutionResult::Executed(result) = result else {

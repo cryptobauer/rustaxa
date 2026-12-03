@@ -23,7 +23,7 @@ fn native_failure_keeps_returndata_without_copying_output_memory() {
         &block(),
         &transaction(PARENT, ExecutionValue::default()),
         EnvelopeRules { cornus: true },
-        TaraxaProfile::new(false),
+        ExecutionProfile::new(false),
     )
     .unwrap();
     let TransactionExecutionResult::Executed(result) = result else {
@@ -57,7 +57,7 @@ fn native_failure_keeps_returndata_without_copying_output_memory() {
         &block(),
         &transaction(PARENT, ExecutionValue::default()),
         EnvelopeRules { cornus: true },
-        TaraxaProfile::new(false),
+        ExecutionProfile::new(false),
     )
     .unwrap();
     let TransactionExecutionResult::Executed(result) = result else {
@@ -86,7 +86,7 @@ fn consensus_classifier_must_be_a_subset_of_all_native_addresses() {
             &block(),
             &transaction(PARENT, ExecutionValue::default()),
             EnvelopeRules { cornus: true },
-            TaraxaProfile::new(false),
+            ExecutionProfile::new(false),
         ),
         Err(ExecutionDriverError::NativeClassifierMismatch { address: NATIVE })
     );
@@ -109,7 +109,7 @@ fn sequence_survives_outer_revert_but_not_funds_rejection() {
         &block(),
         &transaction(PARENT, ExecutionValue::default()),
         EnvelopeRules { cornus: true },
-        TaraxaProfile::new(false),
+        ExecutionProfile::new(false),
     )
     .unwrap();
     assert!(matches!(
@@ -130,7 +130,7 @@ fn sequence_survives_outer_revert_but_not_funds_rejection() {
         &block(),
         &transaction(PARENT, ExecutionValue::default()),
         EnvelopeRules { cornus: true },
-        TaraxaProfile::new(false),
+        ExecutionProfile::new(false),
     )
     .unwrap();
     assert!(matches!(
@@ -196,7 +196,7 @@ fn depth_rejection_does_not_allocate_a_native_sequence() {
         &block,
         &transaction,
         EnvelopeRules { cornus: true },
-        TaraxaProfile::new(false),
+        ExecutionProfile::new(false),
     )
     .unwrap();
     assert!(matches!(
@@ -230,7 +230,7 @@ fn direct_native_failure_settles_exact_output_gas_and_depth_zero() {
         &block(),
         &transaction(NATIVE, ExecutionValue::default()),
         EnvelopeRules { cornus: true },
-        TaraxaProfile::new(false),
+        ExecutionProfile::new(false),
     )
     .unwrap();
     let TransactionExecutionResult::Executed(result) = result else {
@@ -261,7 +261,7 @@ fn native_quote_out_of_gas_consumes_sequence_and_returns_all_supplied_gas() {
         &block(),
         &transaction(NATIVE, ExecutionValue::default()),
         EnvelopeRules { cornus: true },
-        TaraxaProfile::new(false),
+        ExecutionProfile::new(false),
     )
     .unwrap();
     let TransactionExecutionResult::Executed(result) = result else {
@@ -295,7 +295,7 @@ fn native_delegatecall_keeps_code_state_caller_and_full_value_distinct() {
         &block(),
         &transaction(PARENT, value.clone()),
         EnvelopeRules { cornus: true },
-        TaraxaProfile::new(false),
+        ExecutionProfile::new(false),
     )
     .unwrap();
     assert!(matches!(
@@ -332,7 +332,7 @@ fn unsupported_native_subset_and_wrong_period_fail_without_allocation() {
             &block(),
             &transaction(NATIVE, ExecutionValue::default()),
             EnvelopeRules { cornus: true },
-            TaraxaProfile::new(false),
+            ExecutionProfile::new(false),
         ),
         Err(ExecutionDriverError::NativeCallUnavailable { address: NATIVE })
     );
@@ -350,7 +350,7 @@ fn unsupported_native_subset_and_wrong_period_fail_without_allocation() {
             &block(),
             &transaction(NATIVE, ExecutionValue::default()),
             EnvelopeRules { cornus: true },
-            TaraxaProfile::new(false),
+            ExecutionProfile::new(false),
         ),
         Err(ExecutionDriverError::NativeSequencePeriod {
             expected: FinalChainBlockNumber::new(6),
@@ -390,7 +390,7 @@ fn create_initcode_can_use_the_explicit_native_port() {
         &block(),
         &transaction,
         EnvelopeRules { cornus: true },
-        TaraxaProfile::new(false),
+        ExecutionProfile::new(false),
     )
     .unwrap();
     assert!(matches!(
@@ -440,7 +440,7 @@ fn nested_native_trace_reports_missing_code() {
         &[],
         &[transaction(PARENT, ExecutionValue::default())],
         EnvelopeRules { cornus: true },
-        TaraxaProfile::new(false),
+        ExecutionProfile::new(false),
         HistoricalTraceFormat::OpenEthereum {
             trace: true,
             vm_trace: false,

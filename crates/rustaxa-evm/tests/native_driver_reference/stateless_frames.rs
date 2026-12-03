@@ -34,7 +34,7 @@ fn p256_routing_requires_cacti_and_rejects_consensus_overlap() {
             &block(),
             &transaction(target, ExecutionValue::default()),
             EnvelopeRules { cornus: true },
-            TaraxaProfile::new(cacti),
+            ExecutionProfile::new(cacti),
         );
         if let Some(expected) = expected {
             assert_eq!(result, Err(expected));
@@ -92,7 +92,7 @@ fn nested_p256_executes_each_call_kind_without_consensus_dispatch() {
             &block(),
             &transaction(PARENT, ExecutionValue::default()),
             EnvelopeRules { cornus: true },
-            TaraxaProfile::new(true),
+            ExecutionProfile::new(true),
         )
         .unwrap();
         let TransactionExecutionResult::Executed(result) = result else {
@@ -136,7 +136,7 @@ fn stateless_quote_underfunding_reverts_value_and_retains_action_gas() {
         &block(),
         &tx,
         EnvelopeRules { cornus: true },
-        TaraxaProfile::new(false),
+        ExecutionProfile::new(false),
     )
     .unwrap();
     let TransactionExecutionResult::Executed(result) = result else {
@@ -200,7 +200,7 @@ fn interleaved_stateless_calls_leave_consensus_sequence_contiguous_after_revert(
             &block(),
             &transaction(PARENT, ExecutionValue::default()),
             EnvelopeRules { cornus: true },
-            TaraxaProfile::new(false),
+            ExecutionProfile::new(false),
         )
         .unwrap();
         let TransactionExecutionResult::Executed(result) = result else {
@@ -256,7 +256,7 @@ fn stateless_overlap_is_rejected_and_default_entrypoint_stays_unavailable() {
             &block(),
             &transaction(target, ExecutionValue::default()),
             EnvelopeRules { cornus: true },
-            TaraxaProfile::new(false)
+            ExecutionProfile::new(false)
         ),
         Err(ExecutionDriverError::NativeClassifierOverlap { address: target })
     );
@@ -271,7 +271,7 @@ fn stateless_overlap_is_rejected_and_default_entrypoint_stays_unavailable() {
             &block(),
             &transaction(target, ExecutionValue::default()),
             EnvelopeRules { cornus: true },
-            TaraxaProfile::new(false)
+            ExecutionProfile::new(false)
         ),
         Err(ExecutionDriverError::NativeCallUnavailable { address: target })
     );
@@ -300,7 +300,7 @@ fn stateless_calls_from_create_initcode_install_the_returned_code() {
         &block(),
         &tx,
         EnvelopeRules { cornus: true },
-        TaraxaProfile::new(false),
+        ExecutionProfile::new(false),
     )
     .unwrap();
     let TransactionExecutionResult::Executed(result) = result else {
@@ -333,7 +333,7 @@ fn stateless_funds_rejection_does_not_touch_callee_or_consensus_sequence() {
         &block(),
         &transaction(PARENT, ExecutionValue::default()),
         EnvelopeRules { cornus: true },
-        TaraxaProfile::new(false),
+        ExecutionProfile::new(false),
     )
     .unwrap();
     let TransactionExecutionResult::Executed(result) = result else {
@@ -368,7 +368,7 @@ fn blake_activation_remains_owned_by_the_supplied_classifier() {
         &block(),
         &transaction(target, ExecutionValue::default()),
         EnvelopeRules { cornus: true },
-        TaraxaProfile::new(false),
+        ExecutionProfile::new(false),
     )
     .unwrap();
     let TransactionExecutionResult::Executed(result) = result else {

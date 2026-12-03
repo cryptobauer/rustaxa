@@ -4,7 +4,7 @@ use anyhow::{Context, Result, ensure};
 use std::ffi::{CStr, OsStr};
 use std::mem::MaybeUninit;
 use std::os::unix::ffi::OsStrExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// Resolve the account independently of the environment of a service or container.
 pub(super) fn default_data_dir() -> Result<PathBuf> {
@@ -43,6 +43,41 @@ pub(super) fn default_data_dir() -> Result<PathBuf> {
         };
         let home = PathBuf::from(OsStr::from_bytes(home.to_bytes()));
         ensure!(home.is_absolute(), "passwd home must be an absolute path");
-        return Ok(home.join(".taraxa/data"));
+        return Ok(default_data_dir_in(&home));
+    }
+}
+
+fn default_data_dir_in(home: &Path) -> PathBuf {
+    let directory = home.join(".rustaxa");
+    let legacy = home.join(".taraxa");
+    // A bootnode key can make the new directory exist before validator files move.
+    let has_validator_files = |base: &Path| {
+        ["config.toml", "genesis.json", "wallet.json", "data"]
+            .iter()
+            .any(|name| base.join(name).exists())
+    };
+    if !has_validator_files(&directory) && has_validator_files(&legacy) {
+        return legacy.join("data");
+    }
+    directory.join("data")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::default_data_dir_in;
+    use std::fs;
+
+    #[test]
+    fn uses_legacy_install_when_the_new_directory_is_absent() {
+        let home = tempfile::tempdir().unwrap();
+        let legacy = home.path().join(".taraxa/data");
+        let current = home.path().join(".rustaxa/data");
+        assert_eq!(default_data_dir_in(home.path()), current);
+        fs::create_dir_all(current.parent().unwrap()).unwrap();
+        fs::write(home.path().join(".rustaxa/rustaxa-bootnode.key"), []).unwrap();
+        fs::create_dir_all(&legacy).unwrap();
+        assert_eq!(default_data_dir_in(home.path()), legacy);
+        fs::create_dir_all(&current).unwrap();
+        assert_eq!(default_data_dir_in(home.path()), current);
     }
 }

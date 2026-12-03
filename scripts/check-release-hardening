@@ -116,7 +116,7 @@ def main():
 
     try:
         validator = build_binary("rustaxad", "rustaxad") if args.build else args.validator
-        bootnode = build_binary("rustaxa-bootnode", "taraxa-bootnode") if args.build else args.bootnode
+        bootnode = build_binary("rustaxa-bootnode", "rustaxa-bootnode") if args.build else args.bootnode
         validator_ok = check_binary(readelf, "Validator", validator)
         bootnode_ok = check_binary(readelf, "Bootnode", bootnode)
     except subprocess.CalledProcessError as error:

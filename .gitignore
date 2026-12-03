@@ -23,9 +23,6 @@ local
 clang-format
 clang-tidy
 
-# cmake generated header with version of taraxad
-libraries/config/include/config/version.hpp
-
 # cmake generated header with configs
 libraries/cli/include/cli/configs.hpp
 

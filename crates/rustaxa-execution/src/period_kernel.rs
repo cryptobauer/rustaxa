@@ -10,7 +10,7 @@ use rustaxa_evm::{
     input::{LegacyInputKind, decode_legacy_input},
     journal::{ExecutionJournal, JournalAccountOperation, JournalWritePlan},
     native::NativeAdapterError,
-    profile::{CorrectionStage, TaraxaProfile},
+    profile::{CorrectionStage, ExecutionProfile},
 };
 use rustaxa_storage::{
     ConcreteAccountMutation, ConcreteCodeInsertion, ConcreteObserverPhaseDelta,
@@ -119,7 +119,7 @@ pub(super) fn execute_transaction_stream<'a>(
     concrete: &mut impl PeriodState,
     native: &mut impl NativeExecutionPort,
     block: &ExecutionBlockContext,
-    profile: TaraxaProfile,
+    profile: ExecutionProfile,
     cornus: bool,
     credit_fees: bool,
     transactions: impl IntoIterator<Item = (&'a [u8], LegacyInputKind)>,

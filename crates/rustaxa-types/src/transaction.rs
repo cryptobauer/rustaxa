@@ -21,14 +21,14 @@ const TX_GAS_CONTRACT_CREATION: u64 = 53_000;
 const TX_DATA_ZERO_GAS: u64 = 4;
 const TX_DATA_NON_ZERO_GAS: u64 = 68;
 
-/// Taraxa system account used by C++ `SystemTransaction`.
-pub const TARAXA_SYSTEM_ACCOUNT: [u8; 20] = *b"\0TaraxaSystemAccount";
+/// System account used by C++ `SystemTransaction`.
+pub const SYSTEM_ACCOUNT: [u8; 20] = *b"\0TaraxaSystemAccount";
 
 /// Fully inspected legacy transaction envelope.
 ///
 /// `sender` is `None` when a regular signed transaction cannot recover a valid
 /// signer. System transactions use [`LegacyTransactionEnvelope::decode_system`]
-/// to assign the fixed Taraxa system account without ECDSA recovery.
+/// to assign the fixed system account without ECDSA recovery.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct LegacyTransactionEnvelope {
     /// Canonical RLP bytes passed by the caller.
@@ -149,7 +149,7 @@ impl LegacyTransactionEnvelope {
         decode_legacy_transaction(Cow::Owned(rlp_bytes), SenderMode::Recover)
     }
 
-    /// Decodes a legacy system transaction and assigns the Taraxa system sender.
+    /// Decodes a legacy system transaction and assigns the system sender.
     ///
     /// Requires the same complete nine-field list as regular transactions.
     /// The caller selects this mode for a system transaction. Its sender comes
@@ -171,7 +171,7 @@ impl LegacyTransactionEnvelope {
 ///
 /// The returned bytes are canonical for the current C++ `SystemTransaction`
 /// implementation and can be decoded with
-/// [`LegacyTransactionEnvelope::decode_system`] to recover the fixed Taraxa
+/// [`LegacyTransactionEnvelope::decode_system`] to recover the fixed
 /// system sender and transaction hash.
 pub fn encode_legacy_system_transaction(input: &LegacySystemTransactionInput) -> Vec<u8> {
     let mut stream = RlpStream::new_list(LEGACY_TRANSACTION_FIELDS);
@@ -232,7 +232,7 @@ fn decode_legacy_transaction(
     let (chain_id, sender, signature_valid) = match sender_mode {
         SenderMode::System => (
             chain_id_for_system(v, r, s)?,
-            Some(H160::from(TARAXA_SYSTEM_ACCOUNT)),
+            Some(H160::from(SYSTEM_ACCOUNT)),
             true,
         ),
         SenderMode::Recover => recover_sender(&rlp, v, r, s)?,

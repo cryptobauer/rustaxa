@@ -1,4 +1,4 @@
-//! Prepared execution of Taraxa's Ficus and Cacti BLS12-381 precompiles.
+//! Prepared execution of the chain's Ficus and Cacti BLS12-381 precompiles.
 //!
 //! This module owns the historical address remap, native gas schedule, exact
 //! input validation and Go-shaped error surface. Curve arithmetic is composed
@@ -48,7 +48,7 @@ const MULTIEXP_DISCOUNT: [u64; 128] = [
     184, 183, 182, 182, 181, 180, 179, 179, 178, 177, 176, 176, 175, 174,
 ];
 
-/// Taraxa registry epochs which expose BLS12-381 precompiles.
+/// Registry epochs that expose BLS12-381 precompiles.
 ///
 /// The type identifies a table shape only. It does not decide which epoch is
 /// active at a period; the historical profile classifier supplies that fact.
@@ -60,7 +60,7 @@ pub enum BlsRegistry {
     Cacti,
 }
 
-/// One semantic operation in Taraxa's two historical BLS12-381 registries.
+/// One semantic operation in the chain's two historical BLS12-381 registries.
 ///
 /// Addition accepts on-curve points without subgroup checks. Multiplication
 /// and multi-exponentiation preserve the same pinned Go behavior. Pairing is
@@ -88,7 +88,7 @@ pub enum BlsPrecompile {
 }
 
 impl BlsPrecompile {
-    /// Resolves an exact 20-byte address in the selected Taraxa registry.
+    /// Resolves an exact 20-byte address in the selected registry.
     ///
     /// Ficus maps all nine variants in enum order to `0x0b..=0x13`. Cacti
     /// omits the two single-multiply variants and maps addition, multi-exp,
@@ -138,7 +138,7 @@ impl BlsPrecompile {
     }
 }
 
-/// An immutable, single-consumption quote for one exact Taraxa BLS call.
+/// An immutable, single-consumption quote for one exact BLS call.
 ///
 /// Preparation binds the registry, address and complete invocation context
 /// without curve work. Invocation checks funding before input validation and
@@ -153,7 +153,7 @@ pub struct PreparedBlsCall {
 }
 
 impl PreparedBlsCall {
-    /// Selects the exact registry entry and computes Taraxa's native gas quote.
+    /// Selects the exact registry entry and computes the chain's native gas quote.
     ///
     /// Multi-exp uses complete element count, returns zero for inputs shorter
     /// than one element, and caps both the count and discount lookup at entry

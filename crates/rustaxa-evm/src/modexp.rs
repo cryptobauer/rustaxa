@@ -1,4 +1,4 @@
-//! Taraxa's address-5 modular exponentiation with the original gas schedule.
+//! Modular exponentiation at address 5 with the original gas schedule.
 //!
 //! Gas uses all 256 bits of each declared length, while the pinned Go execution
 //! path uses their low 64 bits. Ethereum registry wrappers do not preserve that

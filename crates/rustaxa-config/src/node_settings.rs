@@ -21,7 +21,7 @@ pub(super) struct NodePaths {
 }
 
 impl NodePaths {
-    /// Select each input independently under the real UID's default Taraxa directory.
+    /// Select each input independently under the real UID's default node directory.
     pub(super) fn select(flags: &StartArgs<'_>, default_data_dir: &Path) -> Result<Self> {
         let base = default_data_dir.parent().unwrap_or(Path::new("."));
         let config = flags
@@ -264,7 +264,7 @@ pub enum LogFormat {
 }
 
 pub(super) const LOG_FORMAT_ERROR: &str =
-    "logging format must be compact or json. Replace Taraxa log format templates";
+    "logging format must be compact or json. Replace legacy log format templates";
 
 impl<'de> Deserialize<'de> for LogFormat {
     fn deserialize<D: serde::Deserializer<'de>>(

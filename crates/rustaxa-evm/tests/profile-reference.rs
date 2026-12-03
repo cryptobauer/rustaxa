@@ -9,13 +9,13 @@ use revm::{
     interpreter::{Gas, InstructionResult, Interpreter, InterpreterAction},
     primitives::{U256, hardfork::SpecId},
 };
-use rustaxa_evm::profile::{TaraxaPhase, TaraxaProfile};
+use rustaxa_evm::profile::{ExecutionProfile, InstructionPhase};
 
 /// Confirms the profile runtime rejects unlisted newer instructions and keeps its
 /// base spec after both success and error exits from locally admitted aliases.
 #[test]
 fn bounded_profile_keeps_unlisted_opcodes_unavailable_and_restores_after_errors() {
-    let profile = TaraxaProfile::new(true);
+    let profile = ExecutionProfile::new(true);
     let (table, costs) = profile.instruction_table::<ProbeHost>();
 
     for (name, code, is_static, expected) in [
@@ -63,7 +63,7 @@ fn bounded_profile_keeps_unlisted_opcodes_unavailable_and_restores_after_errors(
         );
     }
 
-    let profile = TaraxaProfile::for_phase(TaraxaPhase::Californicum);
+    let profile = ExecutionProfile::for_phase(InstructionPhase::Californicum);
     let (table, costs) = profile.instruction_table::<ProbeHost>();
     let mut host = ProbeHost {
         price: U256::from(1),

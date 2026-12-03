@@ -20,7 +20,7 @@ use crate::{
     envelope::{EnvelopeAdmission, EnvelopeRules, IntrinsicGasSchedule, admit},
     journal::ExecutionJournal,
     openethereum_trace::OpenEthereumTrace,
-    profile::TaraxaProfile,
+    profile::ExecutionProfile,
     trace::ExecutionTraceObserver,
 };
 
@@ -71,7 +71,7 @@ pub fn run_structured_trace_with_native<
     prefix: &[ExecutionTransaction],
     targets: &[ExecutionTransaction],
     envelope_rules: EnvelopeRules,
-    profile: TaraxaProfile,
+    profile: ExecutionProfile,
 ) -> Result<StructuredTraceRun, StructuredTraceRunnerError> {
     run_trace_with_native(
         reader,
@@ -131,7 +131,7 @@ pub fn run_trace_with_native<
     prefix: &[ExecutionTransaction],
     targets: &[ExecutionTransaction],
     envelope_rules: EnvelopeRules,
-    profile: TaraxaProfile,
+    profile: ExecutionProfile,
     format: HistoricalTraceFormat,
 ) -> Result<StructuredTraceRun, StructuredTraceRunnerError> {
     let state = preceding_state(reader, block, profile)?;

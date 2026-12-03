@@ -186,7 +186,7 @@ impl PartialOrd<u64> for FinalChainNonce {
 /// Initial account address and balance used to construct the genesis snapshot.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct GenesisAccount {
-    /// Account address bytes in canonical Ethereum/Taraxa address order.
+    /// Account address bytes in canonical Ethereum address order.
     pub address: [u8; 20],
     /// Initial account balance.
     pub balance: FinalChainAccountBalance,

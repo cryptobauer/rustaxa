@@ -6,7 +6,7 @@ use rustaxa_consensus::{
 };
 use rustaxa_types::keccak256;
 use rustaxa_types::transaction::{
-    LegacySystemTransactionInput, TARAXA_SYSTEM_ACCOUNT, encode_legacy_system_transaction,
+    LegacySystemTransactionInput, SYSTEM_ACCOUNT, encode_legacy_system_transaction,
 };
 use serde_json::{Value, json};
 
@@ -88,7 +88,7 @@ fn system_receipt_preserves_per_receipt_log_indexes_and_wire_signature() {
     assert_eq!(transaction["chainId"], "0x0");
     assert_eq!(transaction["v"], "0x17");
     assert_eq!(transaction["sig"], format!("0x{}11", "00".repeat(64)));
-    assert_eq!(receipt["from"], hex_data(&TARAXA_SYSTEM_ACCOUNT));
+    assert_eq!(receipt["from"], hex_data(&SYSTEM_ACCOUNT));
     assert_eq!(receipt["contractAddress"], Value::Null);
     assert_eq!(receipt["cumulativeGasUsed"], "0xa410");
     assert_ne!(receipt["logsBloom"], format!("0x{}", "00".repeat(256)));

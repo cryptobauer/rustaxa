@@ -1,6 +1,6 @@
 //! Narrow REVM host backed by the authoritative execution journal.
 //!
-//! The host projects arbitrary-width Taraxa values only where the EVM operand
+//! The host projects arbitrary-width values only where the EVM operand
 //! stack requires a 256-bit word. It preserves journal storage, transient,
 //! refund and log ownership and fails explicitly when immutable state or code
 //! cannot be loaded. The execution driver routes ordinary nested frames around
@@ -9,7 +9,7 @@
 //!
 //! During CALL-family opcode preparation only, the profile asks this host for
 //! metadata without referenced bytes. The driver discards that internal empty
-//! code carrier and loads validated code after Taraxa's pre-entry checks.
+//! code carrier and loads validated code after the chain's pre-entry checks.
 
 use std::borrow::Cow;
 
@@ -479,7 +479,7 @@ fn low_word(value: &BigUint) -> U256 {
     U256::from_be_bytes(crate::contracts::low_u256_word(value))
 }
 
-/// Projects full-width Taraxa storage into REVM's gas-only relation carrier.
+/// Projects full-width storage into REVM's gas-only relation carrier.
 ///
 /// REVM's SSTORE accounting observes only zero/nonzero state and pairwise
 /// equality among the original, present and new values. Narrow inputs retain

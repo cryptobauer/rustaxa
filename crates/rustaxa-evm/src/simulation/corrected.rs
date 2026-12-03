@@ -12,7 +12,7 @@ use crate::{
     },
     driver::NativeAddressClassifier,
     envelope::EnvelopeRules,
-    profile::{CorrectionStage, TaraxaProfile},
+    profile::{CorrectionStage, ExecutionProfile},
 };
 
 /// Immutable selection for one corrected simulation and all its gas probes.
@@ -27,7 +27,7 @@ pub struct SimulationBinding {
     /// Fixed block facts, including the chain identifier.
     pub block: ExecutionBlockContext,
     /// Fixed instruction phase and non-Historical correction stage.
-    pub profile: TaraxaProfile,
+    pub profile: ExecutionProfile,
     /// Fixed envelope admission rules.
     pub envelope_rules: EnvelopeRules,
 }

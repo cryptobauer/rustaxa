@@ -104,7 +104,7 @@ pub fn cli(run: &Run) -> Result<()> {
     }
     ensure!(
         INPUTS.iter().all(|name| !commands.join(name).exists()
-            && !run.work.join("home/.taraxa").join(name).exists())
+            && !run.work.join("home/.rustaxa").join(name).exists())
     );
 
     for extra in [

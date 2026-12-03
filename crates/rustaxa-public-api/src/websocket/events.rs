@@ -10,8 +10,8 @@ use tokio::sync::{mpsc, oneshot};
 
 use super::subscriptions::{Options, Subscriptions, Topic};
 use crate::rpc::block::{decode_header, format_header};
+use crate::rpc::chain::{dag_block_json, pbft_schedule_block_json, pillar_block_json};
 use crate::rpc::filters::{FinalizedLogs, LogFilter};
-use crate::rpc::taraxa::{dag_block_json, pbft_schedule_block_json, pillar_block_json};
 
 const QUEUE_CAPACITY: usize = 64;
 

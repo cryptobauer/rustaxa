@@ -19,7 +19,7 @@ use crate::contracts::{
 use crate::envelope::AdmittedTransaction;
 use crate::host::JournalHost;
 use crate::journal::ExecutionJournal;
-use crate::profile::TaraxaProfile;
+use crate::profile::ExecutionProfile;
 use crate::trace::ExecutionTraceObserver;
 use revm::bytecode::Bytecode;
 use revm::interpreter::interpreter::{EthInterpreter, ExtBytecode};
@@ -46,7 +46,7 @@ pub(super) fn run_revm<R: ConcreteExecutionRead, B: BlockHashRead, N: NativeAddr
     code: Vec<u8>,
     input: Vec<u8>,
     admitted: &AdmittedTransaction,
-    profile: TaraxaProfile,
+    profile: ExecutionProfile,
     native: &mut Option<NativeExecution<'_>>,
     observer: &mut Option<&mut dyn ExecutionTraceObserver>,
 ) -> Result<(revm::interpreter::InterpreterResult, u8), ExecutionDriverError> {
@@ -291,7 +291,7 @@ fn run_until_action<R: ConcreteExecutionRead, B: BlockHashRead>(
     block_hashes: &B,
     block: &ExecutionBlockContext,
     transaction: &ExecutionTransaction,
-    profile: TaraxaProfile,
+    profile: ExecutionProfile,
     last_opcode: &mut u8,
     trace_cost: &mut u64,
     observer: &mut Option<&mut dyn ExecutionTraceObserver>,

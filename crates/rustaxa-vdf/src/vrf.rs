@@ -1,4 +1,4 @@
-//! Taraxa draft-03 VRF operations and the legacy sortition threshold.
+//! Draft-03 VRF operations and the legacy sortition threshold.
 //! The public functions check the byte lengths before decoding keys and proofs.
 
 mod draft03;
@@ -6,13 +6,13 @@ mod draft03;
 use anyhow::{Context, Result, bail, ensure};
 use zeroize::Zeroizing;
 
-/// Size in bytes of a Taraxa VRF public key.
+/// Size in bytes of a VRF public key.
 pub const VRF_PUBLIC_KEY_BYTES: usize = 32;
-/// Size in bytes of a Taraxa VRF secret key.
+/// Size in bytes of a VRF secret key.
 pub const VRF_SECRET_KEY_BYTES: usize = 64;
-/// Size in bytes of a Taraxa VRF proof.
+/// Size in bytes of a VRF proof.
 pub const VRF_PROOF_BYTES: usize = 80;
-/// Size in bytes of a Taraxa VRF output.
+/// Size in bytes of a VRF output.
 pub const VRF_OUTPUT_BYTES: usize = 64;
 
 /// Retained for callers that initialize the VRF. The Rust backend is ready on entry.
@@ -20,7 +20,7 @@ pub fn initialize_vrf() -> Result<()> {
     Ok(())
 }
 
-/// Returns the stored public half of a 64-byte Taraxa secret key.
+/// Returns the stored public half of a 64-byte secret key.
 /// Use `validated_public_key_from_secret` to check it against the seed.
 pub fn public_key_from_secret(secret_key: &[u8]) -> Result<[u8; VRF_PUBLIC_KEY_BYTES]> {
     let secret_key = secret_key_array(secret_key)?;
@@ -38,7 +38,7 @@ pub fn keypair_from_seed(
     Ok((*secret.last_chunk().unwrap(), secret))
 }
 
-/// Returns the public key derived from the seed in a 64-byte Taraxa secret key.
+/// Returns the public key derived from the seed in a 64-byte secret key.
 /// Rejects an invalid length or a stored public key that
 /// differs from the derived key. Clears the temporary secret on return.
 pub fn validated_public_key_from_secret(secret_key: &[u8]) -> Result<[u8; VRF_PUBLIC_KEY_BYTES]> {
@@ -51,7 +51,7 @@ pub fn validated_public_key_from_secret(secret_key: &[u8]) -> Result<[u8; VRF_PU
     Ok(public)
 }
 
-/// Returns whether a 32-byte encoded public key passes Taraxa's point and order checks.
+/// Returns whether a 32-byte encoded public key passes the chain's point and order checks.
 pub fn is_valid_public_key(public_key: &[u8]) -> Result<bool> {
     Ok(draft03::is_valid_key(public_key_array(public_key)?))
 }
@@ -144,7 +144,7 @@ mod tests {
     ];
 
     #[test]
-    fn seed_derivation_matches_the_existing_taraxa_pair() {
+    fn seed_derivation_matches_the_reference_pair() {
         let (public, secret) = keypair_from_seed(SECRET_KEY.first_chunk().unwrap()).unwrap();
         assert!(secret.as_slice() == SECRET_KEY);
         assert_eq!(public, public_key_from_secret(&SECRET_KEY).unwrap());

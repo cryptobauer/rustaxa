@@ -1,7 +1,7 @@
 //! Wire format for signed discovery datagrams.
 //!
 //! The authenticated packet layout follows Reth discv4 v1.8.3
-//! (42197415102b7a20be42e4fe919f024b81ceb55b). The Taraxa ping has a
+//! (42197415102b7a20be42e4fe919f024b81ceb55b). The ping has a
 //! chain ID between the protocol version and the source endpoint.
 
 #![deny(

@@ -2,20 +2,20 @@
 
 use anyhow::Result;
 use rustaxa_config::HostStartupSettings;
-use rustaxa_public_api::rpc::taraxa::TaraxaRpcConfig;
+use rustaxa_public_api::rpc::chain::ChainRpcConfig;
 use rustaxa_types::{codec::rlp::dag::DagBlockRlp, dag::DagBlock};
 use serde_json::{Value, json};
 
 const FICUS_ACTIVATION_PERIOD: u64 = 10;
 const PILLAR_BLOCKS_INTERVAL: u64 = 10;
 
-/// Builds the metadata for Taraxa RPC methods from the public host settings.
+/// Builds the metadata for RPC methods from the public host settings.
 /// The Rust-enabled host projects four selected genesis fields onto defaults.
 /// The consensus owner uses its complete validated genesis independently.
-pub(super) fn taraxa_config(
+pub(super) fn chain_config(
     settings: &HostStartupSettings,
     version: &Value,
-) -> Result<TaraxaRpcConfig> {
+) -> Result<ChainRpcConfig> {
     let block = DagBlock::try_from(DagBlockRlp::new(&settings.signed_dag_block))?;
     let disabled = "0xffffffffffffffff";
     let genesis = json!({
@@ -111,7 +111,7 @@ pub(super) fn taraxa_config(
             "vrf": {"threshold_upper": "0x2710"},
         },
     });
-    Ok(TaraxaRpcConfig {
+    Ok(ChainRpcConfig {
         protocol_version: u64::from(crate::VERSION.network),
         version: version.clone(),
         genesis,

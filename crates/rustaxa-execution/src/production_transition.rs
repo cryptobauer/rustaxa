@@ -12,7 +12,7 @@ use rustaxa_evm::{
     contracts::*,
     driver::{NativeAddressClassifier, is_active_stateless_precompile},
     input::LegacyInputKind,
-    profile::{TaraxaPhase, TaraxaProfile},
+    profile::{ExecutionProfile, InstructionPhase},
 };
 use rustaxa_storage::{
     ConcreteAccountMutation, ConcreteExecutionProbeView, ConcreteObserverAccountChange,
@@ -160,7 +160,7 @@ fn bridge_system_transactions(
     context: &mut ApplicationTransitionContext<'_>,
 ) -> Result<Vec<Vec<u8>>> {
     use rustaxa_evm::{envelope::EnvelopeRules, simulation::SimulationBinding};
-    use rustaxa_types::TARAXA_SYSTEM_ACCOUNT;
+    use rustaxa_types::SYSTEM_ACCOUNT;
     const SHOULD_FINALIZE_EPOCH: [u8; 4] = [0x56, 0x70, 0x41, 0xcd];
     let Some(simulation) = context.take_bridge_simulation() else {
         return Ok(Vec::new());
@@ -219,7 +219,7 @@ fn bridge_system_transactions(
     if data.iter().all(|byte| *byte == 0) {
         return Ok(Vec::new());
     }
-    let nonce = match readers.account_at(prior, TARAXA_SYSTEM_ACCOUNT)? {
+    let nonce = match readers.account_at(prior, SYSTEM_ACCOUNT)? {
         ConcreteRead::Present(row) => row.account.nonce,
         ConcreteRead::Absent | ConcreteRead::Tombstone => Default::default(),
     };
@@ -245,7 +245,7 @@ struct TransactionPhase<'store> {
     transactions: Vec<PeriodTransactionOutput>,
     system_transactions: Vec<Vec<u8>>,
     post_transactions: ConcreteStateIdentity,
-    profile: TaraxaProfile,
+    profile: ExecutionProfile,
 }
 
 fn run_transaction_phase<'store>(
@@ -379,12 +379,12 @@ pub(crate) fn check_candidate_transactions(
 
 pub(crate) fn historical_profile(
     phase: rustaxa_consensus::pbft_execution_validation::PbftInstructionPhase,
-) -> TaraxaProfile {
+) -> ExecutionProfile {
     use rustaxa_consensus::pbft_execution_validation::PbftInstructionPhase;
-    TaraxaProfile::for_phase(match phase {
-        PbftInstructionPhase::Californicum => TaraxaPhase::Californicum,
-        PbftInstructionPhase::Ficus => TaraxaPhase::Ficus,
-        PbftInstructionPhase::Cacti => TaraxaPhase::Cacti,
+    ExecutionProfile::for_phase(match phase {
+        PbftInstructionPhase::Californicum => InstructionPhase::Californicum,
+        PbftInstructionPhase::Ficus => InstructionPhase::Ficus,
+        PbftInstructionPhase::Cacti => InstructionPhase::Cacti,
     })
 }
 
@@ -398,7 +398,7 @@ impl<F: Fn(FinalChainBlockNumber) -> Result<Option<Vec<u8>>>> BlockHashRead for 
             .map_err(|_| BlockHashReadError::Corrupt("block hash width".into()))
     }
 }
-pub(crate) struct Natives<F>(pub(crate) F, pub(crate) TaraxaProfile, pub(crate) bool);
+pub(crate) struct Natives<F>(pub(crate) F, pub(crate) ExecutionProfile, pub(crate) bool);
 impl<F: Fn(FinalChainBlockNumber, [u8; 20]) -> bool> NativeAddressClassifier for Natives<F> {
     fn is_native_address(&self, p: FinalChainBlockNumber, a: [u8; 20]) -> bool {
         (self.0)(p, a) || self.2 && is_active_stateless_precompile(a, self.1)

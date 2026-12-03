@@ -23,7 +23,7 @@ use rustaxa_evm::{
     },
     driver::NativeAddressClassifier,
     envelope::EnvelopeRules,
-    profile::TaraxaProfile,
+    profile::ExecutionProfile,
     simulation::{SimulationError, simulate_ordinary},
 };
 use rustaxa_types::{
@@ -69,7 +69,7 @@ fn repeated_simulation_discards_writes_and_reuses_the_same_committed_seed() {
             &block,
             &transaction(case),
             EnvelopeRules { cornus: true },
-            TaraxaProfile::new(false),
+            ExecutionProfile::new(false),
         )
         .unwrap()
     };
@@ -99,7 +99,7 @@ fn period_mismatch_fails_before_reading_the_sender() {
         &block,
         &transaction(case),
         EnvelopeRules { cornus: true },
-        TaraxaProfile::new(false),
+        ExecutionProfile::new(false),
     )
     .unwrap_err();
     assert!(matches!(error, SimulationError::StatePeriodMismatch { .. }));
@@ -127,7 +127,7 @@ fn gas_search_uses_a_fresh_simulation_for_each_probe() {
             &block(&fixture),
             &tx,
             EnvelopeRules { cornus: true },
-            TaraxaProfile::new(false),
+            ExecutionProfile::new(false),
         )?;
         let TransactionExecutionResult::Executed(executed) = result.execution else {
             panic!("funded fixture must pass admission")
@@ -172,7 +172,7 @@ fn unavailable_or_corrupt_sender_is_not_simulated_as_an_empty_account() {
                 &block(&fixture),
                 &transaction(&fixture["cases"][0]),
                 EnvelopeRules { cornus: true },
-                TaraxaProfile::new(false),
+                ExecutionProfile::new(false),
             ),
             Err(SimulationError::Sender(
                 rustaxa_evm::journal::JournalError::State(error)
@@ -236,7 +236,7 @@ fn persisted_state_reopens_for_queries_and_disposable_simulations() {
                     &block(&fixture),
                     &transaction(case),
                     EnvelopeRules { cornus: true },
-                    TaraxaProfile::new(false),
+                    ExecutionProfile::new(false),
                 )
                 .unwrap()
             };
@@ -256,7 +256,7 @@ fn persisted_state_reopens_for_queries_and_disposable_simulations() {
                 &block(&fixture),
                 &request,
                 EnvelopeRules { cornus: true },
-                TaraxaProfile::new(false),
+                ExecutionProfile::new(false),
             )?;
             let TransactionExecutionResult::Executed(executed) = simulation.execution else {
                 panic!("historical probe admission")
@@ -318,7 +318,7 @@ fn persisted_missing_sender_version_stays_unavailable_after_reopen() {
         &block(&fixture),
         &transaction(case),
         EnvelopeRules { cornus: true },
-        TaraxaProfile::new(false),
+        ExecutionProfile::new(false),
     )
     .unwrap_err();
     assert!(
@@ -375,7 +375,7 @@ fn persisted_missing_code_or_slot_aborts_simulation_without_state_changes() {
             &block(&fixture),
             &transaction(case),
             EnvelopeRules { cornus: true },
-            TaraxaProfile::new(false),
+            ExecutionProfile::new(false),
         )
         .unwrap_err();
         let unavailable =

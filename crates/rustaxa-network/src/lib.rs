@@ -1,4 +1,4 @@
-//! Rust network ingress components for Taraxa.
+//! Network ingress for Rustaxa.
 //!
 //! The crate provides packet metadata, peer/session tracking, bounded ingress
 //! queueing, and event types used while the Rust network rewrite is wired into

@@ -1,4 +1,4 @@
-//! Canonical genesis storage bytes for the legacy Taraxa chain identity.
+//! Canonical genesis storage bytes for the legacy chain identity.
 
 use crate::codec::rlp::dag::encode_signed_dag_block;
 use crate::dag::DagBlock;

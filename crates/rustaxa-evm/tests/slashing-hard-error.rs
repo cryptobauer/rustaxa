@@ -14,7 +14,7 @@ use rustaxa_evm::{
     envelope::EnvelopeRules,
     journal::{ExecutionJournal, JournalAccountOperation, JournalWritePlan},
     native::{NativeAdapterError, invoke_native},
-    profile::{CorrectionStage, TaraxaProfile},
+    profile::{CorrectionStage, ExecutionProfile},
 };
 use rustaxa_storage::{
     ConcreteAccountMutation, ConcreteCodeInsertion, ConcreteCommitApproval, ConcreteStateLifecycle,
@@ -169,8 +169,8 @@ fn block() -> ExecutionBlockContext {
         difficulty: BigUint::default(),
     }
 }
-fn profile(stage: CorrectionStage) -> TaraxaProfile {
-    TaraxaProfile::new(false).with_correction_stage(stage)
+fn profile(stage: CorrectionStage) -> ExecutionProfile {
+    ExecutionProfile::new(false).with_correction_stage(stage)
 }
 fn tx(address: [u8; 20], nonce: u64, input: Vec<u8>) -> ExecutionTransaction {
     ExecutionTransaction {

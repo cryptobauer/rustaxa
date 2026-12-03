@@ -1,4 +1,4 @@
-//! Taraxa protocol decisions, consensus services and native FinalChain state.
+//! Protocol decisions, consensus services and native FinalChain state.
 //! Application ports carry signing, transport and execution effects to their
 //! owners. Storage-backed services coordinate publication and recovery.
 

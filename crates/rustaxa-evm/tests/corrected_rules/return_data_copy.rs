@@ -155,7 +155,7 @@ fn corrected_copy_bounds_gas_order_and_fault_traces_follow_the_approved_model() 
         );
         let mut tx = transaction(false);
         tx.gas_limit = FinalChainGas::new(gas);
-        let result = execute(&mut plain, &tx, TaraxaPhase::Cacti);
+        let result = execute(&mut plain, &tx, InstructionPhase::Cacti);
         let mut observer = TraceCollector::default();
         let actual = execute_top_level_call_with_trace(
             &mut traced,
@@ -164,7 +164,10 @@ fn corrected_copy_bounds_gas_order_and_fault_traces_follow_the_approved_model() 
             &block(),
             &tx,
             RULES,
-            profile(CorrectionStage::CheckedReturnDataCopy, TaraxaPhase::Cacti),
+            profile(
+                CorrectionStage::CheckedReturnDataCopy,
+                InstructionPhase::Cacti,
+            ),
             &mut observer,
         )
         .unwrap();
@@ -232,7 +235,10 @@ fn corrected_copy_stack_underflow_has_a_defined_trace_before_gas_checks() {
         &block(),
         &tx,
         RULES,
-        profile(CorrectionStage::CheckedReturnDataCopy, TaraxaPhase::Cacti),
+        profile(
+            CorrectionStage::CheckedReturnDataCopy,
+            InstructionPhase::Cacti,
+        ),
         &mut observer,
     )
     .unwrap();
@@ -277,7 +283,7 @@ fn corrected_copy_nested_failure_rolls_back_and_parent_continues() {
     reader.add_code(CHILD, child);
     let mut journal =
         ExecutionJournal::new_with_correction_stage(reader, CorrectionStage::CheckedReturnDataCopy);
-    let result = execute(&mut journal, &transaction(false), TaraxaPhase::Cacti);
+    let result = execute(&mut journal, &transaction(false), InstructionPhase::Cacti);
     assert_eq!(result.status, CodeExecutionStatus::Success);
     assert_eq!(result.output, word(1));
     assert_eq!(journal.transient_storage(PARENT, slot_one()), word(1));
@@ -293,7 +299,7 @@ fn corrected_copy_top_level_failure_settles_fees_and_allows_the_next_transaction
     reader.add_code(PARENT, return_data_copy([255; 32], ZERO, integer_word(1)));
     let mut journal =
         ExecutionJournal::new_with_correction_stage(reader, CorrectionStage::CheckedReturnDataCopy);
-    let result = execute(&mut journal, &transaction(false), TaraxaPhase::Cacti);
+    let result = execute(&mut journal, &transaction(false), InstructionPhase::Cacti);
     assert_eq!(
         result.status,
         CodeExecutionStatus::Failure(CodeExecutionError::GasUintOverflow)
@@ -309,7 +315,7 @@ fn corrected_copy_top_level_failure_settles_fees_and_allows_the_next_transaction
     let mut tx = transaction(false);
     tx.receiver = Some([0x88; 20]);
     tx.nonce = FinalChainNonce::from_u64(2);
-    let next = execute(&mut journal, &tx, TaraxaPhase::Cacti);
+    let next = execute(&mut journal, &tx, InstructionPhase::Cacti);
     assert_eq!(next.status, CodeExecutionStatus::Success);
     assert_eq!(next.gas_used.as_u64(), 21_000);
     assert_eq!(
@@ -341,9 +347,9 @@ fn corrected_copy_valid_range_returns_independently_seeded_bytes() {
     code.pop(); // Continue after the copy instead of STOP.
     code.extend([0x60, 32, 0x60, 32, 0xf3]);
     for phase in [
-        TaraxaPhase::Californicum,
-        TaraxaPhase::Ficus,
-        TaraxaPhase::Cacti,
+        InstructionPhase::Californicum,
+        InstructionPhase::Ficus,
+        InstructionPhase::Cacti,
     ] {
         let mut reader = Reader::funded();
         reader.add_code(PARENT, code.clone());

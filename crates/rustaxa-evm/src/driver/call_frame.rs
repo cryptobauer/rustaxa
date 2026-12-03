@@ -13,7 +13,7 @@ use crate::contracts::{
 };
 use crate::journal::ExecutionJournal;
 use crate::native::{NativeAdapterError, invoke_native};
-use crate::profile::TaraxaProfile;
+use crate::profile::ExecutionProfile;
 use crate::trace::{ExecutionTraceObserver, TraceFrameEnter, TraceFrameExit, TraceFrameKind};
 use num_bigint::BigInt;
 use revm::bytecode::Bytecode;
@@ -35,7 +35,7 @@ pub(super) fn prepare_call_frame<R: ConcreteExecutionRead, N: NativeAddressClass
     journal: &mut ExecutionJournal<R>,
     native_addresses: &N,
     block: &ExecutionBlockContext,
-    profile: TaraxaProfile,
+    profile: ExecutionProfile,
     parent: &mut ActiveFrame,
     inputs: CallInputs,
     transaction_position: rustaxa_types::FinalChainTransactionPosition,

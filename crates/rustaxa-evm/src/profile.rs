@@ -1,11 +1,11 @@
-//! Taraxa instruction and gas configuration for the REVM interpreter.
+//! Instruction and gas configuration for the REVM interpreter.
 //!
 //! The profile starts from Istanbul rather than a later Ethereum hardfork. It
-//! enables Taraxa's independently activated additions: PUSH0 and the legacy
+//! enables the chain's independently activated additions: PUSH0 and the legacy
 //! transient aliases in Californicum, MCOPY in Ficus, and the newer transient
 //! aliases in Cacti. Callers keep their normal `Host` implementation; this
 //! module neither owns state nor changes frame or transaction semantics. It also
-//! preserves Taraxa RETURNDATACOPY validation/gas ordering and overflow outcomes.
+//! preserves RETURNDATACOPY validation/gas ordering and overflow outcomes.
 
 use revm::{
     bytecode::opcode::{CALL, CALLCODE, DELEGATECALL, STATICCALL},
@@ -23,13 +23,13 @@ use revm::{
     primitives::{U256, hardfork::SpecId},
 };
 
-/// Taraxa instruction-table phase selected by the application hardfork schedule.
+/// Instruction-table phase selected by the application hardfork schedule.
 ///
 /// Each phase includes the previous phase. This enum names only instruction and
 /// precompile-table generations; it does not activate unrelated DPoS, envelope,
 /// gas-limit or Ethereum fork behavior.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum TaraxaPhase {
+pub enum InstructionPhase {
     /// Original Californicum instruction table.
     #[default]
     Californicum,
@@ -42,19 +42,19 @@ pub enum TaraxaPhase {
 
 pub use rustaxa_types::evm_correction::CorrectionStage;
 
-/// Taraxa interpreter profile for one instruction phase and correction set.
+/// Interpreter profile for one instruction phase and correction set.
 ///
 /// Every phase retains PUSH0 at `0x5f` and the legacy transient aliases at
 /// `0xb3`/`0xb4`. Ficus and Cacti add MCOPY; Cacti additionally adds the newer
 /// transient aliases. All remaining instructions and gas parameters retain the
 /// reviewed Istanbul/Californicum base.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct TaraxaProfile {
-    phase: TaraxaPhase,
+pub struct ExecutionProfile {
+    phase: InstructionPhase,
     correction_stage: CorrectionStage,
 }
 
-impl TaraxaProfile {
+impl ExecutionProfile {
     /// Creates the bounded profile for one execution under the supplied Cacti state.
     ///
     /// This compatibility creator maps `false` to Californicum and `true` to
@@ -66,19 +66,19 @@ impl TaraxaProfile {
         Self {
             correction_stage: CorrectionStage::Historical,
             phase: if cacti {
-                TaraxaPhase::Cacti
+                InstructionPhase::Cacti
             } else {
-                TaraxaPhase::Californicum
+                InstructionPhase::Californicum
             },
         }
     }
 
-    /// Creates a profile for an explicit Taraxa instruction-table phase.
+    /// Creates a profile for an explicit instruction-table phase.
     ///
     /// Fork-height selection remains with the caller. The phase affects only
-    /// the cumulative instruction additions documented by [`TaraxaPhase`].
+    /// the cumulative instruction additions documented by [`InstructionPhase`].
     #[must_use]
-    pub const fn for_phase(phase: TaraxaPhase) -> Self {
+    pub const fn for_phase(phase: InstructionPhase) -> Self {
         Self {
             phase,
             correction_stage: CorrectionStage::Historical,
@@ -102,9 +102,9 @@ impl TaraxaProfile {
         self.correction_stage
     }
 
-    /// Returns the exact Taraxa instruction-table phase.
+    /// Returns the exact instruction-table phase.
     #[must_use]
-    pub const fn phase(self) -> TaraxaPhase {
+    pub const fn phase(self) -> InstructionPhase {
         self.phase
     }
 
@@ -113,7 +113,10 @@ impl TaraxaProfile {
     /// Cacti inherits Ficus, so this is true for both phases.
     #[must_use]
     pub const fn ficus(self) -> bool {
-        matches!(self.phase, TaraxaPhase::Ficus | TaraxaPhase::Cacti)
+        matches!(
+            self.phase,
+            InstructionPhase::Ficus | InstructionPhase::Cacti
+        )
     }
 
     /// Returns whether the Cacti execution generation is selected.
@@ -122,7 +125,7 @@ impl TaraxaProfile {
     /// also uses the result to select Cacti-era stateless registry additions.
     #[must_use]
     pub const fn cacti(self) -> bool {
-        matches!(self.phase, TaraxaPhase::Cacti)
+        matches!(self.phase, InstructionPhase::Cacti)
     }
 
     /// Returns Istanbul dynamic gas parameters with the five pinned SSTORE values.
@@ -148,7 +151,7 @@ impl TaraxaProfile {
     /// The input is the interpreter that will run a table from
     /// [`Self::instruction_table`]. On return, its runtime spec is Istanbul, so
     /// REVM's later Ethereum opcodes and rule changes remain unavailable unless a
-    /// future, separately reviewed Taraxa profile explicitly enables them. This
+    /// future, separately reviewed profile explicitly enables them. This
     /// helper does not alter bytecode, gas, host state, or frame state and cannot
     /// validate that the supplied interpreter will subsequently use this profile's
     /// table; callers must use both APIs together.
@@ -160,7 +163,7 @@ impl TaraxaProfile {
     ///
     /// The table is parameterized by the caller's existing [`Host`] type and
     /// invokes its normal storage and transient methods. It installs the bounded
-    /// aliases documented on [`TaraxaProfile`], while all other instructions and
+    /// aliases documented on [`ExecutionProfile`], while all other instructions and
     /// costs come from Istanbul. Call [`Self::configure_interpreter`] before
     /// execution: REVM tables contain later opcode handlers whose guards consult
     /// the interpreter runtime spec. This function does not activate Shanghai,
@@ -170,7 +173,7 @@ impl TaraxaProfile {
         let mut table = instructions::instruction_table::<EthInterpreter, H>();
         let mut costs = gas_table_spec(SpecId::ISTANBUL);
 
-        // Taraxa charges 6 gas plus 6 gas per input word for KECCAK256.
+        // KECCAK256 charges 6 gas plus 6 gas per input word.
         costs[0x20] = 6;
 
         table[0x5f] = Instruction::new(push0::<H>);
@@ -204,11 +207,11 @@ impl TaraxaProfile {
         (table, costs)
     }
 
-    /// Builds the driver table with Taraxa frame-admission ordering.
+    /// Builds the driver table with frame-admission ordering.
     ///
     /// Account metadata remains authoritative during opcode gas calculation.
-    /// The driver must load and validate the referenced bytes after Taraxa's
-    /// depth and balance pre-entry checks and before starting a child frame.
+    /// The driver must load and validate the referenced bytes after the depth and
+    /// balance checks and before starting a child frame.
     /// SELFDESTRUCT checks operands/static protection and computes gas facts
     /// before charging its base cost and applying account mutation.
     #[must_use]
@@ -229,7 +232,7 @@ impl TaraxaProfile {
     }
 }
 
-/// Copies return data with Taraxa's memory/gas-before-source-bounds ordering.
+/// Copies return data with the chain's memory/gas-before-source-bounds ordering.
 ///
 /// Historical memory size uses wrapping 256-bit addition. Corrected rules check
 /// that addition; both check 64-bit conversion and word rounding. The driver maps
@@ -300,7 +303,7 @@ fn returndatacopy<H: Host, const CHECKED: bool>(
     Ok(())
 }
 
-/// Executes MCOPY under Taraxa's local Ficus activation.
+/// Executes MCOPY under the chain's local Ficus activation.
 ///
 /// REVM guards its implementation with Cancun. The wrapper admits that guard
 /// only for this instruction and restores Istanbul on success and every error;
@@ -371,7 +374,7 @@ fn call_with_deferred_code<const KIND: u8, H: Host + DeferredCallCodeLoad>(
     result
 }
 
-/// Executes PUSH0 under its local Taraxa availability rule.
+/// Executes PUSH0 under its local availability rule.
 ///
 /// REVM's implementation guards PUSH0 by Shanghai. This wrapper temporarily
 /// admits that one guard and restores the caller's interpreter spec before it
@@ -388,7 +391,7 @@ fn push0<H: Host>(ctx: InstructionContext<'_, H, EthInterpreter>) -> Instruction
     result
 }
 
-/// Executes one transient opcode under its local Taraxa availability rule.
+/// Executes one transient opcode under its local availability rule.
 ///
 /// REVM's transient implementations are guarded by Cancun. The wrapper admits
 /// only that guard, delegates reads and writes to the caller's [`Host`], and
@@ -429,7 +432,7 @@ fn transient_load<H: Host>(
     transient::<false, H>(ctx)
 }
 
-/// Executes Taraxa's Istanbul net-SSTORE accounting without REVM's stipend sentry.
+/// Executes the chain's Istanbul net-SSTORE accounting without REVM's stipend sentry.
 ///
 /// The pinned Go `gasSStore` implements EIP-1283 accounting but has no
 /// EIP-2200 stipend rejection. REVM's shared helper otherwise performs the

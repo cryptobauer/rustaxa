@@ -1,4 +1,4 @@
-//! RocksDB repositories, concrete-state views and durable publication for Taraxa.
+//! RocksDB repositories, concrete-state views and durable publication for Rustaxa.
 //! Repository and transition APIs own key encoding, write batches and recovery
 //! metadata. Their readers expose stored values at the requested scope or height.
 

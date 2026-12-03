@@ -65,7 +65,7 @@ fn external_evm_system_transaction_planner_emits_finalize_epoch_rlp() {
     let envelope = LegacyTransactionEnvelope::decode_system(&plan.transactions[0]).unwrap();
     assert_eq!(
         envelope.sender,
-        Some(H160::from(rustaxa_types::TARAXA_SYSTEM_ACCOUNT))
+        Some(H160::from(rustaxa_types::SYSTEM_ACCOUNT))
     );
     assert_eq!(
         envelope.nonce,

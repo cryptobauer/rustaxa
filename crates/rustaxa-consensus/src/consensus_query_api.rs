@@ -84,7 +84,7 @@ pub(crate) use pillar::finalized_pillar_data;
 ///
 /// `found` is false when the requested durable row does not exist. When
 /// `found` is true, `hash` contains the canonical 32-byte object hash in
-/// Taraxa/Ethereum byte order.
+/// Ethereum byte order.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct QueryHashLookup {
     pub found: bool,

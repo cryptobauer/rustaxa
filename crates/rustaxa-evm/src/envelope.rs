@@ -1,4 +1,4 @@
-//! Taraxa transaction envelope admission and gas settlement.
+//! Transaction envelope admission and gas settlement.
 //!
 //! The envelope keeps fee, value and nonce arithmetic at the pinned Go widths
 //! and leaves bytecode/native execution to the frame driver. Consensus failures
@@ -37,7 +37,7 @@ pub struct IntrinsicGasSchedule {
 }
 
 impl IntrinsicGasSchedule {
-    /// Pre-Istanbul Taraxa schedule used by the pinned envelope corpus.
+    /// Pre-Istanbul schedule used by the pinned envelope corpus.
     pub const PINNED: Self = Self {
         transaction: FinalChainGas::new(21_000),
         creation: FinalChainGas::new(53_000),

@@ -1,4 +1,4 @@
-//! Encodes domain query results in the legacy Taraxa public JSON format.
+//! Encodes domain query results in the legacy public JSON format.
 
 use std::fmt::LowerHex;
 

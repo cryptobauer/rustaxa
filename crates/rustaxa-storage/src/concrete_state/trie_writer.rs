@@ -1,9 +1,9 @@
-//! Incremental updates for Taraxa's persisted Merkle-Patricia trie encoding.
+//! Incremental updates for the chain's persisted Merkle-Patricia trie encoding.
 //!
 //! The writer resolves only nodes on touched paths. Unchanged hashed siblings
 //! remain references, while changed branches and roots use the reference
 //! 16-child physical encoding and 17-child canonical hash encoding. Values are
-//! supplied separately because Taraxa versions them outside trie nodes.
+//! supplied separately because the database versions them outside trie nodes.
 
 #![deny(
     clippy::cast_possible_truncation,

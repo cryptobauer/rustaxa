@@ -1,4 +1,4 @@
-//! ECIES auth, ack, and bounded Taraxa Hello exchange.
+//! ECIES auth, ack, and bounded Hello exchange.
 
 use std::io::{Read, Write};
 use std::net::TcpStream;
@@ -50,7 +50,7 @@ pub(super) fn negotiate(
         peer,
         config,
     )
-    .context("Taraxa Hello")?;
+    .context("decode peer Hello")?;
 
     socket.set_read_timeout(read_timeout)?;
     socket.set_write_timeout(write_timeout)?;
@@ -213,5 +213,5 @@ fn hello(
             }
         }
     }
-    Ok((shared.context("no shared taraxa capability")?, wire_version))
+    Ok((shared.context("no shared chain capability")?, wire_version))
 }

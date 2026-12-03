@@ -72,7 +72,7 @@ pub const DAG_VERIFY_VDF_STATUS_VALID: u8 = 0;
 /// Result code when the VDF proof/output fails a threshold or proof check.
 pub const DAG_VERIFY_VDF_STATUS_INVALID: u8 = 1;
 
-/// Legacy Taraxa wire encoding keeps the ASCII hex modulus bytes as bytes,
+/// Legacy wire encoding keeps the ASCII hex modulus bytes as bytes,
 /// not decoded RSA modulus bytes.
 pub fn legacy_vdf_modulus_ascii_hex() -> &'static [u8] {
     LEGACY_ASCII_HEX_MODULUS

@@ -1,4 +1,4 @@
-//! Taraxa VDF and VRF proof generation, verification and sortition.
+//! VDF and VRF proof generation, verification and sortition.
 //! The public adapters preserve protocol proof encodings and difficulty
 //! calculations. Consensus supplies the input bytes and selected parameters.
 

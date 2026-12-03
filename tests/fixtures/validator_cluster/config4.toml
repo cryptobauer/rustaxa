@@ -1,4 +1,4 @@
-data_path = "/tmp/taraxa4"
+data_path = "/tmp/rustaxa4"
 
 [network]
 listen_ip = "127.0.0.1"
@@ -41,7 +41,7 @@ format = "compact"
 
 [[logging.configurations.outputs]]
 type = "file"
-file_name = "Taraxa_N4_%m%d%Y_%H%M%S_%5N.log"
+file_name = "Rustaxa_N4_%m%d%Y_%H%M%S_%5N.log"
 rotation_size = 10000000
 time_based_rotation = "0,0,0"
 format = "compact"

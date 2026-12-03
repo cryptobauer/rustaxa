@@ -1,4 +1,4 @@
-//! Taraxa's Cacti P-256 signature-verification precompile.
+//! P-256 signature verification for the Cacti precompile.
 //!
 //! This module owns the exact address-`0x0100` primitive contract evidenced by
 //! the pinned Taraxa Go implementation: a fixed 6,900-gas quote, an exact
@@ -16,7 +16,7 @@ use crate::contracts::{
     StatelessInvocation,
 };
 
-/// Exact address of Taraxa's Cacti P-256 verifier.
+/// Exact address of the chain's Cacti P-256 verifier.
 pub const P256_VERIFY_ADDRESS: [u8; 20] =
     [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0];
 
@@ -28,7 +28,7 @@ pub const P256_VERIFY_GAS: FinalChainGas = FinalChainGas::new(6_900);
 /// Construction accepts only the exact `0x0100` code address. It binds every
 /// call-context field without validating the signature or reading state.
 /// Invocation checks funding before crypto work, then delegates only P-256
-/// verification to the pinned REVM primitive using Taraxa's 6,900-gas cost.
+/// verification to the pinned REVM primitive using the chain's 6,900-gas cost.
 #[derive(Debug)]
 pub struct PreparedP256Call {
     invocation: StatelessInvocation,

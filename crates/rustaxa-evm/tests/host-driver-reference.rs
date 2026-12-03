@@ -20,7 +20,7 @@ use rustaxa_evm::{
     envelope::EnvelopeRules,
     host::{HostError, JournalHost},
     journal::{ExecutionJournal, JournalError},
-    profile::TaraxaProfile,
+    profile::ExecutionProfile,
 };
 use rustaxa_types::{
     FinalChainBlockNumber, FinalChainGas, FinalChainNonce, FinalChainTransactionPosition,
@@ -167,7 +167,7 @@ fn create_executes_initcode_storage_and_installs_runtime() {
         },
         &transaction,
         EnvelopeRules { cornus: true },
-        TaraxaProfile::new(false),
+        ExecutionProfile::new(false),
     )
     .unwrap();
     let TransactionExecutionResult::Executed(result) = result else {
@@ -352,7 +352,7 @@ fn ordinary_nonzero_metadata_probe_observes_real_driver_routes() {
             &test_block(),
             &tx,
             EnvelopeRules { cornus: true },
-            TaraxaProfile::new(false),
+            ExecutionProfile::new(false),
         )
         .unwrap();
         let events = rustaxa_evm::journal::duration_journal_take().unwrap();

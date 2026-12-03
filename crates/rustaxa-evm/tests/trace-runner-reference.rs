@@ -12,7 +12,7 @@ use rustaxa_evm::{
     envelope::{EnvelopeError, EnvelopeRules},
     host::HostError,
     journal::JournalError,
-    profile::TaraxaProfile,
+    profile::ExecutionProfile,
     trace_runner::{
         HistoricalTraceFormat, StructuredTraceRunnerError, TraceSequenceStage,
         run_structured_trace, run_trace_with_native,
@@ -167,7 +167,7 @@ fn run_case(reader: &impl ConcreteStateRead, fixture: &Value, case: &Value) -> V
         &prefix,
         &targets,
         EnvelopeRules { cornus: true },
-        TaraxaProfile::new(false),
+        ExecutionProfile::new(false),
     )
     .unwrap()
     .output
@@ -216,7 +216,7 @@ fn debug_revert_matches_the_go_structured_trace_bytes() {
         &[],
         &transactions(&case["targets"], 0),
         EnvelopeRules { cornus: true },
-        TaraxaProfile::new(false),
+        ExecutionProfile::new(false),
         HistoricalTraceFormat::Debug,
     )
     .unwrap();
@@ -249,7 +249,7 @@ fn openethereum_omits_an_initial_stop_at_the_root() {
         &[],
         &[target],
         EnvelopeRules { cornus: true },
-        TaraxaProfile::new(false),
+        ExecutionProfile::new(false),
         HistoricalTraceFormat::OpenEthereum {
             trace: true,
             vm_trace: true,
@@ -280,7 +280,7 @@ fn preceding_period_mismatch_fails_before_state_reads() {
         &[],
         &targets,
         EnvelopeRules { cornus: true },
-        TaraxaProfile::new(false),
+        ExecutionProfile::new(false),
     )
     .unwrap_err();
     assert_eq!(reader.account_reads.get(), 0);
@@ -310,7 +310,7 @@ fn execution_period_zero_selects_state_period_zero() {
         &[],
         &[],
         EnvelopeRules { cornus: true },
-        TaraxaProfile::new(false),
+        ExecutionProfile::new(false),
     )
     .unwrap();
     assert_eq!(run.state, reader.identity);
@@ -333,7 +333,7 @@ fn unavailable_sender_history_retains_target_index_and_error() {
         &[],
         &targets,
         EnvelopeRules { cornus: true },
-        TaraxaProfile::new(false),
+        ExecutionProfile::new(false),
     )
     .unwrap_err();
     assert_eq!(
@@ -445,7 +445,7 @@ fn persisted_missing_sequence_dependencies_remain_unavailable() {
             &[],
             &transactions(&case["targets"], 0),
             EnvelopeRules { cornus: true },
-            TaraxaProfile::new(false),
+            ExecutionProfile::new(false),
         )
         .unwrap_err();
         assert_eq!(

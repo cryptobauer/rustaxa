@@ -25,8 +25,8 @@ pub(super) struct Options {
 impl Options {
     /// Parses the bootnode CLI or prints help or a usage error and exits.
     pub(super) fn parse() -> Self {
-        let args = Command::new("taraxa-bootnode")
-            .about("Run Taraxa UDP peer discovery")
+        let args = Command::new("rustaxa-bootnode")
+            .about("Run Rustaxa UDP peer discovery")
             .arg(
                 Arg::new("version")
                     .long("version")
@@ -99,7 +99,7 @@ impl Options {
                     .long("wallet")
                     .value_name("PATH")
                     .value_parser(value_parser!(PathBuf))
-                    .help("Use the node_secret in a JSON wallet. Default: ~/.taraxa/taraxa-bootnode.key"),
+                    .help("Use the node_secret in a JSON wallet. Default: ~/.rustaxa/rustaxa-bootnode.key"),
             )
             .get_matches();
         Self {

@@ -87,7 +87,7 @@ impl Run {
             }
         }
         let home = work.join("home");
-        fs::create_dir_all(home.join(".taraxa/data"))?;
+        fs::create_dir_all(home.join(".rustaxa/data"))?;
         let passwd = work.join("passwd");
         // SAFETY: getuid takes no arguments and has no caller requirements.
         let uid = unsafe { libc::getuid() }.to_string();

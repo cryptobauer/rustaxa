@@ -77,11 +77,11 @@ pub(crate) fn validate_system_call_input(
     authorized_rlp: &[u8],
 ) -> Result<()> {
     use rustaxa_types::{
-        LegacySystemTransactionInput, TARAXA_SYSTEM_ACCOUNT, encode_legacy_system_transaction,
+        LegacySystemTransactionInput, SYSTEM_ACCOUNT, encode_legacy_system_transaction,
     };
     ensure!(
         transaction.kind == ExecutionTransactionKind::System
-            && transaction.sender == TARAXA_SYSTEM_ACCOUNT
+            && transaction.sender == SYSTEM_ACCOUNT
             && transaction.receiver.is_some()
             && transaction.gas_price.value() == &BigUint::default()
             && transaction.value.value() == &BigUint::default()
@@ -121,7 +121,7 @@ mod tests {
     use k256::ecdsa::SigningKey;
     use revm::primitives::keccak256;
     use rustaxa_types::{
-        LegacySystemTransactionInput, TARAXA_SYSTEM_ACCOUNT, encode_legacy_system_transaction,
+        LegacySystemTransactionInput, SYSTEM_ACCOUNT, encode_legacy_system_transaction,
     };
 
     #[test]
@@ -142,7 +142,7 @@ mod tests {
         assert_eq!(tx.value.value(), tx.gas_price.value());
         assert_eq!(tx.gas_limit.as_u64(), 2);
         assert_eq!(tx.position, 3_u32.into());
-        assert_eq!(tx.sender, TARAXA_SYSTEM_ACCOUNT);
+        assert_eq!(tx.sender, SYSTEM_ACCOUNT);
         assert_eq!(tx.receiver, Some([0x44; 20]));
         assert_eq!(tx.input, vec![1]);
         assert_eq!(tx.hash, keccak256(&bytes).0);

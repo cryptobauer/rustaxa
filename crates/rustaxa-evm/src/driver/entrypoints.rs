@@ -11,7 +11,7 @@ use crate::contracts::{
 };
 use crate::envelope::{EnvelopeAdmission, EnvelopeRules, IntrinsicGasSchedule, admit};
 use crate::journal::ExecutionJournal;
-use crate::profile::TaraxaProfile;
+use crate::profile::ExecutionProfile;
 use crate::trace::ExecutionTraceObserver;
 use rustaxa_types::concrete_state::execution::ConcreteExecutionRead;
 
@@ -32,7 +32,7 @@ pub fn execute_top_level_call<
     block: &ExecutionBlockContext,
     transaction: &ExecutionTransaction,
     envelope_rules: EnvelopeRules,
-    profile: TaraxaProfile,
+    profile: ExecutionProfile,
 ) -> Result<TransactionExecutionResult, ExecutionDriverError> {
     execute_root(
         journal,
@@ -73,7 +73,7 @@ pub fn execute_top_level_call_with_trace<
     block: &ExecutionBlockContext,
     transaction: &ExecutionTransaction,
     envelope_rules: EnvelopeRules,
-    profile: TaraxaProfile,
+    profile: ExecutionProfile,
     observer: &mut dyn ExecutionTraceObserver,
 ) -> Result<TransactionExecutionResult, ExecutionDriverError> {
     execute_root(
@@ -121,7 +121,7 @@ pub fn execute_top_level_call_with_native<
     block: &ExecutionBlockContext,
     transaction: &ExecutionTransaction,
     envelope_rules: EnvelopeRules,
-    profile: TaraxaProfile,
+    profile: ExecutionProfile,
 ) -> Result<TransactionExecutionResult, ExecutionDriverError> {
     execute_root(
         journal,
@@ -166,7 +166,7 @@ pub fn execute_top_level_system_call_with_native<
     block: &ExecutionBlockContext,
     transaction: &ExecutionTransaction,
     envelope_rules: EnvelopeRules,
-    profile: TaraxaProfile,
+    profile: ExecutionProfile,
     authorized_rlp: &[u8],
 ) -> Result<TransactionExecutionResult, ExecutionDriverError> {
     execute_root(
@@ -204,7 +204,7 @@ pub fn execute_top_level_create<
     block: &ExecutionBlockContext,
     transaction: &ExecutionTransaction,
     envelope_rules: EnvelopeRules,
-    profile: TaraxaProfile,
+    profile: ExecutionProfile,
 ) -> Result<TransactionExecutionResult, ExecutionDriverError> {
     execute_root(
         journal,
@@ -241,7 +241,7 @@ pub fn execute_top_level_create_with_trace<
     block: &ExecutionBlockContext,
     transaction: &ExecutionTransaction,
     envelope_rules: EnvelopeRules,
-    profile: TaraxaProfile,
+    profile: ExecutionProfile,
     observer: &mut dyn ExecutionTraceObserver,
 ) -> Result<TransactionExecutionResult, ExecutionDriverError> {
     execute_root(
@@ -284,7 +284,7 @@ pub fn execute_top_level_create_with_native<
     block: &ExecutionBlockContext,
     transaction: &ExecutionTransaction,
     envelope_rules: EnvelopeRules,
-    profile: TaraxaProfile,
+    profile: ExecutionProfile,
 ) -> Result<TransactionExecutionResult, ExecutionDriverError> {
     execute_root(
         journal,
@@ -321,7 +321,7 @@ fn execute_root<R: ConcreteExecutionRead, B: BlockHashRead, N: NativeAddressClas
     block: &ExecutionBlockContext,
     transaction: &ExecutionTransaction,
     envelope_rules: EnvelopeRules,
-    profile: TaraxaProfile,
+    profile: ExecutionProfile,
     kind: RootKind<'_>,
     native: Option<NativeExecution<'_>>,
     observer: Option<&mut dyn ExecutionTraceObserver>,

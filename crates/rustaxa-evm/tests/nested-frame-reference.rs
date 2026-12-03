@@ -17,7 +17,7 @@ use rustaxa_evm::{
     driver::{NativeAddressClassifier, execute_top_level_call},
     envelope::EnvelopeRules,
     journal::ExecutionJournal,
-    profile::TaraxaProfile,
+    profile::ExecutionProfile,
 };
 use rustaxa_types::{
     FinalChainBlockNumber, FinalChainGas, FinalChainNonce, FinalChainTransactionPosition,
@@ -113,7 +113,7 @@ impl NativeAddressClassifier for NoNative {
 }
 
 #[test]
-fn callcode_and_delegatecall_preserve_taraxa_frame_context() {
+fn callcode_and_delegatecall_preserve_frame_context() {
     let child = hex::decode("30600055336001553460025500").unwrap();
 
     let mut callcode_parent = vec![
@@ -132,7 +132,7 @@ fn callcode_and_delegatecall_preserve_taraxa_frame_context() {
         &block(false),
         &transaction(PARENT, 200_000),
         EnvelopeRules { cornus: true },
-        TaraxaProfile::new(false),
+        ExecutionProfile::new(false),
     )
     .unwrap();
     assert!(matches!(
@@ -168,7 +168,7 @@ fn callcode_and_delegatecall_preserve_taraxa_frame_context() {
         &block(false),
         &transaction,
         EnvelopeRules { cornus: true },
-        TaraxaProfile::new(false),
+        ExecutionProfile::new(false),
     )
     .unwrap();
     assert!(matches!(
@@ -203,7 +203,7 @@ fn reverted_call_returns_data_and_charges_only_used_gas() {
         &block(false),
         &tx,
         EnvelopeRules { cornus: true },
-        TaraxaProfile::new(false),
+        ExecutionProfile::new(false),
     )
     .unwrap();
     let TransactionExecutionResult::Executed(result) = result else {
@@ -256,7 +256,7 @@ fn child_negative_refund_is_discarded_with_enclosing_revert() {
         &block(false),
         &transaction(PARENT, 200_000),
         EnvelopeRules { cornus: true },
-        TaraxaProfile::new(false),
+        ExecutionProfile::new(false),
     )
     .unwrap();
     assert!(matches!(
@@ -282,7 +282,7 @@ fn child_negative_refund_is_discarded_with_enclosing_revert() {
         &block(false),
         &transaction(PARENT, 200_000),
         EnvelopeRules { cornus: true },
-        TaraxaProfile::new(false),
+        ExecutionProfile::new(false),
     )
     .unwrap();
     assert!(matches!(
@@ -317,7 +317,7 @@ fn depth_1025_call_is_rejected_at_the_pre_entry_boundary() {
         &block,
         &transaction,
         EnvelopeRules { cornus: true },
-        TaraxaProfile::new(false),
+        ExecutionProfile::new(false),
     )
     .unwrap();
     assert!(matches!(
@@ -347,7 +347,7 @@ fn out_of_funds_returns_call_value_stipend_to_parent() {
         &block(false),
         &transaction(PARENT, 100_000),
         EnvelopeRules { cornus: true },
-        TaraxaProfile::new(false),
+        ExecutionProfile::new(false),
     )
     .unwrap();
     let TransactionExecutionResult::Executed(result) = result else {
@@ -377,7 +377,7 @@ fn call_copies_only_the_requested_return_memory_prefix() {
         &block(false),
         &transaction(PARENT, 100_000),
         EnvelopeRules { cornus: true },
-        TaraxaProfile::new(false),
+        ExecutionProfile::new(false),
     )
     .unwrap();
     let TransactionExecutionResult::Executed(result) = result else {

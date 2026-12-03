@@ -37,7 +37,7 @@ fn slashing_stage_keeps_transient_copy_and_falcon_corrections() {
     reader.add_code(PARENT, parent);
     reader.add_code(CHILD, child);
     let mut journal = ExecutionJournal::new_with_correction_stage(reader, stage);
-    let result = execute(&mut journal, &transaction(false), TaraxaPhase::Cacti);
+    let result = execute(&mut journal, &transaction(false), InstructionPhase::Cacti);
     assert_eq!(result.status, CodeExecutionStatus::Success);
     assert_eq!(result.output, word(1));
     assert_eq!(journal.transient_storage(PARENT, slot_one()), word(1));
@@ -59,7 +59,7 @@ fn slashing_stage_keeps_transient_copy_and_falcon_corrections() {
         &block(),
         &tx,
         RULES,
-        profile(stage, TaraxaPhase::Cacti),
+        profile(stage, InstructionPhase::Cacti),
     )
     .unwrap();
     let TransactionExecutionResult::Executed(result) = result else {
