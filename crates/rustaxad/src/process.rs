@@ -34,6 +34,7 @@ impl StopSignals {
     }
 
     /// Returns the name of a pending stop signal, if one arrives before timeout.
+    #[cfg(not(target_os = "macos"))]
     pub fn wait(&self, timeout: Duration) -> io::Result<Option<&'static str>> {
         let timeout = libc::timespec {
             tv_sec: timeout.as_secs() as libc::time_t,
@@ -50,6 +51,44 @@ impl StopSignals {
                     _ => Err(error),
                 }
             }
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    pub fn wait(&self, timeout: Duration) -> io::Result<Option<&'static str>> {
+        let signal = self.pending_stop()?;
+        if signal.is_some() || timeout.is_zero() {
+            return Ok(signal);
+        }
+        std::thread::sleep(timeout);
+        self.pending_stop()
+    }
+
+    #[cfg(target_os = "macos")]
+    fn pending_stop(&self) -> io::Result<Option<&'static str>> {
+        let mut pending = MaybeUninit::<libc::sigset_t>::uninit();
+        // SAFETY: sigpending writes the pending set on success.
+        if unsafe { libc::sigpending(pending.as_mut_ptr()) } != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: sigpending succeeded and initialized the set.
+        let pending = unsafe { pending.assume_init() };
+        // SAFETY: pending is initialized and both signal numbers are valid.
+        if unsafe {
+            libc::sigismember(&pending, libc::SIGINT) != 1
+                && libc::sigismember(&pending, libc::SIGTERM) != 1
+        } {
+            return Ok(None);
+        }
+        let mut signal = 0;
+        // SAFETY: The set and output are valid. All threads block these signals
+        // and only this thread waits for them, so the stop signal stays pending.
+        let error = unsafe { libc::sigwait(&self.0, &mut signal) };
+        match (error, signal) {
+            (0, libc::SIGINT) => Ok(Some("sigint")),
+            (0, libc::SIGTERM) => Ok(Some("sigterm")),
+            (0, _) => Err(io::Error::other("Unexpected stop signal")),
+            _ => Err(io::Error::from_raw_os_error(error)),
         }
     }
 }

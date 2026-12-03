@@ -26,6 +26,10 @@ rustaxa-types.workspace = true
 thiserror.workspace = true
 rocksdb.workspace = true
 
+[target.'cfg(target_os = "macos")'.dependencies]
+# Bindgen must find libclang in the Apple toolchain when the build script runs.
+librocksdb-sys = { version = "=0.17.3", default-features = false, features = ["bindgen-runtime"] }
+
 [dev-dependencies]
 tempfile.workspace = true
 hex.workspace = true
