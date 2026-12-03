@@ -1,6 +1,14 @@
 //! Decodes and validates DAG packets and applies block and sync ingress effects.
 
+mod codec;
+
+pub(super) use codec::{decode_dag_block_packet, decode_get_dag_sync_request};
+use codec::{decode_dag_sync_packet, encode_dag_sync_packet};
+
 use super::*;
+use crate::consensus_application::{
+    DagIngressDecision, DagIngressStage, DagIngressTrace, observe_dag_ingress,
+};
 
 /// A get-DAG-sync request is not canonical period/hash-list RLP.
 pub const NETWORK_INGRESS_STATUS_DAG_SYNC_REQUEST_MALFORMED: u8 = 27;
@@ -130,79 +138,6 @@ pub struct NetworkDagSyncIngressReport {
     /// Ordered transaction admissions committed before DAG blocks.
     pub transactions: Vec<TransactionPacketIngressReport>,
     pub blocks: Vec<DagBlockIngressReport>,
-}
-
-type DecodedDagSyncPacket = (u64, u64, Vec<Vec<u8>>, Vec<Vec<u8>>);
-
-pub(super) fn decode_get_dag_sync_request(packet_rlp: &[u8]) -> Option<(u64, Vec<H256>)> {
-    let packet = Rlp::new(packet_rlp);
-    if packet.item_count().ok()? != 2 {
-        return None;
-    }
-    let request_period = packet.val_at(0).ok()?;
-    let hashes = packet.at(1).ok()?;
-    if !hashes.is_list() {
-        return None;
-    }
-    let mut unique = HashSet::new();
-    let mut ordered = Vec::new();
-    for index in 0..hashes.item_count().ok()? {
-        let hash = hashes.val_at::<H256>(index).ok()?;
-        if unique.insert(hash) {
-            ordered.push(hash);
-        }
-    }
-    Some((request_period, ordered))
-}
-
-fn encode_dag_sync_packet(
-    request_period: u64,
-    payload: &DagRuntimeNonFinalizedSyncPayload,
-) -> Vec<u8> {
-    let mut packet = RlpStream::new_list(4);
-    packet.append(&request_period);
-    packet.append(&payload.period);
-    packet.begin_list(payload.storage.transactions.len());
-    for transaction in &payload.storage.transactions {
-        packet.append_raw(&transaction.tx_rlp, 1);
-    }
-    packet.begin_list(payload.storage.blocks.len());
-    for block in &payload.storage.blocks {
-        packet.append_raw(&block.block_rlp, 1);
-    }
-    packet.out().to_vec()
-}
-
-fn decode_rlp_list_raw(value: &Rlp<'_>) -> Option<Vec<Vec<u8>>> {
-    if !value.is_list() {
-        return None;
-    }
-    (0..value.item_count().ok()?)
-        .map(|index| value.at(index).ok().map(|item| item.as_raw().to_vec()))
-        .collect()
-}
-
-pub(super) fn decode_dag_block_packet(packet_rlp: &[u8]) -> Option<(Vec<Vec<u8>>, Vec<u8>)> {
-    let packet = Rlp::new(packet_rlp);
-    if packet.item_count().ok()? != 2 {
-        return None;
-    }
-    let transactions = decode_rlp_list_raw(&packet.at(0).ok()?)?;
-    let block = packet.at(1).ok()?.as_raw().to_vec();
-    Some((transactions, block))
-}
-
-fn decode_dag_sync_packet(packet_rlp: &[u8]) -> Option<DecodedDagSyncPacket> {
-    let packet = Rlp::new(packet_rlp);
-    if packet.item_count().ok()? != 4 {
-        return None;
-    }
-    Some((
-        packet.val_at(0).ok()?,
-        packet.val_at(1).ok()?,
-        decode_rlp_list_raw(&packet.at(2).ok()?)?,
-        decode_rlp_list_raw(&packet.at(3).ok()?)?,
-    ))
 }
 
 pub(super) fn plan_dag_block_rejection(
@@ -337,7 +272,38 @@ impl ConsensusNetworkService {
     where
         F: FnOnce(Vec<u8>, Vec<Vec<u8>>) -> Result<DagBlockIngressReport>,
     {
-        let Some((transactions, block_rlp)) = decode_dag_block_packet(packet_rlp) else {
+        self.ingest_dag_block_packet_observed(context, packet_rlp, &mut None, |block, txs, _| {
+            admit(block, txs)
+        })
+    }
+
+    pub(crate) fn ingest_dag_block_packet_observed<F>(
+        &self,
+        context: NetworkDagBlockIngressContext,
+        packet_rlp: &[u8],
+        trace: &mut Option<&mut dyn DagIngressTrace>,
+        admit: F,
+    ) -> Result<NetworkDagBlockIngressReport>
+    where
+        F: FnOnce(
+            Vec<u8>,
+            Vec<Vec<u8>>,
+            &mut Option<&mut dyn DagIngressTrace>,
+        ) -> Result<DagBlockIngressReport>,
+    {
+        let Some((transactions, block_rlp)) = observe_dag_ingress(
+            trace,
+            DagIngressStage::PacketDecode,
+            || Ok(decode_dag_block_packet(packet_rlp)),
+            |packet| {
+                if packet.is_some() {
+                    DagIngressDecision::Decoded
+                } else {
+                    DagIngressDecision::Malformed
+                }
+            },
+        )?
+        else {
             return Ok(NetworkDagBlockIngressReport {
                 decision: local_network_decision(
                     context.source_payload_id,
@@ -348,7 +314,7 @@ impl ConsensusNetworkService {
                 rejection_action: NETWORK_DAG_REJECTION_ACTION_MALICIOUS,
             });
         };
-        let admission = admit(block_rlp, transactions.clone())?;
+        let admission = admit(block_rlp, transactions.clone(), trace)?;
         let (decision, rejection_action) = if admission.accepted || admission.duplicate {
             (
                 self.lock_api()?
@@ -377,31 +343,65 @@ impl ConsensusNetworkService {
     where
         F: FnOnce(Vec<Vec<u8>>, Vec<Vec<u8>>) -> Result<crate::DagSyncIngressReport>,
     {
-        let Some((request_period, response_period, transactions, blocks)) =
-            decode_dag_sync_packet(packet_rlp)
-        else {
-            return Ok(NetworkDagSyncIngressReport {
-                decision: local_network_decision(
-                    context.source_payload_id,
-                    NETWORK_INGRESS_STATUS_DAG_PACKET_MALFORMED,
-                    ERROR_DAG_PACKET_MALFORMED,
-                ),
-                request_period: 0,
-                response_period: 0,
-                transactions: Vec::new(),
-                blocks: Vec::new(),
-            });
-        };
-        if let Some(period) = owner_period {
-            let mut canonical = RlpStream::new_list(4);
-            canonical.append(&request_period).append(&response_period);
-            for values in [&transactions, &blocks] {
-                canonical.begin_list(values.len());
-                for value in values {
-                    canonical.append_raw(value, 1);
+        self.ingest_dag_sync_packet_observed(
+            context,
+            packet_rlp,
+            owner_period,
+            &mut None,
+            |transactions, blocks, _| admit(transactions, blocks),
+        )
+    }
+
+    pub(crate) fn ingest_dag_sync_packet_observed<F>(
+        &self,
+        context: NetworkDagBlockIngressContext,
+        packet_rlp: &[u8],
+        owner_period: Option<u64>,
+        trace: &mut Option<&mut dyn DagIngressTrace>,
+        admit: F,
+    ) -> Result<NetworkDagSyncIngressReport>
+    where
+        F: FnOnce(
+            Vec<Vec<u8>>,
+            Vec<Vec<u8>>,
+            &mut Option<&mut dyn DagIngressTrace>,
+        ) -> Result<crate::DagSyncIngressReport>,
+    {
+        let decoded = observe_dag_ingress(
+            trace,
+            DagIngressStage::PacketDecode,
+            || {
+                let Some((request_period, response_period, transactions, blocks)) =
+                    decode_dag_sync_packet(packet_rlp)
+                else {
+                    return Ok(Err((0, 0)));
+                };
+                if let Some(period) = owner_period {
+                    let mut canonical = RlpStream::new_list(4);
+                    canonical.append(&request_period).append(&response_period);
+                    for values in [&transactions, &blocks] {
+                        canonical.begin_list(values.len());
+                        for value in values {
+                            canonical.append_raw(value, 1);
+                        }
+                    }
+                    if canonical.out().as_ref() != packet_rlp || request_period > period {
+                        return Ok(Err((request_period, response_period)));
+                    }
                 }
-            }
-            if canonical.out().as_ref() != packet_rlp || request_period > period {
+                Ok(Ok((request_period, response_period, transactions, blocks)))
+            },
+            |packet| {
+                if packet.is_ok() {
+                    DagIngressDecision::Decoded
+                } else {
+                    DagIngressDecision::Malformed
+                }
+            },
+        )?;
+        let (request_period, response_period, transactions, blocks) = match decoded {
+            Ok(packet) => packet,
+            Err((request_period, response_period)) => {
                 return Ok(NetworkDagSyncIngressReport {
                     decision: local_network_decision(
                         context.source_payload_id,
@@ -414,7 +414,7 @@ impl ConsensusNetworkService {
                     blocks: Vec::new(),
                 });
             }
-        }
+        };
         if response_period > request_period {
             return Ok(NetworkDagSyncIngressReport {
                 decision: local_network_decision(
@@ -454,7 +454,7 @@ impl ConsensusNetworkService {
                 blocks: Vec::new(),
             });
         }
-        let native = admit(transactions.clone(), blocks)?;
+        let native = admit(transactions.clone(), blocks, trace)?;
         let transaction_reports = native.transactions;
         let reports = native.blocks;
         let mut decision =

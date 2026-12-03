@@ -1,5 +1,7 @@
 //! Correlates native PBFT sync commands and timers with one socket session.
 
+mod ingress;
+
 mod diagnostics;
 mod metrics;
 mod requests;
@@ -12,6 +14,7 @@ use rustaxa_consensus::{
     network::service::*,
     pbft_service::{PbftSyncIngressAction, PbftSyncIngressSource},
 };
+use rustaxa_network::telemetry::PacketOutcome;
 
 #[cfg(test)]
 mod tests;
@@ -86,6 +89,7 @@ impl Worker {
                             request_rlp: payload,
                             source_payload_id: source.packet_id,
                         })?;
+                self.observe_native_decision(decision.status);
                 self.drain_effects(
                     source.capability_version,
                     decision.payload_id,
@@ -99,6 +103,7 @@ impl Worker {
                     .as_ref()
                     .filter(|session| session.peer == source.peer)
                 else {
+                    self.observe_packet_outcome(PacketOutcome::DomainIgnored);
                     return Ok(());
                 };
                 let command = self.sync_command(0, session)?;
@@ -112,9 +117,12 @@ impl Worker {
                     let outcome = self
                         .client
                         .ingest_pbft_blocks_bundle(payload, source.packet_id)?;
+                    self.observe_native_decision(outcome.status);
                     if outcome.status != NETWORK_INGRESS_STATUS_ACCEPTED {
                         self.malicious_disconnect(&source.peer);
                     }
+                } else {
+                    self.observe_packet_outcome(PacketOutcome::DomainIgnored);
                 }
             }
             _ => unreachable!("PBFT sync packet family"),
@@ -122,9 +130,9 @@ impl Worker {
         Ok(())
     }
 
-    pub(super) fn start_pbft_sync(&mut self, lane: u32) -> Result<bool> {
+    pub(super) fn start_pbft_sync(&mut self, lane: u32, source_id: Option<u64>) -> Result<bool> {
         if let Some(outcome) = self.begin_sync_session(lane, None)? {
-            self.request_sync_period(outcome.request_period)?;
+            self.request_sync_period(outcome.request_period, source_id)?;
             return Ok(true);
         }
         Ok(false)
@@ -245,115 +253,12 @@ impl Worker {
         }
     }
 
-    fn receive_sync(&mut self, source: &PacketSource, payload: &[u8]) -> Result<()> {
-        let Some(session) = self
-            .sync_session
-            .as_ref()
-            .filter(|session| session.peer == source.peer)
-        else {
-            return Ok(());
-        };
-        let span = session.batch.as_ref().map(SyncBatch::span);
-        let _apply = span.as_ref().map(tracing::Span::enter);
-        let result = self.apply_sync_packet(source, payload);
-        if result.is_err() {
-            self.finish_sync_batch(SyncBatchOutcome::IngressFailed, Some("ingress_failed"));
-        }
-        result
-    }
-
-    fn apply_sync_packet(&mut self, source: &PacketSource, payload: &[u8]) -> Result<()> {
-        let session = self
-            .sync_session
-            .as_ref()
-            .context("PBFT sync session absent")?;
-        let admitted = self
-            .client
-            .apply_pbft_sync_command(self.sync_command(0, session)?)?;
-        if !admitted.accepted || admitted.generation != session.generation {
-            return Ok(());
-        }
-        let generation = session.generation;
-        let peer_id = source.peer.node.0.0;
-        let mut result = self.client.begin_pbft_sync_ingress(
-            payload,
-            source.packet_id,
-            peer_id,
-            generation,
-            Vec::new(),
-        )?;
-        while result.action == PbftSyncIngressAction::AwaitingSlashing {
-            let effect = result
-                .slashing_transaction_effect
-                .as_ref()
-                .context("missing slashing effect")?;
-            let submitted = self.submit_slashing_transaction(effect);
-            let continuation = self.client.report_pbft_sync_ingress_slashing(
-                effect.proof_hash,
-                submitted.as_ref().copied().unwrap_or(false),
-                PbftSyncIngressSource {
-                    payload_id: source.packet_id,
-                    peer_id,
-                    generation,
-                },
-            )?;
-            submitted?;
-            result = continuation;
-        }
-        if !self.socket.is_live(&source.peer) {
-            return Ok(());
-        }
-        if let Some(batch) = self
-            .sync_session
-            .as_mut()
-            .and_then(|session| session.batch.as_mut())
-        {
-            batch.record(result.period, result.action);
-        }
-        if result.action == PbftSyncIngressAction::EnqueuedContinue {
-            self.sync_log.peer_resumed(result.period);
-        }
-        match result.action {
-            PbftSyncIngressAction::Malicious => {
-                self.finish_sync_batch(SyncBatchOutcome::Rejected, Some(&result.error_code));
-                self.malicious_disconnect(&source.peer);
-                return Ok(());
-            }
-            PbftSyncIngressAction::Drop => return Ok(()),
-            _ => {}
-        }
-        let state = self
-            .peers
-            .get_mut(&source.peer.node)
-            .context("PBFT sync peer left")?;
-        state.dag_level = state.dag_level.max(result.max_dag_level);
-        state.mark_known(
-            NETWORK_OBJECT_KIND_PBFT_BLOCK,
-            result.block_hash.0,
-            self.transaction_cache_size,
-        )?;
-        state.chain_size = state.chain_size.max(result.period);
-        if result.action == PbftSyncIngressAction::SyncComplete {
-            return self.continue_sync(Retry::Complete, None, None);
-        }
-        if result.action == PbftSyncIngressAction::StopSyncing {
-            return self.stop_sync(NETWORK_PBFT_SYNC_STOP_REASON_COMPLETED);
-        }
-        self.client
-            .apply_pbft_sync_command(self.sync_command(1, self.sync_session.as_ref().unwrap())?)?;
-        if result.current_cert_present {
-            self.continue_sync(Retry::Complete, None, None)?;
-        } else if result.last_block {
-            self.continue_sync(Retry::Continue(0), Some(result.period), None)?;
-        }
-        Ok(())
-    }
-
     fn continue_sync(
         &mut self,
         retry: Retry,
         remote_period: Option<u64>,
         due_retry: Option<SyncRetryReason>,
+        source_id: Option<u64>,
     ) -> Result<()> {
         let Some(session) = self.sync_session.as_ref() else {
             return Ok(());
@@ -400,7 +305,7 @@ impl Worker {
             self.sync_session.as_mut().unwrap().retry = Some((Instant::now() + SYNC_RETRY, next));
         } else if outcome.request_next {
             self.finish_sync_batch(SyncBatchOutcome::Queued, None);
-            self.request_sync_period(next_period)?;
+            self.request_sync_period(next_period, source_id)?;
             self.sync_log.retry_recovered(finalized_period);
         } else if outcome.stopped {
             if kind == 7 {
@@ -415,13 +320,16 @@ impl Worker {
             }
         }
         if outcome.restart_sync {
-            self.start_pbft_sync(lane)?;
+            self.start_pbft_sync(lane, source_id)?;
         }
         if outcome.request_pending_dag_if_idle
             && !self.query.pbft_sync_status(self.now_ms())?.active
         {
             let source = self.egress_id()?;
-            self.request_pending_dag_from_peers(lane, source)?;
+            self.packet_observation.correlate_egress(source, source_id);
+            let result = self.request_pending_dag_from_peers(lane, source);
+            self.packet_observation.clear_egress_correlation();
+            result?;
         }
         Ok(())
     }
@@ -435,7 +343,7 @@ impl Worker {
             }
         });
         if let Some(retry) = retry {
-            self.continue_sync(retry, None, Some(retry.reason()))?;
+            self.continue_sync(retry, None, Some(retry.reason()), None)?;
         }
         Ok(())
     }
@@ -462,7 +370,7 @@ impl Worker {
             );
         }
         if outcome.restart_sync {
-            self.start_pbft_sync(lane)?;
+            self.start_pbft_sync(lane, None)?;
         }
         Ok(())
     }
@@ -498,7 +406,7 @@ impl Worker {
             self.sync_log.interrupt_retries();
             self.sync_session = None;
             if outcome.restart_sync {
-                self.start_pbft_sync(lane)?;
+                self.start_pbft_sync(lane, None)?;
             }
         }
         Ok(())

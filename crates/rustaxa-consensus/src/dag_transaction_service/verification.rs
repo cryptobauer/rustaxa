@@ -179,17 +179,35 @@ impl DagTransactionService {
         &self,
         final_chain: &FinalChain,
     ) -> Result<DagVerifyBlockSessionStep> {
-        self.report_verify_block_authorization_with_final_chain_hook(final_chain, || {})
+        self.verify_block_authorization_and_sender(final_chain)
+            .map(|(step, _)| step)
     }
 
+    pub(crate) fn verify_block_authorization_and_sender(
+        &self,
+        final_chain: &FinalChain,
+    ) -> Result<(DagVerifyBlockSessionStep, Option<H160>)> {
+        self.verify_block_authorization_with_hook(final_chain, || {})
+    }
+
+    #[cfg(test)]
     pub(super) fn report_verify_block_authorization_with_final_chain_hook(
         &self,
         final_chain: &FinalChain,
         between_query_and_apply: impl FnOnce(),
     ) -> Result<DagVerifyBlockSessionStep> {
+        self.verify_block_authorization_with_hook(final_chain, between_query_and_apply)
+            .map(|(step, _)| step)
+    }
+
+    fn verify_block_authorization_with_hook(
+        &self,
+        final_chain: &FinalChain,
+        between_query_and_apply: impl FnOnce(),
+    ) -> Result<(DagVerifyBlockSessionStep, Option<H160>)> {
         let request = match self.prepare_verify_block_authorization()? {
             DagVerifyBlockAuthorizationRequestOrStep::Request(request) => request,
-            DagVerifyBlockAuthorizationRequestOrStep::Step(step) => return Ok(step),
+            DagVerifyBlockAuthorizationRequestOrStep::Step(step) => return Ok((step, None)),
         };
         let facts = match final_chain
             .dag_dpos_authorization_facts(request.proposal_period.into(), request.sender.0)
@@ -201,7 +219,8 @@ impl DagTransactionService {
             }
         };
         between_query_and_apply();
-        self.complete_verify_block_authorization(&request, facts)
+        let step = self.complete_verify_block_authorization(&request, facts)?;
+        Ok((step, Some(request.sender)))
     }
 
     /// Prepares an unlocked FinalChain authorization query for the exact cursor.

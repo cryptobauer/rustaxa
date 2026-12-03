@@ -136,3 +136,122 @@ fn dag_sync_does_not_publish_valid_unreferenced_transaction() {
     drop(root);
     let _ = std::fs::remove_dir_all(path);
 }
+
+#[test]
+fn dag_packet_trace_stops_at_the_stage_that_returns() {
+    use crate::network::service::{
+        NETWORK_INGRESS_STATUS_DAG_BLOCK_DISCONNECT, NETWORK_INGRESS_STATUS_DAG_PACKET_MALFORMED,
+        NetworkDagBlockIngressContext,
+    };
+    use rustaxa_types::codec::rlp::{
+        dag::encode_signed_dag_block, genesis::encode_default_genesis_vdf,
+    };
+
+    #[derive(Default)]
+    struct Trace(Vec<(DagIngressStage, Option<DagIngressDecision>)>);
+
+    impl DagIngressTrace for Trace {
+        fn start(&mut self, stage: DagIngressStage) -> Option<usize> {
+            let index = self.0.len();
+            self.0.push((stage, None));
+            Some(index)
+        }
+
+        fn finish(&mut self, stage: usize, decision: DagIngressDecision) {
+            assert!(self.0[stage].1.replace(decision).is_none());
+        }
+    }
+
+    let path = temp_path("consensus_application_dag_packet_trace");
+    let root = bootstrap(path.clone()).bootstrap().unwrap();
+    let network = root.network_api();
+    let context = NetworkDagBlockIngressContext {
+        transactions_dropped: true,
+        ..NetworkDagBlockIngressContext::sync_response(6, [7; 64], 1)
+    };
+    let observe = |packet| {
+        let mut trace = Trace::default();
+        let report = network.ingest_dag_block_packet_observed(
+            context.clone(),
+            packet,
+            &UnusedExecution,
+            &mut Some(&mut trace),
+        );
+        (report, trace.0)
+    };
+
+    let (malformed, stages) = observe(&[0xc0]);
+    assert_eq!(
+        malformed.unwrap().decision.status,
+        NETWORK_INGRESS_STATUS_DAG_PACKET_MALFORMED
+    );
+    assert_eq!(
+        stages,
+        [(
+            DagIngressStage::PacketDecode,
+            Some(DagIngressDecision::Malformed)
+        )]
+    );
+
+    let (handler_error, stages) = observe(&[0xc2, 0xc0, 0xc0]);
+    assert!(handler_error.is_err());
+    assert_eq!(
+        stages,
+        [
+            (
+                DagIngressStage::PacketDecode,
+                Some(DagIngressDecision::Decoded)
+            ),
+            (
+                DagIngressStage::BlockDecode,
+                Some(DagIngressDecision::HandlerError)
+            ),
+        ]
+    );
+
+    let block = rustaxa_types::DagBlock {
+        pivot: H256::repeat_byte(1),
+        level: 1,
+        timestamp: 43,
+        vdf: encode_default_genesis_vdf(),
+        tips: Vec::new(),
+        transactions: vec![H256::repeat_byte(2)],
+        signature: [0; 65],
+        gas_estimation: 21_000,
+    };
+    let mut packet = RlpStream::new_list(2);
+    packet.begin_list(0);
+    packet.append_raw(&encode_signed_dag_block(&block), 1);
+    let packet = packet.out();
+    let (rejected, stages) = observe(&packet);
+    let rejected = rejected.unwrap();
+    assert_eq!(
+        rejected.decision.status,
+        NETWORK_INGRESS_STATUS_DAG_BLOCK_DISCONNECT
+    );
+    assert_eq!(
+        rejected.admission.unwrap().reject_code,
+        crate::dag::DAG_VERIFY_REJECT_MISSING_TRANSACTION,
+    );
+    assert_eq!(
+        stages,
+        [
+            (
+                DagIngressStage::PacketDecode,
+                Some(DagIngressDecision::Decoded)
+            ),
+            (
+                DagIngressStage::BlockDecode,
+                Some(DagIngressDecision::Decoded)
+            ),
+            (DagIngressStage::Precheck, Some(DagIngressDecision::Passed)),
+            (
+                DagIngressStage::TransactionResolution,
+                Some(DagIngressDecision::Rejected)
+            ),
+        ]
+    );
+    drop(network);
+    drop(root);
+    let _ = std::fs::remove_dir_all(path);
+}

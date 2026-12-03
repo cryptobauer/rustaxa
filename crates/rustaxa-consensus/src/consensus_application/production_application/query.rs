@@ -203,6 +203,22 @@ impl BoundConsensusApplication {
         let _action = self.source.read()?;
         self.query.finalized_dag_blocks_by_period(period)
     }
+    /// Reads a bounded set of finalized DAG blocks from a single period.
+    pub fn query_finalized_dag_block_window(
+        &self,
+        period: u64,
+        limit: usize,
+    ) -> Result<(Vec<DagBlockView>, usize)> {
+        let bytes = {
+            let _action = self.source.read()?;
+            self.query.finalized_period_bytes(period)?
+        };
+        ensure!(
+            !bytes.is_empty(),
+            "FINALIZED_DAG_HISTORY_PERIOD_UNAVAILABLE"
+        );
+        crate::ConsensusQueryApi::decode_finalized_dag_block_window(&bytes, period, limit)
+    }
     #[doc(hidden)]
     pub fn query_transaction_by_hash(&self, hash: [u8; 32]) -> Result<TransactionView> {
         let _action = self.source.read()?;

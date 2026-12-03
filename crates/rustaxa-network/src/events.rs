@@ -9,7 +9,7 @@ use bytes::Bytes;
 use rustaxa_arena::arena::{Arena, BorrowError, InsertError, SlotId, TryReserveError};
 use thiserror::Error;
 
-use crate::{packet::PacketType, peers::PeerRef};
+use crate::{packet::PacketType, peers::PeerRef, telemetry::PacketCapture};
 
 /// Immutable routing facts captured when a packet is received.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -78,6 +78,7 @@ impl PacketStore {
             source,
             slot,
             bytes,
+            capture: None,
         })
     }
 
@@ -95,6 +96,7 @@ pub struct NetworkEvent {
     source: PacketSource,
     slot: SlotId,
     bytes: ByteReservation,
+    pub(crate) capture: Option<Box<PacketCapture>>,
 }
 
 impl NetworkEvent {
@@ -106,6 +108,11 @@ impl NetworkEvent {
     /// Assigns the scheduler ID before the event is published to a queue.
     pub fn set_packet_id(&mut self, packet_id: u64) {
         self.source.packet_id = packet_id;
+    }
+
+    /// Transfers the optional packet trace to the dispatch owner.
+    pub fn take_capture(&mut self) -> Option<Box<PacketCapture>> {
+        self.capture.take()
     }
 
     /// Returns the encoded length captured at receipt.

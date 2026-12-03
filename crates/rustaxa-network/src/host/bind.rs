@@ -53,6 +53,7 @@ impl SocketHost {
             registry: Arc::new(PeerRegistry::new()),
             deep_sync: Arc::new(AtomicBool::new(false)),
             packets: Arc::new(PacketQueue::new()?),
+            packet_collector: None,
             pending: Vec::new(),
             active: HashMap::new(),
             lifecycle: VecDeque::new(),

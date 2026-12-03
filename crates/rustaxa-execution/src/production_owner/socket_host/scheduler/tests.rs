@@ -4,7 +4,7 @@ use tracing::Level;
 
 #[test]
 fn packet_queue_metrics_and_proposal_pressure_share_the_same_threshold() {
-    let runtime = RuntimeStatus::new(5, true);
+    let runtime = RuntimeStatus::new(5, true, false);
     for (depth, over_limit) in [(0, false), (4, false), (5, false), (6, true), (0, false)] {
         runtime.packet_queue_depth.store(depth, Ordering::Release);
         let status = runtime.metrics_status();

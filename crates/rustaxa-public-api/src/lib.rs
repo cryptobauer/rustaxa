@@ -6,6 +6,7 @@
     clippy::cast_sign_loss
 )]
 
+pub mod dashboard_service;
 pub mod graphql;
 pub mod graphql_service;
 pub mod graphql_ws;

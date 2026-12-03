@@ -220,10 +220,20 @@ impl BoundConsensusApplication {
         packet_rlp: &[u8],
         execution: &E,
     ) -> Result<NetworkDagBlockIngressReport> {
+        self.network_ingest_dag_block_packet_observed(context, packet_rlp, execution, None)
+    }
+    #[doc(hidden)]
+    pub fn network_ingest_dag_block_packet_observed<E: ConsensusExecutionPort>(
+        &self,
+        context: NetworkDagBlockIngressContext,
+        packet_rlp: &[u8],
+        execution: &E,
+        mut trace: Option<&mut dyn DagIngressTrace>,
+    ) -> Result<NetworkDagBlockIngressReport> {
         let _action = self.source.mutation()?;
         self.core
             .network_api
-            .ingest_dag_block_packet(context, packet_rlp, execution)
+            .ingest_dag_block_packet_observed(context, packet_rlp, execution, &mut trace)
     }
     #[doc(hidden)]
     pub fn network_ingest_dag_sync_packet<E: ConsensusExecutionPort>(
@@ -232,13 +242,24 @@ impl BoundConsensusApplication {
         packet_rlp: &[u8],
         execution: &E,
     ) -> Result<NetworkDagSyncIngressReport> {
+        self.network_ingest_dag_sync_packet_observed(context, packet_rlp, execution, None)
+    }
+    #[doc(hidden)]
+    pub fn network_ingest_dag_sync_packet_observed<E: ConsensusExecutionPort>(
+        &self,
+        context: NetworkDagBlockIngressContext,
+        packet_rlp: &[u8],
+        execution: &E,
+        mut trace: Option<&mut dyn DagIngressTrace>,
+    ) -> Result<NetworkDagSyncIngressReport> {
         let _action = self.source.mutation()?;
         let period = self.core.final_chain.last_block_number_typed()?;
-        self.core.network_api.ingest_dag_sync_packet(
+        self.core.network_api.ingest_dag_sync_packet_observed(
             context,
             packet_rlp,
             execution,
             Some(period.as_u64()),
+            &mut trace,
         )
     }
     #[doc(hidden)]

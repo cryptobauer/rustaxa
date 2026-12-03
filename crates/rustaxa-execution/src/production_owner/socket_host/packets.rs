@@ -1,6 +1,7 @@
 //! Dispatches ready session packets to native owners.
 
 use super::*;
+use rustaxa_network::telemetry::PacketOutcome;
 
 impl Worker {
     pub(super) fn open(&mut self, peer: PeerRef, info: SessionInfo) -> Result<()> {
@@ -70,22 +71,76 @@ impl Worker {
         Ok(())
     }
 
-    pub(super) fn dispatch(&mut self, packet: NetworkEvent) -> Result<()> {
+    pub(super) fn dispatch(&mut self, mut packet: NetworkEvent) -> Result<()> {
         let source = packet.source().clone();
         let kind = source.packet_type;
-        let relevant = kind.allowed_during_deep_sync()
-            || !self.query.pbft_sync_status(self.now_ms())?.deep_syncing;
+        self.packet_observation.capture = packet.take_capture();
+        self.packet_observation.source = self
+            .observers
+            .packets
+            .as_ref()
+            .map(|_| (source.peer.session, source.packet_id));
+        self.packet_observation.dispatch = self.start_packet_stage("scheduler", "dispatcher", None);
+        let relevant = if kind.allowed_during_deep_sync() {
+            true
+        } else {
+            match self.query.pbft_sync_status(self.now_ms()) {
+                Ok(status) => !status.deep_syncing,
+                Err(error) => {
+                    self.finish_packet_observation(&source, PacketOutcome::DispatchQueryError);
+                    return Err(error);
+                }
+            }
+        };
         let allowed = relevant && self.socket.accepts(&source);
         let start = Instant::now();
-        let result = packet
-            .dispatch(|_| allowed, |source, payload| self.packet(source, payload))?
-            .transpose();
+        let result = packet.dispatch(
+            |_| allowed,
+            |source, payload| {
+                let stage = self.start_packet_stage(
+                    "dispatcher",
+                    "native_handler",
+                    self.packet_observation.dispatch,
+                );
+                self.packet_observation.handler = stage;
+                let result = self.packet(source, payload);
+                let outcome = if result.is_ok() {
+                    self.packet_observation
+                        .outcome
+                        .unwrap_or(PacketOutcome::DomainAccepted)
+                } else {
+                    PacketOutcome::HandlerError
+                };
+                self.end_packet_stage(stage, outcome.label());
+                self.packet_observation.handler = None;
+                result
+            },
+        );
+        let result = match result {
+            Ok(result) => result.transpose(),
+            Err(error) => {
+                self.finish_packet_observation(&source, PacketOutcome::PayloadError);
+                return Err(error.into());
+            }
+        };
         if allowed {
             self.socket.record_processing(&source.peer, start.elapsed());
         }
         if result.is_err() {
-            self.socket.disconnect(&source.peer, USER_REASON);
+            self.disconnect_packet_peer(&source.peer, USER_REASON);
         }
+        let outcome = if !relevant {
+            PacketOutcome::DispatchDeepSync
+        } else if !allowed {
+            PacketOutcome::DispatchSession
+        } else if result.is_err() {
+            PacketOutcome::HandlerError
+        } else {
+            self.packet_observation
+                .outcome
+                .unwrap_or(PacketOutcome::DomainAccepted)
+        };
+        self.finish_packet_observation(&source, outcome);
         result.map(|_| ())
     }
 
@@ -109,7 +164,8 @@ impl Worker {
                 self.pbft_packet(source, payload)
             }
             _ => {
-                self.socket.disconnect(&source.peer, BAD_PROTOCOL);
+                self.observe_packet_outcome(PacketOutcome::Unsupported);
+                self.disconnect_packet_peer(&source.peer, BAD_PROTOCOL);
                 Ok(())
             }
         }
@@ -133,11 +189,18 @@ impl Worker {
                 local_pbft_round: local.round,
                 peer_dag_synced: state.dag.synced(),
             })?;
+        self.observe_packet_outcome(if report.disconnect_peer {
+            PacketOutcome::StatusRejected
+        } else if report.accept_peer {
+            PacketOutcome::DomainAccepted
+        } else {
+            PacketOutcome::DomainIgnored
+        });
         if report.disconnect_peer {
             if report.malicious && self.socket.is_live(&source.peer) {
                 self.mark_malicious(&source.peer);
             }
-            self.socket.disconnect(
+            self.disconnect_packet_peer(
                 &source.peer,
                 if report.malicious {
                     BAD_PROTOCOL
@@ -159,7 +222,7 @@ impl Worker {
             state.ready |= report.initial;
             state.syncing = report.peer_syncing;
             state.chain_size = report.peer_pbft_chain_size;
-            if self.sync_metrics.is_some() {
+            if self.sync_metrics.is_some() || self.observers.enabled() {
                 state.advertised_period = Some(report.peer_pbft_chain_size);
             }
             state.dag_level = report.peer_dag_level;
@@ -170,12 +233,13 @@ impl Worker {
             }
         }
         if report.request_pbft_sync {
-            self.start_pbft_sync(source.capability_version)?;
+            self.start_pbft_sync(source.capability_version, Some(source.packet_id))?;
         } else if report.request_pending_dag_blocks {
             self.request_pending_dag(&source.peer, source.packet_id)?;
         }
         if report.request_next_votes && self.socket.is_live(&source.peer) {
-            self.socket.send(
+            self.send_packet_observed(
+                source.packet_id,
                 &source.peer,
                 PacketType::GetNextVotesSyncPacket,
                 &report.next_votes_request_rlp,
@@ -193,6 +257,7 @@ impl Worker {
             },
             payload,
         )?;
+        self.observe_native_decision(report.decision.status);
         for transaction in report
             .transactions
             .iter()
@@ -216,7 +281,7 @@ impl Worker {
         ) && self.socket.is_live(&source.peer)
         {
             self.mark_malicious(&source.peer);
-            self.socket.disconnect(&source.peer, USER_REASON);
+            self.disconnect_packet_peer(&source.peer, USER_REASON);
         }
         Ok(())
     }

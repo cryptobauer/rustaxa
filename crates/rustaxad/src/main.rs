@@ -203,9 +203,12 @@ fn run_consensus(
         let worker = std::thread::Builder::new()
             .name("taraxa-consensus".into())
             .spawn_scoped(scope, || {
-                let observer = observation::Observer(|request: &ConsensusObservationRequest| {
-                    services.publish_commit(request);
-                });
+                let observer = observation::Observer(
+                    |request: &ConsensusObservationRequest,
+                     dag: Option<&rustaxa_consensus::DagBlockView>| {
+                        services.publish_commit(request, dag);
+                    },
+                );
                 owner.run(
                     &process,
                     |request| keys.sign_digest(request),

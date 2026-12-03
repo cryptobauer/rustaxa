@@ -29,7 +29,8 @@ use crate::{
     events::{NetworkEvent, PacketSource},
     packet::PacketType,
     peers::{PeerRef, PeerRegistry},
-    transport::{Message, Session, SessionInfo, SessionReader, SessionWriter},
+    telemetry::{PacketCollector, PacketOutcome},
+    transport::{Message, PacketWriteOutcome, Session, SessionInfo, SessionReader, SessionWriter},
 };
 
 pub use self::bind::{HostConfig, SocketSettings};
@@ -75,6 +76,7 @@ struct Active {
     direction: Direction,
     ready: AtomicBool,
     writer: SessionWriter,
+    lane: u32,
     worker: ReaderWorker,
     alive: Arc<AtomicBool>,
     fault_due: Arc<AtomicBool>,
@@ -94,6 +96,7 @@ pub struct SocketHost {
     registry: Arc<PeerRegistry>,
     deep_sync: Arc<AtomicBool>,
     packets: Arc<PacketQueue>,
+    packet_collector: Option<Arc<PacketCollector>>,
     pending: Vec<Pending>,
     active: HashMap<NodeId, Active>,
     lifecycle: VecDeque<HostEvent>,
@@ -124,6 +127,12 @@ impl SocketHost {
     pub fn configure_pressure(&mut self, config: PressureConfig) {
         assert!(self.active.is_empty() && self.pending.is_empty());
         self.pressure = Arc::new(Pressure::new(config));
+    }
+
+    /// Enables packet observations before the host accepts sockets.
+    pub fn configure_packet_collector(&mut self, collector: Option<Arc<PacketCollector>>) {
+        assert!(self.active.is_empty() && self.pending.is_empty());
+        self.packet_collector = collector;
     }
 
     /// Publishes ready-peer counts for v5 and v6 to the pressure gate.
@@ -177,12 +186,15 @@ impl SocketHost {
         if let Some(event) = self.lifecycle.pop_front() {
             return Ok(Some(event));
         }
-        if let Some(packet) = self.packets.pop(|source| {
-            !self.accepts(source)
-                || (can_dispatch(source.packet_type)
-                    && (allow_proposals
-                        || source.packet_type != PacketType::PbftBlocksBundlePacket))
-        }) {
+        if let Some(packet) = self
+            .packets
+            .pop(self.packet_collector.as_deref(), |source| {
+                !self.accepts(source)
+                    || (can_dispatch(source.packet_type)
+                        && (allow_proposals
+                            || source.packet_type != PacketType::PbftBlocksBundlePacket))
+            })
+        {
             return Ok(Some(HostEvent::Packet(packet)));
         }
         Ok(None)
@@ -264,13 +276,30 @@ impl SocketHost {
     /// A missing, replaced, or failed socket returns an error. The writer
     /// closes on I/O failure so an incomplete frame cannot be resumed.
     pub fn send(&mut self, peer: &PeerRef, kind: PacketType, payload: &[u8]) -> Result<()> {
-        ensure!(self.is_live(peer), "network send target session expired");
-        self.active
-            .get_mut(&peer.node)
-            .expect("live session")
-            .writer
-            .send_packet(kind, payload)?;
-        Ok(())
+        self.send_with_status(peer, kind, payload).1
+    }
+
+    /// Returns the local writer outcome and send result. An expired session has no writer outcome.
+    pub fn send_with_status(
+        &mut self,
+        peer: &PeerRef,
+        kind: PacketType,
+        payload: &[u8],
+    ) -> (Option<PacketWriteOutcome>, Result<()>) {
+        if !self.is_live(peer) {
+            return (
+                None,
+                Err(anyhow::anyhow!("network send target session expired")),
+            );
+        }
+        let session = self.active.get_mut(&peer.node).expect("live session");
+        let (outcome, result) = session.writer.send_packet_with_status(kind, payload);
+        if outcome == PacketWriteOutcome::Written
+            && let Some(collector) = &self.packet_collector
+        {
+            collector.outbound(session.lane, kind);
+        }
+        (Some(outcome), result.map(|_| ()))
     }
 
     /// Sends a disconnect to the exact connection and cancels its reader.
@@ -337,6 +366,11 @@ impl Drop for SocketHost {
         for (_, session) in self.active.drain() {
             let _ = session.worker.join();
         }
+        if let Some(collector) = &self.packet_collector {
+            for priority in 0..3 {
+                collector.set_depth(priority, 0);
+            }
+        }
     }
 }
 
@@ -351,6 +385,7 @@ struct SessionIngress {
     pressure: Arc<Pressure>,
     processing: Arc<Processing>,
     packets: Arc<PacketQueue>,
+    packet_collector: Option<Arc<PacketCollector>>,
     wake: SyncSender<()>,
 }
 
@@ -391,36 +426,54 @@ impl SessionIngress {
                     if packet_type.is_priority_marker() {
                         continue;
                     }
-                    if !self
-                        .registry
-                        .accepts(&self.peer, packet_type)
-                        .unwrap_or(false)
-                    {
-                        return Some(IngressFault::PendingTraffic);
-                    }
-                    if self.deep_sync.load(Ordering::Acquire)
-                        && !packet_type.allowed_during_deep_sync()
-                    {
-                        continue;
-                    }
-                    if self
-                        .pressure
-                        .reject(self.lane, self.packets.len(), &self.processing)
-                    {
-                        return Some(IngressFault::QueuePressure);
-                    }
-                    if queue::fixed_width_control(packet_type)
-                        && payload.len() > queue::CONTROL_BYTES
-                    {
-                        return Some(IngressFault::OversizedControl);
-                    }
                     let source = PacketSource {
                         peer: self.peer.clone(),
                         capability_version: self.lane,
                         packet_type,
                         packet_id: 0,
                     };
-                    if self.packets.push(source, payload).is_err() {
+                    let collector = self.packet_collector.as_ref();
+                    let capture = collector.and_then(|collector| collector.receive(&source));
+                    let reject = |capture: Option<crate::telemetry::PacketCapture>, outcome| {
+                        if let Some(collector) = collector {
+                            collector.outcome(&source, outcome);
+                        }
+                        if let Some(capture) = capture {
+                            capture.reject(outcome);
+                        }
+                    };
+                    if !self
+                        .registry
+                        .accepts(&self.peer, packet_type)
+                        .unwrap_or(false)
+                    {
+                        reject(capture, PacketOutcome::ReaderSession);
+                        return Some(IngressFault::PendingTraffic);
+                    }
+                    if self.deep_sync.load(Ordering::Acquire)
+                        && !packet_type.allowed_during_deep_sync()
+                    {
+                        reject(capture, PacketOutcome::ReaderDeepSync);
+                        continue;
+                    }
+                    if self
+                        .pressure
+                        .reject(self.lane, self.packets.len(), &self.processing)
+                    {
+                        reject(capture, PacketOutcome::ReaderPressure);
+                        return Some(IngressFault::QueuePressure);
+                    }
+                    if queue::fixed_width_control(packet_type)
+                        && payload.len() > queue::CONTROL_BYTES
+                    {
+                        reject(capture, PacketOutcome::OversizedControl);
+                        return Some(IngressFault::OversizedControl);
+                    }
+                    if self
+                        .packets
+                        .push_observed(source, payload, collector.map(Arc::as_ref), capture)
+                        .is_err()
+                    {
                         return Some(IngressFault::QueuePressure);
                     }
                 }

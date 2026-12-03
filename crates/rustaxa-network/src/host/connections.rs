@@ -149,6 +149,7 @@ impl SocketHost {
             pressure: self.pressure.clone(),
             processing: processing.clone(),
             packets: self.packets.clone(),
+            packet_collector: self.packet_collector.clone(),
             wake: self.wake.clone(),
         };
         match spawn_reader(receive, reader) {
@@ -160,6 +161,7 @@ impl SocketHost {
                         direction,
                         ready: AtomicBool::new(false),
                         writer,
+                        lane: info.version.into(),
                         worker,
                         alive,
                         fault_due,

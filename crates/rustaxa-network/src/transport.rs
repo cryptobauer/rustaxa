@@ -256,18 +256,49 @@ pub struct SessionWriter {
     packet_timeout: Duration,
 }
 
+/// Observed result of one local packet writer call.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PacketWriteOutcome {
+    /// Validation rejected the packet before any socket I/O.
+    Rejected,
+    /// The local write operation failed.
+    Failed,
+    /// The local writer completed the packet.
+    Written,
+}
+
 impl SessionWriter {
     /// Write a capability-relative message ID and one complete RLP payload. Invalid
     /// outbound data returns an error before writing. I/O errors close the session.
     pub fn send_packet(&mut self, packet_type: PacketType, payload: &[u8]) -> Result<FrameStats> {
+        self.send_packet_with_status(packet_type, payload).1
+    }
+
+    pub(crate) fn send_packet_with_status(
+        &mut self,
+        packet_type: PacketType,
+        payload: &[u8],
+    ) -> (PacketWriteOutcome, Result<FrameStats>) {
         let relative_id = u8::from(packet_type);
-        ensure!(
-            relative_id < u8::from(PacketType::PacketCount),
-            "unsupported tarcap message ID"
-        );
-        ensure!(payload.len() < PACKET_LIMIT, "packet exceeds size limit");
-        check_envelope(payload)?;
-        self.send(CAPABILITY_OFFSET + relative_id, payload)
+        let validation = (|| {
+            ensure!(
+                relative_id < u8::from(PacketType::PacketCount),
+                "unsupported tarcap message ID"
+            );
+            ensure!(payload.len() < PACKET_LIMIT, "packet exceeds size limit");
+            check_envelope(payload)?;
+            Ok(())
+        })();
+        if let Err(error) = validation {
+            return (PacketWriteOutcome::Rejected, Err(error));
+        }
+        let result = self.send(CAPABILITY_OFFSET + relative_id, payload);
+        let outcome = if result.is_ok() {
+            PacketWriteOutcome::Written
+        } else {
+            PacketWriteOutcome::Failed
+        };
+        (outcome, result)
     }
 
     /// Send a base protocol Ping. An I/O error closes the session.

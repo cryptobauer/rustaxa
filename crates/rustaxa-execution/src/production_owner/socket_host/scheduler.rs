@@ -51,6 +51,9 @@ impl Worker {
         let mut pressure_log = QueuePressureLog::default();
         let metrics_enabled = runtime.sync_metrics.is_some();
         let mut highest_target_peer = None;
+        let mut dashboard_peers = (0, None);
+        let dashboard_enabled = runtime.dashboard_peers.is_some();
+        let mut dashboard_dirty = dashboard_enabled;
         while !stop.load(Ordering::Acquire) {
             let mut guard = state
                 .lock()
@@ -116,7 +119,7 @@ impl Worker {
                     .filter(|peer| peer.ready && worker.socket.is_live(&peer.session))
                 {
                     lane_counts[usize::from(peer.lane == 6)] += 1;
-                    if metrics_enabled
+                    if (metrics_enabled || dashboard_enabled)
                         && let Some(period) = peer.advertised_period
                         && highest_target.is_none_or(|(_, best)| period > best)
                     {
@@ -125,7 +128,23 @@ impl Worker {
                 }
                 highest_target_peer = highest_target.map(|(peer, period)| (peer.clone(), period));
                 worker.socket.set_ready_counts(lane_counts);
-                ready.store(lane_counts[0] + lane_counts[1], Ordering::Release);
+                let count = lane_counts[0] + lane_counts[1];
+                ready.store(count, Ordering::Release);
+                if dashboard_enabled {
+                    let sample = (
+                        count,
+                        highest_target_peer.as_ref().map(|(_, period)| *period),
+                    );
+                    dashboard_dirty |= sample != dashboard_peers;
+                    dashboard_peers = sample;
+                }
+            }
+            if dashboard_dirty
+                && let Some(cache) = &runtime.dashboard_peers
+                && let Ok(mut published) = cache.try_lock()
+            {
+                *published = Some(dashboard_peers);
+                dashboard_dirty = false;
             }
             let now = Instant::now();
             let active = ready.load(Ordering::Acquire);

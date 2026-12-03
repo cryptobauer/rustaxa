@@ -50,7 +50,23 @@ impl Worker {
     }
 
     pub(super) fn plan_relay(&mut self, request: NetworkEgressPrepareRequest) -> Result<()> {
-        self.execute_egress(request).map(|_| ())
+        let stage = self.start_packet_stage(
+            "native_handler",
+            "relay_planner",
+            self.packet_observation.handler,
+        );
+        self.packet_observation.relay = stage;
+        let result = self.execute_egress(request).map(|_| ());
+        self.packet_observation.relay = None;
+        self.end_packet_stage(
+            stage,
+            if result.is_ok() {
+                "relay_plan_processed"
+            } else {
+                "relay_plan_failed"
+            },
+        );
+        result
     }
 
     fn execute_egress(&mut self, request: NetworkEgressPrepareRequest) -> Result<u64> {
@@ -126,6 +142,29 @@ impl Worker {
         source: u64,
         targets: &BTreeMap<NodeId, PeerRef>,
     ) -> Result<u64> {
+        let (from, parent) = self.packet_observation.relay.map_or(
+            ("native_handler", self.packet_observation.handler),
+            |stage| ("relay_planner", Some(stage)),
+        );
+        let stage = self.start_packet_stage(from, "native_effects", parent);
+        self.packet_observation.effects = stage;
+        let result = self.execute_effects(lane, source, targets);
+        self.packet_observation.effects = None;
+        let decision = match &result {
+            Ok(0) => "effects_drained",
+            Ok(_) => "effect_failed",
+            Err(_) => "effect_drain_failed",
+        };
+        self.end_packet_stage(stage, decision);
+        result
+    }
+
+    fn execute_effects(
+        &mut self,
+        lane: u32,
+        source: u64,
+        targets: &BTreeMap<NodeId, PeerRef>,
+    ) -> Result<u64> {
         let mut failed = 0;
         loop {
             let batch = self.client.drain_work(lane, source, true, 128)?;
@@ -166,7 +205,25 @@ impl Worker {
         let peer = targets
             .get(&node)
             .context("effect has no matching session snapshot")?;
-        ensure!(self.socket.is_live(peer), "effect target session expired");
+        if !self.socket.is_live(peer) {
+            let packet_kind = match (effect.kind, effect.sync_kind) {
+                (NETWORK_EFFECT_KIND_SEND_PACKET, _) => u8::try_from(effect.packet_kind)
+                    .ok()
+                    .and_then(|kind| PacketType::try_from(kind).ok()),
+                (NETWORK_EFFECT_KIND_REQUEST_SYNC, NETWORK_SYNC_KIND_PBFT_CHAIN) => {
+                    Some(PacketType::GetPbftSyncPacket)
+                }
+                (NETWORK_EFFECT_KIND_REQUEST_SYNC, NETWORK_SYNC_KIND_PBFT_NEXT_VOTES) => {
+                    Some(PacketType::GetNextVotesSyncPacket)
+                }
+                _ => None,
+            };
+            if let Some(kind) = packet_kind {
+                self.packet_observation
+                    .expired_send(effect.source_payload_id, peer, kind);
+            }
+            anyhow::bail!("effect target session expired");
+        }
         match effect.kind {
             NETWORK_EFFECT_KIND_MARK_PEER_KNOWN => {
                 let state = self
@@ -188,7 +245,12 @@ impl Worker {
                 ) {
                     return self.send_dag_sync_effect(peer, kind, effect);
                 }
-                self.socket.send(peer, kind, &effect.payload_bytes)
+                self.send_packet_observed(
+                    effect.source_payload_id,
+                    peer,
+                    kind,
+                    &effect.payload_bytes,
+                )
             }
             NETWORK_EFFECT_KIND_REQUEST_SYNC
                 if effect.sync_kind == NETWORK_SYNC_KIND_PBFT_CHAIN =>
@@ -198,7 +260,8 @@ impl Worker {
             NETWORK_EFFECT_KIND_REQUEST_SYNC
                 if effect.sync_kind == NETWORK_SYNC_KIND_PBFT_NEXT_VOTES =>
             {
-                self.socket.send(
+                self.send_packet_observed(
+                    effect.source_payload_id,
                     peer,
                     PacketType::GetNextVotesSyncPacket,
                     &effect.payload_bytes,
@@ -210,7 +273,15 @@ impl Worker {
                 Ok(())
             }
             NETWORK_EFFECT_KIND_DISCONNECT_PEER => {
-                self.socket.disconnect(peer, USER_REASON);
+                if self
+                    .packet_observation
+                    .source
+                    .is_some_and(|(_, id)| id == effect.source_payload_id)
+                {
+                    self.disconnect_packet_peer(peer, USER_REASON);
+                } else {
+                    self.socket.disconnect(peer, USER_REASON);
+                }
                 Ok(())
             }
             NETWORK_EFFECT_KIND_CLEAR_PEER_SYNCING => {

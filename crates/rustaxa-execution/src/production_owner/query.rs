@@ -355,6 +355,18 @@ impl ProductionQueryClient {
             .application
             .query_finalized_dag_blocks_by_period(period)
     }
+    /// Reads a bounded set of finalized DAG blocks from one durable period.
+    pub fn finalized_dag_block_window(
+        &self,
+        period: u64,
+        limit: usize,
+    ) -> Result<(Vec<DagBlockView>, usize)> {
+        self.owner
+            .inner
+            .application
+            .query_finalized_dag_block_window(period, limit)
+    }
+
     pub fn transaction_by_hash(&self, hash: [u8; 32]) -> Result<TransactionView> {
         self.owner.inner.application.query_transaction_by_hash(hash)
     }

@@ -3,6 +3,7 @@
 use rustaxa_consensus::network::service::NETWORK_INGRESS_STATUS_MALFORMED_PACKET;
 
 use super::*;
+use rustaxa_network::telemetry::PacketOutcome;
 
 impl Worker {
     /// Admits one vote or bundle, or serves one bundle request for the exact source.
@@ -29,13 +30,14 @@ impl Worker {
                 })?,
             _ => return self.admit_vote_packet(source, payload),
         };
+        self.observe_native_decision(decision.status);
         let targets = self.source_targets(&source.peer);
         self.drain_effects(lane, packet_id, &targets)?;
         if decision.status == NETWORK_INGRESS_STATUS_MALFORMED_PACKET
             && self.socket.is_live(&source.peer)
         {
             self.mark_malicious(&source.peer);
-            self.socket.disconnect(&source.peer, BAD_PROTOCOL);
+            self.disconnect_packet_peer(&source.peer, BAD_PROTOCOL);
         }
         Ok(())
     }
@@ -46,6 +48,7 @@ impl Worker {
             .get(&source.peer.node)
             .filter(|state| state.session == source.peer)
         else {
+            self.observe_packet_outcome(PacketOutcome::DomainIgnored);
             return Ok(());
         };
         let (current_period, current_round, current_step) = if matches!(
@@ -109,6 +112,7 @@ impl Worker {
                     .chain()
                     .any(|cause| cause.to_string().starts_with(packet_error))
                 {
+                    self.observe_packet_outcome(PacketOutcome::DomainRejected);
                     self.malicious_disconnect(&source.peer);
                     return drain.map(|_| ());
                 }
@@ -116,6 +120,15 @@ impl Worker {
             }
         };
 
+        self.observe_packet_outcome(if report.malicious || report.rejected_count > 0 {
+            PacketOutcome::DomainRejected
+        } else if report.accepted_count > 0 {
+            PacketOutcome::DomainAccepted
+        } else if report.duplicate_count > 0 {
+            PacketOutcome::DomainDuplicate
+        } else {
+            PacketOutcome::DomainIgnored
+        });
         let slashing = self.report_vote_slashing(&report.slashing_transactions);
         let drain = self.drain_effects(source.capability_version, source.packet_id, &targets);
         slashing?;

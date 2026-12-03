@@ -131,9 +131,18 @@ pub(super) struct NetworkSettings {
     pub rpc: Option<ConnectionSettings>,
     pub graphql: Option<ConnectionSettings>,
     pub prometheus: Option<MetricsSettings>,
+    pub dashboard: Option<DashboardSettings>,
     pub ddos_protection: DdosSettings,
     #[serde(skip)]
     pub worker_threads: u16,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct DashboardSettings {
+    #[serde(default)]
+    pub enabled: bool,
+    pub port: Option<u16>,
 }
 
 const fn default_blacklist_timeout() -> u16 {
@@ -398,6 +407,14 @@ impl NetworkSettings {
                 );
             }
         }
+        if let Some(dashboard) = &self.dashboard
+            && dashboard.enabled
+        {
+            ensure!(
+                dashboard.port.is_some_and(|port| port != 0),
+                "network.dashboard.port must be between 1 and 65535 when enabled"
+            );
+        }
         self.ddos_protection.validate()
     }
 }
@@ -494,6 +511,30 @@ mod endpoint_tests {
         let without_endpoints = format!("{}{}", &fixture[..start], &fixture[end..]);
         let network = parse(&without_endpoints).unwrap().network;
         assert!(network.rpc.is_none() && network.graphql.is_none() && network.prometheus.is_none());
+
+        assert!(network.dashboard.is_none());
+        let dashboard = |settings| {
+            parse(&format!(
+                "{without_endpoints}\n[network.dashboard]\n{settings}"
+            ))
+        };
+        assert!(dashboard("enabled = false").is_ok());
+        for settings in [
+            "enabled = true",
+            "enabled = true\nport = 0",
+            "enabled = true\nport = 65536",
+        ] {
+            assert!(dashboard(settings).is_err(), "{settings}");
+        }
+        assert_eq!(
+            dashboard("enabled = true\nport = 8080")
+                .unwrap()
+                .network
+                .dashboard
+                .unwrap()
+                .port,
+            Some(8080)
+        );
 
         for (table, port) in [("rpc", "http_port"), ("graphql", "ws_port")] {
             let section = format!("{without_endpoints}\n[network.{table}]\n");

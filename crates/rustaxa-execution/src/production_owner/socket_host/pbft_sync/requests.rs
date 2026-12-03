@@ -17,15 +17,22 @@ impl Worker {
             effect,
             &outcome,
             |worker, payload| {
-                worker
-                    .socket
-                    .send(peer, PacketType::GetPbftSyncPacket, payload)
+                worker.send_packet_observed(
+                    effect.source_payload_id,
+                    peer,
+                    PacketType::GetPbftSyncPacket,
+                    payload,
+                )
             },
             Self::stop_failed_sync_request,
         )
     }
 
-    pub(super) fn request_sync_period(&mut self, period: u64) -> Result<()> {
+    pub(super) fn request_sync_period(
+        &mut self,
+        period: u64,
+        source_id: Option<u64>,
+    ) -> Result<()> {
         let peer = self
             .sync_session
             .as_ref()
@@ -42,11 +49,13 @@ impl Worker {
                 state.session == peer && period <= state.chain_size,
                 "PBFT sync period unavailable"
             );
-            self.socket.send(
-                &peer,
-                PacketType::GetPbftSyncPacket,
-                &sync_request_payload(period),
-            )
+            let payload = sync_request_payload(period);
+            if let Some(source_id) = source_id {
+                self.send_packet_observed(source_id, &peer, PacketType::GetPbftSyncPacket, &payload)
+            } else {
+                self.socket
+                    .send(&peer, PacketType::GetPbftSyncPacket, &payload)
+            }
         })();
         if send.is_err() {
             self.stop_failed_sync_request(NETWORK_PBFT_SYNC_STOP_REASON_TRANSPORT_FAILED)?;
