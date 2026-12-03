@@ -11,6 +11,13 @@ sudo apt-get update
 sudo apt-get install binutils build-essential clang-18 cmake libclang-18-dev m4 pkg-config python3
 ```
 
+## macOS
+
+Install Rust with rustup and install Xcode or its Command Line Tools. The
+RocksDB build uses `libclang` from the Apple toolchain. If Bindgen cannot find
+`libclang` in a custom LLVM installation, set `LIBCLANG_PATH` to the directory
+that contains `libclang.dylib`.
+
 ## Release executables
 
 ```sh

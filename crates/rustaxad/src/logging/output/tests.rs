@@ -108,7 +108,7 @@ fn startup_and_reload_reject_different_patterns_with_one_active_path() {
     );
     assert_eq!(
         active.paths(),
-        HashSet::from([path.join("shared_00000.log")])
+        HashSet::from([path.join("shared_00000.log").canonicalize().unwrap()])
     );
 }
 
