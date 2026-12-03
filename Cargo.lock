@@ -3783,6 +3783,7 @@ dependencies = [
  "bytes",
  "lz4_flex",
  "num_enum",
+ "proptest",
  "reth-ecies",
  "rlp 0.6.1",
  "rtrb",
