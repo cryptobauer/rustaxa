@@ -13,7 +13,7 @@ members = ["."]
 
 [dependencies]
 libfuzzer-sys = "0.4"
-rustaxa-types = { path = "../crates/rustaxa-types" }
+rustaxa-types = { path = "../../crates/rustaxa-types" }
 
 [[bin]]
 name = "pbft_block"

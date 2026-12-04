@@ -1,11 +1,18 @@
 use rustaxa_types::codec::rlp::dag::FinalizedDagBlockBundleRlp;
 
-const REFERENCE: &[u8] =
-    include_bytes!("../../crates/rustaxa-types/src/codec/rlp/fixtures/dag_bundle_cpp/bundle.rlp");
+const REFERENCE: &[u8] = include_bytes!(
+    "../../../crates/rustaxa-types/src/codec/rlp/fixtures/dag_bundle_cpp/bundle.rlp"
+);
 const BLOCKS: [&[u8]; 3] = [
-    include_bytes!("../../crates/rustaxa-types/src/codec/rlp/fixtures/dag_bundle_cpp/block-0.rlp"),
-    include_bytes!("../../crates/rustaxa-types/src/codec/rlp/fixtures/dag_bundle_cpp/block-1.rlp"),
-    include_bytes!("../../crates/rustaxa-types/src/codec/rlp/fixtures/dag_bundle_cpp/block-2.rlp"),
+    include_bytes!(
+        "../../../crates/rustaxa-types/src/codec/rlp/fixtures/dag_bundle_cpp/block-0.rlp"
+    ),
+    include_bytes!(
+        "../../../crates/rustaxa-types/src/codec/rlp/fixtures/dag_bundle_cpp/block-1.rlp"
+    ),
+    include_bytes!(
+        "../../../crates/rustaxa-types/src/codec/rlp/fixtures/dag_bundle_cpp/block-2.rlp"
+    ),
 ];
 
 #[test]

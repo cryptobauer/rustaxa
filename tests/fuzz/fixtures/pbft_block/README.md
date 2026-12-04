@@ -2,11 +2,12 @@
 
 These RLP files were generated from [the fixture generator](../../fixture-generator/src/main.rs).
 The generator uses `rlp`, `k256`, and `tiny-keccak` directly. It does not call
-the production PBFT decoders. Run it with `cargo +1.100.0 run --locked
---manifest-path fuzz/fixture-generator/Cargo.toml -- <output-directory>` from
-the repository root. Use a new output directory and compare its files with
-these fixtures. The milestone run command and output are saved in the artifact
-directory named in the testing plan.
+the production PBFT decoders. Create an empty output directory, then run
+it with `cargo +1.100.0 run --locked
+--manifest-path tests/fuzz/fixture-generator/Cargo.toml -- <output-directory>` from
+the repository root. Compare the generated files with these fixtures. The
+milestone run command and output are saved in the artifact directory named in
+the testing plan.
 
 The eight-field block uses private key byte `0x09` repeated 32 times, period 7,
 and timestamp 11. The nine-field block uses private key byte `0x07` repeated

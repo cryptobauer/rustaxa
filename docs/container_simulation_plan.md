@@ -6,9 +6,9 @@ Build a private Rustaxa network from the checked-out revision. Use the same rele
 
 ## Start from the local network launcher
 
-The [local network launcher](../scripts/local-net/README.md) already creates validator wallets, builds a private genesis, funds a faucet, starts RPC nodes, and sends transfers. Its peer addresses use loopback because the processes share a host. In a container, loopback addresses refer to that container alone.
+The [local network launcher](../simulations/README.md) already creates validator wallets, builds a private genesis, funds a faucet, starts RPC nodes, and sends transfers. Its peer addresses use loopback because the processes share a host. In a container, loopback addresses refer to that container alone.
 
-Keep the simulation under `scripts/local-net/`. Extract the part that prepares operator files so the host launcher and container setup can use the same genesis and wallet rules. Supply peer addresses, listener settings, data paths, and the validator command from the caller. Test the existing host launcher after this change. Use the [release build](building.md) and [five-validator black-box cases](../crates/rustaxa-blackbox/README.md) as references for the image and consensus checks.
+Extract the part that prepares operator files so the host launcher and container setup can use the same genesis and wallet rules. Supply peer addresses, listener settings, data paths, and the validator command from the caller. Test the existing host launcher after this change. Use the [release build](building.md) and [five-validator black-box cases](../crates/rustaxa-blackbox/README.md) as references for the image and consensus checks.
 
 ## Images and topology
 
@@ -20,7 +20,7 @@ Keep the simulation under `scripts/local-net/`. Extract the part that prepares o
 
 ## Lifecycle and integration contract
 
-Provide a repository command, proposed as `scripts/local-net/sim`, with an explicit run ID and engine selection. Use Docker Compose with Docker and a tested Compose provider with Podman. Check the engine, provider, image platform, volume permissions, and available disk space before startup. Record the supported provider versions after qualification.
+Provide a repository command, available as `simulations/sim`, with an explicit run ID and engine selection. Use Docker Compose with Docker and a tested Compose provider with Podman. Check the engine, provider, image platform, volume permissions, and available disk space before startup. Record the supported provider versions after qualification.
 
 | Operation | Expected behavior |
 | --- | --- |
