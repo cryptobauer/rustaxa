@@ -300,11 +300,11 @@ fn assert_seed(value: &PreparedNativePredecessor<'_>, seed: &Seed) {
     assert_eq!(value.current.native_raw, seed.current_native);
     assert_eq!(value.delayed.native_raw, seed.delayed_native);
     assert_eq!(
-        value.current.native,
+        *value.current.checkpoint().unwrap(),
         decode_dpos_snapshot_rlp(&seed.current_native).unwrap()
     );
     assert_eq!(
-        value.delayed.native,
+        *value.delayed.checkpoint().unwrap(),
         decode_dpos_snapshot_rlp(&seed.delayed_native).unwrap()
     );
     assert_eq!(value.pairing_raw, seed.pairing);

@@ -91,6 +91,25 @@ impl FinalChain {
             .ok_or_else(|| {
                 anyhow::anyhow!("Rust FinalChain::call DPoS validator metadata is missing")
             })?;
+        let undelegations_count = if self.magnolia_active(block_number) {
+            dpos_undelegations_count_for_validator(snapshot, validator)
+        } else {
+            0
+        };
+        Self::encode_validator_basic_info(
+            &total_stake,
+            &commission_reward,
+            &metadata,
+            undelegations_count,
+        )
+    }
+
+    pub(super) fn encode_validator_basic_info(
+        total_stake: &[u8],
+        commission_reward: &[u8],
+        metadata: &DposValidatorMetadata,
+        undelegations_count: u16,
+    ) -> Result<Vec<u8>> {
         let description_offset = 8usize
             .checked_mul(32)
             .ok_or_else(|| anyhow::anyhow!("validator ABI tuple head size overflow"))?;
@@ -106,15 +125,10 @@ impl FinalChain {
             .ok_or_else(|| anyhow::anyhow!("validator ABI output size overflow"))?;
 
         let mut output = Vec::with_capacity(output_capacity);
-        output.extend_from_slice(&abi_word_from_u256_bytes(&total_stake)?);
-        output.extend_from_slice(&abi_word_from_u256_bytes(&commission_reward)?);
+        output.extend_from_slice(&abi_word_from_u256_bytes(total_stake)?);
+        output.extend_from_slice(&abi_word_from_u256_bytes(commission_reward)?);
         output.extend_from_slice(&abi_word_from_u64(u64::from(metadata.commission)));
         output.extend_from_slice(&abi_word_from_u64(metadata.last_commission_change));
-        let undelegations_count = if self.magnolia_active(block_number) {
-            dpos_undelegations_count_for_validator(snapshot, validator)
-        } else {
-            0
-        };
         output.extend_from_slice(&abi_word_from_u64(u64::from(undelegations_count)));
         output.extend_from_slice(&abi_word_from_address(metadata.owner));
         output.extend_from_slice(&abi_word_from_usize(
@@ -235,13 +249,20 @@ impl FinalChain {
                 self.encode_dpos_validator_data_payload(snapshot, *validator, block_number)
             })
             .collect::<Result<Vec<_>>>()?;
-        let offsets_len = validators
+        Self::encode_validator_payloads(payloads, is_end)
+    }
+
+    pub(super) fn encode_validator_payloads(
+        payloads: Vec<Vec<u8>>,
+        is_end: bool,
+    ) -> Result<Vec<u8>> {
+        let offsets_len = payloads
             .len()
             .checked_mul(32)
             .ok_or_else(|| anyhow::anyhow!("validator page offsets size overflow"))?;
         let mut array_tail = Vec::new();
         array_tail.extend_from_slice(&abi_word_from_usize(
-            validators.len(),
+            payloads.len(),
             "validator page length",
         )?);
         // ABI offsets inside a dynamic array of dynamic tuples are relative to

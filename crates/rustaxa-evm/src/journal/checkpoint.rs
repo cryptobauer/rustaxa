@@ -96,6 +96,9 @@ impl<R: ConcreteExecutionRead> ExecutionJournal<R> {
                             self.accounts.remove(&address);
                         }
                     }
+                    self.reported_input
+                        .retain(|(owner, _), _| owner != &address);
+                    self.borrowed_memory.retain(|(owner, _)| owner != &address);
                     self.raw.retain(|(owner, _), _| owner != &address);
                     self.lifecycle_events
                         .push(JournalLifecycleEvent::AccountReset {

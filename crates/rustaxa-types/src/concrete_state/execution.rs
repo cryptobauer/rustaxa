@@ -41,6 +41,16 @@ pub trait ConcreteExecutionRead {
         key: ConcreteStorageKey,
     ) -> Result<ConcreteRead<Vec<u8>>, ConcreteReadError>;
 
+    /// Reads the raw native value visible to execution. Imported views authenticate
+    /// this value, including absence, against the current storage root.
+    fn native_storage(
+        &self,
+        address: [u8; 20],
+        key: ConcreteStorageKey,
+    ) -> Result<ConcreteRead<Vec<u8>>, ConcreteReadError> {
+        self.storage(address, key)
+    }
+
     /// Reads a committed ordinary EVM slot. The default preserves raw history
     /// selection. A fixed execution view may prove ordinary absence from its
     /// own trie, but must keep missing native raw history as an error.

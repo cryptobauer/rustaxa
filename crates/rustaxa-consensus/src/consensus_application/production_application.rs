@@ -37,12 +37,15 @@ pub use transition_preparation::{
 const READ_WAIT: Duration = Duration::from_secs(1);
 const NATIVE_SOURCE_LIMIT: usize = 64 * 1024 * 1024;
 
+mod legacy_eligibility;
 mod light_history;
 mod network;
 mod query;
 mod restore;
+mod restore_sources;
 
-use restore::{exact_status, read_committed_identity};
+use restore_sources::exact_status;
+pub(super) use restore_sources::read_committed_identity;
 
 /// One permanent construction identity shared by the private application graph.
 pub(crate) struct ApplicationScopeSource {
@@ -113,6 +116,13 @@ impl ApplicationScopeSource {
             let message = format!("application read at {caller}: {error}");
             anyhow::Error::new(error).context(message)
         })?;
+        self.bind_read(guard)
+    }
+
+    fn bind_read<'a>(
+        &'a self,
+        guard: ApplicationReadScope<'a>,
+    ) -> Result<BoundApplicationAction<'a>> {
         ensure!(
             self.active.load(std::sync::atomic::Ordering::Acquire),
             "PRODUCTION_OWNER_REOPEN_REQUIRED"
@@ -228,6 +238,11 @@ impl BoundConsensusApplication {
     pub fn consensus_vote_status(&self) -> Result<super::ConsensusVoteStatus> {
         let _action = self.source.read()?;
         self.core.consensus_vote_status()
+    }
+
+    /// Returns whether this owner verifies imported contract state from Taraxa tries.
+    pub fn uses_imported_concrete_state(&self) -> bool {
+        self.core.final_chain.uses_imported_concrete_state()
     }
 
     /// Enables local PBFT vote counts before the runner starts.
@@ -354,8 +369,8 @@ impl ApplicationComposition {
         match self {
             Self::Historical => Ok(ApplicationOperationScope::Historical),
             Self::Production(source) => {
-                source.owner.ensure_not_waiting()?;
-                Ok(ApplicationOperationScope::Read(source.read()?))
+                let guard = source.owner.runtime_read()?;
+                Ok(ApplicationOperationScope::Read(source.bind_read(guard)?))
             }
         }
     }

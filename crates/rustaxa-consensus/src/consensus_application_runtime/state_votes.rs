@@ -199,6 +199,11 @@ impl ConsensusApplicationRuntime {
             {
                 None => return Ok(None),
                 Some(ProposalExecutionCheck::Invalid) => return Ok(Some(action_generation)),
+                Some(ProposalExecutionCheck::Unavailable(_))
+                    if final_chain.uses_imported_concrete_state() =>
+                {
+                    return Ok(Some(action_generation));
+                }
                 Some(ProposalExecutionCheck::Unavailable(reason)) => {
                     bail!("PRODUCTION_BOUND_VOTE_EXECUTION_UNAVAILABLE: {reason:?}");
                 }

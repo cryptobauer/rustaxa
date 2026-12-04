@@ -63,7 +63,9 @@ impl FinalChain {
             return Ok(outcome);
         }
 
-        if request.receiver == Some(SLASHING_CONTRACT_ADDRESS) {
+        if request.receiver == Some(SLASHING_CONTRACT_ADDRESS)
+            && self.magnolia_active(request.block_number)
+        {
             return self.slashing_call(request);
         }
 
@@ -92,6 +94,11 @@ impl FinalChain {
 
         let mut selector = [0u8; 4];
         selector.copy_from_slice(&request.input[..4]);
+        if self.imported_state.is_some()
+            && let Some(outcome) = self.imported_getter_call(&request)?
+        {
+            return Ok(outcome);
+        }
         let gas_used = self.dpos_call_required_gas(&request, selector)?;
         if request.gas_limit < gas_used {
             return Ok(FinalChainCallOutcome {

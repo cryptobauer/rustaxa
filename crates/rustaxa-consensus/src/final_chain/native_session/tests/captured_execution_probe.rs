@@ -405,3 +405,41 @@ mod effects;
 mod historical;
 mod pending;
 mod slashing;
+
+#[test]
+fn imported_accounts_use_the_requested_header_without_account_checkpoints() {
+    with_fixture(1, 2, None, |fixture| {
+        let source = fixture.concrete.as_ref().unwrap().reader_source();
+        let chain = fixture
+            .chain
+            .take()
+            .unwrap()
+            .with_imported_state(source)
+            .unwrap();
+        chain.account_snapshots.lock().unwrap().clear();
+
+        let current = chain.account(DPOS_CONTRACT_ADDRESS).unwrap().unwrap();
+        assert!(!current.balance.is_zero());
+        assert_eq!(
+            chain
+                .account_at_block(1.into(), DPOS_CONTRACT_ADDRESS)
+                .unwrap(),
+            Some(current)
+        );
+        assert_eq!(chain.account([0x5d; 20]).unwrap(), None);
+
+        let mut header = stored_header(&chain, 1);
+        header.state_root = H256([0xd1; 32]);
+        put(
+            &chain.storage,
+            Column::FinalChainBlkByNumber,
+            1_u64.to_le_bytes().to_vec(),
+            StoredBlockHeaderRlpOwned::from(&header).into_vec(),
+        );
+        assert!(
+            chain
+                .account_at_block(1.into(), DPOS_CONTRACT_ADDRESS)
+                .is_err()
+        );
+    });
+}

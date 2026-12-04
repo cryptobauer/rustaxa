@@ -139,8 +139,17 @@ impl ConcreteStateLifecycle {
         expected_committed: ConcreteStateIdentity,
     ) -> Result<Self, ConcreteReadError> {
         let writer = ConcreteStateWriter::open(path, expected_committed)?;
-        let loaded = load_lifecycle(&writer.db, expected_chain_id, Some(expected_committed))?;
+        Self::from_writer(writer, expected_chain_id, expected_committed)
+    }
+
+    pub(super) fn from_writer(
+        writer: ConcreteStateWriter,
+        chain_id: [u8; 32],
+        committed: ConcreteStateIdentity,
+    ) -> Result<Self, ConcreteReadError> {
+        let loaded = load_lifecycle(&writer.db, chain_id, Some(committed))?;
         Ok(Self {
+            imported_anchor: loaded.imported_anchor,
             writer,
             provenance: loaded.provenance,
             provenance_rlp: loaded.provenance_rlp,
@@ -166,6 +175,19 @@ impl ConcreteStateLifecycle {
         path: impl AsRef<Path>,
         expected_chain_id: [u8; 32],
     ) -> Result<ConcreteLifecycleObservation, ConcreteReadError> {
+        match Self::inspect_startup(path, expected_chain_id)? {
+            ConcreteStoreState::Rustaxa(observation) => Ok(*observation),
+            ConcreteStoreState::Taraxa(_) => {
+                Err(corrupt("concrete lifecycle provenance is missing"))
+            }
+        }
+    }
+
+    /// Recognizes a Taraxa descriptor only when all Rustaxa lifecycle records are absent.
+    pub fn inspect_startup(
+        path: impl AsRef<Path>,
+        expected_chain_id: [u8; 32],
+    ) -> Result<ConcreteStoreState, ConcreteReadError> {
         let path = path.as_ref();
         let mut options = Options::default();
         options.create_if_missing(false);
@@ -185,23 +207,25 @@ impl ConcreteStateLifecycle {
             .map(|name| ColumnFamilyDescriptor::new(name, Options::default()));
         let db = DB::open_cf_descriptors_read_only(&options, path, descriptors, false)
             .map_err(|e| io_error(e, "lifecycle_open_read_only"))?;
+        if adoption::is_unmanaged(&db)? {
+            return Ok(ConcreteStoreState::Taraxa(read_descriptor(&db)?));
+        }
         let loaded = load_lifecycle(&db, expected_chain_id, None)?;
-        Ok(ConcreteLifecycleObservation {
-            identity: loaded.provenance.identity,
-            committed: loaded.committed,
-            generation: loaded.provenance.generation,
-            provenance_rlp: loaded.provenance_rlp,
-            catalog_rlp: loaded.catalog_rlp,
-            pending_marker_rlp: loaded.pending_rlp,
-        })
+        Ok(ConcreteStoreState::Rustaxa(Box::new(
+            ConcreteLifecycleObservation {
+                imported_anchor: loaded.imported_anchor,
+                identity: loaded.provenance.identity,
+                committed: loaded.committed,
+                generation: loaded.provenance.generation,
+                provenance_rlp: loaded.provenance_rlp,
+                catalog_rlp: loaded.catalog_rlp,
+                pending_marker_rlp: loaded.pending_rlp,
+            },
+        )))
     }
 }
 
-fn load_lifecycle(
-    db: &DB,
-    expected_chain_id: [u8; 32],
-    expected_committed: Option<ConcreteStateIdentity>,
-) -> Result<LoadedLifecycle, ConcreteReadError> {
+pub(super) fn read_descriptor(db: &DB) -> Result<ConcreteStateIdentity, ConcreteReadError> {
     let descriptor_rlp = required_default(db, DESCRIPTOR_KEY, "descriptor", "descriptor_get")?;
     let committed = decode_descriptor(&descriptor_rlp)?;
     if encode_descriptor(committed) != descriptor_rlp {
@@ -209,6 +233,15 @@ fn load_lifecycle(
             "concrete lifecycle descriptor is not canonical RLP",
         ));
     }
+    Ok(committed)
+}
+
+fn load_lifecycle(
+    db: &DB,
+    expected_chain_id: [u8; 32],
+    expected_committed: Option<ConcreteStateIdentity>,
+) -> Result<LoadedLifecycle, ConcreteReadError> {
+    let committed = read_descriptor(db)?;
     if let Some(expected) = expected_committed
         && committed != expected
     {
@@ -229,7 +262,13 @@ fn load_lifecycle(
         ));
     }
 
-    let catalog_rlp = required_default(db, CATALOG_KEY, "storage catalog", "catalog_get")?;
+    let imported_anchor = adoption::read_anchor(db, &provenance)?;
+    let catalog_rlp = required_default(
+        db,
+        adoption::catalog_key(imported_anchor),
+        "storage catalog",
+        "catalog_get",
+    )?;
     let catalog = decode_concrete_storage_catalog(&catalog_rlp).map_err(corrupt)?;
     if concrete_state_bytes_digest(&catalog_rlp) != provenance.catalog_hash {
         return Err(corrupt("concrete lifecycle storage catalog hash mismatch"));
@@ -248,6 +287,7 @@ fn load_lifecycle(
     };
 
     Ok(LoadedLifecycle {
+        imported_anchor,
         provenance,
         provenance_rlp,
         catalog,
@@ -266,10 +306,14 @@ fn required_default(
 ) -> Result<Vec<u8>, ConcreteReadError> {
     db.get(key)
         .map_err(|e| io_error(e, operation))?
-        .ok_or_else(|| corrupt(format!("concrete lifecycle {label} is missing")))
+        .ok_or_else(|| {
+            let error = corrupt(format!("concrete lifecycle {label} is missing"));
+            diagnostic_error(&error, operation, "default", label, format_args!("{error}"));
+            error
+        })
 }
 
-fn random_database_id() -> Result<[u8; 32], ConcreteReadError> {
+pub(super) fn random_database_id() -> Result<[u8; 32], ConcreteReadError> {
     let mut database_id = [0_u8; 32];
     getrandom::fill(&mut database_id).map_err(io)?;
     if database_id == [0; 32] {

@@ -401,3 +401,48 @@ fn a_creation_without_reset_does_not_clear_a_previous_native_write() {
         Some(&vec![1])
     );
 }
+
+#[test]
+fn retained_input_change_requires_the_live_write_and_prior_bytes() {
+    use rustaxa_types::concrete_state::{ConcreteRead, ConcreteStorageKey};
+    let (mut context, _) = fixture();
+    let address = crate::final_chain::DPOS_CONTRACT_ADDRESS;
+    let key = ConcreteStorageKey([1; 32]);
+    let call = &mut context.invocations[0];
+    call.raw_reads = vec![FinalChainNativeRawRead {
+        address,
+        key,
+        value: ConcreteRead::Absent,
+    }];
+    call.raw_mutations = vec![FinalChainNativeRawMutation {
+        address,
+        key,
+        expected: ConcreteRead::Absent,
+        operation: FinalChainNativeRawOperation::Put(
+            crate::native_session::FinalChainNativeRawValue::new(vec![3; 32]).unwrap(),
+        ),
+    }];
+    let change = |sequence, key, previous| FinalChainLifecycleEvent::NativeInputChanged {
+        sequence,
+        address,
+        key,
+        previous,
+        value: [0; 32],
+    };
+    context.lifecycle[0]
+        .events
+        .insert(2, change(0, key, [3; 32]));
+    context.lifecycle[0].event_count += 1;
+    assert_eq!(
+        fold_lifecycle_raw(&context).unwrap().final_values[&(address, key)],
+        vec![0; 32]
+    );
+    for invalid in [
+        change(1, key, [3; 32]),
+        change(0, ConcreteStorageKey([2; 32]), [3; 32]),
+        change(0, key, [4; 32]),
+    ] {
+        context.lifecycle[0].events[2] = invalid;
+        assert!(fold_lifecycle_raw(&context).is_err());
+    }
+}

@@ -16,7 +16,7 @@ use rustaxa_types::concrete_lifecycle::ConcreteStorageSlot;
 mod publish;
 mod recovery;
 
-const RULE_KEY: &[u8] = b"rustaxa/production-owner-historical-schedule/v1";
+pub(super) const RULE_KEY: &[u8] = b"rustaxa/production-owner-historical-schedule/v1";
 
 /// One construction role retained privately by the actual execution assembly.
 /// This is not a vote admission or a serialized publication permit.

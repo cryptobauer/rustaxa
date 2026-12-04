@@ -88,7 +88,7 @@ impl ConsensusExecutionPort for ProductionExecutionState<'_> {
         let Self::Scheduler(owner) = self else {
             bail!("PRODUCTION_PROPOSAL_EXECUTION_UNAVAILABLE");
         };
-        owner
+        let checked = owner
             .inner
             .application
             .with_proposal_transition_preparation(
@@ -96,7 +96,18 @@ impl ConsensusExecutionPort for ProductionExecutionState<'_> {
                 block_rlp,
                 owner_generation,
                 crate::production_transition::check_candidate_transactions,
-            )
+            );
+        match checked {
+            Err(error) if owner.inner.application.uses_imported_concrete_state() => {
+                tracing::warn!(target: "rustaxa::consensus", event = "imported_candidate_execution_unavailable",
+                    owner_generation, candidate = ?rustaxa_types::keccak256(block_rlp),
+                    %error, "Skipped local vote because the candidate could not be verified");
+                Ok(Some(rustaxa_consensus::ProposalExecutionCheck::Unavailable(
+                    rustaxa_consensus::pbft_execution_validation::PbftExecutionUnavailable::ExecutorUnavailable,
+                )))
+            }
+            result => result,
+        }
     }
 
     fn publish_scheduled_certificate(&self, selection: ScheduledCertificate<'_>) -> Result<bool> {
@@ -289,8 +300,8 @@ impl ProductionApplication {
             || prepared.publish(&self.inner.application, &self.inner.publication, stop),
         )
     }
-    /// Executes an exact candidate's ordered transactions under one current
-    /// owner read scope. The result has no effect or publication authority.
+    /// Verifies an exact candidate under one current owner read scope.
+    /// Imported candidates also execute rewards and seal the next state root.
     /// Only a reached malformed proof produces a deterministic invalid result.
     #[cfg(all(test, feature = "production_integration_test"))]
     pub fn check_candidate_transactions(

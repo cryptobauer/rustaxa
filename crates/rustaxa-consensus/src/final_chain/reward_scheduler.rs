@@ -50,7 +50,6 @@ pub(crate) struct FinalChainRewardSchedulerBasis {
 
 impl FinalChainRewardSchedulerBasis {
     /// The source cleanup returns before reading storage in this case.
-    #[cfg(any(test, feature = "synthetic-fixtures"))]
     pub(crate) fn skips_before_current(self) -> bool {
         self.next_cleanup_block > self.period.as_u64()
     }

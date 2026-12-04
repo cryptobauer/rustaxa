@@ -86,18 +86,22 @@ impl FinalChain {
 
     /// Returns the FinalChain hash that a PBFT block for `period` must carry.
     ///
-    /// This preserves the legacy PBFT/FinalChain delay contract used by the C++
-    /// manager: periods less than or equal to the configured delegation delay
-    /// use the zero hash, while later periods use the finalized header hash at
-    /// `period - delegation_delay`. A missing delayed header is returned as
-    /// `None` so PBFT callers can treat it as a typed "not finalized yet"
-    /// condition instead of an infrastructure error.
+    /// Periods through the delegation delay commit to zero. Later periods
+    /// commit to the delayed state root before Cornus and to the delayed
+    /// block hash from the Cornus activation period.
     pub fn pbft_final_chain_hash(&self, period: u64) -> Result<Option<[u8; 32]>, anyhow::Error> {
         if period <= self.dpos_delegation_delay {
             return Ok(Some([0; 32]));
         }
 
         let lookup_block = period - self.dpos_delegation_delay;
+        if !self.is_on_cornus(period.into()) {
+            let Some(raw) = self.storage.final_chain().block_header_raw(lookup_block)? else {
+                return Ok(None);
+            };
+            let header = StoredFinalChainBlockHeader::try_from(StoredBlockHeaderRlp::new(&raw))?;
+            return Ok(Some(header.state_root.into()));
+        }
         let Some(hash) = self.block_hash(lookup_block.into())? else {
             return Ok(None);
         };

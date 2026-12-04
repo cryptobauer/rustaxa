@@ -130,6 +130,14 @@ fn probe_deleted_account_keeps_raw_history_without_inferred_absence() {
             .unwrap(),
         ConcreteRead::Absent
     );
+    assert_eq!(
+        probe
+            .current_view()
+            .unwrap()
+            .native_storage(address, missing)
+            .unwrap(),
+        ConcreteRead::Absent
+    );
     probe
         .prepare_observer_phase(ConcreteObserverPhaseDelta {
             storage: vec![ConcreteStorageMutation {
@@ -161,6 +169,14 @@ fn probe_deleted_account_keeps_raw_history_without_inferred_absence() {
     );
     assert_eq!(
         view.ordinary_storage(address, missing).unwrap(),
+        ConcreteRead::Absent
+    );
+    assert_eq!(
+        view.native_storage(address, key).unwrap(),
+        ConcreteRead::Present(vec![9])
+    );
+    assert_eq!(
+        view.native_storage(address, missing).unwrap(),
         ConcreteRead::Absent
     );
 }

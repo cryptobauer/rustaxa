@@ -27,6 +27,7 @@ impl TwoTPlusOneVotedBlockType {
 
 pub struct PbftRepository<D: DbReader> {
     db: Arc<D>,
+    cursor_row: (Column, &'static [u8]),
 }
 
 /// One latest-round `2t+1` storage slot with its voted-block category.
@@ -74,7 +75,25 @@ pub struct StoredFinalizedRewardVoteCursor {
 impl<D: DbReader> PbftRepository<D> {
     /// Creates a PBFT repository over the shared database handle.
     pub fn new(db: Arc<D>) -> Self {
-        PbftRepository { db }
+        Self {
+            db,
+            cursor_row: (Column::FinalizedRewardVoteCursor, &SINGLE_VALUE_KEY),
+        }
+    }
+
+    /// Upstream RocksDB expects the original set of column families on reopen.
+    pub(crate) fn from_taraxa(db: Arc<D>) -> Self {
+        Self {
+            db,
+            cursor_row: (
+                Column::DefaultColumn,
+                b"rustaxa.finalized_reward_vote_cursor.v1",
+            ),
+        }
+    }
+
+    pub(crate) fn cursor_row(&self) -> (Column, &[u8]) {
+        self.cursor_row
     }
 
     /// Returns true when a PBFT block hash has a finalized period index entry.
@@ -296,10 +315,7 @@ impl<D: DbReader> PbftRepository<D> {
     /// by the non-empty canonical cert-vote bundle. Malformed rows fail instead
     /// of falling back to the mutable latest cert bundle.
     pub fn finalized_reward_vote_cursor(&self) -> Result<Option<StoredFinalizedRewardVoteCursor>> {
-        let Some(value) = self
-            .db
-            .get(Column::FinalizedRewardVoteCursor, &SINGLE_VALUE_KEY)?
-        else {
+        let Some(value) = self.db.get(self.cursor_row.0, self.cursor_row.1)? else {
             return Ok(None);
         };
         let value = value.as_ref();

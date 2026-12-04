@@ -32,3 +32,10 @@ fn parent_revert_matches_go_projection_and_receipt_bytes() {
         "ee80940000000000000000000000000000000000000000c082ca1492657865637574696f6e20726576657274656480"
     );
 }
+
+#[cfg(feature = "production_integration_test")]
+mod dpos_oracle;
+mod retained_mainnet;
+
+#[cfg(feature = "production_integration_test")]
+mod dpos_replay;

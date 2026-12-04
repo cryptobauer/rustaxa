@@ -111,7 +111,15 @@ impl<'a> PreparedNativePredecessor<'a> {
     pub(crate) fn source_digest(&self) -> [u8; 32] {
         use tiny_keccak::{Hasher, Keccak};
         let mut hash = Keccak::v256();
-        hash.update(b"rustaxa-captured-native-predecessor-v1");
+        match &self.current.native {
+            NativePredecessorState::Materialized(_) => {
+                hash.update(b"rustaxa-captured-native-predecessor-v1")
+            }
+            NativePredecessorState::Trie => {
+                hash.update(b"rustaxa-trie-native-predecessor-v1");
+                hash.update(&self.delayed.period.as_u64().to_be_bytes());
+            }
+        }
         hash.update(&self.pending_period.as_u64().to_be_bytes());
         let stage = format!("{:?}", self.correction_stage);
         for value in [
@@ -129,107 +137,6 @@ impl<'a> PreparedNativePredecessor<'a> {
         let mut digest = [0; 32];
         hash.finalize(&mut digest);
         digest
-    }
-
-    pub(crate) fn into_owned_transition(
-        self,
-        owner: &Arc<FinalChain>,
-        request_id: [u8; 32],
-        state_api_epoch: u64,
-        generation: u64,
-        reader: Arc<rustaxa_storage::ConcreteCheckpointReaders>,
-    ) -> std::result::Result<FinalChainPreparedNativeSession, FinalChainNativeSessionError> {
-        if !self.matches_owner(owner.as_ref()) {
-            return Err(FinalChainNativeSessionError::Domain(
-                "native session owner mismatch".into(),
-            ));
-        }
-        let committed = super::FinalChainExternalEvmCommittedStateDescriptor {
-            period: self.current.period,
-            state_root: self.current.state_root,
-        };
-        let selected = self.delayed_identity();
-        let session = self.owner.native_session_from_captured_states(
-            request_id,
-            self.pending_period,
-            self.current.native.clone(),
-            self.delayed.period,
-            self.delayed.native.clone(),
-        )?;
-        let parent = Arc::new(self.current.native.clone());
-        let source = self.into_owned_source(owner)?;
-        FinalChainPreparedNativeSession::from_captured_session(
-            session,
-            owner,
-            source,
-            parent,
-            committed,
-            selected,
-            state_api_epoch,
-            generation,
-            reader,
-        )
-    }
-
-    fn into_owned_source(
-        self,
-        owner: &Arc<FinalChain>,
-    ) -> std::result::Result<CapturedNativePredecessor, FinalChainNativeSessionError> {
-        if !self.matches_owner(owner) {
-            return Err(FinalChainNativeSessionError::Domain(
-                "native session owner mismatch".into(),
-            ));
-        }
-        Ok(CapturedNativePredecessor {
-            owner: Arc::clone(owner),
-            pending_period: self.pending_period,
-            correction_stage: self.correction_stage,
-            head_raw: self.head_raw,
-            pairing_raw: self.pairing_raw,
-            current: self.current,
-            delayed: self.delayed,
-            retained_source_bytes: self.retained_source_bytes,
-        })
-    }
-
-    /// Uses captured native states in a detached probe. The caller must still
-    /// qualify the concrete reader and the ordinary account read source.
-    #[cfg(test)]
-    pub(crate) fn into_execution_probe(
-        self,
-        request_id: [u8; 32],
-        state_api_epoch: u64,
-        generation: u64,
-        reader: Arc<rustaxa_storage::ConcreteCheckpointReaders>,
-    ) -> std::result::Result<FinalChainNativeExecutionProbe<'a>, FinalChainNativeSessionError> {
-        if self.owner.correction_stage_at(self.pending_period) != self.correction_stage {
-            return Err(FinalChainNativeSessionError::Domain(
-                "native probe correction stage unavailable".into(),
-            ));
-        }
-        let committed = super::FinalChainExternalEvmCommittedStateDescriptor {
-            period: self.current.period,
-            state_root: self.current.state_root,
-        };
-        let delayed = rustaxa_types::concrete_state::ConcreteStateIdentity {
-            period: self.delayed.period,
-            state_root: self.delayed.state_root,
-        };
-        let session = self.owner.native_session_from_captured_states(
-            request_id,
-            self.pending_period,
-            self.current.native.clone(),
-            self.delayed.period,
-            self.delayed.native.clone(),
-        )?;
-        FinalChainNativeExecutionProbe::from_captured_session(
-            session,
-            committed,
-            delayed,
-            state_api_epoch,
-            generation,
-            reader,
-        )
     }
 }
 
@@ -291,7 +198,23 @@ struct NativeSource {
     header_raw: Vec<u8>,
     state_root: [u8; 32],
     native_raw: Vec<u8>,
-    native: DposSnapshot,
+    native: NativePredecessorState,
+}
+
+enum NativePredecessorState {
+    Materialized(Box<DposSnapshot>),
+    Trie,
+}
+
+impl NativeSource {
+    fn checkpoint(&self) -> Result<&DposSnapshot, FinalChainNativeSessionError> {
+        match &self.native {
+            NativePredecessorState::Materialized(snapshot) => Ok(snapshot),
+            NativePredecessorState::Trie => Err(FinalChainNativeSessionError::Domain(
+                "Imported predecessor requires trie execution".into(),
+            )),
+        }
+    }
 }
 
 struct RawNativeSource {
@@ -302,9 +225,16 @@ struct RawNativeSource {
 }
 
 impl RawNativeSource {
-    fn decode(self) -> Result<NativeSource> {
-        let native = decode_dpos_snapshot_rlp(&self.native_raw)
-            .with_context(|| format!("native predecessor snapshot {}", self.period.as_u64()))?;
+    fn decode(self, imported: bool) -> Result<NativeSource> {
+        let native = if imported {
+            NativePredecessorState::Trie
+        } else {
+            NativePredecessorState::Materialized(Box::new(
+                decode_dpos_snapshot_rlp(&self.native_raw).with_context(|| {
+                    format!("native predecessor snapshot {}", self.period.as_u64())
+                })?,
+            ))
+        };
         Ok(NativeSource {
             period: self.period,
             header_raw: self.header_raw,
@@ -363,7 +293,11 @@ impl<'a> NativeSourceReader<'a> {
         }
     }
 
-    fn source(&mut self, period: FinalChainBlockNumber) -> Result<SourceRead> {
+    fn source(
+        &mut self,
+        period: FinalChainBlockNumber,
+        imported_config: Option<&[u8]>,
+    ) -> Result<SourceRead> {
         let Some(header_raw) = self.snapshot.get(
             Column::FinalChainBlkByNumber,
             &period.as_u64().to_le_bytes(),
@@ -380,10 +314,16 @@ impl<'a> NativeSourceReader<'a> {
         }
         exact_list(&header_raw, 7).context("native predecessor stored header framing")?;
         let header = StoredFinalChainBlockHeader::try_from(StoredBlockHeaderRlp::new(&header_raw))?;
-        let Some(native_raw) = self.snapshot.dpos_snapshot_raw(period.as_u64())? else {
-            return Ok(SourceRead::Unavailable(
-                NativePredecessorUnavailable::MissingNativeSnapshot(period),
-            ));
+        let native_raw = match imported_config {
+            Some(config) => config.to_vec(),
+            None => {
+                let Some(raw) = self.snapshot.dpos_snapshot_raw(period.as_u64())? else {
+                    return Ok(SourceRead::Unavailable(
+                        NativePredecessorUnavailable::MissingNativeSnapshot(period),
+                    ));
+                };
+                raw
+            }
         };
         if !self.budget.add(native_raw.len()) {
             return Ok(SourceRead::Unavailable(
@@ -408,7 +348,6 @@ impl<'a> NativeSourceReader<'a> {
         let Some(parent) = pending_period.checked_sub_distance(1) else {
             return Ok(Unavailable(Missing::PendingGenesis));
         };
-        let delayed_period = parent.saturating_sub_distance(self.owner.dpos_delegation_delay);
         let Some(raw) = self.snapshot.get(
             Column::FinalChainMeta,
             &FinalChain::DB_META_LAST_NUMBER.to_le_bytes(),
@@ -444,30 +383,65 @@ impl<'a> NativeSourceReader<'a> {
             return Ok(Unavailable(Missing::RetainedSourceLimit));
         }
         let pairing = recorded_pairing(&pairing_raw)?;
-        let current_raw = match self.source(parent)? {
+        let imported_reader = self.owner.imported_concrete_reader()?;
+        let config = imported_reader
+            .as_ref()
+            .map(|reader| {
+                reader
+                    .dpos_config_rlp_at(parent)?
+                    .context("Missing imported predecessor DPoS configuration")
+            })
+            .transpose()?;
+        let delayed_period = if let Some(raw) = &config {
+            let policy =
+                super::native_session::frozen_eligibility::EligibilityPolicy::from_config_rlp(
+                    raw,
+                    parent,
+                    &self.owner.rewards_config,
+                )?;
+            FinalChainBlockNumber::new(policy.period)
+        } else {
+            parent.saturating_sub_distance(self.owner.dpos_delegation_delay)
+        };
+        let current_raw = match self.source(parent, config.as_deref())? {
             SourceRead::Present(source) => source,
             SourceRead::Unavailable(reason) => return Ok(Unavailable(reason)),
         };
         let delayed_raw = if delayed_period == parent {
             None
         } else {
-            match self.source(delayed_period)? {
+            match self.source(delayed_period, config.as_ref().map(|_| &[][..]))? {
                 SourceRead::Present(source) => Some(source),
                 SourceRead::Unavailable(reason) => return Ok(Unavailable(reason)),
             }
         };
-        let current = Arc::new(current_raw.decode()?);
+        let imported = imported_reader.is_some();
+        let current = Arc::new(current_raw.decode(imported)?);
         let delayed = match delayed_raw {
-            Some(source) => Arc::new(source.decode()?),
+            Some(source) => Arc::new(source.decode(imported)?),
             None => Arc::clone(&current),
         };
-        if self
+        if let Some(reader) = imported_reader {
+            use rustaxa_types::concrete_state::{ConcreteStateIdentity, ConcreteStateRead};
+            ensure!(
+                reader.identity()
+                    == (ConcreteStateIdentity {
+                        period: parent,
+                        state_root: current.state_root
+                    }),
+                "Imported predecessor head changed during capture"
+            );
+            reader.into_retained_checkpoint(ConcreteStateIdentity {
+                period: delayed.period,
+                state_root: delayed.state_root,
+            })?;
+        } else if self
             .owner
             .pending_native_session_requires_complete_layout(pending_period)
         {
             for source in [&current, &delayed] {
                 if matches!(
-                    &source.native.validator_row_authority,
+                    &source.checkpoint()?.validator_row_authority,
                     ValidatorRowAuthority::CompatibilityOnly
                 ) {
                     return Ok(Unavailable(Missing::UnsupportedNativeLayout(source.period)));
@@ -565,5 +539,11 @@ fn recorded_pairing(raw: &[u8]) -> Result<RecordedPairing> {
     })
 }
 
+mod transition;
+pub(in crate::final_chain) use transition::{RetainedDposConfig, TrieCallRules};
+
 #[cfg(test)]
 mod tests;
+
+#[cfg(feature = "production_integration_test")]
+mod historical_replay;

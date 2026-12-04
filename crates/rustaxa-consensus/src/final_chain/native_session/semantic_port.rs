@@ -112,7 +112,7 @@ impl CheckpointJournalCommissionPort {
     /// Absent or tombstoned dependencies are integrity failures. Infrastructure
     /// and historical-coverage failures occur while obtaining these reads and
     /// remain typed [`FinalChainNativeStateReadError`] values at that boundary.
-    fn from_reads(
+    pub(super) fn from_reads(
         validator: [u8; 20],
         validator_read: &ConcreteRead<Vec<u8>>,
         owner_read: &ConcreteRead<Vec<u8>>,
@@ -248,21 +248,28 @@ impl CheckpointJournalCommissionPort {
     }
 
     fn encode_facts(&self) -> Vec<u8> {
-        let (stake, commission, last_change, reward_head, undelegations_count) = self.facts;
-        let mut legacy = rlp::RlpStream::new_list(4);
-        legacy
-            .append(&stake)
-            .append(&commission)
-            .append(&last_change)
-            .append(&reward_head);
-        let legacy = legacy.out().to_vec();
-        if !self.extended_validator_active {
-            return legacy;
-        }
-        let mut extended = rlp::RlpStream::new_list(2);
-        extended.append_raw(&legacy, 1).append(&undelegations_count);
-        extended.out().to_vec()
+        encode_validator_facts(self.facts, self.extended_validator_active)
     }
+}
+
+pub(in crate::final_chain) fn encode_validator_facts(
+    facts: ValidatorFacts,
+    extended_validator_active: bool,
+) -> Vec<u8> {
+    let (stake, commission, last_change, reward_head, undelegations_count) = facts;
+    let mut legacy = rlp::RlpStream::new_list(4);
+    legacy
+        .append(&stake)
+        .append(&commission)
+        .append(&last_change)
+        .append(&reward_head);
+    let legacy = legacy.out().to_vec();
+    if !extended_validator_active {
+        return legacy;
+    }
+    let mut extended = rlp::RlpStream::new_list(2);
+    extended.append_raw(&legacy, 1).append(&undelegations_count);
+    extended.out().to_vec()
 }
 
 /// Successful checkpoint-kernel output bound to its prior semantic identity.
@@ -274,7 +281,7 @@ pub(super) struct AuthenticatedCommissionUpdate {
     previous: CommissionMetadata,
     commission: u16,
     last_change: u64,
-    replacement: Vec<u8>,
+    pub(super) replacement: Vec<u8>,
     written_extended: bool,
 }
 

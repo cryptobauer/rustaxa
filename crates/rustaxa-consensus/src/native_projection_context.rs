@@ -120,6 +120,13 @@ pub enum FinalChainLifecycleEvent {
         transaction: u32,
         sequence: u64,
     },
+    NativeInputChanged {
+        sequence: u64,
+        address: [u8; 20],
+        key: rustaxa_types::concrete_state::ConcreteStorageKey,
+        previous: [u8; 32],
+        value: [u8; 32],
+    },
     TransactionEnd {
         observations: usize,
     },
@@ -209,8 +216,7 @@ impl FinalChainNativeProjectionContext {
     /// Validates binding and every frame fact represented by the legacy codec.
     ///
     /// The caller first validates projection lineage, then calls this method
-    /// before semantic replay or persisting a commit intent. Only the bounded
-    /// DPoS CALL/STATICCALL route is admitted. This does not validate kernel
+    /// before semantic replay or persisting a commit intent. This does not validate kernel
     /// results or authenticate invocation-time ordinary account facts.
     pub(crate) fn validate_binding(
         &self,
@@ -234,8 +240,9 @@ impl FinalChainNativeProjectionContext {
             let request = &context.request;
             let call_type = match request.kind {
                 FinalChainNativeCallKind::Call => 0,
+                FinalChainNativeCallKind::CallCode => 1,
+                FinalChainNativeCallKind::DelegateCall => 2,
                 FinalChainNativeCallKind::StaticCall => 3,
-                _ => anyhow::bail!("FINAL_CHAIN_NATIVE_CONTEXT_CALL_KIND_UNSUPPORTED"),
             };
             ensure!(
                 request.id.transaction.as_u32() as u64 == invocation.transaction_index
@@ -255,7 +262,7 @@ impl FinalChainNativeProjectionContext {
                     request.contract,
                     crate::final_chain::DPOS_CONTRACT_ADDRESS
                         | crate::final_chain::SLASHING_CONTRACT_ADDRESS
-                ) && request.state_address == request.contract,
+                ) && request.has_valid_state_context(),
                 "FINAL_CHAIN_NATIVE_CONTEXT_ADDRESS_UNSUPPORTED"
             );
             ensure!(

@@ -264,6 +264,28 @@ fn prior_storage_proof_keeps_prepared_state_and_failures_separate() {
     let ConcreteRead::Present(account) = writer.account(address).unwrap() else {
         panic!("account missing")
     };
+    let view = ConcreteExecutionProbeView {
+        imported: false,
+        writer: &writer,
+        prepared: None,
+    };
+    assert_eq!(
+        rustaxa_types::concrete_state::execution::ConcreteExecutionRead::native_storage(
+            &view, address, member
+        )
+        .unwrap(),
+        ConcreteRead::Tombstone
+    );
+    let cf5 = writer.db.cf_handle("5").unwrap();
+    let key = versioned_key(storage_version_prefix(address, missing), next.period);
+    assert!(writer.db.get_cf(&cf5, key).unwrap().is_some());
+    writer.db.delete_cf(&cf5, key).unwrap();
+    assert_eq!(
+        rustaxa_types::concrete_state::execution::ConcreteExecutionRead::native_storage(
+            &view, address, missing
+        ),
+        Err(ConcreteReadError::HistoryUnavailable(last))
+    );
     let storage_root = account.account.storage_root.unwrap();
     let cf4 = writer.db.cf_handle("4").unwrap();
     assert!(writer.db.get_cf(&cf4, storage_root).unwrap().is_some());

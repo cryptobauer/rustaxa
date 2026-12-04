@@ -115,6 +115,11 @@ impl ConsensusApplicationRuntime {
                             return Ok(None);
                         }
                         Some(ProposalExecutionCheck::Invalid) => return Ok(None),
+                        Some(ProposalExecutionCheck::Unavailable(_))
+                            if final_chain.uses_imported_concrete_state() =>
+                        {
+                            return Ok(None);
+                        }
                         Some(ProposalExecutionCheck::Unavailable(reason)) => {
                             bail!("PRODUCTION_PROPOSAL_EXECUTION_UNAVAILABLE: {reason:?}");
                         }

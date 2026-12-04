@@ -42,9 +42,9 @@ pub struct FinalChainNativeInvocationId {
 pub enum FinalChainNativeCallKind {
     /// Ordinary CALL.
     Call,
-    /// CALLCODE, currently rejected by this bounded session.
+    /// CALLCODE using the current caller account as its execution context.
     CallCode,
-    /// DELEGATECALL, currently rejected by this bounded session.
+    /// DELEGATECALL using the inherited caller and value.
     DelegateCall,
     /// STATICCALL, including the historical native-mutation exception.
     StaticCall,
@@ -75,6 +75,20 @@ pub struct FinalChainNativeRequest {
     pub input: Vec<u8>,
     /// Child/action gas supplied by the frame driver.
     pub supplied_gas: FinalChainGas,
+}
+
+impl FinalChainNativeRequest {
+    pub(crate) fn has_valid_state_context(&self) -> bool {
+        match self.kind {
+            FinalChainNativeCallKind::Call | FinalChainNativeCallKind::StaticCall => {
+                self.state_address == self.contract
+            }
+            FinalChainNativeCallKind::CallCode => {
+                self.depth > 0 && self.state_address == self.caller
+            }
+            FinalChainNativeCallKind::DelegateCall => self.depth > 0,
+        }
+    }
 }
 
 /// Action-gas requirement bound to one exact native request.
@@ -235,7 +249,7 @@ pub enum FinalChainNativeStatus {
 pub enum FinalChainNativeInputAliasScope {
     /// Caller memory cannot survive this transaction's settlement boundary.
     OwnedInputOnly,
-    /// One disposable journal retains raw storage for the entire execution.
+    /// The transaction journal tracks writes to the retained input through settlement.
     SharedJournal,
 }
 

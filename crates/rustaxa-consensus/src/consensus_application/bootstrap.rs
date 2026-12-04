@@ -56,7 +56,7 @@ impl ConsensusApplicationBootstrap {
         }
         initialize_schema_version(&storage, self.schema_major, self.schema_minor)?;
         initialize_and_verify_genesis(&storage, self.storage_genesis_hash)?;
-        initialize_concrete_root_policy(&storage, self.storage_genesis_hash)?;
+        initialize_concrete_root_policy(&storage, &self)?;
 
         let bridge_contract_address = self.final_chain.bridge_contract_address;
         let genesis_state_root = match storage.final_chain().block_header_raw(0)? {
@@ -110,38 +110,48 @@ impl ConsensusApplicationBootstrap {
     }
 }
 
-/// Initializes the concrete-root marker only for an empty FinalChain.
-///
-/// Markerless databases that already contain finalized headers predate the
-/// concrete-root policy and are rejected. Their consensus-visible hashes must
-/// be rebuilt or resynchronized as a pair with `state_db`; they are never
-/// rewritten in place.
-fn initialize_concrete_root_policy(storage: &Storage, storage_genesis_hash: H256) -> Result<()> {
+pub(super) fn concrete_root_policy_present(storage: &Storage) -> Result<bool> {
     let stored = storage
         .metadata()
-        .status_field(StatusField::FinalChainRootPolicy as u8)
+        .status_field_optional(StatusField::FinalChainRootPolicy as u8)
         .context("FINAL_CHAIN_CONCRETE_ROOT_POLICY_READ_FAILED")?;
-    if stored != 0 && stored != FINAL_CHAIN_CONCRETE_ROOT_POLICY_V1 {
-        bail!(
-            "FINAL_CHAIN_CONCRETE_ROOT_REBUILD_REQUIRED: unsupported concrete-root policy {stored}"
-        );
-    }
-    if stored == 0 {
+    let Some(version) = stored else {
+        return Ok(false);
+    };
+    ensure!(
+        version == FINAL_CHAIN_CONCRETE_ROOT_POLICY_V1,
+        "FINAL_CHAIN_CONCRETE_ROOT_REBUILD_REQUIRED: unsupported concrete-root policy {version}"
+    );
+    Ok(true)
+}
+
+fn initialize_concrete_root_policy(
+    storage: &Storage,
+    bootstrap: &ConsensusApplicationBootstrap,
+) -> Result<()> {
+    let storage_genesis_hash = bootstrap.storage_genesis_hash;
+    if !concrete_root_policy_present(storage)? {
         if storage.final_chain().block_header_raw(0)?.is_some()
             || storage
                 .final_chain()
                 .meta_value(FinalChain::DB_META_LAST_NUMBER)?
                 .is_some()
         {
-            bail!("FINAL_CHAIN_CONCRETE_ROOT_REBUILD_REQUIRED: markerless FinalChain history");
+            let head = production_application::read_committed_identity(storage)?;
+            ensure!(
+                head.period.as_u64() == bootstrap.final_chain.state_api_committed_period
+                    && head.state_root == bootstrap.final_chain.state_api_committed_root.0,
+                "FINAL_CHAIN_CONCRETE_ROOT_REBUILD_REQUIRED: FinalChain and StateAPI heads differ"
+            );
+        } else {
+            storage
+                .metadata()
+                .write_status_field(
+                    StatusField::FinalChainRootPolicy as u8,
+                    FINAL_CHAIN_CONCRETE_ROOT_POLICY_V1,
+                )
+                .context("FINAL_CHAIN_CONCRETE_ROOT_POLICY_WRITE_FAILED")?;
         }
-        storage
-            .metadata()
-            .write_status_field(
-                StatusField::FinalChainRootPolicy as u8,
-                FINAL_CHAIN_CONCRETE_ROOT_POLICY_V1,
-            )
-            .context("FINAL_CHAIN_CONCRETE_ROOT_POLICY_WRITE_FAILED")?;
     }
 
     let Some(pairing) = storage.final_chain().concrete_state_pairing_raw()? else {

@@ -13,6 +13,8 @@ use crate::native_session::FinalChainFinishedNativeTransition;
 use crate::pbft_execution_validation::PbftExecutionRequest;
 use rustaxa_storage::StorageWriteBatch;
 
+mod trie;
+
 impl FinalChainFinishedNativeTransition {
     #[allow(
         clippy::too_many_arguments,
@@ -154,24 +156,40 @@ impl FinalChainFinishedNativeTransition {
         context.validate_binding(request.digest(), projection)?;
 
         let total_reward = self.outcome.total_reward.to_fixed_be_bytes().to_vec();
-        let (dpos, accounts, scheduler) = owner.external_evm_concrete_projection_with_basis(
-            FinalChainProjectionIdentity {
-                request_id: request.digest(),
-                state_api_epoch: self.state_api_epoch,
-                block_number: facts.period,
-                block_author: facts.author,
-            },
-            &transactions,
-            projection,
-            &self.plan,
-            &total_reward,
-            (Some(context), Some(&self.delayed)),
-            Some(self.basis),
-        )?;
-        ensure!(
-            encode_dpos_snapshot_rlp(&self.outcome.dpos_snapshot)? == dpos,
-            "PRODUCTION_NATIVE_REPLAY_SNAPSHOT_MISMATCH"
-        );
+        let identity = FinalChainProjectionIdentity {
+            request_id: request.digest(),
+            state_api_epoch: self.state_api_epoch,
+            block_number: facts.period,
+            block_author: facts.author,
+        };
+        let (dpos, accounts, scheduler) = if let Some(snapshot) =
+            self.outcome.dpos_snapshot.as_ref()
+        {
+            ensure!(
+                    !context.lifecycle.iter().flat_map(|receipt| &receipt.events).any(|event| {
+                        matches!(event, crate::native_projection_context::FinalChainLifecycleEvent::NativeInputChanged { .. })
+                    }),
+                    "Materialized DPoS session retained borrowed caller memory"
+                );
+            let result = owner.external_evm_concrete_projection_with_basis(
+                identity,
+                &transactions,
+                projection,
+                &self.plan,
+                &total_reward,
+                (Some(context), Some(&self.delayed)),
+                Some(self.basis),
+            )?;
+            ensure!(
+                encode_dpos_snapshot_rlp(snapshot)? == result.0,
+                "PRODUCTION_NATIVE_REPLAY_SNAPSHOT_MISMATCH"
+            );
+            result
+        } else {
+            let scheduler =
+                self.verify_trie_publication(&identity, &transactions, projection, context)?;
+            (Vec::new(), Vec::new(), scheduler)
+        };
         self.source.validate(owner)?;
         self.context.validate(owner)?;
         let provenance = encode_concrete_state_provenance(&FinalChainConcreteStateProvenance {
@@ -285,8 +303,7 @@ pub(crate) struct PreparedOwnerFinalChainCaches<'a> {
     prior: FinalChainBlockNumber,
     rewards_generation: u64,
     plan_id: [u8; 32],
-    dpos: DposSnapshot,
-    accounts: HashMap<[u8; 20], Account>,
+    snapshots: Option<(DposSnapshot, HashMap<[u8; 20], Account>)>,
     prior_scheduler: FinalChainRewardSchedulerRuntime,
     next_scheduler: FinalChainRewardSchedulerRuntime,
 }
@@ -303,8 +320,18 @@ impl FinalChain {
             prior.checked_next() == Some(plan.period),
             "PRODUCTION_CACHE_INSTALL_PRIOR"
         );
-        let dpos = decode_dpos_snapshot_rlp(&plan.dpos_snapshot_rlp)?;
-        let accounts = decode_account_snapshot_rlp(&plan.account_snapshot_rlp)?;
+        let snapshots = match (
+            self.uses_imported_concrete_state(),
+            plan.dpos_checkpoint(),
+            plan.account_checkpoint(),
+        ) {
+            (true, None, None) => None,
+            (false, Some(dpos), Some(accounts)) => Some((
+                decode_dpos_snapshot_rlp(dpos)?,
+                decode_account_snapshot_rlp(accounts)?,
+            )),
+            _ => anyhow::bail!("Publication checkpoints differ from the execution state source"),
+        };
         let rewards = self
             .rewards_stats_runtime
             .lock()
@@ -339,8 +366,7 @@ impl FinalChain {
             prior,
             rewards_generation,
             plan_id: plan.plan_id,
-            dpos,
-            accounts,
+            snapshots,
             prior_scheduler,
             next_scheduler,
         })
@@ -363,17 +389,17 @@ impl PreparedOwnerFinalChainCaches<'_> {
                 && chain.last_block_number_typed()? == plan.period
                 && chain.block_hash(plan.period)?.as_deref() == Some(plan.block_hash.as_slice())
                 && chain.block_number(plan.block_hash)? == Some(period)
-                && storage.dpos_snapshot_raw(period)?.as_deref()
-                    == Some(plan.dpos_snapshot_rlp.as_slice())
-                && storage.account_snapshot_raw(period)?.as_deref()
-                    == Some(plan.account_snapshot_rlp.as_slice())
+                && storage.dpos_snapshot_raw(period)?.as_deref() == plan.dpos_checkpoint()
+                && storage.account_snapshot_raw(period)?.as_deref() == plan.account_checkpoint()
                 && chain.verify_external_evm_rewards_stats_update(&plan.rewards_stats_update)?,
             "PRODUCTION_CACHE_INSTALL_COMMITTED_STATE_MISMATCH"
         );
         let (durable_head, rewards_runtime) =
             rewards_stats_runtime_from_storage(&chain.storage, &chain.rewards_config, false)?;
-        chain.insert_dpos_snapshot(plan.period, self.dpos)?;
-        chain.insert_account_snapshot(plan.period, self.accounts)?;
+        if let Some((dpos, accounts)) = self.snapshots {
+            chain.insert_dpos_snapshot(plan.period, dpos)?;
+            chain.insert_account_snapshot(plan.period, accounts)?;
+        }
         let mut rewards = chain
             .rewards_stats_runtime
             .lock()

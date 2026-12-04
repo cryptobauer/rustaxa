@@ -1,47 +1,73 @@
 //! Reads finalized account snapshots and transaction or receipt payloads.
 
 use super::*;
+use rustaxa_types::concrete_state::{ConcreteRead, ConcreteStateIdentity, ConcreteStateRead};
 
 impl FinalChain {
-    /// Returns the latest in-memory account view tracked by Rust finalization.
+    /// Returns the account at the finalized head.
     pub fn account(&self, address: [u8; 20]) -> Result<Option<Account>, anyhow::Error> {
-        let last_block = self.last_block_number_typed()?;
-        let snapshots = self
-            .account_snapshots
-            .lock()
-            .map_err(|_| anyhow::anyhow!("final-chain account snapshot lock poisoned"))?;
-        let accounts = snapshots.get(&last_block).ok_or_else(|| {
-            anyhow::anyhow!(
-                "final-chain account snapshot unavailable for latest block {}",
-                last_block.as_u64()
-            )
-        })?;
-        Ok(accounts.get(&address).cloned())
+        let head = self.last_block_number_typed()?;
+        self.finalized_account(head, address, "latest block")
     }
 
-    /// Returns an account exactly as it existed at a finalized block number.
-    ///
-    /// `Ok(None)` means the address had no account in that block snapshot.
-    /// Missing snapshots are errors so callers never silently substitute latest
-    /// state for historical proposal-period decisions.
+    /// Reads the account at the requested finalized root.
     pub fn account_at_block(
         &self,
         block_number: FinalChainBlockNumber,
         address: [u8; 20],
     ) -> Result<Option<Account>, anyhow::Error> {
-        Ok(self
+        self.finalized_account(block_number, address, "block")
+    }
+
+    fn finalized_account(
+        &self,
+        period: FinalChainBlockNumber,
+        address: [u8; 20],
+        label: &str,
+    ) -> Result<Option<Account>> {
+        if let Some(reader) = self.imported_concrete_reader()? {
+            let read = if reader.identity().period == period {
+                reader.account(address)?
+            } else {
+                let identity = self.finalized_account_identity(period)?;
+                reader
+                    .into_retained_checkpoint(identity)?
+                    .account_at(identity, address)?
+            };
+            return account_from_concrete_read(read);
+        }
+        let snapshots = self
             .account_snapshots
             .lock()
-            .map_err(|_| anyhow::anyhow!("final-chain account snapshot lock poisoned"))?
-            .get(&block_number)
-            .ok_or_else(|| {
-                anyhow::anyhow!(
-                    "final-chain account snapshot unavailable for block {}",
-                    block_number.as_u64()
+            .map_err(|_| anyhow::anyhow!("final-chain account snapshot lock poisoned"))?;
+        let snapshot = snapshots.get(&period).with_context(|| {
+            format!(
+                "final-chain account snapshot unavailable for {label} {}",
+                period.as_u64()
+            )
+        })?;
+        Ok(snapshot.get(&address).cloned())
+    }
+
+    pub(super) fn finalized_account_identity(
+        &self,
+        period: FinalChainBlockNumber,
+    ) -> Result<ConcreteStateIdentity> {
+        let raw = self
+            .storage
+            .final_chain()
+            .block_header_raw(period.as_u64())?
+            .with_context(|| {
+                format!(
+                    "Missing finalized account header at period {}",
+                    period.as_u64()
                 )
-            })?
-            .get(&address)
-            .cloned())
+            })?;
+        let header = StoredFinalChainBlockHeader::try_from(StoredBlockHeaderRlp::new(&raw))?;
+        Ok(ConcreteStateIdentity {
+            period,
+            state_root: header.state_root.0,
+        })
     }
 
     /// Clones the complete account snapshot for transient execution at a block.
@@ -141,6 +167,7 @@ impl FinalChain {
         Ok(Some(receipts.at(position)?.as_raw().to_vec()))
     }
 
+    #[cfg(test)]
     pub(super) fn current_account_snapshot(
         &self,
     ) -> Result<HashMap<[u8; 20], Account>, anyhow::Error> {
@@ -163,4 +190,38 @@ impl FinalChain {
             .insert(block_number, accounts);
         Ok(())
     }
+}
+
+pub(super) fn account_from_concrete_read(
+    read: ConcreteRead<rustaxa_types::concrete_state::ConcreteAccountRecord>,
+) -> Result<Option<Account>> {
+    match read {
+        ConcreteRead::Present(record) => Ok(Some(account_from_concrete_record(record)?)),
+        ConcreteRead::Absent | ConcreteRead::Tombstone => Ok(None),
+    }
+}
+
+pub(super) fn account_from_concrete_record(
+    record: rustaxa_types::concrete_state::ConcreteAccountRecord,
+) -> Result<Account> {
+    let balance = record.account.balance.value();
+    ensure!(
+        balance.bits() <= 256,
+        "FINAL_CHAIN_ACCOUNT_BALANCE_EXCEEDS_U256"
+    );
+    let raw_balance = Rlp::new(&record.physical_rlp).at(1)?.data()?;
+    let balance = if raw_balance.len() == 32 {
+        rustaxa_types::FinalChainAccountBalance::from_snapshot_bytes(raw_balance)?
+    } else {
+        rustaxa_types::FinalChainAccountBalance::new_account(U256::from_big_endian(
+            &balance.to_bytes_be(),
+        ))
+    };
+    Ok(Account {
+        nonce: record.account.nonce,
+        balance,
+        storage_root_hash: record.account.storage_root.unwrap_or_default(),
+        code_hash: record.account.code_hash.unwrap_or_default(),
+        code_size: record.account.code_size,
+    })
 }

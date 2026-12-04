@@ -90,7 +90,7 @@ impl ConsensusApplicationRuntime {
                     reason: ConsensusRunReason::Stopped,
                 });
             }
-            if production {
+            if production && !addresses.is_empty() {
                 self.dispatch_owned_pillar_votes(
                     generation,
                     pbft,
@@ -133,9 +133,10 @@ impl ConsensusApplicationRuntime {
             let snapshot = pbft.manager_snapshot();
             timing.observe(snapshot.period, snapshot.round, now_ms);
             let network_sync_status = pbft.network_service().pbft_sync_status(now_ms)?;
-            let has_eligible_wallet = final_chain
-                .pbft_dpos_eligible_wallet_vote_counts(snapshot.period, &addresses)?
-                .is_some_and(|votes| votes.into_iter().any(|vote| vote.vote_count > 0));
+            let has_eligible_wallet = !addresses.is_empty()
+                && final_chain
+                    .pbft_dpos_eligible_wallet_vote_counts(snapshot.period, &addresses)?
+                    .is_some_and(|votes| votes.into_iter().any(|vote| vote.vote_count > 0));
             let session_identity =
                 pbft.begin_owned_runtime_session(PbftManagerRuntimeTickFact {
                     tick_id,
@@ -240,7 +241,7 @@ impl ConsensusApplicationRuntime {
                     }
 
                     PbftManagerRuntimeAction::MaybeBroadcastVotes => self.maybe_broadcast_action(
-                        generation, tick_id, timing, pbft, process, transport,
+                        generation, tick_id, timing, &services, process, &ports,
                     )?,
                     PbftManagerRuntimeAction::TryPushCertVotesBlock => {
                         match self.run_certified_block(

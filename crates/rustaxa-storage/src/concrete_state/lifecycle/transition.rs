@@ -35,7 +35,7 @@ impl ConcreteTransitionBuilder<'_> {
         &self,
     ) -> Result<super::super::writer::ConcreteExecutionProbeView<'_>, ConcreteReadError> {
         self.ensure_usable()?;
-        self.writer.current_view()
+        self.writer.current_view(self.imported)
     }
 
     /// Applies one ordered phase. A failed phase invalidates this builder.
@@ -108,6 +108,7 @@ impl ConcreteStateLifecycle {
             return Err(corrupt("concrete transition period must follow its prior"));
         }
         Ok(ConcreteTransitionBuilder {
+            imported: self.imported_anchor.is_some(),
             owner: &self.writer,
             writer: self.writer.begin_isolated_transition()?,
             provenance: self.provenance.clone(),

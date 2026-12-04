@@ -238,6 +238,7 @@ impl FinalChain {
                 fresh_validator_rows(&genesis_dpos_snapshot, &rewards_config);
         }
         let final_chain = FinalChain {
+            imported_state: None,
             native_configuration_seed,
             correction_policy: FinalChainCorrectionPolicy::Fixed(
                 rustaxa_types::evm_correction::CorrectionStage::Historical,

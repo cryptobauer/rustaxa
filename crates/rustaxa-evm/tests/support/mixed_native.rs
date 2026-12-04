@@ -222,6 +222,19 @@ impl<'a> MixedNativeExecutionPort<'a> {
                             transaction: id.transaction.as_u32(),
                             sequence: id.sequence,
                         },
+                        E::NativeInputChanged {
+                            source,
+                            address,
+                            key,
+                            previous,
+                            value,
+                        } => D::NativeInputChanged {
+                            sequence: source.sequence,
+                            address: *address,
+                            key: *key,
+                            previous: *previous,
+                            value: *value,
+                        },
                         E::TransactionEnd { observations } => D::TransactionEnd {
                             observations: *observations,
                         },

@@ -3,6 +3,27 @@
 use super::*;
 
 impl FinalChain {
+    pub(super) fn apply_protocol_code_updates(
+        &self,
+        block_number: FinalChainBlockNumber,
+        accounts: &mut HashMap<[u8; 20], Account>,
+    ) -> Result<()> {
+        let dpos_code_empty = accounts
+            .get(&DPOS_CONTRACT_ADDRESS)
+            .is_none_or(|account| account.code_size == 0);
+        for update in self.native_code_updates(block_number, dpos_code_empty) {
+            use tiny_keccak::{Hasher, Keccak};
+            let mut hash = Keccak::v256();
+            hash.update(update.code);
+            let mut code_hash = [0; 32];
+            hash.finalize(&mut code_hash);
+            let account = accounts.entry(update.address).or_insert_with(empty_account);
+            account.code_hash = code_hash;
+            account.code_size = u64::try_from(update.code.len())?;
+        }
+        Ok(())
+    }
+
     /// Independently replays a root-bound StateAPI projection into native
     /// DPoS/slashing state and an exact account snapshot.
     ///
@@ -94,24 +115,8 @@ impl FinalChain {
                 .expect("context creates native replay")
                 .install_pending_delayed_view(std::rc::Rc::clone(view))?;
         }
-        let mut accounts = self.current_account_snapshot()?;
-        // Go applies these protocol-owned SetCode operations before the first
-        // transaction, including blocks with no transactions. Preserve every
-        // existing nonce, balance and storage root; GetAccount+SetCode creates
-        // a canonical zero account only when the target is absent.
-        let dpos_code_empty = accounts
-            .get(&DPOS_CONTRACT_ADDRESS)
-            .is_none_or(|account| account.code_size == 0);
-        for update in self.native_code_updates(block_number, dpos_code_empty) {
-            use tiny_keccak::{Hasher, Keccak};
-            let mut hash = Keccak::v256();
-            hash.update(update.code);
-            let mut code_hash = [0; 32];
-            hash.finalize(&mut code_hash);
-            let account = accounts.entry(update.address).or_insert_with(empty_account);
-            account.code_hash = code_hash;
-            account.code_size = u64::try_from(update.code.len())?;
-        }
+        let mut accounts = self.account_snapshot_map_at_block(head)?;
+        self.apply_protocol_code_updates(block_number, &mut accounts)?;
         let dpos_snapshot = self.dpos_snapshot_at_finalized_block(head)?;
         let bounded_native_code = if native_context.is_some() {
             let account = accounts

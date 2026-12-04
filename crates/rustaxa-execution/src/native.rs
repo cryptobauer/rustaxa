@@ -4,10 +4,10 @@ use rustaxa_consensus::native_projection_context::{
     FinalChainNativeInvocationContext, FinalChainNativeRewardsContext,
 };
 use rustaxa_consensus::native_session::{
-    FinalChainFinishedNativeTransition, FinalChainNativeExecutionProbe, FinalChainNativeGasQuote,
-    FinalChainNativeInvocationId, FinalChainNativeInvocationResult, FinalChainNativeRequest,
-    FinalChainNativeSessionError, FinalChainNativeSimulation, FinalChainNativeStateRead,
-    FinalChainPreparedNativeSession,
+    FinalChainFinishedNativeTransition, FinalChainImportedNativeSimulation,
+    FinalChainNativeExecutionProbe, FinalChainNativeGasQuote, FinalChainNativeInvocationId,
+    FinalChainNativeInvocationResult, FinalChainNativeRequest, FinalChainNativeSessionError,
+    FinalChainNativeSimulation, FinalChainNativeStateRead, FinalChainPreparedNativeSession,
 };
 use rustaxa_evm::contracts::{
     NativeExecutionPort, NativeGasQuote, NativeInvocation, NativeInvocationId,
@@ -134,6 +134,12 @@ impl<'a> ProbeNativeExecutionPort<'a> {
         }
     }
 
+    pub(crate) fn imported(probe: FinalChainImportedNativeSimulation<'a>) -> Self {
+        Self {
+            core: NativePortCore::new(ProbeBackend::Imported(probe)),
+        }
+    }
+
     /// Rechecks the detached owner's descriptor and scheduler before use.
     pub fn validate_context(&mut self) -> Result<(), NativePortError> {
         self.core.validate_context()
@@ -147,14 +153,11 @@ pub(crate) struct CorrectedNativeSimulationPort<'a> {
 }
 
 impl<'a> CorrectedNativeSimulationPort<'a> {
-    /// Takes a fresh native simulation from the same finalized checkpoint as
-    /// the binding. The owner must authenticate the checkpoint and the native
-    /// session before it calls this constructor.
-    pub(crate) fn new(session: FinalChainNativeSimulation<'a>, binding: SimulationBinding) -> Self {
-        Self {
-            port: ProbeNativeExecutionPort::historical(session),
-            binding,
-        }
+    pub(crate) fn from_port(
+        port: ProbeNativeExecutionPort<'a>,
+        binding: SimulationBinding,
+    ) -> Self {
+        Self { port, binding }
     }
 }
 
@@ -262,19 +265,21 @@ impl PreparedNativeExecutionPort {
 enum ProbeBackend<'a> {
     Pending(FinalChainNativeExecutionProbe<'a>),
     Historical(FinalChainNativeSimulation<'a>),
+    Imported(FinalChainImportedNativeSimulation<'a>),
 }
 
 impl NativeBackend for ProbeBackend<'_> {
     fn validate_context(&mut self) -> Result<(), FinalChainNativeSessionError> {
         match self {
             Self::Pending(probe) => probe.validate_context(),
-            Self::Historical(_) => Ok(()),
+            Self::Historical(_) | Self::Imported(_) => Ok(()),
         }
     }
     fn correction_stage(&self) -> rustaxa_evm::profile::CorrectionStage {
         match self {
             Self::Pending(probe) => probe.correction_stage(),
             Self::Historical(probe) => probe.correction_stage(),
+            Self::Imported(probe) => probe.correction_stage(),
         }
     }
     fn prepare(
@@ -285,6 +290,7 @@ impl NativeBackend for ProbeBackend<'_> {
         match self {
             Self::Pending(probe) => probe.prepare(request, read),
             Self::Historical(probe) => probe.prepare(request, read),
+            Self::Imported(probe) => probe.prepare(request, read),
         }
     }
     fn invoke(
@@ -296,6 +302,7 @@ impl NativeBackend for ProbeBackend<'_> {
         match self {
             Self::Pending(probe) => probe.invoke(request, quote, read),
             Self::Historical(probe) => probe.invoke(request, quote, read),
+            Self::Imported(probe) => probe.invoke(request, quote, read),
         }
     }
     fn input_aliases(
@@ -308,6 +315,7 @@ impl NativeBackend for ProbeBackend<'_> {
         match self {
             Self::Pending(probe) => probe.input_aliases(id),
             Self::Historical(probe) => probe.input_aliases(id),
+            Self::Imported(probe) => probe.input_aliases(id),
         }
     }
     fn input_mutations(
@@ -320,6 +328,7 @@ impl NativeBackend for ProbeBackend<'_> {
         match self {
             Self::Pending(probe) => probe.input_mutations(id),
             Self::Historical(probe) => probe.input_mutations(id),
+            Self::Imported(probe) => probe.input_mutations(id),
         }
     }
 }

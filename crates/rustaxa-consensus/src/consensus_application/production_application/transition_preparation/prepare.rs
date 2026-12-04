@@ -294,36 +294,32 @@ impl BoundConsensusApplication {
             false
         };
         let bridge_simulation = if bridge_has_code {
-            Some(
-                self.core
-                    .final_chain
-                    .begin_native_simulation_with_slashing_accounts(
-                        observation.committed.period,
-                        |at| {
-                            self.with_finalized_state_in_action(
-                                &action,
-                                Some(at.as_u64()),
-                                |readers, identity| {
-                                    Ok(matches!(
-                                        readers.account_at(
-                                            identity,
-                                            crate::final_chain::SLASHING_CONTRACT_ADDRESS
-                                        )?,
-                                        rustaxa_types::concrete_state::ConcreteRead::Present(_)
-                                    ))
-                                },
-                            )
-                            .and_then(|found| {
-                                found.context("PRODUCTION_BRIDGE_SLASHING_CHECKPOINT_UNAVAILABLE")
-                            })
-                            .map_err(|error| {
-                                crate::native_session::FinalChainNativeSessionError::Domain(
-                                    error.to_string(),
-                                )
-                            })
+            Some(self.core.final_chain.begin_checkpoint_simulation(
+                observation.committed.period,
+                |at| {
+                    self.with_finalized_state_in_action(
+                        &action,
+                        Some(at.as_u64()),
+                        |readers, identity| {
+                            Ok(matches!(
+                                readers.account_at(
+                                    identity,
+                                    crate::final_chain::SLASHING_CONTRACT_ADDRESS
+                                )?,
+                                rustaxa_types::concrete_state::ConcreteRead::Present(_)
+                            ))
                         },
-                    )?,
-            )
+                    )
+                    .and_then(|found| {
+                        found.context("PRODUCTION_BRIDGE_SLASHING_CHECKPOINT_UNAVAILABLE")
+                    })
+                    .map_err(|error| {
+                        crate::native_session::FinalChainNativeSessionError::Domain(
+                            error.to_string(),
+                        )
+                    })
+                },
+            )?)
         } else {
             None
         };

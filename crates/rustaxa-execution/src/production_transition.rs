@@ -338,8 +338,8 @@ fn run_transaction_phase<'store>(
     })
 }
 
-/// Checks only transaction execution. The detached builder and native ports are
-/// dropped before the report leaves its owner scope. This report cannot publish.
+/// Verifies ordered transactions. Imported candidates must also complete reward
+/// settlement and seal the next trie root before the owner can authorize a vote.
 pub(crate) fn check_candidate_transactions(
     mut context: ApplicationTransitionContext<'_>,
     concrete: ConcreteTransitionBuilder<'_>,
@@ -349,6 +349,7 @@ pub(crate) fn check_candidate_transactions(
     use rustaxa_consensus::pbft_execution_validation::{
         PbftExecutionHardError, PbftExecutionValidation,
     };
+    let started = std::time::Instant::now();
     let request_digest = context.request().digest();
     let phase = match run_transaction_phase(&mut context, concrete, session) {
         Ok(phase) => phase,
@@ -363,17 +364,24 @@ pub(crate) fn check_candidate_transactions(
         }
     };
     let executed_transactions = u64::try_from(phase.transactions.len())?;
+    let results_digest = result_digest(
+        request_digest,
+        phase
+            .transactions
+            .iter()
+            .map(|tx| (&tx.transaction, &tx.result, tx.state)),
+    );
+    let system_transactions = if context.concrete_observation().imported_anchor.is_some() {
+        let prepared = prepared::finish_period(context, phase, started, None)?;
+        prepared.into_system_transactions()
+    } else {
+        phase.system_transactions
+    };
     Ok(PbftExecutionValidation::Valid {
         request_digest,
         executed_transactions,
-        system_transactions: phase.system_transactions,
-        results_digest: result_digest(
-            request_digest,
-            phase
-                .transactions
-                .iter()
-                .map(|tx| (&tx.transaction, &tx.result, tx.state)),
-        ),
+        system_transactions,
+        results_digest,
     })
 }
 

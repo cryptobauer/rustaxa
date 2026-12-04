@@ -201,14 +201,14 @@ impl FinalChain {
                                 (SlashingTransaction::GetJailBlock(Ok(validator)), Some(view)) => {
                                     Some(DposApplyOutcome::success_with_return(
                                         abi_word_from_u64(
-                                            view.jail_block(*validator)?.unwrap_or_default(),
+                                            view.state.jail_block(*validator)?.unwrap_or_default(),
                                         )
                                         .to_vec(),
                                     ))
                                 }
                                 (SlashingTransaction::GetJailedValidators, Some(view)) => {
                                     Some(DposApplyOutcome::success_with_return(
-                                        encode_abi_address_array(&view.jailed_validators()?),
+                                        encode_abi_address_array(&view.state.jailed_validators()?),
                                     ))
                                 }
                                 _ => None,

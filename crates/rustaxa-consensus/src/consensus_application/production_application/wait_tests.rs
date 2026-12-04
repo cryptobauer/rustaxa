@@ -10,6 +10,10 @@ struct Fixture {
     _concrete: Arc<ApplicationConcreteState>,
 }
 fn fixture() -> Result<Fixture> {
+    restore_fixture(false)
+}
+
+fn restore_fixture(remove_policy: bool) -> Result<Fixture> {
     let path = crate::test_paths::new_path("bound-wait");
     std::fs::create_dir(&path)?;
     let chain: [u8; 32] = concrete_chain_config_identity(H256::repeat_byte(1));
@@ -55,6 +59,15 @@ fn fixture() -> Result<Fixture> {
     storage
         .final_chain()
         .write_concrete_state_pairing(&pair.out())?;
+    if remove_policy {
+        let mut batch = storage.create_write_batch();
+        storage.batch_delete_raw(
+            &mut batch,
+            Column::Status,
+            &[StatusField::FinalChainRootPolicy as u8],
+        )?;
+        storage.commit_write_batch_with_sync(batch, true)?;
+    }
     let owner = Arc::new(storage.claim_application_owner()?);
     let admission = ProductionAdmissionPolicy {
         transaction_max_gas: 1_000_000.into(),
@@ -82,6 +95,71 @@ fn fixture() -> Result<Fixture> {
         owner,
         _concrete: concrete,
     })
+}
+
+#[test]
+fn production_restore_accepts_a_matching_head_without_a_root_policy() -> Result<()> {
+    let fixture = restore_fixture(true)?;
+    let storage = &fixture.storage;
+    let key = [StatusField::FinalChainRootPolicy as u8];
+    assert!(storage.get_raw(Column::Status, &key)?.is_none());
+
+    let config = super::super::tests::execution_configuration_bootstrap(PathBuf::new());
+    let mut committed = read_committed_identity(storage)?;
+    BoundConsensusApplication::check_legacy_primary(&config, storage, committed)?;
+    committed.state_root[0] ^= 1;
+    let error = BoundConsensusApplication::check_legacy_primary(&config, storage, committed)
+        .expect_err("mismatched concrete root");
+    assert!(error.to_string().contains("committed identities differ"));
+    committed.state_root[0] ^= 1;
+    for raw in [
+        vec![],
+        vec![1],
+        0_u64.to_le_bytes().to_vec(),
+        2_u64.to_le_bytes().to_vec(),
+    ] {
+        write_status(storage, &key, &raw)?;
+        let error = BoundConsensusApplication::check_legacy_primary(&config, storage, committed)
+            .expect_err("unsupported or corrupt root policy");
+        assert!(error.to_string().contains("PRODUCTION_STATUS_MISMATCH"));
+        assert_eq!(storage.get_raw(Column::Status, &key)?, Some(raw));
+    }
+    Ok(())
+}
+
+#[test]
+fn production_restore_distinguishes_execution_tail_mismatches() -> Result<()> {
+    let fixture = restore_fixture(true)?;
+    let storage = &fixture.storage;
+    let config = super::super::tests::execution_configuration_bootstrap(PathBuf::new());
+    let base = read_committed_identity(storage)?;
+    let ahead = ConcreteStateIdentity {
+        period: 1.into(),
+        ..base
+    };
+    let err = BoundConsensusApplication::check_legacy_primary(&config, storage, ahead).unwrap_err();
+    assert!(err.to_string().contains("concrete commit is ahead"));
+    assert!(err.to_string().contains("primary=0 concrete=1 pbft=0"));
+
+    // Use a retained primary header at the proposed base to distinguish an
+    // interrupted execution commit from stores taken from different forks.
+    for (concrete, message) in [
+        (base, "Validate and replay retained periods"),
+        (
+            ConcreteStateIdentity {
+                state_root: [0x47; 32],
+                ..base
+            },
+            "different state root",
+        ),
+    ] {
+        let err =
+            super::restore_sources::check_execution_heads(storage, ahead, concrete, 1).unwrap_err();
+        assert!(err.to_string().contains(message));
+        assert!(err.to_string().contains("primary=1 concrete=0 pbft=1"));
+    }
+    assert_eq!(read_committed_identity(storage)?, base);
+    Ok(())
 }
 
 #[test]
@@ -288,5 +366,23 @@ fn bound_wait_refuses_mutation_and_releases_fence_on_every_return() -> Result<()
         .is_err()
     );
     drop(fixture.owner.begin_mutation()?);
+    Ok(())
+}
+
+#[test]
+fn runtime_callback_waits_for_a_long_query() -> Result<()> {
+    let fixture = fixture()?;
+    let composition = ApplicationComposition::Production(Arc::clone(&fixture.application.source));
+    let query = fixture.owner.try_read(Duration::ZERO)?;
+    let (started, ready) = std::sync::mpsc::sync_channel(0);
+    let worker = std::thread::spawn(move || -> Result<Option<u64>> {
+        started.send(())?;
+        Ok(composition.callback()?.generation())
+    });
+    ready.recv()?;
+    std::thread::sleep(READ_WAIT + Duration::from_millis(100));
+    let generation = query.generation();
+    drop(query);
+    assert_eq!(worker.join().unwrap()?, Some(generation));
     Ok(())
 }

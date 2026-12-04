@@ -79,7 +79,7 @@ impl std::fmt::Display for NativePortError {
 pub enum NativeInputAliasScope {
     /// Caller memory cannot survive this transaction's settlement boundary.
     OwnedInputOnly,
-    /// One disposable journal retains raw storage for the entire execution.
+    /// The transaction journal tracks writes to the retained input through settlement.
     SharedJournal,
 }
 

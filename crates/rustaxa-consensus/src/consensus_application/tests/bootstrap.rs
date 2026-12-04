@@ -178,7 +178,7 @@ fn native_bootstrap_rejects_exact_genesis_mismatch() {
 }
 
 #[test]
-fn native_bootstrap_rejects_markerless_synthetic_final_chain_history() {
+fn native_bootstrap_rejects_markerless_history_with_a_different_state_root() {
     let path = temp_path("consensus_application_synthetic_root_rebuild");
     let storage = Arc::new(Storage::new(Config::new(path.clone())).expect("storage"));
     FinalChain::new(
@@ -193,13 +193,13 @@ fn native_bootstrap_rejects_markerless_synthetic_final_chain_history() {
     drop(storage);
 
     let error = match bootstrap(path.clone()).bootstrap() {
-        Ok(_) => panic!("markerless history must require rebuild"),
+        Ok(_) => panic!("different state roots must prevent restore"),
         Err(error) => error,
     };
     assert!(
         error
             .to_string()
-            .contains("FINAL_CHAIN_CONCRETE_ROOT_REBUILD_REQUIRED")
+            .contains("FinalChain and StateAPI heads differ")
     );
     let _ = std::fs::remove_dir_all(path);
 }

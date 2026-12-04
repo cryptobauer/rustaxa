@@ -195,50 +195,36 @@ fn decode_commit_double_voting_call_data(calldata: &[u8]) -> Result<(&[u8], &[u8
         calldata.starts_with(&function_selector(DOUBLE_VOTING_PROOF_FUNCTION)),
         "calldata selector does not match commitDoubleVotingProof(bytes,bytes)"
     );
-    ensure!(
-        calldata.len() >= 4 + 2 * WORD_SIZE,
-        "commitDoubleVotingProof calldata must contain two argument offsets"
-    );
-
-    let offset_a = decode_call_data_offset(&calldata[4..36], "vote_a offset")?;
-    let offset_b = decode_call_data_offset(&calldata[36..68], "vote_b offset")?;
-
-    let vote_a = decode_call_data_bytes(calldata, offset_a, "vote_a")?;
-    let vote_b = decode_call_data_bytes(calldata, offset_b, "vote_b")?;
-
-    Ok((vote_a, vote_b))
+    let data = &calldata[4..];
+    Ok((
+        decode_vote_argument(data, 0)?,
+        decode_vote_argument(data, WORD_SIZE)?,
+    ))
 }
 
-fn decode_call_data_offset(word: &[u8], field: &str) -> Result<usize> {
-    ensure!(word.len() == WORD_SIZE, "{field} must be one ABI word");
+fn decode_vote_argument(data: &[u8], index: usize) -> Result<&[u8]> {
+    use num_bigint::BigUint;
+    let available = data.len();
+    let required = index + WORD_SIZE;
+    let offset = data.get(index..required).ok_or_else(|| {
+        anyhow!(
+            "abi: cannot marshal in to go type: length insufficient {available} require {required}"
+        )
+    })?;
+    let start = BigUint::from_bytes_be(offset) + BigUint::from(WORD_SIZE);
     ensure!(
-        word[..24].iter().all(|byte| *byte == 0),
-        "{field} exceeds supported address width"
+        start <= BigUint::from(available),
+        "abi: cannot marshal in to go slice: offset {start} would go over slice boundary (len={available})"
     );
-    let mut tail = [0u8; 8];
-    tail.copy_from_slice(&word[24..WORD_SIZE]);
-    Ok(u64::from_be_bytes(tail) as usize)
-}
-
-fn decode_call_data_bytes<'a>(calldata: &'a [u8], offset: usize, field: &str) -> Result<&'a [u8]> {
-    let offset = offset
-        .checked_add(4)
-        .ok_or_else(|| anyhow!("{field} absolute offset overflow"))?;
-    let header = offset
-        .checked_add(WORD_SIZE)
-        .ok_or_else(|| anyhow!("{field} offset overflow"))?;
-    ensure!(header <= calldata.len(), "{field} offset out of bounds");
-
-    let length = decode_call_data_offset(&calldata[offset..header], &format!("{field} length"))?;
-    let end = header
-        .checked_add(length)
-        .ok_or_else(|| anyhow!("{field} payload length overflows"))?;
+    let start = usize::try_from(start)?;
+    let length = BigUint::from_bytes_be(&data[start - WORD_SIZE..start]);
+    let end = length + BigUint::from(start);
+    ensure!(end.bits() <= 63, "abi length larger than int64: {end}");
     ensure!(
-        end <= calldata.len(),
-        "{field} payload exceeds calldata bounds"
+        end <= BigUint::from(available),
+        "abi: cannot marshal in to go type: length insufficient {available} require {end}"
     );
-
-    Ok(&calldata[header..end])
+    Ok(&data[start..usize::try_from(end)?])
 }
 
 pub(crate) fn decode_legacy_pbft_vote(vote_rlp: &[u8]) -> Result<DecodedLegacyPbftVote> {

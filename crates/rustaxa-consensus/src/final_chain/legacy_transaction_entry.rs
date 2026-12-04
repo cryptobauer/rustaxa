@@ -8,8 +8,8 @@ impl FinalChain {
         block_number: FinalChainBlockNumber,
         transactions: &[FinalizationTransaction],
     ) -> Result<NativeExecution, anyhow::Error> {
-        let accounts = self.current_account_snapshot()?;
         let head_block_number = self.last_block_number_typed()?;
+        let accounts = self.account_snapshot_map_at_block(head_block_number)?;
         let mut dpos_snapshot = self.dpos_snapshot_at_finalized_block(head_block_number)?;
         self.advance_reward_reference_graph_block(&mut dpos_snapshot, block_number)?;
         self.execute_native_transactions_from_state(

@@ -85,9 +85,9 @@ fn checkpoint_nonmembership_cache_and_reopen_keep_exact_identity() -> Result<()>
         FrozenEligibility::from_owner(Arc::clone(&reader), identity, [1; 32], (3, 1), 0, 1, basis)?;
     let mut unavailable =
         FrozenEligibility::from_owner(Arc::clone(&reader), identity, [1; 32], (3, 1), 0, 1, basis)?;
-    unavailable.identity = bad;
-    assert!(unavailable.jail_block([8; 20]).is_err());
-    assert!(unavailable.jailed_validators().is_err());
+    unavailable.state.identity = bad;
+    assert!(unavailable.state.jail_block([8; 20]).is_err());
+    assert!(unavailable.state.jailed_validators().is_err());
     drop(unavailable);
     let policy = EligibilityPolicy {
         period: 0,
@@ -98,13 +98,13 @@ fn checkpoint_nonmembership_cache_and_reopen_keep_exact_identity() -> Result<()>
         step: 10.into(),
         maximum: 1000.into(),
     };
-    assert!(!view.eligible([8; 20], &policy)?);
-    assert_eq!(view.jail_block([8; 20])?, None);
-    assert!(view.jailed_validators()?.is_empty());
-    let count = view.cache.borrow().len();
-    assert!(!view.eligible([8; 20], &policy)?);
-    assert_eq!(view.cache.borrow().len(), count);
-    assert_eq!(view.total_votes(&policy)?, 0);
+    assert!(!view.state.eligible([8; 20], &policy)?);
+    assert_eq!(view.state.jail_block([8; 20])?, None);
+    assert!(view.state.jailed_validators()?.is_empty());
+    let count = view.state.cache.borrow().len();
+    assert!(!view.state.eligible([8; 20], &policy)?);
+    assert_eq!(view.state.cache.borrow().len(), count);
+    assert_eq!(view.state.total_votes(&policy)?, 0);
     assert!(view.validate_binding([2; 32], 3, 1, 0, 1).is_err());
     assert!(view.validate_binding([1; 32], 4, 1, 0, 1).is_err());
     assert!(view.validate_binding([1; 32], 3, 2, 0, 1).is_err());
@@ -119,9 +119,9 @@ fn checkpoint_nonmembership_cache_and_reopen_keep_exact_identity() -> Result<()>
         [identity],
     )?);
     let reopened = FrozenEligibility::from_owner(reader, identity, [1; 32], (3, 1), 0, 1, basis)?;
-    assert!(!reopened.eligible([8; 20], &policy)?);
-    assert_eq!(reopened.jail_block([8; 20])?, None);
-    assert!(reopened.jailed_validators()?.is_empty());
+    assert!(!reopened.state.eligible([8; 20], &policy)?);
+    assert_eq!(reopened.state.jail_block([8; 20])?, None);
+    assert!(reopened.state.jailed_validators()?.is_empty());
     drop(reopened);
     std::fs::remove_dir_all(path)?;
     Ok(())
@@ -146,3 +146,70 @@ fn jail_getter_list_preserves_duplicates_and_rejects_invalid_rlp() {
 
 mod expiry_cleanup;
 mod total_votes;
+
+#[test]
+#[ignore = "requires the Taraxa mainnet lite snapshot at period 25706949"]
+fn lite_snapshot_vote_counts_match_retained_certificate_inputs() -> Result<()> {
+    use std::str::FromStr;
+    let committed = ConcreteStateIdentity {
+        period: 25_706_949.into(),
+        state_root: ethereum_types::H256::from_str(
+            "b12e770de99e3ca011ea30d63b1321d4d7a7ca7dfa4ba189fc4e8ca4c73d0227",
+        )?
+        .0,
+    };
+    let delayed = ConcreteStateIdentity {
+        period: 25_706_942.into(),
+        state_root: ethereum_types::H256::from_str(
+            "dc4c6771a9ed227db8179b68783eefc78bb0f6a443c573d71457c8d516f8d041",
+        )?
+        .0,
+    };
+    let path = std::path::PathBuf::from(std::env::var("RUSTAXA_LITE_STATE_DB")?);
+    let storage = rustaxa_storage::Storage::open_read_only(rustaxa_storage::Config::new(
+        path.parent().unwrap().to_owned(),
+    ))?;
+    let reader = rustaxa_storage::ConcreteStateReader::open_read_only(path, committed)?;
+    let (state, policy) = FinalizedEligibility::delayed(
+        reader,
+        &storage,
+        25_706_947.into(),
+        &rustaxa_types::FinalChainRewardsConfig {
+            cacti_period: 24_350_801.into(),
+            magnolia_period: 5_730_000.into(),
+            aspen_part_one_period: 8_118_000.into(),
+            ..Default::default()
+        },
+    )?;
+    assert_eq!(state.identity, delayed);
+    assert_eq!(policy.period, delayed.period.as_u64());
+    let voter = H160::from_str("70b7ffd8269f116f7df6a46edd993263abd3eeb0")?.0;
+    assert_eq!(state.total_votes(&policy)?, 534_879);
+    assert_eq!(state.validator_votes(voter, &policy)?, 2_276);
+    assert_eq!(
+        state.vrf_key(voter)?,
+        Some(
+            ethereum_types::H256::from_str(
+                "c56cb58b00a83ed36717c4be6fb2cb0c877afa3af19f79bd982d31464cfd6ded"
+            )?
+            .0
+        )
+    );
+    let stakes = state.validator_stakes()?;
+    assert_eq!(stakes.len(), 196);
+    let known = stakes.iter().find(|stake| stake.address == voter).unwrap();
+    assert_eq!(
+        U256::from_big_endian(&known.stake),
+        U256::from_str_radix("1e2113c98c578eff47e80", 16)?
+    );
+    let counts = state.validator_vote_counts(&policy)?;
+    assert_eq!(
+        counts.iter().map(|row| row.vote_count).sum::<u64>(),
+        534_879
+    );
+    assert_eq!(
+        U256::from_big_endian(&state.total_delegated()?),
+        U256::from_str_radix("01bf514a24e16d72a14cec63", 16)?
+    );
+    Ok(())
+}

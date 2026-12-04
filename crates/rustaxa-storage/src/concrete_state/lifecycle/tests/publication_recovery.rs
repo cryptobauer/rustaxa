@@ -141,6 +141,21 @@ fn reopens_each_interruption_and_recovers_legacy_and_current_intents() {
         let intent = primary.pending_certified_intent().unwrap();
         assert_eq!(intent.is_some(), stop != 4);
         if let Some(intent) = intent {
+            let prior = intent.prior_committed();
+            let reader = intent
+                .recovery_reader_source(&lifecycle)
+                .unwrap()
+                .at_committed(prior)
+                .unwrap();
+            assert_eq!(reader.identity(), prior);
+            assert_eq!(
+                reader
+                    .into_retained_checkpoint(prior)
+                    .unwrap()
+                    .account_at(prior, [0; 20])
+                    .unwrap(),
+                ConcreteRead::Absent,
+            );
             owner
                 .recover_certified_state(
                     owner.try_read(Duration::ZERO).unwrap(),

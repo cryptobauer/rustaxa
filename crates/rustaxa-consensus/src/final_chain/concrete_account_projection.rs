@@ -2,6 +2,59 @@
 
 use super::*;
 
+impl FinalChain {
+    /// Reads only the parent accounts that the block replay can observe or change.
+    pub(super) fn projection_parent_accounts(
+        &self,
+        reader: &rustaxa_storage::ConcreteStateReader,
+        identity: &FinalChainProjectionIdentity,
+        transactions: &[FinalChainEvmTransactionInput],
+        projection: &FinalChainConcreteStateProjection,
+        context: &crate::native_projection_context::FinalChainNativeProjectionContext,
+    ) -> Result<HashMap<[u8; 20], Account>> {
+        use rustaxa_types::concrete_state::ConcreteStateRead;
+        let parent = reader.identity();
+        ensure!(
+            parent.period.checked_next() == Some(identity.block_number)
+                && parent.period.as_u64() == projection.prior_state.period
+                && parent.state_root == projection.prior_state.root,
+            "Imported account root differs from projection parent"
+        );
+        let mut addresses = BTreeSet::from([
+            DPOS_CONTRACT_ADDRESS,
+            SLASHING_CONTRACT_ADDRESS,
+            identity.block_author,
+        ]);
+        addresses.extend(
+            self.native_code_updates(identity.block_number, true)
+                .iter()
+                .map(|update| update.address),
+        );
+        for tx in transactions {
+            addresses.insert(tx.sender);
+            addresses.extend(tx.receiver);
+        }
+        for effect in &projection.transaction_effects {
+            addresses.extend(effect.accounts.iter().map(|row| row.address));
+        }
+        addresses.extend(projection.accounts.iter().map(|row| row.address));
+        for invocation in &context.invocations {
+            addresses.extend(invocation.accounts.iter().map(|(address, _)| *address));
+        }
+        addresses.extend(context.rewards.accounts.iter().map(|(address, _)| *address));
+
+        let mut accounts = HashMap::with_capacity(addresses.len());
+        for address in addresses {
+            if let Some(account) =
+                account_queries::account_from_concrete_read(reader.account(address)?)?
+            {
+                accounts.insert(address, account);
+            }
+        }
+        Ok(accounts)
+    }
+}
+
 pub(super) fn apply_concrete_account_projection(
     accounts: &mut HashMap<[u8; 20], Account>,
     projection: &[FinalChainConcreteAccountProjection],
@@ -11,30 +64,10 @@ pub(super) fn apply_concrete_account_projection(
             accounts.remove(&row.address);
             continue;
         }
-        let account = Rlp::new(&row.raw_account_rlp);
-        anyhow::ensure!(
-            account.item_count()? == 5,
-            "FINAL_CHAIN_CONCRETE_ACCOUNT_RLP_FIELD_COUNT_MISMATCH"
-        );
-        let optional_hash = |field: usize, name: &str| -> Result<[u8; 32], anyhow::Error> {
-            let bytes = account.at(field)?.data()?;
-            if bytes.is_empty() {
-                Ok([0; 32])
-            } else {
-                decode_fixed_hash(&account.at(field)?, name)
-            }
-        };
+        let record = rustaxa_storage::decode_physical_account(&row.raw_account_rlp)?;
         accounts.insert(
             row.address,
-            Account {
-                nonce: FinalChainNonce::from_bytes(account.at(0)?.data()?)?,
-                balance: rustaxa_types::FinalChainAccountBalance::from_snapshot_bytes(
-                    account.at(1)?.data()?,
-                )?,
-                storage_root_hash: optional_hash(2, "concrete account storage root")?,
-                code_hash: optional_hash(3, "concrete account code hash")?,
-                code_size: account.val_at(4)?,
-            },
+            account_queries::account_from_concrete_record(record)?,
         );
     }
     Ok(())

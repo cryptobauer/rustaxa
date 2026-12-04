@@ -54,6 +54,7 @@ impl ConcreteTransitionWriter {
 
     pub(in crate::concrete_state) fn current_view(
         &self,
+        imported: bool,
     ) -> Result<ConcreteExecutionProbeView<'_>, ConcreteReadError> {
         match self.prepared.as_ref() {
             Some(prepared) => self.writer.validate_prepared(prepared)?,
@@ -62,6 +63,7 @@ impl ConcreteTransitionWriter {
             }
         }
         Ok(ConcreteExecutionProbeView {
+            imported,
             writer: &self.writer,
             prepared: self.prepared.as_ref(),
         })

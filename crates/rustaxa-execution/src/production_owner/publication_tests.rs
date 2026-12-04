@@ -2,6 +2,7 @@
 
 mod candidate;
 mod database_images;
+mod imported;
 
 use candidate::{PublicationCandidate, admit_certificate, candidate, prepare_scheduled};
 

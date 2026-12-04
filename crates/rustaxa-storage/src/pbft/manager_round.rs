@@ -37,12 +37,8 @@ impl<D: DbReader + DbWriter> PbftRepository<D> {
         value.extend_from_slice(&cursor.step.to_le_bytes());
         value.extend_from_slice(cursor.block_hash.as_bytes());
         value.extend_from_slice(&cursor.votes_bundle_rlp);
-        self.db.batch_put(
-            batch,
-            Column::FinalizedRewardVoteCursor,
-            &SINGLE_VALUE_KEY,
-            &value,
-        )
+        self.db
+            .batch_put(batch, self.cursor_row.0, self.cursor_row.1, &value)
     }
 
     /// Persists a PBFT manager numeric field value.

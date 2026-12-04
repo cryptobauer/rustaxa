@@ -125,33 +125,17 @@ fn merge_restore_source(
 }
 
 impl PbftVoteAdmissionRuntime {
-    /// Restores the authoritative vote runtime directly from native Rust storage.
-    ///
-    /// The restore reads own votes, extra reward votes, and each typed latest-round
-    /// `2t+1` slot. Weighted payloads are decoded and signature-checked, overlaps
-    /// are deduplicated by canonical vote hash, and contradictory bytes for one
-    /// hash are rejected. Typed bundles must contain votes with identical
-    /// coordinates and a vote type/block-nullness matching their storage key.
-    ///
-    /// Runtime metadata, payload retention, uniqueness indexes, `2t+1`
-    /// mappings, and the reward cursor are reconstructed before return. A
-    /// legacy database with no dedicated cursor bootstraps it once from the
-    /// validated latest cert bundle under the reward-storage lock. Databases
-    /// with neither record restore a `None` cursor; malformed or contradictory
-    /// durable state fails without exposing a partial runtime.
-    pub fn restore_from_storage(storage: &Storage) -> Result<Self> {
-        let own_votes = storage
-            .pbft()
-            .own_verified_vote_records()
-            .context("VERIFIED_VOTES_RESTORE_OWN_READ")?;
-        let reward_votes = storage
-            .pbft()
-            .extra_reward_vote_records()
-            .context("VERIFIED_VOTES_RESTORE_REWARD_READ")?;
-        let mut bundles = storage
-            .pbft()
-            .two_t_plus_one_votes_bundles()
-            .context("VERIFIED_VOTES_RESTORE_TWO_T_PLUS_ONE_READ")?;
+    /// Imports the certified reward cursor before production takes its shared startup read.
+    pub(crate) fn ensure_finalized_reward_cursor(storage: &Storage) -> Result<()> {
+        let bundles = storage.pbft().two_t_plus_one_votes_bundles()?;
+        Self::recover_finalized_reward_cursor(storage, &bundles)?;
+        Ok(())
+    }
+
+    fn recover_finalized_reward_cursor(
+        storage: &Storage,
+        bundles: &[rustaxa_storage::StoredTwoTPlusOneVotesBundle],
+    ) -> Result<Option<StoredFinalizedRewardVoteCursor>> {
         let mut reward_record = storage
             .pbft()
             .finalized_reward_vote_cursor()
@@ -220,6 +204,37 @@ impl PbftVoteAdmissionRuntime {
                 "legacy reward cursor bootstrap is ambiguous: finalized PBFT head has no cert bundle"
             );
         }
+        Ok(reward_record)
+    }
+
+    /// Restores the authoritative vote runtime directly from native Rust storage.
+    ///
+    /// The restore reads own votes, extra reward votes, and each typed latest-round
+    /// `2t+1` slot. Weighted payloads are decoded and signature-checked, overlaps
+    /// are deduplicated by canonical vote hash, and contradictory bytes for one
+    /// hash are rejected. Typed bundles must contain votes with identical
+    /// coordinates and a vote type/block-nullness matching their storage key.
+    ///
+    /// Runtime metadata, payload retention, uniqueness indexes, `2t+1`
+    /// mappings, and the reward cursor are reconstructed before return. A
+    /// legacy database with no dedicated cursor bootstraps it once from the
+    /// validated latest cert bundle under the reward-storage lock. Databases
+    /// with neither record restore a `None` cursor; malformed or contradictory
+    /// durable state fails without exposing a partial runtime.
+    pub fn restore_from_storage(storage: &Storage) -> Result<Self> {
+        let own_votes = storage
+            .pbft()
+            .own_verified_vote_records()
+            .context("VERIFIED_VOTES_RESTORE_OWN_READ")?;
+        let reward_votes = storage
+            .pbft()
+            .extra_reward_vote_records()
+            .context("VERIFIED_VOTES_RESTORE_REWARD_READ")?;
+        let mut bundles = storage
+            .pbft()
+            .two_t_plus_one_votes_bundles()
+            .context("VERIFIED_VOTES_RESTORE_TWO_T_PLUS_ONE_READ")?;
+        let reward_record = Self::recover_finalized_reward_cursor(storage, &bundles)?;
         let reward_cursor = reward_record.as_ref().map(|cursor| RewardVoteCursor {
             period: cursor.period,
             round: cursor.round,

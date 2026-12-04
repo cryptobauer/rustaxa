@@ -68,38 +68,7 @@ impl FinalChainNativeSession<'_> {
         let DposTransaction::Register(mut registration) = transaction else {
             return Err(FinalChainNativeSessionError::UnsupportedOperation);
         };
-        if registration.proof.len() == 65 {
-            let dynamic = usize::try_from(&BigUint::from_bytes_be(&request.input[36..68]))
-                .map_err(|_| {
-                    FinalChainNativeSessionError::RawIntegrity("registration proof offset".into())
-                })?;
-            let offset = dynamic.checked_add(4 + 32 + 64).ok_or_else(|| {
-                FinalChainNativeSessionError::RawIntegrity(
-                    "registration proof offset overflow".into(),
-                )
-            })?;
-            let expected = *request.input.get(offset).ok_or_else(|| {
-                FinalChainNativeSessionError::RawIntegrity(
-                    "registration borrowed proof range".into(),
-                )
-            })?;
-            self.input_mutations.push(FinalChainNativeInputMutation {
-                offset,
-                expected,
-                replacement: expected.wrapping_sub(27),
-            });
-        }
-        let vrf_offset = usize::try_from(&BigUint::from_bytes_be(&request.input[68..100]))
-            .map_err(|_| raw_integrity("registration VRF offset", "overflow"))?
-            .checked_add(36)
-            .ok_or_else(|| raw_integrity("registration VRF offset", "overflow"))?;
-        for mutation in &self.input_mutations {
-            if let Some(offset) = mutation.offset.checked_sub(vrf_offset)
-                && let Some(value) = registration.vrf_key.get_mut(offset)
-            {
-                *value = mutation.replacement;
-            }
-        }
+        let vrf_offset = prepare_input(request, &mut registration, &mut self.input_mutations)?;
         let validator = registration.validator;
         let owner = registration.metadata.owner;
         let mut next = self.dpos_state.clone();
@@ -308,7 +277,9 @@ fn authenticate(
     Ok(())
 }
 
-fn decode_registration(request: &FinalChainNativeRequest) -> Result<DposRegistration, String> {
+pub(super) fn decode_registration(
+    request: &FinalChainNativeRequest,
+) -> Result<DposRegistration, String> {
     let data = &request.input[4..];
     let word = |index: usize| {
         data.get(index..index + 32).ok_or_else(|| {
@@ -369,4 +340,40 @@ fn decode_registration(request: &FinalChainNativeRequest) -> Result<DposRegistra
             endpoint,
         },
     })
+}
+
+pub(super) fn prepare_input(
+    request: &FinalChainNativeRequest,
+    registration: &mut DposRegistration,
+    input_mutations: &mut Vec<FinalChainNativeInputMutation>,
+) -> Result<usize, FinalChainNativeSessionError> {
+    if registration.proof.len() == 65 {
+        let dynamic =
+            usize::try_from(&BigUint::from_bytes_be(&request.input[36..68])).map_err(|_| {
+                FinalChainNativeSessionError::RawIntegrity("registration proof offset".into())
+            })?;
+        let offset = dynamic.checked_add(4 + 32 + 64).ok_or_else(|| {
+            FinalChainNativeSessionError::RawIntegrity("registration proof offset overflow".into())
+        })?;
+        let expected = *request.input.get(offset).ok_or_else(|| {
+            FinalChainNativeSessionError::RawIntegrity("registration borrowed proof range".into())
+        })?;
+        input_mutations.push(FinalChainNativeInputMutation {
+            offset,
+            expected,
+            replacement: expected.wrapping_sub(27),
+        });
+    }
+    let vrf_offset = usize::try_from(&BigUint::from_bytes_be(&request.input[68..100]))
+        .map_err(|_| raw_integrity("registration VRF offset", "overflow"))?
+        .checked_add(36)
+        .ok_or_else(|| raw_integrity("registration VRF offset", "overflow"))?;
+    for mutation in input_mutations.iter() {
+        if let Some(offset) = mutation.offset.checked_sub(vrf_offset)
+            && let Some(value) = registration.vrf_key.get_mut(offset)
+        {
+            *value = mutation.replacement;
+        }
+    }
+    Ok(vrf_offset)
 }

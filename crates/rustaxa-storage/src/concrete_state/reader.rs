@@ -2,7 +2,6 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
-#[cfg(test)]
 use std::sync::Arc;
 
 use rocksdb::{
@@ -46,6 +45,79 @@ pub struct ConcreteStateReader {
     identity: ConcreteStateIdentity,
 }
 
+/// Creates a read snapshot of the concrete database held by the application.
+pub struct ConcreteStateReaderSource {
+    db: Arc<DB>,
+    recovery: Option<RecoveryRead>,
+}
+
+struct RecoveryRead {
+    prior: ConcreteStateIdentity,
+    durable: ConcreteStateIdentity,
+    pending: Option<Vec<u8>>,
+}
+
+impl ConcreteStateReaderSource {
+    pub(super) fn new(db: Arc<DB>) -> Self {
+        Self { db, recovery: None }
+    }
+
+    pub(crate) fn for_recovery(
+        mut self,
+        prior: ConcreteStateIdentity,
+        durable: ConcreteStateIdentity,
+        pending: Option<Vec<u8>>,
+    ) -> Self {
+        self.recovery = Some(RecoveryRead {
+            prior,
+            durable,
+            pending,
+        });
+        self
+    }
+
+    /// Pins the current database sequence and compares its descriptor to the FinalChain head.
+    pub fn at_committed(
+        &self,
+        expected: ConcreteStateIdentity,
+    ) -> Result<ConcreteStateReader, ConcreteReadError> {
+        let db = ReadOwner::snapshot(Arc::clone(&self.db))?;
+        let observed = current_identity(&db)?;
+        let (durable, pending) = match &self.recovery {
+            Some(recovery) if recovery.prior == expected => {
+                (recovery.durable, recovery.pending.as_deref())
+            }
+            Some(recovery) => {
+                return Err(ConcreteReadError::IdentityMismatch {
+                    expected,
+                    observed: recovery.prior,
+                });
+            }
+            None => (expected, None),
+        };
+        if observed != durable {
+            return Err(ConcreteReadError::IdentityMismatch {
+                expected: durable,
+                observed,
+            });
+        }
+        if db
+            .get(super::lifecycle::PENDING_KEY)
+            .map_err(|e| diagnostic_io(e, "snapshot_read", "default", "pending"))?
+            .as_deref()
+            != pending
+        {
+            return Err(ConcreteReadError::Corrupt(
+                "Concrete publication marker mismatch".into(),
+            ));
+        }
+        Ok(ConcreteStateReader {
+            db,
+            identity: expected,
+        })
+    }
+}
+
 pub use checkpoints::ConcreteCheckpointReaders;
 
 pub(super) enum ReadOwner {
@@ -54,7 +126,6 @@ pub(super) enum ReadOwner {
 }
 
 impl ReadOwner {
-    #[cfg(test)]
     pub(super) fn snapshot(db: Arc<DB>) -> Result<Self, ConcreteReadError> {
         OwnedSnapshot::new(db).map(Self::Snapshot)
     }
@@ -113,6 +184,8 @@ pub enum ConcreteStoragePath {
     Member(Vec<u8>),
     NonMember,
 }
+
+mod native_value;
 
 /// Explicit ceilings for one authenticated storage-trie inventory.
 ///
@@ -250,6 +323,7 @@ impl ConcreteStateReader {
 }
 
 mod checkpoints;
+mod dpos_config;
 
 pub(super) fn map_inventory_error(error: InventoryError) -> ConcreteStorageInventoryError {
     match error {

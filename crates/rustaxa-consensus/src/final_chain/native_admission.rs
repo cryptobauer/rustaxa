@@ -50,19 +50,40 @@ impl FinalChain {
         supplied_gas: FinalChainGas,
         gas_snapshot: Option<&DposSnapshot>,
     ) -> Result<NativeAdmission> {
+        self.native_invocation_admission_with_gas(
+            transaction,
+            period,
+            depth,
+            value,
+            supplied_gas,
+            || {
+                dpos_transaction_required_gas(
+                    transaction,
+                    period,
+                    self.rewards_config.fix_claim_all_block_num,
+                    self.dpos_cornus_period,
+                    gas_snapshot,
+                )
+            },
+        )
+    }
+
+    pub(super) fn native_invocation_admission_with_gas(
+        &self,
+        transaction: &DposTransaction,
+        period: FinalChainBlockNumber,
+        depth: u16,
+        value: &BigUint,
+        supplied_gas: FinalChainGas,
+        gas: impl FnOnce() -> Result<FinalChainGas>,
+    ) -> Result<NativeAdmission> {
         let nonpayable = period >= self.dpos_cornus_period
             && value != &BigUint::default()
             && !dpos_transaction_is_payable(transaction);
         let required_gas = if nonpayable {
             FinalChainGas::ZERO
         } else {
-            dpos_transaction_required_gas(
-                transaction,
-                period,
-                self.rewards_config.fix_claim_all_block_num,
-                self.dpos_cornus_period,
-                gas_snapshot,
-            )?
+            gas()?
         };
         let failure = if supplied_gas < required_gas {
             Some(NativeAdmissionFailure::InsufficientGas)

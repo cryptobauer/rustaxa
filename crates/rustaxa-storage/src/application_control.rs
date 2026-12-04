@@ -130,6 +130,13 @@ impl ApplicationOwner {
         })
     }
 
+    /// Waits for the current owner operation before entering a consensus callback.
+    pub fn runtime_read(&self) -> Result<ApplicationReadScope<'_>, StorageCoordinationError> {
+        self.storage
+            .mutation_coordinator()
+            .reserve_runtime_read(&self.key)
+    }
+
     /// Reserves the existing gate for a bounded protected read.
     /// The scope cannot cross a process or network wait.
     pub fn try_read(

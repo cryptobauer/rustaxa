@@ -39,16 +39,50 @@ impl CapturedNativeContext {
         generation: u64,
         reader: Arc<rustaxa_storage::ConcreteCheckpointReaders>,
     ) -> Result<Self, FinalChainNativeSessionError> {
-        let domain = |error: anyhow::Error| FinalChainNativeSessionError::Domain(error.to_string());
-        let owner = &session.final_chain;
         let request_id = session.request_id.ok_or_else(|| {
             FinalChainNativeSessionError::Domain("native probe request unavailable".into())
         })?;
-        let pending_period = session.pending_period;
         if session.origin != NativeSessionOrigin::PendingPeriod
-            || committed.period.checked_next() != Some(pending_period)
             || selected.period != session.eligibility_period
         {
+            return Err(FinalChainNativeSessionError::PendingPeriodMismatch);
+        }
+        let (context, delayed) = Self::capture(
+            &session.final_chain,
+            request_id,
+            session.pending_period,
+            committed,
+            selected,
+            state_api_epoch,
+            generation,
+            reader,
+        )?;
+        session.reward_scheduler_basis = Some(delayed.basis);
+        session
+            .install_pending_delayed_view(delayed)
+            .map_err(|e| FinalChainNativeSessionError::Domain(e.to_string()))?;
+        Ok(context)
+    }
+
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "Bind the request and both retained roots to one scheduler generation."
+    )]
+    pub(super) fn capture(
+        owner: &FinalChain,
+        request_id: [u8; 32],
+        pending_period: FinalChainBlockNumber,
+        committed: FinalChainExternalEvmCommittedStateDescriptor,
+        selected: rustaxa_types::concrete_state::ConcreteStateIdentity,
+        state_api_epoch: u64,
+        generation: u64,
+        reader: Arc<rustaxa_storage::ConcreteCheckpointReaders>,
+    ) -> Result<
+        (Self, std::rc::Rc<frozen_eligibility::FrozenEligibility>),
+        FinalChainNativeSessionError,
+    > {
+        let domain = |error: anyhow::Error| FinalChainNativeSessionError::Domain(error.to_string());
+        if committed.period.checked_next() != Some(pending_period) {
             return Err(FinalChainNativeSessionError::PendingPeriodMismatch);
         }
         let scheduler = owner
@@ -88,16 +122,12 @@ impl CapturedNativeContext {
             )
             .map_err(domain)?,
         );
-        session.reward_scheduler_basis = Some(basis);
-        session
-            .install_pending_delayed_view(delayed)
-            .map_err(domain)?;
         let context = Self {
             scheduler,
             committed,
         };
-        context.validate(&session.final_chain)?;
-        Ok(context)
+        context.validate(owner)?;
+        Ok((context, delayed))
     }
 
     pub(in crate::final_chain) fn validate(

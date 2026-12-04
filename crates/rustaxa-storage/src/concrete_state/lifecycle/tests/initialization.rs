@@ -107,7 +107,25 @@ fn inspection_rejects_foreign_chain_and_missing_or_corrupt_metadata() {
             if reason == "concrete lifecycle chain identity mismatch"
     ));
     mutate_default(&missing.0, PROVENANCE_KEY, None);
-    assert!(ConcreteStateLifecycle::inspect_existing(&missing.0, chain_id).is_err());
+    let (result, operation) = crate::capture_concrete_failure(|| {
+        Ok(ConcreteStateLifecycle::inspect_existing(
+            &missing.0, chain_id,
+        )?)
+    });
+    assert_eq!(operation, Some("provenance_get"));
+    assert!(matches!(
+        result.unwrap_err().downcast_ref::<ConcreteReadError>(),
+        Some(ConcreteReadError::Corrupt(reason))
+            if reason == "concrete lifecycle provenance is missing"
+    ));
+
+    mutate_default(&missing.0, CATALOG_KEY, None);
+    assert!(matches!(
+        ConcreteStateLifecycle::inspect_startup(&missing.0, chain_id),
+        Ok(ConcreteStoreState::Taraxa(identity)) if identity.period.is_genesis()
+    ));
+    mutate_default(&missing.0, PENDING_KEY, Some(&[1]));
+    assert!(ConcreteStateLifecycle::inspect_startup(&missing.0, chain_id).is_err());
 
     let corrupt_path = TestPath::new();
     let lifecycle = ConcreteStateLifecycle::create_fresh_exclusive(
@@ -206,4 +224,134 @@ fn exclusive_creation_and_monotonic_catalog_fail_closed() {
         catalog_hash,
     };
     assert!(lifecycle.commit_approved(prepared, approval).is_err());
+}
+
+#[test]
+fn taraxa_import_preserves_head_and_reopens_after_commit() {
+    let path = TestPath::new();
+    let chain = [0x42; 32];
+    let mut address = [0; 20];
+    address[19] = 0xfe;
+    let key = ConcreteStorageKey([0x18; 32]);
+    let initial = ConcreteStateMutationBatch {
+        accounts: vec![ConcreteAccountMutation::Upsert {
+            address,
+            record: account(1, 100),
+        }],
+        storage: vec![ConcreteStorageMutation {
+            address,
+            key,
+            value: Some(vec![5]),
+        }],
+        code: vec![],
+    };
+    let original =
+        ConcreteStateLifecycle::create_fresh_exclusive(&path.0, chain, initial, vec![]).unwrap();
+    let anchor = ConcreteStateIdentity {
+        period: 80.into(),
+        state_root: original.observation().unwrap().committed.state_root,
+    };
+    drop(original);
+    mutate_default(&path.0, DESCRIPTOR_KEY, Some(&encode_descriptor(anchor)));
+    mutate_default(&path.0, PROVENANCE_KEY, None);
+    assert!(ConcreteStateLifecycle::adopt_taraxa(&path.0, chain, anchor).is_err());
+    mutate_default(&path.0, CATALOG_KEY, None);
+    let mut owner = ConcreteStateLifecycle::adopt_taraxa(&path.0, chain, anchor).unwrap();
+    let original = owner.observation().unwrap();
+    assert_eq!(original.imported_anchor, Some(anchor));
+    assert_eq!(original.committed, anchor);
+    assert_eq!(original.generation, 0);
+    assert_eq!(
+        owner.prior_reader().storage(address, key).unwrap(),
+        ConcreteRead::Present(vec![5])
+    );
+    let (marker, bytes) = marker(&original, 7);
+    owner.stage_execution(&bytes).unwrap();
+    drop(owner);
+    let mut owner = ConcreteStateLifecycle::open(&path.0, chain, anchor).unwrap();
+    assert_eq!(owner.observation().unwrap().pending_marker_rlp, bytes);
+    let source = owner.reader_source();
+    assert!(source.at_committed(anchor).is_err());
+    let added = ConcreteStorageSlot {
+        address,
+        key: [0x29; 32],
+    };
+    let delta = ConcreteStateMutationBatch {
+        storage: vec![ConcreteStorageMutation {
+            address,
+            key: ConcreteStorageKey(added.key),
+            value: Some(vec![9]),
+        }],
+        ..Default::default()
+    };
+    let prepared = owner.prepare(81.into(), delta).unwrap();
+    let next = prepared.next_identity();
+    let approval = approval(&marker, &bytes, next, &[added]);
+    let observed = owner.commit_approved(prepared, approval).unwrap();
+    assert_eq!(observed.imported_anchor, Some(anchor));
+    assert_ne!(observed.committed.state_root, anchor.state_root);
+    assert_eq!(
+        decode_concrete_storage_catalog(&observed.catalog_rlp).unwrap(),
+        vec![added]
+    );
+    assert!(source.at_committed(anchor).is_err());
+    assert_eq!(
+        source
+            .at_committed(next)
+            .unwrap()
+            .verify_storage_path(address, ConcreteStorageKey(added.key))
+            .unwrap(),
+        ConcreteStoragePath::Member(vec![9])
+    );
+    drop(source);
+    let reopened = ConcreteStateLifecycle::open(&path.0, chain, next).unwrap();
+    assert_eq!(
+        reopened.verify_prior_storage_path(address, key).unwrap(),
+        ConcreteStoragePath::Member(vec![5])
+    );
+    assert_eq!(
+        reopened
+            .verify_prior_storage_path(address, ConcreteStorageKey(added.key))
+            .unwrap(),
+        ConcreteStoragePath::Member(vec![9])
+    );
+    drop(reopened);
+    assert_eq!(
+        ConcreteStateLifecycle::inspect_existing(&path.0, chain).unwrap(),
+        observed
+    );
+    assert!(ConcreteStateLifecycle::adopt_taraxa(&path.0, chain, next).is_err());
+    mutate_default(&path.0, IMPORT_ANCHOR_KEY, None);
+    assert!(ConcreteStateLifecycle::inspect_startup(&path.0, chain).is_err());
+}
+
+#[test]
+fn taraxa_import_rejects_future_versions_before_writing_metadata() {
+    let path = TestPath::new();
+    let chain = [0x49; 32];
+    let owner = ConcreteStateLifecycle::create_fresh_exclusive(
+        &path.0,
+        chain,
+        ConcreteStateMutationBatch::default(),
+        vec![],
+    )
+    .unwrap();
+    let head = ConcreteStateIdentity {
+        period: 2.into(),
+        state_root: owner.observation().unwrap().committed.state_root,
+    };
+    let mut key = [0; 40];
+    key[39] = 3;
+    let db = &owner.writer.db;
+    db.put_cf(&db.cf_handle("5").unwrap(), key, [1]).unwrap();
+    drop(owner);
+    mutate_default(&path.0, DESCRIPTOR_KEY, Some(&encode_descriptor(head)));
+    mutate_default(&path.0, CATALOG_KEY, None);
+    mutate_default(&path.0, PROVENANCE_KEY, None);
+    assert!(
+        matches!(ConcreteStateLifecycle::adopt_taraxa(&path.0, chain, head), Err(ConcreteReadError::Corrupt(s)) if s.contains("unpublished version rows"))
+    );
+    assert!(
+        matches!(ConcreteStateLifecycle::inspect_startup(&path.0, chain), Ok(ConcreteStoreState::Taraxa(actual)) if actual == head)
+    );
 }
