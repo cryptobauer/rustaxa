@@ -33,7 +33,7 @@ def _resume(sim: Simulation) -> str:
     return shlex.join(
         [
             sys.executable,
-            str(HERE / "sim"),
+            str(HERE / "simulator"),
             "--run-id",
             sim.args.run_id,
             "--timeout",

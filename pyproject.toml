@@ -5,7 +5,7 @@ extend-include = [
     ".githooks/check-staged-file-size",
     "simulations/check-sim",
     "simulations/local-net",
-    "simulations/sim",
+    "simulations/simulator",
 ]
 extend-exclude = ["vendor", "third_party", "target"]
 
@@ -22,7 +22,7 @@ files = [
     ".githooks/test_check_staged_file_size.py",
     "simulations/check-sim",
     "simulations/local-net",
-    "simulations/sim",
+    "simulations/simulator",
 ]
 exclude = '(^|/)(vendor|third_party|target)/'
 python_version = "3.10"

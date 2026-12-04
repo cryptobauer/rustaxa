@@ -94,7 +94,7 @@ class PathTests(unittest.TestCase):
                     path.write_bytes(contents)
                 before = sorted(root.rglob("*"))
                 argv = [
-                    "sim",
+                    "simulator",
                     "--run-id",
                     "legacy",
                     "--state-dir",
@@ -170,7 +170,7 @@ class PathTests(unittest.TestCase):
                     before = sorted(root.rglob("*"))
                     stderr = io.StringIO()
                     argv = [
-                        "sim",
+                        "simulator",
                         "--run-id",
                         "paths",
                         "--state-dir",
@@ -312,7 +312,7 @@ class ReadinessTests(unittest.TestCase):
                 patch.object(
                     sys,
                     "argv",
-                    ["sim", "--run-id", "regression", action]
+                    ["simulator", "--run-id", "regression", action]
                     + ([args.node] if action == "restart" else []),
                 ),
                 patch.object(sim.time, "monotonic", lambda: clock[0]),
