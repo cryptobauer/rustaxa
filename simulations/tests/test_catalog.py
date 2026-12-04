@@ -21,10 +21,13 @@ ROOT = Path(__file__).resolve().parents[2]
 CATALOG = ROOT / "simulations" / "scenarios"
 SUITE = "simulations/scenario_suite.py"
 IDS = [
+    "demo/payment-inclusion",
     "demo/transfer-and-resume",
     "load/rpc-reads-during-transfers",
     "load/steady-transfers",
     "load/transfer-soak",
+    "load/two-sender-transfers",
+    "recovery/rpc-node-outage",
     "recovery/validator-restart",
     "recovery/validator-restart-under-load",
     "stress/burst-and-recover",

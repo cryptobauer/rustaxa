@@ -14,6 +14,8 @@ CATEGORIES = ("demo", "load", "stress", "recovery")
 NAME = re.compile(r"[a-z][a-z0-9]*(?:-[a-z0-9]+)*")
 PROFILES = {
     "demo": "demo",
+    "payment-inclusion": "demo",
+    "rpc-restart": "integration",
     "validator-restart": "integration",
     "signed-transfers": "integration",
     "mixed-rpc": "integration",
@@ -257,7 +259,7 @@ def _validate_transfers(
 def _validate(scenario: Scenario) -> Scenario:
     parameters = dict(scenario.parameters)
     expect = dict(scenario.expect)
-    if scenario.driver == "demo":
+    if scenario.driver in {"demo", "payment-inclusion", "rpc-restart"}:
         _fields(parameters, "parameter", set(), set())
         _fields(expect, "expectation", set(), set())
     elif scenario.driver == "validator-restart":

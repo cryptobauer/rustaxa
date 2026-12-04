@@ -161,6 +161,16 @@ option for each value. The report records the source digest and overrides.
 Use a shorter window to check soak mechanics, and report its duration when
 comparing results.
 
+### Select a network demonstration or test
+
+| Scenario ID | What a passing report shows |
+| --- | --- |
+| `demo/payment-inclusion` | The finalized block contains the payment at the reported transaction index. Its value matches the change in the recipient’s balance. |
+| `load/two-sender-transfers` | Two funded accounts submit at a combined two transfers per second for a 20-second measurement. The report checks finalization, rejection, and backlog after drain. |
+| `recovery/rpc-node-outage` | A validator accepts a transfer while the RPC node is stopped. After restart, all nodes agree on the receipt and its block. |
+
+Run one case with `RUSTAXA_SIM_ENGINE=podman just sim-case demo/payment-inclusion`. Substitute another scenario ID to select it.
+
 ### Add a parameter-only scenario
 
 Copy `simulations/scenarios/load/steady-transfers.json` to
