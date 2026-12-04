@@ -113,8 +113,10 @@ fn pbft_sync_packet(period_data: &[u8], current_cert_bundle: Option<&[u8]>) -> V
 }
 
 fn signed_cert_bundle() -> (Vec<u8>, Vec<u8>) {
-    let block_hash = H256::repeat_byte(0x77);
-    let period = 1u64;
+    signed_cert_bundle_for(1, H256::repeat_byte(0x77))
+}
+
+fn signed_cert_bundle_for(period: u64, block_hash: H256) -> (Vec<u8>, Vec<u8>) {
     let round = 0u64;
     let step = 3u64;
     let proof = vec![0x61; 80];

@@ -2,6 +2,13 @@
 
 use super::*;
 
+use crate::pbft::chain::PbftChainService;
+use crate::pbft::manager::{
+    PbftManagerService, PbftManagerStorageStartupFact, create_pbft_manager_runtime_from_storage,
+};
+use rustaxa_storage::{Config, Storage};
+use std::sync::Arc;
+
 #[test]
 fn encoded_push_derives_block_and_presence_facts_before_admission() {
     let encoded = encoded_period_data(1);
@@ -103,22 +110,120 @@ fn encoded_push_rejects_signed_block_with_malformed_order_hash() {
 #[test]
 fn encoded_push_rejects_invalid_current_certificate_signature() {
     let (_, valid_vote) = signed_cert_bundle();
-    let valid = Rlp::new(&valid_vote);
-    let mut invalid = RlpStream::new_list(3);
-    invalid.append_raw(valid.at(0).unwrap().as_raw(), 1);
-    invalid.append_raw(valid.at(1).unwrap().as_raw(), 1);
-    invalid.append(&[0u8; 65].as_slice());
-
     let error = decode_encoded_period_data_queue_push(EncodedPeriodDataQueuePushRequest {
         period_data_rlp: encoded_period_data(1),
         source_peer_id: [0; 64],
         previous_cert_vote_rlps: Vec::new(),
-        current_block_cert_vote_rlps: vec![invalid.out().to_vec()],
+        current_block_cert_vote_rlps: vec![invalid_certificate_signature(&valid_vote)],
     })
     .expect_err("invalid current certificate signature must fail")
     .to_string();
 
     assert!(error.contains("PBFT_PERIOD_DATA_QUEUE_CERT_VOTE_SIGNATURE"));
+}
+
+fn invalid_certificate_signature(vote_rlp: &[u8]) -> Vec<u8> {
+    let vote = Rlp::new(vote_rlp);
+    let mut invalid = RlpStream::new_list(3);
+    invalid.append_raw(vote.at(0).unwrap().as_raw(), 1);
+    invalid.append_raw(vote.at(1).unwrap().as_raw(), 1);
+    invalid.append(&[0u8; 65].as_slice());
+    invalid.out().to_vec()
+}
+
+#[test]
+fn encoded_push_pops_valid_replacement_after_certificate_rejection() {
+    let directory = tempfile::tempdir().unwrap();
+    let storage = Arc::new(Storage::new(Config::new(directory.path().to_path_buf())).unwrap());
+    let startup = PbftManagerStorageStartupFact {
+        current_period: 1,
+        cacti_active_at_chain_size: false,
+        genesis_lambda_ms: 1_000,
+        cacti_lambda_max_ms: 1_500,
+        cacti_lambda_default_ms: 500,
+        cacti_block: 10,
+        max_exponential_lambda_ms: 60_000,
+        max_steps: 13,
+        deadline_ms: 1_000,
+        polling_interval_ms: 100,
+    };
+    let chain = PbftChainService::restore(storage.clone()).unwrap();
+    let runtime = create_pbft_manager_runtime_from_storage(&storage, startup).unwrap();
+    let queue = PbftManagerService::new(runtime.clone(), storage.clone(), chain.clone());
+    let control = PbftManagerService::new(runtime, storage, chain);
+
+    let first_block = signed_pbft_block(1, None, &[0x33; 32], None);
+    let (previous_cert_bundle, previous_vote) = signed_cert_bundle_for(1, keccak256(&first_block));
+    let prefix = EncodedPeriodDataQueuePushRequest {
+        period_data_rlp: encoded_period_data_from_block(&first_block, None, None),
+        source_peer_id: [0x55; 64],
+        previous_cert_vote_rlps: Vec::new(),
+        current_block_cert_vote_rlps: vec![previous_vote.clone()],
+    };
+    for manager in [&queue, &control] {
+        assert!(
+            manager
+                .push_encoded_period_data_queue(prefix.clone())
+                .unwrap()
+                .accepted
+        );
+    }
+
+    let period = 2;
+    let block = signed_pbft_block(period, None, &[0x33; 32], None);
+    let (_, current_vote) = signed_cert_bundle_for(period, keccak256(&block));
+
+    let replacement = EncodedPeriodDataQueuePushRequest {
+        period_data_rlp: encoded_period_data_from_block(&block, Some(&previous_cert_bundle), None),
+        source_peer_id: [0x55; 64],
+        previous_cert_vote_rlps: vec![previous_vote.clone()],
+        current_block_cert_vote_rlps: vec![current_vote.clone()],
+    };
+    let malformed = EncodedPeriodDataQueuePushRequest {
+        current_block_cert_vote_rlps: vec![invalid_certificate_signature(&current_vote)],
+        ..replacement.clone()
+    };
+
+    assert!(!queue.lock().period_data_queue.is_empty());
+    assert!(!control.lock().period_data_queue.is_empty());
+    let error = queue.push_encoded_period_data_queue(malformed).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "PBFT_PERIOD_DATA_QUEUE_CERT_VOTE_SIGNATURE_0"
+    );
+    {
+        let queue = queue.lock();
+        let control = control.lock();
+        let queue = &queue.period_data_queue;
+        let control = &control.period_data_queue;
+        assert_eq!(
+            queue.snapshot(0, 1, H256::zero()),
+            control.snapshot(0, 1, H256::zero())
+        );
+        assert_eq!(queue.last_entry(), control.last_entry());
+        assert_eq!(queue.certified_front(), control.certified_front());
+    }
+
+    let pushed = queue
+        .push_encoded_period_data_queue(replacement.clone())
+        .unwrap();
+    let control_pushed = control.push_encoded_period_data_queue(replacement).unwrap();
+    assert_eq!(pushed, control_pushed);
+    assert!(pushed.accepted);
+    assert_eq!(pushed.current_period, period);
+    assert_eq!(pushed.effective_size, 2);
+
+    let mut queue = queue.lock();
+    let mut control = control.lock();
+    for (expected_period, expected_vote) in [(1, previous_vote), (period, current_vote)] {
+        let popped = queue.period_data_queue.pop().unwrap();
+        assert_eq!(popped, control.period_data_queue.pop().unwrap());
+        assert_eq!(popped.entry_period, expected_period);
+        assert_eq!(popped.cert_vote_rlps, vec![expected_vote]);
+        assert_eq!(popped.use_last_block_cert_votes, expected_period == period);
+    }
+    assert!(queue.period_data_queue.is_empty());
+    assert!(control.period_data_queue.is_empty());
 }
 
 #[test]
