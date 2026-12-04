@@ -1,6 +1,9 @@
 """Exercise signed transfer shapes with a deterministic clock and RPC."""
 
 import json
+import os
+import subprocess
+import sys
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from types import SimpleNamespace
@@ -315,6 +318,80 @@ def test_staircase_execution_errors_do_not_count_as_threshold_crossings(
     assert report["first_missed_threshold"] is None
 
 
+def test_sustained_throughput_excludes_drain_and_counts_warmup_carryover(
+    fake_network: tuple[FakeRpc, Path, Path],
+) -> None:
+    fake_network[0].delay = lambda submitted: 1.25 if submitted < 101 else 2
+    report = run_scenario(
+        fake_network,
+        parameters={
+            "shape": "staircase",
+            "rates_tps": [2, 4],
+            "warmup_seconds": 1,
+        },
+        expect={"min_finalized_tps": 1.5},
+    )
+    (stage,) = report["stages"]
+    assert stage["warmup"]["successful_finalized"] == 2
+    assert stage["measurement"]["achieved_submission_tps"] == 2
+    assert stage["measurement"]["successful_finalized"] == 4
+    assert stage["measurement"]["p95_finalization_seconds"] == 2
+    assert stage["measurement"]["finalized_during_window"] == 2
+    assert stage["measurement"]["finalized_tps"] == 1
+    assert stage["drain"]["successful_finalized"] == 4
+    assert stage["pending_cleared"]
+    assert report["first_missed_threshold"] == {
+        "rate_tps": 2,
+        "failures": ["min_finalized_tps"],
+    }
+    assert not report["passed"]
+
+
+@pytest.mark.parametrize("shape", ["steady", "staircase"])
+@pytest.mark.parametrize("delayed_warmup", [True, False])
+def test_capacity_qualification_requires_clean_warmup(
+    fake_network: tuple[FakeRpc, Path, Path], shape: str, delayed_warmup: bool
+) -> None:
+    if delayed_warmup:
+        fake_network[0].receipt_batch_delay = lambda start: (
+            0.6 if start == 100.25 else 0
+        )
+    rates = [8, 16] if shape == "staircase" else [8]
+    report = run_scenario(
+        fake_network,
+        parameters={"shape": shape, "rates_tps": rates, "warmup_seconds": 2},
+        expect={"min_finalized_tps": 7, "max_p95_seconds": 0.5},
+    )
+    stage = report["stages"][0]
+    warmup = stage["warmup"]
+    measurement = stage["measurement"]
+    assert (warmup["skipped_schedule"] > 0) is delayed_warmup
+    assert warmup["generator_limits"] == (
+        ["skipped_schedule"] if delayed_warmup else []
+    )
+    assert measurement["achieved_submission_tps"] == 8
+    assert measurement["submitted"] == measurement["scheduled"] == 16
+    assert measurement["generator_limits"] == []
+    assert stage["threshold_failures"] == []
+    assert (report["passed"], report["inconclusive"]) == (
+        not delayed_warmup,
+        delayed_warmup,
+    )
+    assert report["failures"] == (["generator_saturated"] if delayed_warmup else [])
+    assert stage["generator_limits"] == warmup["generator_limits"]
+    assert stage["generator_limits_by_phase"] == {
+        "warmup": warmup["generator_limits"],
+        "measurement": [],
+    }
+    if shape == "staircase":
+        assert report["first_inconclusive_rate_tps"] == (8 if delayed_warmup else None)
+        assert report["first_missed_threshold"] is None
+        assert report["lower_bound_tps"] == (None if delayed_warmup else 16)
+        assert [stage["rate_tps"] for stage in report["stages"]] == (
+            [8] if delayed_warmup else [8, 16]
+        )
+
+
 def test_staircase_generator_saturation_is_inconclusive(
     fake_network: tuple[FakeRpc, Path, Path],
 ) -> None:
@@ -322,12 +399,14 @@ def test_staircase_generator_saturation_is_inconclusive(
     report = run_scenario(
         fake_network,
         parameters={"shape": "staircase", "rates_tps": [2, 4], "max_pending": 1},
-        expect={"expect_threshold_crossing": True},
+        expect={"expect_threshold_crossing": True, "min_finalized_tps": 2},
     )
     assert not report["passed"]
     assert report["inconclusive"]
     assert report["first_missed_threshold"] is None
     assert report["first_inconclusive_rate_tps"] == 2
+    assert report["lower_bound_tps"] is None
+    assert "min_finalized_tps" in report["stages"][0]["threshold_failures"]
     assert report["stages"][0]["generator_limits"] == ["skipped_pending_limit"]
 
 
@@ -565,3 +644,50 @@ def test_latency_and_receipt_storage_is_bounded() -> None:
     assert p95 is not None and 18.999 <= p95 < 19.25
     assert len(receipts.samples) == RECEIPT_SAMPLE_LIMIT
     assert receipts.samples[-1]["blockNumber"] == hex(19_999)
+
+
+def test_repeated_burst_middle_failure_reaches_exact_pytest_entry_point(
+    fake_network: tuple[FakeRpc, Path, Path], tmp_path: Path
+) -> None:
+    from simulations.tests.test_repeated_burst import middle_cycle_report
+
+    report = middle_cycle_report(fake_network)
+    report_path = tmp_path / "scenario-report.json"
+    report["report_path"] = str(report_path)
+    report_path.write_text(json.dumps(report))
+    (tmp_path / "recorded_cycle.py").write_text(
+        "import json\n"
+        "import os\n"
+        "from pathlib import Path\n"
+        "from simulations.framework import scenario_run\n"
+        "def pytest_configure(config):\n"
+        "    path = Path(os.environ['RECORDED_CYCLE_REPORT'])\n"
+        "    scenario_run.run_scenario = lambda *args, **kwargs: json.loads(path.read_text())\n"
+    )
+    root = Path(__file__).resolve().parents[2]
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "pytest",
+            "-p",
+            "recorded_cycle",
+            "-q",
+            "simulations/scenario_suite.py::test_scenario[stress/repeated-burst-recovery]",
+        ],
+        cwd=root,
+        env=os.environ
+        | {
+            "PYTHONPATH": os.pathsep.join((str(tmp_path), str(root))),
+            "RECORDED_CYCLE_REPORT": str(report_path),
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == pytest.ExitCode.TESTS_FAILED, (
+        result.stdout + result.stderr
+    )
+    assert "Cycle 2 failed the" in result.stdout
+    assert "max_recovery_p95_ratio" in result.stdout
+    assert str(report_path) in result.stdout

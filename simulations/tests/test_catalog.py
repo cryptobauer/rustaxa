@@ -25,12 +25,14 @@ IDS = [
     "demo/transfer-and-resume",
     "load/rpc-reads-during-transfers",
     "load/steady-transfers",
+    "load/sustained-transfer-capacity",
     "load/transfer-soak",
     "load/two-sender-transfers",
     "recovery/rpc-node-outage",
     "recovery/validator-restart",
     "recovery/validator-restart-under-load",
     "stress/burst-and-recover",
+    "stress/repeated-burst-recovery",
     "stress/transfer-staircase",
 ]
 
@@ -142,11 +144,81 @@ def test_catalog_derives_ids_and_source_digests() -> None:
             "at most 48",
         ),
         (
+            "stress/repeated-burst-recovery",
+            "parameters",
+            "cycles",
+            1,
+            "cycles must be an integer from 2 to 8",
+        ),
+        (
+            "stress/repeated-burst-recovery",
+            "parameters",
+            "cycles",
+            9,
+            "cycles must be an integer from 2 to 8",
+        ),
+        (
+            "stress/repeated-burst-recovery",
+            "expect",
+            "recovery_observation_seconds",
+            17,
+            "must cover the recovery submission window",
+        ),
+        (
+            "stress/repeated-burst-recovery",
+            "expect",
+            "recovery_observation_seconds",
+            49,
+            "at most 48",
+        ),
+        (
+            "stress/repeated-burst-recovery",
+            "expect",
+            "recovery_observation_seconds",
+            48,
+            "must precede the final drain deadline",
+        ),
+        (
             "load/transfer-soak",
             "parameters",
             "window_seconds",
             45,
             "complete soak windows",
+        ),
+        (
+            "stress/repeated-burst-recovery",
+            "parameters",
+            "cycles",
+            1,
+            "cycles must be an integer from 2 to 8",
+        ),
+        (
+            "stress/repeated-burst-recovery",
+            "parameters",
+            "cycles",
+            9,
+            "cycles must be an integer from 2 to 8",
+        ),
+        (
+            "stress/repeated-burst-recovery",
+            "expect",
+            "recovery_observation_seconds",
+            17,
+            "must cover the recovery submission window",
+        ),
+        (
+            "stress/repeated-burst-recovery",
+            "expect",
+            "recovery_observation_seconds",
+            49,
+            "at most 48",
+        ),
+        (
+            "stress/repeated-burst-recovery",
+            "expect",
+            "recovery_observation_seconds",
+            48,
+            "must precede the final drain deadline",
         ),
         (
             "load/transfer-soak",
@@ -277,6 +349,24 @@ def test_overrides_reject_invalid_settings(settings: list[str], message: str) ->
         apply_overrides(steady, parse_overrides(settings))
 
 
+def test_repeated_burst_rejects_fractional_cutoff_equal_to_drain_end() -> None:
+    scenario = next(
+        case
+        for case in load_catalog(CATALOG)
+        if case.id == "stress/repeated-burst-recovery"
+    )
+    settings = parse_overrides(
+        [
+            "recovery_seconds=0.1",
+            "drain_timeout_seconds=0.2",
+            "expect.recovery_timeout_seconds=0.1",
+            "expect.recovery_observation_seconds=0.3",
+        ]
+    )
+    with pytest.raises(CatalogError, match="must precede the final drain deadline"):
+        apply_overrides(scenario, settings)
+
+
 def collect(*args: str, engine: str = "docker") -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         [sys.executable, "-m", "pytest", "--collect-only", "-q", *args],
@@ -294,7 +384,11 @@ def collect(*args: str, engine: str = "docker") -> subprocess.CompletedProcess[s
         ([SUITE], IDS),
         (
             [SUITE, "-m", "stress"],
-            ["stress/burst-and-recover", "stress/transfer-staircase"],
+            [
+                "stress/burst-and-recover",
+                "stress/repeated-burst-recovery",
+                "stress/transfer-staircase",
+            ],
         ),
         (
             [SUITE, "-m", "load", "-k", "steady", "--sim-set", "measure_seconds=0.5"],

@@ -6,7 +6,7 @@ import time
 from bisect import bisect_right
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from threading import Lock
 from typing import Any
@@ -48,6 +48,53 @@ class Phase:
         return self.start + self.duration
 
 
+@dataclass
+class CycleMeasurements:
+    burst_index: int
+    observation_cutoff: float
+    pending: int = 0
+    peak_outstanding: int = 0
+    last_burst_receipt: float = 0
+    burst_receipts_after_burst: int = 0
+    recovery_latencies: LatencyDistribution = field(default_factory=LatencyDistribution)
+    recovery_lower_bounds: LatencyDistribution = field(
+        default_factory=LatencyDistribution
+    )
+    recovery_failed: int = 0
+    recovery_rejected: int = 0
+
+    @property
+    def recovery_index(self) -> int:
+        return self.burst_index + 1
+
+    def record_receipt(
+        self,
+        origin: int,
+        item: Pending,
+        observed_at: float,
+        burst_end: float,
+        successful: bool,
+    ) -> None:
+        self.pending -= 1
+        if origin == self.burst_index:
+            self.last_burst_receipt = max(observed_at, self.last_burst_receipt)
+            if observed_at >= burst_end:
+                self.burst_receipts_after_burst += 1
+        elif item.submitted_at < self.observation_cutoff:
+            if observed_at > self.observation_cutoff:
+                self.record_outstanding(item.submitted_at)
+            elif successful:
+                latency = observed_at - item.submitted_at
+                self.recovery_latencies.add(latency)
+                self.recovery_lower_bounds.add(latency)
+            else:
+                self.recovery_failed += 1
+
+    def record_outstanding(self, submitted_at: float) -> None:
+        if submitted_at < self.observation_cutoff:
+            self.recovery_lower_bounds.add(self.observation_cutoff - submitted_at)
+
+
 class StageMeasurements:
     def __init__(
         self,
@@ -55,6 +102,8 @@ class StageMeasurements:
         soak_windows: int,
         recovery_timeout: float,
         recovery_observation_seconds: float | None = None,
+        *,
+        latest_observation_at: float = math.inf,
     ) -> None:
         self.phases = phases
         self.ends = [phase.end for phase in phases]
@@ -72,19 +121,30 @@ class StageMeasurements:
             if recovery_observation_seconds is None
             else recovery_observation_seconds
         )
-        self.recovery_deadline = phases[-1].start + self.recovery_observation_seconds
-        self.recovery_latencies = LatencyDistribution()
-        self.recovery_latency_lower_bounds = LatencyDistribution()
-        self.recovery_failed = 0
-        self.recovery_rejected = 0
-        self.last_burst_receipt = 0.0
-        self.burst_receipts_observed_after_burst = 0
+        self.cycles = [
+            CycleMeasurements(
+                index,
+                min(
+                    phase.end + self.recovery_observation_seconds, latest_observation_at
+                ),
+            )
+            for index, phase in enumerate(phases)
+            if phase.name == "burst" and recovery_timeout
+        ]
+        self.cycles_by_origin = {
+            origin: cycle
+            for cycle in self.cycles
+            for origin in (cycle.burst_index, cycle.recovery_index)
+        }
         self.lock = Lock()
 
-    def pending(self) -> None:
+    def pending(self, origin: int) -> None:
         with self.lock:
             self.outstanding += 1
             self.peak_outstanding = max(self.peak_outstanding, self.outstanding)
+            if (cycle := self.cycles_by_origin.get(origin)) is not None:
+                cycle.pending += 1
+                cycle.peak_outstanding = max(cycle.peak_outstanding, cycle.pending)
 
     def receipt(
         self,
@@ -109,47 +169,26 @@ class StageMeasurements:
                 elapsed = observed_at - self.phases[1].start
                 window = min(len(self.windows) - 1, int(elapsed / self.window_seconds))
                 self.windows[window].add(receipt, latency, successful)
-            if self.recovery_timeout:
-                self.record_burst_receipt(
-                    origin, index, item.submitted_at, observed_at, latency, successful
+            if (cycle := self.cycles_by_origin.get(origin)) is not None:
+                cycle.record_receipt(
+                    origin, item, observed_at, self.ends[cycle.burst_index], successful
                 )
 
-    def record_burst_receipt(
-        self,
-        origin: int,
-        index: int,
-        submitted_at: float,
-        observed_at: float,
-        latency: float,
-        successful: bool,
-    ) -> None:
-        if origin == 2:
-            self.last_burst_receipt = max(observed_at, self.last_burst_receipt)
-            if index > 2:
-                self.burst_receipts_observed_after_burst += 1
-        if origin != 3 or submitted_at >= self.recovery_deadline:
-            return
-        if observed_at > self.recovery_deadline:
-            self.recovery_latency_lower_bounds.add(
-                self.recovery_deadline - submitted_at
-            )
-        elif successful:
-            self.recovery_latencies.add(latency)
-            self.recovery_latency_lower_bounds.add(latency)
-        else:
-            self.recovery_failed += 1
-
-    def record_recovery_outstanding(self, submitted_at: float) -> None:
-        if submitted_at < self.recovery_deadline:
+    def record_recovery_outstanding(self, origin: int, submitted_at: float) -> None:
+        cycle = self.cycles_by_origin.get(origin)
+        if cycle is not None and origin == cycle.recovery_index:
             with self.lock:
-                self.recovery_latency_lower_bounds.add(
-                    self.recovery_deadline - submitted_at
-                )
+                cycle.record_outstanding(submitted_at)
 
-    def record_recovery_rejection(self, submitted_at: float) -> None:
-        if submitted_at < self.recovery_deadline:
+    def record_recovery_rejection(self, origin: int, submitted_at: float) -> None:
+        cycle = self.cycles_by_origin.get(origin)
+        if (
+            cycle is not None
+            and origin == cycle.recovery_index
+            and submitted_at < cycle.observation_cutoff
+        ):
             with self.lock:
-                self.recovery_rejected += 1
+                cycle.recovery_rejected += 1
 
 
 class ScenarioWorker(Worker):
@@ -181,16 +220,18 @@ class ScenarioWorker(Worker):
         super().submit(slot, window, recipients, min(window.end, deadline))
 
     def observe_pending(self, counts: Counts) -> None:
-        self.measurements.pending()
+        self.measurements.pending(self.origins[id(counts)])
 
     def observe_rejection(self, counts: Counts, submitted_at: float) -> None:
-        if self.origins[id(counts)] == 3:
-            self.measurements.record_recovery_rejection(submitted_at)
+        self.measurements.record_recovery_rejection(
+            self.origins[id(counts)], submitted_at
+        )
 
     def record_recovery_outstanding(self) -> None:
         for item in self.pending.values():
-            if self.origins[id(item.counts)] == 3:
-                self.measurements.record_recovery_outstanding(item.submitted_at)
+            self.measurements.record_recovery_outstanding(
+                self.origins[id(item.counts)], item.submitted_at
+            )
 
     def observe_receipt(
         self,
@@ -230,7 +271,7 @@ def run_worker(
             on_receipt,
         )
         worker.run_windows(recipients, deadline)
-        if measurements.recovery_timeout:
+        if measurements.cycles:
             worker.record_recovery_outstanding()
     return [window.counts for window in windows]
 
@@ -290,28 +331,31 @@ def evaluate_stage(stage: dict[str, Any], expect: Mapping[str, Any]) -> list[str
     return failures
 
 
-def report_burst(
-    stage: dict[str, Any], measurements: StageMeasurements, expect: Mapping[str, Any]
-) -> list[str]:
-    burst_outstanding = stage["phases"]["burst"]["outstanding_after_drain"]
+def report_recovery(
+    measurements: StageMeasurements,
+    cycle: CycleMeasurements,
+    burst_outstanding: int,
+    expect: Mapping[str, Any],
+) -> tuple[dict[str, Any], list[str]]:
+    recovery_start = measurements.phases[cycle.recovery_index].start
     cleared_after = (
         None
         if burst_outstanding
-        else max(0.0, measurements.last_burst_receipt - measurements.phases[3].start)
+        else max(0.0, cycle.last_burst_receipt - recovery_start)
     )
     baseline = measurements.submission[1]
     baseline_p95 = baseline.latency.percentile(0.95)
     cohort_size = (
-        measurements.recovery_latency_lower_bounds.count
-        + measurements.recovery_failed
-        + measurements.recovery_rejected
+        cycle.recovery_lower_bounds.count
+        + cycle.recovery_failed
+        + cycle.recovery_rejected
     )
     rank = math.ceil(0.95 * cohort_size)
-    observed = measurements.recovery_latencies
+    observed = cycle.recovery_latencies
     # Use the same cohort rank for the upper bound from successful receipts
     # and the lower bound that includes the age of each missing receipt.
     upper_bounds = observed.rank_bounds(rank)
-    lower_bounds = measurements.recovery_latency_lower_bounds.rank_bounds(rank)
+    lower_bounds = cycle.recovery_lower_bounds.rank_bounds(rank)
     recovery_p95 = upper_bounds[1] if upper_bounds is not None else None
     recovery_p95_lower_bound = lower_bounds[0] if lower_bounds is not None else None
     recovery_ratio = (
@@ -338,12 +382,12 @@ def report_burst(
             verdict = "threshold_exceeded"
         else:
             verdict = "insufficient_observations"
-    stage["recovery"] = {
+    recovery = {
         "deadline_seconds": measurements.recovery_timeout,
         "observation_deadline_seconds": measurements.recovery_observation_seconds,
-        "peak_outstanding": measurements.peak_outstanding,
+        "peak_outstanding": cycle.peak_outstanding,
         "burst_outstanding_at_recovery_start": (
-            burst_outstanding + measurements.burst_receipts_observed_after_burst
+            burst_outstanding + cycle.burst_receipts_after_burst
         ),
         "burst_backlog_clear_seconds": cleared_after,
         "baseline_p95_seconds": baseline_p95,
@@ -351,18 +395,106 @@ def report_burst(
         "recovery_p95_ratio": recovery_ratio,
         "baseline_receipts": baseline.successful,
         "recovery_cohort_size": cohort_size,
-        "recovery_receipts_by_deadline": observed.count + measurements.recovery_failed,
+        "recovery_receipts_by_deadline": observed.count + cycle.recovery_failed,
         "recovery_p95_required_receipts": rank,
         "recovery_p95_lower_bound_seconds": recovery_p95_lower_bound,
         "recovery_p95_limit_seconds": latency_limit,
         "recovery_latency_verdict": verdict,
     }
     failures = []
-    if cleared_after is None or cleared_after > measurements.recovery_timeout:
+    if len(measurements.cycles) == 1:
+        missed_deadline = (
+            cleared_after is None or cleared_after > measurements.recovery_timeout
+        )
+    else:
+        # Compare clock times to avoid rounding the elapsed clearance time.
+        deadline = recovery_start + measurements.recovery_timeout
+        missed_deadline = cleared_after is None or cycle.last_burst_receipt > deadline
+    if missed_deadline:
         failures.append("recovery_timeout_seconds")
     if verdict in {"threshold_exceeded", "insufficient_observations"}:
         failures.append("max_recovery_p95_ratio")
+    return recovery, failures
+
+
+def execution_failures(
+    first: Mapping[str, Any],
+    second: Mapping[str, Any],
+    threshold_failures: Sequence[str],
+) -> list[str]:
+    failures = []
+    if first["failed_receipts"] or second["failed_receipts"]:
+        failures.append("failed_receipts")
+    if first["submission_unknown"] or second["submission_unknown"]:
+        failures.append("unresolved_submission")
+    if threshold_failures and (
+        first["receipt_poll_errors"] or second["receipt_poll_errors"]
+    ):
+        failures.append("receipt_poll_errors")
     return failures
+
+
+def report_repeated_burst(
+    stage: dict[str, Any],
+    measurements: StageMeasurements,
+    reports: Sequence[dict[str, Any]],
+    expect: Mapping[str, Any],
+) -> list[str]:
+    stage_start = measurements.phases[0].start
+    cycle_reports = []
+    first_failed_cycle = None
+    stage_failures: list[str] = []
+    for number, cycle in enumerate(measurements.cycles, 1):
+        burst = reports[cycle.burst_index]
+        recovery = reports[cycle.recovery_index]
+        stats, thresholds = report_recovery(
+            measurements, cycle, burst["outstanding_after_drain"], expect
+        )
+        stage_failures.extend(key for key in thresholds if key not in stage_failures)
+        if burst["rejected"] + recovery["rejected"] > expect.get("max_rejected", 0):
+            thresholds.append("max_rejected")
+        outstanding = (
+            burst["outstanding_after_drain"] + recovery["outstanding_after_drain"]
+        )
+        if outstanding > expect.get("outstanding_after_drain", 0):
+            thresholds.append("outstanding_after_drain")
+        generator_limits = list(
+            dict.fromkeys(burst["generator_limits"] + recovery["generator_limits"])
+        )
+        failures = execution_failures(burst, recovery, thresholds)
+        if generator_limits:
+            failures.append("generator_saturated")
+        failures.extend(thresholds)
+        if failures and first_failed_cycle is None:
+            first_failed_cycle = {"cycle": number, "criterion": failures[0]}
+        burst_phase = measurements.phases[cycle.burst_index]
+        recovery_phase = measurements.phases[cycle.recovery_index]
+        cycle_reports.append(
+            {
+                **stats,
+                "cycle": number,
+                "burst_start_offset_seconds": burst_phase.start - stage_start,
+                "recovery_start_offset_seconds": recovery_phase.start - stage_start,
+                "recovery_end_offset_seconds": recovery_phase.end - stage_start,
+                "backlog_deadline_offset_seconds": (
+                    recovery_phase.start - stage_start + measurements.recovery_timeout
+                ),
+                "observation_cutoff_offset_seconds": cycle.observation_cutoff
+                - stage_start,
+                "burst": burst,
+                "recovery": recovery,
+                "outstanding_after_drain": outstanding,
+                "generator_limits": generator_limits,
+                "failures": failures,
+                "passed": not failures,
+            }
+        )
+    stage.update(
+        phases={"baseline": reports[1]},
+        cycles=cycle_reports,
+        first_failed_cycle=first_failed_cycle,
+    )
+    return stage_failures
 
 
 def report_soak(
@@ -401,6 +533,8 @@ def report_stage(
     elapsed: float,
     cpu_seconds: float,
     expect: Mapping[str, Any],
+    *,
+    shape: str,
 ) -> dict[str, Any]:
     phases = measurements.phases
     scheduled_seconds = sum(phase.duration for phase in phases)
@@ -445,36 +579,49 @@ def report_stage(
         "drain_seconds": drain_seconds,
         "pending_cleared": outstanding == 0,
         "peak_outstanding": measurements.peak_outstanding,
-        "generator_limits": generator_limits,
-        "inconclusive": bool(generator_limits),
         "generator_cpu_seconds": cpu_seconds,
         "elapsed_seconds": elapsed,
     }
+    if shape in {"steady", "staircase"}:
+        stage["generator_limits_by_phase"] = {
+            "warmup": warmup["generator_limits"],
+            "measurement": generator_limits,
+        }
+        generator_limits = list(
+            dict.fromkeys(warmup["generator_limits"] + generator_limits)
+        )
+    stage["generator_limits"] = generator_limits
+    stage["inconclusive"] = bool(generator_limits)
     threshold_failures = evaluate_stage(stage, expect)
-    if measurements.recovery_timeout:
+    if len(measurements.cycles) > 1:
+        threshold_failures.extend(
+            report_repeated_burst(stage, measurements, reports, expect)
+        )
+    elif measurements.cycles:
         stage["phases"] = {
             phase.name: report
             for phase, report in zip(phases[1:], reports[1:], strict=True)
         }
-        threshold_failures.extend(report_burst(stage, measurements, expect))
+        (cycle,) = measurements.cycles
+        recovery, failures = report_recovery(
+            measurements,
+            cycle,
+            reports[cycle.burst_index]["outstanding_after_drain"],
+            expect,
+        )
+        recovery["peak_outstanding"] = measurements.peak_outstanding
+        stage["recovery"] = recovery
+        threshold_failures.extend(failures)
     if measurements.windows:
         threshold_failures.extend(report_soak(stage, measurements, expect))
-    execution_failures = []
-    if warmup["failed_receipts"] or measurement["failed_receipts"]:
-        execution_failures.append("failed_receipts")
-    if warmup["submission_unknown"] or measurement["submission_unknown"]:
-        execution_failures.append("unresolved_submission")
-    if threshold_failures and (
-        warmup["receipt_poll_errors"] or measurement["receipt_poll_errors"]
-    ):
-        execution_failures.append("receipt_poll_errors")
-    failures = execution_failures + threshold_failures
+    execution = execution_failures(warmup, measurement, threshold_failures)
+    failures = execution + threshold_failures
     if generator_limits:
         failures.append("generator_saturated")
     stage.update(
         passed=not failures,
         failures=failures,
-        execution_failures=execution_failures,
+        execution_failures=execution,
         threshold_failures=threshold_failures,
     )
     return stage
@@ -485,12 +632,17 @@ def stage_phases(
 ) -> list[Phase]:
     warmup = Phase("warmup", start, parameters["warmup_seconds"], rates[0])
     duration = parameters["measure_seconds"]
-    if shape != "burst":
+    if shape not in {"burst", "repeated-burst"}:
         return [warmup, Phase("measurement", warmup.end, duration, rates[0])]
-    baseline = Phase("baseline", warmup.end, duration, rates[0])
-    burst = Phase("burst", baseline.end, duration, rates[1])
-    recovery = Phase("recovery", burst.end, parameters["recovery_seconds"], rates[2])
-    return [warmup, baseline, burst, recovery]
+    phases = [warmup, Phase("baseline", warmup.end, duration, rates[0])]
+    cycles = parameters["cycles"] if shape == "repeated-burst" else 1
+    for _ in range(cycles):
+        burst = Phase("burst", phases[-1].end, duration, rates[1])
+        recovery = Phase(
+            "recovery", burst.end, parameters["recovery_seconds"], rates[2]
+        )
+        phases.extend((burst, recovery))
+    return phases
 
 
 def staircase_verdict(report: dict[str, Any], expect: Mapping[str, Any]) -> list[str]:
@@ -557,6 +709,8 @@ def run_transfer_scenario(
         "stages": [],
         "receipt_samples": [],
     }
+    if shape == "repeated-burst":
+        report["first_failed_cycle"] = None
     try:
         journal.mkdir(mode=0o700, parents=True, exist_ok=True)
         chain_id, senders = open_wallets(str(wallets), journal)
@@ -606,6 +760,12 @@ def run_transfer_scenario(
                 deadline = phases[-1].end + timeout
                 if on_start is not None and not report["stages"]:
                     on_start(phases[1].start, phases[-1].end)
+                # Receipt polling discards results at the drain deadline.
+                latest_observation_at = (
+                    math.nextafter(deadline, -math.inf)
+                    if shape == "repeated-burst"
+                    else math.inf
+                )
                 measurements = StageMeasurements(
                     phases,
                     soak_windows,
@@ -614,8 +774,12 @@ def run_transfer_scenario(
                         parameters.get("recovery_seconds", 0),
                     ),
                     recovery_observation_seconds=expect.get(
-                        "recovery_observation_seconds"
+                        "recovery_observation_seconds",
+                        parameters["recovery_seconds"]
+                        if shape == "repeated-burst"
+                        else None,
                     ),
+                    latest_observation_at=latest_observation_at,
                 )
                 futures = [
                     pool.submit(
@@ -647,6 +811,7 @@ def run_transfer_scenario(
                     time.monotonic() - start,
                     time.process_time() - cpu_start,
                     expect,
+                    shape=shape,
                 )
                 report["stages"].append(stage)
                 for receipt in stage["measurement"]["receipt_samples"]:
@@ -658,6 +823,8 @@ def run_transfer_scenario(
         else:
             report["failures"] = report["stages"][0]["failures"]
             report["inconclusive"] = report["stages"][0]["inconclusive"]
+            if shape == "repeated-burst":
+                report["first_failed_cycle"] = report["stages"][0]["first_failed_cycle"]
         report["passed"] = not report["failures"]
     except WorkloadError as error:
         report["failures"] = ["workload_error"]

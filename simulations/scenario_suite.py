@@ -26,6 +26,10 @@ def test_scenario(scenario: Scenario, scenario_report: dict[str, Any]) -> None:
     if not report["passed"]:
         details = [str(report[key]) for key in ("failure", "error") if report.get(key)]
         details.extend(map(str, report.get("failures", [])))
+        if first_cycle := report.get("first_failed_cycle"):
+            details.append(
+                f"Cycle {first_cycle['cycle']} failed the {first_cycle['criterion']} criterion"
+            )
         if report.get("collection_failure"):
             details.append(
                 f"Evidence collection failed: {report['collection_failure']}"
