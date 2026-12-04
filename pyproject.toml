@@ -34,6 +34,6 @@ warn_redundant_casts = true
 warn_return_any = true
 
 [tool.pytest.ini_options]
-testpaths = [".githooks", "monitoring", "simulations", "tests"]
+testpaths = [".githooks", "simulations", "tests"]
 # The simulator uses Web3 as a client and does not use its Ethereum testing plugin.
 addopts = "-p no:pytest_ethereum"

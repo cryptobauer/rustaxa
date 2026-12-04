@@ -1,5 +1,5 @@
 rule_files:
-  - rustaxa.rules.yml
+  - ../../docs/deployment/rustaxa.rules.yml
 
 evaluation_interval: 30s
 

@@ -134,7 +134,7 @@ Check for a JSON-RPC `result` that contains the block number. A successful reply
 
 ## Deployment monitoring
 
-Use the [deployment monitoring configuration and runbook](../monitoring/README.md)
+Use the [deployment monitoring configuration and runbook](deployment/monitoring.md)
 to compare finalized Ethereum hashes with an independent reference, probe the
 public RPC path from a client network, and match the data directory to its
 host filesystem and block device. The Prometheus rules use a common

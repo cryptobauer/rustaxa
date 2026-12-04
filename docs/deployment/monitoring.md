@@ -1,7 +1,7 @@
 # Rustaxa deployment monitoring
 
 This directory adds two read-only checks to Prometheus and reuses node exporter
-for disk telemetry. The [validator metrics guide](../docs/validator_metrics.md)
+for disk telemetry. The [validator metrics guide](../validator_metrics.md)
 describes the validator's own counters. There is no production deployment for
 this configuration. Replace the example targets and confirm their ownership
 before use. Apply configuration, add services, and enable alert routing under
@@ -32,8 +32,8 @@ the deployment's separate change process.
    scrape timeout above the probe deadline.
 
    ```sh
-   python3 monitoring/probe.py --port 9821 --config /etc/rustaxa-monitor/chain.json
-   python3 monitoring/probe.py --port 9822 --config /etc/rustaxa-monitor/rpc.json
+   python3 docs/deployment/probe.py --port 9821 --config /etc/rustaxa-monitor/chain.json
+   python3 docs/deployment/probe.py --port 9822 --config /etc/rustaxa-monitor/rpc.json
    ```
 
    The listener binds to loopback by default. Scrape locally, or set
@@ -168,9 +168,9 @@ increase(rustaxa_api_requests_total{service="rpc",transport="http",outcome="rpc_
 ## Verify before enabling alerts
 
 ```sh
-promtool check config monitoring/prometheus.example.yml
-promtool test rules monitoring/rustaxa.rules.test.yml
-python3 monitoring/test_pipeline.py --prometheus /path/to/prometheus --evidence /path/to/new-evidence-dir
+promtool check config docs/deployment/prometheus.example.yml
+promtool test rules tests/monitoring/rustaxa.rules.test.yml
+python3 tests/monitoring/test_pipeline.py --prometheus /path/to/prometheus --evidence /path/to/new-evidence-dir
 ```
 
 The test pipeline scrapes controlled endpoints with Prometheus. It covers
