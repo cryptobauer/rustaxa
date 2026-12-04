@@ -21,3 +21,10 @@ path = "fuzz_targets/pbft_block.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "finalized_dag_bundle"
+path = "fuzz_targets/finalized_dag_bundle.rs"
+test = false
+doc = false
+bench = false
