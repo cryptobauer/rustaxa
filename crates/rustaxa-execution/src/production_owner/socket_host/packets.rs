@@ -2,6 +2,7 @@
 
 use super::*;
 use rustaxa_network::telemetry::PacketOutcome;
+use rustaxa_storage::StorageCoordinationError;
 
 impl Worker {
     pub(super) fn open(&mut self, peer: PeerRef, info: SessionInfo) -> Result<()> {
@@ -176,7 +177,21 @@ impl Worker {
             .peers
             .get(&source.peer.node)
             .context("status without a session")?;
-        let local = self.query.consensus_live_status()?;
+        let local = match self.query.consensus_live_status() {
+            Err(error)
+                if state.ready
+                    && error.downcast_ref::<StorageCoordinationError>()
+                        == Some(&StorageCoordinationError::ReadUnavailable) =>
+            {
+                self.observe_packet_outcome(PacketOutcome::DispatchQueryError);
+                tracing::debug!(target: "rustaxa::network", event = "peer_status_skipped",
+                    peer = %format_args!("{:#x}", source.peer.node.0),
+                    session = source.peer.session.0,
+                    "Skipped peer status while the local storage read was busy");
+                return Ok(());
+            }
+            result => result?,
+        };
         let report = self
             .client
             .ingest_status_packet(NetworkStatusPacketRequest {

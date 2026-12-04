@@ -81,7 +81,8 @@ use crate::FinalChain;
 use crate::consensus_application::DagProposerConfig;
 use crate::consensus_application::production_application::{
     ApplicationComposition, ApplicationOperationScope, ApplicationScopeSource,
-    CheckedProposalExecution, ProposalEgressPacket, ProposalExecutionCheck,
+    CheckedProposalExecution, NextProposalEgress, ProposalEgressBatch, ProposalEgressPacket,
+    ProposalExecutionCheck,
 };
 use crate::consensus_application_startup::{
     apply_startup_persisted_pillar_vote, apply_startup_pillar_anchor_state,

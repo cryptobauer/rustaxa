@@ -158,6 +158,7 @@ impl ConsensusApplicationRuntime {
                         &block_rlp,
                         live.period,
                         false,
+                        services,
                     )? || pbft.manager_snapshot() != live
                     {
                         stale_proposal.set(true);

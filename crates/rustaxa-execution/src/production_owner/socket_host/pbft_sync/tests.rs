@@ -287,6 +287,24 @@ fn sync_metrics_count_one_due_retry_and_one_terminal_result_per_batch() {
     assert_eq!(before.retries, [0, 0]);
     assert_eq!(before.batch_duration.count(), 0);
 
+    let unavailable = application
+        .inner
+        .application
+        .with_finalized_state(None, |_, _| Ok(worker.retry_sync(due).unwrap_err()))
+        .unwrap()
+        .unwrap();
+    assert!(matches!(
+        unavailable.downcast_ref::<rustaxa_storage::StorageCoordinationError>(),
+        Some(rustaxa_storage::StorageCoordinationError::ReadUnavailable)
+    ));
+    let (due, retry) = worker
+        .sync_session
+        .as_ref()
+        .unwrap()
+        .retry
+        .expect("busy read must preserve the queued sync retry");
+    assert!(matches!(retry, Retry::Complete));
+    assert_eq!(host.sync_metrics_snapshot().unwrap().retries, [0, 0]);
     worker.retry_sync(due).unwrap();
     worker.retry_sync(due).unwrap();
     worker.retry_sync(due + SYNC_RETRY).unwrap();

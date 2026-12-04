@@ -39,6 +39,9 @@ impl BoundConsensusApplication {
             Arc::ptr_eq(&evidence.issuer, &self.source.identity)
                 && facts.state_api_epoch == self.transition_policy.epoch
                 && facts.prior == observation.committed
+                && facts.concrete_generation == observation.generation
+                && facts.concrete_provenance_digest
+                    == super::transition_preparation::digest(&observation.provenance_rlp)
                 && self.is_current_concrete_observation(&observation)?
                 && facts.schedule == self.source.schedule
                 && read_committed_identity(&self.core.storage)? == facts.prior
@@ -46,11 +49,10 @@ impl BoundConsensusApplication {
                 && concrete.next_identity().state_root == projection.post_rewards_state.root,
             "PRODUCTION_PUBLICATION_STALE_OR_FOREIGN_SOURCE"
         );
-        if facts.owner_generation != action.generation && evidence.scheduler_selected {
-            return Err(ScheduledCertificateStale.into());
-        }
+        // Scheduled publication rechecks its concrete predecessor, exact inputs,
+        // certificate and native source under this reservation.
         ensure!(
-            facts.owner_generation == action.generation,
+            evidence.scheduler_selected || facts.owner_generation == action.generation,
             "PRODUCTION_PUBLICATION_STALE_OR_FOREIGN_SOURCE"
         );
         let synced = evidence.synced.as_ref();
@@ -107,6 +109,9 @@ impl BoundConsensusApplication {
             evidence.request.snapshot().block_rlp(),
             synced.map_or(CertificateInput::Verified(round), CertificateInput::Synced),
         )?;
+        if evidence.scheduler_selected && current.encoded != evidence.encoded {
+            return Err(ScheduledCertificateStale.into());
+        }
         ensure!(
             current.encoded == evidence.encoded,
             "PRODUCTION_PUBLICATION_CERTIFICATE_CHANGED"

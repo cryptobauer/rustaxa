@@ -272,7 +272,22 @@ impl Worker {
             (Retry::Continue(_), Some(_)) => 6,
             (Retry::Continue(_), None) => 7,
         };
-        let mut command = self.sync_command(kind, session)?;
+        let mut command = match self.sync_command(kind, session) {
+            Ok(command) => command,
+            Err(error)
+                if due_retry.is_some()
+                    && matches!(
+                        error.downcast_ref::<rustaxa_storage::StorageCoordinationError>(),
+                        Some(rustaxa_storage::StorageCoordinationError::ReadUnavailable)
+                    ) =>
+            {
+                // The timer has not submitted a command yet. Keep its retry count.
+                self.sync_session.as_mut().unwrap().retry =
+                    Some((Instant::now() + SYNC_RETRY, retry));
+                return Err(error);
+            }
+            Err(error) => return Err(error),
+        };
         command.remote_period = remote_period.unwrap_or_default();
         if let Retry::Continue(count) = retry {
             command.retry_count = count;

@@ -87,6 +87,82 @@ impl ProposalEgressPacket {
     }
 }
 
+pub(crate) struct ProposalEgressBatch {
+    generation: u64,
+    packets: std::vec::IntoIter<ProposalEgressPacket>,
+    admission_owner: Option<Arc<()>>,
+}
+
+pub(crate) enum NextProposalEgress<'a> {
+    Exhausted,
+    Stale,
+    Send(ProposalEgressPacket, ProposalEgressGuard<'a>),
+}
+
+impl ProposalEgressBatch {
+    pub(crate) fn from_generation(generation: u64, packets: Vec<ProposalEgressPacket>) -> Self {
+        Self {
+            generation,
+            packets: packets.into_iter(),
+            admission_owner: None,
+        }
+    }
+
+    pub(crate) fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    pub(crate) fn next<'a>(
+        &mut self,
+        source: &'a ApplicationScopeSource,
+        generation: u64,
+    ) -> Result<NextProposalEgress<'a>> {
+        let Some(packet) = self.packets.next() else {
+            return Ok(NextProposalEgress::Exhausted);
+        };
+        let guard = if let Some(owner) = &self.admission_owner {
+            ensure!(
+                Arc::ptr_eq(owner, &source.identity),
+                "PRODUCTION_VOTE_EGRESS_FOREIGN_OWNER"
+            );
+            let action = source.read()?;
+            source.open_proposal_egress(action.generation, packet.clone())?
+        } else {
+            let Some(guard) = source.begin_proposal_egress(generation, packet.clone())? else {
+                return Ok(NextProposalEgress::Stale);
+            };
+            guard
+        };
+        Ok(NextProposalEgress::Send(packet, guard))
+    }
+}
+
+impl ApplicationOperationScope<'_> {
+    // The scheduler binds these bytes under the same scope that admitted the votes.
+    pub(crate) fn bind_admitted_vote_egress(
+        &self,
+        packets: Vec<ProposalEgressPacket>,
+    ) -> Result<ProposalEgressBatch> {
+        use crate::pbft_service::VoteHandoffSource::{New, Retained};
+        let Self::Mutation(source, operation) = self else {
+            bail!("PRODUCTION_VOTE_EGRESS_MUTATION_REQUIRED");
+        };
+        ensure!(
+            packets.iter().all(|packet| matches!(
+                packet,
+                ProposalEgressPacket::Vote(_, Some(New | Retained))
+                    | ProposalEgressPacket::VoteBundle(_)
+            )),
+            "PRODUCTION_VOTE_EGRESS_UNEXPECTED_PACKET"
+        );
+        Ok(ProposalEgressBatch {
+            generation: operation.generation(),
+            packets: packets.into_iter(),
+            admission_owner: Some(Arc::clone(&source.identity)),
+        })
+    }
+}
+
 struct ProposalEgressLease {
     issuer: Arc<()>,
     packet: ProposalEgressPacket,
@@ -96,14 +172,6 @@ struct ProposalEgressLease {
     completed_lanes: usize,
     drained: Vec<u64>,
     started: bool,
-    stale: bool,
-}
-
-impl ProposalEgressLease {
-    fn follows(&mut self, generation: u64) -> bool {
-        self.stale |= self.generation.checked_add(1) != Some(generation);
-        !self.stale
-    }
 }
 
 pub(crate) struct ProposalEgressCompletion {
@@ -112,7 +180,6 @@ pub(crate) struct ProposalEgressCompletion {
     pub(crate) abandoned_lane: Option<u32>,
     pub(crate) complete: bool,
     pub(crate) started: bool,
-    pub(crate) stale: bool,
 }
 
 thread_local! {
@@ -152,7 +219,6 @@ impl ProposalEgressGuard<'_> {
                     && lease.completed_lanes == lease.planned_lanes.len()
                     && lease.drained.is_empty(),
                 started: lease.started,
-                stale: lease.stale,
             })
         })
     }
@@ -179,6 +245,14 @@ impl ApplicationScopeSource {
         if action.generation != generation {
             return Ok(None);
         }
+        self.open_proposal_egress(generation, packet).map(Some)
+    }
+
+    fn open_proposal_egress(
+        &self,
+        generation: u64,
+        packet: ProposalEgressPacket,
+    ) -> Result<ProposalEgressGuard<'_>> {
         LEASE.with_borrow_mut(|slot| {
             ensure!(slot.is_none(), "PRODUCTION_PROPOSAL_EGRESS_ALREADY_ACTIVE");
             *slot = Some(ProposalEgressLease {
@@ -190,12 +264,11 @@ impl ApplicationScopeSource {
                 completed_lanes: 0,
                 drained: Vec::new(),
                 started: false,
-                stale: false,
             });
-            Ok(Some(ProposalEgressGuard {
+            Ok(ProposalEgressGuard {
                 source: self,
                 _thread_local: std::marker::PhantomData,
-            }))
+            })
         })
     }
 
@@ -214,14 +287,14 @@ impl ApplicationScopeSource {
 
     pub(super) fn authorize_proposal_egress_preparation(
         &self,
-        generation: u64,
         request: &NetworkEgressPrepareRequest,
     ) -> Result<()> {
         self.with_proposal_lease(|lease| {
             lease.started = true;
+            // Admission bound the persisted bytes to this lease. Network steps
+            // may run after unrelated storage writes while the socket is busy.
             ensure!(
                 lease.packet.matches(request)
-                    && lease.follows(generation)
                     && lease.pending.is_none()
                     && lease.drained.is_empty()
                     && lease.planned_lanes.len() == lease.completed_lanes
@@ -233,38 +306,30 @@ impl ApplicationScopeSource {
         })
     }
 
-    pub(super) fn note_proposal_egress_preparation(
-        &self,
-        generation: u64,
-        token: u64,
-        lane: u32,
-    ) -> Result<()> {
+    pub(super) fn note_proposal_egress_preparation(&self, token: u64, lane: u32) -> Result<()> {
         self.with_proposal_lease(|lease| {
             lease.pending = Some((token, lane));
-            lease.generation = generation;
             Ok(())
         })
     }
 
-    pub(super) fn authorize_proposal_egress_plan(&self, generation: u64, token: u64) -> Result<()> {
+    pub(super) fn authorize_proposal_egress_plan(&self, token: u64) -> Result<()> {
         self.with_proposal_lease(|lease| {
             ensure!(
-                lease.pending.is_some_and(|(pending, _)| pending == token)
-                    && lease.follows(generation),
+                lease.pending.is_some_and(|(pending, _)| pending == token),
                 "PRODUCTION_PROPOSAL_EGRESS_PLAN_MISMATCH"
             );
             Ok(())
         })
     }
 
-    pub(super) fn note_proposal_egress_plan(&self, generation: u64) -> Result<()> {
+    pub(super) fn note_proposal_egress_plan(&self) -> Result<()> {
         self.with_proposal_lease(|lease| {
             let (_, lane) = lease
                 .pending
                 .take()
                 .context("PRODUCTION_PROPOSAL_EGRESS_TOKEN_MISSING")?;
             lease.planned_lanes.push(lane);
-            lease.generation = generation;
             Ok(())
         })
     }
@@ -284,7 +349,6 @@ impl ApplicationScopeSource {
                     && lease.planned_lanes.last() == Some(&lane)
                     && lease.planned_lanes.len() == lease.completed_lanes + 1
                     && lease.packet.effect_id().sequence == payload
-                    && lease.generation.checked_add(1) == Some(generation)
                     && lease.drained.is_empty()
                     && batch.status == 0
                     && batch.effects.iter().all(|effect| {
@@ -304,7 +368,6 @@ impl ApplicationScopeSource {
 
     pub(super) fn authorize_proposal_egress_drain(
         &self,
-        generation: u64,
         lane: u32,
         payload: u64,
         source_scoped: bool,
@@ -317,20 +380,14 @@ impl ApplicationScopeSource {
                     && lease.planned_lanes.last() == Some(&lane)
             })?;
             Some(
-                lease.follows(generation)
-                    && lease.pending.is_none()
+                lease.pending.is_none()
                     && lease.completed_lanes + 1 == lease.planned_lanes.len()
                     && lease.drained.is_empty(),
             )
         })
     }
 
-    pub(super) fn note_proposal_egress_acknowledgement(
-        &self,
-        generation: u64,
-        ids: &[u64],
-        ack: &NetworkEffectAck,
-    ) {
+    pub(super) fn note_proposal_egress_acknowledgement(&self, ids: &[u64], ack: &NetworkEffectAck) {
         LEASE.with_borrow_mut(|slot| {
             if let Some(lease) = slot.as_mut().filter(|lease| {
                 Arc::ptr_eq(&lease.issuer, &self.identity)
@@ -338,9 +395,7 @@ impl ApplicationScopeSource {
                     && lease.drained == ids
                     && ack.status == 0
                     && ack.accepted_results as usize == ids.len()
-            }) && lease.follows(generation)
-            {
-                lease.generation = generation;
+            }) {
                 lease.drained.clear();
             }
         });

@@ -414,3 +414,60 @@ fn composed_block_validation_propagates_pillar_readiness_error() {
     drop(service);
     let _ = std::fs::remove_dir_all(path);
 }
+
+#[test]
+fn retained_certificate_waits_for_its_missing_dag_order() -> Result<()> {
+    let (_path, storage) = temp_storage("rustaxa_consensus_certified_dag_recovery");
+    let service = PbftService::restore(storage.clone(), config(1))?;
+    let dag = dag_service(storage.clone());
+    let final_chain = final_chain_with_pillar_voters_and_delay(storage.clone(), &[], 2);
+    let dag_rlp = candidate_dag_block_rlp(H256::repeat_byte(1), 42);
+    let dag_block = dag_manager_block_from_rlp(&dag_rlp)?;
+    let mut order = RlpStream::new_list(1);
+    order.begin_list(1).append(&dag_block.hash);
+    let mut hash = [0; 32];
+    let mut hasher = tiny_keccak::Keccak::v256();
+    tiny_keccak::Hasher::update(&mut hasher, &order.out());
+    tiny_keccak::Hasher::finalize(hasher, &mut hash);
+    let hash = H256(hash);
+    let (block_rlp, block) = proposed_admission_block_rlp(1, dag_block.hash, hash);
+    assert!(service.publish_proposed_block_effect(block_rlp.clone())?);
+
+    assert!(!service.qualify_retained_certified_proposal(
+        &final_chain,
+        &dag,
+        1,
+        block.block_hash,
+        &block_rlp,
+    )?);
+
+    dag.lock_dag()?.state.add_block(dag_block.clone())?;
+    save_dag_block_to_storage(storage.as_ref(), dag_block.hash, 1, 0, &dag_rlp)?;
+    assert!(service.qualify_retained_certified_proposal(
+        &final_chain,
+        &dag,
+        1,
+        block.block_hash,
+        &block_rlp,
+    )?);
+    Ok(())
+}
+
+#[test]
+fn retained_certificate_waits_for_missing_reward_vote_payloads() -> Result<()> {
+    let (_path, storage) = temp_storage("rustaxa_consensus_certified_missing_reward_votes");
+    let service = PbftService::restore(storage.clone(), config(1))?;
+    service.pbft_chain_update(H256::zero(), H256::zero())?;
+    let dag = dag_service(storage.clone());
+    let final_chain = final_chain_with_pillar_voters_and_delay(storage, &[], 2);
+    let (block_rlp, block) = proposed_admission_block_rlp(2, H256::zero(), H256::zero());
+    assert!(service.publish_proposed_block_effect(block_rlp.clone())?);
+    assert!(!service.qualify_retained_certified_proposal(
+        &final_chain,
+        &dag,
+        2,
+        block.block_hash,
+        &block_rlp,
+    )?);
+    Ok(())
+}

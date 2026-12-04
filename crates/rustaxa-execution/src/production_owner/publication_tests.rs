@@ -212,21 +212,6 @@ pub fn run_publication_fixture_checks(
         images(&application)? == before,
         "PUBLICATION_TEST_STALE_ATTEMPT_WROTE"
     );
-    if stop == 0 {
-        let scheduled = prepare_scheduled(&application, &block)?;
-        application
-            .network_client()
-            .submit_transaction_from_native_state(transactions[0].clone())?;
-        let error = application
-            .publish_verified_transition(scheduled)
-            .err()
-            .context("scheduled publication accepted after generation change")?;
-        assert!(error.is::<ScheduledCertificateStale>());
-        ensure!(
-            images(&application)? == before,
-            "Scheduled stale publication changed the database"
-        );
-    }
     if let Some(foreign) = foreign {
         let foreign = Arc::new(foreign);
         let other = open(&foreign, &vrf)?;
@@ -257,7 +242,7 @@ pub fn run_publication_fixture_checks(
     let metrics = query.execution_metrics().unwrap();
     assert_eq!(
         metrics.period_execution.count(),
-        if stop == 0 { 4 } else { 2 }
+        if stop == 0 { 3 } else { 2 }
     );
     assert!(metrics.period_execution.sum_seconds() > 0.0);
     assert_eq!(metrics.storage_commit.count(), 1);
@@ -277,7 +262,7 @@ pub fn run_publication_fixture_checks(
     assert!(published.storage_commit.sum_seconds() > metrics.storage_commit.sum_seconds());
     assert_eq!(published.storage_committed, u64::from(stop == 0));
     assert_eq!(published.storage_failed, 1 + u64::from(stop != 0));
-    assert_eq!(published.storage_stale, u64::from(stop == 0));
+    assert_eq!(published.storage_stale, 0);
     drop(query);
     ensure!(
         retained
@@ -388,12 +373,51 @@ pub fn run_publication_fixture_checks(
     );
     let history = application.query_client().final_chain_block_by_number(1)?;
     let second = candidate(&application, &selected, secret, 3, vrf, false)?;
-    let prepared = application.prepare_verified_certified_transition(&second.block, 1)?;
+    let bound = &application.inner.application;
+    let (prepared, proof) = if stop == 0 {
+        bound.integration_retain_finalization_candidate(&second.block)?;
+        let generation = bound.with_transition_preparation(&second.block, |context, _, _| {
+            Ok(context.request().context().facts().owner_generation)
+        })?;
+        let Some(rustaxa_consensus::ProposalExecutionCheck::Checked(proof)) =
+            ProductionExecutionState::Scheduler(&application)
+                .check_proposal_transactions(&second.block, generation)?
+        else {
+            bail!("PUBLICATION_TEST_PROPOSAL_EXECUTION_NOT_CHECKED");
+        };
+        let prepared = prepare_scheduled(&application, &second.block)?;
+        let unrelated = rustaxa_consensus::production_bootstrap::signed_fixture_transaction(
+            &selected, secret, 6,
+        )?;
+        let admission = application
+            .network_client()
+            .submit_transaction_from_native_state(unrelated)?;
+        ensure!(
+            admission.accepted,
+            "PUBLICATION_TEST_UNRELATED_TRANSACTION_REJECTED"
+        );
+        assert_eq!(
+            bound.integration_check_proposal_vote(&proof, &second.block, 2)?,
+            (true, true)
+        );
+        (prepared, Some(proof))
+    } else {
+        (
+            application.prepare_verified_certified_transition(&second.block, 1)?,
+            None,
+        )
+    };
     ensure!(
         prepared.next_identity().period.as_u64() == 2,
         "PUBLICATION_TEST_NONZERO_PREDECESSOR"
     );
     application.publish_verified_transition(prepared)?;
+    if let Some(proof) = proof {
+        assert_eq!(
+            bound.integration_check_proposal_vote(&proof, &second.block, 2)?,
+            (false, false)
+        );
+    }
     drop(application);
     let application = open(&selected, &vrf)?;
     check_committed(&application, &second.transactions, 2)?;

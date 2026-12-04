@@ -64,6 +64,45 @@ fn dashboard_samples_ready_peers_and_native_rejection_without_metrics() {
 }
 
 #[test]
+fn ready_peer_survives_a_busy_read_during_periodic_status() {
+    let directory = tempfile::tempdir().unwrap();
+    let application =
+        ProductionApplication::open_startup(fixture_startup(directory.path())).unwrap();
+    let (host, collector) = start_dashboard_fixture(&application);
+    let (mut remote, remote_peer) = connect_fixture_peer(&host, 2);
+    let client = application.network_client();
+    advertise(&client, &mut remote, &remote_peer, true, 0);
+    wait_for(|| host.dashboard_peer_sample() == Some((1, Some(0))));
+
+    host.with_worker(|worker| {
+        advertise(&client, &mut remote, &remote_peer, false, 0);
+        let packet = next_fixture_packet(worker);
+        let peer = packet.source().peer.clone();
+        application
+            .inner
+            .application
+            .with_finalized_state(None, |_, _| worker.dispatch(packet))?
+            .expect("fixture has a finalized checkpoint");
+        assert!(worker.socket.is_live(&peer));
+        assert!(worker.peers[&peer.node].ready);
+        Ok(())
+    })
+    .unwrap();
+
+    advertise(&client, &mut remote, &remote_peer, false, 1);
+    wait_for(|| host.dashboard_peer_sample() == Some((1, Some(1))));
+    let snapshot = collector.snapshot();
+    let status = snapshot
+        .rows
+        .iter()
+        .find(|row| row.kind == "StatusPacket" && row.version == 6)
+        .unwrap();
+    assert_eq!(status.outcomes.get("dispatch_query_error"), Some(&1));
+    assert!(!status.outcomes.contains_key("session_disconnect_requested"));
+    host.stop_and_join();
+}
+
+#[test]
 fn dashboard_records_dispatch_handler_error_and_recovers() {
     let directory = tempfile::tempdir().unwrap();
     let application =

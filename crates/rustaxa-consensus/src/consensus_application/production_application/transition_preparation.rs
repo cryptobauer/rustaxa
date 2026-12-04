@@ -71,10 +71,16 @@ impl std::fmt::Display for ProposalPreparationStale {
 
 impl std::error::Error for ProposalPreparationStale {}
 
-/// Ordered execution evidence from one application owner and read generation.
+/// Ordered execution evidence bound to one application owner and its input sources.
 pub struct CheckedProposalExecution {
     issuer: Arc<()>,
     execution: ValidatedPbftExecution,
+    sources: Box<ProposalExecutionSources>,
+}
+
+struct ProposalExecutionSources {
+    inputs: PbftCandidateInputs,
+    observation: ConcreteLifecycleObservation,
 }
 
 pub enum ProposalExecutionCheck {
@@ -91,6 +97,7 @@ impl ApplicationScopeSource {
         block_rlp: &[u8],
         period: u64,
         admission: bool,
+        services: &crate::consensus_application_runtime::ConsensusRuntimeServices<'_>,
     ) -> Result<bool> {
         let request = proof.execution.request();
         let facts = request.context().facts();
@@ -101,18 +108,65 @@ impl ApplicationScopeSource {
                 && request.snapshot().block_rlp() == block_rlp,
             "PRODUCTION_PROPOSAL_VOTE_BINDING_MISMATCH"
         );
-        Ok(match scope {
-            ApplicationOperationScope::Read(action) if !admission => {
-                std::ptr::eq(action.source, self)
-                    && action.generation == facts.owner_generation
-                    && action.guard.is_current()
+        let expected_generation = match scope {
+            ApplicationOperationScope::Read(action)
+                if !admission && std::ptr::eq(action.source, self) && action.guard.is_current() =>
+            {
+                Some(facts.owner_generation)
             }
-            ApplicationOperationScope::Mutation(source, action) if admission => {
-                std::ptr::eq(*source, self)
-                    && facts.owner_generation.checked_add(1) == Some(action.generation())
+            ApplicationOperationScope::Mutation(source, _)
+                if admission && std::ptr::eq(*source, self) =>
+            {
+                facts.owner_generation.checked_add(1)
             }
-            _ => false,
-        })
+            _ => return Ok(false),
+        };
+        if scope.generation() == expected_generation {
+            return Ok(true);
+        }
+
+        // A write can advance the storage generation without changing execution inputs.
+        // Compare the exact inputs under the current scope before signing or admitting.
+        let observation = match scope {
+            ApplicationOperationScope::Read(action) => {
+                self.concrete_state.observation(&action.guard)?
+            }
+            ApplicationOperationScope::Mutation(_, action) => {
+                self.concrete_state.observation_in_mutation(action)?
+            }
+            ApplicationOperationScope::Historical => unreachable!(),
+        };
+        if observation != proof.sources.observation
+            || read_committed_identity(&self.storage)? != facts.prior
+            || !matches!(
+                services.dag.snapshot_pbft_execution_inputs(block_rlp, limits())?,
+                PbftInputCapture::Ready(inputs) if inputs == proof.sources.inputs
+            )
+        {
+            return Ok(false);
+        }
+        let metadata = PbftBlockMetadata::try_from(SignedPbftBlockRlp::new(block_rlp))?;
+        let hashes: Vec<H256> = Rlp::new(block_rlp).at(6)?.as_list()?;
+        let selected = services
+            .pbft
+            .select_reward_vote_payloads(metadata.period, hashes)?;
+        if !selected.accepted
+            || !selected
+                .selected_records
+                .iter()
+                .map(|record| &record.vote_rlp)
+                .eq(request.snapshot().reward_votes())
+        {
+            return Ok(false);
+        }
+        Ok(matches!(
+            services.final_chain.capture_native_predecessor(
+                facts.period,
+                NativePredecessorLimits { max_retained_source_bytes: NATIVE_SOURCE_LIMIT },
+            )?,
+            NativePredecessorCapture::Ready(native)
+                if native.source_digest() == facts.native_prior_digest
+        ))
     }
 }
 
@@ -206,6 +260,7 @@ impl TransitionPolicy {
 pub struct ApplicationTransitionContext<'a> {
     application: &'a BoundConsensusApplication,
     request: PbftExecutionRequest,
+    proposal_inputs: Option<PbftCandidateInputs>,
     observation: ConcreteLifecycleObservation,
     reward_votes: Vec<RewardCertVoteFact>,
     blocks_per_year: u32,
