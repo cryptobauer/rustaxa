@@ -262,8 +262,8 @@ impl FinalChain {
         self.storage
             .final_chain()
             .prepare_block(FinalChainBlockPublication {
-                dpos_snapshot_rlp: Some(&plan.dpos_snapshot_rlp),
-                account_snapshot_rlp: Some(&plan.account_snapshot_rlp),
+                dpos_snapshot_rlp: plan.dpos_checkpoint(),
+                account_snapshot_rlp: plan.account_checkpoint(),
                 execution_status: Some(status),
                 rewards_stats_update: rewards,
                 log_bloom_index_update: Some(FinalChainLogBloomIndexUpdate {

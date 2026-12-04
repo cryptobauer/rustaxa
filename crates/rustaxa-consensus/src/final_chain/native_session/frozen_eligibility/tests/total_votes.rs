@@ -100,7 +100,8 @@ fn checkpoint_total_keeps_expired_duplicate_list_entries() -> Result<()> {
     scheduler.authorize_joint_startup(3, 0.into())?;
     scheduler.complete_recovery(3)?;
     let basis = scheduler.basis(3, 0.into(), 1.into(), [1; 32])?;
-    let view = FrozenEligibility::from_owner(reader, identity, [1; 32], (3, 1), 0, 1, basis)?;
+    let bound_view = FrozenEligibility::from_owner(reader, identity, [1; 32], (3, 1), 0, 1, basis)?;
+    let view = &bound_view.state;
     let mut policy = EligibilityPolicy {
         period: 5,
         cacti: true,
@@ -116,12 +117,12 @@ fn checkpoint_total_keeps_expired_duplicate_list_entries() -> Result<()> {
     assert_eq!(view.jailed_validators()?, vec![validator, validator]);
     assert_eq!(view.jail_block(validator)?, Some(1));
     assert_eq!(view.jailed_validators()?, vec![validator, validator]);
-    assert!(view.validate_binding([1; 32], 3, 1, 0, 1).is_ok());
-    assert!(view.validate_binding([2; 32], 3, 1, 0, 1).is_err());
-    assert!(view.validate_binding([1; 32], 4, 1, 0, 1).is_err());
-    assert!(view.validate_binding([1; 32], 3, 2, 0, 1).is_err());
-    assert!(view.validate_binding([1; 32], 3, 1, 1, 1).is_err());
-    assert!(view.validate_binding([1; 32], 3, 1, 0, 2).is_err());
+    assert!(bound_view.validate_binding([1; 32], 3, 1, 0, 1).is_ok());
+    assert!(bound_view.validate_binding([2; 32], 3, 1, 0, 1).is_err());
+    assert!(bound_view.validate_binding([1; 32], 4, 1, 0, 1).is_err());
+    assert!(bound_view.validate_binding([1; 32], 3, 2, 0, 1).is_err());
+    assert!(bound_view.validate_binding([1; 32], 3, 1, 1, 1).is_err());
+    assert!(bound_view.validate_binding([1; 32], 3, 1, 0, 2).is_err());
     assert!(view.eligible(validator, &policy)?);
     assert_eq!(view.validator_votes(validator, &policy)?, 5);
     assert_eq!(view.total_votes(&policy)?, 0);
@@ -223,7 +224,7 @@ fn checkpoint_total_keeps_expired_duplicate_list_entries() -> Result<()> {
     };
     let committed = lifecycle.commit_approved(prepared, approval)?;
     assert_eq!(view.jail_block(validator)?, Some(1));
-    drop(view);
+    drop(bound_view);
     let reopened = ConcreteStateLifecycle::open(&path, [7; 32], committed.committed)?;
     let next_reader = Arc::new(reopened.open_retained_checkpoint(committed.committed)?);
     let mut restarted =
@@ -232,7 +233,7 @@ fn checkpoint_total_keeps_expired_duplicate_list_entries() -> Result<()> {
     restarted.complete_recovery(4)?;
     let next_basis = restarted.basis(4, 1.into(), 2.into(), [2; 32])?;
     assert_ne!(basis, next_basis);
-    let next_view = FrozenEligibility::from_owner(
+    let bound_next_view = FrozenEligibility::from_owner(
         next_reader,
         committed.committed,
         [2; 32],
@@ -241,11 +242,20 @@ fn checkpoint_total_keeps_expired_duplicate_list_entries() -> Result<()> {
         2,
         next_basis,
     )?;
+    let next_view = &bound_next_view.state;
     assert_eq!(next_view.jail_block(validator)?, None);
     assert!(next_view.jailed_validators()?.is_empty());
-    assert!(next_view.validate_binding([1; 32], 3, 1, 0, 1).is_err());
-    assert!(next_view.validate_binding([2; 32], 4, 2, 1, 2).is_ok());
-    drop(next_view);
+    assert!(
+        bound_next_view
+            .validate_binding([1; 32], 3, 1, 0, 1)
+            .is_err()
+    );
+    assert!(
+        bound_next_view
+            .validate_binding([2; 32], 4, 2, 1, 2)
+            .is_ok()
+    );
+    drop(bound_next_view);
     drop(reopened);
     std::fs::remove_dir_all(path)?;
     Ok(())

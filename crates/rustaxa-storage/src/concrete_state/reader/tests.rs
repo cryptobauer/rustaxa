@@ -56,6 +56,33 @@ impl Drop for TestDb {
 }
 
 #[test]
+fn dpos_configuration_selects_the_numeric_update_at_or_before_the_query() {
+    let mut db = TestDb::new();
+    let committed = ConcreteStateIdentity {
+        period: 300.into(),
+        state_root: empty_trie_root(),
+    };
+    db.put_descriptor(committed);
+    db.put("8", &[], b"genesis");
+    db.put("8", &[255], b"first");
+    db.put("8", &[1, 0], b"second");
+    db.close();
+    let reader = ConcreteStateReader::open_read_only(&db.path, committed).unwrap();
+    for (height, expected) in [
+        (254, &b"genesis"[..]),
+        (255, b"first"),
+        (256, b"second"),
+        (300, b"second"),
+        (301, b"second"),
+    ] {
+        assert_eq!(
+            reader.dpos_config_rlp_at(height.into()).unwrap().as_deref(),
+            Some(expected)
+        );
+    }
+}
+
+#[test]
 fn owned_snapshot_pins_reads_and_releases_before_the_database() {
     use rocksdb::{WriteBatch, properties::NUM_SNAPSHOTS};
 

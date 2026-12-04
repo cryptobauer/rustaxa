@@ -181,25 +181,32 @@ fn native_predecessor_legacy_and_complete_layout() {
         assert_eq!(value.current.native_raw, raw);
         assert_eq!(
             matches!(
-                value.current.native.validator_row_authority,
+                value.current.checkpoint().unwrap().validator_row_authority,
                 ValidatorRowAuthority::Complete(_)
             ),
             schema == 26
         );
         if schema <= 6 {
-            assert!(!value.current.native.delegation_ledger_history_complete);
+            assert!(
+                !value
+                    .current
+                    .checkpoint()
+                    .unwrap()
+                    .delegation_ledger_history_complete
+            );
         }
         if schema < 22 {
             assert!(
                 !value
                     .current
-                    .native
+                    .checkpoint()
+                    .unwrap()
                     .redelegate_same_validator_history_complete
             );
         }
         if schema < 24 {
             assert_ne!(
-                encode_dpos_snapshot_rlp(&value.current.native).unwrap(),
+                encode_dpos_snapshot_rlp(value.current.checkpoint().unwrap()).unwrap(),
                 raw
             );
         }
@@ -233,7 +240,7 @@ fn native_predecessor_legacy_and_complete_layout() {
         let value = ready(fixture.capture(3, MAX_SOURCE));
         assert_eq!(value.current.native_raw, raw);
         assert_eq!(
-            value.current.native.commission_rewards[&VALIDATOR].to_snapshot_bytes(),
+            value.current.checkpoint().unwrap().commission_rewards[&VALIDATOR].to_snapshot_bytes(),
             scalar
         );
     }
@@ -296,7 +303,7 @@ fn native_predecessor_validation_errors_precede_layout_refusal() {
     install(fixture.storage(), &seed);
     let value = ready(fixture.capture(3, MAX_SOURCE));
     assert_seed(&value, &seed);
-    match &value.current.native.aspen_supply_state {
+    match &value.current.checkpoint().unwrap().aspen_supply_state {
         super::super::super::AspenSupplyState::Migrated {
             total_supply,
             current_yield,

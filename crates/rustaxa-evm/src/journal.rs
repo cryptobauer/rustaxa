@@ -228,6 +228,10 @@ pub struct ExecutionJournal<R> {
     ordinary: BTreeMap<(JournalAddress, ConcreteStorageKey), StorageCell>,
     raw: BTreeMap<(JournalAddress, ConcreteStorageKey), NativeRawOperation>,
     borrowed_memory: crate::borrowed_memory::BorrowedMemory<(JournalAddress, ConcreteStorageKey)>,
+    reported_input: BTreeMap<
+        (JournalAddress, ConcreteStorageKey),
+        (crate::contracts::NativeInvocationId, [u8; 32]),
+    >,
     transient: BTreeMap<(JournalAddress, ConcreteStorageKey), [u8; 32]>,
     logs: Vec<ExecutionLog>,
     native_invocations: Vec<ConsensusNativeObservation>,
@@ -257,6 +261,7 @@ impl<R: ConcreteExecutionRead> ExecutionJournal<R> {
             ordinary: BTreeMap::new(),
             raw: BTreeMap::new(),
             borrowed_memory: Default::default(),
+            reported_input: Default::default(),
             transient: BTreeMap::new(),
             logs: Vec::new(),
             native_invocations: Vec::new(),

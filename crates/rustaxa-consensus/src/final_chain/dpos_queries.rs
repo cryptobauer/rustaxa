@@ -1,8 +1,35 @@
 //! Reads finalized DPoS, VRF, wallet and DAG authorization facts.
 
 use super::*;
+use native_session::frozen_eligibility::{EligibilityPolicy, FinalizedEligibility};
+use rustaxa_types::concrete_state::ConcreteStateRead;
 
 impl FinalChain {
+    pub(super) fn imported_eligibility(
+        &self,
+        requested: FinalChainBlockNumber,
+    ) -> anyhow::Result<Option<(FinalizedEligibility, EligibilityPolicy)>> {
+        self.imported_concrete_reader()?
+            .map(|reader| {
+                FinalizedEligibility::delayed(
+                    reader,
+                    &self.storage,
+                    requested,
+                    &self.rewards_config,
+                )
+            })
+            .transpose()
+    }
+
+    fn imported_current_dpos(
+        &self,
+        requested: FinalChainBlockNumber,
+    ) -> anyhow::Result<Option<FinalizedEligibility>> {
+        self.imported_concrete_reader()?
+            .map(|reader| FinalizedEligibility::at_header(reader, &self.storage, requested))
+            .transpose()
+    }
+
     pub fn vrf_key(&self, address: [u8; 20]) -> Result<Option<[u8; 32]>, anyhow::Error> {
         let latest_block = self.last_block_number_typed()?;
         self.vrf_key_at_block(latest_block, address)
@@ -19,6 +46,9 @@ impl FinalChain {
         block_number: FinalChainBlockNumber,
         address: [u8; 20],
     ) -> Result<Option<[u8; 32]>, anyhow::Error> {
+        if let Some((state, _)) = self.imported_eligibility(block_number)? {
+            return state.vrf_key(address);
+        }
         if let Some(vrf_key) = self.dpos_snapshot(block_number)?.vrf_keys.get(&address) {
             return Ok(Some(*vrf_key));
         }
@@ -56,6 +86,9 @@ impl FinalChain {
         block_number: FinalChainBlockNumber,
         address: [u8; 20],
     ) -> Result<u64, anyhow::Error> {
+        if let Some((state, policy)) = self.imported_eligibility(block_number)? {
+            return state.validator_votes(address, &policy);
+        }
         let snapshot = self.dpos_snapshot(block_number)?;
         Ok(self.dpos_effective_vote_count(&snapshot, block_number, address))
     }
@@ -65,6 +98,9 @@ impl FinalChain {
         &self,
         block_number: FinalChainBlockNumber,
     ) -> Result<u64, anyhow::Error> {
+        if let Some((state, policy)) = self.imported_eligibility(block_number)? {
+            return state.total_votes(&policy);
+        }
         let snapshot = self.dpos_snapshot(block_number)?;
         self.dpos_effective_total_vote_count(&snapshot, block_number)
     }
@@ -123,6 +159,18 @@ impl FinalChain {
             return Ok(Some(Vec::new()));
         }
         let block_number = period.into();
+        if let Some((state, policy)) = self.imported_eligibility(block_number)? {
+            let counts = addresses
+                .iter()
+                .map(|address| {
+                    Ok(DposValidatorVoteCount {
+                        address: *address,
+                        vote_count: state.validator_votes(*address, &policy)?,
+                    })
+                })
+                .collect::<anyhow::Result<_>>()?;
+            return Ok(Some(counts));
+        }
         let snapshot = self.dpos_snapshot(block_number)?;
         let out = addresses
             .iter()
@@ -140,10 +188,21 @@ impl FinalChain {
         block_number: FinalChainBlockNumber,
         address: [u8; 20],
     ) -> Result<bool, anyhow::Error> {
+        if let Some((state, policy)) = self.imported_eligibility(block_number)? {
+            return state.eligible(address, &policy);
+        }
         Ok(self.dpos_eligible_vote_count(block_number, address)? > 0)
     }
 
     pub(super) fn pbft_dpos_facts_available(&self, period: u64) -> Result<bool, anyhow::Error> {
+        if let Some(reader) = self.imported_concrete_reader()? {
+            let policy = EligibilityPolicy::from_retained_config(
+                &reader,
+                period.into(),
+                &self.rewards_config,
+            )?;
+            return Ok(policy.period <= reader.identity().period.as_u64());
+        }
         Ok(period
             <= self
                 .last_block_number_typed()?
@@ -168,6 +227,36 @@ impl FinalChain {
         block_number: FinalChainBlockNumber,
         sender: [u8; 20],
     ) -> Result<DagDposAuthorizationFacts, anyhow::Error> {
+        if let Some((state, policy)) = self.imported_eligibility(block_number)? {
+            let vrf_key = state.vrf_key(sender)?;
+            let Some(key) = vrf_key else {
+                return Ok(DagDposAuthorizationFacts {
+                    vrf_key: None,
+                    vrf_key_found: false,
+                    sender_eligible_vote_count: 0,
+                    vdf_sortition_max_vote_count: 0,
+                    eligibility_status: DAG_VERIFY_DPOS_STATUS_NOT_CHECKED,
+                });
+            };
+            let sender_eligible_vote_count = state.validator_votes(sender, &policy)?;
+            let vdf_sortition_max_vote_count =
+                if block_number < self.dag_vdf_sortition_total_vote_count_until_period {
+                    state.total_votes(&policy)?
+                } else {
+                    self.dag_vdf_sortition_max_vote_count
+                };
+            return Ok(DagDposAuthorizationFacts {
+                vrf_key: Some(key),
+                vrf_key_found: true,
+                sender_eligible_vote_count,
+                vdf_sortition_max_vote_count,
+                eligibility_status: if state.eligible(sender, &policy)? {
+                    DAG_VERIFY_DPOS_STATUS_ELIGIBLE
+                } else {
+                    DAG_VERIFY_DPOS_STATUS_NOT_ELIGIBLE
+                },
+            });
+        }
         let Some(snapshot) = self.dpos_snapshot_optional(block_number)? else {
             let vrf_key = self.genesis_vrf_keys.get(&sender).copied();
             let vrf_key_found = vrf_key.is_some();
@@ -224,6 +313,9 @@ impl FinalChain {
         &self,
         block_number: FinalChainBlockNumber,
     ) -> Result<Vec<DposValidatorStake>, anyhow::Error> {
+        if let Some(state) = self.imported_current_dpos(block_number)? {
+            return state.validator_stakes();
+        }
         Ok(self
             .dpos_snapshot(block_number)?
             .total_stakes
@@ -243,6 +335,9 @@ impl FinalChain {
         &self,
         block_number: FinalChainBlockNumber,
     ) -> Result<Vec<u8>, anyhow::Error> {
+        if let Some(state) = self.imported_current_dpos(block_number)? {
+            return state.total_delegated();
+        }
         Ok(u256_to_big_endian(
             self.dpos_total_amount_delegated_u256(block_number)?,
         ))
@@ -254,6 +349,13 @@ impl FinalChain {
     /// zero. After part two, the value is the persisted yield fraction scaled
     /// by `ASPEN_YIELD_PRECISION`.
     pub fn dpos_yield(&self, block_number: FinalChainBlockNumber) -> Result<u64, anyhow::Error> {
+        if let Some((state, policy)) = self.imported_eligibility(block_number)? {
+            return if self.aspen_part_two_active(policy.period.into()) {
+                state.current_yield()
+            } else {
+                Ok(0)
+            };
+        }
         if !self.aspen_part_two_active(block_number) {
             return Ok(0);
         }
@@ -277,6 +379,9 @@ impl FinalChain {
         if !self.aspen_part_two_active(block_number) {
             return Ok(Vec::new());
         }
+        if let Some(state) = self.imported_current_dpos(block_number)? {
+            return state.total_supply();
+        }
         let snapshot = self.dpos_snapshot_at_finalized_block(block_number)?;
         anyhow::ensure!(
             snapshot.aspen_supply_state.total_supply().is_some(),
@@ -295,6 +400,9 @@ impl FinalChain {
         &self,
         block_number: FinalChainBlockNumber,
     ) -> Result<Vec<DposValidatorVoteCount>, anyhow::Error> {
+        if let Some((state, policy)) = self.imported_eligibility(block_number)? {
+            return state.validator_vote_counts(&policy);
+        }
         let snapshot = self.dpos_snapshot(block_number)?;
         Ok(snapshot
             .vote_counts

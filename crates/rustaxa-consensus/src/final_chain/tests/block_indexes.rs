@@ -139,33 +139,48 @@ fn last_block_number_returns_zero_when_missing() {
 }
 
 #[test]
-fn pbft_final_chain_hash_preserves_delay_and_missing_header_semantics() {
+fn pbft_final_chain_hash_selects_the_delayed_commitment_at_cornus() {
     let path = temp_db_path("pbft-final-chain-hash");
     let storage = Arc::new(Storage::new(Config::new(path.clone())).unwrap());
-    let mut batch = storage.create_write_batch();
-    let block_number = 7u64;
-    let block_hash = [0xFE; 32];
+    let mut chain = new_final_chain(storage.clone(), 0, 0, vec![], vec![]);
+    chain.dpos_delegation_delay = 2;
+    chain.dpos_cornus_period = 10.into();
+    for number in [7u8, 8, 9] {
+        let header = StoredFinalChainBlockHeader {
+            parent_hash: H256::zero(),
+            state_root: H256([number; 32]),
+            transactions_root: empty_trie_root(),
+            receipts_root: empty_trie_root(),
+            log_bloom: FinalChainLogBloom::ZERO,
+            gas_used: 0.into(),
+            total_reward: DposTokenAmount::zero(),
+        };
+        let raw = StoredBlockHeaderRlpOwned::from(&header);
+        storage
+            .final_chain()
+            .write_block_header_with_snapshots(
+                number.into(),
+                H256([number + 0x10; 32]),
+                raw.as_bytes(),
+                empty_receipts_rlp().as_slice(),
+                None,
+                None,
+            )
+            .unwrap();
+    }
+    for (period, expected) in [
+        (0, Some([0; 32])),
+        (2, Some([0; 32])),
+        (3, None),
+        (9, Some([7; 32])),
+        (10, Some([0x18; 32])),
+        (11, Some([0x19; 32])),
+        (12, None),
+    ] {
+        assert_eq!(chain.pbft_final_chain_hash(period).unwrap(), expected);
+    }
 
-    storage
-        .batch_put_raw(
-            &mut batch,
-            Column::FinalChainBlkHashByNumber,
-            &block_number.to_le_bytes(),
-            &block_hash,
-        )
-        .unwrap();
-    storage.commit_write_batch_with_sync(batch, false).unwrap();
-
-    let final_chain = new_final_chain(storage.clone(), 0, 0, vec![], vec![]);
-
-    assert_eq!(final_chain.pbft_final_chain_hash(0).unwrap(), Some([0; 32]));
-    assert_eq!(
-        final_chain.pbft_final_chain_hash(block_number).unwrap(),
-        Some(block_hash)
-    );
-    assert_eq!(final_chain.pbft_final_chain_hash(8).unwrap(), None);
-
-    drop(final_chain);
+    drop(chain);
     drop(storage);
     let _ = std::fs::remove_dir_all(path);
 }

@@ -91,8 +91,6 @@ pub(super) fn candidate(
     vrf: [u8; 64],
     deploy_bridge: bool,
 ) -> Result<PublicationCandidate> {
-    let config =
-        rustaxa_consensus::production_bootstrap::application_bootstrap_from_selected(selected)?;
     let mut transactions = Vec::new();
     for nonce in first_nonce..first_nonce + 3 {
         let request = if deploy_bridge && nonce == 0 {
@@ -104,6 +102,20 @@ pub(super) fn candidate(
                 selected, secret, nonce,
             )?
         };
+        transactions.push(request);
+    }
+    candidate_with_transactions(application, selected, vrf, transactions)
+}
+
+pub(super) fn candidate_with_transactions(
+    application: &ProductionApplication,
+    selected: &rustaxa_config::SelectedProductionConfig,
+    vrf: [u8; 64],
+    transactions: Vec<Vec<u8>>,
+) -> Result<PublicationCandidate> {
+    let config =
+        rustaxa_consensus::production_bootstrap::application_bootstrap_from_selected(selected)?;
+    for request in &transactions {
         let report = application
             .network_client()
             .submit_transaction_from_native_state(request.clone())?;
@@ -112,7 +124,6 @@ pub(super) fn candidate(
             "PUBLICATION_TEST_NORMAL_INGRESS:{}",
             report.message
         );
-        transactions.push(request);
     }
     let period = application
         .query_client()
@@ -177,4 +188,20 @@ pub(super) fn prepare_scheduled(
             )?
             .context("scheduled certificate stale before test publication")
     })
+}
+
+impl ProductionApplication {
+    pub(crate) fn check_stored_proposal_for_vote(
+        &self,
+        current_block: &[u8],
+        candidate: &[u8],
+    ) -> Result<Option<ProposalExecutionCheck>> {
+        let generation = self
+            .inner
+            .application
+            .with_transition_preparation(current_block, |context, _, _| {
+                Ok(context.request().context().facts().owner_generation)
+            })?;
+        ProductionExecutionState::Scheduler(self).check_proposal_transactions(candidate, generation)
+    }
 }

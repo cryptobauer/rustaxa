@@ -3,6 +3,34 @@
 use super::*;
 
 impl FinalChain {
+    pub(crate) fn uses_imported_concrete_state(&self) -> bool {
+        self.imported_state.is_some()
+    }
+
+    pub(crate) fn with_imported_state(
+        mut self,
+        source: rustaxa_storage::ConcreteStateReaderSource,
+    ) -> Result<Self> {
+        self.imported_state = Some(source);
+        self.imported_concrete_reader()?;
+        Ok(self)
+    }
+
+    pub(crate) fn imported_concrete_reader(
+        &self,
+    ) -> Result<Option<rustaxa_storage::ConcreteStateReader>> {
+        let Some(source) = self.imported_state.as_ref() else {
+            return Ok(None);
+        };
+        let head = self.committed_state_descriptor()?;
+        Ok(Some(source.at_committed(
+            rustaxa_types::concrete_state::ConcreteStateIdentity {
+                period: head.period,
+                state_root: head.state_root,
+            },
+        )?))
+    }
+
     /// Derives the concrete-state chain/config identity from the persisted
     /// full-genesis configuration hash.
     ///

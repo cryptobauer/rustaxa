@@ -71,8 +71,11 @@ pub use account::{FinalChainNativeAccount, FinalChainNativeOrdinaryMutation};
 pub use concrete_checkpoint::ConcreteCheckpointNativeStateRead;
 pub use execution_probe::FinalChainNativeExecutionProbe;
 pub use prepared_transition::{
-    FinalChainFinishedNativeTransition, FinalChainPreparedNativeSession,
+    FinalChainCheckpointSimulation, FinalChainFinishedNativeRewards,
+    FinalChainFinishedNativeTransition, FinalChainImportedNativeSimulation,
+    FinalChainPreparedNativeSession,
 };
+pub(in crate::final_chain) use prepared_transition::{TrieCalls, TrieStakeDelta};
 pub use raw::{
     FinalChainNativeRawMutation, FinalChainNativeRawOperation, FinalChainNativeRawValue,
     FinalChainNativeRawValueError,
@@ -300,7 +303,7 @@ impl FinalChainNativeSession<'_> {
                 && self.request_id == Some(view.request_id)
                 && self.reward_scheduler_basis == Some(view.basis)
                 && self.pending_period.as_u64() == view.pending
-                && self.eligibility_period.as_u64() == view.identity.period.as_u64(),
+                && self.eligibility_period.as_u64() == view.state.identity.period.as_u64(),
             "FINAL_CHAIN_DELAYED_SESSION_BINDING_MISMATCH"
         );
         anyhow::ensure!(
@@ -353,30 +356,12 @@ impl FinalChainNativeSession<'_> {
         &self,
         request: &FinalChainNativeRequest,
     ) -> std::result::Result<(), FinalChainNativeSessionError> {
-        if request.period != self.pending_period {
-            return Err(FinalChainNativeSessionError::PeriodMismatch);
-        }
-        if request.id.sequence != self.next_sequence {
-            return Err(FinalChainNativeSessionError::OutOfSequence {
-                expected: self.next_sequence,
-                actual: request.id.sequence,
-            });
-        }
-        if !matches!(
-            request.kind,
-            FinalChainNativeCallKind::Call | FinalChainNativeCallKind::StaticCall
-        ) {
-            return Err(FinalChainNativeSessionError::UnsupportedCallKind);
-        }
-        if self
-            .final_chain
-            .native_contract_kind(request.period, request.contract)
-            .is_none()
-            || request.state_address != request.contract
-        {
-            return Err(FinalChainNativeSessionError::UnsupportedAddress);
-        }
-        Ok(())
+        validate_native_request(
+            &self.final_chain,
+            self.pending_period,
+            self.next_sequence,
+            request,
+        )
     }
 
     fn validator_facts(
@@ -399,6 +384,39 @@ impl FinalChainNativeSession<'_> {
         )
         .map_err(custody::map_kernel_error)
     }
+}
+
+fn validate_native_request(
+    owner: &FinalChain,
+    period: FinalChainBlockNumber,
+    sequence: u64,
+    request: &FinalChainNativeRequest,
+) -> Result<(), FinalChainNativeSessionError> {
+    if request.period != period {
+        return Err(FinalChainNativeSessionError::PeriodMismatch);
+    }
+    if request.id.sequence != sequence {
+        return Err(FinalChainNativeSessionError::OutOfSequence {
+            expected: sequence,
+            actual: request.id.sequence,
+        });
+    }
+    if request.depth == 0
+        && matches!(
+            request.kind,
+            FinalChainNativeCallKind::CallCode | FinalChainNativeCallKind::DelegateCall
+        )
+    {
+        return Err(FinalChainNativeSessionError::UnsupportedCallKind);
+    }
+    if owner
+        .native_contract_kind(request.period, request.contract)
+        .is_none()
+        || !request.has_valid_state_context()
+    {
+        return Err(FinalChainNativeSessionError::UnsupportedAddress);
+    }
+    Ok(())
 }
 
 type ValidatorFacts = (U256, u16, u64, u64, u16);

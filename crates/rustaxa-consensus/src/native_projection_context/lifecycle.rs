@@ -219,6 +219,36 @@ pub(crate) fn fold_lifecycle_raw(
                     next += 1;
                     observed += 1;
                 }
+                FinalChainLifecycleEvent::NativeInputChanged {
+                    sequence,
+                    address,
+                    key,
+                    previous,
+                    value,
+                } => {
+                    let slot = (*address, *key);
+                    let source = pending
+                        .get(&slot)
+                        .and_then(|writes| writes.last_key_value());
+                    let current = known.get(&slot).and_then(|(_, prior)| match prior {
+                        ConcreteRead::Present(bytes) => Some(bytes.as_slice()),
+                        _ => None,
+                    });
+                    ensure!(
+                        active.is_none()
+                            && previous != value
+                            && source.is_some_and(|(last, _)| last == sequence)
+                            && current == Some(previous.as_slice()),
+                        "Native input change has no matching live write"
+                    );
+                    let index = usize::try_from(*sequence)?;
+                    known.insert(
+                        slot,
+                        (Some((tx, index)), ConcreteRead::Present(value.to_vec())),
+                    );
+                    delta.values.insert(slot, value.to_vec());
+                    result.final_values.insert(slot, value.to_vec());
+                }
                 FinalChainLifecycleEvent::TransactionEnd { observations } => {
                     ensure!(
                         active.is_none()

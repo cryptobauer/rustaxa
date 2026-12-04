@@ -274,6 +274,7 @@ impl<R: ConcreteExecutionRead> ExecutionJournal<R> {
             }
         }
 
+        self.record_input_changes();
         self.lifecycle_events
             .push(JournalLifecycleEvent::TransactionEnd {
                 observations: self.native_invocations.len(),

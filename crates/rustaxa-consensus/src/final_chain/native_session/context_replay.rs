@@ -15,7 +15,7 @@ use std::cell::RefCell;
 use std::collections::BTreeSet;
 
 /// Read-only evidence for one invocation or terminal reward phase.
-struct ContextRead<'a> {
+pub(in crate::final_chain) struct ContextRead<'a> {
     accounts: &'a [([u8; 20], FinalChainNativeAccount)],
     raw_reads: &'a [FinalChainNativeRawRead],
     consumed_accounts: RefCell<BTreeSet<[u8; 20]>>,
@@ -23,7 +23,7 @@ struct ContextRead<'a> {
 }
 
 impl<'a> ContextRead<'a> {
-    fn new(
+    pub(in crate::final_chain) fn new(
         accounts: &'a [([u8; 20], FinalChainNativeAccount)],
         raw_reads: &'a [FinalChainNativeRawRead],
     ) -> anyhow::Result<Self> {
@@ -37,7 +37,7 @@ impl<'a> ContextRead<'a> {
     }
 
     /// Rejects unused evidence as well as the missing reads rejected by the port.
-    fn validate_consumed(&self) -> anyhow::Result<()> {
+    pub(in crate::final_chain) fn validate_consumed(&self) -> anyhow::Result<()> {
         anyhow::ensure!(
             self.consumed_accounts.borrow().len() == self.accounts.len()
                 && self.consumed_raw.borrow().len() == self.raw_reads.len(),
@@ -84,6 +84,73 @@ impl FinalChainNativeStateRead for ContextRead<'_> {
     }
 }
 
+pub(super) fn compare_invocation_outcome(
+    context: &FinalChainNativeInvocationContext,
+    invocation: &FinalChainConcreteInvocation,
+    quote: FinalChainNativeGasQuote,
+    outcome: FinalChainNativeInvocationResult,
+) -> anyhow::Result<()> {
+    let (gas_used, output, error, logs, accounts, raw) = match outcome {
+        FinalChainNativeInvocationResult::InsufficientGas { required_gas } => {
+            anyhow::ensure!(
+                required_gas == quote.required_gas,
+                "FINAL_CHAIN_NATIVE_CONTEXT_REQUIRED_GAS_MISMATCH"
+            );
+            (
+                0_u64,
+                Vec::new(),
+                "out of gas".to_owned(),
+                Vec::new(),
+                Vec::new(),
+                Vec::new(),
+            )
+        }
+        FinalChainNativeInvocationResult::Completed(outcome) => {
+            let error = match outcome.status {
+                FinalChainNativeStatus::Success => String::new(),
+                FinalChainNativeStatus::ContractFailure { error } => error,
+            };
+            (
+                outcome.gas_used.as_u64(),
+                outcome.output,
+                error,
+                outcome.logs,
+                outcome.account_mutations,
+                outcome.raw_mutations,
+            )
+        }
+    };
+    anyhow::ensure!(
+        gas_used == invocation.gas_used && output == invocation.output && error == invocation.error,
+        "FINAL_CHAIN_NATIVE_CONTEXT_OUTCOME_MISMATCH"
+    );
+    anyhow::ensure!(
+        logs.len() == invocation.logs.len()
+            && logs.iter().zip(&invocation.logs).all(|(actual, expected)| {
+                actual.address == expected.address
+                    && actual.data == expected.data
+                    && actual
+                        .topics
+                        .iter()
+                        .eq(expected.topics.iter().map(|topic| &topic.topic))
+            }),
+        "FINAL_CHAIN_NATIVE_CONTEXT_LOG_MISMATCH"
+    );
+    anyhow::ensure!(
+        accounts == context.ordinary_mutations && raw == context.raw_mutations,
+        "FINAL_CHAIN_NATIVE_CONTEXT_MUTATION_MISMATCH"
+    );
+    anyhow::ensure!(
+                (invocation.disposition == FINAL_CHAIN_CONCRETE_INVOCATION_NORMAL && error.is_empty())
+                    || (invocation.disposition == FINAL_CHAIN_CONCRETE_INVOCATION_OWN_FRAME_REVERTED
+                        && !error.is_empty())
+                    || (invocation.disposition == crate::concrete_state_projection::FINAL_CHAIN_CONCRETE_INVOCATION_PARENT_FRAME_REVERTED
+                        && error.is_empty()),
+                "FINAL_CHAIN_CONCRETE_INVOCATION_DISPOSITION_ERROR_MISMATCH"
+            );
+    Ok(())
+}
+
 impl FinalChainNativeSession<'_> {
     /// Replays one bound context and compares all original native outcome facts.
     ///
@@ -104,66 +171,7 @@ impl FinalChainNativeSession<'_> {
             );
             let outcome = self.invoke(&context.request, quote, &read)?;
             read.validate_consumed()?;
-            let (gas_used, output, error, logs, accounts, raw) = match outcome {
-                FinalChainNativeInvocationResult::InsufficientGas { required_gas } => {
-                    anyhow::ensure!(
-                        required_gas == quote.required_gas,
-                        "FINAL_CHAIN_NATIVE_CONTEXT_REQUIRED_GAS_MISMATCH"
-                    );
-                    (
-                        0_u64,
-                        Vec::new(),
-                        "out of gas".to_owned(),
-                        Vec::new(),
-                        Vec::new(),
-                        Vec::new(),
-                    )
-                }
-                FinalChainNativeInvocationResult::Completed(outcome) => {
-                    let error = match outcome.status {
-                        FinalChainNativeStatus::Success => String::new(),
-                        FinalChainNativeStatus::ContractFailure { error } => error,
-                    };
-                    (
-                        outcome.gas_used.as_u64(),
-                        outcome.output,
-                        error,
-                        outcome.logs,
-                        outcome.account_mutations,
-                        outcome.raw_mutations,
-                    )
-                }
-            };
-            anyhow::ensure!(
-                gas_used == invocation.gas_used
-                    && output == invocation.output
-                    && error == invocation.error,
-                "FINAL_CHAIN_NATIVE_CONTEXT_OUTCOME_MISMATCH"
-            );
-            anyhow::ensure!(
-                logs.len() == invocation.logs.len()
-                    && logs.iter().zip(&invocation.logs).all(|(actual, expected)| {
-                        actual.address == expected.address
-                            && actual.data == expected.data
-                            && actual
-                                .topics
-                                .iter()
-                                .eq(expected.topics.iter().map(|topic| &topic.topic))
-                    }),
-                "FINAL_CHAIN_NATIVE_CONTEXT_LOG_MISMATCH"
-            );
-            anyhow::ensure!(
-                accounts == context.ordinary_mutations && raw == context.raw_mutations,
-                "FINAL_CHAIN_NATIVE_CONTEXT_MUTATION_MISMATCH"
-            );
-            anyhow::ensure!(
-                (invocation.disposition == FINAL_CHAIN_CONCRETE_INVOCATION_NORMAL && error.is_empty())
-                    || (invocation.disposition == FINAL_CHAIN_CONCRETE_INVOCATION_OWN_FRAME_REVERTED
-                        && !error.is_empty())
-                    || (invocation.disposition == crate::concrete_state_projection::FINAL_CHAIN_CONCRETE_INVOCATION_PARENT_FRAME_REVERTED
-                        && error.is_empty()),
-                "FINAL_CHAIN_CONCRETE_INVOCATION_DISPOSITION_ERROR_MISMATCH"
-            );
+            compare_invocation_outcome(context, invocation, quote, outcome)?;
             Ok(())
         })();
         if result.is_err() {

@@ -24,6 +24,14 @@ pub enum JournalLifecycleEvent {
     NativeObserved {
         id: crate::contracts::NativeInvocationId,
     },
+    /// A retained 32-byte storage value changed in the calling frame.
+    NativeInputChanged {
+        source: crate::contracts::NativeInvocationId,
+        address: JournalAddress,
+        key: rustaxa_types::concrete_state::ConcreteStorageKey,
+        previous: [u8; 32],
+        value: [u8; 32],
+    },
     /// All frame checkpoints were closed at transaction settlement.
     TransactionEnd { observations: usize },
     /// Creation was undone and its raw overlay was cleared.
@@ -98,6 +106,21 @@ impl JournalLifecycleReceipt {
                         return Err(JournalError::InvalidLifecycleReceipt);
                     }
                     frames.insert(ordinal, *parent);
+                }
+                JournalLifecycleEvent::NativeInputChanged {
+                    source,
+                    previous,
+                    value,
+                    ..
+                } => {
+                    if active.is_some()
+                        || previous == value
+                        || observations[..seen]
+                            .binary_search_by_key(source, |call| call.invocation.id)
+                            .is_err()
+                    {
+                        return Err(JournalError::InvalidLifecycleReceipt);
+                    }
                 }
                 JournalLifecycleEvent::AccountCreated {
                     address,
@@ -192,6 +215,7 @@ impl<R: ConcreteExecutionRead> ExecutionJournal<R> {
     /// Retains one validated native fact before its caller settles the frame.
     /// Only the consensus adapter can append; stateless helpers have no access.
     pub(crate) fn begin_native_invocation(&mut self, id: crate::contracts::NativeInvocationId) {
+        self.record_input_changes();
         self.lifecycle_events
             .push(JournalLifecycleEvent::NativeStarted { id });
     }

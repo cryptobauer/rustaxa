@@ -33,15 +33,12 @@ impl FinalChainNativeSession<'_> {
             .reward_cleanup_visible_snapshot(parent.into(), snapshot, self.reward_scheduler_basis)
             .map_err(|error| FinalChainNativeSessionError::Domain(error.to_string()))?;
         let visible = batched_parent.as_ref().unwrap_or(snapshot);
-        let scheduled = self.reward_scheduler_basis.map(|basis| {
-            basis.plan_cleanup(
-                &visible.slashing_jailed_validators,
-                &visible.slashing_jail_blocks,
-            )
-        });
-        if let Some(plan) = &scheduled {
-            if !plan.ran {
-                return Ok((false, Some(plan.successor)));
+        if let Some(basis) = self.reward_scheduler_basis {
+            if basis.skips_before_current() || visible.slashing_jailed_validators.is_empty() {
+                return Ok((
+                    false,
+                    Some(basis.plan_cleanup(&[], &Default::default()).successor),
+                ));
             }
         } else {
             if snapshot.slashing_jailed_validators.is_empty() {
@@ -62,45 +59,51 @@ impl FinalChainNativeSession<'_> {
         let actual = trace.current(SLASHING_CONTRACT_ADDRESS, key)?;
         if batched_parent.is_none()
             && matches!(actual, ConcreteRead::Absent)
-            && scheduled.is_some()
+            && let Some(basis) = self.reward_scheduler_basis
             && !trace.account(SLASHING_CONTRACT_ADDRESS)?.exists
         {
-            let basis = self
-                .reward_scheduler_basis
-                .expect("scheduled cleanup has a basis");
             let empty = basis.plan_cleanup(&[], &Default::default());
             debug_assert!(!empty.ran);
             return Ok((false, Some(empty.successor)));
         }
         validate_raw_value(&actual, &before, "slashing jailed validators")?;
-        let mut expires = false;
-        for validator in &snapshot.slashing_jailed_validators {
-            let jail_key = ConcreteStorageKey(concrete_storage_key(&[&[0], validator]));
-            let jail_block = snapshot.slashing_jail_blocks.get(validator).copied();
-            let expected = jail_block.map(concrete_rlp_u64).unwrap_or_default();
-            validate_raw_value(
-                &trace.expectation(SLASHING_CONTRACT_ADDRESS, jail_key)?,
-                &expected,
-                "slashing validator jail block",
-            )?;
-            expires |= jail_block
-                .map(|block| block <= self.pending_period.as_u64())
-                .unwrap_or(true);
+        let ConcreteRead::Present(bytes) = actual else {
+            return Err(raw_integrity("slashing jailed validators", "missing list"));
+        };
+        let jail = JailRows::read(&bytes, trace)?;
+        for validator in &jail.validators {
+            if jail.blocks.get(validator) != snapshot.slashing_jail_blocks.get(validator) {
+                return Err(FinalChainNativeSessionError::RawIntegrity(
+                    "slashing validator jail block raw/domain facts disagree".into(),
+                ));
+            }
         }
-        if scheduled.is_none() && !expires {
-            return Err(FinalChainNativeSessionError::RewardsScopeUnsupported);
-        }
-        if let Some(plan) = &scheduled {
-            snapshot.slashing_jailed_validators = plan.retained_validators.clone();
+        let successor = if let Some(basis) = self.reward_scheduler_basis {
+            let plan = basis.plan_cleanup(&jail.validators, &jail.blocks);
+            snapshot.slashing_jailed_validators = plan.retained_validators;
+            Some(plan.successor)
         } else {
-            cleanup_slashing_jailed_validators(snapshot, self.pending_period);
-        }
+            let retained = jail
+                .validators
+                .iter()
+                .copied()
+                .filter(|validator| {
+                    jail.blocks.get(validator).copied().unwrap_or_default()
+                        > self.pending_period.as_u64()
+                })
+                .collect::<Vec<_>>();
+            if retained.len() == jail.validators.len() {
+                return Err(FinalChainNativeSessionError::RewardsScopeUnsupported);
+            }
+            snapshot.slashing_jailed_validators = retained;
+            None
+        };
         trace.put(
             SLASHING_CONTRACT_ADDRESS,
             key,
             encode_slashing_jailed_list(snapshot),
         )?;
-        Ok((true, scheduled.map(|plan| plan.successor)))
+        Ok((true, successor))
     }
 
     /// Rejects newly staged slashing rows until their same-period Go visibility
@@ -140,6 +143,70 @@ impl FinalChainNativeSession<'_> {
         Ok(())
     }
 }
+/// Slashing cleanup needs only the iterable list and its members' expiry slots.
+struct JailRows {
+    validators: Vec<[u8; 20]>,
+    blocks: BTreeMap<[u8; 20], u64>,
+}
+
+impl JailRows {
+    fn read(
+        bytes: &[u8],
+        trace: &mut FinalChainNativeRawTrace<'_>,
+    ) -> Result<Self, FinalChainNativeSessionError> {
+        let list = exact_rlp(bytes, "slashing jailed validators")?;
+        let validators = list
+            .as_list::<ethereum_types::H160>()
+            .map_err(|error| raw_integrity("slashing jailed validators", error))?
+            .into_iter()
+            .map(|address| address.0)
+            .collect::<Vec<_>>();
+        if encode_jailed_validators(&validators) != bytes {
+            return Err(raw_integrity(
+                "slashing jailed validators",
+                "invalid list encoding",
+            ));
+        }
+        let mut blocks = BTreeMap::new();
+        for validator in &validators {
+            let key = ConcreteStorageKey(concrete_storage_key(&[&[0], validator]));
+            if let ConcreteRead::Present(bytes) =
+                trace.expectation(SLASHING_CONTRACT_ADDRESS, key)?
+                && !bytes.is_empty()
+            {
+                let block = exact_rlp(&bytes, "slashing validator jail block")?
+                    .as_val::<u64>()
+                    .map_err(|error| raw_integrity("slashing validator jail block", error))?;
+                blocks.insert(*validator, block);
+            }
+        }
+        Ok(Self { validators, blocks })
+    }
+}
+
+pub(super) fn stage_trie_cleanup(
+    basis: reward_scheduler::FinalChainRewardSchedulerBasis,
+    trace: &mut FinalChainNativeRawTrace<'_>,
+) -> Result<FinalChainPreparedRewardSchedulerSuccessor, FinalChainNativeSessionError> {
+    if basis.skips_before_current() {
+        return Ok(basis.plan_cleanup(&[], &BTreeMap::new()).successor);
+    }
+    let key = ConcreteStorageKey(slashing_jailed_validators_key());
+    let rows = match trace.current(SLASHING_CONTRACT_ADDRESS, key)? {
+        ConcreteRead::Present(bytes) if !bytes.is_empty() => JailRows::read(&bytes, trace)?,
+        _ => return Ok(basis.plan_cleanup(&[], &BTreeMap::new()).successor),
+    };
+    let plan = basis.plan_cleanup(&rows.validators, &rows.blocks);
+    if plan.ran {
+        trace.put(
+            SLASHING_CONTRACT_ADDRESS,
+            key,
+            encode_jailed_validators(&plan.retained_validators),
+        )?;
+    }
+    Ok(plan.successor)
+}
+
 pub(super) fn slashing_jailed_validators_key() -> [u8; 32] {
     let mut key = [0_u8; 32];
     key[31] = 2;
@@ -147,8 +214,12 @@ pub(super) fn slashing_jailed_validators_key() -> [u8; 32] {
 }
 
 pub(super) fn encode_slashing_jailed_list(snapshot: &DposSnapshot) -> Vec<u8> {
-    let mut list = rlp::RlpStream::new_list(snapshot.slashing_jailed_validators.len());
-    for validator in &snapshot.slashing_jailed_validators {
+    encode_jailed_validators(&snapshot.slashing_jailed_validators)
+}
+
+fn encode_jailed_validators(validators: &[[u8; 20]]) -> Vec<u8> {
+    let mut list = rlp::RlpStream::new_list(validators.len());
+    for validator in validators {
         list.append(&validator.as_slice());
     }
     list.out().to_vec()

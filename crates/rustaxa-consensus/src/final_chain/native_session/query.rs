@@ -56,62 +56,12 @@ impl FinalChainNativeSession<'_> {
             let view = self.delayed_physical.as_ref().ok_or_else(|| {
                 FinalChainNativeSessionError::Domain("FINAL_CHAIN_DELAYED_VIEW_REQUIRED".into())
             })?;
-            let period = self.eligibility_period;
-            let policy = super::frozen_eligibility::EligibilityPolicy {
-                period: period.as_u64(),
-                cacti: self.final_chain.cacti_active(period),
-                magnolia: self.final_chain.magnolia_active(period),
-                aspen: period >= self.final_chain.rewards_config.aspen_part_one_period,
-                threshold: self
-                    .final_chain
-                    .dpos_eligibility_balance_threshold
-                    .as_u256(),
-                step: self
-                    .final_chain
-                    .dpos_vote_eligibility_balance_step
-                    .as_u256(),
-                maximum: self.final_chain.dpos_validator_maximum_stake.as_u256(),
-            };
-            let output = match transaction {
-                DposTransaction::IsValidatorEligible(Ok(validator)) => Some(
-                    abi_word_from_bool(
-                        view.eligible(validator, &policy)
-                            .map_err(|e| FinalChainNativeSessionError::Domain(e.to_string()))?,
-                    )
-                    .to_vec(),
-                ),
-                DposTransaction::GetValidatorEligibleVotesCount(Ok(validator)) => Some(
-                    abi_word_from_u64(
-                        view.validator_votes(validator, &policy)
-                            .map_err(|e| FinalChainNativeSessionError::Domain(e.to_string()))?,
-                    )
-                    .to_vec(),
-                ),
-                DposTransaction::GetTotalEligibleVotesCount => Some(
-                    abi_word_from_u64(
-                        view.total_votes(&policy)
-                            .map_err(|e| FinalChainNativeSessionError::Domain(e.to_string()))?,
-                    )
-                    .to_vec(),
-                ),
-                _ => None,
-            };
-            return Ok(FinalChainNativeInvocationResult::Completed(
-                FinalChainNativeOutcome {
-                    status: if output.is_some() {
-                        FinalChainNativeStatus::Success
-                    } else {
-                        FinalChainNativeStatus::ContractFailure {
-                            error: diagnostic.unwrap_or_default(),
-                        }
-                    },
-                    gas_used: quote.required_gas,
-                    output: output.unwrap_or_default(),
-                    account_mutations: Vec::new(),
-                    raw_mutations: Vec::new(),
-                    logs: Vec::new(),
-                },
-            ));
+            return delayed_eligibility_result(
+                &self.final_chain.eligibility_policy(self.eligibility_period),
+                &view.state,
+                &transaction,
+                quote,
+            );
         }
         if self.origin == NativeSessionOrigin::CurrentHistoricalTrace
             && matches!(
@@ -183,7 +133,41 @@ impl FinalChainNativeSession<'_> {
     }
 }
 
-fn query_failure_diagnostic(transaction: &DposTransaction, abi_data_len: usize) -> Option<String> {
+pub(super) fn delayed_eligibility_result(
+    policy: &frozen_eligibility::EligibilityPolicy,
+    view: &frozen_eligibility::FinalizedEligibility,
+    transaction: &DposTransaction,
+    quote: FinalChainNativeGasQuote,
+) -> Result<FinalChainNativeInvocationResult, FinalChainNativeSessionError> {
+    let output = match transaction {
+        DposTransaction::IsValidatorEligible(Ok(validator)) => {
+            view.eligible(*validator, policy).map(abi_word_from_bool)
+        }
+        DposTransaction::GetValidatorEligibleVotesCount(Ok(validator)) => view
+            .validator_votes(*validator, policy)
+            .map(abi_word_from_u64),
+        DposTransaction::GetTotalEligibleVotesCount => {
+            view.total_votes(policy).map(abi_word_from_u64)
+        }
+        _ => return Err(FinalChainNativeSessionError::UnsupportedOperation),
+    }
+    .map_err(|e| FinalChainNativeSessionError::Domain(e.to_string()))?;
+    Ok(FinalChainNativeInvocationResult::Completed(
+        FinalChainNativeOutcome {
+            status: FinalChainNativeStatus::Success,
+            gas_used: quote.required_gas,
+            output: output.to_vec(),
+            account_mutations: Vec::new(),
+            raw_mutations: Vec::new(),
+            logs: Vec::new(),
+        },
+    ))
+}
+
+pub(super) fn query_failure_diagnostic(
+    transaction: &DposTransaction,
+    abi_data_len: usize,
+) -> Option<String> {
     match transaction {
         DposTransaction::IsValidatorEligible(Err(_))
         | DposTransaction::GetValidatorEligibleVotesCount(Err(_))

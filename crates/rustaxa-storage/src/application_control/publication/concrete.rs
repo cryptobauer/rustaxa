@@ -170,6 +170,47 @@ impl ApplicationConcreteState {
     }
 }
 
+impl CertifiedPublicationIntent {
+    fn check_recovery_state(&self, observed: &crate::ConcreteLifecycleObservation) -> Result<bool> {
+        // Opening the lifecycle verifies the stored catalog against the exact
+        // canonical provenance. Legacy intents also carry both original images.
+        let is_prior = observed.provenance_rlp == encode_concrete_state_provenance(&self.prior)
+            && self
+                .legacy_catalogs
+                .as_ref()
+                .is_none_or(|(prior, _)| prior == &observed.catalog_rlp);
+        let is_next = observed.provenance_rlp == self.provenance
+            && self
+                .legacy_catalogs
+                .as_ref()
+                .is_none_or(|(_, next)| next == &observed.catalog_rlp)
+            && observed.pending_marker_rlp.is_empty();
+        ensure!(is_prior || is_next, "CERTIFIED_RECOVERY_CONCRETE_CONFLICT");
+        ensure!(
+            observed.pending_marker_rlp.is_empty() || observed.pending_marker_rlp == self.marker,
+            "CERTIFIED_RECOVERY_MARKER_CONFLICT"
+        );
+        Ok(is_next)
+    }
+
+    /// Pins certificate checks to the prior FinalChain head when concrete commit
+    /// already advanced or its matching pending marker is still present.
+    pub fn recovery_reader_source(
+        &self,
+        lifecycle: &ConcreteStateLifecycle,
+    ) -> Result<crate::ConcreteStateReaderSource> {
+        let observed = lifecycle.observation()?;
+        self.check_recovery_state(&observed)?;
+        let pending =
+            (!observed.pending_marker_rlp.is_empty()).then_some(observed.pending_marker_rlp);
+        Ok(lifecycle.reader_source().for_recovery(
+            self.prior_committed(),
+            observed.committed,
+            pending,
+        ))
+    }
+}
+
 impl ApplicationOwner {
     /// Resolves an exact durable intent before clients exist. The application
     /// must independently qualify its certificate, configuration and schedule.
@@ -194,24 +235,7 @@ impl ApplicationOwner {
             "CERTIFIED_RECOVERY_INTENT_CHANGED"
         );
         let observed = lifecycle.observation()?;
-        // Opening the lifecycle verifies the stored catalog against the exact
-        // canonical provenance. Legacy intents also carry both original images.
-        let is_prior = observed.provenance_rlp == encode_concrete_state_provenance(&intent.prior)
-            && intent
-                .legacy_catalogs
-                .as_ref()
-                .is_none_or(|(prior, _)| prior == &observed.catalog_rlp);
-        let is_next = observed.provenance_rlp == intent.provenance
-            && intent
-                .legacy_catalogs
-                .as_ref()
-                .is_none_or(|(_, next)| next == &observed.catalog_rlp)
-            && observed.pending_marker_rlp.is_empty();
-        ensure!(is_prior || is_next, "CERTIFIED_RECOVERY_CONCRETE_CONFLICT");
-        ensure!(
-            observed.pending_marker_rlp.is_empty() || observed.pending_marker_rlp == intent.marker,
-            "CERTIFIED_RECOVERY_MARKER_CONFLICT"
-        );
+        let is_next = intent.check_recovery_state(&observed)?;
         let mut batch = if is_next {
             intent.primary.batch(&self.storage)?
         } else {
@@ -222,7 +246,7 @@ impl ApplicationOwner {
             .batch_delete_raw(&mut batch, Column::Status, PBFT_CERTIFIED_INTENT_KEY)?;
         let mut effects = read.begin_owned_effects()?;
         let result = (|| {
-            if is_prior && !observed.pending_marker_rlp.is_empty() {
+            if !is_next && !observed.pending_marker_rlp.is_empty() {
                 effects.note_write_attempt();
                 lifecycle.discard_execution(&intent.marker)?;
             }

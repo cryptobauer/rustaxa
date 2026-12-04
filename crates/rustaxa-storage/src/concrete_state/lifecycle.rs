@@ -37,13 +37,23 @@ use super::writer::{
 pub(super) const PROVENANCE_KEY: &[u8] = b"rustaxa_concrete_state_provenance_v1";
 pub(super) const PENDING_KEY: &[u8] = b"rustaxa_concrete_execution_pending_v1";
 pub(super) const CATALOG_KEY: &[u8] = b"rustaxa_concrete_storage_catalog_v1";
+const IMPORT_ANCHOR_KEY: &[u8] = b"rustaxa_taraxa_import_anchor_v1";
+const IMPORT_CATALOG_KEY: &[u8] = b"rustaxa_taraxa_import_storage_catalog_v1";
 const DESCRIPTOR_KEY: &[u8] = b"last_committed_descriptor";
+
+/// Durable records available when an existing concrete store is opened for startup.
+pub enum ConcreteStoreState {
+    Taraxa(ConcreteStateIdentity),
+    Rustaxa(Box<ConcreteLifecycleObservation>),
+}
 
 /// Exact concrete database facts observed before or after one lifecycle step.
 /// Bytes are preserved so FinalChain recovery can compare the StateAPI marker
 /// and provenance authored for its pending publication.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ConcreteLifecycleObservation {
+    /// First Taraxa head owned by this lifecycle. Its catalog tracks subsequent native writes.
+    pub imported_anchor: Option<ConcreteStateIdentity>,
     pub identity: FinalChainConcreteIdentity,
     pub committed: ConcreteStateIdentity,
     pub generation: u64,
@@ -183,6 +193,7 @@ impl ConcreteObserverPhaseOutput {
 /// Isolated ordered preparation borrowed from one clean lifecycle.
 /// No phase changes the live writer sequence or the durable execution marker.
 pub struct ConcreteTransitionBuilder<'owner> {
+    imported: bool,
     owner: &'owner ConcreteStateWriter,
     writer: super::writer::ConcreteTransitionWriter,
     provenance: FinalChainConcreteStateProvenance,
@@ -252,6 +263,7 @@ fn transition_phase_output(prepared: &PreparedConcreteState) -> ConcreteObserver
 /// prepared rows remain private so callers cannot bypass marker/provenance
 /// validation on the atomic commit path.
 pub struct ConcreteStateLifecycle {
+    imported_anchor: Option<ConcreteStateIdentity>,
     writer: ConcreteStateWriter,
     provenance: FinalChainConcreteStateProvenance,
     provenance_rlp: Vec<u8>,
@@ -266,6 +278,7 @@ pub struct ConcreteStateLifecycle {
 }
 
 struct LoadedLifecycle {
+    imported_anchor: Option<ConcreteStateIdentity>,
     provenance: FinalChainConcreteStateProvenance,
     provenance_rlp: Vec<u8>,
     catalog: Vec<ConcreteStorageSlot>,
@@ -275,6 +288,9 @@ struct LoadedLifecycle {
     committed: ConcreteStateIdentity,
 }
 
+mod adoption;
+#[cfg(feature = "synthetic-fixtures")]
+pub(super) use adoption::is_unmanaged;
 mod commit;
 mod open;
 mod preparation;
@@ -287,6 +303,7 @@ impl ConcreteStateLifecycle {
     pub fn observation(&self) -> Result<ConcreteLifecycleObservation, ConcreteReadError> {
         self.ensure_usable()?;
         Ok(ConcreteLifecycleObservation {
+            imported_anchor: self.imported_anchor,
             identity: self.provenance.identity,
             committed: concrete_identity(self.provenance.committed_state),
             generation: self.provenance.generation,
@@ -294,6 +311,11 @@ impl ConcreteStateLifecycle {
             catalog_rlp: self.catalog_rlp.clone(),
             pending_marker_rlp: self.pending_rlp.clone(),
         })
+    }
+
+    /// Creates a source for reads pinned to this database and a FinalChain descriptor.
+    pub fn reader_source(&self) -> super::reader::ConcreteStateReaderSource {
+        super::reader::ConcreteStateReaderSource::new(self.writer.db.clone())
     }
 
     /// Borrows the immutable prior-generation read port over this same RocksDB
@@ -346,7 +368,10 @@ impl ConcreteStateLifecycle {
         // These exact bytes have already passed the lifecycle checks at open or commit.
         for (key, expected) in [
             (PROVENANCE_KEY, Some(self.provenance_rlp.as_slice())),
-            (CATALOG_KEY, Some(self.catalog_rlp.as_slice())),
+            (
+                adoption::catalog_key(self.imported_anchor),
+                Some(self.catalog_rlp.as_slice()),
+            ),
             (PENDING_KEY, pending),
         ] {
             if snapshot.get_pinned(key).map_err(io)?.as_deref() != expected {

@@ -98,14 +98,12 @@ impl FinalChain {
         })
     }
 
-    pub(super) fn apply_physical_eligibility_read(
+    pub(super) fn eligibility_policy(
         &self,
-        view: &crate::native_session::frozen_eligibility::FrozenEligibility,
         period: FinalChainBlockNumber,
-        transaction: DposTransaction,
-    ) -> Result<DposApplyOutcome, anyhow::Error> {
+    ) -> crate::native_session::frozen_eligibility::EligibilityPolicy {
         use crate::native_session::frozen_eligibility::EligibilityPolicy;
-        let policy = EligibilityPolicy {
+        EligibilityPolicy {
             period: period.as_u64(),
             cacti: self.cacti_active(period),
             magnolia: self.magnolia_active(period),
@@ -113,20 +111,29 @@ impl FinalChain {
             threshold: self.dpos_eligibility_balance_threshold.as_u256(),
             step: self.dpos_vote_eligibility_balance_step.as_u256(),
             maximum: self.dpos_validator_maximum_stake.as_u256(),
-        };
+        }
+    }
+
+    pub(super) fn apply_physical_eligibility_read(
+        &self,
+        view: &crate::native_session::frozen_eligibility::FrozenEligibility,
+        period: FinalChainBlockNumber,
+        transaction: DposTransaction,
+    ) -> Result<DposApplyOutcome, anyhow::Error> {
+        let policy = self.eligibility_policy(period);
         Ok(match transaction {
             DposTransaction::IsValidatorEligible(Ok(validator)) => {
                 DposApplyOutcome::success_with_return(
-                    abi_word_from_bool(view.eligible(validator, &policy)?).to_vec(),
+                    abi_word_from_bool(view.state.eligible(validator, &policy)?).to_vec(),
                 )
             }
             DposTransaction::GetValidatorEligibleVotesCount(Ok(validator)) => {
                 DposApplyOutcome::success_with_return(
-                    abi_word_from_u64(view.validator_votes(validator, &policy)?).to_vec(),
+                    abi_word_from_u64(view.state.validator_votes(validator, &policy)?).to_vec(),
                 )
             }
             DposTransaction::GetTotalEligibleVotesCount => DposApplyOutcome::success_with_return(
-                abi_word_from_u64(view.total_votes(&policy)?).to_vec(),
+                abi_word_from_u64(view.state.total_votes(&policy)?).to_vec(),
             ),
             DposTransaction::IsValidatorEligible(Err(_))
             | DposTransaction::GetValidatorEligibleVotesCount(Err(_)) => {

@@ -32,11 +32,7 @@ impl BoundConsensusApplication {
             StatusField::DbMinorVersion,
             u64::from(bootstrap.schema_minor),
         )?;
-        exact_status(
-            storage,
-            StatusField::FinalChainRootPolicy,
-            FINAL_CHAIN_CONCRETE_ROOT_POLICY_V1,
-        )?;
+        bootstrap::concrete_root_policy_present(storage).context("PRODUCTION_STATUS_MISMATCH")?;
         ensure!(
             storage
                 .final_chain()
@@ -69,6 +65,12 @@ impl BoundConsensusApplication {
             input.rewards.clone(),
             bootstrap.consensus.pbft.ficus_activation_period.into(),
         )?;
+        let observed = concrete.observation()?;
+        let final_chain = if observed.imported_anchor.is_some() {
+            final_chain.with_imported_state(intent.recovery_reader_source(concrete)?)?
+        } else {
+            final_chain
+        };
         let configuration = crate::ExecutionConfiguration::capture(
             storage,
             bootstrap.storage_genesis_hash,
@@ -105,7 +107,6 @@ impl BoundConsensusApplication {
                 && link.prev_block_hash == head.last_pbft_block_hash,
             "PRODUCTION_RECOVERY_HEAD_LINEAGE"
         );
-        let observed = concrete.observation()?;
         ensure!(
             observed.identity == intent.prior_database_identity()
                 && observed.identity.chain_id

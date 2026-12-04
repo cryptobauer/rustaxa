@@ -60,6 +60,10 @@ impl<K: Ord> BorrowedMemory<K> {
         self.bindings.remove(key);
     }
 
+    pub(crate) fn retain(&mut self, keep: impl Fn(&K) -> bool) {
+        self.bindings.retain(|key, _| keep(key));
+    }
+
     pub(crate) fn value(&self, key: &K) -> Option<&[u8]> {
         self.bindings
             .get(key)

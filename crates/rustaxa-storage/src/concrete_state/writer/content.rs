@@ -40,37 +40,47 @@ impl ConcreteStateWriter {
         self,
         prepared: PreparedConcreteState,
     ) -> Result<(), ConcreteReadError> {
-        use super::super::lifecycle::{CATALOG_KEY, PENDING_KEY, PROVENANCE_KEY};
-        for key in [PROVENANCE_KEY, CATALOG_KEY, PENDING_KEY] {
-            if self.db.get(key).map_err(io)?.is_some() {
-                return Err(corrupt("a reference fixture cannot commit lifecycle state"));
-            }
+        if !super::super::lifecycle::is_unmanaged(&self.db)? {
+            return Err(corrupt("a reference fixture cannot commit lifecycle state"));
         }
-        // Older fixture writers could leave future rows under unrelated key prefixes.
-        // A retry must not publish those rows by advancing the descriptor.
-        for column in ["3", "5"] {
-            let handle = self
-                .db
-                .cf_handle(column)
-                .ok_or_else(|| corrupt("fixture version column is missing"))?;
-            for entry in self.db.iterator_cf(&handle, IteratorMode::Start) {
-                let (key, _) = entry.map_err(io)?;
-                if key.len() != 40 {
-                    return Err(corrupt("fixture contains an invalid version key"));
-                }
-                if key[32..] > self.prior.period.as_u64().to_be_bytes()[..] {
-                    return Err(corrupt(
-                        "fixture contains unpublished version rows; restore the fixture before retry",
-                    ));
-                }
-            }
-        }
+        self.check_published_versions()?;
         let mut batch = WriteBatch::default();
         self.append_prepared_contents(&prepared, &mut batch, false)?;
         batch.put(DESCRIPTOR_KEY, encode_descriptor(prepared.next));
         let mut options = rocksdb::WriteOptions::default();
         options.set_sync(true);
         self.db.write_opt(batch, &options).map_err(io)
+    }
+
+    /// An upstream or interrupted fixture writer can leave an unrelated future
+    /// version that becomes visible when Rustaxa advances the descriptor.
+    pub(in crate::concrete_state) fn check_published_versions(
+        &self,
+    ) -> Result<(), ConcreteReadError> {
+        let head = self.prior.period.as_u64().to_be_bytes();
+        for column in ["3", "5"] {
+            let cf = self
+                .db
+                .cf_handle(column)
+                .ok_or_else(|| corrupt("missing version column"))?;
+            let mut options = rocksdb::ReadOptions::default();
+            options.fill_cache(false);
+            let mut rows = self.db.raw_iterator_cf_opt(&cf, options);
+            rows.seek_to_first();
+            while let Some(key) = rows.key() {
+                if key.len() != 40 {
+                    return Err(corrupt("invalid concrete version key"));
+                }
+                if key[32..] > head[..] {
+                    return Err(corrupt(
+                        "concrete database contains unpublished version rows",
+                    ));
+                }
+                rows.next();
+            }
+            rows.status().map_err(io)?;
+        }
+        Ok(())
     }
 
     pub(in crate::concrete_state) fn append_prepared_contents(

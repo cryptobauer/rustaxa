@@ -212,7 +212,7 @@ pub struct ApplicationTransitionContext<'a> {
     verified_certificate_context: Option<Vec<u8>>,
     scheduler_selected: bool,
     synced: Option<ScheduledSyncedCertificate>,
-    bridge_simulation: Option<crate::native_session::FinalChainNativeSimulation<'a>>,
+    bridge_simulation: Option<crate::native_session::FinalChainCheckpointSimulation<'a>>,
     readers: Arc<rustaxa_storage::ConcreteCheckpointReaders>,
 }
 impl<'a> ApplicationTransitionContext<'a> {
@@ -243,7 +243,7 @@ impl<'a> ApplicationTransitionContext<'a> {
     }
     pub fn take_bridge_simulation(
         &mut self,
-    ) -> Option<crate::native_session::FinalChainNativeSimulation<'a>> {
+    ) -> Option<crate::native_session::FinalChainCheckpointSimulation<'a>> {
         self.bridge_simulation.take()
     }
 

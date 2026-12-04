@@ -205,6 +205,10 @@ impl Storage {
             fn merge_cf(&mut self, _: u32, _: &[u8], _: &[u8]) {}
         }
         for column in Column::all() {
+            if *column == Column::FinalizedRewardVoteCursor && self.pbft().cursor_row().0 != *column
+            {
+                continue;
+            }
             let mut probe = self.create_write_batch();
             self.batch_put_raw(&mut probe, *column, &[0; 8], b"")?;
             let mut id = Id(None);
@@ -288,15 +292,17 @@ impl ApplicationOwner {
             storage.batch_delete_raw(&mut reset, Column::ExtraRewardVotes, hash.as_bytes())?;
         }
         let expected = storage.prepare_certified_primary(&reset)?;
+        let cursor_row = storage.pbft().cursor_row();
         let actual = plan.rows.iter().filter(|row| {
             matches!(
                 row.column,
                 Column::ExtraRewardVotes | Column::FinalizedRewardVoteCursor
-            ) || (row.column == Column::LatestRoundTwoTPlusOneVotes
-                && expected
-                    .rows
-                    .iter()
-                    .any(|other| other.column == row.column && other.key == row.key))
+            ) || (row.column == cursor_row.0 && row.key == cursor_row.1)
+                || (row.column == Column::LatestRoundTwoTPlusOneVotes
+                    && expected
+                        .rows
+                        .iter()
+                        .any(|other| other.column == row.column && other.key == row.key))
         });
         ensure!(
             actual.eq(expected.rows.iter()),

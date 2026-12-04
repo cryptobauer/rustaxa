@@ -298,13 +298,17 @@ impl DagGasState<'_> {
         .map_err(|error| FinalChainNativeSessionError::Domain(error.to_string()))
     }
 
+    pub fn uses_imported_state(&self) -> bool {
+        self.application.uses_imported_concrete_state()
+    }
+
     pub fn begin_native_simulation(
         &self,
-    ) -> std::result::Result<FinalChainNativeSimulation<'_>, FinalChainNativeSessionError> {
+    ) -> Result<crate::native_session::FinalChainCheckpointSimulation<'_>> {
         self.application
             .core
             .final_chain
-            .begin_native_simulation_with_slashing_accounts(self.period(), |period| {
+            .begin_checkpoint_simulation(self.period(), |period| {
                 self.slashing_account_present(period)
             })
     }

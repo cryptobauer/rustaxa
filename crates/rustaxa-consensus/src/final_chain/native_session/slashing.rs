@@ -30,24 +30,28 @@ impl VerifiedSlashingState {
     }
 }
 
+pub(super) fn required_gas(input: &[u8]) -> FinalChainGas {
+    match input.get(..4) {
+        Some(selector) if selector == SLASHING_COMMIT_DOUBLE_VOTING_PROOF_SELECTOR => {
+            SLASHING_COMMIT_DOUBLE_VOTING_PROOF_GAS
+        }
+        Some(selector)
+            if selector == SLASHING_GET_JAIL_BLOCK_SELECTOR
+                || selector == SLASHING_GET_JAILED_VALIDATORS_SELECTOR =>
+        {
+            SLASHING_GET_METHOD_GAS
+        }
+        _ => 0,
+    }
+    .into()
+}
+
 impl FinalChainNativeSession<'_> {
     pub(super) fn prepare_slashing(
         &mut self,
         request: &FinalChainNativeRequest,
     ) -> Result<FinalChainNativeGasQuote, FinalChainNativeSessionError> {
-        let required_gas = match request.input.get(..4) {
-            Some(selector) if selector == SLASHING_COMMIT_DOUBLE_VOTING_PROOF_SELECTOR => {
-                SLASHING_COMMIT_DOUBLE_VOTING_PROOF_GAS
-            }
-            Some(selector)
-                if selector == SLASHING_GET_JAIL_BLOCK_SELECTOR
-                    || selector == SLASHING_GET_JAILED_VALIDATORS_SELECTOR =>
-            {
-                SLASHING_GET_METHOD_GAS
-            }
-            _ => 0,
-        }
-        .into();
+        let required_gas = required_gas(&request.input);
         let quote = FinalChainNativeGasQuote {
             invocation: request.id,
             required_gas,
@@ -79,6 +83,7 @@ impl FinalChainNativeSession<'_> {
                     FinalChainNativeSessionError::Domain("FINAL_CHAIN_DELAYED_VIEW_REQUIRED".into())
                 })?;
                 let values = view
+                    .state
                     .jailed_validators()
                     .map_err(|e| FinalChainNativeSessionError::Domain(e.to_string()))?;
                 encode_abi_address_array(&values)
@@ -109,6 +114,7 @@ impl FinalChainNativeSession<'_> {
                     FinalChainNativeSessionError::Domain("FINAL_CHAIN_DELAYED_VIEW_REQUIRED".into())
                 })?;
                 let value = view
+                    .state
                     .jail_block(validator)
                     .map_err(|e| FinalChainNativeSessionError::Domain(e.to_string()))?;
                 abi_word_from_u64(value.unwrap_or_default()).to_vec()
@@ -220,7 +226,7 @@ impl FinalChainNativeSession<'_> {
             let proof = if pending_origin {
                 self.delayed_physical
                     .as_ref()
-                    .map(|view| view.jailed_validators())
+                    .map(|view| view.state.jailed_validators())
             } else {
                 None
             };
@@ -242,7 +248,10 @@ impl FinalChainNativeSession<'_> {
                     2
                 },
                 selected_period: (!trace_origin).then_some(self.eligibility_period.as_u64()),
-                retained_identity: self.delayed_physical.as_ref().map(|view| view.identity),
+                retained_identity: self
+                    .delayed_physical
+                    .as_ref()
+                    .map(|view| view.state.identity),
                 validators: &delayed_jailed,
                 proof_status,
                 proof_validators,
@@ -361,7 +370,7 @@ fn authenticate(
     Ok(())
 }
 
-fn encode_jailed(validators: &[[u8; 20]]) -> Vec<u8> {
+pub(super) fn encode_jailed(validators: &[[u8; 20]]) -> Vec<u8> {
     let mut list = RlpStream::new_list(validators.len());
     for validator in validators {
         list.append(&validator.as_slice());
@@ -369,11 +378,14 @@ fn encode_jailed(validators: &[[u8; 20]]) -> Vec<u8> {
     list.out().to_vec()
 }
 
-fn failed(quote: FinalChainNativeGasQuote, error: String) -> FinalChainNativeInvocationResult {
+pub(super) fn failed(
+    quote: FinalChainNativeGasQuote,
+    error: String,
+) -> FinalChainNativeInvocationResult {
     completed(quote, Some(error), vec![], vec![], vec![], vec![])
 }
 
-fn completed(
+pub(super) fn completed(
     quote: FinalChainNativeGasQuote,
     error: Option<String>,
     output: Vec<u8>,
@@ -393,11 +405,11 @@ fn completed(
     })
 }
 
-fn selector_hex_bytes(selector: &[u8]) -> String {
+pub(super) fn selector_hex_bytes(selector: &[u8]) -> String {
     selector.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
-fn legacy_error(error: &LegacyDoubleVotingProofDecodeError) -> String {
+pub(super) fn legacy_error(error: &LegacyDoubleVotingProofDecodeError) -> String {
     let message = error.to_string();
     match message.as_str() {
         "votes are identical" => "Votes are identical".into(),

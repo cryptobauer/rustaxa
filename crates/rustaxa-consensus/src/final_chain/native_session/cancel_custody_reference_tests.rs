@@ -33,13 +33,13 @@ const VALIDATOR: [u8; 20] = [
 
 type RawRows = BTreeMap<([u8; 20], [u8; 32]), ConcreteRead<Vec<u8>>>;
 
-struct ReferenceState {
+pub(super) struct ReferenceState {
     rows: RefCell<RawRows>,
     accounts: RefCell<BTreeMap<[u8; 20], FinalChainNativeAccount>>,
 }
 
 impl ReferenceState {
-    fn from_snapshot(snapshot: &DposSnapshot) -> Self {
+    pub(super) fn from_snapshot(snapshot: &DposSnapshot) -> Self {
         let rows = canonical_concrete_precompile_storage(snapshot, true)
             .expect("reference snapshot has canonical raw rows")
             .into_iter()
@@ -78,7 +78,7 @@ impl ReferenceState {
         }
     }
 
-    fn apply_raw(&self, outcome: &FinalChainNativeOutcome) {
+    pub(super) fn apply_raw(&self, outcome: &FinalChainNativeOutcome) {
         for mutation in &outcome.raw_mutations {
             let value = match &mutation.operation {
                 FinalChainNativeRawOperation::Put(value) => {
@@ -92,7 +92,7 @@ impl ReferenceState {
         }
     }
 
-    fn apply_accounts(&self, mutations: &[FinalChainNativeOrdinaryMutation]) {
+    pub(super) fn apply_accounts(&self, mutations: &[FinalChainNativeOrdinaryMutation]) {
         let mut accounts = self.accounts.borrow_mut();
         for mutation in mutations {
             match mutation {
@@ -182,7 +182,7 @@ impl FinalChainNativeStateRead for ReferenceState {
     }
 }
 
-fn fixture() -> Value {
+pub(super) fn fixture() -> Value {
     serde_json::from_str(ORACLE).expect("pinned Go cancellation custody fixture is valid JSON")
 }
 
@@ -213,7 +213,7 @@ fn temp_db_path(test_name: &str) -> PathBuf {
     crate::test_paths::new_path(&format!("rustaxa-consensus-cancel-corpus-{test_name}"))
 }
 
-fn with_reference_chain(scenario: &Value, test: impl FnOnce(&FinalChain)) {
+pub(super) fn with_reference_chain(scenario: &Value, test: impl FnOnce(&FinalChain)) {
     let name = scenario["name"].as_str().unwrap();
     let path = temp_db_path(name);
     let storage = Arc::new(Storage::new(Config::new(path.clone())).unwrap());
@@ -281,7 +281,7 @@ fn with_reference_chain(scenario: &Value, test: impl FnOnce(&FinalChain)) {
     let _ = std::fs::remove_dir_all(path);
 }
 
-fn fixture_request(
+pub(super) fn fixture_request(
     period: u64,
     position: u32,
     sequence: u64,

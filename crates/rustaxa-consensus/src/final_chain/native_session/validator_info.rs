@@ -13,6 +13,7 @@ use super::raw::FinalChainNativeRawTrace;
 use super::*;
 
 mod codec;
+pub(super) use codec::decode;
 
 impl FinalChainNativeSession<'_> {
     /// Quotes a recognized metadata selector before decoding its arguments.

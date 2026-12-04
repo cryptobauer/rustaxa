@@ -132,3 +132,45 @@ fn retained_commission_before_phalaenopsis_repeats_pool_until_activation() {
         assert!(session.dpos_state.total_stakes.contains_key(&VALIDATOR));
     });
 }
+
+#[test]
+fn imported_claim_commission_observes_phalaenopsis_at_the_exact_period() {
+    use super::super::prepared_transition::trie_claims;
+    let public = corpus();
+    with_fork_chain("imported-commission-retention", 4.into(), |chain| {
+        let (_, state) = seed(chain, &public);
+        let initial = state.balance(OWNER);
+        for (i, period) in [3, 3, 4, 5].into_iter().enumerate() {
+            let mut req = request(i as u64, &public["cases"][1]);
+            req.period = FinalChainBlockNumber::new(period);
+            let (gas, PreparedKind::SelectedCustody(operation)) =
+                trie_claims::prepare(chain, &req, &state).unwrap()
+            else {
+                panic!("funded commission claim failed admission")
+            };
+            let quote = FinalChainNativeGasQuote {
+                invocation: req.id,
+                required_gas: gas,
+            };
+            let FinalChainNativeInvocationResult::Completed(result) = trie_claims::execute(
+                chain,
+                chain.dpos_validator_maximum_stake.as_u256(),
+                &req,
+                &operation,
+                quote,
+                &state,
+            )
+            .unwrap() else {
+                panic!("funded commission claim failed")
+            };
+            assert_eq!(result.status, FinalChainNativeStatus::Success);
+            assert_eq!(result.raw_mutations.len(), usize::from(period >= 4));
+            assert_eq!(
+                result.logs[0].data,
+                abi_word_from_u64(if period == 5 { 0 } else { 2 })
+            );
+            state.apply_outcome(&result);
+        }
+        assert_eq!(state.balance(OWNER), initial + 6);
+    });
+}

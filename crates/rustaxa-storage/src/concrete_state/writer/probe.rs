@@ -201,6 +201,7 @@ impl<'owner> BorrowedConcreteExecutionProbe<'owner> {
 /// }
 /// ```
 pub struct ConcreteExecutionProbeView<'a> {
+    pub(super) imported: bool,
     pub(super) writer: &'a ConcreteStateWriter,
     pub(super) prepared: Option<&'a PreparedConcreteState>,
 }
@@ -223,6 +224,15 @@ impl ConcreteExecutionProbe {
             prepared: None,
             next_period,
         })
+    }
+
+    #[cfg(feature = "production_integration_test")]
+    pub fn imported_replay_view(
+        &self,
+    ) -> Result<ConcreteExecutionProbeView<'_>, ConcreteReadError> {
+        let mut view = self.current_view()?;
+        view.imported = true;
+        Ok(view)
     }
 
     /// Returns the exact durable identity pinned at open.
@@ -259,6 +269,7 @@ impl ConcreteExecutionProbe {
             None => {}
         }
         Ok(ConcreteExecutionProbeView {
+            imported: false,
             writer: &self.writer,
             prepared: self.prepared.as_ref(),
         })
@@ -310,6 +321,19 @@ impl rustaxa_types::concrete_state::execution::ConcreteExecutionRead
             Some(prepared) => self.writer.prepared_storage(prepared, address, key),
             None => ConcreteStateRead::storage(self.writer, address, key),
         }
+    }
+
+    fn native_storage(
+        &self,
+        address: [u8; 20],
+        key: ConcreteStorageKey,
+    ) -> Result<ConcreteRead<Vec<u8>>, ConcreteReadError> {
+        if !self.imported {
+            // Keep physical rows, including orphans. Prove absence when the version is missing.
+            return self.ordinary_storage(address, key);
+        }
+        self.verify_storage_path(address, key)?
+            .native_value(self.identity(), self.storage(address, key))
     }
 
     fn ordinary_storage(

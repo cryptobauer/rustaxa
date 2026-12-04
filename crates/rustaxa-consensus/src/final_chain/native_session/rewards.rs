@@ -46,7 +46,24 @@ pub struct FinalChainNativeRewardsOutcome {
 }
 
 mod cleanup;
+#[cfg(test)]
+pub(in crate::final_chain) fn test_trie_slashing_cleanup(
+    basis: reward_scheduler::FinalChainRewardSchedulerBasis,
+    state: &dyn FinalChainNativeStateRead,
+) -> Result<Vec<FinalChainNativeRawMutation>, FinalChainNativeSessionError> {
+    let mut trace = FinalChainNativeRawTrace::new(state);
+    cleanup::stage_trie_cleanup(basis, &mut trace)?;
+    Ok(trace.finish())
+}
 mod distribution;
+mod reward_validators;
+use reward_validators::RewardValidators;
+mod trie;
+pub(super) use trie::finish_trie_rewards;
+#[cfg(test)]
+use trie::trie_end_block;
+mod validator_rewards;
+use validator_rewards::ValidatorRewards;
 mod supply;
 
 #[cfg(test)]
@@ -277,45 +294,6 @@ impl FinalChainNativeSession<'_> {
             scheduler_successor,
         })
     }
-}
-
-fn add_reward_pool(
-    pools: &mut DposRewardPools,
-    validator: [u8; 20],
-    amount: U256,
-) -> std::result::Result<(), FinalChainNativeSessionError> {
-    let current = pools
-        .get(&validator)
-        .map(StoredDposTokenAmount::as_u256)
-        .unwrap_or_default();
-    pools.insert(
-        validator,
-        StoredDposTokenAmount::canonical_u256_after_mutation(
-            current
-                .checked_add(amount)
-                .ok_or_else(|| domain("selected validator reward pool overflow"))?,
-        ),
-    );
-    Ok(())
-}
-
-fn encode_reward_row(snapshot: &DposSnapshot, validator: [u8; 20]) -> Vec<u8> {
-    let mut row = rlp::RlpStream::new_list(2);
-    row.append(
-        &snapshot
-            .delegator_rewards
-            .get(&validator)
-            .map(StoredDposTokenAmount::as_u256)
-            .unwrap_or_default(),
-    );
-    row.append(
-        &snapshot
-            .commission_rewards
-            .get(&validator)
-            .map(StoredDposTokenAmount::as_u256)
-            .unwrap_or_default(),
-    );
-    row.out().to_vec()
 }
 
 fn validate_raw_value(

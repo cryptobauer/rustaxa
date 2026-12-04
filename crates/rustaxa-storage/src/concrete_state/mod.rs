@@ -26,14 +26,14 @@ pub use diagnostics::capture_concrete_failure;
 pub use lifecycle::{
     CertifiedConcreteCommit, ConcreteCommitApproval, ConcreteLifecycleObservation,
     ConcreteObserverAccountChange, ConcreteObserverPhaseOutput, ConcreteStateLifecycle,
-    ConcreteTransitionBuilder, PreparedConcreteTransition,
+    ConcreteStoreState, ConcreteTransitionBuilder, PreparedConcreteTransition,
 };
 #[cfg(feature = "synthetic-fixtures")]
 pub use lifecycle::{ConcreteCommittedPut, ConcreteCommittedReceipt};
 pub use reader::{
-    ConcreteCheckpointReaders, ConcreteStateReader, ConcreteStorageInventory,
-    ConcreteStorageInventoryEntry, ConcreteStorageInventoryError, ConcreteStorageInventoryLimits,
-    ConcreteStorageInventoryResource, ConcreteStoragePath,
+    ConcreteCheckpointReaders, ConcreteStateReader, ConcreteStateReaderSource,
+    ConcreteStorageInventory, ConcreteStorageInventoryEntry, ConcreteStorageInventoryError,
+    ConcreteStorageInventoryLimits, ConcreteStorageInventoryResource, ConcreteStoragePath,
 };
 pub use writer::{
     BorrowedConcreteExecutionProbe, ConcreteAccountMutation, ConcreteCodeInsertion,

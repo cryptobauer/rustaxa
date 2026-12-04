@@ -44,15 +44,12 @@ pub(crate) fn estimate(
                 transaction.hash == item.hash,
                 "PRODUCTION_DAG_GAS_TRANSACTION_MISMATCH"
             );
-            let gas_used = if state.is_direct_dpos(transaction.receiver) {
-                estimate_dpos(state, transaction)?
-            } else {
-                let binding = match &binding {
-                    Some(binding) => binding,
-                    None => binding.insert(simulation_binding(state)?),
-                };
-                crate::result_codec::gas_used(&simulate_evm(state, binding, &transaction)?)
+            let binding = match &binding {
+                Some(binding) => binding,
+                None => binding.insert(simulation_binding(state)?),
             };
+            let gas_used =
+                crate::result_codec::gas_used(&simulate_evm(state, binding, &transaction)?);
             Ok(OwnedDagGasEstimate {
                 hash: item.hash,
                 gas_used,
@@ -63,29 +60,6 @@ pub(crate) fn estimate(
         effect_id: request.effect_id,
         estimates,
     })
-}
-
-fn estimate_dpos(state: &DagGasState<'_>, transaction: ExecutionTransaction) -> Result<u64> {
-    let result = state.dpos_call(FinalChainCallRequest {
-        block_number: state.proposal_period(),
-        sender: transaction.sender,
-        receiver: transaction.receiver,
-        value: transaction
-            .value
-            .value()
-            .to_bytes_be()
-            .as_slice()
-            .try_into()?,
-        gas_price: transaction
-            .gas_price
-            .value()
-            .to_bytes_be()
-            .as_slice()
-            .try_into()?,
-        gas_limit: transaction.gas_limit,
-        input: transaction.input,
-    })?;
-    Ok(result.gas_used.as_u64())
 }
 
 /// Reads the execution fields common to a finalized header. The caller checks
@@ -106,6 +80,7 @@ fn execution_block(
 }
 
 fn simulation_binding(state: &DagGasState<'_>) -> Result<SimulationBinding> {
+    ensure!(state.proposal_period() == state.period(), "Future block");
     let header = state.block_header()?;
     let header = Rlp::new(&header);
     let period = state.period();
@@ -185,14 +160,24 @@ impl std::error::Error for FinalizedSimulationError {}
 pub(crate) fn simulate_at_checkpoint(
     readers: &ConcreteCheckpointReaders,
     binding: SimulationBinding,
-    native: rustaxa_consensus::native_session::FinalChainNativeSimulation<'_>,
+    native: rustaxa_consensus::native_session::FinalChainCheckpointSimulation<'_>,
     block_hash: impl Fn(rustaxa_types::FinalChainBlockNumber) -> Result<Option<Vec<u8>>>,
     classifier: impl Fn(rustaxa_types::FinalChainBlockNumber, [u8; 20]) -> bool + Copy,
     transaction: &ExecutionTransaction,
 ) -> Result<TransactionExecutionResult, FinalizedSimulationError> {
+    use rustaxa_consensus::native_session::FinalChainCheckpointSimulation;
+    let (native, imported) = match native {
+        FinalChainCheckpointSimulation::Imported(native) => {
+            (ProbeNativeExecutionPort::imported(*native), true)
+        }
+        FinalChainCheckpointSimulation::Materialized(native) => {
+            (ProbeNativeExecutionPort::historical(*native), false)
+        }
+    };
     let checkpoint = Checkpoint {
         readers,
         identity: binding.state,
+        imported,
     };
     let all_native = Natives(classifier, binding.profile, true);
     let consensus_native = Natives(classifier, binding.profile, false);
@@ -205,7 +190,7 @@ pub(crate) fn simulate_at_checkpoint(
             &block_hashes,
             &all_native,
             &consensus_native,
-            |_| Ok(ProbeNativeExecutionPort::historical(native)),
+            |_| Ok(native),
             &binding.block,
             transaction,
             binding.envelope_rules,
@@ -217,7 +202,7 @@ pub(crate) fn simulate_at_checkpoint(
                 &block_hashes,
                 &all_native,
                 &consensus_native,
-                |_| Ok(CorrectedNativeSimulationPort::new(native, binding)),
+                |_| Ok(CorrectedNativeSimulationPort::from_port(native, binding)),
                 transaction,
             )
         })
@@ -264,7 +249,11 @@ pub(crate) fn trace(state: &DagGasState<'_>, request_rlp: &[u8]) -> Result<Vec<u
         .with_correction_stage(state.correction_stage());
     let block = execution_block(&header, period, state.chain_id())?;
     state.with_trace_checkpoint(|readers, identity, native| {
-        let checkpoint = Checkpoint { readers, identity };
+        let checkpoint = Checkpoint {
+            readers,
+            identity,
+            imported: state.uses_imported_state(),
+        };
         let classifier = |period, address| state.is_native(period, address);
         rustaxa_evm::trace_runner::run_trace_with_native(
             &checkpoint,
@@ -336,9 +325,6 @@ pub(crate) fn call(
     state: &DagGasState<'_>,
     request: FinalChainCallRequest,
 ) -> Result<FinalChainCallOutcome> {
-    if state.is_direct_dpos(request.receiver) {
-        return state.dpos_call(request);
-    }
     let transaction = ExecutionTransaction {
         position: 0_u32.into(),
         hash: [0; 32],
@@ -460,6 +446,7 @@ fn call_code_error(error: CodeExecutionError, data: &[u8]) -> String {
 }
 
 struct Checkpoint<'a> {
+    imported: bool,
     readers: &'a ConcreteCheckpointReaders,
     identity: ConcreteStateIdentity,
 }
@@ -481,7 +468,14 @@ impl ConcreteStateRead for Checkpoint<'_> {
         address: [u8; 20],
         key: ConcreteStorageKey,
     ) -> Result<ConcreteRead<Vec<u8>>, ConcreteReadError> {
-        self.readers.storage_at(self.identity, address, key)
+        let physical = self.readers.storage_at(self.identity, address, key);
+        if self.imported {
+            return self
+                .readers
+                .verify_storage_path_at(self.identity, address, key)?
+                .native_value(self.identity, physical);
+        }
+        physical
     }
 
     fn evm_storage(
@@ -489,7 +483,7 @@ impl ConcreteStateRead for Checkpoint<'_> {
         address: [u8; 20],
         key: ConcreteStorageKey,
     ) -> Result<ConcreteRead<Vec<u8>>, ConcreteReadError> {
-        match self.storage(address, key) {
+        match self.readers.storage_at(self.identity, address, key) {
             Err(error @ ConcreteReadError::HistoryUnavailable(identity))
                 if identity == self.identity =>
             {

@@ -213,7 +213,10 @@ impl ConcreteStateLifecycle {
             .append_prepared_contents(&prepared, &mut batch, false)?;
         batch.put(DESCRIPTOR_KEY, encode_descriptor(prepared.next_identity()));
         batch.put(PROVENANCE_KEY, &approval.provenance_rlp);
-        batch.put(CATALOG_KEY, &approval.catalog_rlp);
+        batch.put(
+            adoption::catalog_key(self.imported_anchor),
+            &approval.catalog_rlp,
+        );
         batch.delete(PENDING_KEY);
         write_sync(&self.writer.db, batch).inspect_err(|error| {
             diagnostic_error(
@@ -235,6 +238,7 @@ impl ConcreteStateLifecycle {
         let committed = prepared.next_identity();
         self.writer.install_committed_identity(committed);
         let observation = ConcreteLifecycleObservation {
+            imported_anchor: self.imported_anchor,
             identity: provenance.identity,
             committed,
             generation: provenance.generation,

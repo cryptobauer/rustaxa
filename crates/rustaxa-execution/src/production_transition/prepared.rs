@@ -43,6 +43,10 @@ pub struct PreparedProductionTransition {
     marker: Vec<u8>,
 }
 impl PreparedProductionTransition {
+    pub(super) fn into_system_transactions(self) -> Vec<Vec<u8>> {
+        self.system_transactions
+    }
+
     pub(crate) fn into_verified(mut self) -> Result<PreparedVerifiedProductionTransition> {
         let evidence = self
             .verified_certificate
@@ -161,6 +165,16 @@ pub(crate) fn execute(
     timing: Option<&mut Option<Duration>>,
 ) -> Result<PreparedProductionTransition> {
     let started = Instant::now();
+    let phase = run_transaction_phase(&mut context, concrete, session)?;
+    finish_period(context, phase, started, timing)
+}
+
+pub(super) fn finish_period(
+    context: ApplicationTransitionContext<'_>,
+    phase: TransactionPhase<'_>,
+    started: Instant,
+    timing: Option<&mut Option<Duration>>,
+) -> Result<PreparedProductionTransition> {
     let TransactionPhase {
         mut concrete,
         native,
@@ -168,7 +182,7 @@ pub(crate) fn execute(
         system_transactions,
         post_transactions,
         profile,
-    } = run_transaction_phase(&mut context, concrete, session)?;
+    } = phase;
     let observation = context.concrete_observation();
     let request = context.request();
     let facts = request.context().facts();
@@ -299,7 +313,9 @@ pub(crate) fn execute(
     })
 }
 
-fn lifecycle_receipt(output: &PeriodTransactionOutput) -> Result<FinalChainLifecycleReceipt> {
+pub(super) fn lifecycle_receipt(
+    output: &PeriodTransactionOutput,
+) -> Result<FinalChainLifecycleReceipt> {
     use FinalChainLifecycleEvent as Domain;
     use rustaxa_evm::journal::JournalLifecycleEvent as Event;
     let receipt = output
@@ -327,6 +343,19 @@ fn lifecycle_receipt(output: &PeriodTransactionOutput) -> Result<FinalChainLifec
             Event::NativeObserved { id } => Domain::NativeObserved {
                 transaction: id.transaction.as_u32(),
                 sequence: id.sequence,
+            },
+            Event::NativeInputChanged {
+                source,
+                address,
+                key,
+                previous,
+                value,
+            } => Domain::NativeInputChanged {
+                sequence: source.sequence,
+                address,
+                key,
+                previous,
+                value,
             },
             Event::TransactionEnd { observations } => Domain::TransactionEnd { observations },
             Event::AccountReset {

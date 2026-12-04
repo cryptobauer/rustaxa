@@ -32,15 +32,14 @@ mod rows;
 mod trace;
 
 use queue::{create_v1_queue, create_v2_queue};
-use rows::{
-    delegation, last_v2_id_key, undelegation_ids_prefix, undelegation_v1_validators_prefix,
-    undelegation_v2_key, undelegation_validators_prefix,
-};
+use rows::delegation;
+pub(super) use rows::last_v2_id_key;
 pub(super) use rows::{
     delegation_key, delegator_validators_prefix, encode_delegation, encode_node, encode_rewards,
     encode_validator_info, iterable_count_key, iterable_item_key, iterable_position_key,
-    put_rewards, reward_node_key, rewards_key, undelegation_v1_key, validator_info_key,
-    validator_key, validator_owner_key, validator_vrf_key,
+    put_rewards, reward_node_key, rewards_key, undelegation_ids_prefix, undelegation_v1_key,
+    undelegation_v1_validators_prefix, undelegation_v2_key, undelegation_validators_prefix,
+    validator_info_key, validator_key, validator_owner_key, validator_vrf_key,
 };
 use trace::remove_iterable;
 pub(super) use trace::{ExpectedRaw, NodeTrace, checked_put, create_iterable};

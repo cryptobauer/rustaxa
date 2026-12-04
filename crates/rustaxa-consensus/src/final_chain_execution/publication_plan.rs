@@ -73,14 +73,23 @@ pub struct FinalChainExternalEvmPublicationPlan {
     /// Rust-derived consensus projection validated against the native prefix
     /// of the concrete StateAPI receipt transcript.
     pub dpos_snapshot_rlp: Vec<u8>,
-    /// Full synchronized native account snapshot derived from exact concrete
-    /// per-transaction/final deltas. This must publish atomically with the block.
+    /// Full native account snapshot, or empty bytes when the concrete trie supplies accounts.
     pub account_snapshot_rlp: Vec<u8>,
     pub concrete_marker_rlp: Vec<u8>,
     pub concrete_projection_rlp: Vec<u8>,
     pub concrete_projection_hash: [u8; 32],
     pub concrete_provenance_rlp: Vec<u8>,
     pub error_code: String,
+}
+
+impl FinalChainExternalEvmPublicationPlan {
+    pub(crate) fn dpos_checkpoint(&self) -> Option<&[u8]> {
+        (!self.dpos_snapshot_rlp.is_empty()).then_some(self.dpos_snapshot_rlp.as_slice())
+    }
+
+    pub(crate) fn account_checkpoint(&self) -> Option<&[u8]> {
+        (!self.account_snapshot_rlp.is_empty()).then_some(self.account_snapshot_rlp.as_slice())
+    }
 }
 
 /// Result of applying an external-EVM publication plan to FinalChain storage.

@@ -78,6 +78,22 @@ impl StorageCoordinator {
             .state
             .try_lock_for(wait)
             .ok_or(StorageCoordinationError::ReadUnavailable)?;
+        self.reserve_application_read(key, guard)
+    }
+
+    pub(crate) fn reserve_runtime_read(
+        &self,
+        key: &ApplicationOwnerKey,
+    ) -> Result<ApplicationReadScope<'_>, StorageCoordinationError> {
+        self.ensure_not_waiting()?;
+        self.reserve_application_read(key, self.state.lock())
+    }
+
+    fn reserve_application_read<'a>(
+        &'a self,
+        key: &ApplicationOwnerKey,
+        guard: Guard<'a>,
+    ) -> Result<ApplicationReadScope<'a>, StorageCoordinationError> {
         let generation;
         {
             let mut state = guard.borrow_mut();

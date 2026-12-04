@@ -2,6 +2,31 @@
 
 use super::*;
 
+impl ConcreteStateReader {
+    /// Converts a reader at the committed descriptor into a proof reader for one
+    /// additional finalized identity while keeping the same database open.
+    pub fn into_retained_checkpoint(
+        self,
+        requested: ConcreteStateIdentity,
+    ) -> Result<ConcreteCheckpointReaders, ConcreteReadError> {
+        if requested.period > self.identity.period {
+            return Err(ConcreteReadError::FuturePeriod {
+                requested: requested.period,
+                committed: self.identity.period,
+            });
+        }
+        if requested.period == self.identity.period && requested != self.identity {
+            return Err(ConcreteReadError::IdentityMismatch {
+                expected: requested,
+                observed: self.identity,
+            });
+        }
+        let durable = current_identity(&self.db)?;
+        let retained = std::iter::once(durable).chain((requested != durable).then_some(requested));
+        ConcreteCheckpointReaders::from_owner(self.db, durable, retained)
+    }
+}
+
 /// One read-only concrete database shared by an explicit set of retained identities.
 ///
 /// Construction pins the durable descriptor independently from the caller's retained
@@ -250,5 +275,38 @@ impl PhysicalTrieStore for PinnedDatabase<'_> {
         period: FinalChainBlockNumber,
     ) -> Result<Option<SelectedVersion>, ConcreteReadError> {
         selected_version(self.db, column, prefix, period)
+    }
+}
+
+#[cfg(feature = "production_integration_test")]
+impl ConcreteCheckpointReaders {
+    /// Authenticates the database head and both historical roots for a read-only replay.
+    pub fn historical_replay_fixture(
+        path: &Path,
+        head: ConcreteStateIdentity,
+        parent: ConcreteStateIdentity,
+        delayed: ConcreteStateIdentity,
+    ) -> Result<(ConcreteStateReaderSource, Self), ConcreteReadError> {
+        if delayed.period > parent.period {
+            return Err(ConcreteReadError::FuturePeriod {
+                requested: delayed.period,
+                committed: parent.period,
+            });
+        }
+        let db = Arc::new(open_database_read_only(path)?);
+        let mut roots = vec![head];
+        for identity in [parent, delayed] {
+            if !roots.contains(&identity) {
+                roots.push(identity);
+            }
+        }
+        let mut checkpoints = Self::from_owner(ReadOwner::snapshot(db.clone())?, head, roots)?;
+        // The fixture reports the authenticated parent as the head of its scratch FinalChain.
+        checkpoints
+            .retained
+            .retain(|_, id| *id == parent || *id == delayed);
+        checkpoints.committed = parent;
+        let source = ConcreteStateReaderSource::new(db).for_recovery(parent, head, None);
+        Ok((source, checkpoints))
     }
 }

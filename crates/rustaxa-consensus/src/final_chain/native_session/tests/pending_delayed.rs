@@ -267,7 +267,7 @@ fn owned_pending_delayed_authority_and_real_query_parity() {
             let view = chain
                 .bind_pending_delayed_view(request_id, 91, 1, 2.into(), parent, reader)
                 .unwrap();
-            assert_eq!(view.identity.period, selected);
+            assert_eq!(view.state.identity.period, selected);
             borrowed
                 .install_pending_delayed_view(std::rc::Rc::clone(&view))
                 .unwrap();

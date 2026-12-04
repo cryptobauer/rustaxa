@@ -7,7 +7,8 @@ use super::{
 use anyhow::{Result, ensure};
 use rustaxa_consensus::BoundConsensusApplication;
 use rustaxa_storage::{
-    ConcreteStateLifecycle, Config, Storage, application_control::ApplicationConcreteState,
+    ConcreteStateLifecycle, ConcreteStoreState, Config, Storage,
+    application_control::ApplicationConcreteState,
 };
 use std::sync::{Arc, RwLock};
 use std::time::Instant;
@@ -98,10 +99,12 @@ impl ProductionApplication {
     ) -> Result<(ProductionOwnerInner, u64)> {
         let vrf =
             vrf::ProductionVrfKeys::bind(&config.selected.bootstrap().signing_identities, keys)?;
-        let bootstrap =
+        let selected_bootstrap = || {
             rustaxa_consensus::production_bootstrap::application_bootstrap_from_selected(
                 &config.selected,
-            )?;
+            )
+        };
+        let bootstrap = selected_bootstrap()?;
         ensure!(
             bootstrap.schema_major != 0,
             "CONSENSUS_APPLICATION_SCHEMA_MAJOR_ZERO"
@@ -126,19 +129,69 @@ impl ProductionApplication {
             "PRODUCTION_DATABASE_PATHS_OVERLAP"
         );
         let chain = rustaxa_types::concrete_lifecycle::concrete_chain_config_identity(genesis_hash);
-        let inspected = ConcreteStateLifecycle::inspect_existing(&config.concrete_path, chain)?;
-        *starting_period = Some(inspected.committed.period.as_u64());
+        let format = ConcreteStateLifecycle::inspect_startup(&config.concrete_path, chain)?;
+        let primary = Config::new(storage_path);
+        let (storage, mut lifecycle) = match format {
+            ConcreteStoreState::Rustaxa(inspected) => {
+                *starting_period = Some(inspected.committed.period.as_u64());
+                let storage = if inspected.imported_anchor.is_some() {
+                    Storage::open_taraxa(primary, false)?
+                } else {
+                    Storage::open_existing(primary)?
+                };
+                let lifecycle = ConcreteStateLifecycle::open(
+                    &config.concrete_path,
+                    chain,
+                    inspected.committed,
+                )?;
+                ensure!(
+                    lifecycle.observation()? == *inspected,
+                    "PRODUCTION_CONCRETE_CHANGED_DURING_OPEN"
+                );
+                (storage, lifecycle)
+            }
+            ConcreteStoreState::Taraxa(committed) => {
+                *starting_period = Some(committed.period.as_u64());
+                let storage = Storage::open_taraxa(primary, false)?;
+                let bootstrap = selected_bootstrap()?;
+                ensure!(
+                    storage
+                        .final_chain()
+                        .concrete_state_pairing_raw()?
+                        .is_none(),
+                    "Paired Rustaxa primary store has no matching concrete provenance"
+                );
+                BoundConsensusApplication::check_legacy_primary(&bootstrap, &storage, committed)?;
+                let eligible_votes = BoundConsensusApplication::legacy_eligible_total_vote_count(
+                    &bootstrap,
+                    &storage,
+                    &config.concrete_path,
+                    committed,
+                    committed.period,
+                )?;
+                tracing::info!(target: "rustaxa::storage", event = "taraxa_snapshot_head",
+                    period = committed.period.as_u64(), eligible_votes,
+                    "Verified Taraxa snapshot head and read eligible vote count");
+                let lifecycle =
+                    ConcreteStateLifecycle::adopt_taraxa(&config.concrete_path, chain, committed)?;
+                (storage, lifecycle)
+            }
+        };
+        let inspected = lifecycle.observation()?;
+        if let Some(anchor) = inspected.imported_anchor {
+            BoundConsensusApplication::enroll_imported_pair(
+                &selected_bootstrap()?,
+                &storage,
+                &lifecycle,
+            )?;
+            tracing::info!(target: "rustaxa::consensus", event = "imported_consensus_participation",
+                anchor_period = anchor.period.as_u64(),
+                "Local PBFT voting requires successful period execution for each proposed block");
+        }
         tracing::info!(target: "rustaxa::storage", event = "storage_recovery_head",
             starting_period = inspected.committed.period.as_u64(), "Read durable starting period");
-        let storage = Arc::new(Storage::open_existing(Config::new(storage_path))?);
+        let storage = Arc::new(storage);
         let owner = Arc::new(storage.claim_application_owner()?);
-        let mut lifecycle =
-            ConcreteStateLifecycle::open(&config.concrete_path, chain, inspected.committed)?;
-        let owned = lifecycle.observation()?;
-        ensure!(
-            owned == inspected,
-            "PRODUCTION_CONCRETE_CHANGED_DURING_OPEN"
-        );
         let publication_started = Instant::now();
         BoundConsensusApplication::recover_existing_publication(
             &config.selected,

@@ -15,6 +15,16 @@ impl FinalChain {
         &self,
         request: FinalChainCallRequest,
     ) -> Result<FinalChainCallOutcome, anyhow::Error> {
+        if let Some(reader) = self.imported_concrete_reader()? {
+            let identity = self.finalized_account_identity(request.block_number)?;
+            let checkpoint = reader.into_retained_checkpoint(identity)?;
+            let reader =
+                native_session::ConcreteCheckpointNativeStateRead::new(&checkpoint, identity)?;
+            return self.dpos_mutation_call_with_accounts(
+                request,
+                &mut CheckpointDposCallAccounts::new(&reader),
+            );
+        }
         let mut accounts = self.account_snapshot_map_at_block(request.block_number)?;
         self.dpos_mutation_call_with_accounts(request, &mut accounts)
     }
@@ -212,14 +222,28 @@ impl FinalChain {
         {
             let _ = decode_slashing_transaction(&request.input)?;
         }
-        let snapshot = self.dpos_snapshot(request.block_number)?;
         let code_retval = match selector {
             SLASHING_GET_JAIL_BLOCK_SELECTOR => {
                 let validator =
                     decode_abi_address_argument(&request.input, "getJailBlock(address)")?;
-                encode_slashing_jail_block(&snapshot, validator)
+                match self.imported_eligibility(request.block_number)? {
+                    Some((state, _)) => {
+                        abi_word_from_u64(state.jail_block(validator)?.unwrap_or_default()).to_vec()
+                    }
+                    None => encode_slashing_jail_block(
+                        &self.dpos_snapshot(request.block_number)?,
+                        validator,
+                    ),
+                }
             }
-            SLASHING_GET_JAILED_VALIDATORS_SELECTOR => encode_slashing_jailed_validators(&snapshot),
+            SLASHING_GET_JAILED_VALIDATORS_SELECTOR => {
+                match self.imported_eligibility(request.block_number)? {
+                    Some((state, _)) => encode_abi_address_array(&state.jailed_validators()?),
+                    None => encode_slashing_jailed_validators(
+                        &self.dpos_snapshot(request.block_number)?,
+                    ),
+                }
+            }
             _ => {
                 return Ok(FinalChainCallOutcome {
                     gas_used: gas_used.into(),

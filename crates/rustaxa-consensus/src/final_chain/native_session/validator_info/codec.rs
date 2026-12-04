@@ -7,7 +7,10 @@
 
 use super::*;
 
-pub(super) fn decode(input: &[u8], owner: [u8; 20]) -> Result<DposTransaction, String> {
+pub(in crate::final_chain::native_session) fn decode(
+    input: &[u8],
+    owner: [u8; 20],
+) -> Result<DposTransaction, String> {
     let data = input
         .get(4..)
         .ok_or_else(|| "metadata selector is absent".to_owned())?;

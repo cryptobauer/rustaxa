@@ -13,8 +13,16 @@ impl FinalChain {
             self.last_block_number_typed()? == parent && parent.checked_next() == Some(pending),
             "FINAL_CHAIN_DELAYED_PARENT_MISMATCH"
         );
-        let period =
-            FinalChainBlockNumber::new(parent.as_u64().saturating_sub(self.dpos_delegation_delay));
+        let period = if let Some(reader) = self.imported_concrete_reader()? {
+            let policy = frozen_eligibility::EligibilityPolicy::from_retained_config(
+                &reader,
+                parent,
+                &self.rewards_config,
+            )?;
+            FinalChainBlockNumber::new(policy.period)
+        } else {
+            parent.saturating_sub_distance(self.dpos_delegation_delay)
+        };
         let raw = self
             .storage
             .final_chain()

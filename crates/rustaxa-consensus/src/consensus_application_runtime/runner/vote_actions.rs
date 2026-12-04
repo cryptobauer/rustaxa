@@ -3,15 +3,21 @@
 use super::*;
 
 impl ConsensusApplicationRuntime {
-    pub(super) fn maybe_broadcast_action<P: ConsensusProcessPort, T: ConsensusTransportPort>(
+    pub(super) fn maybe_broadcast_action<P, S, T, E, O>(
         &self,
         generation: u64,
         tick_id: u64,
         timing: ConsensusTimingOrigins,
-        pbft: &PbftService,
+        services: &ConsensusRuntimeServices<'_>,
         process: &P,
-        transport: &T,
-    ) -> Result<PbftManagerRuntimeActionResultCode> {
+        ports: &FinalizationPorts<'_, S, T, E, O>,
+    ) -> Result<PbftManagerRuntimeActionResultCode>
+    where
+        P: ConsensusProcessPort,
+        T: ConsensusTransportPort,
+        E: ConsensusExecutionPort,
+    {
+        let pbft = services.pbft;
         let (live, batch, owner_generation) = {
             let operation = self.composition.callback()?;
             let live = pbft.manager_snapshot();
@@ -37,11 +43,49 @@ impl ConsensusApplicationRuntime {
             )?;
             (live, batch, operation.generation())
         };
-        if let Some(batch) = batch {
+        if let Some(mut batch) = batch {
+            if services.final_chain.uses_imported_concrete_state() {
+                let generation =
+                    owner_generation.context("Imported gossip requires an application owner")?;
+                let mut checked = Vec::with_capacity(batch.requests.len());
+                for request in batch.requests {
+                    if let ConsensusVoteTransportRequest::Vote {
+                        canonical_vote_rlp,
+                        proposed_block_rlp,
+                        ..
+                    } = &request
+                    {
+                        let vote = inspect_canonical_pbft_vote(canonical_vote_rlp)?;
+                        if !vote.block_hash.is_zero() {
+                            let Some(block) = proposed_block_rlp else {
+                                continue;
+                            };
+                            let link = rustaxa_types::pbft::PbftBlockLink::try_from(
+                                rustaxa_types::codec::rlp::pbft::SignedPbftBlockRlp::new(block),
+                            )?;
+                            if link.block_hash != vote.block_hash || link.period != vote.period {
+                                continue;
+                            }
+                            match ports.evm.check_proposal_transactions(block, generation)? {
+                                None => {
+                                    return Ok(PbftManagerRuntimeActionResultCode::StateActionDone);
+                                }
+                                Some(ProposalExecutionCheck::Checked(_)) => {}
+                                Some(
+                                    ProposalExecutionCheck::Invalid
+                                    | ProposalExecutionCheck::Unavailable(_),
+                                ) => continue,
+                            }
+                        }
+                    }
+                    checked.push(request);
+                }
+                batch.requests = checked;
+            }
             let commit = self.dispatch_scheduled_gossip(
                 generation,
                 &batch,
-                transport,
+                ports.transport,
                 pbft,
                 owner_generation,
             )?;

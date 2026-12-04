@@ -1,4 +1,4 @@
-//! Owner-bound logical proof reads for pending-period eligibility queries.
+//! DPoS eligibility reads from authenticated storage at one finalized state root.
 use anyhow::{Result, ensure};
 use ethereum_types::{H160, U256};
 use rlp::Rlp;
@@ -22,14 +22,19 @@ type VerifiedPaths = BTreeMap<([u8; 20], [u8; 32]), VerifiedPath>;
 
 /// Only the owning session may create this from a header-bound checkpoint.
 pub struct FrozenEligibility {
-    reader: Arc<ConcreteCheckpointReaders>,
-    pub(super) identity: ConcreteStateIdentity,
+    pub(crate) state: FinalizedEligibility,
     pub(super) request_id: [u8; 32],
     pub(super) epoch: u64,
     pub(super) generation: u64,
     pub(super) parent: u64,
     pub(super) pending: u64,
     pub(super) basis: super::reward_scheduler::FinalChainRewardSchedulerBasis,
+}
+
+/// Authenticates DPoS and slashing slots against one retained finalized header.
+pub(crate) struct FinalizedEligibility {
+    reader: Arc<ConcreteCheckpointReaders>,
+    pub(super) identity: ConcreteStateIdentity,
     cache: RefCell<VerifiedPaths>,
 }
 
@@ -68,6 +73,23 @@ impl FrozenEligibility {
         basis: super::reward_scheduler::FinalChainRewardSchedulerBasis,
     ) -> Result<Self> {
         let (epoch, generation) = epoch_generation;
+        Ok(Self {
+            state: FinalizedEligibility::new(reader, identity)?,
+            request_id,
+            epoch,
+            generation,
+            parent,
+            pending,
+            basis,
+        })
+    }
+}
+
+impl FinalizedEligibility {
+    pub(crate) fn new(
+        reader: Arc<ConcreteCheckpointReaders>,
+        identity: ConcreteStateIdentity,
+    ) -> Result<Self> {
         ensure!(
             reader.retained_identities().contains(&identity),
             "FINAL_CHAIN_DELAYED_IDENTITY_MISSING"
@@ -75,17 +97,15 @@ impl FrozenEligibility {
         Ok(Self {
             reader,
             identity,
-            request_id,
-            epoch,
-            generation,
-            parent,
-            pending,
-            basis,
             cache: RefCell::new(BTreeMap::new()),
         })
     }
 
-    fn slot(&self, address: [u8; 20], key: [u8; 32]) -> Result<Option<Vec<u8>>> {
+    pub(in crate::final_chain) fn slot(
+        &self,
+        address: [u8; 20],
+        key: [u8; 32],
+    ) -> Result<Option<Vec<u8>>> {
         if let Some(value) = self.cache.borrow().get(&(address, key)) {
             return value.logical();
         }
@@ -117,9 +137,13 @@ impl FrozenEligibility {
         }
     }
 
-    fn stake(&self, validator: [u8; 20]) -> Result<U256> {
+    pub(super) fn stake(&self, validator: [u8; 20]) -> Result<U256> {
+        Ok(self.validator_stake(validator)?.unwrap_or_default())
+    }
+
+    fn validator_stake(&self, validator: [u8; 20]) -> Result<Option<U256>> {
         let Some(bytes) = self.slot(FE, hash(&[&[0, 0], &validator]))? else {
-            return Ok(U256::zero());
+            return Ok(None);
         };
         ensure!(
             bytes.len() <= 4096,
@@ -141,7 +165,7 @@ impl FrozenEligibility {
         base.val_at::<u16>(1)?;
         base.val_at::<u64>(2)?;
         base.val_at::<u64>(3)?;
-        Ok(base.val_at(0)?)
+        Ok(Some(base.val_at(0)?))
     }
 
     fn jail(&self, validator: [u8; 20], period: u64, cacti: bool, magnolia: bool) -> Result<bool> {
@@ -176,23 +200,10 @@ impl FrozenEligibility {
         let raw = self.slot(FE, hash(&[&[4]]))?.unwrap_or_default();
         ensure!(raw.len() <= 8, "FINAL_CHAIN_DELAYED_TOTAL_WIDTH");
         let mut total = raw.iter().fold(0_u64, |n, b| (n << 8) | u64::from(*b));
-        let mut key = [0; 32];
-        key[31] = 2;
-        if let Some(list) = self.slot(EE, key)? {
-            ensure!(
-                list.len() <= 1_048_576,
-                "FINAL_CHAIN_DELAYED_JAIL_LIST_SIZE_LIMIT"
-            );
-            let list = exact(&list)?;
-            ensure!(list.is_list(), "FINAL_CHAIN_DELAYED_JAIL_LIST");
-            let count = list.item_count()?;
-            ensure!(count <= 10_000, "FINAL_CHAIN_DELAYED_JAIL_LIST_LIMIT");
-            for i in 0..count {
-                let address = list.val_at::<H160>(i)?.0;
-                total = total
-                    .checked_sub(votes(self.stake(address)?, policy)?)
-                    .ok_or_else(|| anyhow::anyhow!("FINAL_CHAIN_DELAYED_TOTAL_UNDERFLOW"))?;
-            }
+        for address in self.jailed_validators()? {
+            total = total
+                .checked_sub(votes(self.stake(address)?, policy)?)
+                .ok_or_else(|| anyhow::anyhow!("FINAL_CHAIN_DELAYED_TOTAL_UNDERFLOW"))?;
         }
         Ok(total)
     }
@@ -250,7 +261,13 @@ fn decode_jailed_validators(bytes: &[u8]) -> Result<Vec<[u8; 20]>> {
     );
     let list = exact(bytes)?;
     ensure!(list.is_list(), "FINAL_CHAIN_DELAYED_JAIL_LIST");
-    let count = list.item_count()?;
+    let payload = list.payload_info()?;
+    // Each canonical H160 item contains one length byte and twenty address bytes.
+    ensure!(
+        payload.value_len.is_multiple_of(21),
+        "FINAL_CHAIN_DELAYED_JAIL_LIST"
+    );
+    let count = payload.value_len / 21;
     ensure!(count <= 10_000, "FINAL_CHAIN_DELAYED_JAIL_LIST_LIMIT");
     (0..count).map(|i| Ok(list.val_at::<H160>(i)?.0)).collect()
 }
@@ -273,6 +290,9 @@ fn exact(bytes: &[u8]) -> Result<Rlp<'_>> {
     );
     Ok(rlp)
 }
+
+mod finalized;
+mod retained_config;
 
 #[cfg(test)]
 mod tests;

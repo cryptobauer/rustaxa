@@ -136,7 +136,8 @@ fn checkpoint_expiry_list_cleanup_reopens_with_scalar_and_proof() -> Result<()> 
     scheduler.authorize_joint_startup(3, 0.into())?;
     scheduler.complete_recovery(3)?;
     let basis = scheduler.basis(3, 0.into(), 1.into(), [1; 32])?;
-    let view = FrozenEligibility::from_owner(reader, identity, [1; 32], (3, 1), 0, 1, basis)?;
+    let bound_view = FrozenEligibility::from_owner(reader, identity, [1; 32], (3, 1), 0, 1, basis)?;
+    let view = &bound_view.state;
     let mut policy = EligibilityPolicy {
         period: jail + 1,
         cacti: true,
@@ -152,12 +153,12 @@ fn checkpoint_expiry_list_cleanup_reopens_with_scalar_and_proof() -> Result<()> 
     assert_eq!(view.jailed_validators()?, vec![validator]);
     assert_eq!(view.jail_block(validator)?, Some(jail));
     assert_eq!(view.jailed_validators()?, vec![validator]);
-    assert!(view.validate_binding([1; 32], 3, 1, 0, 1).is_ok());
-    assert!(view.validate_binding([2; 32], 3, 1, 0, 1).is_err());
-    assert!(view.validate_binding([1; 32], 4, 1, 0, 1).is_err());
-    assert!(view.validate_binding([1; 32], 3, 2, 0, 1).is_err());
-    assert!(view.validate_binding([1; 32], 3, 1, 1, 1).is_err());
-    assert!(view.validate_binding([1; 32], 3, 1, 0, 2).is_err());
+    assert!(bound_view.validate_binding([1; 32], 3, 1, 0, 1).is_ok());
+    assert!(bound_view.validate_binding([2; 32], 3, 1, 0, 1).is_err());
+    assert!(bound_view.validate_binding([1; 32], 4, 1, 0, 1).is_err());
+    assert!(bound_view.validate_binding([1; 32], 3, 2, 0, 1).is_err());
+    assert!(bound_view.validate_binding([1; 32], 3, 1, 1, 1).is_err());
+    assert!(bound_view.validate_binding([1; 32], 3, 1, 0, 2).is_err());
     assert!(view.eligible(validator, &policy)?);
     assert_eq!(view.validator_votes(validator, &policy)?, 5);
     assert_eq!(view.total_votes(&policy)?, 5);
@@ -274,8 +275,8 @@ fn checkpoint_expiry_list_cleanup_reopens_with_scalar_and_proof() -> Result<()> 
     assert_eq!(view.jail_block(validator)?, Some(jail));
     assert_eq!(view.jailed_validators()?, vec![validator]);
     assert_eq!(view.slot(EE, proof_key.0)?, Some(proof_value.clone()));
-    assert!(view.validate_binding([2; 32], 4, 2, 1, 2).is_err());
-    drop(view);
+    assert!(bound_view.validate_binding([2; 32], 4, 2, 1, 2).is_err());
+    drop(bound_view);
     let reopened = ConcreteStateLifecycle::open(&path, [7; 32], committed.committed)?;
     let next_reader = Arc::new(reopened.open_retained_checkpoint(committed.committed)?);
     let mut restarted =
@@ -284,7 +285,7 @@ fn checkpoint_expiry_list_cleanup_reopens_with_scalar_and_proof() -> Result<()> 
     restarted.complete_recovery(4)?;
     let next_basis = restarted.basis(4, 1.into(), 2.into(), [2; 32])?;
     assert_ne!(basis, next_basis);
-    let next_view = FrozenEligibility::from_owner(
+    let bound_next_view = FrozenEligibility::from_owner(
         next_reader,
         committed.committed,
         [2; 32],
@@ -293,6 +294,7 @@ fn checkpoint_expiry_list_cleanup_reopens_with_scalar_and_proof() -> Result<()> 
         2,
         next_basis,
     )?;
+    let next_view = &bound_next_view.state;
     assert_eq!(next_view.jail_block(validator)?, Some(jail));
     assert!(next_view.jailed_validators()?.is_empty());
     assert_eq!(next_view.slot(EE, proof_key.0)?, Some(proof_value.clone()));
@@ -307,16 +309,24 @@ fn checkpoint_expiry_list_cleanup_reopens_with_scalar_and_proof() -> Result<()> 
         assert_eq!(next_view.total_votes(&policy)?, 10);
     }
     assert_eq!(next_view.total_votes(&policy)?, 10);
-    assert!(next_view.validate_binding([1; 32], 3, 1, 0, 1).is_err());
-    assert!(next_view.validate_binding([2; 32], 4, 2, 1, 2).is_ok());
-    drop(next_view);
+    assert!(
+        bound_next_view
+            .validate_binding([1; 32], 3, 1, 0, 1)
+            .is_err()
+    );
+    assert!(
+        bound_next_view
+            .validate_binding([2; 32], 4, 2, 1, 2)
+            .is_ok()
+    );
+    drop(bound_next_view);
     drop(reopened);
     let reader = Arc::new(ConcreteCheckpointReaders::open_read_only(
         &path,
         committed.committed,
         [committed.committed],
     )?);
-    let read_only = FrozenEligibility::from_owner(
+    let bound_read_only = FrozenEligibility::from_owner(
         reader,
         committed.committed,
         [2; 32],
@@ -325,11 +335,12 @@ fn checkpoint_expiry_list_cleanup_reopens_with_scalar_and_proof() -> Result<()> 
         2,
         next_basis,
     )?;
+    let read_only = &bound_read_only.state;
     assert_eq!(read_only.jail_block(validator)?, Some(jail));
     assert!(read_only.jailed_validators()?.is_empty());
     assert_eq!(read_only.slot(EE, proof_key.0)?, Some(proof_value.clone()));
     assert_eq!(read_only.total_votes(&policy)?, 10);
-    drop(read_only);
+    drop(bound_read_only);
     std::fs::remove_dir_all(path)?;
     Ok(())
 }

@@ -59,6 +59,26 @@ impl ApplicationConcreteState {
         std::ptr::eq(self.owner.as_ref(), owner)
     }
 
+    /// Binds finalized queries to snapshots of this application's concrete database.
+    pub fn reader_source(
+        &self,
+        scope: &ApplicationReadScope<'_>,
+    ) -> Result<crate::ConcreteStateReaderSource> {
+        ensure!(
+            scope.matches_owner(&self.owner.key) && scope.is_current(),
+            "APPLICATION_CONCRETE_FOREIGN_OR_STALE_READ_SCOPE"
+        );
+        let guard = self
+            .lifecycle
+            .lock()
+            .map_err(|_| anyhow::anyhow!("APPLICATION_CONCRETE_LOCK_POISONED"))?;
+        let lifecycle = guard
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("APPLICATION_CONCRETE_REOPEN_REQUIRED"))?;
+        lifecycle.clean_committed_identity()?;
+        Ok(lifecycle.reader_source())
+    }
+
     pub fn observation(
         &self,
         scope: &ApplicationReadScope<'_>,

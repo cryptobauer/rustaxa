@@ -216,7 +216,7 @@ impl FinalChain {
             let block_reward = self.aspen_dynamic_block_reward(
                 current_block_number,
                 stats,
-                snapshot,
+                total_staked_amount(snapshot)?,
                 current_yield,
             )?;
             return Ok(BlockRewardContext {
@@ -237,7 +237,10 @@ impl FinalChain {
         &self,
         snapshot: &DposSnapshot,
     ) -> Result<DposTokenAmount, anyhow::Error> {
-        let amount_delegated = total_staked_amount(snapshot)?;
+        self.fixed_yield_reward_on(total_staked_amount(snapshot)?)
+    }
+
+    pub(super) fn fixed_yield_reward_on(&self, amount_delegated: U256) -> Result<DposTokenAmount> {
         if amount_delegated.is_zero() || self.rewards_config.yield_percentage == 0 {
             return Ok(DposTokenAmount::zero());
         }
@@ -260,15 +263,22 @@ impl FinalChain {
         config: &FinalChainRewardsConfig,
         snapshot: &DposSnapshot,
     ) -> Result<DposTokenAmount, anyhow::Error> {
-        let genesis_balance_sum = config
-            .genesis_balance_sum
-            .ok_or_else(|| anyhow::anyhow!("Aspen genesis balance sum is unavailable"))?;
-        let generated_rewards = config.aspen_generated_rewards;
         let minted_tokens = snapshot
             .aspen_supply_state
             .minted_tokens()
             .map(StoredDposTokenAmount::amount)
             .unwrap_or_default();
+        Self::initial_supply_with_minted(config, minted_tokens)
+    }
+
+    pub(super) fn initial_supply_with_minted(
+        config: &FinalChainRewardsConfig,
+        minted_tokens: DposTokenAmount,
+    ) -> Result<DposTokenAmount> {
+        let genesis_balance_sum = config
+            .genesis_balance_sum
+            .context("Aspen genesis balance sum is unavailable")?;
+        let generated_rewards = config.aspen_generated_rewards;
         let initial_supply = genesis_balance_sum
             .checked_add(generated_rewards)
             .and_then(|total| total.checked_add(minted_tokens))
@@ -333,10 +343,9 @@ impl FinalChain {
         &self,
         current_block_number: FinalChainBlockNumber,
         stats: &RewardsBlockDistribution,
-        snapshot: &DposSnapshot,
+        amount_delegated: U256,
         current_yield: AspenYield,
     ) -> Result<DposTokenAmount, anyhow::Error> {
-        let amount_delegated = total_staked_amount(snapshot)?;
         if amount_delegated.is_zero() || current_yield.as_u64() == 0 {
             return Ok(DposTokenAmount::zero());
         }

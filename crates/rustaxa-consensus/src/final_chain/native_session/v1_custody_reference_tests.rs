@@ -100,7 +100,7 @@ impl FinalChainNativeStateRead for ReferenceState {
     }
 }
 
-fn fixture() -> Value {
+pub(super) fn fixture() -> Value {
     serde_json::from_str(ORACLE).expect("pinned Go V1 custody fixture is valid JSON")
 }
 
@@ -126,7 +126,7 @@ fn temp_db_path(test_name: &str) -> PathBuf {
     crate::test_paths::new_path(&format!("rustaxa-consensus-v1-corpus-{test_name}"))
 }
 
-fn with_reference_chain(scenario: &Value, test: impl FnOnce(&FinalChain)) {
+pub(super) fn with_reference_chain(scenario: &Value, test: impl FnOnce(&FinalChain)) {
     let name = scenario["name"].as_str().unwrap();
     let path = temp_db_path(name);
     let storage = Arc::new(Storage::new(Config::new(path.clone())).unwrap());
@@ -186,7 +186,7 @@ fn with_reference_chain(scenario: &Value, test: impl FnOnce(&FinalChain)) {
     let _ = std::fs::remove_dir_all(path);
 }
 
-fn fixture_request(
+pub(super) fn fixture_request(
     period: u64,
     position: u32,
     sequence: u64,

@@ -1,5 +1,6 @@
 //! Qualifies stored production state and restores the bound application.
 
+use super::restore_sources::check_existing_sources;
 use super::*;
 
 struct QualifiedExisting {
@@ -8,146 +9,6 @@ struct QualifiedExisting {
     production_configuration: ProductionConfiguration,
     concrete: ConcreteLifecycleObservation,
     schedule: PbftExecutionSchedule,
-}
-
-pub(super) fn exact_status(storage: &Storage, field: StatusField, expected: u64) -> Result<()> {
-    let raw = storage
-        .get_raw(Column::Status, &[field as u8])?
-        .context("PRODUCTION_REQUIRED_STATUS_MISSING")?;
-    ensure!(
-        raw.as_slice() == expected.to_le_bytes(),
-        "PRODUCTION_STATUS_MISMATCH"
-    );
-    Ok(())
-}
-
-pub(super) fn read_committed_identity(storage: &Storage) -> Result<ConcreteStateIdentity> {
-    let raw = storage
-        .final_chain()
-        .meta_value(FinalChain::DB_META_LAST_NUMBER)?
-        .context("PRODUCTION_FINAL_CHAIN_HEAD_MISSING")?;
-    let bytes: [u8; 8] = raw
-        .as_slice()
-        .try_into()
-        .map_err(|_| anyhow::anyhow!("PRODUCTION_FINAL_CHAIN_HEAD_ENCODING"))?;
-    let period = FinalChainBlockNumber::new(u64::from_le_bytes(bytes));
-    let raw = storage
-        .final_chain()
-        .block_header_raw(period.as_u64())?
-        .context("PRODUCTION_FINAL_CHAIN_HEADER_MISSING")?;
-    let header = StoredFinalChainBlockHeader::try_from(StoredBlockHeaderRlp::new(&raw))?;
-    Ok(ConcreteStateIdentity {
-        period,
-        state_root: header.state_root.0,
-    })
-}
-
-fn check_existing_sources(
-    bootstrap: &ConsensusApplicationBootstrap,
-    storage: &Storage,
-    concrete: &ConcreteLifecycleObservation,
-) -> Result<H256> {
-    ensure!(
-        bootstrap.schema_major != 0,
-        "CONSENSUS_APPLICATION_SCHEMA_MAJOR_ZERO"
-    );
-    exact_status(
-        storage,
-        StatusField::DbMajorVersion,
-        u64::from(bootstrap.schema_major),
-    )?;
-    exact_status(
-        storage,
-        StatusField::DbMinorVersion,
-        u64::from(bootstrap.schema_minor),
-    )?;
-    exact_status(
-        storage,
-        StatusField::FinalChainRootPolicy,
-        FINAL_CHAIN_CONCRETE_ROOT_POLICY_V1,
-    )?;
-    ensure!(
-        storage.metadata().genesis_hash()?.as_deref()
-            == Some(bootstrap.storage_genesis_hash.as_bytes()),
-        "PRODUCTION_GENESIS_MISMATCH"
-    );
-    let pairing = storage
-        .final_chain()
-        .concrete_state_pairing_raw()?
-        .context("PRODUCTION_CONCRETE_PAIRING_MISSING")?;
-    let expected_chain = concrete_chain_config_identity(bootstrap.storage_genesis_hash);
-    ensure!(
-        concrete.identity.database_id != [0; 32] && concrete.identity.chain_id == expected_chain,
-        "PRODUCTION_CONCRETE_IDENTITY_MISMATCH"
-    );
-    let mut canonical = RlpStream::new_list(4);
-    canonical
-        .append(&1_u64)
-        .append(&bootstrap.storage_genesis_hash.as_bytes())
-        .append(&concrete.identity.database_id.as_slice())
-        .append(&concrete.identity.chain_id.as_slice());
-    ensure!(
-        canonical.out().as_ref() == pairing,
-        "PRODUCTION_CONCRETE_PAIRING_MISMATCH"
-    );
-    ensure!(
-        read_committed_identity(storage)? == concrete.committed,
-        "PRODUCTION_RECOVERY_INPUT_REQUIRED: committed identities differ"
-    );
-    ensure!(
-        concrete.pending_marker_rlp.is_empty()
-            && storage
-                .final_chain()
-                .external_evm_pending_publication_raw()?
-                .is_none()
-            && storage
-                .get_raw(Column::Status, PBFT_CERTIFIED_INTENT_KEY)?
-                .is_none(),
-        "PRODUCTION_RECOVERY_INPUT_REQUIRED: pending publication"
-    );
-    ensure!(
-        storage.metadata().pbft_execution_schedule_raw()?.is_none(),
-        "PRODUCTION_SCHEDULE_APPROVAL_UNAVAILABLE"
-    );
-    let head = load_persisted_pbft_chain_head_identity(storage)?
-        .context("PRODUCTION_PBFT_HEAD_MISSING")?;
-    ensure!(
-        head.size == concrete.committed.period.as_u64(),
-        "PRODUCTION_RECOVERY_INPUT_REQUIRED: PBFT head differs"
-    );
-    let restored = restore_pbft_chain_from_storage(storage)?;
-    ensure!(
-        !restored.initialized_default
-            && restored.head.size == head.size
-            && restored.head.last_pbft_block_hash == head.last_pbft_block_hash,
-        "PRODUCTION_PBFT_HEAD_CHANGED"
-    );
-    if head.size != 0 {
-        ensure!(
-            storage.period().by_pbft_hash(head.last_pbft_block_hash)? == Some(head.size),
-            "PRODUCTION_PBFT_PERIOD_MAPPING_MISMATCH"
-        );
-        ensure!(
-            crate::pbft_chain::load_pbft_block_from_storage(storage, head.last_pbft_block_hash)?
-                .found,
-            "PRODUCTION_PBFT_BLOCK_MISSING"
-        );
-    }
-    let genesis = storage
-        .final_chain()
-        .block_header_raw(0)?
-        .context("PRODUCTION_GENESIS_HEADER_MISSING")?;
-    for period in [0, concrete.committed.period.as_u64()] {
-        ensure!(
-            storage.final_chain().dpos_snapshot_raw(period)?.is_some()
-                && storage
-                    .final_chain()
-                    .account_snapshot_raw(period)?
-                    .is_some(),
-            "PRODUCTION_NATIVE_SNAPSHOT_MISSING: period {period}"
-        );
-    }
-    Ok(StoredFinalChainBlockHeader::try_from(StoredBlockHeaderRlp::new(&genesis))?.state_root)
 }
 
 impl BoundConsensusApplication {
@@ -235,20 +96,23 @@ impl BoundConsensusApplication {
             );
             schedule.verify_enrollment(None)?;
             certified_publication::check_rule_binding(&storage, &schedule)?;
-            let final_chain = Arc::new(
-                FinalChain::new_with_genesis_state_root_and_ficus_activation(
-                    Arc::clone(&storage),
-                    input.block_gas_limit,
-                    input.genesis_timestamp,
-                    genesis_root,
-                    true,
-                    input.genesis_accounts.clone(),
-                    input.genesis_validators.clone(),
-                    input.genesis_dpos.clone(),
-                    input.rewards.clone(),
-                    bootstrap.consensus.pbft.ficus_activation_period.into(),
-                )?,
-            );
+            let final_chain = FinalChain::new_with_genesis_state_root_and_ficus_activation(
+                Arc::clone(&storage),
+                input.block_gas_limit,
+                input.genesis_timestamp,
+                genesis_root,
+                true,
+                input.genesis_accounts.clone(),
+                input.genesis_validators.clone(),
+                input.genesis_dpos.clone(),
+                input.rewards.clone(),
+                bootstrap.consensus.pbft.ficus_activation_period.into(),
+            )?;
+            let final_chain = Arc::new(if concrete.imported_anchor.is_some() {
+                final_chain.with_imported_state(concrete_state.reader_source(&read)?)?
+            } else {
+                final_chain
+            });
             let captured = crate::ExecutionConfiguration::capture(
                 &storage,
                 bootstrap.storage_genesis_hash,
@@ -272,8 +136,11 @@ impl BoundConsensusApplication {
                         max_retained_source_bytes: NATIVE_SOURCE_LIMIT,
                     },
                 )?;
-                let NativePredecessorCapture::Ready(capture) = capture else {
-                    bail!("PRODUCTION_NATIVE_PREDECESSOR_UNAVAILABLE");
+                let capture = match capture {
+                    NativePredecessorCapture::Ready(capture) => capture,
+                    NativePredecessorCapture::Unavailable(reason) => {
+                        bail!("PRODUCTION_NATIVE_PREDECESSOR_UNAVAILABLE: {reason:?}")
+                    }
                 };
                 ensure!(
                     capture.committed_identity() == concrete.committed
@@ -302,6 +169,12 @@ impl BoundConsensusApplication {
             admission,
             bootstrap.consensus.pbft.cornus_activation_period,
         ));
+        if qualified.concrete.imported_anchor.is_some() {
+            let _operation = source.mutation()?;
+            crate::pbft_vote_runtime::PbftVoteAdmissionRuntime::ensure_finalized_reward_cursor(
+                &storage,
+            )?;
+        }
         let signing_addresses: Vec<_> = bootstrap
             .consensus
             .signing_identities
@@ -351,23 +224,19 @@ impl BoundConsensusApplication {
                 read_committed_identity(&core.storage)? == qualified.concrete.committed,
                 "PRODUCTION_STARTUP_PREDECESSOR_CHANGED"
             );
-            if let Some(persisted) = &startup.persisted_pillar_vote {
-                let anchor = core.pbft.current_pillar_block_rlp()?;
-                if !anchor.is_empty() {
-                    use rustaxa_types::{PillarBlock, PillarVote};
-                    let anchor = PillarBlock::decode_rlp(&anchor)?;
-                    let vote = PillarVote::decode_rlp(&persisted.vote_rlp)?;
-                    if vote.block_hash == anchor.hash() && persisted.dpos_period == anchor.period {
-                        let period = anchor.period.into();
-                        crate::consensus_application_startup::apply_startup_persisted_pillar_vote(
-                            persisted,
-                            core.final_chain
-                                .dpos_eligible_vote_count(period, persisted.voter)?,
-                            core.final_chain.dpos_eligible_total_vote_count(period)?,
-                            &core.pbft,
-                        )?;
-                    }
-                }
+            if let Some(persisted) = &startup.persisted_pillar_vote
+                && let Some(period) = persisted.pending_anchor_period(
+                    &core.pbft.current_pillar_block_rlp()?,
+                    &core.pbft.latest_finalized_pillar_block_rlp()?,
+                )?
+            {
+                crate::consensus_application_startup::apply_startup_persisted_pillar_vote(
+                    persisted,
+                    core.final_chain
+                        .dpos_eligible_vote_count(period, persisted.voter)?,
+                    core.final_chain.dpos_eligible_total_vote_count(period)?,
+                    &core.pbft,
+                )?;
             }
             core.pbft.persist_prepared_startup_step()?;
             crate::consensus_application_startup::complete_consensus_startup(&core.pbft)?;

@@ -217,6 +217,8 @@ fn retained_snapshot_keeps_code_absence_and_owner_lifetime() {
     )
     .unwrap();
     let committed = lifecycle.observation().unwrap().committed;
+    let source = lifecycle.reader_source();
+    let old_reader = source.at_committed(committed).unwrap();
     let old = lifecycle.open_retained_checkpoint(committed).unwrap();
     let code = b"future snapshot code";
     let hash = super::super::super::codec::keccak256(code);
@@ -238,6 +240,14 @@ fn retained_snapshot_keeps_code_absence_and_owner_lifetime() {
     ));
     assert_eq!(
         fresh.code_at(committed, hash).unwrap(),
+        ConcreteRead::Present(code.to_vec())
+    );
+    assert!(matches!(
+        old_reader.code(hash),
+        Err(ConcreteReadError::HistoryUnavailable(_))
+    ));
+    assert_eq!(
+        source.at_committed(committed).unwrap().code(hash).unwrap(),
         ConcreteRead::Present(code.to_vec())
     );
     let catalog = lifecycle.catalog_rlp.clone();
@@ -280,6 +290,8 @@ fn retained_snapshot_keeps_code_absence_and_owner_lifetime() {
     assert!(lifecycle.open_retained_checkpoint(wrong).is_err());
     lifecycle.poisoned = true;
     assert!(lifecycle.open_retained_checkpoint(committed).is_err());
+    drop(source);
+    drop(old_reader);
     drop(lifecycle);
     assert!(matches!(
         old.code_at(committed, hash),

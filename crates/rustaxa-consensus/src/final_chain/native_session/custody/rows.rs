@@ -242,11 +242,13 @@ pub(in crate::final_chain::native_session) fn reward_node_key(
     ConcreteStorageKey(concrete_storage_key(&[&[1], &validator, &block]))
 }
 
-pub(super) fn last_v2_id_key(delegator: [u8; 20]) -> ConcreteStorageKey {
+pub(in crate::final_chain::native_session) fn last_v2_id_key(
+    delegator: [u8; 20],
+) -> ConcreteStorageKey {
     ConcreteStorageKey(concrete_storage_key(&[&[3, 4], &delegator]))
 }
 
-pub(super) fn undelegation_v2_key(
+pub(in crate::final_chain::native_session) fn undelegation_v2_key(
     delegator: [u8; 20],
     validator: [u8; 20],
     id: u64,
@@ -274,15 +276,22 @@ pub(in crate::final_chain::native_session) fn delegator_validators_prefix(
     [&[2, 1][..], &delegator].concat()
 }
 
-pub(super) fn undelegation_validators_prefix(delegator: [u8; 20]) -> Vec<u8> {
+pub(in crate::final_chain::native_session) fn undelegation_validators_prefix(
+    delegator: [u8; 20],
+) -> Vec<u8> {
     [&[3, 2][..], &delegator].concat()
 }
 
-pub(super) fn undelegation_v1_validators_prefix(delegator: [u8; 20]) -> Vec<u8> {
+pub(in crate::final_chain::native_session) fn undelegation_v1_validators_prefix(
+    delegator: [u8; 20],
+) -> Vec<u8> {
     [&[3, 1][..], &delegator].concat()
 }
 
-pub(super) fn undelegation_ids_prefix(delegator: [u8; 20], validator: [u8; 20]) -> Vec<u8> {
+pub(in crate::final_chain::native_session) fn undelegation_ids_prefix(
+    delegator: [u8; 20],
+    validator: [u8; 20],
+) -> Vec<u8> {
     [&[3, 3][..], &delegator, &validator].concat()
 }
 

@@ -133,7 +133,49 @@ impl<R: ConcreteExecutionRead> ExecutionJournal<R> {
         if memory.get(range.clone()) != Some(value.as_bytes()) {
             return false;
         }
-        self.borrowed_memory.bind(key, frame, range, memory)
+        let observation = if self.lifecycle_token.is_some() {
+            let Some(source) = self
+                .native_invocations
+                .last()
+                .map(|call| call.invocation.id)
+            else {
+                return false;
+            };
+            let Ok(bytes) = value.as_bytes().try_into() else {
+                return false;
+            };
+            Some((source, bytes))
+        } else {
+            None
+        };
+        if !self.borrowed_memory.bind(key, frame, range, memory) {
+            return false;
+        }
+        if let Some(observation) = observation {
+            self.reported_input.insert(key, observation);
+        }
+        true
+    }
+
+    // Only native calls and settlement can observe a retained raw value.
+    pub(super) fn record_input_changes(&mut self) {
+        for (key, (source, previous)) in &mut self.reported_input {
+            let Some(value) = self.borrowed_memory.value(key) else {
+                continue;
+            };
+            if value != previous {
+                let value: [u8; 32] = value.try_into().expect("retained input width is fixed");
+                self.lifecycle_events
+                    .push(super::JournalLifecycleEvent::NativeInputChanged {
+                        source: *source,
+                        address: key.0,
+                        key: key.1,
+                        previous: *previous,
+                        value,
+                    });
+                *previous = value;
+            }
+        }
     }
 
     /// Reads exact native raw bytes, independently from ordinary dirty storage.
@@ -175,7 +217,7 @@ impl<R: ConcreteExecutionRead> ExecutionJournal<R> {
             return Ok(value);
         }
         self.reader
-            .storage(address, key)
+            .native_storage(address, key)
             .map_err(JournalError::from)
     }
 
@@ -193,6 +235,7 @@ impl<R: ConcreteExecutionRead> ExecutionJournal<R> {
             }
             NativeRawOperation::Delete => duration_journal_event("raw_write", address, &key.0, &[]),
         }
+        self.reported_input.remove(&(address, key));
         self.borrowed_memory.remove(&(address, key));
         self.raw.insert((address, key), operation);
         let account = self

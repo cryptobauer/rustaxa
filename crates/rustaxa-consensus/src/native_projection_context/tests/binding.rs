@@ -57,7 +57,7 @@ fn context_rejects_binding_context_and_account_integrity_mismatches() {
             }
             3 => {
                 entry.request.kind = FinalChainNativeCallKind::DelegateCall;
-                "CALL_KIND_UNSUPPORTED"
+                "FRAME_MISMATCH"
             }
             4 => {
                 entry.accounts.push(entry.accounts[0].clone());
@@ -170,4 +170,34 @@ fn lifecycle_authority_rejects_changed_missing_duplicate_and_stale_claims() {
         validate_lifecycle_authority(&context, &authority, [5; 32], 3, [9; 32], &[(0, [1; 32])])
             .is_err()
     );
+}
+
+#[test]
+fn delegated_native_frames_bind_the_code_address_and_inherited_context() {
+    for (kind, code) in [
+        (FinalChainNativeCallKind::CallCode, 1),
+        (FinalChainNativeCallKind::DelegateCall, 2),
+    ] {
+        let (mut context, mut projection) = fixture();
+        let request = &mut context.invocations[0].request;
+        request.kind = kind;
+        request.state_address = if code == 1 {
+            request.caller
+        } else {
+            [0xab; 20]
+        };
+        projection.invocations[0].call_type = code;
+        context.projection_hash =
+            concrete_state_bytes_digest(&encode_concrete_state_projection(&projection));
+        context.validate_binding([5; 32], &projection).unwrap();
+        if code == 1 {
+            context.invocations[0].request.state_address = [0xab; 20];
+            assert!(context.validate_binding([5; 32], &projection).is_err());
+        }
+        context.invocations[0].request.depth = 0;
+        projection.invocations[0].depth = 0;
+        context.projection_hash =
+            concrete_state_bytes_digest(&encode_concrete_state_projection(&projection));
+        assert!(context.validate_binding([5; 32], &projection).is_err());
+    }
 }

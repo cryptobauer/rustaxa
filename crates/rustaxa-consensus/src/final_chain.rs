@@ -134,6 +134,7 @@ enum FinalChainCorrectionPolicy {
 
 /// Rust final-chain domain surface used by the C++ shim.
 pub struct FinalChain {
+    imported_state: Option<rustaxa_storage::ConcreteStateReaderSource>,
     correction_policy: FinalChainCorrectionPolicy,
     native_configuration_seed: crate::execution_configuration::NativeConfigurationSeed,
     storage: Arc<Storage>,
