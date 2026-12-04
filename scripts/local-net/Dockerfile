@@ -1,0 +1,63 @@
+FROM docker.io/library/ubuntu:24.04 AS build
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        binutils build-essential ca-certificates clang-18 cmake curl git \
+        libclang-18-dev m4 pkg-config python3 \
+    && rm -rf /var/lib/apt/lists/*
+
+ENV PATH="/root/.cargo/bin:${PATH}"
+RUN curl --proto '=https' --tlsv1.2 --fail --silent --show-error --location \
+        https://sh.rustup.rs --output /tmp/rustup-init.sh \
+    && sh /tmp/rustup-init.sh -y --default-toolchain none --no-modify-path \
+    && rm /tmp/rustup-init.sh
+
+WORKDIR /src
+COPY rust-toolchain.toml ./
+RUN rustup toolchain install --no-self-update
+
+COPY .cargo/ .cargo/
+COPY Cargo.toml Cargo.lock ./
+COPY crates/ crates/
+COPY vendor/ vendor/
+RUN cargo build --locked --release --package rustaxad
+
+FROM docker.io/library/ubuntu:24.04 AS validator
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates libstdc++6 \
+    && rm -rf /var/lib/apt/lists/* \
+    && groupadd --gid 10001 rustaxa \
+    && useradd --uid 10001 --gid 10001 --create-home rustaxa
+
+COPY --from=build /src/target/release/rustaxad /usr/local/bin/
+WORKDIR /home/rustaxa
+USER 10001:10001
+RUN ldd /usr/local/bin/rustaxad && rustaxad --version
+
+FROM docker.io/library/ubuntu:24.04 AS python-dependencies
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        build-essential ca-certificates python3-dev python3-venv \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY scripts/local-net/requirements.txt /tmp/requirements.txt
+RUN python3 -m venv /opt/venv \
+    && /opt/venv/bin/python -m pip install --no-cache-dir -r /tmp/requirements.txt
+
+FROM validator AS tools
+
+USER root
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends python3 \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY --from=python-dependencies /opt/venv/ /opt/venv/
+ENV PATH="/opt/venv/bin:${PATH}"
+COPY scripts/local-net/ /opt/local-net/
+RUN chmod -R a+rX /opt/local-net
+USER 10001:10001
+RUN test -r /opt/local-net/local-net && test -x /opt/local-net/local-net \
+    && ldd /usr/local/bin/rustaxad && rustaxad --version \
+    && python -c 'import click, tomlkit, web3'
