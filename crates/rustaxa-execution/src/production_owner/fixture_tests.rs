@@ -10,10 +10,12 @@ pub(super) fn fixture(
     root: &Path,
     certified: bool,
 ) -> Result<(SelectedProductionConfig, [u8; 64])> {
-    fixture_with_genesis(root, certified, |_| {})
+    let (selected, vrf) = select_fixture(root, certified, |_| {})?;
+    prepare_disposable_native_fixture(&selected)?;
+    Ok((selected, vrf))
 }
 
-pub(super) fn fixture_with_genesis(
+pub(super) fn select_fixture(
     root: &Path,
     certified: bool,
     configure: impl FnOnce(&mut serde_json::Value),
@@ -59,7 +61,6 @@ pub(super) fn fixture_with_genesis(
     )?
     .unwrap();
     let (selected, _, _) = startup.take_production_startup()?.into_parts();
-    prepare_disposable_native_fixture(&selected)?;
     Ok((*selected, *vrf))
 }
 

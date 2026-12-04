@@ -240,6 +240,8 @@ mod detached;
 mod borrowed_probe;
 
 mod initialization;
+mod latest_views;
+mod reanchor;
 
 mod atomic_commit;
 

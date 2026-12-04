@@ -212,6 +212,7 @@ impl FinalChain {
         let concrete = rustaxa_storage::ConcreteStateLifecycle::create_fresh_exclusive(
             path, chain, batch, catalog,
         )?;
+        concrete.initialize_dpos_config(&input.genesis_dpos_config_rlp()?)?;
         // Restore checks the native snapshot against the configured balance encoding.
         // The concrete checkpoint owns contract code and authenticated account metadata.
         Ok((

@@ -1,6 +1,6 @@
 //! Historical vote counts for a descriptor-only Taraxa database.
 
-use crate::native_session::frozen_eligibility::FinalizedEligibility;
+use crate::native_session::frozen_eligibility::{EligibilityPolicy, FinalizedEligibility};
 use crate::{BoundConsensusApplication, ConsensusApplicationBootstrap};
 use anyhow::{Result, ensure};
 use rustaxa_storage::{ConcreteStateReader, Storage};
@@ -22,12 +22,22 @@ impl BoundConsensusApplication {
             "Requested vote period exceeds the finalized head"
         );
         let reader = ConcreteStateReader::open_read_only(concrete_path, committed)?;
-        let (state, policy) = FinalizedEligibility::delayed(
-            reader,
-            storage,
+        let config = match reader.dpos_config_rlp_at(requested_period)? {
+            Some(raw) => raw,
+            None => {
+                ensure!(
+                    reader.dpos_config_rlp_at(u64::MAX.into())?.is_none(),
+                    "Missing DPoS configuration at the handoff period"
+                );
+                bootstrap.final_chain.genesis_dpos_config_rlp()?
+            }
+        };
+        let policy = EligibilityPolicy::from_config_rlp(
+            &config,
             requested_period,
             &bootstrap.final_chain.rewards,
         )?;
+        let state = FinalizedEligibility::at_header(reader, storage, policy.period.into())?;
         state.total_votes(&policy)
     }
 }

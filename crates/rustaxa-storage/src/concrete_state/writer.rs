@@ -487,14 +487,6 @@ fn open_existing_database(path: &Path, read_only: bool) -> Result<DB, ConcreteRe
     options.create_if_missing(false);
     options.create_missing_column_families(false);
     let columns = DB::list_cf(&options, path).map_err(|e| io_error(e, "writer_list_columns"))?;
-    let present = columns.iter().map(String::as_str).collect::<BTreeSet<_>>();
-    for required in REQUIRED_COLUMNS {
-        if !present.contains(required) {
-            return Err(corrupt(format!(
-                "concrete state column family {required:?} is missing"
-            )));
-        }
-    }
     let descriptors = columns
         .iter()
         .map(|name| ColumnFamilyDescriptor::new(name, Options::default()));
@@ -504,6 +496,7 @@ fn open_existing_database(path: &Path, read_only: bool) -> Result<DB, ConcreteRe
     } else {
         DB::open_cf_descriptors(&options, path, descriptors).map_err(|e| io_error(e, "writer_open"))
     }
+    .and_then(super::latest_views::check_columns)
 }
 
 fn current_identity(db: &DB) -> Result<ConcreteStateIdentity, ConcreteReadError> {
@@ -521,7 +514,7 @@ pub(super) fn encode_descriptor(identity: ConcreteStateIdentity) -> Vec<u8> {
     stream.out().to_vec()
 }
 
-fn io(error: impl std::fmt::Display) -> ConcreteReadError {
+pub(super) fn io(error: impl std::fmt::Display) -> ConcreteReadError {
     ConcreteReadError::Io(error.to_string())
 }
 

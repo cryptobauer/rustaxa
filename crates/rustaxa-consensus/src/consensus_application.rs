@@ -12,6 +12,7 @@ pub(crate) mod production_application;
 mod bootstrap;
 mod dag_ingress;
 mod dag_sync_ingress;
+mod genesis_dpos_config;
 mod storage_conformance;
 #[cfg(test)]
 mod test_bootstrap;

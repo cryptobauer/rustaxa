@@ -107,6 +107,13 @@ fn append_balances(stream: &mut RlpStream, balances: &BTreeMap<H160, U256>) {
     }
 }
 
+/// Encodes the configuration saved by Taraxa StateAPI in its DPoS history column.
+pub fn encode_dpos_config(dpos: &GenesisDpos) -> Vec<u8> {
+    let mut stream = RlpStream::new();
+    append_dpos(&mut stream, dpos);
+    stream.out().to_vec()
+}
+
 fn append_dpos(stream: &mut RlpStream, dpos: &GenesisDpos) {
     stream.begin_list(13);
     stream.append(&dpos.eligibility_balance_threshold);

@@ -90,7 +90,7 @@ pub(super) fn check_execution_heads(
     )
 }
 
-fn check_primary_heads(
+pub(super) fn check_primary_heads(
     bootstrap: &ConsensusApplicationBootstrap,
     storage: &Storage,
     committed: ConcreteStateIdentity,
@@ -210,35 +210,25 @@ pub(super) fn check_existing_sources(
 }
 
 impl BoundConsensusApplication {
-    /// Records a pairing only at the initial imported checkpoint. Once installed,
-    /// the existing pairing must refer to the same concrete database and chain.
-    pub fn enroll_imported_pair(
+    /// Rebuilds the pairing cache from a verified root when no publication is pending.
+    pub fn enroll_existing_pair(
         bootstrap: &ConsensusApplicationBootstrap,
         storage: &Storage,
         lifecycle: &rustaxa_storage::ConcreteStateLifecycle,
     ) -> Result<()> {
         let _operation = storage.mutation_coordinator().begin_mutation()?;
         let concrete = lifecycle.observation()?;
-        let anchor = concrete
-            .imported_anchor
-            .context("PRODUCTION_IMPORT_ANCHOR_MISSING")?;
         let expected = pairing_bytes(bootstrap, &concrete)?;
-        if let Some(existing) = storage.final_chain().concrete_state_pairing_raw()? {
-            ensure!(existing == expected, "PRODUCTION_CONCRETE_PAIRING_MISMATCH");
+        if storage
+            .final_chain()
+            .concrete_state_pairing_raw()?
+            .as_deref()
+            == Some(&expected)
+        {
             return Ok(());
         }
-        ensure!(
-            concrete.generation == 0 && concrete.committed == anchor,
-            "PRODUCTION_IMPORT_ANCHOR_MISMATCH"
-        );
-        check_primary_heads(bootstrap, storage, anchor)?;
         check_no_pending_publication(storage, &concrete)?;
-        ensure!(
-            storage
-                .get_raw(Column::Status, certified_publication::RULE_KEY)?
-                .is_none(),
-            "PRODUCTION_IMPORT_EXISTING_PUBLICATION_RULE"
-        );
+        Self::check_taraxa_handoff(bootstrap, storage, concrete.committed, None)?;
         storage
             .final_chain()
             .write_concrete_state_pairing(&expected)

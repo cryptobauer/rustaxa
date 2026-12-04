@@ -322,7 +322,28 @@ fn taraxa_import_preserves_head_and_reopens_after_commit() {
     );
     assert!(ConcreteStateLifecycle::adopt_taraxa(&path.0, chain, next).is_err());
     mutate_default(&path.0, IMPORT_ANCHOR_KEY, None);
-    assert!(ConcreteStateLifecycle::inspect_startup(&path.0, chain).is_err());
+    assert!(
+        matches!(ConcreteStateLifecycle::inspect_startup(&path.0, chain),
+        Ok(ConcreteStoreState::Reanchor { committed, previous: Some(prior) })
+        if committed == next && prior == next)
+    );
+    let repaired = ConcreteStateLifecycle::reanchor_taraxa(
+        &path.0,
+        chain,
+        next,
+        Some(next),
+        Some(observed.identity.database_id),
+    )
+    .unwrap();
+    let current = repaired.observation().unwrap();
+    assert_eq!(current.imported_anchor, Some(next));
+    assert_eq!(current.identity, observed.identity);
+    assert_eq!(
+        repaired
+            .verify_prior_storage_path(address, ConcreteStorageKey(added.key))
+            .unwrap(),
+        ConcreteStoragePath::Member(vec![9])
+    );
 }
 
 #[test]

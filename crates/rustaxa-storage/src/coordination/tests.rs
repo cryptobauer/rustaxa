@@ -403,16 +403,17 @@ fn existing_store_open_refuses_missing_columns_without_adding_them() {
 #[test]
 fn snapshot_import_persists_reward_cursor_using_upstream_columns() {
     let config = configuration();
-    let mut upstream = config.clone();
-    upstream
-        .column_families
-        .retain(|column| *column != Column::FinalizedRewardVoteCursor);
-    let original = Storage::new(upstream.clone()).unwrap();
+    let original = Storage::new(config.clone()).unwrap();
+    assert!(
+        !config
+            .column_families
+            .contains(&Column::FinalizedRewardVoteCursor)
+    );
     DbWriter::put(&original, Column::Genesis, b"copy", b"original").unwrap();
-    let expected = contents(&original, &upstream.column_families);
+    let expected = contents(&original, &config.column_families);
     drop(original);
     let imported = Storage::open_taraxa(config.clone(), false).unwrap();
-    assert_eq!(contents(&imported, &upstream.column_families), expected);
+    assert_eq!(contents(&imported, &config.column_families), expected);
     assert_eq!(
         imported.pbft().finalized_reward_vote_cursor().unwrap(),
         None
@@ -431,13 +432,70 @@ fn snapshot_import_persists_reward_cursor_using_upstream_columns() {
         .unwrap();
     imported.commit_write_batch_with_sync(batch, true).unwrap();
     drop(imported);
-    let reopened = Storage::open_read_only(config).unwrap();
+    let reopened = Storage::open_read_only(config.clone()).unwrap();
     assert_eq!(
         reopened.pbft().finalized_reward_vote_cursor().unwrap(),
         Some(cursor)
     );
-    let families = rocksdb::DB::list_cf(&rocksdb::Options::default(), &upstream.db_path).unwrap();
-    assert_eq!(families.len(), upstream.column_families.len());
+    let families = rocksdb::DB::list_cf(&rocksdb::Options::default(), &config.db_path).unwrap();
+    assert!(
+        !families
+            .iter()
+            .any(|name| name == Column::FinalizedRewardVoteCursor.name())
+    );
+    assert_eq!(families.len(), config.column_families.len());
+}
+
+#[test]
+fn reopen_legacy_reward_cursor_column_in_each_mode() {
+    let config = configuration();
+    let mut legacy_config = config.clone();
+    legacy_config
+        .column_families
+        .push(Column::FinalizedRewardVoteCursor);
+    let legacy = Storage::new(legacy_config).unwrap();
+    let cursor = crate::StoredFinalizedRewardVoteCursor {
+        period: 9,
+        round: 1,
+        step: 3,
+        block_hash: H256::repeat_byte(9),
+        votes_bundle_rlp: vec![0xc1, 0x01],
+    };
+    let mut batch = legacy.create_write_batch();
+    legacy
+        .pbft()
+        .write_finalized_reward_vote_cursor_in_batch(&mut batch, cursor.clone())
+        .unwrap();
+    legacy.commit_write_batch_with_sync(batch, true).unwrap();
+    let plan = {
+        let mut batch = legacy.create_write_batch();
+        legacy
+            .pbft()
+            .write_finalized_reward_vote_cursor_in_batch(&mut batch, cursor.clone())
+            .unwrap();
+        legacy.prepare_certified_primary(&batch).unwrap().encode()
+    };
+    assert!(crate::application_control::CertifiedPrimaryPlan::decode(&plan).is_ok());
+    drop(legacy);
+    for open in [
+        Storage::new,
+        Storage::open_existing,
+        Storage::open_read_only,
+    ] {
+        let store = open(config.clone()).unwrap();
+        assert_eq!(
+            store.pbft().cursor_row().0,
+            Column::FinalizedRewardVoteCursor
+        );
+        assert_eq!(
+            store
+                .pbft()
+                .finalized_reward_vote_cursor()
+                .unwrap()
+                .as_ref(),
+            Some(&cursor)
+        );
+    }
 }
 
 #[test]

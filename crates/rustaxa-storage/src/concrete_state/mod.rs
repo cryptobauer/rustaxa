@@ -11,6 +11,7 @@
 
 mod codec;
 mod diagnostics;
+mod latest_views;
 mod lifecycle;
 mod physical_node;
 mod reader;

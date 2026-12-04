@@ -42,6 +42,7 @@ mod light_history;
 mod network;
 mod query;
 mod restore;
+mod restore_handoff;
 mod restore_sources;
 
 use restore_sources::exact_status;

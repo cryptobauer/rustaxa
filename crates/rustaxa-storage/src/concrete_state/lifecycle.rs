@@ -5,7 +5,7 @@
 //! canonical bytes; it does not approve an execution projection or publish the
 //! corresponding FinalChain application generation.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use rocksdb::{ColumnFamilyDescriptor, DB, Options, WriteBatch, WriteOptions};
@@ -44,6 +44,10 @@ const DESCRIPTOR_KEY: &[u8] = b"last_committed_descriptor";
 /// Durable records available when an existing concrete store is opened for startup.
 pub enum ConcreteStoreState {
     Taraxa(ConcreteStateIdentity),
+    Reanchor {
+        committed: ConcreteStateIdentity,
+        previous: Option<ConcreteStateIdentity>,
+    },
     Rustaxa(Box<ConcreteLifecycleObservation>),
 }
 
@@ -289,6 +293,7 @@ struct LoadedLifecycle {
 }
 
 mod adoption;
+mod dpos_config;
 #[cfg(feature = "synthetic-fixtures")]
 pub(super) use adoption::is_unmanaged;
 mod commit;

@@ -122,6 +122,7 @@ impl ConcreteStateLifecycle {
 
         let mut batch = WriteBatch::default();
         writer.append_prepared_contents(&prepared, &mut batch, true)?;
+        super::super::latest_views::append(&writer.db, &prepared, &mut batch, true)?;
         batch.put(DESCRIPTOR_KEY, encode_descriptor(committed));
         batch.put(PROVENANCE_KEY, &provenance_rlp);
         batch.put(CATALOG_KEY, &catalog_rlp);
@@ -164,6 +165,19 @@ impl ConcreteStateLifecycle {
         })
     }
 
+    /// Restores upstream latest-value columns after primary publication recovery.
+    pub fn initialize_latest_views(&mut self) -> Result<(), ConcreteReadError> {
+        if self.pending.is_some() || self.poisoned {
+            return Err(corrupt(
+                "latest trie values require a clean publication head",
+            ));
+        }
+        super::super::latest_views::initialize(
+            &self.writer.db,
+            self.writer.identity().period.as_u64(),
+        )
+    }
+
     /// Inspects an existing concrete database through RocksDB's read-only API
     /// without requiring an application-supplied expected root.
     /// No writable owner may be open for this path during inspection. The observed
@@ -175,54 +189,58 @@ impl ConcreteStateLifecycle {
         path: impl AsRef<Path>,
         expected_chain_id: [u8; 32],
     ) -> Result<ConcreteLifecycleObservation, ConcreteReadError> {
-        match Self::inspect_startup(path, expected_chain_id)? {
-            ConcreteStoreState::Rustaxa(observation) => Ok(*observation),
-            ConcreteStoreState::Taraxa(_) => {
-                Err(corrupt("concrete lifecycle provenance is missing"))
-            }
-        }
+        let db = open_inspection(path.as_ref())?;
+        observation(&db, expected_chain_id)
     }
 
-    /// Recognizes a Taraxa descriptor only when all Rustaxa lifecycle records are absent.
+    /// Reports the descriptor and any older checkpoint that needs primary authentication.
     pub fn inspect_startup(
         path: impl AsRef<Path>,
         expected_chain_id: [u8; 32],
     ) -> Result<ConcreteStoreState, ConcreteReadError> {
-        let path = path.as_ref();
-        let mut options = Options::default();
-        options.create_if_missing(false);
-        options.create_missing_column_families(false);
-        let columns =
-            DB::list_cf(&options, path).map_err(|e| io_error(e, "lifecycle_list_columns"))?;
-        let present = columns.iter().map(String::as_str).collect::<BTreeSet<_>>();
-        for required in REQUIRED_COLUMNS {
-            if !present.contains(required) {
-                return Err(corrupt(format!(
-                    "concrete state column family {required:?} is missing"
-                )));
-            }
-        }
-        let descriptors = columns
-            .iter()
-            .map(|name| ColumnFamilyDescriptor::new(name, Options::default()));
-        let db = DB::open_cf_descriptors_read_only(&options, path, descriptors, false)
-            .map_err(|e| io_error(e, "lifecycle_open_read_only"))?;
+        let db = open_inspection(path.as_ref())?;
         if adoption::is_unmanaged(&db)? {
             return Ok(ConcreteStoreState::Taraxa(read_descriptor(&db)?));
         }
-        let loaded = load_lifecycle(&db, expected_chain_id, None)?;
-        Ok(ConcreteStoreState::Rustaxa(Box::new(
-            ConcreteLifecycleObservation {
-                imported_anchor: loaded.imported_anchor,
-                identity: loaded.provenance.identity,
-                committed: loaded.committed,
-                generation: loaded.provenance.generation,
-                provenance_rlp: loaded.provenance_rlp,
-                catalog_rlp: loaded.catalog_rlp,
-                pending_marker_rlp: loaded.pending_rlp,
-            },
-        )))
+        if let Some(candidate) = adoption::candidate(&db, expected_chain_id)? {
+            return Ok(ConcreteStoreState::Reanchor {
+                committed: candidate.committed,
+                previous: candidate.previous,
+            });
+        }
+        observation(&db, expected_chain_id)
+            .map(Box::new)
+            .map(ConcreteStoreState::Rustaxa)
     }
+}
+
+fn open_inspection(path: &Path) -> Result<DB, ConcreteReadError> {
+    let mut options = Options::default();
+    options.create_if_missing(false);
+    options.create_missing_column_families(false);
+    let columns = DB::list_cf(&options, path).map_err(|e| io_error(e, "lifecycle_list_columns"))?;
+    let descriptors = columns
+        .iter()
+        .map(|name| ColumnFamilyDescriptor::new(name, Options::default()));
+    DB::open_cf_descriptors_read_only(&options, path, descriptors, false)
+        .map_err(|e| io_error(e, "lifecycle_open_read_only"))
+        .and_then(super::super::latest_views::check_columns)
+}
+
+pub(super) fn observation(
+    db: &DB,
+    chain_id: [u8; 32],
+) -> Result<ConcreteLifecycleObservation, ConcreteReadError> {
+    let loaded = load_lifecycle(db, chain_id, None)?;
+    Ok(ConcreteLifecycleObservation {
+        imported_anchor: loaded.imported_anchor,
+        identity: loaded.provenance.identity,
+        committed: loaded.committed,
+        generation: loaded.provenance.generation,
+        provenance_rlp: loaded.provenance_rlp,
+        catalog_rlp: loaded.catalog_rlp,
+        pending_marker_rlp: loaded.pending_rlp,
+    })
 }
 
 pub(super) fn read_descriptor(db: &DB) -> Result<ConcreteStateIdentity, ConcreteReadError> {

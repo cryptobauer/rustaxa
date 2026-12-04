@@ -122,7 +122,7 @@ impl Column {
         }
     }
 
-    /// Returns all columns in order.
+    /// Returns the column families in a new upstream-compatible primary database.
     pub fn all() -> &'static [Column] {
         &[
             Column::DefaultColumn,
@@ -142,7 +142,6 @@ impl Column {
             Column::LatestRoundOwnVotes,
             Column::LatestRoundTwoTPlusOneVotes,
             Column::ExtraRewardVotes,
-            Column::FinalizedRewardVoteCursor,
             Column::PbftBlockPeriod,
             Column::DagBlockPeriod,
             Column::ProposalPeriodLevelsMap,

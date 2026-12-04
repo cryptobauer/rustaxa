@@ -1,7 +1,7 @@
 //! Publishes a signed devnet successor from a retained Taraxa store pair.
 
 use super::*;
-use crate::production_owner::fixture_tests::fixture_with_genesis;
+use crate::production_owner::fixture_tests::select_fixture;
 use ethereum_types::{H160, U256};
 use rustaxa_storage::{Column, StatusField};
 use rustaxa_types::concrete_state::ConcreteStateIdentity;
@@ -37,53 +37,13 @@ fn retained_config(selected: &rustaxa_config::SelectedProductionConfig) -> Resul
     Ok(result.out().to_vec())
 }
 
-fn prepare_import(root: &Path, config: &[u8]) -> Result<()> {
-    let primary = Storage::open_existing(Config::new(root.to_path_buf()))?;
-    let mut batch = primary.create_write_batch();
-    for (column, key) in [
-        (
-            Column::FinalChainMeta,
-            b"rustaxa:concrete_state_pairing:v1".as_slice(),
-        ),
-        (
-            Column::Status,
-            b"rustaxa/production-owner-historical-schedule/v1".as_slice(),
-        ),
-        (Column::Status, &[StatusField::FinalChainRootPolicy as u8]),
-    ] {
-        primary.batch_delete_raw(&mut batch, column, key)?;
-    }
-    for period in 0..=1_u64 {
-        for prefix in [
-            b"rustaxa:account_snapshot:".as_slice(),
-            b"rustaxa:dpos_snapshot:",
-        ] {
-            let key = [prefix, &period.to_le_bytes()].concat();
-            primary.batch_delete_raw(&mut batch, Column::FinalChainMeta, &key)?;
-        }
-    }
-    primary.commit_write_batch_with_sync(batch, true)?;
-    drop(primary);
-    let primary_config = Config::new(root.to_path_buf());
-    let options = rocksdb::Options::default();
-    let primary = rocksdb::DBWithThreadMode::<rocksdb::MultiThreaded>::open_cf_descriptors(
-        &options,
-        primary_config.db_path,
-        primary_config
-            .column_families
-            .iter()
-            .map(|column| column.descriptor(&options)),
-    )?;
-    primary.drop_cf(Column::FinalizedRewardVoteCursor.name())?;
-    drop(primary);
-    let concrete = root.join("state_db");
-    let options = rocksdb::Options::default();
-    let columns = rocksdb::DB::list_cf(&options, &concrete)?;
-    let db = rocksdb::DB::open_cf(&options, concrete, columns)?;
-    db.delete(b"rustaxa_concrete_state_provenance_v1")?;
-    db.delete(b"rustaxa_concrete_storage_catalog_v1")?;
-    db.put_cf(&db.cf_handle("8").context("config history")?, [], config)?;
-    Ok(())
+mod handoff;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum StoreCase {
+    Fresh,
+    MissingHints,
+    ExternalAdvance,
 }
 
 fn check_native_gas(owner: &ProductionApplication, votes: u64) -> Result<u64> {
@@ -156,30 +116,59 @@ fn check_native_gas(owner: &ProductionApplication, votes: u64) -> Result<u64> {
 #[test]
 fn imported_owner_publishes_a_certified_successor_and_restores_its_root() -> Result<()> {
     let mut expected = None;
-    for imported in [true, false] {
+    let export = std::env::var_os("RUSTAXA_HANDOFF_EXPORT").map(std::path::PathBuf::from);
+    for case in [
+        StoreCase::Fresh,
+        StoreCase::MissingHints,
+        StoreCase::ExternalAdvance,
+    ] {
         let root = tempfile::tempdir()?;
-        let (selected, vrf) = fixture_with_genesis(root.path(), true, |genesis| {
-            // Fund the known signer for one full vote step and the transaction fees.
-            genesis["initial_balances"]["0xe1fae9b4fab2f5726677ecfa912d96b0b683e6a9"] =
-                "0x2a5a058fc295ed000000".into();
-        })?;
+        let path = if let Some(export) = export.as_deref().filter(|_| case == StoreCase::Fresh) {
+            std::fs::create_dir(export)?;
+            std::fs::write(
+                export.join("config.toml"),
+                include_bytes!(
+                    "../../../../../tests/fixtures/node_configuration/qualified_devnet.toml"
+                ),
+            )?;
+            export
+        } else {
+            root.path()
+        };
+        let (selected, vrf) = funded_fixture(path)?;
         let storage_path = Path::new(&selected.bootstrap().storage_path).to_owned();
         let selected = Arc::new(selected);
-        let owner = open(&selected, &vrf)?;
+        let owner = ProductionApplication::open(
+            ProductionBootstrapConfig {
+                selected: Arc::clone(&selected),
+                concrete_path: storage_path.join("state_db"),
+            },
+            std::iter::once(vrf.as_slice()),
+        )?;
         let first = candidate(&owner, &selected, [0x55; 32], 0, vrf, false)?;
         let first = owner.prepare_verified_certified_transition(&first.block, 1)?;
         owner.publish_verified_transition(first)?;
         drop(owner);
-        if imported {
-            prepare_import(&storage_path, &retained_config(&selected)?)?;
-        }
+        handoff::verify_native_schema(&storage_path, &retained_config(&selected)?)?;
+        let before_external = match case {
+            StoreCase::ExternalAdvance => Some(handoff::Hints::read(&storage_path)?),
+            StoreCase::MissingHints => {
+                handoff::Hints::default().write(&storage_path, 1)?;
+                None
+            }
+            StoreCase::Fresh => None,
+        };
         let owner = open(&selected, &vrf)?;
         let second = candidate(&owner, &selected, [0x55; 32], 3, vrf, false)?;
         let prepared = owner.prepare_verified_certified_transition(&second.block, 1)?;
         let identity = prepared.next_identity();
         assert_eq!(owner.publish_verified_transition(prepared)?, identity);
         drop(owner);
-        let owner = open(&selected, &vrf)?;
+        if let Some(hints) = before_external {
+            // External writers advance the canonical rows and leave Rustaxa metadata untouched.
+            hints.write(&storage_path, 2)?;
+        }
+        let owner = open(&selected, &vrf).with_context(|| format!("Reopen after {case:?}"))?;
         check_committed(&owner, &second.transactions, 2)?;
         let query = owner.query_client();
         let header = query.final_chain_block_by_number(2)?;
@@ -188,8 +177,14 @@ fn imported_owner_publishes_a_certified_successor_and_restores_its_root() -> Res
         assert!(votes > 0);
         let native_gas = check_native_gas(&owner, votes)?;
         drop(query);
-        let (stake_identity, tx_hash, amount) = publish_delegation(&owner, &selected, vrf)
-            .with_context(|| format!("Commit delegation with imported state {imported}"))?;
+        let amount = U256::from_big_endian(
+            &selected
+                .bootstrap()
+                .final_chain_genesis_dpos_config
+                .vote_eligibility_balance_step,
+        );
+        let (stake_identity, tx_hash) = publish_delegation(&owner, &selected, vrf, amount)
+            .with_context(|| format!("Commit delegation with {case:?}"))?;
         drop(owner);
         let owner = open(&selected, &vrf)?;
         let query = owner.query_client();
@@ -207,7 +202,7 @@ fn imported_owner_publishes_a_certified_successor_and_restores_its_root() -> Res
         drop(query);
         drop(owner);
         eprintln!(
-            "Reopened certified period 3 with imported state {imported}, root {}",
+            "Reopened certified period 3 with {case:?}, root {}",
             hex::encode(stake_identity.state_root)
         );
         let totals = verified_totals(&storage_path, stake_identity, identity)?;
@@ -232,32 +227,44 @@ fn imported_owner_publishes_a_certified_successor_and_restores_its_root() -> Res
         let primary = Storage::open_read_only(Config::new(storage_path))?;
         assert_eq!(
             primary.final_chain().account_snapshot_raw(3)?.is_none(),
-            imported
+            case != StoreCase::Fresh
         );
         assert_eq!(
             primary.final_chain().dpos_snapshot_raw(3)?.is_none(),
-            imported
+            case != StoreCase::Fresh
         );
     }
     Ok(())
+}
+
+fn funded_fixture(path: &Path) -> Result<(rustaxa_config::SelectedProductionConfig, [u8; 64])> {
+    select_fixture(path, true, |genesis| {
+        // Fund the known signer for full vote steps and transaction fees.
+        genesis["initial_balances"]["0xe1fae9b4fab2f5726677ecfa912d96b0b683e6a9"] =
+            "0x2a5a058fc295ed000000".into();
+    })
 }
 
 fn publish_delegation(
     owner: &ProductionApplication,
     selected: &rustaxa_config::SelectedProductionConfig,
     vrf: [u8; 64],
-) -> Result<(ConcreteStateIdentity, [u8; 32], U256)> {
+    amount: U256,
+) -> Result<(ConcreteStateIdentity, [u8; 32])> {
     let params = selected.bootstrap();
-    let amount = U256::from_big_endian(
-        &params
-            .final_chain_genesis_dpos_config
-            .vote_eligibility_balance_step,
-    );
     let mut data = vec![0x5c, 0x19, 0xa9, 0x5c];
     data.extend_from_slice(&[0; 12]);
     data.extend_from_slice(&params.final_chain_genesis_validators[0].address);
-    let transaction = LegacyTransactionSigner::new(&[0x55; 32])?.sign(&LegacyTransactionInput {
-        nonce: 6.into(),
+    let signer = LegacyTransactionSigner::new(&[0x55; 32])?;
+    let nonce = owner
+        .query_client()
+        .finalized_account(None, signer.address().0)?
+        .context("Missing delegation signer")?
+        .nonce
+        .as_u64()
+        .context("Delegation signer nonce")?;
+    let transaction = signer.sign(&LegacyTransactionInput {
+        nonce: nonce.into(),
         value: amount,
         gas_price: selected.transaction_min_gas_price().max(1).into(),
         gas: 500_000,
@@ -271,7 +278,7 @@ fn publish_delegation(
     let prepared = owner.prepare_verified_certified_transition(&candidate.block, 1)?;
     let identity = prepared.next_identity();
     assert_eq!(owner.publish_verified_transition(prepared)?, identity);
-    Ok((identity, hash.0, amount))
+    Ok((identity, hash.0))
 }
 
 fn verified_totals(

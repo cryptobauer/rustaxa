@@ -1,6 +1,6 @@
 //! Descriptor-pinned RocksDB implementation of the concrete-state read port.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -25,7 +25,8 @@ use super::physical_node::{
 use super::snapshot::OwnedSnapshot;
 
 const DESCRIPTOR_KEY: &[u8] = b"last_committed_descriptor";
-const REQUIRED_COLUMNS: &[&str] = &["default", "1", "2", "3", "4", "5", "6", "7", "8"];
+#[cfg(test)]
+use super::writer::REQUIRED_COLUMNS;
 
 /// Immutable reader for one verified concrete-state database generation.
 ///
@@ -462,19 +463,12 @@ fn open_database_read_only(path: &Path) -> Result<DB, ConcreteReadError> {
     options.create_missing_column_families(false);
     let columns = DB::list_cf(&options, path)
         .map_err(|e| diagnostic_io(e, "list_cf", "unavailable", "column_names"))?;
-    let present = columns.iter().map(String::as_str).collect::<BTreeSet<_>>();
-    for required in REQUIRED_COLUMNS {
-        if !present.contains(required) {
-            return Err(ConcreteReadError::Corrupt(format!(
-                "concrete state column family {required:?} is missing"
-            )));
-        }
-    }
     let descriptors = columns
         .iter()
         .map(|name| ColumnFamilyDescriptor::new(name, Options::default()));
     DB::open_cf_descriptors_read_only(&options, path, descriptors, false)
         .map_err(|e| diagnostic_io(e, "read_only_open", "unavailable", "database"))
+        .and_then(super::latest_views::check_columns)
 }
 
 fn current_identity(db: &ReadOwner) -> Result<ConcreteStateIdentity, ConcreteReadError> {
