@@ -43,13 +43,13 @@ export PODMAN_USERNS=keep-id
 ```
 
 ```sh
-simulations/sim build
-simulations/sim --run-id demo up
-simulations/sim --run-id demo status
-simulations/sim --run-id demo stop
-simulations/sim --run-id demo up
-simulations/sim --run-id demo collect
-simulations/sim --run-id demo down
+simulations/simulator build
+simulations/simulator --run-id demo up
+simulations/simulator --run-id demo status
+simulations/simulator --run-id demo stop
+simulations/simulator --run-id demo up
+simulations/simulator --run-id demo collect
+simulations/simulator --run-id demo down
 ```
 
 The first build compiles the validator and its native dependencies. It creates a
@@ -81,11 +81,11 @@ run ID. Use disposable simulation funds and keys.
 ### Load and stress
 
 ```sh
-simulations/sim --run-id bench up --profile integration --senders 8
-simulations/sim --run-id bench run load --rates 5 --duration 20 --warmup 5
-simulations/sim --run-id bench run stress --rates 5,10,20 --duration 20
-simulations/sim --run-id bench collect
-simulations/sim --run-id bench down --reset
+simulations/simulator --run-id bench up --profile integration --senders 8
+simulations/simulator --run-id bench run load --rates 5 --duration 20 --warmup 5
+simulations/simulator --run-id bench run stress --rates 5,10,20 --duration 20
+simulations/simulator --run-id bench collect
+simulations/simulator --run-id bench down --reset
 ```
 
 Set `--seed` to reproduce the destination sequence with the same sender setup.
@@ -120,7 +120,7 @@ and prints the retained state paths and resume commands. It deletes disposable
 state after the entire check and teardown pass.
 
 ```sh
-simulations/sim build
+simulations/simulator build
 simulations/check-sim --profile integration
 ```
 
@@ -138,7 +138,7 @@ image pair for catalog runs. The legacy CLI keeps its existing default tags.
 
 ```sh
 python3 -m pip install -r simulations/requirements-dev.txt
-simulations/sim --validator-image localhost/rustaxa-sim-validator:scenarios --tools-image localhost/rustaxa-sim-tools:scenarios build
+simulations/simulator --validator-image localhost/rustaxa-sim-validator:scenarios --tools-image localhost/rustaxa-sim-tools:scenarios build
 python3 -m pytest simulations/scenario_suite.py --collect-only -q
 python3 -m pytest simulations/scenario_suite.py -m load -k steady
 python3 -m pytest 'simulations/scenario_suite.py::test_scenario[recovery/validator-restart]'

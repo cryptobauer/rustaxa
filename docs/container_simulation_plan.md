@@ -20,7 +20,7 @@ Extract the part that prepares operator files so the host launcher and container
 
 ## Lifecycle and integration contract
 
-Provide a repository command, available as `simulations/sim`, with an explicit run ID and engine selection. Use Docker Compose with Docker and a tested Compose provider with Podman. Check the engine, provider, image platform, volume permissions, and available disk space before startup. Record the supported provider versions after qualification.
+Provide a repository command, available as `simulations/simulator`, with an explicit run ID and engine selection. Use Docker Compose with Docker and a tested Compose provider with Podman. Check the engine, provider, image platform, volume permissions, and available disk space before startup. Record the supported provider versions after qualification.
 
 | Operation | Expected behavior |
 | --- | --- |

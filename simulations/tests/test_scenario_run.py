@@ -1,6 +1,7 @@
 """Check scenario isolation, evidence collection, and cleanup on failures."""
 
 import json
+import shlex
 import shutil
 from contextlib import nullcontext
 from pathlib import Path
@@ -100,6 +101,9 @@ def test_scenario_cleanup_preserves_failure_state(
     assert report["state_retained"] == (outcome != "pass")
     assert steps == ["collect", "reset" if outcome == "pass" else "down"]
     assert report["run_id"] in report["resume_command"]
+    launcher = Path(shlex.split(report["resume_command"])[1])
+    assert launcher.name == "simulator"
+    assert launcher.is_file()
     if report["state_retained"]:
         assert (
             Path(report["state_path"]) / "database"

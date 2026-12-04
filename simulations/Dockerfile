@@ -61,7 +61,7 @@ COPY simulations/workloads/sim_workload.py /opt/local-net/sim_workload.py
 RUN chmod -R a+rX /opt/local-net /opt/simulations \
     && ln -s /opt/simulations/local-net /opt/local-net/local-net \
     && ln -s /opt/simulations/check-sim /opt/local-net/check-sim \
-    && ln -s /opt/simulations/sim /opt/local-net/sim
+    && ln -s /opt/simulations/simulator /opt/local-net/sim
 USER 10001:10001
 RUN test -r /opt/local-net/local-net && test -x /opt/local-net/local-net \
     && ldd /usr/local/bin/rustaxad && rustaxad --version \

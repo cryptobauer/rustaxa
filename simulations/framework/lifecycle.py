@@ -787,7 +787,7 @@ def main() -> int:
     try:
         return Simulation(args).main()
     except (SimulationError, OSError, ValueError, subprocess.TimeoutExpired) as error:
-        print(f"sim: {error}", file=sys.stderr)
+        print(f"simulator: {error}", file=sys.stderr)
         return 1
 
 
