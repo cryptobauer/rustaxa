@@ -39,3 +39,71 @@ mod retained_mainnet;
 
 #[cfg(feature = "production_integration_test")]
 mod dpos_replay;
+
+#[test]
+fn missing_native_storage_slot_projects_as_empty() -> Result<()> {
+    use rustaxa_storage::{
+        ConcreteStateLifecycle, ConcreteStateMutationBatch, ConcreteStorageMutation,
+        decode_physical_account,
+    };
+    use rustaxa_types::concrete_state::ConcreteReadError;
+
+    let directory = tempfile::tempdir()?;
+    let address = ethereum_types::H160::from_low_u64_be(0xfe).0;
+    let lifecycle = ConcreteStateLifecycle::create_fresh_exclusive(
+        directory.path().join("state"),
+        [1; 32],
+        ConcreteStateMutationBatch {
+            accounts: vec![ConcreteAccountMutation::Upsert {
+                address,
+                record: decode_physical_account(&[0xc5, 0x80, 1, 0x80, 0x80, 0x80])?,
+            }],
+            ..Default::default()
+        },
+        Vec::new(),
+    )?;
+    let mut state = ProductionState {
+        builder: lifecycle.begin_transition(1.into())?,
+        touched: BTreeSet::new(),
+        catalog: BTreeSet::new(),
+        effects: Vec::new(),
+        transaction_effects: TransactionEffects::Collect,
+    };
+    let present = ConcreteStorageSlot {
+        address,
+        key: [1; 32],
+    };
+    let missing = ConcreteStorageSlot {
+        address,
+        key: [2; 32],
+    };
+    state.apply_phase(ConcreteObserverPhaseDelta {
+        storage: vec![ConcreteStorageMutation {
+            address,
+            key: ConcreteStorageKey(present.key),
+            value: Some(vec![7]),
+        }],
+        ..Default::default()
+    })?;
+    let view = state.view()?;
+    assert_eq!(
+        view.storage(address, ConcreteStorageKey(missing.key)),
+        Err(ConcreteReadError::HistoryUnavailable(view.identity())),
+    );
+    assert_eq!(
+        state.projection_storage([&present, &missing].into_iter())?,
+        [
+            FinalChainConcreteStorageProjection {
+                contract: address,
+                key: present.key,
+                value: vec![7]
+            },
+            FinalChainConcreteStorageProjection {
+                contract: address,
+                key: missing.key,
+                value: Vec::new()
+            },
+        ]
+    );
+    Ok(())
+}

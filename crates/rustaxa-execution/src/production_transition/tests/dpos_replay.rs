@@ -156,7 +156,7 @@ impl ReplayBlock {
             let view = probe.view()?;
             let mut effect = FinalChainConcreteTransactionEffect::default();
             for slot in &output.raw_slots {
-                let value = match view.storage(slot.address, ConcreteStorageKey(slot.key))? {
+                let value = match view.native_storage(slot.address, ConcreteStorageKey(slot.key))? {
                     ConcreteRead::Present(bytes) => bytes,
                     ConcreteRead::Tombstone | ConcreteRead::Absent => Vec::new(),
                 };

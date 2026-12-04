@@ -124,7 +124,7 @@ impl ProductionState<'_> {
                 Ok(FinalChainConcreteStorageProjection {
                     contract: s.address,
                     key: s.key,
-                    value: match view.storage(s.address, ConcreteStorageKey(s.key))? {
+                    value: match view.native_storage(s.address, ConcreteStorageKey(s.key))? {
                         ConcreteRead::Present(v) => v,
                         _ => Vec::new(),
                     },
