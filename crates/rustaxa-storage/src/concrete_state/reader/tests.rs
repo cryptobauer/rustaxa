@@ -102,6 +102,113 @@ fn owned_snapshot_pins_reads_and_releases_before_the_database() {
 }
 
 #[test]
+fn snapshot_survives_release_of_other_version_in_both_orders() {
+    use rocksdb::properties::NUM_SNAPSHOTS;
+
+    for release_old_first in [true, false] {
+        let mut fixture = TestDb::new();
+        let db = Arc::new(fixture.db.take().unwrap());
+        let column = db.cf_handle("1").unwrap();
+        db.put_cf(&column, b"key", b"old").unwrap();
+        let old = ReadOwner::snapshot(db.clone()).unwrap();
+        db.put_cf(&column, b"key", b"new").unwrap();
+        let new = ReadOwner::snapshot(db.clone()).unwrap();
+
+        db.put_cf(&column, b"key", b"latest").unwrap();
+        db.flush_cf(&column).unwrap();
+        db.compact_range_cf::<&[u8], &[u8]>(&column, None, None);
+        assert_eq!(db.property_int_value(NUM_SNAPSHOTS).unwrap(), Some(2));
+        assert_eq!(
+            old.get_cf("1", b"key", "get", "key").unwrap().as_deref(),
+            Some(b"old".as_slice())
+        );
+        assert_eq!(
+            new.get_cf("1", b"key", "get", "key").unwrap().as_deref(),
+            Some(b"new".as_slice())
+        );
+
+        let (released, survivor, expected) = if release_old_first {
+            (old, new, b"new")
+        } else {
+            (new, old, b"old")
+        };
+        drop(released);
+        assert_eq!(db.property_int_value(NUM_SNAPSHOTS).unwrap(), Some(1));
+        db.compact_range_cf::<&[u8], &[u8]>(&column, None, None);
+        assert_eq!(
+            survivor
+                .get_cf("1", b"key", "get", "key")
+                .unwrap()
+                .as_deref(),
+            Some(expected.as_slice())
+        );
+        drop(survivor);
+        assert_eq!(db.property_int_value(NUM_SNAPSHOTS).unwrap(), Some(0));
+        drop(db);
+
+        let reopened = DB::open_cf(
+            &Options::default(),
+            &fixture.path,
+            REQUIRED_COLUMNS.iter().copied(),
+        )
+        .unwrap();
+        let column = reopened.cf_handle("1").unwrap();
+        assert_eq!(
+            reopened.get_cf(&column, b"key").unwrap().as_deref(),
+            Some(b"latest".as_slice())
+        );
+    }
+}
+
+#[test]
+fn early_reverse_iterator_drop_keeps_snapshot_live_until_reopen() {
+    let mut fixture = TestDb::new();
+    let db = Arc::new(fixture.db.take().unwrap());
+    let column = db.cf_handle("1").unwrap();
+    for (key, value) in [(b"a", b"old-a"), (b"b", b"old-b"), (b"c", b"old-c")] {
+        db.put_cf(&column, key, value).unwrap();
+    }
+
+    let snapshot = ReadOwner::snapshot(db.clone()).unwrap();
+    let mut iterator = snapshot
+        .iterator_cf("1", IteratorMode::From(b"c", Direction::Reverse))
+        .unwrap();
+    let (key, value) = iterator.next().unwrap().unwrap();
+    assert_eq!((&*key, &*value), (b"c".as_slice(), b"old-c".as_slice()));
+
+    db.delete_cf(&column, b"b").unwrap();
+    db.put_cf(&column, b"a", b"new-a").unwrap();
+    db.flush_cf(&column).unwrap();
+    db.compact_range_cf::<&[u8], &[u8]>(&column, None, None);
+    let weak_db = Arc::downgrade(&db);
+    drop(db);
+
+    let (key, value) = iterator.next().unwrap().unwrap();
+    assert_eq!((&*key, &*value), (b"b".as_slice(), b"old-b".as_slice()));
+    // The reverse iterator still has a pending row for a.
+    drop(iterator);
+    assert_eq!(
+        snapshot.get_cf("1", b"a", "get", "a").unwrap().as_deref(),
+        Some(b"old-a".as_slice())
+    );
+    drop(snapshot);
+    assert!(weak_db.upgrade().is_none());
+
+    let reopened = DB::open_cf(
+        &Options::default(),
+        &fixture.path,
+        REQUIRED_COLUMNS.iter().copied(),
+    )
+    .unwrap();
+    let column = reopened.cf_handle("1").unwrap();
+    assert_eq!(
+        reopened.get_cf(&column, b"a").unwrap().as_deref(),
+        Some(b"new-a".as_slice())
+    );
+    assert!(reopened.get_cf(&column, b"b").unwrap().is_none());
+}
+
+#[test]
 fn reads_verified_account_storage_and_code_without_narrowing() {
     let period = FinalChainBlockNumber::new(17);
     let address = [0x42; 20];

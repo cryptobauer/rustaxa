@@ -251,6 +251,77 @@ fn malformed_authenticated_packet_metadata_is_rejected() {
     }
 }
 
+fn fragment_metadata(compression: u8, sequence: usize, total: Option<usize>) -> [u8; 13] {
+    let mut list = rlp::RlpStream::new_list(if total.is_some() { 3 } else { 2 });
+    list.append(&compression);
+    list.append(&sequence);
+    if let Some(total) = total {
+        list.append(&total);
+    }
+    let encoded = list.out();
+    let mut metadata = [0; 13];
+    metadata[..encoded.len()].copy_from_slice(&encoded);
+    metadata
+}
+
+fn write_full_first_fragment(writer: &mut FrameEgress, total: usize) -> Vec<u8> {
+    let mut body = vec![0x42; FRAME_LIMIT];
+    body[0] = CAPABILITY_OFFSET;
+    let mut wire = Vec::new();
+    write_frame(
+        &mut wire,
+        writer,
+        fragment_metadata(1, 0, Some(total)),
+        &lz4_flex::block::compress(&body),
+    )
+    .unwrap();
+    wire
+}
+
+#[test]
+fn reader_rejects_authenticated_final_fragment_shorter_than_declared() {
+    let (mut writer, mut reader) = frame_states();
+    let mut wire = write_full_first_fragment(&mut writer, FRAME_LIMIT + 2);
+    write_frame(
+        &mut wire,
+        &mut writer,
+        fragment_metadata(0, 1, None),
+        &[0x42],
+    )
+    .unwrap();
+
+    let mut wire = Cursor::new(wire);
+    let error = read_packet(&mut wire, &mut reader).unwrap_err();
+    assert_eq!(error.to_string(), "incorrect reassembled length");
+    assert_eq!(wire.position() as usize, wire.get_ref().len());
+}
+
+#[test]
+fn reader_rejects_repeated_authenticated_total_before_continuation_body() {
+    let (mut writer, mut reader) = frame_states();
+    let total = FRAME_LIMIT + 2;
+    let mut wire = write_full_first_fragment(&mut writer, total);
+    let first_frame_end = wire.len();
+    write_frame(
+        &mut wire,
+        &mut writer,
+        fragment_metadata(0, 1, Some(total)),
+        &[0x42; 2],
+    )
+    .unwrap();
+
+    let mut wire = Cursor::new(wire);
+    let error = read_packet(&mut wire, &mut reader).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        format!("invalid declared packet length {total}")
+    );
+    assert_eq!(
+        wire.position() as usize,
+        first_frame_end + ECIES::header_len()
+    );
+}
+
 #[test]
 fn reader_rejects_corrupted_frame_body() {
     let (mut writer, mut reader) = frame_states();

@@ -336,6 +336,27 @@ mod tests {
     }
 
     #[test]
+    fn finalized_dag_bundle_matches_independent_cpp_blocks() {
+        let bundle =
+            FinalizedDagBlockBundleRlp::new(include_bytes!("fixtures/dag_bundle_cpp/bundle.rlp"));
+        let expected: [&[u8]; 3] = [
+            include_bytes!("fixtures/dag_bundle_cpp/block-0.rlp"),
+            include_bytes!("fixtures/dag_bundle_cpp/block-1.rlp"),
+            include_bytes!("fixtures/dag_bundle_cpp/block-2.rlp"),
+        ];
+        let mut blocks = bundle.canonical_blocks().unwrap();
+        assert_eq!(blocks.len(), expected.len());
+        for (position, expected) in expected.into_iter().enumerate() {
+            assert_eq!(bundle.canonical_block_rlp(position).unwrap(), expected);
+            let reconstructed = blocks.next().unwrap().unwrap();
+            assert_eq!(reconstructed, expected, "block position {position}");
+            let decoded = DagBlock::try_from(DagBlockRlp::new(&reconstructed)).unwrap();
+            assert_eq!(encode_signed_dag_block(&decoded), expected);
+        }
+        assert!(blocks.next().is_none());
+    }
+
+    #[test]
     fn reconstructs_finalized_dag_block_bundle_as_canonical_rlp() {
         let transactions = vec![H256::from_low_u64_be(1), H256::from_low_u64_be(2)];
 

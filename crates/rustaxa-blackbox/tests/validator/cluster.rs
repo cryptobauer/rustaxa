@@ -1,3 +1,4 @@
+use super::blocks::{BlockIdentity, block_identity};
 use super::support::*;
 use super::websocket::WebSocket;
 use anyhow::{Context, Result, ensure};
@@ -242,7 +243,7 @@ impl<'a> Cluster<'a> {
             .collect()
     }
 
-    fn agreed(&self, number: &Value) -> Result<Value> {
+    fn agreed(&self, number: &Value) -> Result<BlockIdentity> {
         poll(Duration::from_secs(60), || {
             let mut reference = None;
             for port in HTTP {
@@ -250,13 +251,9 @@ impl<'a> Cluster<'a> {
                 if block.is_null() {
                     return Ok(None);
                 }
-                let identity = json!([
-                    block["hash"],
-                    block["parentHash"],
-                    block["stateRoot"],
-                    block["transactionsRoot"],
-                    block["receiptsRoot"]
-                ]);
+                let identity = block_identity(&block).with_context(|| {
+                    format!("invalid block identity at {number} on port {port}")
+                })?;
                 if let Some(expected) = &reference {
                     if expected != &identity {
                         return Ok(None);

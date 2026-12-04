@@ -1,9 +1,9 @@
 use super::{h256_hex, hex_bytes, pillar_fixture};
 use crate::pillar::WORD_SIZE;
 use crate::pillar::block::{PillarBlock, ValidatorVoteCountChange};
-use ethereum_types::{H160, U256};
+use ethereum_types::{H160, H256, U256};
 use proptest::prelude::*;
-use rlp::RlpStream;
+use rlp::{Rlp, RlpStream};
 
 #[test]
 fn pillar_block_solidity_encoding_matches_cpp_fixture() {
@@ -110,8 +110,96 @@ fn validator_vote_count_change_rlp_checks_signed_limits() {
     }
 }
 
+fn pillar_block_strategy() -> impl Strategy<Value = PillarBlock> {
+    (
+        any::<u64>(),
+        any::<[[u8; 32]; 3]>(),
+        any::<[u8; 32]>(),
+        prop::collection::vec((any::<[u8; 20]>(), any::<i32>()), 0..=16),
+    )
+        .prop_map(
+            |(period, [state_root, previous_hash, bridge_root], epoch, changes)| PillarBlock {
+                period,
+                state_root: H256::from(state_root),
+                previous_pillar_block_hash: H256::from(previous_hash),
+                bridge_root: H256::from(bridge_root),
+                epoch: U256::from_big_endian(&epoch),
+                validator_vote_count_changes: changes
+                    .into_iter()
+                    .map(|(address, delta)| ValidatorVoteCountChange {
+                        address: H160::from(address),
+                        vote_count_change: delta,
+                    })
+                    .collect(),
+            },
+        )
+}
+
+#[test]
+fn pillar_block_codecs_preserve_empty_singleton_and_unsorted_votes() {
+    let change = |address, vote_count_change| ValidatorVoteCountChange {
+        address: H160::from_low_u64_be(address),
+        vote_count_change,
+    };
+    let mut block = pillar_fixture();
+    for changes in [
+        vec![],
+        vec![change(9, 1)],
+        vec![change(9, -1), change(2, i32::MAX), change(5, i32::MIN)],
+    ] {
+        block.validator_vote_count_changes = changes;
+        assert_eq!(PillarBlock::decode_rlp(&block.encode_rlp()).unwrap(), block);
+        assert_eq!(
+            PillarBlock::decode_solidity(&block.encode_solidity()).unwrap(),
+            block
+        );
+    }
+}
+
+#[test]
+fn pillar_block_rlp_fields_match_cpp_order() {
+    let block = pillar_fixture();
+    let encoded = block.encode_rlp();
+    let fields = Rlp::new(&encoded);
+
+    // Keep these positions in the order declared by the C++ RLP_FIELDS_DEFINE.
+    assert_eq!(fields.item_count().unwrap(), 6);
+    assert_eq!(fields.val_at::<u64>(0).unwrap(), block.period);
+    assert_eq!(fields.val_at::<H256>(1).unwrap(), block.state_root);
+    assert_eq!(
+        fields.val_at::<H256>(2).unwrap(),
+        block.previous_pillar_block_hash
+    );
+    assert_eq!(fields.val_at::<H256>(3).unwrap(), block.bridge_root);
+    assert_eq!(fields.val_at::<U256>(4).unwrap(), block.epoch);
+    let votes = fields.at(5).unwrap();
+    assert_eq!(
+        votes.item_count().unwrap(),
+        block.validator_vote_count_changes.len()
+    );
+    for (position, change) in block.validator_vote_count_changes.iter().enumerate() {
+        assert_eq!(votes.at(position).unwrap().as_raw(), change.encode_rlp());
+    }
+}
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(64))]
+
+    #[test]
+    fn pillar_block_rlp_round_trips_generated_blocks(block in pillar_block_strategy()) {
+        let encoded = block.encode_rlp();
+        let decoded = PillarBlock::decode_rlp(&encoded).unwrap();
+        prop_assert_eq!(&decoded, &block);
+        prop_assert_eq!(decoded.encode_rlp(), encoded);
+    }
+
+    #[test]
+    fn pillar_block_solidity_round_trips_generated_blocks(block in pillar_block_strategy()) {
+        let encoded = block.encode_solidity();
+        let decoded = PillarBlock::decode_solidity(&encoded).unwrap();
+        prop_assert_eq!(&decoded, &block);
+        prop_assert_eq!(decoded.encode_solidity(), encoded);
+    }
 
     #[test]
     fn pillar_vote_delta_prop_round_trips(address in any::<[u8; 20]>(), delta in any::<i32>()) {
