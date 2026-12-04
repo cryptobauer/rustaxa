@@ -78,6 +78,29 @@ fn accepted_push_clears_existing_entries_when_chain_advances() {
     let mut queue = PeriodDataQueue::new();
 
     assert!(push(&mut queue, 2, 2, 0, 1));
+    let queued_entry = queue.last_entry().unwrap();
+    let rejected = queue
+        .push(PeriodDataQueuePushRequest {
+            entry: PeriodDataQueueEntryRef {
+                period: 5,
+                ..queued_entry.clone()
+            },
+            max_pbft_size: 3,
+            current_block_cert_vote_rlps: vec![vec![5, 0xd0]],
+        })
+        .unwrap();
+    assert!(!rejected.accepted);
+    assert!(!rejected.clear_existing);
+    assert_eq!(rejected.expected_next_period, 4);
+    assert_eq!(rejected.actual_period, 5);
+    assert_eq!(queue.period(), 2);
+    assert_eq!(queue.size(), 1);
+    assert_eq!(queue.last_entry().unwrap(), queued_entry);
+    assert_eq!(
+        queue.certified_front().unwrap().cert_vote_rlps,
+        vec![vec![2, 0xd0]]
+    );
+
     let outcome = queue
         .push(PeriodDataQueuePushRequest {
             entry: PeriodDataQueueEntryRef {
