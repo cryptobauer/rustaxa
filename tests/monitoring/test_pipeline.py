@@ -17,7 +17,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
-ROOT = Path(__file__).resolve().parent
+DEPLOYMENT = Path(__file__).resolve().parents[2] / "docs" / "deployment"
 GENESIS = "0x" + "1" * 64
 HASH = "0x" + "2" * 64
 OTHER = "0x" + "3" * 64
@@ -248,7 +248,7 @@ def run(work: Path, prometheus: Path) -> None:
                 start(
                     [
                         "python3",
-                        ROOT / "probe.py",
+                        DEPLOYMENT / "probe.py",
                         "--port",
                         str(port),
                         "--config",
@@ -258,7 +258,7 @@ def run(work: Path, prometheus: Path) -> None:
                     fixture_env,
                 )
             )
-        config = (ROOT / "prometheus.example.yml").read_text()
+        config = (DEPLOYMENT / "prometheus.example.yml").read_text()
         for old, new in {
             "validator-metrics.example.invalid:9091": f"127.0.0.1:{disk_port}",
             "chain-check.example.invalid:9821": f"127.0.0.1:{chain_port}",
@@ -267,7 +267,7 @@ def run(work: Path, prometheus: Path) -> None:
             "/dev/mapper/replace-with-data-volume": "/dev/disk",
             "/srv/validator-data": "/data",
             "dm-0": "disk",
-            "rustaxa.rules.yml": str(ROOT / "rustaxa.rules.yml"),
+            "rustaxa.rules.yml": str(DEPLOYMENT / "rustaxa.rules.yml"),
             "scrape_interval: 1m": "scrape_interval: 1s",
             "scrape_interval: 30s": "scrape_interval: 1s",
             "evaluation_interval: 30s": "evaluation_interval: 1s",
