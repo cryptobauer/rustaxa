@@ -19,6 +19,28 @@ fn dag_sync_completion_releases_only_the_requested_period() {
 }
 
 #[test]
+fn status_retries_missing_tip_repair_after_the_cooldown() {
+    let mut dag = PeerDagState {
+        synced_at: Some(Instant::now()),
+        repair_needed: true,
+        ..PeerDagState::default()
+    };
+    assert!(!dag.needs_sync_on_status());
+    dag.synced_at = Some(Instant::now() - Duration::from_secs(DAG_SYNC_LIMIT_SECONDS + 1));
+    assert!(dag.needs_sync_on_status());
+
+    dag.reset_synced();
+    dag.pending_period = Some(6);
+    assert!(!dag.needs_sync_on_status());
+    dag.complete_request(6);
+    assert!(dag.needs_sync_on_status());
+
+    dag.synced_at = Some(Instant::now() - Duration::from_secs(DAG_SYNC_LIMIT_SECONDS + 1));
+    dag.repair_needed = false;
+    assert!(!dag.needs_sync_on_status());
+}
+
+#[test]
 fn dag_sync_reports_accepted_blocks_and_successful_handoff() {
     let root = tempfile::tempdir().unwrap();
     let application = open_application(root.path());

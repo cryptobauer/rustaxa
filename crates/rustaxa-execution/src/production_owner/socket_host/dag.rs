@@ -18,7 +18,7 @@ use rustaxa_consensus::network::service::{
 };
 
 use super::*;
-use rustaxa_consensus::DagIngressTrace;
+use rustaxa_consensus::{DagIngressTrace, dag::DAG_VERIFY_REJECT_MISSING_TIP};
 use rustaxa_network::telemetry::PacketOutcome;
 
 const DAG_SYNC_LIMIT_SECONDS: u64 = 60;
@@ -29,12 +29,21 @@ pub(super) struct PeerDagState {
     synced_at: Option<Instant>,
     served_at: Option<Instant>,
     pending_period: Option<u64>,
+    repair_needed: bool,
 }
 
 impl PeerDagState {
     /// Reports whether a DAG response has completed this session's sync.
     pub(super) fn synced(&self) -> bool {
         self.synced_at.is_some()
+    }
+
+    pub(super) fn needs_sync_on_status(&self) -> bool {
+        self.pending_period.is_none() && (!self.synced() || self.repair_due())
+    }
+
+    pub(super) fn repair_due(&self) -> bool {
+        self.repair_needed && self.sync_allowed()
     }
 
     /// Clears the synced flag before PBFT sync if DAG sync is allowed again.
@@ -102,6 +111,7 @@ impl Worker {
             pending_dag_request: state.dag.pending_period.is_some(),
             local_pbft_syncing: self.query.consensus_live_status()?.syncing_period != 0,
         };
+        let sync_on_cooldown = context.peer_dag_synced && !context.dag_sync_allowed;
         let admission_stage = self.start_packet_stage(
             "native_handler",
             "dag_admission",
@@ -123,6 +133,17 @@ impl Worker {
             self.end_packet_stage(admission_stage, PacketOutcome::HandlerError.label());
         }
         let report = report?;
+        if let Some(admission) = report
+            .admission
+            .as_ref()
+            .filter(|admission| !admission.accepted && !admission.duplicate)
+        {
+            tracing::debug!(target: "rustaxa::network", event = "dag_ingress_rejected",
+                peer = %format_args!("{:#x}", source.peer.node.0), session = source.peer.session.0,
+                block = %format_args!("{:#x}", admission.block_hash), level = admission.block_level,
+                reject_code = admission.reject_code, action = report.rejection_action,
+                "DAG ingress refused block");
+        }
         if report
             .admission
             .as_ref()
@@ -155,6 +176,12 @@ impl Worker {
         if let Some(admission) = report.admission {
             if let Some(state) = self.current_dag_peer_mut(&source.peer) {
                 state.dag_level = state.dag_level.max(admission.block_level);
+                if admission.reject_code == DAG_VERIFY_REJECT_MISSING_TIP
+                    && report.rejection_action == NETWORK_DAG_REJECTION_ACTION_IGNORE
+                    && sync_on_cooldown
+                {
+                    state.dag.repair_needed = true;
+                }
             }
             if admission.accepted && admission.gossip_block {
                 self.plan_relay(NetworkEgressPrepareRequest {
@@ -299,6 +326,7 @@ impl Worker {
                     state.dag_level = state.dag_level.max(block.block_level);
                 }
                 state.dag.synced_at = Some(Instant::now());
+                state.dag.repair_needed = false;
                 state.dag.complete_request(report.request_period);
                 tracing::debug!(target: "rustaxa::sync", event = "dag_sync_batch",
                     request_period = report.request_period, response_period = report.response_period,

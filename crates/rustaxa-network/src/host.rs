@@ -74,7 +74,7 @@ type ReaderWorker = JoinHandle<Option<(SessionReader, IngressFault)>>;
 struct Active {
     peer: PeerRef,
     direction: Direction,
-    ready: AtomicBool,
+    ready: Arc<AtomicBool>,
     writer: SessionWriter,
     lane: u32,
     worker: ReaderWorker,
@@ -259,9 +259,10 @@ impl SocketHost {
         ensure!(self.is_live(peer), "network session closed during status");
         self.registry.mark_ready(peer)?;
         let active = self.active.get(&peer.node).expect("live session");
-        if !active.ready.swap(true, Ordering::Relaxed) {
+        if !active.ready.swap(true, Ordering::Release) {
             self.connection_metrics
                 .record(active.direction, Outcome::Usable);
+            active.worker.thread().unpark();
         }
         Ok(())
     }
@@ -378,6 +379,7 @@ struct SessionIngress {
     peer: PeerRef,
     lane: u32,
     alive: Arc<AtomicBool>,
+    ready: Arc<AtomicBool>,
     fault_due: Arc<AtomicBool>,
     pong_due: Arc<AtomicBool>,
     registry: Arc<PeerRegistry>,
@@ -475,6 +477,17 @@ impl SessionIngress {
                         .is_err()
                     {
                         return Some(IngressFault::QueuePressure);
+                    }
+                    if packet_type == PacketType::StatusPacket
+                        && !self.ready.load(Ordering::Acquire)
+                    {
+                        let _ = self.wake.try_send(());
+                        // Keep later frames on the socket until the consumer validates Status.
+                        while self.alive.load(Ordering::Acquire)
+                            && !self.ready.load(Ordering::Acquire)
+                        {
+                            thread::park_timeout(POLL_INTERVAL);
+                        }
                     }
                 }
                 Message::Ping => self.pong_due.store(true, Ordering::Release),

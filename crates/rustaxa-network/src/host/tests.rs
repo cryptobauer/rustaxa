@@ -5,6 +5,8 @@ use std::{io::Write, time::Instant};
 use super::*;
 use crate::transport::{SessionConfig, TarcapVersion, node_id};
 
+mod status_admission;
+
 fn next_event(host: &mut SocketHost) -> HostEvent {
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
@@ -20,6 +22,16 @@ fn dial(host: &mut SocketHost, peer_secret: SecretKey) -> (PeerRef, SessionReade
 }
 
 fn dial_versions(
+    host: &mut SocketHost,
+    peer_secret: SecretKey,
+    versions: &'static [TarcapVersion],
+) -> (PeerRef, SessionReader, SessionWriter) {
+    let (peer, reader, writer) = authenticate(host, peer_secret, versions);
+    host.mark_ready(&peer).unwrap();
+    (peer, reader, writer)
+}
+
+fn authenticate(
     host: &mut SocketHost,
     peer_secret: SecretKey,
     versions: &'static [TarcapVersion],
@@ -46,7 +58,6 @@ fn dial_versions(
         panic!("expected negotiated session");
     };
     let (_, reader, writer) = dial.join().unwrap().into_parts();
-    host.mark_ready(&peer).unwrap();
     (peer, reader, writer)
 }
 
