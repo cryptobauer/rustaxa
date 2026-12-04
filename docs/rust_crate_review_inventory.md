@@ -17,6 +17,7 @@ Use the workspace manifest to check which crates to review. The table links to t
 | rustaxa-bootnode | Follow a configured seed into peer discovery. Check identity persistence across restart and reuse of network discovery code. | [Reviewed](https://github.com/cryptobauer/rustaxa/blob/e911d417525e5eb6e49ab0732b45a45217bc96fe/doc/rust_bootnode_review.md) |
 | rustaxa-public-api | Follow a JSON-RPC call over HTTP and WebSocket. Check response and error parity, subscriptions, and connection cleanup. | [Reviewed](https://github.com/cryptobauer/rustaxa/blob/e911d417525e5eb6e49ab0732b45a45217bc96fe/doc/rust_public_api_review.md) |
 | rustaxad | Follow validator startup from command-line arguments to running services and shutdown. Check partial startup failures and resource cleanup. | [Reviewed](https://github.com/cryptobauer/rustaxa/blob/e911d417525e5eb6e49ab0732b45a45217bc96fe/doc/rustaxad_review.md) |
+| rustaxa-blackbox | Start the release validator with isolated operator files and stores. Check the CLI, public RPC, and restart behavior. | Added after the first review. [Release tests](../crates/rustaxa-blackbox/README.md) |
 
 ## Review checklist
 

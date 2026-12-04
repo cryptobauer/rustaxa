@@ -16,18 +16,13 @@ cmake-*
 # put here local env stuff
 local
 /local-net-data/
+/operator/
 
 .DS_Store
 
 # clang-format and clang-tidy binaries (only for macos users)
 clang-format
 clang-tidy
-
-# cmake generated header with configs
-libraries/cli/include/cli/configs.hpp
-
-# graphql files
-libraries/core_libs/network/graphql/gen/
 
 # python test related folders
 __pycache__/

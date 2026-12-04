@@ -13,10 +13,12 @@ target/release/rustaxad --version
 | Start one node, query its finalized height, or reopen its stores | [Operator quickstart](docs/quickstart_guide.md) |
 | Start several nodes on a private chain with a funded faucet | [Local development network](simulations/README.md) |
 | Call the node or subscribe to events | [JSON-RPC and WebSocket](docs/RPC.md) |
+| Observe a running validator | [Logging](docs/logging.md) · [Validator metrics](docs/validator_metrics.md) · [Deployment monitoring](docs/deployment/monitoring.md) |
 | Check contract and transaction behavior | [EVM compatibility](docs/evm_incompatibilities.md) |
 | Understand finalization and validator rewards | PBFT paper ([PDF](https://github.com/Taraxa-project/taraxa-node/blob/a0e85fe31eb03573cd92c165a5f81035cec9907e/doc/pbft/pbft.pdf), [LaTeX](https://github.com/Taraxa-project/taraxa-node/blob/a0e85fe31eb03573cd92c165a5f81035cec9907e/doc/pbft/latex/pbft.tex)) · [Reward distribution](docs/rewards_distribution.md) |
 | Review a crate or submit changes | [Review inventory](docs/rust_crate_review_inventory.md) · [Repository guidelines](AGENTS.md) |
 | Qualify execution or recovery changes | [Release checks](docs/evm_cutover_validation.md) · [Validator black-box tests](crates/rustaxa-blackbox/README.md) |
+| Test the dashboard or parsers | [Dashboard browser tests](docs/building.md#dashboard-browser-tests) · [Parser fuzzing](tests/fuzz/README.md) |
 
 ## License
 

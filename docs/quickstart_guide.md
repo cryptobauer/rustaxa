@@ -19,8 +19,9 @@ rustaxad --command config --chain devnet \
 ```
 
 The config command validates the TOML and creates missing wallet and genesis
-inputs. The example expects the primary database at `data/db/db` and the
-concrete state at `data/db/state_db`, relative to the working directory.
+inputs. Git ignores the local `operator/` directory. The example expects
+the primary database at `data/db/db` and the concrete state at
+`data/db/state_db`, relative to the working directory.
 
 ```sh
 rustaxad --config config.toml --wallet wallet.json --genesis genesis.json
@@ -39,6 +40,19 @@ curl -sS http://127.0.0.1:7777 -H 'Content-Type: application/json' \
 ```
 
 A fresh isolated node can return `0x0`. To run several peers on one machine, use the [local network launcher](../simulations/README.md).
+
+## Open the local dashboard
+
+To enable the built-in dashboard, add this section to `config.toml` and
+restart the validator.
+
+```toml
+[network.dashboard]
+enabled = true
+port = 8080
+```
+
+Open `http://127.0.0.1:8080/` from the validator host.
 
 ## Restart
 
