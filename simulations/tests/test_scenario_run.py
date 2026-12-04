@@ -5,6 +5,7 @@ import shutil
 from contextlib import nullcontext
 from pathlib import Path
 from typing import Any
+from unittest.mock import Mock
 
 import pytest
 
@@ -149,3 +150,32 @@ def test_soak_rss_limit_uses_peaks_even_after_samples_are_evicted() -> None:
     scenario_run._check_resources(report, {"max_node_rss_kib": 100}, {}, {}, 1)
     assert report["passed"] is False
     assert report["failures"] == ["max_node_rss_kib"]
+
+
+@pytest.mark.parametrize(
+    "transactions,value", [(["other", "payment"], "0x1"), (["payment"], "0x2")]
+)
+def test_payment_demo_rejects_inconsistent_rpc_data(
+    monkeypatch: pytest.MonkeyPatch, transactions: list[str], value: str
+) -> None:
+    sim = Mock(spec=Simulation)
+    sim.args = Mock(timeout=10)
+    receipt = {
+        "transaction_hash": "payment",
+        "block_hash": "block",
+        "block_number": 7,
+        "recipient": "recipient",
+        "balance_before": 3,
+        "balance_after": 4,
+    }
+    transaction = {
+        "hash": "payment",
+        "blockHash": "block",
+        "transactionIndex": "0x0",
+        "to": "recipient",
+        "value": value,
+    }
+    block = {"hash": "block", "number": "0x7", "transactions": transactions}
+    monkeypatch.setattr(scenario_run, "call", Mock(side_effect=[transaction, block]))
+    with pytest.raises(SimulationError, match="Payment details disagree"):
+        scenario_run._payment_inclusion(sim, receipt)

@@ -457,6 +457,8 @@ class Simulation:
         options: Sequence[str],
         timeout: float | None = None,
         outer_timeout: float | None = None,
+        *,
+        rpc_node: str = RPC_NODE,
     ) -> subprocess.CompletedProcess[str]:
         journal = self.state / "workload"
         journal.mkdir(mode=0o700, exist_ok=True)
@@ -464,7 +466,7 @@ class Simulation:
             "python3",
             "/opt/local-net/sim_workload.py",
             "--rpc",
-            f"http://{RPC_NODE}:{PORT}",
+            f"http://{rpc_node}:{PORT}",
             "--wallets",
             "/inputs/senders.json",
             "--journal",

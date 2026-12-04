@@ -20,6 +20,8 @@ from simulations.framework.lifecycle import (
     RPC_NODE,
     Simulation,
     SimulationError,
+    call,
+    remaining,
     write_json,
 )
 
@@ -65,10 +67,53 @@ def _verify_receipt(
     )
 
 
+def _payment_inclusion(sim: Simulation, original: dict[str, Any]) -> dict[str, Any]:
+    deadline = time.monotonic() + sim.args.timeout
+    url = sim.endpoint(RPC_NODE, deadline)
+    tx_hash = original["transaction_hash"]
+    transfer = call(
+        url, "eth_getTransactionByHash", tx_hash, timeout=remaining(deadline, 2)
+    )
+    block = call(
+        url,
+        "eth_getBlockByHash",
+        original["block_hash"],
+        False,
+        timeout=remaining(deadline, 2),
+    )
+    if not transfer or not block:
+        raise SimulationError("Finalized payment or block is missing")
+    index = int(transfer["transactionIndex"], 16)
+    transactions = block["transactions"]
+    value = int(transfer["value"], 16)
+    if (
+        transfer["hash"] != tx_hash
+        or transfer["blockHash"] != original["block_hash"]
+        or block["hash"] != original["block_hash"]
+        or int(block["number"], 16) != original["block_number"]
+        or not 0 <= index < len(transactions)
+        or transactions[index] != tx_hash
+        or transfer["to"].lower() != original["recipient"].lower()
+        or value != original["balance_after"] - original["balance_before"]
+    ):
+        raise SimulationError(
+            "Payment details disagree with the block or recipient balance"
+        )
+    return {
+        "passed": True,
+        "payment": original,
+        "transaction_index": index,
+        "value_wei": value,
+    }
+
+
 def _behavior(
     sim: Simulation, scenario: Scenario, initial: dict[str, Any]
 ) -> dict[str, Any]:
     original = initial["readiness_transfer"]
+    if scenario.driver == "payment-inclusion":
+        return _payment_inclusion(sim, original)
+
     if scenario.driver == "demo":
         sim.compose("stop", timeout=sim.args.timeout)
         resumed = sim.up()
@@ -77,16 +122,23 @@ def _behavior(
         _verify_receipt(sim, original, time.monotonic() + sim.args.timeout)
         return {"passed": True, "original_receipt": original, "resumed": resumed}
 
-    node = scenario.parameters.get("node", "consensus-node-0")
-    if node == RPC_NODE or node not in sim.nodes:
-        raise SimulationError(f"Select a validator in the run, got {node}")
+    submission_node = RPC_NODE
+    if scenario.driver == "rpc-restart":
+        node = RPC_NODE
+        submission_node = "consensus-node-0"
+    else:
+        node = scenario.parameters.get("node", "consensus-node-0")
+        if node == RPC_NODE or node not in sim.nodes:
+            raise SimulationError(f"Select a validator in the run, got {node}")
     sim.compose("stop", node, timeout=sim.args.timeout)
-    time.sleep(scenario.parameters["offline_seconds"])
+    time.sleep(scenario.parameters.get("offline_seconds", 0))
     budget = sim.args.timeout
-    result = sim.workload(["demo"], max(0.1, budget - 1), outer_timeout=budget)
+    result = sim.workload(
+        ["demo"], max(0.1, budget - 1), outer_timeout=budget, rpc_node=submission_node
+    )
     if result.returncode or not result.stdout:
         raise SimulationError(
-            "Transfer did not finalize while the validator was offline"
+            f"Transfer via {submission_node} failed while {node} was offline"
         )
     offline_receipt = json.loads(result.stdout)
     sim.compose("start", node, timeout=sim.args.timeout)
@@ -96,7 +148,8 @@ def _behavior(
     _verify_receipt(sim, offline_receipt, deadline)
     return {
         "passed": True,
-        "validator": node,
+        ("rpc_node" if node == RPC_NODE else "validator"): node,
+        "submission_node": submission_node,
         "original_receipt": original,
         "offline_receipt": offline_receipt,
         "resumed": resumed,
@@ -295,7 +348,12 @@ def run_scenario(
             expected_nodes = 2 if scenario.profile == "demo" else 6
             if len(sim.nodes) != expected_nodes:
                 raise SimulationError(f"Profile requires {expected_nodes} nodes")
-            if scenario.driver in {"demo", "validator-restart"}:
+            if scenario.driver in {
+                "demo",
+                "payment-inclusion",
+                "rpc-restart",
+                "validator-restart",
+            }:
                 report.update(_behavior(sim, scenario, initial))
             else:
                 report.update(_measure(sim, scenario))

@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "purpose": "Submit repeated transfers from two funded accounts and verify finalization with no rejected transactions or remaining backlog.",
+  "profile": "integration",
+  "driver": "signed-transfers",
+  "parameters": {
+    "rates_tps": [
+      2
+    ],
+    "warmup_seconds": 2,
+    "measure_seconds": 20,
+    "drain_timeout_seconds": 30,
+    "seed": 17,
+    "workers": 2,
+    "max_pending": 64,
+    "senders": 2
+  },
+  "expect": {
+    "min_finalized_ratio": 0.99,
+    "max_rejected": 0,
+    "outstanding_after_drain": 0
+  }
+}

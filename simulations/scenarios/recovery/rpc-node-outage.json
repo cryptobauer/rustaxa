@@ -1,0 +1,8 @@
+{
+  "schema_version": 1,
+  "purpose": "Stop the RPC node, finalize a payment through a validator, then retrieve the same receipt after the RPC node restarts.",
+  "profile": "integration",
+  "driver": "rpc-restart",
+  "parameters": {},
+  "expect": {}
+}
