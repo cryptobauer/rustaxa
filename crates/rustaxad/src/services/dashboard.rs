@@ -113,7 +113,8 @@ impl Dashboard {
         wallets: Box<[[u8; 20]]>,
         query: impl Fn(DetailRequest) -> anyhow::Result<(DetailStatus, Value)> + Send + Sync + 'static,
     ) -> anyhow::Result<Self> {
-        let listener = DashboardService::bind(port, query).map_err(|error| {
+        let instance = format!("{}-{}", std::process::id(), wall_ms());
+        let listener = DashboardService::bind(port, &instance, query).map_err(|error| {
             anyhow::anyhow!("Cannot bind dashboard at 127.0.0.1:{port}: {error}")
         })?;
         let (sender, receiver) = sync_channel(OBSERVATION_LIMIT);
@@ -140,7 +141,7 @@ impl Dashboard {
             }),
             validator: hex_id(validator),
             chain_id,
-            instance: format!("{}-{}", std::process::id(), wall_ms()),
+            instance,
         })
     }
 

@@ -26,6 +26,7 @@ const dispatchHandlers = {
 
 let latest;
 let visible;
+let currentInstance;
 let freshUntil;
 let freshnessTimer;
 let polling = false;
@@ -214,7 +215,7 @@ function renderActivity(sample) {
     const period = periodKey(event.period);
     const title = element("strong", name);
     if (event.kind === "finalized" && period !== null) {
-      const link = chainLink(name, { kind: "period", period }, undefined, "activity-list");
+      const link = chainLink(name, { kind: "period", period }, undefined, "activity-list", sample.instance);
       link.dataset.key = JSON.stringify([sample.instance, event.id]);
       title.replaceChildren(link);
     }
@@ -648,8 +649,9 @@ function renderPinned() {
   else if (!retained) summary.push("Outside the current sample window");
   text("trace-status", summary.join(" · "));
 
-  if ($("trace-content").dataset.trace === trace.id) return;
-  $("trace-content").dataset.trace = trace.id;
+  const key = JSON.stringify([selectedTrace.instance, trace.id]);
+  if ($("trace-content").dataset.trace === key) return;
+  $("trace-content").dataset.trace = key;
   $("trace-facts").replaceChildren(
     fact("Packet", trace.kind), fact("Immediate source peer", trace.peer, true),
     fact("Source session", trace.session), fact("Packet ID", trace.packet_id), fact("Outcome", label(trace.outcome)),
@@ -680,7 +682,9 @@ function renderTraceReferences(trace) {
       default:
         continue;
     }
-    rows.push(objectRow(caption, [chainLink(reference.hash, target, caption + " " + reference.hash)]));
+    rows.push(objectRow(caption, [
+      chainLink(reference.hash, target, caption + " " + reference.hash, undefined, selectedTrace.instance),
+    ]));
   }
   $("trace-reference-list").replaceChildren(...rows);
   const omitted = trace.references_omitted ?? 0;
@@ -794,12 +798,15 @@ function refreshControls() {
   text("view-status", messages.join(" · "));
 }
 
-function receive(sample, age, requestedAt) {
+function receive(sample, age, requestedAt, instanceAtRequest = currentInstance) {
   if (sample.schema !== 1 || typeof sample.instance !== "string" || !Number.isSafeInteger(sample.sequence)) {
     throw new Error("Unsupported dashboard snapshot");
   }
+  // A detail response can identify a replacement while an older poll is still in flight.
+  if (instanceAtRequest !== currentInstance && sample.instance !== currentInstance) return;
   if (latest?.instance === sample.instance && sample.sequence <= latest.sequence) return;
 
+  currentInstance = sample.instance;
   latest = sample;
   const ageMs = age !== null && /^\d+$/.test(age) ? Number(age) : NaN;
   // The request start includes all transit time without comparing wall clocks.
@@ -815,6 +822,7 @@ function receive(sample, age, requestedAt) {
   }
   refreshStatus();
   refreshControls();
+  if (chainViews.length && chainViews[0].instance !== currentInstance) invalidateChainViews();
 }
 
 async function poll() {
@@ -824,6 +832,7 @@ async function poll() {
   const timeout = setTimeout(() => request.abort(), 2500);
   try {
     const requestedAt = performance.now();
+    const instanceAtRequest = currentInstance;
     const response = await fetch("/snapshot.json", { cache: "no-store", signal: request.signal });
     if (response.status === 503 && !latest) {
       text("freshness", "Waiting for first sample");
@@ -831,7 +840,7 @@ async function poll() {
       return;
     }
     if (!response.ok) throw new Error("Snapshot request failed");
-    receive(await response.json(), response.headers.get("X-Rustaxa-Snapshot-Age-Ms"), requestedAt);
+    receive(await response.json(), response.headers.get("X-Rustaxa-Snapshot-Age-Ms"), requestedAt, instanceAtRequest);
   } catch (_) {
     if (!latest) {
       text("freshness", "Snapshot unavailable");
@@ -845,19 +854,20 @@ async function poll() {
 }
 
 const detailPageSize = 25;
+const instanceHeader = "X-Rustaxa-Instance";
 
 function periodKey(value) {
   if (typeof value === "number" && (!Number.isSafeInteger(value) || value < 0)) return null;
   return /^\d+$/.test(String(value)) ? String(value) : null;
 }
 
-function chainLink(caption, target, accessibleLabel, fallback) {
+function chainLink(caption, target, accessibleLabel, fallback, instance = selectedView()?.instance) {
   const link = element("a", caption, "object-link");
   link.href = "#chain-detail";
   if (accessibleLabel) link.setAttribute("aria-label", accessibleLabel);
   link.addEventListener("click", (event) => {
     event.preventDefault();
-    openChainView(target, link, fallback);
+    openChainView(target, link, fallback, instance);
   });
   return link;
 }
@@ -906,8 +916,23 @@ function updateChainHeader() {
   text("chain-context", chainViews.length > 1 ? chainViews.at(-2).title.textContent : "");
 }
 
-function openChainView(target, source, fallback) {
+function invalidateChainViews() {
+  for (const view of chainViews.splice(0)) {
+    for (const cancel of view.pending) cancel();
+    view.panel.remove();
+  }
+  $("chain-detail").close();
+  text("chain-notice", "Validator restarted. Select an object from the current overview.");
+  $("pause").focus();
+}
+
+function openChainView(target, source, fallback, instance) {
   const parent = selectedView();
+  if (instance !== currentInstance || (parent && parent.instance !== instance)) {
+    invalidateChainViews();
+    return;
+  }
+  text("chain-notice", "");
   const dialog = $("chain-detail");
   const names = {
     dag: "DAG block",
@@ -919,7 +944,7 @@ function openChainView(target, source, fallback) {
   const title = element("h2", names[target.kind]);
   title.tabIndex = -1;
   panel.append(title);
-  const view = { panel, title, source, fallback, pending: new Set() };
+  const view = { panel, title, source, fallback, instance, pending: new Set() };
   if (parent) {
     for (const cancel of parent.pending) cancel();
     parent.panel.hidden = true;
@@ -1042,7 +1067,17 @@ function detailRead(view, parent, path, options) {
     content.setAttribute("aria-busy", "true");
     const url = options.paged ? path + "?offset=" + offset + "&limit=" + detailPageSize : path;
     try {
-      const response = await fetch(url, { cache: "no-store", signal: request.signal });
+      const response = await fetch(url, {
+        cache: "no-store", signal: request.signal, headers: { [instanceHeader]: view.instance },
+      });
+      if (activeRequest !== request || selectedView() !== view) return;
+      const servingInstance = response.headers.get(instanceHeader);
+      if (!servingInstance) throw new Error("Missing dashboard instance");
+      if (servingInstance !== view.instance) {
+        currentInstance = servingInstance;
+        invalidateChainViews();
+        return;
+      }
       const { status, data } = await response.json();
       if (activeRequest !== request || selectedView() !== view) return;
       const partial = status === "unavailable" && options.showUnavailableData;
@@ -1218,7 +1253,31 @@ function renderLog(log, period) {
   appendObjects(details, [...(log.topics ?? []).entries()], "No topics.", ([index, topic]) =>
     objectRow("Topic " + index, [element("code", topic)]));
   if (log.omitted_data_bytes > 0) details.append(element("p", log.omitted_data_bytes + " event data bytes omitted.", "muted"));
+  renderTransferInterpretation(details, log);
   return item;
+}
+
+const transferTopic = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
+const abiWord = /^0x[\da-f]{64}$/i;
+const indexedAddress = /^0x0{24}([\da-f]{40})$/i;
+
+function renderTransferInterpretation(details, { topics, data, omitted_data_bytes: omitted }) {
+  if (omitted !== 0 || topics?.[0]?.toLowerCase() !== transferTopic) return;
+  const from = indexedAddress.exec(topics[1])?.[1];
+  const to = indexedAddress.exec(topics[2])?.[1];
+  if (!from || !to) return;
+  const erc20 = topics.length === 3 && abiWord.test(data);
+  const erc721 = topics.length === 4 && data === "0x" && abiWord.test(topics[3]);
+  if (!erc20 && !erc721) return;
+
+  const standard = erc20 ? "ERC-20" : "ERC-721";
+  const word = erc20 ? data : topics[3];
+  details.append(
+    element("h4", standard + "-style Transfer interpretation"),
+    element("p", "The signature and layout alone cannot identify the token standard.", "muted"),
+  );
+  appendFacts(details, fact("From", "0x" + from, true), fact("To", "0x" + to, true),
+    fact(erc20 ? "Raw amount" : "Token ID", BigInt(word).toString(), true));
 }
 
 function balanceSide(side) {
@@ -1246,11 +1305,11 @@ $("chain-detail").addEventListener("cancel", (event) => {
 $("finalized-link").addEventListener("click", (event) => {
   event.preventDefault();
   const link = event.currentTarget;
-  openChainView({ kind: "period", period: link.dataset.period }, link, "state");
+  openChainView({ kind: "period", period: link.dataset.period }, link, "state", latest.instance);
 });
 $("block-chain-link").addEventListener("click", (event) => {
   event.preventDefault();
-  openChainView({ kind: "dag", hash: selectedBlock.block.hash }, event.currentTarget, "block-title");
+  openChainView({ kind: "dag", hash: selectedBlock.block.hash }, event.currentTarget, "block-title", selectedBlock.instance);
 });
 
 $("dag-scroll").addEventListener("scroll", () => {
