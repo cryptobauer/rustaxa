@@ -1,7 +1,7 @@
 //! Records decisions at the scheduler, native owner and exact send boundaries.
 
 use rustaxa_consensus::network::service::*;
-use rustaxa_network::telemetry::{PacketCapture, PacketOutcome};
+use rustaxa_network::telemetry::{PacketCapture, PacketObjectReference, PacketOutcome};
 use rustaxa_network::transport::PacketWriteOutcome;
 
 use super::*;
@@ -129,6 +129,24 @@ impl Worker {
 }
 
 impl DispatchObservation {
+    pub(super) fn capture_for(&mut self, source: &PacketSource) -> Option<&mut PacketCapture> {
+        self.capture
+            .as_deref_mut()
+            .filter(|capture| capture.matches_source(source))
+    }
+
+    pub(super) fn pbft_observer(
+        &mut self,
+        source: &PacketSource,
+    ) -> Option<impl FnMut(u64, [u8; 32]) + '_> {
+        let capture = self.capture_for(source)?;
+        Some(move |period, hash| {
+            if hash != [0; 32] {
+                capture.record_reference(PacketObjectReference::Pbft { period, hash });
+            }
+        })
+    }
+
     fn start_stage(
         &mut self,
         from: &'static str,

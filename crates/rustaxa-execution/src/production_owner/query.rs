@@ -4,10 +4,19 @@ use anyhow::{Result, bail, ensure};
 use rustaxa_consensus::pbft::voting::PbftVoteType;
 use rustaxa_consensus::*;
 use rustaxa_types::DposValidatorStake;
+use rustaxa_types::dashboard::{DetailRequest, DetailStatus};
 
 use super::{ExecutionMetricsSnapshot, ProductionQueryClient, SigningFailureCounts};
 
 impl ProductionQueryClient {
+    /// Reads a bounded chain detail for the local dashboard.
+    pub fn dashboard_detail(
+        &self,
+        request: DetailRequest,
+    ) -> Result<(DetailStatus, serde_json::Value)> {
+        self.owner.inner.application.query_dashboard_detail(request)
+    }
+
     /// Reads process-lifetime execution and storage metrics when enabled.
     pub fn execution_metrics(&self) -> Option<ExecutionMetricsSnapshot> {
         self.owner

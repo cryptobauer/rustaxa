@@ -1,8 +1,86 @@
 //! Binds read-only consensus queries to the production application owner.
 
 use super::*;
+use crate::consensus_query_api::dashboard::{BalanceSide, balance_details};
+use rustaxa_storage::StorageCoordinationError;
+use rustaxa_types::concrete_state::{ConcreteRead, ConcreteReadError};
+use rustaxa_types::dashboard::{DetailRequest, DetailStatus};
 
 impl BoundConsensusApplication {
+    #[doc(hidden)]
+    pub fn query_dashboard_detail(
+        &self,
+        request: DetailRequest,
+    ) -> Result<(DetailStatus, serde_json::Value)> {
+        let guard = match self.source.owner.try_read(Duration::ZERO) {
+            Err(StorageCoordinationError::ReadUnavailable) => {
+                return Ok((DetailStatus::Busy, serde_json::Value::Null));
+            }
+            reserved => reserved?,
+        };
+        let action = self.source.bind_read(guard)?;
+        let committed = read_committed_identity(&self.core.storage)?;
+        let published = committed.period.as_u64();
+        let DetailRequest::Balance { period, address } = request else {
+            // Finalized rows at or below the captured head are immutable. Release
+            // the publication scope before reading and projecting those rows.
+            drop(action);
+            return self.query.dashboard_detail(request, published);
+        };
+        if period > published {
+            return Ok((DetailStatus::Pending, serde_json::Value::Null));
+        }
+        let before = match period.checked_sub(1) {
+            Some(previous) => self.dashboard_balance_at(&action, committed, previous, address)?,
+            None => BalanceSide::Unavailable,
+        };
+        let after = self.dashboard_balance_at(&action, committed, period, address)?;
+        drop(action);
+        Ok(balance_details(period, address, before, after))
+    }
+
+    fn dashboard_balance_at(
+        &self,
+        action: &BoundApplicationAction<'_>,
+        committed: ConcreteStateIdentity,
+        period: u64,
+        address: [u8; 20],
+    ) -> Result<BalanceSide> {
+        let requested = if period == committed.period.as_u64() {
+            committed
+        } else {
+            let Some(bytes) = self.core.storage.final_chain().block_header_raw(period)? else {
+                return Ok(BalanceSide::Unavailable);
+            };
+            let header = StoredFinalChainBlockHeader::try_from(StoredBlockHeaderRlp::new(&bytes))?;
+            ConcreteStateIdentity {
+                period: period.into(),
+                state_root: header.state_root.0,
+            }
+        };
+        let read = self.source.concrete_state.with_checkpoint(
+            &action.guard,
+            committed,
+            requested,
+            |checkpoint| Ok(checkpoint.account_at(requested, address)?),
+        );
+        match read {
+            Ok(ConcreteRead::Present(record)) => {
+                Ok(BalanceSide::Present(record.account.balance.value().clone()))
+            }
+            Ok(ConcreteRead::Absent | ConcreteRead::Tombstone) => Ok(BalanceSide::Absent),
+            Err(error)
+                if matches!(
+                    error.downcast_ref::<ConcreteReadError>(),
+                    Some(ConcreteReadError::Pruned(_) | ConcreteReadError::HistoryUnavailable(_))
+                ) =>
+            {
+                Ok(BalanceSide::Unavailable)
+            }
+            Err(error) => Err(error),
+        }
+    }
+
     #[doc(hidden)]
     pub fn query_dag_live_status(&self) -> Result<DagRuntimeStatus> {
         let _action = self.source.read()?;

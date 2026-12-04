@@ -37,6 +37,7 @@ const KINDS: [(PacketType, &str); 14] = {
 const ROWS: usize = LANES.len() * KINDS.len();
 const SAMPLE_LIMIT: usize = 128;
 const STAGE_LIMIT: usize = 24;
+const REFERENCE_LIMIT: usize = 8;
 const SAMPLE_EVERY: u64 = 16;
 
 macro_rules! outcomes {
@@ -154,6 +155,26 @@ pub struct PacketTrace {
     pub complete: bool,
     /// Stages in start order.
     pub stages: Vec<PacketStage>,
+    /// Distinct objects observed by the handler, in observation order.
+    pub references: Vec<PacketObjectReference>,
+    /// Additional observations that did not fit.
+    pub references_omitted: usize,
+}
+
+/// An identifier read by a sampled packet's handler.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PacketObjectReference {
+    /// DAG block hash.
+    Dag([u8; 32]),
+    /// Transaction hash.
+    Transaction([u8; 32]),
+    /// PBFT block identity observed in the packet.
+    Pbft {
+        /// Period of the observed block.
+        period: u64,
+        /// Hash of the observed block.
+        hash: [u8; 32],
+    },
 }
 
 /// Exact destination of a send correlated to a sampled input.
@@ -301,6 +322,8 @@ impl PacketCollector {
                 outcome: PacketOutcome::Interrupted.label(),
                 complete: true,
                 stages: Vec::with_capacity(STAGE_LIMIT),
+                references: Vec::new(),
+                references_omitted: 0,
             }),
             queue_entered: None,
         })
@@ -419,6 +442,24 @@ impl PacketCapture {
             .expect("active capture")
             .source
             .packet_id
+    }
+
+    /// Checks the full identity of the packet that owns the capture.
+    pub fn matches_source(&self, source: &PacketSource) -> bool {
+        &self.trace.as_ref().expect("active capture").source == source
+    }
+
+    /// Records an observed identifier without modifying the packet disposition.
+    pub fn record_reference(&mut self, reference: PacketObjectReference) {
+        let trace = self.trace.as_mut().expect("active capture");
+        if trace.references.contains(&reference) {
+            return;
+        }
+        if trace.references.len() == REFERENCE_LIMIT {
+            trace.references_omitted = trace.references_omitted.saturating_add(1);
+        } else {
+            trace.references.push(reference);
+        }
     }
 
     /// Adds a stage at the current time and returns its index.

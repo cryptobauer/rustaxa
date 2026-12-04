@@ -102,3 +102,43 @@ fn trace_limits_keep_a_bounded_complete_prefix() {
     );
     assert!(snapshot.traces[0].source.packet_id > (1 << 63));
 }
+
+#[test]
+fn references_keep_the_first_eight_distinct_identities() {
+    let collector = Arc::new(PacketCollector::default());
+    let source = source();
+    let mut capture = collector.receive(&source).unwrap();
+    let dag = PacketObjectReference::Dag([1; 32]);
+    let transaction = PacketObjectReference::Transaction([1; 32]);
+    let first_vote = PacketObjectReference::Pbft {
+        period: 1,
+        hash: [1; 32],
+    };
+    let competing_vote = PacketObjectReference::Pbft {
+        period: 1,
+        hash: [2; 32],
+    };
+    for reference in [dag, dag, transaction, first_vote, competing_vote] {
+        capture.record_reference(reference);
+    }
+    for period in 2..=6 {
+        capture.record_reference(PacketObjectReference::Pbft {
+            period,
+            hash: [1; 32],
+        });
+    }
+    capture.record_reference(dag);
+    capture.finish(PacketOutcome::DomainDuplicate);
+
+    let snapshot = collector.snapshot();
+    let trace = &snapshot.traces[0];
+    assert_eq!(trace.references.len(), REFERENCE_LIMIT);
+    assert_eq!(
+        trace.references[..4],
+        [dag, transaction, first_vote, competing_vote],
+    );
+    assert_eq!(trace.references_omitted, 1);
+    assert_eq!(trace.outcome, PacketOutcome::DomainDuplicate.label());
+    assert!(trace.complete);
+    assert_eq!(snapshot.capture_drops, 0);
+}

@@ -71,6 +71,7 @@ pub use crate::transaction_storage::{
 };
 
 mod dag;
+pub(crate) mod dashboard;
 mod final_chain;
 mod live;
 mod pbft;

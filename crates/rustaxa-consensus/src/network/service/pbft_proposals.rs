@@ -11,6 +11,7 @@ pub(super) fn admit_pbft_blocks_bundle<E, P>(
     source_payload_id: u64,
     current_period: u64,
     final_chain_head: u64,
+    observe: Option<&mut dyn FnMut(u64, [u8; 32])>,
     mut eligible: E,
     mut publish: P,
 ) -> Result<NetworkIngressDecision>
@@ -65,6 +66,11 @@ where
         decoded_blocks.push((block_rlp, link, metadata));
     }
 
+    if let Some(observe) = observe {
+        for (_, link, _) in &decoded_blocks {
+            observe(link.period, link.block_hash.0);
+        }
+    }
     let last_relevant_period = current_period.saturating_add(5);
     let mut unique_authors = HashSet::new();
     for (block_rlp, link, metadata) in decoded_blocks {
@@ -139,6 +145,16 @@ impl ConsensusNetworkService {
         packet_rlp: &[u8],
         source_payload_id: u64,
     ) -> Result<NetworkIngressDecision> {
+        self.ingest_pbft_blocks_bundle_observed(final_chain, packet_rlp, source_payload_id, None)
+    }
+
+    pub(crate) fn ingest_pbft_blocks_bundle_observed(
+        &self,
+        final_chain: &FinalChain,
+        packet_rlp: &[u8],
+        source_payload_id: u64,
+        observe: Option<&mut dyn FnMut(u64, [u8; 32])>,
+    ) -> Result<NetworkIngressDecision> {
         let current_period = self.manager.snapshot().period;
         let final_chain_head = final_chain.last_block_number()?;
         admit_pbft_blocks_bundle(
@@ -146,6 +162,7 @@ impl ConsensusNetworkService {
             source_payload_id,
             current_period,
             final_chain_head,
+            observe,
             |period, author| match final_chain.pbft_dpos_eligible_vote_count(period, author) {
                 Ok(Some(count)) => Ok(count > 0),
                 Ok(None) => Ok(false),

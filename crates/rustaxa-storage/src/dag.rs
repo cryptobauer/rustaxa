@@ -42,8 +42,8 @@ impl<D: DbReader> DagRepository<D> {
     /// Loads the serialized DAG block RLP by hash and returns `None` when the
     /// block cannot be resolved in either non-finalized or finalized storage.
     pub fn by_hash_rlp_optional(&self, block: H256) -> Result<Option<Vec<u8>>> {
-        if let Some(val) = self.db.get(Column::DagBlocks, block.as_bytes())? {
-            return Ok(Some(val.as_ref().to_vec()));
+        if let Some(bytes) = self.non_finalized_rlp(block)? {
+            return Ok(Some(bytes));
         }
         if let Some(val) = self.db.get(Column::DagBlockPeriod, block.as_bytes())? {
             let rlp = rlp::Rlp::new(val.as_ref());
@@ -61,6 +61,14 @@ impl<D: DbReader> DagRepository<D> {
             }
         }
         Ok(None)
+    }
+
+    /// Reads the standalone DAG row before checking finalized period data.
+    pub fn non_finalized_rlp(&self, block: H256) -> Result<Option<Vec<u8>>> {
+        Ok(self
+            .db
+            .get(Column::DagBlocks, block.as_bytes())?
+            .map(|value| value.as_ref().to_vec()))
     }
 
     /// Loads the serialized DAG block RLP by hash using both non-finalized and

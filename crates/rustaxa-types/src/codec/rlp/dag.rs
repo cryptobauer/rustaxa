@@ -82,7 +82,9 @@ impl<'a> FinalizedDagBlockBundleRlp<'a> {
         self.canonical_blocks_from(0)
     }
 
-    fn canonical_blocks_from(
+    /// Traverses a finalized bundle from a zero-based position in block order.
+    /// Earlier entries are skipped without materializing their blocks.
+    pub fn canonical_blocks_from(
         self,
         start: usize,
     ) -> Result<impl ExactSizeIterator<Item = Result<Vec<u8>>> + 'a> {

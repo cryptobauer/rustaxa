@@ -1,8 +1,51 @@
 //! Reads historic FinalChain state, DPoS data, and bloom indexes.
 
 use super::*;
+use rustaxa_types::codec::rlp::final_chain::{LegacyBlockHeaderRlp, LegacyBlockHeaderRlpInput};
 
 impl ConsensusQueryApi {
+    pub(super) fn dashboard_execution_header(
+        &self,
+        period: u64,
+        pbft: &Rlp<'_>,
+    ) -> Result<Option<(H256, u64)>> {
+        let repository = self.storage.final_chain();
+        let Some(header) = repository.block_header_raw(period)? else {
+            return Ok(None);
+        };
+        let Some(hash) = repository.block_hash_by_number(period)? else {
+            return Ok(None);
+        };
+        let hash = h256_bytes(&hash)?;
+        let Some(number) = repository.block_number_by_hash(hash)? else {
+            return Ok(None);
+        };
+        anyhow::ensure!(
+            decode_u64_le(&number, "DASHBOARD_EXECUTION_BLOCK_NUMBER")? == period,
+            "DASHBOARD_EXECUTION_BLOCK_NUMBER_MISMATCH"
+        );
+        let final_chain = self
+            .live_final_chain
+            .as_ref()
+            .context("DASHBOARD_FINAL_CHAIN_REQUIRED")?;
+        let stored = StoredBlockHeaderRlp::new(&header);
+        let materialized = LegacyBlockHeaderRlp::try_from(
+            LegacyBlockHeaderRlpInput::new(
+                stored,
+                final_chain.block_gas_limit().as_u64(),
+                final_chain.genesis_timestamp(),
+            )
+            .block_number(period.into())
+            .signed_pbft_block(SignedPbftBlockRlp::new(pbft.as_raw())),
+        )?;
+        anyhow::ensure!(
+            materialized.hash()? == hash,
+            "DASHBOARD_EXECUTION_HEADER_HASH_MISMATCH"
+        );
+        let header = StoredFinalChainBlockHeader::try_from(stored)?;
+        Ok(Some((hash, header.gas_used.as_u64())))
+    }
+
     /// Returns a finalized FinalChain block view by block number.
     ///
     /// The query reads only Rust-owned FinalChain and period storage rows. It

@@ -1,6 +1,7 @@
 //! Applies PBFT sync packets for the active session.
 
 use super::*;
+use rustaxa_network::telemetry::PacketObjectReference;
 
 impl Worker {
     pub(super) fn receive_sync(&mut self, source: &PacketSource, payload: &[u8]) -> Result<()> {
@@ -42,6 +43,16 @@ impl Worker {
             generation,
             Vec::new(),
         )?;
+        // An undecoded result keeps the packet ID and has a zero block hash.
+        if result.source_payload_id == source.packet_id
+            && !result.block_hash.is_zero()
+            && let Some(capture) = self.packet_observation.capture_for(source)
+        {
+            capture.record_reference(PacketObjectReference::Pbft {
+                period: result.period,
+                hash: result.block_hash.0,
+            });
+        }
         while result.action == PbftSyncIngressAction::AwaitingSlashing {
             let effect = result
                 .slashing_transaction_effect

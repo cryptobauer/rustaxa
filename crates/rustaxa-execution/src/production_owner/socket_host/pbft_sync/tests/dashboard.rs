@@ -3,6 +3,8 @@
 use super::*;
 use crate::production_owner::socket_host::packet_observation::DispatchObservation;
 
+mod references;
+
 #[test]
 fn dashboard_samples_ready_peers_and_native_rejection_without_metrics() {
     let directory = tempfile::tempdir().unwrap();
@@ -47,6 +49,12 @@ fn dashboard_samples_ready_peers_and_native_rejection_without_metrics() {
         })
     });
     let snapshot = collector.snapshot();
+    let malformed = snapshot
+        .traces
+        .iter()
+        .find(|trace| trace.kind == "DagBlockPacket")
+        .unwrap();
+    assert!(malformed.references.is_empty());
     let row = snapshot
         .rows
         .iter()

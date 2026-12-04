@@ -104,8 +104,18 @@ impl BoundConsensusApplication {
     #[doc(hidden)]
     pub fn network_ingest_pbft_vote_packet(
         &self,
+        request: NetworkConsensusPacketRequest<impl AsRef<[u8]>>,
+        slashing_submitters: &[SlashingSubmitterIdentity],
+    ) -> Result<NetworkVotePacketReport> {
+        self.network_ingest_pbft_vote_packet_observed(request, slashing_submitters, None)
+    }
+
+    #[doc(hidden)]
+    pub fn network_ingest_pbft_vote_packet_observed(
+        &self,
         mut request: NetworkConsensusPacketRequest<impl AsRef<[u8]>>,
         slashing_submitters: &[SlashingSubmitterIdentity],
+        observe: Option<&mut dyn FnMut(u64, [u8; 32])>,
     ) -> Result<NetworkVotePacketReport> {
         let _action = self.source.mutation()?;
         let live = self.core.pbft.manager_snapshot();
@@ -114,16 +124,28 @@ impl BoundConsensusApplication {
             request.current_round,
             request.current_step,
         ) = (live.period, live.round, live.step);
-        self.core
-            .network_api
-            .ingest_pbft_vote_packet(request, slashing_submitters)
+        self.core.network_api.ingest_pbft_vote_packet_observed(
+            request,
+            slashing_submitters,
+            observe,
+        )
     }
     /// Admits a PBFT vote bundle under the application mutation guard.
     #[doc(hidden)]
     pub fn network_ingest_pbft_votes_bundle_packet(
         &self,
+        request: NetworkConsensusPacketRequest<impl AsRef<[u8]>>,
+        slashing_submitters: &[SlashingSubmitterIdentity],
+    ) -> Result<NetworkVotePacketReport> {
+        self.network_ingest_pbft_votes_bundle_packet_observed(request, slashing_submitters, None)
+    }
+
+    #[doc(hidden)]
+    pub fn network_ingest_pbft_votes_bundle_packet_observed(
+        &self,
         mut request: NetworkConsensusPacketRequest<impl AsRef<[u8]>>,
         slashing_submitters: &[SlashingSubmitterIdentity],
+        observe: Option<&mut dyn FnMut(u64, [u8; 32])>,
     ) -> Result<NetworkVotePacketReport> {
         let _action = self.source.mutation()?;
         let live = self.core.pbft.manager_snapshot();
@@ -134,7 +156,7 @@ impl BoundConsensusApplication {
         ) = (live.period, live.round, live.step);
         self.core
             .network_api
-            .ingest_pbft_votes_bundle_packet(request, slashing_submitters)
+            .ingest_pbft_votes_bundle_packet_observed(request, slashing_submitters, observe)
     }
     /// Admits a pillar vote packet under the application mutation guard.
     #[doc(hidden)]
@@ -196,10 +218,22 @@ impl BoundConsensusApplication {
         packet_rlp: &[u8],
         source_payload_id: u64,
     ) -> Result<NetworkIngressDecision> {
+        self.network_ingest_pbft_blocks_bundle_observed(packet_rlp, source_payload_id, None)
+    }
+
+    #[doc(hidden)]
+    pub fn network_ingest_pbft_blocks_bundle_observed(
+        &self,
+        packet_rlp: &[u8],
+        source_payload_id: u64,
+        observe: Option<&mut dyn FnMut(u64, [u8; 32])>,
+    ) -> Result<NetworkIngressDecision> {
         let _action = self.source.mutation()?;
-        self.core
-            .network_api
-            .ingest_pbft_blocks_bundle(packet_rlp, source_payload_id)
+        self.core.network_api.ingest_pbft_blocks_bundle_observed(
+            packet_rlp,
+            source_payload_id,
+            observe,
+        )
     }
     #[doc(hidden)]
     pub fn network_ingest_get_dag_sync_request(

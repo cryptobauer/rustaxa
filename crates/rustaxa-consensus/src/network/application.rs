@@ -168,11 +168,21 @@ impl ConsensusNetworkApi {
         request: NetworkConsensusPacketRequest<impl AsRef<[u8]>>,
         slashing_submitters: &[SlashingSubmitterIdentity],
     ) -> Result<NetworkVotePacketReport> {
-        self.network.ingest_pbft_vote_packet(
+        self.ingest_pbft_vote_packet_observed(request, slashing_submitters, None)
+    }
+
+    pub(crate) fn ingest_pbft_vote_packet_observed(
+        &self,
+        request: NetworkConsensusPacketRequest<impl AsRef<[u8]>>,
+        slashing_submitters: &[SlashingSubmitterIdentity],
+        observe: Option<&mut dyn FnMut(u64, [u8; 32])>,
+    ) -> Result<NetworkVotePacketReport> {
+        self.network.ingest_pbft_vote_packet_observed(
             self.pbft.as_ref(),
             self.final_chain.as_ref(),
             request,
             slashing_submitters,
+            observe,
         )
     }
 
@@ -183,11 +193,21 @@ impl ConsensusNetworkApi {
         request: NetworkConsensusPacketRequest<impl AsRef<[u8]>>,
         slashing_submitters: &[SlashingSubmitterIdentity],
     ) -> Result<NetworkVotePacketReport> {
-        self.network.ingest_pbft_votes_bundle_packet(
+        self.ingest_pbft_votes_bundle_packet_observed(request, slashing_submitters, None)
+    }
+
+    pub(crate) fn ingest_pbft_votes_bundle_packet_observed(
+        &self,
+        request: NetworkConsensusPacketRequest<impl AsRef<[u8]>>,
+        slashing_submitters: &[SlashingSubmitterIdentity],
+        observe: Option<&mut dyn FnMut(u64, [u8; 32])>,
+    ) -> Result<NetworkVotePacketReport> {
+        self.network.ingest_pbft_votes_bundle_packet_observed(
             self.pbft.as_ref(),
             self.final_chain.as_ref(),
             request,
             slashing_submitters,
+            observe,
         )
     }
 
@@ -251,10 +271,20 @@ impl ConsensusNetworkApi {
         packet_rlp: &[u8],
         source_payload_id: u64,
     ) -> Result<NetworkIngressDecision> {
-        self.network.ingest_pbft_blocks_bundle(
+        self.ingest_pbft_blocks_bundle_observed(packet_rlp, source_payload_id, None)
+    }
+
+    pub(crate) fn ingest_pbft_blocks_bundle_observed(
+        &self,
+        packet_rlp: &[u8],
+        source_payload_id: u64,
+        observe: Option<&mut dyn FnMut(u64, [u8; 32])>,
+    ) -> Result<NetworkIngressDecision> {
+        self.network.ingest_pbft_blocks_bundle_observed(
             self.final_chain.as_ref(),
             packet_rlp,
             source_payload_id,
+            observe,
         )
     }
 

@@ -1,7 +1,7 @@
 //! Dispatches ready session packets to native owners.
 
 use super::*;
-use rustaxa_network::telemetry::PacketOutcome;
+use rustaxa_network::telemetry::{PacketObjectReference, PacketOutcome};
 use rustaxa_storage::StorageCoordinationError;
 
 impl Worker {
@@ -276,6 +276,16 @@ impl Worker {
             },
             payload,
         )?;
+        if let Some(capture) = self.packet_observation.capture_for(source) {
+            for member in &report.transactions {
+                capture.record_reference(PacketObjectReference::Transaction(
+                    member.submission.transaction_hash.0,
+                ));
+            }
+            for &hash in &report.extra_transaction_hashes {
+                capture.record_reference(PacketObjectReference::Transaction(hash));
+            }
+        }
         self.observe_native_decision(report.decision.status);
         for transaction in report
             .transactions

@@ -67,30 +67,42 @@ impl Worker {
             can_request_pbft_sync: true,
             can_request_next_votes_sync: true,
         };
-        let (report, packet_error, relay_family) = match source.packet_type {
-            PacketType::VotePacket => (
-                self.client
-                    .ingest_pbft_vote_packet(request, &self.slashing_submitters),
-                "NETWORK_PBFT_VOTE_PACKET_",
-                Some(NETWORK_EGRESS_FAMILY_PBFT_VOTE),
-            ),
-            PacketType::VotesBundlePacket => (
-                self.client
-                    .ingest_pbft_votes_bundle_packet(request, &self.slashing_submitters),
-                "NETWORK_PBFT_VOTES_BUNDLE_",
-                Some(NETWORK_EGRESS_FAMILY_PBFT_VOTES_BUNDLE),
-            ),
-            PacketType::PillarVotePacket => (
-                self.client.ingest_pillar_vote_packet(request),
-                "NETWORK_PILLAR_VOTE_PACKET_",
-                Some(NETWORK_EGRESS_FAMILY_PILLAR_VOTE),
-            ),
-            PacketType::PillarVotesBundlePacket => (
-                self.client.ingest_pillar_votes_bundle_packet(request),
-                "NETWORK_PILLAR_VOTES_BUNDLE_PACKET_",
-                None,
-            ),
-            _ => anyhow::bail!("unexpected vote packet type {:?}", source.packet_type),
+        let (report, packet_error, relay_family) = {
+            let mut observe = self.packet_observation.pbft_observer(source);
+            let observe = observe
+                .as_mut()
+                .map(|observe| observe as &mut dyn FnMut(u64, [u8; 32]));
+            match source.packet_type {
+                PacketType::VotePacket => (
+                    self.client.ingest_pbft_vote_packet_observed(
+                        request,
+                        &self.slashing_submitters,
+                        observe,
+                    ),
+                    "NETWORK_PBFT_VOTE_PACKET_",
+                    Some(NETWORK_EGRESS_FAMILY_PBFT_VOTE),
+                ),
+                PacketType::VotesBundlePacket => (
+                    self.client.ingest_pbft_votes_bundle_packet_observed(
+                        request,
+                        &self.slashing_submitters,
+                        observe,
+                    ),
+                    "NETWORK_PBFT_VOTES_BUNDLE_",
+                    Some(NETWORK_EGRESS_FAMILY_PBFT_VOTES_BUNDLE),
+                ),
+                PacketType::PillarVotePacket => (
+                    self.client.ingest_pillar_vote_packet(request),
+                    "NETWORK_PILLAR_VOTE_PACKET_",
+                    Some(NETWORK_EGRESS_FAMILY_PILLAR_VOTE),
+                ),
+                PacketType::PillarVotesBundlePacket => (
+                    self.client.ingest_pillar_votes_bundle_packet(request),
+                    "NETWORK_PILLAR_VOTES_BUNDLE_PACKET_",
+                    None,
+                ),
+                _ => anyhow::bail!("unexpected vote packet type {:?}", source.packet_type),
+            }
         };
 
         let targets = self.source_targets(&source.peer);

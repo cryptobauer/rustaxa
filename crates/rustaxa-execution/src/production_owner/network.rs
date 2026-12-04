@@ -83,10 +83,19 @@ impl ProductionNetworkClient {
         request: NetworkConsensusPacketRequest<impl AsRef<[u8]>>,
         slashing_submitters: &[SlashingSubmitterIdentity],
     ) -> Result<NetworkVotePacketReport> {
+        self.ingest_pbft_vote_packet_observed(request, slashing_submitters, None)
+    }
+
+    pub(super) fn ingest_pbft_vote_packet_observed(
+        &self,
+        request: NetworkConsensusPacketRequest<impl AsRef<[u8]>>,
+        slashing_submitters: &[SlashingSubmitterIdentity],
+        observe: Option<&mut dyn FnMut(u64, [u8; 32])>,
+    ) -> Result<NetworkVotePacketReport> {
         self.owner
             .inner
             .application
-            .network_ingest_pbft_vote_packet(request, slashing_submitters)
+            .network_ingest_pbft_vote_packet_observed(request, slashing_submitters, observe)
     }
     /// Returns the native PBFT vote bundle report or propagates an application error.
     pub fn ingest_pbft_votes_bundle_packet(
@@ -94,10 +103,19 @@ impl ProductionNetworkClient {
         request: NetworkConsensusPacketRequest<impl AsRef<[u8]>>,
         slashing_submitters: &[SlashingSubmitterIdentity],
     ) -> Result<NetworkVotePacketReport> {
+        self.ingest_pbft_votes_bundle_packet_observed(request, slashing_submitters, None)
+    }
+
+    pub(super) fn ingest_pbft_votes_bundle_packet_observed(
+        &self,
+        request: NetworkConsensusPacketRequest<impl AsRef<[u8]>>,
+        slashing_submitters: &[SlashingSubmitterIdentity],
+        observe: Option<&mut dyn FnMut(u64, [u8; 32])>,
+    ) -> Result<NetworkVotePacketReport> {
         self.owner
             .inner
             .application
-            .network_ingest_pbft_votes_bundle_packet(request, slashing_submitters)
+            .network_ingest_pbft_votes_bundle_packet_observed(request, slashing_submitters, observe)
     }
     /// Returns the native pillar vote packet report or propagates an application error.
     pub fn ingest_pillar_vote_packet(
@@ -157,10 +175,19 @@ impl ProductionNetworkClient {
         packet_rlp: &[u8],
         source_payload_id: u64,
     ) -> Result<NetworkIngressDecision> {
+        self.ingest_pbft_blocks_bundle_observed(packet_rlp, source_payload_id, None)
+    }
+
+    pub(super) fn ingest_pbft_blocks_bundle_observed(
+        &self,
+        packet_rlp: &[u8],
+        source_payload_id: u64,
+        observe: Option<&mut dyn FnMut(u64, [u8; 32])>,
+    ) -> Result<NetworkIngressDecision> {
         self.owner
             .inner
             .application
-            .network_ingest_pbft_blocks_bundle(packet_rlp, source_payload_id)
+            .network_ingest_pbft_blocks_bundle_observed(packet_rlp, source_payload_id, observe)
     }
     pub fn ingest_get_dag_sync_request(
         &self,

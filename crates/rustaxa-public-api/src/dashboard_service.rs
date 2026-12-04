@@ -1,9 +1,13 @@
 //! Loopback dashboard listener for embedded assets and cached snapshots.
 
+mod detail;
+
 use crate::http::Listener;
 use bytes::Bytes;
 use http_body_util::Full;
-use hyper::{Method, Request, Response, StatusCode};
+use hyper::{Method, Request, Response, StatusCode, http::response::Builder};
+use rustaxa_types::dashboard::{DetailRequest, DetailStatus};
+use serde_json::Value;
 use std::{
     io,
     net::{Ipv4Addr, SocketAddr},
@@ -31,11 +35,28 @@ pub struct DashboardService {
 
 impl DashboardService {
     /// Binds an IPv4 loopback address independently of the P2P address.
-    pub fn bind(port: u16) -> io::Result<Self> {
+    pub fn bind(
+        port: u16,
+        query: impl Fn(DetailRequest) -> anyhow::Result<(DetailStatus, Value)> + Send + Sync + 'static,
+    ) -> io::Result<Self> {
         let snapshot = Arc::new(RwLock::new(None));
+        let detail = Arc::new(detail::Reader::new(query));
         let listener = Listener::bind_read_only((Ipv4Addr::LOCALHOST, port).into(), {
             let snapshot = Arc::clone(&snapshot);
-            move |request, _| std::future::ready(reply(&request, &snapshot))
+            move |request, _| {
+                let snapshot = Arc::clone(&snapshot);
+                let detail = Arc::clone(&detail);
+                async move {
+                    if request.uri().path().starts_with("/detail/")
+                        && request.method() == Method::GET
+                        && allowed_host(&request)
+                    {
+                        detail.reply(request.uri()).await
+                    } else {
+                        reply(&request, &snapshot)
+                    }
+                }
+            }
         })?;
         Ok(Self { listener, snapshot })
     }
@@ -58,20 +79,27 @@ impl DashboardService {
     }
 }
 
-fn reply(request: &Request<Bytes>, snapshot: &RwLock<Option<Snapshot>>) -> Response<Full<Bytes>> {
-    let mut response = Response::builder()
+fn response_builder() -> Builder {
+    Response::builder()
         .header("Cache-Control", "no-store")
         .header("X-Content-Type-Options", "nosniff")
         .header(
             "Content-Security-Policy",
             "default-src 'self'; style-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'",
-        );
-    let allowed_host = request.headers().get("host").is_some_and(|value| {
+        )
+}
+
+fn allowed_host(request: &Request<Bytes>) -> bool {
+    request.headers().get("host").is_some_and(|value| {
         value
             .to_str()
             .is_ok_and(|host| matches!(host.split(':').next(), Some("127.0.0.1" | "localhost")))
-    });
-    let (status, content_type, bytes) = if !allowed_host {
+    })
+}
+
+fn reply(request: &Request<Bytes>, snapshot: &RwLock<Option<Snapshot>>) -> Response<Full<Bytes>> {
+    let mut response = response_builder();
+    let (status, content_type, bytes) = if !allowed_host(request) {
         (StatusCode::FORBIDDEN, "text/plain", Bytes::new())
     } else if request.method() != Method::GET {
         response = response.header("Allow", "GET");
@@ -124,7 +152,7 @@ mod tests {
 
     #[test]
     fn dashboard_reports_age_of_the_cached_sample() {
-        let service = DashboardService::bind(0).unwrap();
+        let service = DashboardService::bind(0, |_| unreachable!()).unwrap();
         let request = Request::builder()
             .uri("/snapshot.json")
             .header("Host", "localhost")

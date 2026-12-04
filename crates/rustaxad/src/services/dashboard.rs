@@ -4,8 +4,9 @@ use rustaxa_consensus::{DagBlockObservation, DagBlockView};
 use rustaxa_execution::production_owner::{
     ProductionQueryClient, socket_host::ProductionNetworkHost,
 };
-use rustaxa_network::telemetry::{PacketCollector, PacketSnapshot};
+use rustaxa_network::telemetry::{PacketCollector, PacketObjectReference, PacketSnapshot};
 use rustaxa_public_api::dashboard_service::DashboardService;
+use rustaxa_types::dashboard::{DetailRequest, DetailStatus};
 use serde_json::{Value, json};
 use std::{
     collections::VecDeque,
@@ -110,8 +111,9 @@ impl Dashboard {
         chain_id: u64,
         validator: [u8; 20],
         wallets: Box<[[u8; 20]]>,
+        query: impl Fn(DetailRequest) -> anyhow::Result<(DetailStatus, Value)> + Send + Sync + 'static,
     ) -> anyhow::Result<Self> {
-        let listener = DashboardService::bind(port).map_err(|error| {
+        let listener = DashboardService::bind(port, query).map_err(|error| {
             anyhow::anyhow!("Cannot bind dashboard at 127.0.0.1:{port}: {error}")
         })?;
         let (sender, receiver) = sync_channel(OBSERVATION_LIMIT);
@@ -371,11 +373,19 @@ fn packet_json(snapshot: PacketSnapshot, instance: &str) -> Value {
             }
             value
         }).collect::<Vec<_>>();
+        let references = trace.references.iter().map(|reference| match reference {
+            PacketObjectReference::Dag(hash) => json!({"kind": "dag", "hash": hex_id(hash)}),
+            PacketObjectReference::Transaction(hash) => json!({"kind": "transaction", "hash": hex_id(hash)}),
+            PacketObjectReference::Pbft { period, hash } => {
+                json!({"kind": "pbft", "period": period.to_string(), "hash": hex_id(hash)})
+            }
+        }).collect::<Vec<_>>();
         json!({
             "id": format!("{instance}:{session}:{packet}"), "peer": hex_id(source.peer.node.0.0),
             "session": session.to_string(), "packet_id": packet.to_string(),
             "kind": trace.kind, "version": source.capability_version, "priority": trace.priority,
             "outcome": trace.outcome, "complete": trace.complete, "stages": stages,
+            "references": references, "references_omitted": trace.references_omitted,
         })
     }).collect::<Vec<_>>();
     json!({
@@ -407,7 +417,14 @@ mod tests {
 
     #[test]
     fn replay_preserves_references_and_cannot_replace_local_production() {
-        let dashboard = Dashboard::bind(0, 1, [1; 20], Box::new([[1; 20], [8; 20]])).unwrap();
+        let dashboard = Dashboard::bind(
+            0,
+            1,
+            [1; 20],
+            Box::new([[1; 20], [8; 20]]),
+            |_| unreachable!(),
+        )
+        .unwrap();
         let mut state = dashboard.state.lock().unwrap();
         let view = DagBlockView {
             hash: [2; 32],

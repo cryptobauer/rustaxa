@@ -272,19 +272,15 @@ fn pbft_period_cert_votes_view_from_bundle(
             .context("CONSENSUS_QUERY_PERIOD_CERT_VOTE_SIGNATURE_BYTES")?
             .to_vec();
 
-        let mut sortition = RlpStream::new_list(4);
-        sortition.append(&certified_period);
-        sortition.append(&round);
-        sortition.append(&step);
-        sortition.append(&proof);
-        let sortition_rlp = sortition.out().to_vec();
-
-        let mut vote = RlpStream::new_list(3);
-        vote.append(&block_hash);
-        vote.append(&sortition_rlp);
-        vote.append(&signature);
         votes.push(PbftCertVoteRlp {
-            vote_rlp: vote.out().to_vec(),
+            vote_rlp: reconstruct_optimized_vote(
+                block_hash,
+                certified_period,
+                round,
+                step,
+                &proof,
+                &signature,
+            ),
         });
     }
 
@@ -297,6 +293,28 @@ fn pbft_period_cert_votes_view_from_bundle(
         block_hash: block_hash.into(),
         votes,
     })
+}
+
+pub(super) fn reconstruct_optimized_vote(
+    hash: H256,
+    period: u64,
+    round: u64,
+    step: u64,
+    proof: &[u8],
+    signature: &[u8],
+) -> Vec<u8> {
+    let mut sortition = RlpStream::new_list(4);
+    sortition.append(&period);
+    sortition.append(&round);
+    sortition.append(&step);
+    sortition.append(&proof);
+    let sortition_rlp = sortition.out();
+
+    let mut vote = RlpStream::new_list(3);
+    vote.append(&hash);
+    vote.append(&sortition_rlp.as_ref());
+    vote.append(&signature);
+    vote.out().to_vec()
 }
 
 /// Decodes previous-block certificate votes from canonical `PeriodData` bytes.
