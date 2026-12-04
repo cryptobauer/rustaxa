@@ -28,7 +28,6 @@ def rpc(url: str, method: str, *params: object) -> Any:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--engine", choices=["docker", "podman"], default="docker")
     parser.add_argument(
         "--profile", choices=["demo", "integration"], default="integration"
     )
@@ -55,8 +54,6 @@ def main() -> None:
     def invocation(run: str, *options: str, timeout: int | None = None) -> list[str]:
         return [
             str(sim.resolve()),
-            "--engine",
-            args.engine,
             "--run-id",
             run,
             "--timeout",

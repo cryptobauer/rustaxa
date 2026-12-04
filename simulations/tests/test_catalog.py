@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
 import subprocess
 import sys
 from pathlib import Path
@@ -367,14 +366,13 @@ def test_repeated_burst_rejects_fractional_cutoff_equal_to_drain_end() -> None:
         apply_overrides(scenario, settings)
 
 
-def collect(*args: str, engine: str = "docker") -> subprocess.CompletedProcess[str]:
+def collect(*args: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         [sys.executable, "-m", "pytest", "--collect-only", "-q", *args],
         cwd=ROOT,
         capture_output=True,
         text=True,
         check=False,
-        env=os.environ | {"RUSTAXA_SIM_ENGINE": engine},
     )
 
 
@@ -403,7 +401,7 @@ def collect(*args: str, engine: str = "docker") -> subprocess.CompletedProcess[s
 def test_pytest_selects_stable_ids_offline(
     args: list[str], expected: list[str]
 ) -> None:
-    result = collect(*args, engine="podman")
+    result = collect(*args)
     assert result.returncode == 0, result.stdout + result.stderr
     nodes = [
         line for line in result.stdout.splitlines() if line.startswith(f"{SUITE}::")
@@ -423,9 +421,3 @@ def test_pytest_invalid_override_fails_collection() -> None:
     result = collect(SUITE, "-k", "steady", "--sim-set", "workers=false")
     assert result.returncode == pytest.ExitCode.USAGE_ERROR
     assert "load/steady-transfers: workers must be an integer" in result.stderr
-
-
-def test_pytest_invalid_environment_engine_fails_collection() -> None:
-    result = collect(SUITE, "-k", "steady", engine="unknown")
-    assert result.returncode == pytest.ExitCode.USAGE_ERROR
-    assert "RUSTAXA_SIM_ENGINE must be docker or podman" in result.stderr

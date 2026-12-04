@@ -62,7 +62,6 @@ class PathTests(unittest.TestCase):
                 artifacts_root = root / "new-artifacts"
                 instance = sim.Simulation(
                     Namespace(
-                        engine="docker",
                         state_dir=state_root,
                         artifacts=artifacts_root,
                         run_id="legacy",
@@ -73,7 +72,7 @@ class PathTests(unittest.TestCase):
                 legacy_artifacts.mkdir(parents=True)
                 node = state / "rpc-node-0"
                 originals = {
-                    instance.manifest: b'{"engine":"docker"}\n',
+                    instance.manifest: b'{"engine":"podman"}\n',
                     instance.compose_file: b'{"services":{}}\n',
                     node / "wallet.json": b'{"test-wallet":true}\n',
                     node / "genesis.json": b'{"chain_id":641}\n',
@@ -133,6 +132,7 @@ class PathTests(unittest.TestCase):
                     patch.object(sim, "execute", side_effect=engine_results) as execute,
                 ):
                     self.assertEqual(sim.main(), 0)
+                self.assertEqual(execute.call_args.args[0][0], "docker")
                 self.assertIn("down", execute.call_args.args[0])
                 self.assertFalse(state.exists())
                 self.assertEqual(
@@ -151,7 +151,6 @@ class PathTests(unittest.TestCase):
                     state_root = root / "state"
                     artifacts_root = root / "evidence"
                     args = Namespace(
-                        engine="docker",
                         state_dir=state_root,
                         artifacts=artifacts_root,
                         run_id="paths",
@@ -200,7 +199,6 @@ class PathTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             args = Namespace(
-                engine="docker",
                 state_dir=root / "state",
                 artifacts=root / "evidence",
                 run_id="paths",
@@ -256,7 +254,6 @@ class ReadinessTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as root:
             path = Path(root)
             args = Namespace(
-                engine="docker",
                 state_dir=path / "state",
                 artifacts=path / "evidence",
                 run_id="regression",
