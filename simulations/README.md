@@ -184,10 +184,20 @@ per-node RSS peaks are retained separately so a long soak can still detect a
 limit breach after old snapshots are dropped.
 
 Burst recovery uses successful receipts for transfers submitted during the
-baseline phase, including receipts observed later. The recovery cohort
-contains transfers submitted from recovery start up to but excluding the
-recovery deadline. Its p95 rank uses the full cohort size. A successful
-receipt can prove the latency target only if it is observed by the deadline.
+baseline phase, including receipts observed later. The recovery timer starts
+when burst submissions end. `recovery_seconds` sets how long recovery submissions
+continue. `expect.recovery_timeout_seconds` sets the deadline for the burst
+backlog to clear. `expect.recovery_observation_seconds` sets the receipt
+observation deadline and can extend into drain. If omitted, it uses the
+backlog timeout. Both deadlines are offsets from recovery start. The default
+burst scenario submits for 18 seconds, requires the burst backlog to clear
+within 18 seconds, and observes receipts for 26 seconds. The extra observation
+time lets transfers from the final recovery slots contribute receipts during drain.
+
+The recovery cohort contains transfers submitted from recovery start up to
+but excluding the observation deadline. Its p95 rank uses the full cohort
+size. A successful receipt can prove the latency target only if it is observed
+by the deadline.
 Each unconfirmed transfer contributes its age at the deadline as a lower
 bound, even if it later finalizes during drain. The report gives the cohort
 size, receipt count, required rank, and latency verdict. The reported p95 is

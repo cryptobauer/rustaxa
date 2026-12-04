@@ -132,6 +132,13 @@ def test_catalog_derives_ids_and_source_digests() -> None:
             "within recovery_seconds",
         ),
         (
+            "stress/burst-and-recover",
+            "expect",
+            "recovery_observation_seconds",
+            49,
+            "at most 48",
+        ),
+        (
             "load/transfer-soak",
             "parameters",
             "window_seconds",

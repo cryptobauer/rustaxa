@@ -19,6 +19,7 @@
     "max_rejected": 0,
     "outstanding_after_drain": 0,
     "recovery_timeout_seconds": 18,
+    "recovery_observation_seconds": 26,
     "max_recovery_p95_ratio": 3
   }
 }
