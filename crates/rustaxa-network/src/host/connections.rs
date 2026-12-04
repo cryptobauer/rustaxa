@@ -135,6 +135,7 @@ impl SocketHost {
             return;
         };
         let alive = Arc::new(AtomicBool::new(true));
+        let ready = Arc::new(AtomicBool::new(false));
         let fault_due = Arc::new(AtomicBool::new(false));
         let pong_due = Arc::new(AtomicBool::new(false));
         let processing = Arc::new(Processing::default());
@@ -142,6 +143,7 @@ impl SocketHost {
             peer: peer.clone(),
             lane: info.version.into(),
             alive: alive.clone(),
+            ready: ready.clone(),
             fault_due: fault_due.clone(),
             pong_due: pong_due.clone(),
             registry: self.registry.clone(),
@@ -159,7 +161,7 @@ impl SocketHost {
                     Active {
                         peer: peer.clone(),
                         direction,
-                        ready: AtomicBool::new(false),
+                        ready,
                         writer,
                         lane: info.version.into(),
                         worker,

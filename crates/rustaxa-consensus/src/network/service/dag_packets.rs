@@ -155,12 +155,12 @@ pub(super) fn plan_dag_block_rejection(
             }
         }
         DAG_VERIFY_REJECT_MISSING_TIP => {
-            if context.peer_dag_synced && context.dag_sync_allowed {
-                NETWORK_DAG_REJECTION_ACTION_REQUEST_DAG_SYNC
-            } else if context.peer_dag_synced {
-                NETWORK_DAG_REJECTION_ACTION_MALICIOUS
-            } else if context.pending_dag_request {
+            // A completed sync is a snapshot. A later tip may still arrive out of order.
+            if context.pending_dag_request || (context.peer_dag_synced && !context.dag_sync_allowed)
+            {
                 NETWORK_DAG_REJECTION_ACTION_IGNORE
+            } else if context.peer_dag_synced {
+                NETWORK_DAG_REJECTION_ACTION_REQUEST_DAG_SYNC
             } else {
                 NETWORK_DAG_REJECTION_ACTION_REQUEST_PENDING_DAG
             }

@@ -128,6 +128,23 @@ fn dag_rejection_planner_preserves_missing_transaction_policy() {
 }
 
 #[test]
+fn missing_tip_during_dag_sync_cooldown_keeps_the_peer_connected() {
+    let mut context = dag_rejection_context();
+    assert!(context.peer_dag_synced);
+    assert!(!context.dag_sync_allowed);
+    assert_eq!(
+        plan_dag_block_rejection(&context, DAG_VERIFY_REJECT_MISSING_TIP).unwrap(),
+        NETWORK_DAG_REJECTION_ACTION_IGNORE
+    );
+    context.dag_sync_allowed = true;
+    context.pending_dag_request = true;
+    assert_eq!(
+        plan_dag_block_rejection(&context, DAG_VERIFY_REJECT_MISSING_TIP).unwrap(),
+        NETWORK_DAG_REJECTION_ACTION_IGNORE
+    );
+}
+
+#[test]
 fn dag_rejection_planner_preserves_missing_tip_policy() {
     let mut context = dag_rejection_context();
     context.dag_sync_allowed = true;
@@ -138,7 +155,7 @@ fn dag_rejection_planner_preserves_missing_tip_policy() {
     context.dag_sync_allowed = false;
     assert_eq!(
         plan_dag_block_rejection(&context, DAG_VERIFY_REJECT_MISSING_TIP).unwrap(),
-        NETWORK_DAG_REJECTION_ACTION_MALICIOUS
+        NETWORK_DAG_REJECTION_ACTION_IGNORE
     );
     context.peer_dag_synced = false;
     assert_eq!(

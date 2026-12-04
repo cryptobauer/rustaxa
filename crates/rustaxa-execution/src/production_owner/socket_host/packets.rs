@@ -187,7 +187,7 @@ impl Worker {
                 local_pbft_synced_period: local.syncing_period,
                 local_pbft_period: local.period,
                 local_pbft_round: local.round,
-                peer_dag_synced: state.dag.synced(),
+                peer_dag_synced: !state.dag.needs_sync_on_status(),
             })?;
         self.observe_packet_outcome(if report.disconnect_peer {
             PacketOutcome::StatusRejected
@@ -230,6 +230,9 @@ impl Worker {
             if report.initial {
                 state.light_node = report.peer_is_light_node;
                 state.light_history = report.peer_light_node_history;
+            }
+            if report.request_pending_dag_blocks && state.dag.repair_due() {
+                state.dag.reset_synced();
             }
         }
         if report.request_pbft_sync {
