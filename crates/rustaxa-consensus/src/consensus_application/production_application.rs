@@ -4,7 +4,7 @@ pub(crate) mod integration_fixture;
 use super::*;
 mod certified_publication;
 mod dag_gas;
-pub use dag_gas::DagGasState;
+pub use dag_gas::{DagGasState, DashboardReplayInput};
 mod proposal_egress;
 mod transition_preparation;
 use crate::consensus_query_api::*;

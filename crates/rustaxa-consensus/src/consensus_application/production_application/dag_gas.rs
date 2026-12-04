@@ -1,3 +1,7 @@
+mod dashboard_replay;
+
+pub use dashboard_replay::DashboardReplayInput;
+
 use super::*;
 use crate::consensus_application_runtime::{
     DagGasEstimateRequest, OwnedDagGasOrigin, OwnedDagGasReport, OwnedDagGasRequest,

@@ -12,19 +12,26 @@ use revm::interpreter::InterpreterResult;
 
 pub(super) fn observe_frame_enter(
     observer: &mut Option<&mut dyn ExecutionTraceObserver>,
-    frame: impl FnOnce() -> TraceFrameEnter,
+    frame: impl FnOnce(bool) -> TraceFrameEnter,
 ) {
     if let Some(observer) = observer.as_mut().filter(|observer| observer.call_frames()) {
-        observer.observe(TraceEvent::FrameEnter(frame()));
+        observer.observe(TraceEvent::FrameEnter(frame(observer.frame_bytes())));
+    }
+}
+
+pub(super) fn omit_frame(observer: &mut Option<&mut dyn ExecutionTraceObserver>) {
+    if let Some(observer) = observer.as_mut().filter(|observer| observer.call_frames()) {
+        observer.omit_frame();
     }
 }
 
 pub(super) fn observe_frame_exit(
     observer: &mut Option<&mut dyn ExecutionTraceObserver>,
     frame: impl FnOnce() -> TraceFrameExit,
+    output: &[u8],
 ) {
     if let Some(observer) = observer.as_mut().filter(|observer| observer.call_frames()) {
-        observer.observe(TraceEvent::FrameExit(frame()));
+        observer.observe_frame_exit(frame(), output);
     }
 }
 
@@ -36,7 +43,7 @@ pub(super) fn observe_root_call(
     code: &[u8],
     precompile: bool,
 ) {
-    observe_frame_enter(observer, || TraceFrameEnter {
+    observe_frame_enter(observer, |include_bytes| TraceFrameEnter {
         depth: 1,
         kind: TraceFrameKind::Call,
         caller: transaction.sender,
@@ -44,8 +51,8 @@ pub(super) fn observe_root_call(
         code_address: Some(target),
         gas: admitted.action_gas.as_u64(),
         value: transaction.value.value().to_bytes_be(),
-        input: transaction.input.clone(),
-        code: code.to_vec(),
+        input: frame_bytes(include_bytes, &transaction.input),
+        code: frame_bytes(include_bytes, code),
         precompile,
     });
 }
@@ -57,16 +64,20 @@ pub(super) fn observe_settled_root(
     status: &FrameSettlementStatus,
     output: &[u8],
 ) {
-    observe_frame_exit(observer, || TraceFrameExit {
-        depth: 1,
-        supplied_gas: admitted.action_gas.as_u64(),
-        remaining_gas,
-        error: match status {
-            FrameSettlementStatus::CodeFailure(error) => Some(error.clone()),
-            _ => None,
+    observe_frame_exit(
+        observer,
+        || TraceFrameExit {
+            depth: 1,
+            supplied_gas: admitted.action_gas.as_u64(),
+            remaining_gas,
+            error: match status {
+                FrameSettlementStatus::CodeFailure(error) => Some(error.clone()),
+                _ => None,
+            },
+            output: Vec::new(),
         },
-        output: output.to_vec(),
-    });
+        output,
+    );
 }
 
 pub(super) fn observe_child_exit(
@@ -76,13 +87,24 @@ pub(super) fn observe_child_exit(
     result: &InterpreterResult,
 ) -> Result<(), ExecutionDriverError> {
     if let Some(observer) = observer.as_mut().filter(|observer| observer.call_frames()) {
-        observer.observe(TraceEvent::FrameExit(TraceFrameExit {
-            depth: trace_depth(depth)?,
-            supplied_gas: result.gas.limit(),
-            remaining_gas: result.gas.remaining(),
-            error: map_terminal(result.result, opcode)?,
-            output: result.output.to_vec(),
-        }));
+        observer.observe_frame_exit(
+            TraceFrameExit {
+                depth: trace_depth(depth)?,
+                supplied_gas: result.gas.limit(),
+                remaining_gas: if observer.opcode_rows() || result.result.is_ok_or_revert() {
+                    result.gas.remaining()
+                } else {
+                    0
+                },
+                error: map_terminal(result.result, opcode)?,
+                output: Vec::new(),
+            },
+            &result.output,
+        );
     }
     Ok(())
+}
+
+pub(super) fn frame_bytes(include: bool, bytes: &[u8]) -> Vec<u8> {
+    if include { bytes.to_vec() } else { Vec::new() }
 }

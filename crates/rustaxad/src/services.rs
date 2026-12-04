@@ -63,6 +63,7 @@ impl Services {
             .dashboard_port
             .map(|port| {
                 let detail = query.clone();
+                let diagnostics = query.clone();
                 dashboard::Dashboard::bind(
                     port,
                     settings.chain_id,
@@ -73,6 +74,9 @@ impl Services {
                         .map(|wallet| wallet.address)
                         .collect(),
                     move |request| detail.dashboard_detail(request),
+                    move |key, kind, keep_running| {
+                        diagnostics.dashboard_replay(key, kind, keep_running)
+                    },
                 )
             })
             .transpose()?;

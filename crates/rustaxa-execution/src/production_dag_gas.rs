@@ -27,6 +27,10 @@ use rustaxa_types::{
     FinalChainTransactionPosition,
 };
 
+mod dashboard_replay;
+
+pub(crate) use dashboard_replay::dashboard_replay;
+
 pub(crate) fn estimate(
     state: &DagGasState<'_>,
     request: &DagGasEstimateRequest,

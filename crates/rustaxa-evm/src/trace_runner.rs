@@ -32,7 +32,10 @@ use crate::{
     trace::{ExecutionTraceObserver, TraceEvent},
 };
 
+mod dashboard;
 mod native_replay;
+
+pub use dashboard::{DashboardReplay, run_dashboard_replay};
 
 pub use native_replay::{
     HistoricalTraceFormat, run_structured_trace_with_native, run_trace_with_native,

@@ -62,7 +62,7 @@ pub use concrete_state_projection::{
     encode_concrete_state_projection, encode_concrete_state_provenance,
     validate_concrete_state_pair,
 };
-pub use consensus_application::production_application::DagGasState;
+pub use consensus_application::production_application::{DagGasState, DashboardReplayInput};
 pub use consensus_application::{
     ConsensusApplication, ConsensusApplicationBootstrap, ConsensusApplicationConfig,
     ConsensusFinalChainConfig, ConsensusLiveStatus, ConsensusVoteStatus, DagBlockIngressReport,

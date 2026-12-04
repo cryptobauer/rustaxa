@@ -1,7 +1,7 @@
 //! Pre-entry checks and dispatch for nested CALL-family frames.
 
 use super::frame_result::{immediate_result, insert_call_result, insert_native_call_result};
-use super::frame_trace::{observe_frame_enter, observe_frame_exit};
+use super::frame_trace::{frame_bytes, observe_frame_enter, observe_frame_exit, omit_frame};
 use super::stateless_dispatch::invoke_stateless;
 use super::{
     ActiveFrame, ExecutionDriverError, NativeAddressClassifier, NativeExecution, NativeRoute,
@@ -44,6 +44,7 @@ pub(super) fn prepare_call_frame<R: ConcreteExecutionRead, N: NativeAddressClass
 ) -> Result<Option<ActiveFrame>, ExecutionDriverError> {
     let child_depth = parent.interpreter.input.depth.saturating_add(1);
     if child_depth > 1_024 {
+        omit_frame(observer);
         insert_call_result(
             &mut parent.interpreter,
             immediate_result(InstructionResult::CallTooDeep, inputs.gas_limit),
@@ -89,6 +90,7 @@ pub(super) fn prepare_call_frame<R: ConcreteExecutionRead, N: NativeAddressClass
             },
         );
         if insufficient {
+            omit_frame(observer);
             insert_call_result(
                 &mut parent.interpreter,
                 immediate_result(InstructionResult::OutOfFunds, inputs.gas_limit),
@@ -111,16 +113,25 @@ pub(super) fn prepare_call_frame<R: ConcreteExecutionRead, N: NativeAddressClass
         RevmCallScheme::DelegateCall => TraceFrameKind::DelegateCall,
     };
     let depth = u16::try_from(child_depth + 1).expect("bounded frame depth");
-    let enter = |code: &[u8], precompile: bool| TraceFrameEnter {
+    let trace_value = if kind == TraceFrameKind::DelegateCall {
+        &parent.full_value
+    } else {
+        &value
+    };
+    let enter = |code: &[u8], precompile: bool, include_bytes: bool| TraceFrameEnter {
         depth,
         kind,
         caller: parent.interpreter.input.target_address.into_array(),
         state_address: inputs.target_address.into_array(),
         code_address: Some(code_address),
         gas: inputs.gas_limit,
-        value: inputs.value.get().to_be_bytes::<32>().to_vec(),
-        input: input.to_vec(),
-        code: code.to_vec(),
+        value: if include_bytes {
+            inputs.value.get().to_be_bytes::<32>().to_vec()
+        } else {
+            trace_value.to_bytes_be()
+        },
+        input: frame_bytes(include_bytes, &input),
+        code: frame_bytes(include_bytes, code),
         precompile,
     };
     let empty_exit = || TraceFrameExit {
@@ -155,8 +166,8 @@ pub(super) fn prepare_call_frame<R: ConcreteExecutionRead, N: NativeAddressClass
         && value == num_bigint::BigUint::default()
         && !metadata.exists
     {
-        observe_frame_enter(observer, || enter(&[], false));
-        observe_frame_exit(observer, empty_exit);
+        observe_frame_enter(observer, |include| enter(&[], false, include));
+        observe_frame_exit(observer, empty_exit, &[]);
         insert_call_result(
             &mut parent.interpreter,
             immediate_result(InstructionResult::Stop, inputs.gas_limit),
@@ -184,7 +195,7 @@ pub(super) fn prepare_call_frame<R: ConcreteExecutionRead, N: NativeAddressClass
     let full_value = if inputs.scheme == RevmCallScheme::DelegateCall {
         parent.full_value.clone()
     } else {
-        value
+        value.clone()
     };
     if route != NativeRoute::Ordinary
         && observer
@@ -198,7 +209,7 @@ pub(super) fn prepare_call_frame<R: ConcreteExecutionRead, N: NativeAddressClass
                 return Err(error.into());
             }
         };
-        observe_frame_enter(observer, || enter(&code, true));
+        observe_frame_enter(observer, |include| enter(&code, true, include));
     }
     let native_outcome = match route {
         NativeRoute::Consensus => {
@@ -284,16 +295,20 @@ pub(super) fn prepare_call_frame<R: ConcreteExecutionRead, N: NativeAddressClass
         } else {
             journal.revert_checkpoint(checkpoint)?;
         }
-        observe_frame_exit(observer, || TraceFrameExit {
-            depth,
-            supplied_gas: inputs.gas_limit,
-            remaining_gas: inputs.gas_limit - outcome.gas_left.as_u64(),
-            error: match &outcome.status {
-                CodeExecutionStatus::Success => None,
-                CodeExecutionStatus::Failure(error) => Some(error.clone()),
+        observe_frame_exit(
+            observer,
+            || TraceFrameExit {
+                depth,
+                supplied_gas: inputs.gas_limit,
+                remaining_gas: inputs.gas_limit - outcome.gas_left.as_u64(),
+                error: match &outcome.status {
+                    CodeExecutionStatus::Success => None,
+                    CodeExecutionStatus::Failure(error) => Some(error.clone()),
+                },
+                output: Vec::new(),
             },
-            output: outcome.output.clone(),
-        });
+            &outcome.output,
+        );
         insert_native_call_result(
             &mut parent.interpreter,
             outcome,
@@ -309,9 +324,9 @@ pub(super) fn prepare_call_frame<R: ConcreteExecutionRead, N: NativeAddressClass
             return Err(error.into());
         }
     };
-    observe_frame_enter(observer, || enter(&code, false));
+    observe_frame_enter(observer, |include| enter(&code, false, include));
     if code.is_empty() {
-        observe_frame_exit(observer, empty_exit);
+        observe_frame_exit(observer, empty_exit, &[]);
         crate::journal::duration_journal_no_refund(checkpoint, true, 1);
         journal.commit_checkpoint(checkpoint)?;
         insert_call_result(

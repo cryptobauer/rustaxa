@@ -926,6 +926,15 @@ function invalidateChainViews() {
   $("pause").focus();
 }
 
+function checkChainInstance(view, response) {
+  const servingInstance = response.headers.get(instanceHeader);
+  if (!servingInstance) throw new Error("Missing dashboard instance");
+  if (servingInstance === view.instance) return true;
+  currentInstance = servingInstance;
+  invalidateChainViews();
+  return false;
+}
+
 function openChainView(target, source, fallback, instance) {
   const parent = selectedView();
   if (instance !== currentInstance || (parent && parent.instance !== instance)) {
@@ -938,6 +947,8 @@ function openChainView(target, source, fallback, instance) {
     dag: "DAG block",
     period: (target.target ? "Observed PBFT block · Period " : "Finalized period ") + target.period,
     transaction: "Transaction and receipt",
+    trace: "Execution call tree",
+    state: "Transaction state changes",
     balance: "Native balance",
   };
   const panel = element("section", undefined, "chain-view");
@@ -1000,6 +1011,10 @@ function renderChainRead(view, target) {
     }
     case "transaction":
       detailRead(view, view.panel, prefix + "transaction/" + hash, { render: renderTransactionRead, paged: true })();
+      break;
+    case "trace":
+    case "state":
+      replayRead(view, target.kind, target.key);
       break;
     case "balance":
       detailRead(view, view.panel, prefix + "balance/" + period + "/" + encodeURIComponent(target.address), {
@@ -1071,13 +1086,7 @@ function detailRead(view, parent, path, options) {
         cache: "no-store", signal: request.signal, headers: { [instanceHeader]: view.instance },
       });
       if (activeRequest !== request || selectedView() !== view) return;
-      const servingInstance = response.headers.get(instanceHeader);
-      if (!servingInstance) throw new Error("Missing dashboard instance");
-      if (servingInstance !== view.instance) {
-        currentInstance = servingInstance;
-        invalidateChainViews();
-        return;
-      }
+      if (!checkChainInstance(view, response)) return;
       const { status, data } = await response.json();
       if (activeRequest !== request || selectedView() !== view) return;
       const partial = status === "unavailable" && options.showUnavailableData;
@@ -1215,7 +1224,7 @@ function exactTara(value, showSign = false) {
   return sign + (magnitude / unit) + (fraction ? "." + fraction : "") + " TARA";
 }
 
-function renderTransactionRead(parent, data) {
+function renderTransactionRead(parent, data, view) {
   const period = periodKey(data.period);
   const receiptStatus = data.success === true ? "Success" : data.success === false ? "Failed" : "Unavailable";
   appendFacts(parent,
@@ -1238,10 +1247,238 @@ function renderTransactionRead(parent, data) {
     appendObjects(balances, [...addresses], "No addresses recorded.", ([address, roles]) =>
       objectRow(roles.join(" and "), [chainLink(address, { kind: "balance", period, address })]));
   }
+  renderReplayActions(parent, data, view);
   parent.append(element("h4", "Receipt logs"),
     element("p", "The emitting contracts supply the topics and event data.", "muted"));
   appendObjects(parent, data.items, data.success == null ? "Receipt logs unavailable." : "No receipt logs.",
     (log) => renderLog(log, period));
+}
+
+const replayResponseLimit = 256 * 1024;
+const replayFrameLimit = 192;
+const replayStateRowLimit = 512;
+const replayMessages = {
+  complete: "Replay complete.",
+  truncated: "Replay truncated. Some diagnostic data was omitted.",
+  busy: "Replay busy. Another diagnostic request is running.",
+  cancelled: "Replay cancelled.",
+  unavailable: "Replay unavailable. The validator could not read the required history.",
+  unsupported: "Replay unsupported for this transaction.",
+  failed: "Replay failed. The validator could not complete this request.",
+};
+
+function isReplayHash(value) {
+  return typeof value === "string" && /^0x[0-9a-f]{64}$/.test(value);
+}
+
+function isReplayAddress(value) {
+  return typeof value === "string" && /^0x[0-9a-f]{40}$/.test(value);
+}
+
+function isReplayQuantity(value) {
+  return typeof value === "string" && /^(0|[1-9][0-9]{0,154})$/.test(value);
+}
+
+function isReplayCount(value) {
+  return Number.isSafeInteger(value) && value >= 0;
+}
+
+function renderReplayActions(parent, data, view) {
+  parent.append(element("h4", "Execution diagnostics"));
+  const key = { block_hash: data.block_hash, transaction_hash: data.hash, index: data.index };
+  if (!isReplayHash(key.block_hash) || !isReplayHash(key.transaction_hash) ||
+      !isReplayQuantity(key.index) || Number(key.index) > 0xffffffff) {
+    parent.append(element("p", "Replay unavailable. The receipt has no valid execution location.", "muted"));
+    return;
+  }
+  const controls = element("div", undefined, "detail-controls");
+  for (const [kind, caption] of [["trace", "Trace execution"], ["state", "State changes"]]) {
+    const button = action(caption, () => openChainView({ kind, key }, button, undefined, view.instance));
+    controls.append(button);
+  }
+  parent.append(controls);
+}
+
+async function readReplayJson(response) {
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder("utf-8", { fatal: true });
+  let total = 0;
+  let json = "";
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) return JSON.parse(json + decoder.decode());
+      total += value.byteLength;
+      if (total > replayResponseLimit) throw new Error("Replay response too large");
+      json += decoder.decode(value, { stream: true });
+    }
+  } catch (error) {
+    void reader.cancel().catch(() => {});
+    throw error;
+  }
+}
+
+function replayRead(view, kind, key) {
+  appendFacts(view.panel, fact("Transaction hash", key.transaction_hash, true),
+    fact("Execution index", key.index), fact("Execution-block hash", key.block_hash, true));
+
+  const feedback = element("p", undefined, "detail-status muted");
+  feedback.setAttribute("role", "status");
+  const controls = element("div", undefined, "detail-controls");
+  const content = element("div", undefined, "detail-content");
+  let activeRequest;
+  const retry = action("Check again", load);
+  const stop = action("Cancel replay", () => activeRequest?.());
+  controls.append(stop, retry);
+  view.panel.append(feedback, controls, content);
+  load();
+
+  function report(message, canRetry, running = false) {
+    const focused = document.activeElement;
+    feedback.textContent = message;
+    stop.hidden = !running;
+    retry.hidden = !canRetry;
+    if (running) content.setAttribute("aria-busy", "true");
+    else content.removeAttribute("aria-busy");
+    if (controls.contains(focused) && focused.hidden) {
+      const target = running ? stop : canRetry ? retry : view.title;
+      target.focus({ preventScroll: true });
+    }
+  }
+
+  async function load() {
+    if (activeRequest || selectedView() !== view) return;
+    const request = new AbortController();
+    const cancel = () => {
+      if (activeRequest !== cancel) return;
+      request.abort();
+      finish(replayMessages.cancelled, true);
+    };
+    activeRequest = cancel;
+    view.pending.add(cancel);
+    const timeout = setTimeout(cancel, 8000);
+    content.replaceChildren();
+    report("Replaying transaction…", false, true);
+
+    function finish(message, canRetry) {
+      clearTimeout(timeout);
+      activeRequest = undefined;
+      view.pending.delete(cancel);
+      report(message, canRetry);
+    }
+
+    try {
+      const path = "/replay/" + kind + "/" + key.block_hash + "/" + key.transaction_hash + "/" + key.index;
+      const response = await fetch(path, {
+        cache: "no-store", signal: request.signal, headers: { [instanceHeader]: view.instance },
+      });
+      if (activeRequest !== cancel || selectedView() !== view) return;
+      if (!checkChainInstance(view, response)) return;
+      const { status, data } = await readReplayJson(response);
+      if (activeRequest !== cancel || selectedView() !== view) return;
+      if (!Object.hasOwn(replayMessages, status)) throw new Error("Unknown replay status");
+      if (status === "complete" || status === "truncated") {
+        if (!response.ok || !data || !isReplayCount(data.omitted) ||
+            data.key?.block_hash !== key.block_hash || data.key?.transaction_hash !== key.transaction_hash ||
+            data.key?.index !== key.index) throw new Error("Invalid replay result");
+        if (kind === "trace") renderReplayFrames(content, data);
+        else renderReplayAccounts(content, data);
+      }
+      finish(replayMessages[status], ["busy", "cancelled", "unavailable", "failed"].includes(status));
+    } catch (_) {
+      if (activeRequest === cancel) finish("Replay failed. Could not read a valid replay response.", true);
+    }
+  }
+}
+
+function renderReplayFrames(parent, data) {
+  const { frames, omitted } = data;
+  if (!Array.isArray(frames) || frames.length > replayFrameLimit ||
+      !frames.every((frame) => frame && isReplayCount(frame.depth) &&
+        typeof frame.kind === "string" && /^[a-z0-9_]{1,24}$/.test(frame.kind) &&
+        [frame.caller, frame.target, frame.context].every(isReplayAddress) &&
+        isReplayQuantity(frame.value_wei) && isReplayQuantity(frame.gas_used) &&
+        (frame.success === null || typeof frame.success === "boolean") &&
+        isReplayCount(frame.revert_data_omitted) &&
+        (frame.revert_data === null || (typeof frame.revert_data === "string" &&
+          /^0x(?:[0-9a-f]{2}){0,256}$/.test(frame.revert_data))) &&
+        (frame.reason == null || (typeof frame.reason === "string" && frame.revert_data_omitted === 0)))) {
+    throw new Error("Invalid replay frames");
+  }
+  if (!frames.length) {
+    parent.append(element("p", "No call frames recorded.", "muted"));
+  } else {
+    const list = element("ol", undefined, "object-list replay-frames");
+    for (const [index, frame] of frames.entries()) {
+      const row = element("li");
+      row.dataset.indent = Math.min(frame.depth, 5);
+      const result = frame.success === true ? "Success" : frame.success === false ? "Failed" : "Result unavailable";
+      const details = detailDisclosure(row, frame.kind.toUpperCase() + " · Depth " + frame.depth + " · " + result);
+      details.open = index === 0;
+      appendFacts(details, fact("Caller", frame.caller, true), fact("Value (wei)", frame.value_wei),
+        fact("Target", frame.target, true), fact("Gas used", frame.gas_used), fact("State context", frame.context, true));
+      if (frame.revert_data !== null) {
+        appendFacts(details, fact("Revert data", frame.revert_data, true));
+        if (frame.reason) appendFacts(details, fact("Revert reason", frame.reason, true));
+      }
+      if (frame.revert_data_omitted > 0) {
+        details.append(element("p", frame.revert_data_omitted + " revert data bytes omitted.", "muted"));
+      }
+      list.append(row);
+    }
+    parent.append(list);
+  }
+  if (omitted > 0) parent.append(element("p", omitted + " call frames omitted.", "muted"));
+}
+
+function isReplayAccountSide(side) {
+  return side?.status === "absent" || (side?.status === "present" &&
+    isReplayQuantity(side.balance_wei) && isReplayQuantity(side.nonce) &&
+    (side.code_hash === null || isReplayHash(side.code_hash)));
+}
+
+function renderReplayAccounts(parent, data) {
+  const { accounts, omitted } = data;
+  let rows = Array.isArray(accounts) ? accounts.length : replayStateRowLimit + 1;
+  if (rows > replayStateRowLimit || !accounts.every((account) => {
+    if (!account || !isReplayAddress(account.address) || !isReplayAccountSide(account.before) ||
+        !isReplayAccountSide(account.after) || !Array.isArray(account.storage)) return false;
+    rows += account.storage.length;
+    return rows <= replayStateRowLimit && account.storage.every((entry) =>
+      entry && isReplayHash(entry.slot) && isReplayHash(entry.before) && isReplayHash(entry.after));
+  })) throw new Error("Invalid replay accounts");
+
+  appendObjects(parent, accounts, "No state changes recorded.", (account, index) => {
+    const row = element("li");
+    const details = detailDisclosure(row, account.address);
+    details.classList.add("replay-account");
+    details.open = index === 0;
+    const sides = element("div", undefined, "replay-account-sides");
+    for (const [caption, side] of [["Before transaction", account.before], ["After transaction", account.after]]) {
+      const section = element("div");
+      section.append(element("h4", caption));
+      if (side.status === "absent") {
+        section.append(element("p", "Account absent", "muted"));
+      } else {
+        appendFacts(section, fact("Balance (wei)", side.balance_wei, true),
+          fact("Nonce", side.nonce), fact("Code hash", side.code_hash ?? "None", true));
+      }
+      sides.append(section);
+    }
+    details.append(sides);
+    if (account.storage.length) {
+      const slots = detailDisclosure(details, "Changed storage slots (" + account.storage.length + ")");
+      slots.open = true;
+      appendObjects(slots, account.storage, "", (entry) => {
+        const slot = element("li");
+        appendFacts(slot, fact("Slot", entry.slot, true), fact("Before transaction", entry.before, true),
+          fact("After transaction", entry.after, true));
+        return slot;
+      });
+    }
+    return row;
+  });
+  if (omitted > 0) parent.append(element("p", omitted + " account or storage rows omitted.", "muted"));
 }
 
 function renderLog(log, period) {

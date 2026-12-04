@@ -20,7 +20,13 @@ impl<R: ConcreteExecutionRead> ExecutionJournal<R> {
         } else if let Some(cell) = self.ordinary.get(&(address, key)) {
             (cell.original.clone(), cell.current.clone())
         } else {
-            let value = committed_ordinary_value(&self.reader, address, key, account.storage_root)?;
+            let value = committed_ordinary_value(
+                &self.reader,
+                address,
+                key,
+                account.storage_root,
+                self.staged_storage,
+            )?;
             (value.clone(), value)
         };
         duration_journal_storage_event("read_storage_original", address, key, &result.0);
@@ -54,8 +60,13 @@ impl<R: ConcreteExecutionRead> ExecutionJournal<R> {
                 std::mem::replace(current, value)
             }
             Entry::Vacant(entry) => {
-                let original =
-                    committed_ordinary_value(&self.reader, address, key, account.storage_root)?;
+                let original = committed_ordinary_value(
+                    &self.reader,
+                    address,
+                    key,
+                    account.storage_root,
+                    self.staged_storage,
+                )?;
                 if original == value {
                     return Ok(());
                 }
@@ -114,8 +125,9 @@ fn committed_ordinary_value<R: ConcreteExecutionRead>(
     address: JournalAddress,
     key: ConcreteStorageKey,
     storage_root: Option<[u8; 32]>,
+    staged_storage: Option<fn(&R, JournalAddress) -> bool>,
 ) -> Result<BigUint, JournalError> {
-    if storage_root.is_none() {
+    if storage_root.is_none() && !staged_storage.is_some_and(|check| check(reader, address)) {
         return Ok(BigUint::default());
     }
     Ok(read_storage_integer(reader.ordinary_storage(address, key)?))

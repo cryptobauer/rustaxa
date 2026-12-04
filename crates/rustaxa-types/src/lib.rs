@@ -8,6 +8,7 @@ pub mod concrete_state;
 mod crypto;
 pub mod dag;
 pub mod dashboard;
+pub mod dashboard_replay;
 pub mod ethereum;
 pub mod final_chain;
 pub mod metrics;

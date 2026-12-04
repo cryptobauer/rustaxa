@@ -19,6 +19,7 @@ use std::collections::BTreeMap;
 
 mod account;
 mod checkpoint;
+mod dashboard_diff;
 mod duration;
 mod lifecycle;
 mod native_duration;
@@ -26,6 +27,7 @@ mod native_state;
 mod settlement;
 mod storage;
 
+pub(crate) use dashboard_diff::{DashboardState, DashboardStateError};
 pub use duration::{
     DurationJournalEvent, duration_journal_arm, duration_journal_is_armed,
     duration_journal_plan_event, duration_journal_prepared_account,
@@ -224,6 +226,7 @@ struct CheckpointState {
 pub struct ExecutionJournal<R> {
     reader: R,
     correction_stage: CorrectionStage,
+    staged_storage: Option<fn(&R, JournalAddress) -> bool>,
     accounts: BTreeMap<JournalAddress, JournalAccount>,
     ordinary: BTreeMap<(JournalAddress, ConcreteStorageKey), StorageCell>,
     raw: BTreeMap<(JournalAddress, ConcreteStorageKey), NativeRawOperation>,
@@ -257,6 +260,7 @@ impl<R: ConcreteExecutionRead> ExecutionJournal<R> {
         Self {
             reader,
             correction_stage,
+            staged_storage: None,
             accounts: BTreeMap::new(),
             ordinary: BTreeMap::new(),
             raw: BTreeMap::new(),
