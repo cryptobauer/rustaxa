@@ -5,7 +5,7 @@ mod detail;
 use crate::http::Listener;
 use bytes::Bytes;
 use http_body_util::Full;
-use hyper::{Method, Request, Response, StatusCode, http::response::Builder};
+use hyper::{Method, Request, Response, StatusCode, header::HeaderValue, http::response::Builder};
 use rustaxa_types::dashboard::{DetailRequest, DetailStatus};
 use serde_json::Value;
 use std::{
@@ -20,6 +20,7 @@ const STYLE: &str = include_str!("dashboard_assets/dashboard.css");
 const SCRIPT: &str = include_str!("dashboard_assets/dashboard.js");
 const SNAPSHOT_LIMIT: usize = 2 * 1024 * 1024;
 const SNAPSHOT_AGE_HEADER: &str = "x-rustaxa-snapshot-age-ms";
+const INSTANCE_HEADER: &str = "x-rustaxa-instance";
 
 #[derive(Clone)]
 struct Snapshot {
@@ -37,8 +38,11 @@ impl DashboardService {
     /// Binds an IPv4 loopback address independently of the P2P address.
     pub fn bind(
         port: u16,
+        instance: &str,
         query: impl Fn(DetailRequest) -> anyhow::Result<(DetailStatus, Value)> + Send + Sync + 'static,
     ) -> io::Result<Self> {
+        let instance = HeaderValue::from_str(instance)
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?;
         let snapshot = Arc::new(RwLock::new(None));
         let detail = Arc::new(detail::Reader::new(query));
         let listener = Listener::bind_read_only((Ipv4Addr::LOCALHOST, port).into(), {
@@ -46,12 +50,13 @@ impl DashboardService {
             move |request, _| {
                 let snapshot = Arc::clone(&snapshot);
                 let detail = Arc::clone(&detail);
+                let instance = instance.clone();
                 async move {
                     if request.uri().path().starts_with("/detail/")
                         && request.method() == Method::GET
                         && allowed_host(&request)
                     {
-                        detail.reply(request.uri()).await
+                        detail_reply(&request, &detail, instance).await
                     } else {
                         reply(&request, &snapshot)
                     }
@@ -77,6 +82,28 @@ impl DashboardService {
         });
         true
     }
+}
+
+async fn detail_reply(
+    request: &Request<Bytes>,
+    detail: &detail::Reader,
+    instance: HeaderValue,
+) -> Response<Full<Bytes>> {
+    let mut response = if request
+        .headers()
+        .get(INSTANCE_HEADER)
+        .is_some_and(|expected| *expected != instance)
+    {
+        response_builder()
+            .status(StatusCode::CONFLICT)
+            .header("Content-Type", "application/json")
+            .body(Full::new(Bytes::from_static(br#"{"status":"restarted"}"#)))
+            .expect("static dashboard response headers")
+    } else {
+        detail.reply(request.uri()).await
+    };
+    response.headers_mut().insert(INSTANCE_HEADER, instance);
+    response
 }
 
 fn response_builder() -> Builder {
@@ -148,11 +175,47 @@ fn reply(request: &Request<Bytes>, snapshot: &RwLock<Option<Snapshot>>) -> Respo
 #[cfg(test)]
 mod tests {
     use super::*;
+    use http_body_util::BodyExt;
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::Duration;
+
+    #[tokio::test]
+    async fn detail_rejects_an_earlier_instance_before_reading() {
+        let reads = Arc::new(AtomicUsize::new(0));
+        let reader = detail::Reader::new({
+            let reads = Arc::clone(&reads);
+            move |_| {
+                reads.fetch_add(1, Ordering::Relaxed);
+                Ok((DetailStatus::Available, Value::Null))
+            }
+        });
+        let request = |instance| {
+            Request::builder()
+                .uri("/detail/period/42")
+                .header(INSTANCE_HEADER, instance)
+                .body(Bytes::new())
+                .unwrap()
+        };
+        let response =
+            detail_reply(&request("old"), &reader, HeaderValue::from_static("new")).await;
+        assert_eq!(response.status(), StatusCode::CONFLICT);
+        assert_eq!(response.headers()[INSTANCE_HEADER], "new");
+        assert_eq!(
+            response.into_body().collect().await.unwrap().to_bytes(),
+            br#"{"status":"restarted"}"#.as_slice()
+        );
+        assert_eq!(reads.load(Ordering::Relaxed), 0);
+
+        let response =
+            detail_reply(&request("new"), &reader, HeaderValue::from_static("new")).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.headers()[INSTANCE_HEADER], "new");
+        assert_eq!(reads.load(Ordering::Relaxed), 1);
+    }
 
     #[test]
     fn dashboard_reports_age_of_the_cached_sample() {
-        let service = DashboardService::bind(0, |_| unreachable!()).unwrap();
+        let service = DashboardService::bind(0, "fixture", |_| unreachable!()).unwrap();
         let request = Request::builder()
             .uri("/snapshot.json")
             .header("Host", "localhost")

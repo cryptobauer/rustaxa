@@ -2,6 +2,7 @@
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const { chromium } = require("playwright");
+const { restartJourney, restartPaging, transferJourney, observeInspector } = require("./drilldowns/review.cjs");
 
 const origin = "http://localhost:12345";
 const assets = path.resolve(__dirname, "../../crates/rustaxa-public-api/src/dashboard_assets");
@@ -58,11 +59,18 @@ async function fixture(browser, viewport) {
   page.on("pageerror", (error) => failures.push(String(error)));
   await page.clock.install({ time: new Date(timestamp) });
   await page.clock.pauseAt(new Date(timestamp + 1000));
+  await page.addInitScript(observeInspector);
   // Test that navigation rejects a late response even if the fetch does not observe its abort signal.
   await page.addInitScript(() => {
     const fetchOriginal = window.fetch;
-    window.fetch = (url, options) => url.startsWith("/detail/period/42/certificate")
-      ? fetchOriginal(url, { cache: options.cache }) : fetchOriginal(url, options);
+    window.certificateResponses = 0;
+    window.fetch = (url, options) => {
+      if (!url.startsWith("/detail/period/42/certificate")) return fetchOriginal(url, options);
+      return fetchOriginal(url, { ...options, signal: undefined }).then((response) => {
+        window.certificateResponses++;
+        return response;
+      });
+    };
   });
   let latest = snapshot(1, 41);
   await page.route(origin + "/**", async (route) => {
@@ -85,17 +93,20 @@ async function fixture(browser, viewport) {
     }
     const request = requests.shift();
     assert.equal(request?.[0], url);
+    assert.equal(request[1].request().headers()["x-rustaxa-instance"], latest.instance);
     return request[1];
   }
 
-  function fulfill(request, data, status = "available", http = 200) {
-    return request.fulfill({ status: http, json: { status, data } });
+  function fulfill(request, data, status = "available", http = 200, instance = "fixture") {
+    return request.fulfill({ status: http, json: { status, data },
+      headers: { "x-rustaxa-instance": instance } });
   }
 
   const respond = async (url, data, status, http) => fulfill(await takeRequest(url), data, status, http);
 
-  async function advanceOverview(finalized) {
-    latest = snapshot(latest.sequence + 1, finalized);
+  async function advanceOverview(finalized, instance = latest.instance) {
+    const replacement = instance !== latest.instance;
+    latest = { ...snapshot(replacement ? 1 : latest.sequence + 1, finalized), instance, chain_id: 17 };
     await page.evaluate(() => poll());
     await page.locator("#finalized-link").filter({ hasText: String(finalized) }).waitFor();
   }
@@ -302,6 +313,24 @@ async function run() {
     const narrow = await fixture(browser, { width: 360, height: 780 });
     await narrowJourney(narrow);
     assert.deepEqual(narrow.failures, []);
+    const fixtures = { period, executionHash, pbftHash, transaction, transactionPath, emitter, hash };
+    for (const order of ["overview-first", "detail-first", "nested"]) {
+      const current = await fixture(browser, { width: 1130, height: 900 });
+      await current.advanceOverview(42);
+      await restartJourney(current, fixtures, order);
+      assert.deepEqual(current.failures, []);
+      await current.page.close();
+    }
+    for (const action of ["Next page", "Check again"]) {
+      const current = await fixture(browser, { width: 1130, height: 900 });
+      await current.advanceOverview(42);
+      await restartPaging(current, fixtures, action);
+      assert.deepEqual(current.failures, []);
+      await current.page.close();
+    }
+    const receipt = await fixture(browser, { width: 1130, height: 900 });
+    await transferJourney(receipt, fixtures);
+    assert.deepEqual(receipt.failures, []);
   } finally {
     await browser.close();
   }
