@@ -186,36 +186,10 @@ impl BoundConsensusApplication {
             MAX_ROW_BYTES,
         )?
         .unwrap_or_default();
-        let rows = rlp::Rlp::new(&receipt_rows);
-        let mut receipts = Vec::with_capacity(index + 1);
-        let mut remaining_receipt_bytes = MAX_ROW_BYTES;
-        for (position, bytes) in transactions.iter().enumerate() {
-            check_running(keep_running)?;
-            let fallback;
-            let receipt = match rows.at(position) {
-                Ok(receipt) => receipt,
-                Err(rlp::DecoderError::RlpIsTooShort) => {
-                    let hash = rustaxa_types::keccak256(bytes);
-                    fallback = required_row(
-                        storage,
-                        Column::FinalChainReceiptByTrxHash,
-                        hash.as_bytes(),
-                        remaining_receipt_bytes.min(MAX_RECEIPT_BYTES),
-                    )?;
-                    rlp::Rlp::new(&fallback)
-                }
-                Err(error) => return Err(error.into()),
-            };
-            let size = receipt.as_raw().len();
-            if size > MAX_RECEIPT_BYTES || size > remaining_receipt_bytes {
-                return reject(ReplayStatus::Unsupported);
-            }
-            remaining_receipt_bytes -= size;
-            ensure!(receipt.item_count()? == 5, "DASHBOARD_REPLAY_RECEIPT_SHAPE");
-            let status = receipt.val_at::<u8>(0)?;
-            ensure!(status <= 1, "DASHBOARD_REPLAY_RECEIPT_STATUS");
-            receipts.push((status == 1, receipt.val_at::<u64>(1)?));
-        }
+        let receipts =
+            replay_receipts(&receipt_rows, &transactions, keep_running, |hash, limit| {
+                required_row(storage, Column::FinalChainReceiptByTrxHash, hash, limit)
+            })?;
 
         check_running(keep_running)?;
         let parent_period = FinalChainBlockNumber::new(location.period - 1);
@@ -296,6 +270,53 @@ impl BoundConsensusApplication {
     }
 }
 
+fn replay_receipts(
+    period_row: &[u8],
+    transactions: &[Vec<u8>],
+    keep_running: &(dyn Fn() -> bool + Sync),
+    mut by_hash: impl FnMut(&[u8], usize) -> Result<Vec<u8>>,
+) -> Result<Vec<(bool, u64)>> {
+    // Imported periods can have receipts only in the transaction hash index.
+    let mut payload = match period_row {
+        [] | [0x80] => &[][..],
+        _ => {
+            let list = rlp::Rlp::new(period_row);
+            ensure!(list.is_list(), "DASHBOARD_REPLAY_RECEIPT_LIST");
+            ensure!(
+                list.payload_info()?.total() == period_row.len(),
+                "DASHBOARD_REPLAY_RECEIPT_LIST"
+            );
+            list.data()?
+        }
+    };
+    let mut receipts = Vec::with_capacity(transactions.len());
+    let mut remaining = MAX_ROW_BYTES;
+    for transaction in transactions {
+        check_running(keep_running)?;
+        let fallback;
+        let receipt = if payload.is_empty() {
+            let hash = rustaxa_types::keccak256(transaction);
+            fallback = by_hash(hash.as_bytes(), remaining.min(MAX_RECEIPT_BYTES))?;
+            rlp::Rlp::new(&fallback)
+        } else {
+            let size = rlp::Rlp::new(payload).payload_info()?.total();
+            let (row, rest) = payload.split_at(size);
+            payload = rest;
+            rlp::Rlp::new(row)
+        };
+        let size = receipt.as_raw().len();
+        if size > MAX_RECEIPT_BYTES || size > remaining {
+            return reject(ReplayStatus::Unsupported);
+        }
+        remaining -= size;
+        ensure!(receipt.item_count()? == 5, "DASHBOARD_REPLAY_RECEIPT_SHAPE");
+        let status = receipt.val_at::<u8>(0)?;
+        ensure!(status <= 1, "DASHBOARD_REPLAY_RECEIPT_STATUS");
+        receipts.push((status == 1, receipt.val_at::<u64>(1)?));
+    }
+    Ok(receipts)
+}
+
 #[derive(Debug)]
 struct SelectionError(ReplayStatus);
 
@@ -335,4 +356,55 @@ fn bounded_row(
 fn required_row(storage: &Storage, column: Column, key: &[u8], limit: usize) -> Result<Vec<u8>> {
     bounded_row(storage, column, key, limit)?
         .ok_or_else(|| SelectionError(ReplayStatus::Unavailable).into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn replay_selects_the_same_prefix_and_target_receipts_in_both_layouts() {
+        let transactions = [vec![1], vec![2]];
+        let rows = [
+            [0xc5, 0x80, 17, 0x80, 0x80, 0xc0],
+            [0xc5, 1, 43, 0x80, 0x80, 0xc0],
+        ];
+        let mut list = rlp::RlpStream::new_list(2);
+        for row in &rows {
+            list.append_raw(row, 1);
+        }
+        let list = list.out();
+        let expected = replay_receipts(&list, &transactions, &|| true, |_, _| {
+            panic!("unexpected hash lookup")
+        })
+        .unwrap();
+        assert_eq!(expected, [(false, 17), (true, 43)]);
+        for empty in [&[][..], &[0x80], &[0xc0]] {
+            let mut index = 0;
+            let receipts = replay_receipts(empty, &transactions, &|| true, |hash, _| {
+                assert_eq!(
+                    hash,
+                    rustaxa_types::keccak256(&transactions[index]).as_bytes()
+                );
+                let row = rows[index].to_vec();
+                index += 1;
+                Ok(row)
+            })
+            .unwrap();
+            assert_eq!(index, 2);
+            assert_eq!(receipts, expected);
+        }
+    }
+
+    #[test]
+    fn replay_rejects_malformed_period_data_before_hash_lookup() {
+        for row in [&[1][..], &[0xc2, 0xc1], &[0xc1, 0xc2], &[0xc0, 0x01]] {
+            assert!(
+                replay_receipts(row, &[vec![1]], &|| true, |_, _| panic!(
+                    "unexpected hash lookup"
+                ))
+                .is_err()
+            );
+        }
+    }
 }
