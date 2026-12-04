@@ -21,13 +21,9 @@ prioritize it.
 
 ## Usage
 
-This binding is statically linked with a specific version of RocksDB. If you
-want to build it yourself, make sure you've also cloned the RocksDB and
-compression submodules:
-
-```shell
-git submodule update --init --recursive
-```
+The Rustaxa workspace builds this binding with the native RocksDB source from
+the `librocksdb-sys` Cargo package. Follow the [Rustaxa build guide](../../docs/building.md)
+for the native build dependencies.
 
 ## Compression Support
 

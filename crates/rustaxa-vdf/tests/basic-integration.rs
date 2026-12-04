@@ -1,10 +1,11 @@
+//! Checks [test 1 from the C++ VDF prover](https://github.com/cryptobauer/taraxa-vdf/blob/16ebc99d93689bda0b6466887e53650afb6cd462/test/test_ProverWesolowski.cpp).
+
 use rustaxa_vdf::prover::{CancellationToken, WesolowskiProver};
 use rustaxa_vdf::vdf::WesolowskiVdf;
 use rustaxa_vdf::verifier::WesolowskiVerifier;
 
 #[test]
 fn proof_and_output_match_the_cpp_prover() {
-    // Case 1 in submodules/taraxa-vdf/test/test_ProverWesolowski.cpp.
     let modulus = 799_979_478_482_341_u64.to_be_bytes();
     let vdf = WesolowskiVdf::new(20, 8, vec![97], modulus.to_vec());
     let solution = WesolowskiProver::new(&vdf).prove(&CancellationToken::new());

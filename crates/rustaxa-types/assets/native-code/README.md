@@ -15,7 +15,7 @@ To reproduce an asset, decode the hex string passed to `common.Hex2Bytes` in the
 
 ## Corresponding source downloads
 
-The links below provide the source for the covered contract bytecode in this directory. The Sourcify deployment records include the compiler version, standard JSON input and installed runtime values. For CreateX and Permit2, use the pinned project sources listed below with their deployment values. Permit2 requires its Solmate submodule.
+The links below provide the source for the covered contract bytecode in this directory. The Sourcify deployment records include the compiler version, standard JSON input and installed runtime values. For CreateX and Permit2, use the pinned project sources listed below with their deployment values. Use the pinned Solmate imports when building Permit2.
 
 | Embedded programs | Source and build files | Deployment records |
 | --- | --- | --- |
