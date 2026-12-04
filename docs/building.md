@@ -81,6 +81,21 @@ on function parameters and return values. Both tools check the extensionless
 Python commands as well as the `.py` files. Run `python3 -m ruff format .`
 to apply the formatter.
 
+## Dashboard browser tests
+
+Use Node.js 20 or later and a host with the Chromium system dependencies.
+From the repository root, install Playwright in your user cache and run the
+tests. They use local fixtures.
+
+```sh
+dashboard_deps="${XDG_CACHE_HOME:-$HOME/.cache}/rustaxa/dashboard-tests"
+mkdir -p "$dashboard_deps"
+npm install --prefix "$dashboard_deps" playwright@1.65.2
+"$dashboard_deps/node_modules/.bin/playwright" install --only-shell chromium
+NODE_PATH="$dashboard_deps/node_modules" node tests/dashboard/freshness.cjs
+NODE_PATH="$dashboard_deps/node_modules" node tests/dashboard/drilldowns.cjs
+```
+
 ## Dependency audit
 
 Install Cargo Deny 0.22.2, then run the report from the repository root.

@@ -4,13 +4,12 @@ The files here contain raw EVM bytes used by [native_code.rs](../../src/native_c
 
 Both pinned revisions of the Taraxa Go reference have the same bytes and OP addresses.
 
-- Public revision `6c7e5338b22d5e596cc2365a88d1f94840e1ee1b`
-- Local revision `bb0ab67c8cda1220aed74ecb01d2c4ca7c9bb418`
+- [Public revision `6c7e5338`](https://github.com/Taraxa-project/taraxa-evm/commit/6c7e5338b22d5e596cc2365a88d1f94840e1ee1b)
+- [Fork revision `bb0ab67c`](https://github.com/cryptobauer/taraxa-evm/commit/bb0ab67c8cda1220aed74ecb01d2c4ca7c9bb418)
 
-Read the sources from the `submodules/taraxa-evm` Git history.
+`AspenDposImplBytecode` and `CornusDposImplBytecode` define the DPoS implementations. [DPoS source](https://github.com/Taraxa-project/taraxa-evm/blob/6c7e5338b22d5e596cc2365a88d1f94840e1ee1b/taraxa/state/contracts/dpos/solidity/dpos_contract_solidity_structs.go)
 
-- `taraxa/state/contracts/dpos/solidity/dpos_contract_solidity_structs.go` defines `AspenDposImplBytecode` and `CornusDposImplBytecode`.
-- `taraxa/state/state_transition/op_stack/precompiles.go` defines `OpPrecompiles`. Use the account address in the Rust selector to find the corresponding map entry.
+`OpPrecompiles` contains the OP precompiles. Use the account address in the Rust selector to find the corresponding map entry. [OP precompile source](https://github.com/Taraxa-project/taraxa-evm/blob/6c7e5338b22d5e596cc2365a88d1f94840e1ee1b/taraxa/state/state_transition/op_stack/precompiles.go)
 
 To reproduce an asset, decode the hex string passed to `common.Hex2Bytes` in the Go definition and check the result against the SHA-256 digest in the selector.
 
