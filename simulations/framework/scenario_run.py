@@ -34,8 +34,6 @@ def _resume(sim: Simulation) -> str:
         [
             sys.executable,
             str(HERE / "sim"),
-            "--engine",
-            sim.engine,
             "--run-id",
             sim.args.run_id,
             "--timeout",
@@ -290,7 +288,6 @@ def _check_resources(
 def run_scenario(
     scenario: Scenario,
     *,
-    engine: str,
     state_dir: Path,
     artifacts: Path,
     timeout: int,
@@ -300,7 +297,6 @@ def run_scenario(
     run_id = f"sc-{scenario.id.split('/')[-1][:22]}-{uuid4().hex[:10]}"
     sim = Simulation(
         argparse.Namespace(
-            engine=engine,
             state_dir=state_dir,
             artifacts=artifacts,
             run_id=run_id,

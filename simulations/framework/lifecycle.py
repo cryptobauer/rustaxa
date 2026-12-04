@@ -112,7 +112,6 @@ def execute(
 class Simulation:
     def __init__(self, args: argparse.Namespace) -> None:
         self.args = args
-        self.engine = args.engine
         state_root = args.state_dir.resolve()
         state_key = hashlib.sha256(os.fsencode(state_root)).hexdigest()[:10]
         self.project = f"rustaxa-{args.run_id}-{state_key}"
@@ -139,7 +138,6 @@ class Simulation:
         self.compose_file = self.state / "compose.json"
         self.lock_file = self.state.parent / f".{self.project}.lock"
         self.user = f"{os.getuid()}:{os.getgid()}"
-        self.userns = ["--userns=keep-id"] if self.engine == "podman" else []
         self.metadata: dict[str, Any] = {}
 
     @contextmanager
@@ -150,7 +148,7 @@ class Simulation:
             yield
 
     def command(self, *args: str, **options: Any) -> subprocess.CompletedProcess[str]:
-        return execute([self.engine, *args], **options)
+        return execute(["docker", *args], **options)
 
     def compose(self, *args: str, **options: Any) -> subprocess.CompletedProcess[str]:
         return self.command(
@@ -170,10 +168,10 @@ class Simulation:
         provider = self.command("compose", "version", check=False, timeout=30)
         if provider.returncode:
             raise SimulationError(
-                "Install Docker Compose v2 or set PODMAN_COMPOSE_PROVIDER to podman-compose"
+                "Docker Compose is unavailable. Check docker compose version"
             )
         return {
-            "engine": self.engine,
+            "engine": "docker",
             "version": info,
             "compose": provider.stdout.strip(),
             "host": dict(platform.uname()._asdict()),
@@ -203,8 +201,6 @@ class Simulation:
         if not self.manifest.is_file():
             raise SimulationError(f"Run {self.args.run_id} has no prepared state")
         self.metadata = json.loads(self.manifest.read_text())
-        if self.metadata["engine"] != self.engine:
-            raise SimulationError("Select the engine used to create this run")
 
     @property
     def nodes(self) -> list[str]:
@@ -223,7 +219,7 @@ class Simulation:
         **options: Any,
     ) -> subprocess.CompletedProcess[str]:
         name = f"{self.project}-tools-{time.time_ns()}"
-        command = ["run", "--rm", "--name", name, *self.userns, "--user", self.user]
+        command = ["run", "--rm", "--name", name, "--user", self.user]
         if network:
             command.extend(["--network", self.network])
         for mount in mounts:
@@ -254,7 +250,7 @@ class Simulation:
     def prepare(self) -> None:
         count = 5 if self.args.profile == "integration" else 1
         self.metadata = {
-            "engine": self.engine,
+            "engine": "docker",
             "profile": self.args.profile or "demo",
             "sender_count": self.args.senders or 8,
             "nodes": [*(f"consensus-node-{i}" for i in range(count)), RPC_NODE],
@@ -319,9 +315,7 @@ class Simulation:
                     "sim": {"ipv4_address": str(self.subnet.network_address + offset)}
                 },
             }
-            if self.userns:
-                services[name]["userns_mode"] = "keep-id"
-        topology: dict[str, object] = {
+        return {
             "services": services,
             "networks": {
                 "sim": {
@@ -330,9 +324,6 @@ class Simulation:
                 }
             },
         }
-        if self.userns:
-            topology["x-podman"] = {"in_pod": False}
-        return topology
 
     def check_state(self) -> None:
         if (
@@ -760,7 +751,6 @@ def positive(value: str) -> int:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--engine", choices=["podman", "docker"], default="docker")
     parser.add_argument("--run-id")
     parser.add_argument("--timeout", type=positive, default=90)
     parser.add_argument(

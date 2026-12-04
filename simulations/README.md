@@ -25,20 +25,31 @@ Use `--tps 1` to send one faucet transfer per second, or `--enable-test-rpc` to 
 
 ## Run a container simulation
 
-Use Docker with Compose v2 or rootless Podman with a Compose provider on Linux
-amd64 or arm64. Install Podman, Netavark, Aardvark DNS, and a Compose provider
-through your host setup. On a development machine you can select a user-installed
-provider with `PODMAN_COMPOSE_PROVIDER`. The amd64 qualification used
-Podman 5.4.2 with podman-compose 1.5.0.
+Use `docker` and `docker compose` on Linux amd64 or arm64. Check that both
+commands work on the host. If a compatibility wrapper supplies `docker`,
+configure its Compose provider and user mapping in the host environment.
+The simulator runs containers with the invoking user's numeric UID and GID
+so they can write to the bind-mounted state.
+
+For example, a rootless Podman wrapper with podman-compose 1.5 needs a
+provider path, one container per service, and a mapping that preserves the
+invoking user's UID and GID. Set these in the host shell before the
+simulation commands.
 
 ```sh
-simulations/sim --engine podman build
-simulations/sim --engine podman --run-id demo up
-simulations/sim --engine podman --run-id demo status
-simulations/sim --engine podman --run-id demo stop
-simulations/sim --engine podman --run-id demo up
-simulations/sim --engine podman --run-id demo collect
-simulations/sim --engine podman --run-id demo down
+export PODMAN_COMPOSE_PROVIDER=/path/to/podman-compose
+export PODMAN_COMPOSE_IN_POD=false
+export PODMAN_USERNS=keep-id
+```
+
+```sh
+simulations/sim build
+simulations/sim --run-id demo up
+simulations/sim --run-id demo status
+simulations/sim --run-id demo stop
+simulations/sim --run-id demo up
+simulations/sim --run-id demo collect
+simulations/sim --run-id demo down
 ```
 
 The first build compiles the validator and its native dependencies. It creates a
@@ -70,11 +81,11 @@ run ID. Use disposable simulation funds and keys.
 ### Load and stress
 
 ```sh
-simulations/sim --engine podman --run-id bench up --profile integration --senders 8
-simulations/sim --engine podman --run-id bench run load --rates 5 --duration 20 --warmup 5
-simulations/sim --engine podman --run-id bench run stress --rates 5,10,20 --duration 20
-simulations/sim --engine podman --run-id bench collect
-simulations/sim --engine podman --run-id bench down --reset
+simulations/sim --run-id bench up --profile integration --senders 8
+simulations/sim --run-id bench run load --rates 5 --duration 20 --warmup 5
+simulations/sim --run-id bench run stress --rates 5,10,20 --duration 20
+simulations/sim --run-id bench collect
+simulations/sim --run-id bench down --reset
 ```
 
 Set `--seed` to reproduce the destination sequence with the same sender setup.
@@ -100,8 +111,8 @@ reported `network` and use `internal_rpc_url`. Use
 `restart consensus-node-0` to restart a validator. Run `collect` before
 `down` even if a test fails.
 
-Run the external acceptance check on every engine and native architecture you
-qualify. Select `--profile demo` for the small build, transfer, and restart
+Run the external acceptance check on each host configuration and native
+architecture you qualify. Select `--profile demo` for the small build, transfer, and restart
 check. The integration check also runs two isolated projects, injects startup
 and threshold failures, and exercises the bounded load and stress scenarios.
 If the check fails, it collects evidence, removes its containers and networks,
@@ -109,17 +120,15 @@ and prints the retained state paths and resume commands. It deletes disposable
 state after the entire check and teardown pass.
 
 ```sh
-simulations/sim --engine podman build
-simulations/check-sim --engine podman --profile integration
-simulations/sim --engine docker build
-simulations/check-sim --engine docker --profile integration
+simulations/sim build
+simulations/check-sim --profile integration
 ```
 
-On native amd64 and arm64, use the same source revision and record the engine
-and provider versions. With a published two-platform image pair, pull both
+On native amd64 and arm64, use the same source revision and record the
+`docker version` and `docker compose version` output. With a published two-platform image pair, pull both
 tags on the native host and run `check-sim` with `--validator-image` and
-`--tools-image` set to those tags. Use `docker buildx imagetools inspect` or
-`podman manifest inspect` on each tag to check for both Linux platforms. The
+`--tools-image` set to those tags. Use `docker buildx imagetools inspect` on
+each tag to check for both Linux platforms. The
 simulation checks that the selected local images match the host architecture.
 
 ## Run scenario definitions with pytest
@@ -129,22 +138,20 @@ image pair for catalog runs. The legacy CLI keeps its existing default tags.
 
 ```sh
 python3 -m pip install -r simulations/requirements-dev.txt
-simulations/sim --engine podman --validator-image localhost/rustaxa-sim-validator:scenarios --tools-image localhost/rustaxa-sim-tools:scenarios build
+simulations/sim --validator-image localhost/rustaxa-sim-validator:scenarios --tools-image localhost/rustaxa-sim-tools:scenarios build
 python3 -m pytest simulations/scenario_suite.py --collect-only -q
-python3 -m pytest simulations/scenario_suite.py --sim-engine=podman -m load -k steady
-python3 -m pytest 'simulations/scenario_suite.py::test_scenario[recovery/validator-restart]' --sim-engine=podman
-RUSTAXA_SIM_ENGINE=podman just sim-integration
-RUSTAXA_SIM_ENGINE=podman just sim-case recovery/validator-restart
-RUSTAXA_SIM_ENGINE=podman just sim 'steady and not soak'
-RUSTAXA_SIM_ENGINE=podman just sim-load
-RUSTAXA_SIM_ENGINE=podman just sim-stress
+python3 -m pytest simulations/scenario_suite.py -m load -k steady
+python3 -m pytest 'simulations/scenario_suite.py::test_scenario[recovery/validator-restart]'
+just sim-integration
+just sim-case recovery/validator-restart
+just sim 'steady and not soak'
+just sim-load
+just sim-stress
 ```
 
-Run the Docker qualification on a Linux host by using `--engine docker` for
-the build and `--sim-engine=docker` for pytest. Device and engine versions
-belong in the qualification report. Ordinary pytest discovery runs the
-framework tests and skips this explicit scenario file. Neither collection
-nor definition validation needs Docker or Podman. An empty selection returns
+Device and container runtime versions belong in the qualification report.
+Ordinary pytest discovery runs the framework tests and skips this explicit
+scenario file. Collection and definition validation work offline. An empty selection returns
 pytest exit code 5. Category recipes run every item in their category,
 including the opt-in soak when explicitly selecting `sim-load`. Use
 `sim-integration` for the demo, restart, and short steady workload.
@@ -169,7 +176,7 @@ comparing results.
 | `load/two-sender-transfers` | Two funded accounts submit at a combined two transfers per second for a 20-second measurement. The report checks finalization, rejection, and backlog after drain. |
 | `recovery/rpc-node-outage` | A validator accepts a transfer while the RPC node is stopped. After restart, all nodes agree on the receipt and its block. |
 
-Run one case with `RUSTAXA_SIM_ENGINE=podman just sim-case demo/payment-inclusion`. Substitute another scenario ID to select it.
+Run one case with `just sim-case demo/payment-inclusion`. Substitute another scenario ID to select it.
 
 ### Add a parameter-only scenario
 
@@ -180,7 +187,7 @@ The action is sustained signed transfers. The outcome is the configured
 receipt fraction and a cleared backlog. Run it by exact ID.
 
 ```sh
-python3 -m pytest 'simulations/scenario_suite.py::test_scenario[load/steady-three-tps]' --sim-engine=podman
+python3 -m pytest 'simulations/scenario_suite.py::test_scenario[load/steady-three-tps]'
 ```
 
 The new file is automatically selected by `-m load` and
@@ -219,16 +226,16 @@ is checked separately.
 ### Measure a sustained rate and repeated bursts
 
 ```sh
-RUSTAXA_SIM_ENGINE=podman just sim-case load/sustained-transfer-capacity
-RUSTAXA_SIM_ENGINE=podman just sim-case stress/repeated-burst-recovery
+just sim-case load/sustained-transfer-capacity
+just sim-case stress/repeated-burst-recovery
 ```
 
 The sustained case offers 8 TPS with a 12-second warmup and a 45-second
 measurement. It requires at least 6.5 finalized TPS during measurement, a
 submission-cohort p95 of at most 10 seconds, at least 99 percent successful
 finalization, zero rejections, and zero remaining transfers after drain.
-These are host-specific targets calibrated with the Linux amd64 rootless
-Podman test network.
+These are host-specific targets calibrated on a Linux amd64 development
+machine with a rootless container runtime.
 
 For sustained capacity, compare each stage's offered rate with
 `measurement.achieved_submission_tps` and `measurement.finalized_tps`.

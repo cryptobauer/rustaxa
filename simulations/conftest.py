@@ -18,7 +18,6 @@ from simulations.framework.catalog import (
 )
 
 RESOLVED_SCENARIO = pytest.StashKey[Scenario]()
-ENGINES = ("docker", "podman")
 
 
 def _positive_integer(value: str) -> int:
@@ -33,12 +32,6 @@ def _positive_integer(value: str) -> int:
 
 def pytest_addoption(parser: pytest.Parser) -> None:
     options = parser.getgroup("simulation scenarios")
-    options.addoption(
-        "--sim-engine",
-        choices=ENGINES,
-        default=os.environ.get("RUSTAXA_SIM_ENGINE", "docker"),
-        help="Container engine (default: RUSTAXA_SIM_ENGINE or docker).",
-    )
     options.addoption(
         "--sim-state-dir",
         type=Path,
@@ -96,10 +89,6 @@ def pytest_collection_modifyitems(
                 continue
             scenario = item.callspec.params.get("scenario")
             if isinstance(scenario, Scenario):
-                if config.getoption("--sim-engine") not in ENGINES:
-                    raise pytest.UsageError(
-                        "RUSTAXA_SIM_ENGINE must be docker or podman"
-                    )
                 item.stash[RESOLVED_SCENARIO] = apply_overrides(scenario, settings)
     except CatalogError as error:
         raise pytest.UsageError(str(error)) from error
@@ -112,7 +101,6 @@ def scenario_report(request: pytest.FixtureRequest) -> dict[str, Any]:
     resolved = request.node.stash[RESOLVED_SCENARIO]
     return run_scenario(
         resolved,
-        engine=request.config.getoption("--sim-engine"),
         state_dir=request.config.getoption("--sim-state-dir"),
         artifacts=request.config.getoption("--sim-artifacts"),
         timeout=request.config.getoption("--sim-timeout"),

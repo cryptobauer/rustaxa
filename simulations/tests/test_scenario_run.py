@@ -39,7 +39,7 @@ def test_scenario_cleanup_preserves_failure_state(
             return {}
 
         def engine_info(self) -> dict[str, object]:
-            return {"engine": self.engine}
+            return {"engine": "docker"}
 
         def collect(self) -> None:
             steps.append("collect")
@@ -77,7 +77,6 @@ def test_scenario_cleanup_preserves_failure_state(
                 expect={},
                 digest="definition-digest",
             ),
-            engine="podman",
             state_dir=tmp_path / "state",
             artifacts=tmp_path / "artifacts",
             timeout=30,
@@ -128,7 +127,6 @@ def test_scenario_does_not_touch_preexisting_state(
             Scenario(
                 "demo/example", "demo", "Check reuse.", "demo", "demo", {}, {}, ""
             ),
-            engine="podman",
             state_dir=tmp_path / "state",
             artifacts=tmp_path / "artifacts",
             timeout=30,
