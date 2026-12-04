@@ -174,6 +174,39 @@ fn restart_keeps_finalized_reward_cursor_after_newer_cert_progress_overwrite() {
 }
 
 #[test]
+fn upstream_finalization_replaces_a_cached_reward_cursor_on_reopen() {
+    let path = crate::test_paths::new_path("rustaxa_reward_cursor_upstream_advance");
+    for period in [12, 13] {
+        let storage = Storage::new(Config::new(path.clone())).unwrap();
+        let hash = write_finalized_pbft_block(&storage, period);
+        let vote =
+            build_weighted_pbft_vote_payload(&vote_rlp_for(hash.0, period, 1, 3, NODE_SECRET), 7)
+                .unwrap();
+        let bundle = build_weighted_pbft_vote_bundle(std::slice::from_ref(&vote)).unwrap();
+        write_legacy_pbft_head(&storage, period, hash);
+        storage
+            .pbft()
+            .replace_two_t_plus_one_votes(1, &bundle)
+            .unwrap();
+        drop(storage);
+        let reopened = Storage::open_existing(Config::new(path.clone())).unwrap();
+        PbftVoteAdmissionRuntime::ensure_finalized_reward_cursor(&reopened).unwrap();
+        let restored = PbftVoteAdmissionRuntime::restore_from_storage(&reopened).unwrap();
+        assert_eq!(restored.current_reward_vote_payloads().unwrap(), vec![vote]);
+        let cached = reopened
+            .pbft()
+            .finalized_reward_vote_cursor()
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            (cached.period, cached.block_hash, cached.votes_bundle_rlp),
+            (period, hash, bundle)
+        );
+    }
+    let _ = std::fs::remove_dir_all(path);
+}
+
+#[test]
 fn legacy_reward_cursor_bootstrap_rejects_newer_unfinalized_cert_bundle() {
     let path = crate::test_paths::new_path("rustaxa_legacy_reward_cursor_newer_cert");
     let storage = Storage::new(Config::new(path.clone())).unwrap();

@@ -46,6 +46,7 @@ impl ConcreteStateWriter {
         self.check_published_versions()?;
         let mut batch = WriteBatch::default();
         self.append_prepared_contents(&prepared, &mut batch, false)?;
+        super::super::latest_views::append(&self.db, &prepared, &mut batch, false)?;
         batch.put(DESCRIPTOR_KEY, encode_descriptor(prepared.next));
         let mut options = rocksdb::WriteOptions::default();
         options.set_sync(true);

@@ -327,6 +327,24 @@ fn ordered_delete_recreate_preserves_orphans_and_commits_atomically() {
     );
 
     let reopened = ConcreteStateLifecycle::open(&path.0, chain_id, committed.committed).unwrap();
+    for (name, column) in [("accounts", "6"), ("slots", "7")] {
+        let db = &reopened.writer.db;
+        let rows: serde_json::Map<_, _> = db
+            .iterator_cf(&db.cf_handle(column).unwrap(), rocksdb::IteratorMode::Start)
+            .map(|row| {
+                let (key, value) = row.unwrap();
+                (
+                    hex::encode(key),
+                    serde_json::Value::String(hex::encode(value)),
+                )
+            })
+            .collect();
+        assert_eq!(
+            serde_json::Value::Object(rows),
+            fixture["delete_recreate"][3]["columns"][name]
+        );
+    }
+
     assert_eq!(
         reopened.prior_reader().storage(address, key_one).unwrap(),
         ConcreteRead::Present(vec![0x11])

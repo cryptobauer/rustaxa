@@ -113,8 +113,6 @@ pub(super) fn candidate_with_transactions(
     vrf: [u8; 64],
     transactions: Vec<Vec<u8>>,
 ) -> Result<PublicationCandidate> {
-    let config =
-        rustaxa_consensus::production_bootstrap::application_bootstrap_from_selected(selected)?;
     for request in &transactions {
         let report = application
             .network_client()
@@ -125,22 +123,16 @@ pub(super) fn candidate_with_transactions(
             report.message
         );
     }
-    let period = application
-        .query_client()
-        .final_chain_last_block_number()?
-        .checked_add(1)
-        .context("test period")?;
+    let query = application.query_client();
+    let parent = query.final_chain_block_by_number(query.final_chain_last_block_number()?)?;
+    let timestamp = rlp::Rlp::new(&parent.header_rlp).val_at::<u64>(10)?;
     let (block, _, bad) = application
         .inner
         .application
         .integration_scheduled_transition_candidates(
             &transactions,
             [0x66; 32],
-            config
-                .final_chain
-                .genesis_timestamp
-                .checked_add(period)
-                .context("test timestamp")?,
+            timestamp.checked_add(1).context("test timestamp")?,
         )?;
     admit_certificate(application, selected, &block, vrf)?;
     Ok(PublicationCandidate {

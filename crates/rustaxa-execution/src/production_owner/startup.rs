@@ -130,60 +130,82 @@ impl ProductionApplication {
         );
         let chain = rustaxa_types::concrete_lifecycle::concrete_chain_config_identity(genesis_hash);
         let format = ConcreteStateLifecycle::inspect_startup(&config.concrete_path, chain)?;
-        let primary = Config::new(storage_path);
-        let (storage, mut lifecycle) = match format {
+        let storage = Storage::open_taraxa(Config::new(storage_path), false)?;
+        let bootstrap = selected_bootstrap()?;
+        let reanchor = |committed, previous| -> Result<_> {
+            BoundConsensusApplication::check_taraxa_handoff(
+                &bootstrap, &storage, committed, previous,
+            )?;
+            let votes = BoundConsensusApplication::legacy_eligible_total_vote_count(
+                &bootstrap,
+                &storage,
+                &config.concrete_path,
+                committed,
+                committed.period,
+            )?;
+            tracing::info!(target: "rustaxa::storage", event = "taraxa_snapshot_head",
+                period = committed.period.as_u64(), eligible_votes = votes,
+                "Verified Taraxa snapshot head and read eligible vote count");
+            let id = if previous.is_none() {
+                BoundConsensusApplication::paired_database_id(&bootstrap, &storage)?
+            } else {
+                None
+            };
+            ConcreteStateLifecycle::reanchor_taraxa(
+                &config.concrete_path,
+                chain,
+                committed,
+                previous,
+                id,
+            )
+            .map_err(Into::into)
+        };
+        let mut lifecycle = match format {
             ConcreteStoreState::Rustaxa(inspected) => {
                 *starting_period = Some(inspected.committed.period.as_u64());
-                let storage = if inspected.imported_anchor.is_some() {
-                    Storage::open_taraxa(primary, false)?
+                let head = inspected.committed;
+                let delayed = head
+                    .period
+                    .saturating_sub_distance(bootstrap.final_chain.genesis_dpos.delegation_delay);
+                let canonical_backend_needed = inspected.imported_anchor.is_none()
+                    && inspected.pending_marker_rlp.is_empty()
+                    && storage.pending_certified_intent()?.is_none()
+                    && (!BoundConsensusApplication::has_materialized_execution_state(&storage, 0)?
+                        || !BoundConsensusApplication::has_materialized_execution_state(
+                            &storage,
+                            head.period.as_u64(),
+                        )?
+                        || storage
+                            .final_chain()
+                            .dpos_snapshot_raw(delayed.as_u64())?
+                            .is_none());
+                if canonical_backend_needed {
+                    reanchor(head, Some(head))?
                 } else {
-                    Storage::open_existing(primary)?
-                };
-                let lifecycle = ConcreteStateLifecycle::open(
-                    &config.concrete_path,
-                    chain,
-                    inspected.committed,
-                )?;
-                ensure!(
-                    lifecycle.observation()? == *inspected,
-                    "PRODUCTION_CONCRETE_CHANGED_DURING_OPEN"
-                );
-                (storage, lifecycle)
+                    let lifecycle =
+                        ConcreteStateLifecycle::open(&config.concrete_path, chain, head)?;
+                    ensure!(
+                        lifecycle.observation()? == *inspected,
+                        "PRODUCTION_CONCRETE_CHANGED_DURING_OPEN"
+                    );
+                    lifecycle
+                }
             }
             ConcreteStoreState::Taraxa(committed) => {
                 *starting_period = Some(committed.period.as_u64());
-                let storage = Storage::open_taraxa(primary, false)?;
-                let bootstrap = selected_bootstrap()?;
-                ensure!(
-                    storage
-                        .final_chain()
-                        .concrete_state_pairing_raw()?
-                        .is_none(),
-                    "Paired Rustaxa primary store has no matching concrete provenance"
-                );
-                BoundConsensusApplication::check_legacy_primary(&bootstrap, &storage, committed)?;
-                let eligible_votes = BoundConsensusApplication::legacy_eligible_total_vote_count(
-                    &bootstrap,
-                    &storage,
-                    &config.concrete_path,
-                    committed,
-                    committed.period,
-                )?;
-                tracing::info!(target: "rustaxa::storage", event = "taraxa_snapshot_head",
-                    period = committed.period.as_u64(), eligible_votes,
-                    "Verified Taraxa snapshot head and read eligible vote count");
-                let lifecycle =
-                    ConcreteStateLifecycle::adopt_taraxa(&config.concrete_path, chain, committed)?;
-                (storage, lifecycle)
+                reanchor(committed, None)?
+            }
+            ConcreteStoreState::Reanchor {
+                committed,
+                previous,
+            } => {
+                *starting_period = Some(committed.period.as_u64());
+                reanchor(committed, previous)?
             }
         };
+        BoundConsensusApplication::enroll_existing_pair(&bootstrap, &storage, &lifecycle)?;
         let inspected = lifecycle.observation()?;
         if let Some(anchor) = inspected.imported_anchor {
-            BoundConsensusApplication::enroll_imported_pair(
-                &selected_bootstrap()?,
-                &storage,
-                &lifecycle,
-            )?;
             tracing::info!(target: "rustaxa::consensus", event = "imported_consensus_participation",
                 anchor_period = anchor.period.as_u64(),
                 "Local PBFT voting requires successful period execution for each proposed block");
@@ -199,6 +221,8 @@ impl ProductionApplication {
             &owner,
             &mut lifecycle,
         )?;
+        lifecycle.initialize_latest_views()?;
+        lifecycle.initialize_dpos_config(&bootstrap.final_chain.genesis_dpos_config_rlp()?)?;
         let restored_period = lifecycle.prior_reader().identity().period.as_u64();
         tracing::debug!(target: "rustaxa::storage", event = "storage_recovery_step",
             operation = "recover_publication", starting_period = inspected.committed.period.as_u64(),

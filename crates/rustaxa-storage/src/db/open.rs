@@ -26,16 +26,6 @@ impl Storage {
     pub fn open_taraxa(mut config: Config, read_only: bool) -> Result<Self> {
         config.create_if_missing = false;
         config.create_missing_column_families = false;
-        let names = rocksdb::DB::list_cf(&Options::default(), &config.db_path)
-            .map_err(StorageError::Database)?;
-        if !names
-            .iter()
-            .any(|name| name == Column::FinalizedRewardVoteCursor.name())
-        {
-            config
-                .column_families
-                .retain(|column| *column != Column::FinalizedRewardVoteCursor);
-        }
         Self::open_database(config, read_only)
     }
 
@@ -43,7 +33,21 @@ impl Storage {
         Self::open_taraxa(config, true)
     }
 
-    fn open_database(config: Config, read_only: bool) -> Result<Self> {
+    fn open_database(mut config: Config, read_only: bool) -> Result<Self> {
+        // Earlier Rustaxa stores keep the reward cursor in a separate column family.
+        if config.db_path.join("CURRENT").try_exists()?
+            && !config
+                .column_families
+                .contains(&Column::FinalizedRewardVoteCursor)
+            && rocksdb::DB::list_cf(&Options::default(), &config.db_path)
+                .map_err(StorageError::Database)?
+                .iter()
+                .any(|name| name == Column::FinalizedRewardVoteCursor.name())
+        {
+            config
+                .column_families
+                .push(Column::FinalizedRewardVoteCursor);
+        }
         let mut opts = Options::default();
         opts.create_if_missing(config.create_if_missing);
         opts.create_missing_column_families(config.create_missing_column_families);

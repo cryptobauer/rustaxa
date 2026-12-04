@@ -211,6 +211,7 @@ impl ConcreteStateLifecycle {
         }
         self.writer
             .append_prepared_contents(&prepared, &mut batch, false)?;
+        super::super::latest_views::append(&self.writer.db, &prepared, &mut batch, false)?;
         batch.put(DESCRIPTOR_KEY, encode_descriptor(prepared.next_identity()));
         batch.put(PROVENANCE_KEY, &approval.provenance_rlp);
         batch.put(

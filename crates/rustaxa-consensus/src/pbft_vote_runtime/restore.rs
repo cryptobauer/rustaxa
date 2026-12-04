@@ -128,83 +128,93 @@ impl PbftVoteAdmissionRuntime {
     /// Imports the certified reward cursor before production takes its shared startup read.
     pub(crate) fn ensure_finalized_reward_cursor(storage: &Storage) -> Result<()> {
         let bundles = storage.pbft().two_t_plus_one_votes_bundles()?;
-        Self::recover_finalized_reward_cursor(storage, &bundles)?;
+        Self::recover_finalized_reward_cursor(storage, &bundles, true)?;
         Ok(())
     }
 
     fn recover_finalized_reward_cursor(
         storage: &Storage,
         bundles: &[rustaxa_storage::StoredTwoTPlusOneVotesBundle],
+        refresh_prior_head: bool,
     ) -> Result<Option<StoredFinalizedRewardVoteCursor>> {
-        let mut reward_record = storage
+        let cached = storage
             .pbft()
             .finalized_reward_vote_cursor()
             .context("VERIFIED_VOTES_RESTORE_REWARD_CURSOR_READ")?;
-        if reward_record.is_none()
-            && let Some(legacy_cert_bundle) = bundles
-                .iter()
-                .find(|bundle| bundle.kind == u8::from(TwoTPlusOneVotedBlockType::CertVotedBlock))
-        {
-            let candidate = decode_finalized_reward_cursor_bundle(
-                legacy_cert_bundle.votes_bundle_rlp.as_slice(),
-            )?;
-            let head = crate::pbft_chain::load_persisted_pbft_chain_head_identity(storage)?
-                .ok_or_else(|| {
-                    anyhow!("legacy reward cursor bootstrap is ambiguous: PBFT head is missing")
-                })?;
+        if cached.is_some() && !refresh_prior_head {
+            return Ok(cached);
+        }
+        let head = crate::pbft_chain::load_persisted_pbft_chain_head_identity(storage)?;
+        if let Some(cursor) = &cached {
+            match &head {
+                None => return Ok(cached),
+                Some(head) if cursor.period >= head.size => {
+                    ensure!(
+                        cursor.period == head.size
+                            && cursor.block_hash == head.last_pbft_block_hash,
+                        "cached reward cursor does not match finalized PBFT head"
+                    );
+                    return Ok(cached);
+                }
+                Some(_) => {}
+            }
+        }
+        let Some(bundle) = bundles
+            .iter()
+            .find(|bundle| bundle.kind == u8::from(TwoTPlusOneVotedBlockType::CertVotedBlock))
+        else {
             ensure!(
-                head.size != 0 && !head.last_pbft_block_hash.is_zero(),
-                "legacy reward cursor bootstrap is ambiguous: PBFT head is empty"
+                head.is_none_or(|head| head.size == 0),
+                "legacy reward cursor bootstrap is ambiguous: finalized PBFT head has no cert bundle"
             );
+            return Ok(None);
+        };
+        let candidate = decode_finalized_reward_cursor_bundle(&bundle.votes_bundle_rlp)?;
+        let head = head.ok_or_else(|| {
+            anyhow!("legacy reward cursor bootstrap is ambiguous: PBFT head is missing")
+        })?;
+        ensure!(
+            head.size != 0 && !head.last_pbft_block_hash.is_zero(),
+            "legacy reward cursor bootstrap is ambiguous: PBFT head is empty"
+        );
+        ensure!(
+            candidate.period == head.size
+                && candidate.block_hash == head.last_pbft_block_hash
+                && storage.period().by_pbft_hash(candidate.block_hash)? == Some(head.size),
+            "legacy reward cursor bootstrap is ambiguous: cert bundle does not match finalized PBFT head"
+        );
+        let finalized_block =
+            crate::pbft_chain::load_pbft_block_from_storage(storage, candidate.block_hash)?;
+        ensure!(
+            finalized_block.found && !finalized_block.block_rlp.is_empty(),
+            "legacy reward cursor bootstrap is ambiguous: finalized PBFT block payload is missing"
+        );
+        let link = PbftBlockLink::try_from(SignedPbftBlockRlp::new(&finalized_block.block_rlp))
+            .context("VERIFIED_VOTES_RESTORE_LEGACY_REWARD_CURSOR_BLOCK")?;
+        ensure!(
+            link.period == candidate.period,
+            "legacy reward cursor bootstrap is ambiguous: finalized PBFT block embedded period mismatch"
+        );
+        let _guard = storage.lock_extra_reward_votes()?;
+        let current = storage.pbft().finalized_reward_vote_cursor()?;
+        if current.as_ref() != Some(&candidate) {
             ensure!(
-                candidate.period == head.size
-                    && candidate.block_hash == head.last_pbft_block_hash
-                    && storage.period().by_pbft_hash(candidate.block_hash)? == Some(head.size),
-                "legacy reward cursor bootstrap is ambiguous: cert bundle does not match finalized PBFT head"
-            );
-            let finalized_block =
-                crate::pbft_chain::load_pbft_block_from_storage(storage, candidate.block_hash)?;
-            ensure!(
-                finalized_block.found && !finalized_block.block_rlp.is_empty(),
-                "legacy reward cursor bootstrap is ambiguous: finalized PBFT block payload is missing"
-            );
-            let finalized_link =
-                PbftBlockLink::try_from(SignedPbftBlockRlp::new(&finalized_block.block_rlp))
-                    .context("VERIFIED_VOTES_RESTORE_LEGACY_REWARD_CURSOR_BLOCK")?;
-            ensure!(
-                finalized_link.period == candidate.period && finalized_link.period == head.size,
-                "legacy reward cursor bootstrap is ambiguous: finalized PBFT block embedded period mismatch"
-            );
-            let _guard = storage.lock_extra_reward_votes()?;
-            reward_record = storage.pbft().finalized_reward_vote_cursor()?;
-            if reward_record.is_none() {
-                ensure!(
-                    storage
+                current == cached
+                    && crate::pbft_chain::load_persisted_pbft_chain_head_identity(storage)?
+                        == Some(head)
+                    && storage
                         .get_raw(Column::LatestRoundTwoTPlusOneVotes, &[1])?
                         .as_deref()
                         == Some(candidate.votes_bundle_rlp.as_slice()),
-                    "legacy finalized reward cert bundle changed during cursor bootstrap"
-                );
-                let mut batch = storage.create_write_batch();
-                storage
-                    .pbft()
-                    .write_finalized_reward_vote_cursor_in_batch(&mut batch, candidate.clone())?;
-                storage.commit_write_batch_with_sync(batch, false)?;
-                reward_record = Some(candidate);
-            }
-        }
-        if reward_record.is_none()
-            && !bundles
-                .iter()
-                .any(|bundle| bundle.kind == u8::from(TwoTPlusOneVotedBlockType::CertVotedBlock))
-            && let Some(head) = crate::pbft_chain::load_persisted_pbft_chain_head_identity(storage)?
-        {
-            ensure!(
-                head.size == 0,
-                "legacy reward cursor bootstrap is ambiguous: finalized PBFT head has no cert bundle"
+                "legacy finalized reward cert bundle changed during cursor bootstrap"
             );
+            let mut batch = storage.create_write_batch();
+            storage
+                .pbft()
+                .write_finalized_reward_vote_cursor_in_batch(&mut batch, candidate.clone())?;
+            storage.commit_write_batch_with_sync(batch, false)?;
         }
-        Ok(reward_record)
+        Ok(Some(candidate))
     }
 
     /// Restores the authoritative vote runtime directly from native Rust storage.
@@ -234,7 +244,7 @@ impl PbftVoteAdmissionRuntime {
             .pbft()
             .two_t_plus_one_votes_bundles()
             .context("VERIFIED_VOTES_RESTORE_TWO_T_PLUS_ONE_READ")?;
-        let reward_record = Self::recover_finalized_reward_cursor(storage, &bundles)?;
+        let reward_record = Self::recover_finalized_reward_cursor(storage, &bundles, false)?;
         let reward_cursor = reward_record.as_ref().map(|cursor| RewardVoteCursor {
             period: cursor.period,
             round: cursor.round,

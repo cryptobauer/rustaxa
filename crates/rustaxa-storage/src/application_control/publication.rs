@@ -123,11 +123,8 @@ impl CertifiedPrimaryPlan {
         for raw in raw.iter() {
             ensure!(raw.item_count()? == 4, "CERTIFIED_PRIMARY_ROW");
             let name: String = raw.val_at(0)?;
-            let column = Column::all()
-                .iter()
-                .copied()
-                .find(|c| c.name() == name)
-                .ok_or_else(|| anyhow::anyhow!("CERTIFIED_PRIMARY_COLUMN"))?;
+            let column = Column::from_name(&name)
+                .map_err(|_| anyhow::anyhow!("CERTIFIED_PRIMARY_COLUMN"))?;
             let key: Vec<u8> = raw.val_at(1)?;
             column.validate_key(&key)?;
             ensure!(
@@ -204,13 +201,11 @@ impl Storage {
             fn delete_cf(&mut self, _: u32, _: &[u8]) {}
             fn merge_cf(&mut self, _: u32, _: &[u8], _: &[u8]) {}
         }
-        for column in Column::all() {
-            if *column == Column::FinalizedRewardVoteCursor && self.pbft().cursor_row().0 != *column
-            {
-                continue;
-            }
+        let cursor_column = self.pbft().cursor_row().0;
+        let legacy = (cursor_column == Column::FinalizedRewardVoteCursor).then_some(cursor_column);
+        for column in Column::all().iter().copied().chain(legacy) {
             let mut probe = self.create_write_batch();
-            self.batch_put_raw(&mut probe, *column, &[0; 8], b"")?;
+            self.batch_put_raw(&mut probe, column, &[0; 8], b"")?;
             let mut id = Id(None);
             probe.iterate_cf(&mut id);
             ensure!(
@@ -218,7 +213,7 @@ impl Storage {
                     .names
                     .insert(
                         id.0.ok_or_else(|| anyhow::anyhow!("CERTIFIED_PRIMARY_CF_ID"))?,
-                        *column
+                        column
                     )
                     .is_none(),
                 "CERTIFIED_PRIMARY_DUPLICATE_CF"

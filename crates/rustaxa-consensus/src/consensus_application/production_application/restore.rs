@@ -169,7 +169,7 @@ impl BoundConsensusApplication {
             admission,
             bootstrap.consensus.pbft.cornus_activation_period,
         ));
-        if qualified.concrete.imported_anchor.is_some() {
+        {
             let _operation = source.mutation()?;
             crate::pbft_vote_runtime::PbftVoteAdmissionRuntime::ensure_finalized_reward_cursor(
                 &storage,

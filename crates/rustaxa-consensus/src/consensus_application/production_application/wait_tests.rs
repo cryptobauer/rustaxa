@@ -386,3 +386,43 @@ fn runtime_callback_waits_for_a_long_query() -> Result<()> {
     assert_eq!(worker.join().unwrap()?, Some(generation));
     Ok(())
 }
+
+#[test]
+fn handoff_verifies_the_prior_root_and_both_final_chain_hash_indexes() -> Result<()> {
+    let fixture = fixture()?;
+    let storage = &fixture.storage;
+    let bootstrap = super::super::tests::execution_configuration_bootstrap(PathBuf::new());
+    let head = read_committed_identity(storage)?;
+    BoundConsensusApplication::check_taraxa_handoff(&bootstrap, storage, head, Some(head))?;
+    let mut other = head;
+    other.state_root[0] ^= 1;
+    assert!(
+        BoundConsensusApplication::check_taraxa_handoff(&bootstrap, storage, head, Some(other))
+            .unwrap_err()
+            .to_string()
+            .contains("Handoff base state root mismatch")
+    );
+    super::restore_handoff::check_prior_header(
+        storage,
+        ConcreteStateIdentity {
+            period: 44.into(),
+            state_root: [7; 32],
+        },
+    )?;
+    let hash = storage.final_chain().block_hash_by_number(0)?.unwrap();
+    let mut batch = storage.create_write_batch();
+    storage.batch_put_raw(
+        &mut batch,
+        Column::FinalChainBlkNumberByHash,
+        &hash,
+        &1_u64.to_le_bytes(),
+    )?;
+    storage.commit_write_batch_with_sync(batch, true)?;
+    assert!(
+        BoundConsensusApplication::check_taraxa_handoff(&bootstrap, storage, head, None)
+            .unwrap_err()
+            .to_string()
+            .contains("Invalid handoff FinalChain hash")
+    );
+    Ok(())
+}
