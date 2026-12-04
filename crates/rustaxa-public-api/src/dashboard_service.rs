@@ -1,12 +1,14 @@
 //! Loopback dashboard listener for embedded assets and cached snapshots.
 
 mod detail;
+mod replay;
 
 use crate::http::Listener;
 use bytes::Bytes;
 use http_body_util::Full;
 use hyper::{Method, Request, Response, StatusCode, header::HeaderValue, http::response::Builder};
 use rustaxa_types::dashboard::{DetailRequest, DetailStatus};
+use rustaxa_types::dashboard_replay::{ReplayKey, ReplayKind, ReplayStatus};
 use serde_json::Value;
 use std::{
     io,
@@ -40,26 +42,38 @@ impl DashboardService {
         port: u16,
         instance: &str,
         query: impl Fn(DetailRequest) -> anyhow::Result<(DetailStatus, Value)> + Send + Sync + 'static,
+        replay: impl Fn(
+            ReplayKey,
+            ReplayKind,
+            &(dyn Fn() -> bool + Sync),
+        ) -> anyhow::Result<(ReplayStatus, Value)>
+        + Send
+        + Sync
+        + 'static,
     ) -> io::Result<Self> {
         let instance = HeaderValue::from_str(instance)
             .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?;
         let snapshot = Arc::new(RwLock::new(None));
         let detail = Arc::new(detail::Reader::new(query));
+        let replay = Arc::new(replay::ReplayReader::new(replay));
         let listener = Listener::bind_read_only((Ipv4Addr::LOCALHOST, port).into(), {
             let snapshot = Arc::clone(&snapshot);
             move |request, _| {
                 let snapshot = Arc::clone(&snapshot);
                 let detail = Arc::clone(&detail);
+                let replay = Arc::clone(&replay);
                 let instance = instance.clone();
                 async move {
-                    if request.uri().path().starts_with("/detail/")
-                        && request.method() == Method::GET
-                        && allowed_host(&request)
-                    {
-                        detail_reply(&request, &detail, instance).await
-                    } else {
-                        reply(&request, &snapshot)
+                    if request.method() == Method::GET && allowed_host(&request) {
+                        let path = request.uri().path();
+                        if path.starts_with("/detail/") {
+                            return detail_reply(&request, &detail, instance).await;
+                        }
+                        if path.starts_with("/replay/") {
+                            return replay_reply(&request, &replay, instance).await;
+                        }
                     }
+                    reply(&request, &snapshot)
                 }
             }
         })?;
@@ -94,16 +108,30 @@ async fn detail_reply(
         .get(INSTANCE_HEADER)
         .is_some_and(|expected| *expected != instance)
     {
-        response_builder()
-            .status(StatusCode::CONFLICT)
-            .header("Content-Type", "application/json")
-            .body(Full::new(Bytes::from_static(br#"{"status":"restarted"}"#)))
-            .expect("static dashboard response headers")
+        restarted()
     } else {
         detail.reply(request.uri()).await
     };
     response.headers_mut().insert(INSTANCE_HEADER, instance);
     response
+}
+
+async fn replay_reply(
+    request: &Request<Bytes>,
+    replay: &replay::ReplayReader,
+    instance: HeaderValue,
+) -> Response<Full<Bytes>> {
+    let mut response = match request.headers().get(INSTANCE_HEADER) {
+        Some(expected) if *expected == instance => replay.reply(request.uri()).await,
+        Some(_) => restarted(),
+        None => detail::short(StatusCode::BAD_REQUEST, br#"{"status":"invalid"}"#),
+    };
+    response.headers_mut().insert(INSTANCE_HEADER, instance);
+    response
+}
+
+fn restarted() -> Response<Full<Bytes>> {
+    detail::short(StatusCode::CONFLICT, br#"{"status":"restarted"}"#)
 }
 
 fn response_builder() -> Builder {
@@ -215,7 +243,9 @@ mod tests {
 
     #[test]
     fn dashboard_reports_age_of_the_cached_sample() {
-        let service = DashboardService::bind(0, "fixture", |_| unreachable!()).unwrap();
+        let service =
+            DashboardService::bind(0, "fixture", |_| unreachable!(), |_, _, _| unreachable!())
+                .unwrap();
         let request = Request::builder()
             .uri("/snapshot.json")
             .header("Host", "localhost")

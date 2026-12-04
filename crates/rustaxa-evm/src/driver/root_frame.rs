@@ -1,7 +1,9 @@
 //! Root CALL and CREATE execution and settlement after envelope admission.
 
 use super::frame_result::map_terminal;
-use super::frame_trace::{observe_frame_enter, observe_root_call, observe_settled_root};
+use super::frame_trace::{
+    frame_bytes, observe_frame_enter, observe_root_call, observe_settled_root, omit_frame,
+};
 use super::interpreter::run_revm;
 use super::stateless_dispatch::invoke_stateless;
 use super::{
@@ -60,6 +62,7 @@ pub(crate) fn execute_admitted_create<
     if transaction.sender != [0_u8; 20]
         && sender.balance.value() < &BigInt::from(transaction.value.value().clone())
     {
+        omit_frame(&mut observer);
         return settle(
             journal,
             transaction,
@@ -77,6 +80,7 @@ pub(crate) fn execute_admitted_create<
     journal.set_nonce(transaction.sender, transaction.nonce.next())?;
     let target = journal.account_metadata(attempted)?;
     if !target.nonce.is_zero() || target.code_size != 0 {
+        omit_frame(&mut observer);
         return settle(
             journal,
             transaction,
@@ -95,7 +99,7 @@ pub(crate) fn execute_admitted_create<
     journal.set_nonce(attempted, rustaxa_types::FinalChainNonce::from_u64(1))?;
     journal.subtract_balance(transaction.sender, transaction.value.value())?;
     journal.add_balance(attempted, transaction.value.value())?;
-    observe_frame_enter(&mut observer, || TraceFrameEnter {
+    observe_frame_enter(&mut observer, |include_bytes| TraceFrameEnter {
         depth: 1,
         kind: TraceFrameKind::Create,
         caller: transaction.sender,
@@ -103,8 +107,8 @@ pub(crate) fn execute_admitted_create<
         code_address: None,
         gas: admitted.action_gas.as_u64(),
         value: transaction.value.value().to_bytes_be(),
-        input: transaction.input.clone(),
-        code: transaction.input.clone(),
+        input: frame_bytes(include_bytes, &transaction.input),
+        code: frame_bytes(include_bytes, &transaction.input),
         precompile: false,
     });
     let (result, opcode) = match run_revm(
@@ -300,6 +304,7 @@ pub(crate) fn execute_admitted_call<
         },
     );
     if insufficient {
+        omit_frame(&mut observer);
         crate::journal::duration_journal_no_refund(checkpoint, false, 2);
         journal.revert_checkpoint(checkpoint)?;
         let result: Result<TransactionExecutionResult, ExecutionDriverError> = settle(

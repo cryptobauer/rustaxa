@@ -307,28 +307,41 @@ fn run_until_action<R: ConcreteExecutionRead, B: BlockHashRead>(
         profile.gas_params(),
     );
     loop {
+        if observer.as_ref().is_some_and(|observer| {
+            !observer.allow_step(interpreter.input.depth, interpreter.memory.len())
+        }) {
+            return Err(ExecutionDriverError::TraceStopped);
+        }
         *last_opcode = interpreter.bytecode.opcode();
-        let trace_before = observer.as_ref().map(|_| TraceBeforeOpcode {
-            pc: interpreter.bytecode.pc() as u64,
-            opcode: *last_opcode,
-            gas: interpreter.gas.remaining(),
-            depth: interpreter.input.depth,
-            state_address: interpreter.input.target_address.into_array(),
-            stack: trace_stack(&interpreter.stack),
-            memory: interpreter.memory.context_memory().to_vec(),
-            memory_cost: interpreter.gas.memory().expansion_cost,
-        });
+        let trace_before = observer
+            .as_ref()
+            .filter(|observer| observer.opcode_rows())
+            .map(|_| TraceBeforeOpcode {
+                pc: interpreter.bytecode.pc() as u64,
+                opcode: *last_opcode,
+                gas: interpreter.gas.remaining(),
+                depth: interpreter.input.depth,
+                state_address: interpreter.input.target_address.into_array(),
+                stack: trace_stack(&interpreter.stack),
+                memory: interpreter.memory.context_memory().to_vec(),
+                memory_cost: interpreter.gas.memory().expansion_cost,
+            });
         let refund_before = interpreter.gas.refunded();
         let refund_pc = interpreter.bytecode.pc() as u64;
         let refund_depth = interpreter.input.depth;
         crate::journal::duration_journal_consumer(true, refund_depth, refund_pc, *last_opcode);
         if observer
             .as_ref()
-            .is_some_and(|observer| observer.call_frames())
+            .is_some_and(|observer| observer.call_frames() && observer.opcode_rows())
         {
             host.capture_trace_gas();
         }
         let step = interpreter.step(&table, &costs, &mut host);
+        if observer.as_ref().is_some_and(|observer| {
+            !observer.allow_step(interpreter.input.depth, interpreter.memory.len())
+        }) {
+            return Err(ExecutionDriverError::TraceStopped);
+        }
         host.synchronize_native_memory(memory, &interpreter.memory.context_memory());
         crate::journal::duration_journal_consumer(false, refund_depth, refund_pc, *last_opcode);
         if matches!(*last_opcode, 0x55 | 0xff) {

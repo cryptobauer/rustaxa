@@ -17,6 +17,27 @@ impl ProductionQueryClient {
         self.owner.inner.application.query_dashboard_detail(request)
     }
 
+    /// Replays one canonical finalized transaction for the local dashboard.
+    pub fn dashboard_replay(
+        &self,
+        key: rustaxa_types::dashboard_replay::ReplayKey,
+        kind: rustaxa_types::dashboard_replay::ReplayKind,
+        keep_running: &(dyn Fn() -> bool + Sync),
+    ) -> Result<(
+        rustaxa_types::dashboard_replay::ReplayStatus,
+        serde_json::Value,
+    )> {
+        let input = self
+            .owner
+            .inner
+            .application
+            .prepare_dashboard_replay(key, keep_running)?;
+        match input {
+            Ok(input) => crate::production_dag_gas::dashboard_replay(input, kind, keep_running),
+            Err(status) => Ok((status, serde_json::Value::Null)),
+        }
+    }
+
     /// Reads process-lifetime execution and storage metrics when enabled.
     pub fn execution_metrics(&self) -> Option<ExecutionMetricsSnapshot> {
         self.owner

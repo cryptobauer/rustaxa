@@ -162,7 +162,22 @@ impl ApplicationConcreteState {
             scope.matches_owner(&self.owner.key) && scope.is_current(),
             "APPLICATION_CONCRETE_FOREIGN_OR_STALE_READ_SCOPE"
         );
-        self.with_retained_checkpoint(committed, requested, read)
+        self.with_retained_checkpoint(committed, requested, |checkpoint| read(&checkpoint))
+    }
+
+    /// Opens an owned read-only snapshot for a finalized root. The caller
+    /// authenticates the requested identity under the supplied read scope.
+    pub fn open_checkpoint(
+        &self,
+        scope: &ApplicationReadScope<'_>,
+        committed: ConcreteStateIdentity,
+        requested: ConcreteStateIdentity,
+    ) -> Result<ConcreteCheckpointReaders> {
+        ensure!(
+            scope.matches_owner(&self.owner.key) && scope.is_current(),
+            "APPLICATION_CONCRETE_FOREIGN_OR_STALE_READ_SCOPE"
+        );
+        self.with_retained_checkpoint(committed, requested, Ok)
     }
 
     /// Reads one exact checkpoint while the application owns a mutation.
@@ -177,14 +192,14 @@ impl ApplicationConcreteState {
             std::ptr::eq(scope.owner_key, &self.owner.key),
             "APPLICATION_CONCRETE_FOREIGN_MUTATION_SCOPE"
         );
-        self.with_retained_checkpoint(committed, requested, read)
+        self.with_retained_checkpoint(committed, requested, |checkpoint| read(&checkpoint))
     }
 
     fn with_retained_checkpoint<R>(
         &self,
         committed: ConcreteStateIdentity,
         requested: ConcreteStateIdentity,
-        read: impl FnOnce(&ConcreteCheckpointReaders) -> Result<R>,
+        read: impl FnOnce(ConcreteCheckpointReaders) -> Result<R>,
     ) -> Result<R> {
         let lifecycle = self
             .lifecycle
@@ -197,7 +212,7 @@ impl ApplicationConcreteState {
             lifecycle.clean_committed_identity()? == committed,
             "APPLICATION_CONCRETE_COMMITTED_IDENTITY_CHANGED"
         );
-        read(&lifecycle.open_retained_checkpoint(requested)?)
+        read(lifecycle.open_retained_checkpoint(requested)?)
     }
 
     pub fn accounts(

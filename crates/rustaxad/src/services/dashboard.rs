@@ -7,6 +7,7 @@ use rustaxa_execution::production_owner::{
 use rustaxa_network::telemetry::{PacketCollector, PacketObjectReference, PacketSnapshot};
 use rustaxa_public_api::dashboard_service::DashboardService;
 use rustaxa_types::dashboard::{DetailRequest, DetailStatus};
+use rustaxa_types::dashboard_replay::{ReplayKey, ReplayKind, ReplayStatus};
 use serde_json::{Value, json};
 use std::{
     collections::VecDeque,
@@ -112,9 +113,17 @@ impl Dashboard {
         validator: [u8; 20],
         wallets: Box<[[u8; 20]]>,
         query: impl Fn(DetailRequest) -> anyhow::Result<(DetailStatus, Value)> + Send + Sync + 'static,
+        replay: impl Fn(
+            ReplayKey,
+            ReplayKind,
+            &(dyn Fn() -> bool + Sync),
+        ) -> anyhow::Result<(ReplayStatus, Value)>
+        + Send
+        + Sync
+        + 'static,
     ) -> anyhow::Result<Self> {
         let instance = format!("{}-{}", std::process::id(), wall_ms());
-        let listener = DashboardService::bind(port, &instance, query).map_err(|error| {
+        let listener = DashboardService::bind(port, &instance, query, replay).map_err(|error| {
             anyhow::anyhow!("Cannot bind dashboard at 127.0.0.1:{port}: {error}")
         })?;
         let (sender, receiver) = sync_channel(OBSERVATION_LIMIT);
@@ -424,6 +433,7 @@ mod tests {
             [1; 20],
             Box::new([[1; 20], [8; 20]]),
             |_| unreachable!(),
+            |_, _, _| unreachable!(),
         )
         .unwrap();
         let mut state = dashboard.state.lock().unwrap();

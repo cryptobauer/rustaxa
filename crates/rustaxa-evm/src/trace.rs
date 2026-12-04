@@ -155,6 +155,30 @@ pub trait ExecutionTraceObserver {
         false
     }
 
+    /// Select opcode snapshots. Frame-only replay can skip stack and memory copies.
+    fn opcode_rows(&self) -> bool {
+        true
+    }
+
+    /// Select full frame input and code bytes.
+    fn frame_bytes(&self) -> bool {
+        true
+    }
+
+    /// Checks a disposable replay budget at an interpreter step boundary.
+    fn allow_step(&self, _depth: usize, _memory_bytes: usize) -> bool {
+        true
+    }
+
+    /// Records an attempted frame that failed before frame entry.
+    fn omit_frame(&mut self) {}
+
+    /// Receives the frame outcome with borrowed return data.
+    fn observe_frame_exit(&mut self, mut frame: TraceFrameExit, output: &[u8]) {
+        frame.output = output.to_vec();
+        self.observe(TraceEvent::FrameExit(frame));
+    }
+
     /// Receives one event in interpreter order.
     fn observe(&mut self, event: TraceEvent);
 }

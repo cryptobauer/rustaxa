@@ -130,7 +130,7 @@ fn number<T: std::str::FromStr>(key: &str) -> Option<T> {
     key.parse().ok()
 }
 
-fn hex_key<const N: usize>(key: &str) -> Option<[u8; N]> {
+pub(super) fn hex_key<const N: usize>(key: &str) -> Option<[u8; N]> {
     let mut bytes = [0; N];
     hex::decode_to_slice(key.strip_prefix("0x")?, &mut bytes).ok()?;
     Some(bytes)
@@ -184,19 +184,18 @@ fn encode(status: DetailStatus, data: Value) -> Reply {
     if status == DetailStatus::Busy {
         return busy();
     }
+    encode_bounded(StatusCode::OK, status.label(), data)
+        .unwrap_or_else(|| short(StatusCode::PAYLOAD_TOO_LARGE, br#"{"status":"too_large"}"#))
+}
+
+pub(super) fn encode_bounded(
+    http_status: StatusCode,
+    status: &'static str,
+    data: Value,
+) -> Option<Reply> {
     let mut writer = BoundedBytes(Vec::new());
-    if serde_json::to_writer(
-        &mut writer,
-        &Envelope {
-            status: status.label(),
-            data,
-        },
-    )
-    .is_err()
-    {
-        return short(StatusCode::PAYLOAD_TOO_LARGE, br#"{"status":"too_large"}"#);
-    }
-    response(StatusCode::OK, Bytes::from(writer.0))
+    serde_json::to_writer(&mut writer, &Envelope { status, data }).ok()?;
+    Some(response(http_status, Bytes::from(writer.0)))
 }
 
 fn busy() -> Reply {
@@ -207,7 +206,7 @@ fn read_failure() -> Reply {
     short(StatusCode::INTERNAL_SERVER_ERROR, br#"{"status":"error"}"#)
 }
 
-fn short(status: StatusCode, body: &'static [u8]) -> Reply {
+pub(super) fn short(status: StatusCode, body: &'static [u8]) -> Reply {
     response(status, Bytes::from_static(body))
 }
 

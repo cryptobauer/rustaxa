@@ -149,6 +149,8 @@ pub enum ExecutionDriverError {
     },
     /// A driver depth cannot be represented by the pinned Go callback type.
     TraceDepthOverflow(usize),
+    /// A disposable replay reached its execution limit.
+    TraceStopped,
 }
 
 /// Application/profile-owned classification of native/precompile addresses.

@@ -325,6 +325,17 @@ impl Storage {
         Ok(DbReader::get(self, col, key)?.map(|v| v.as_ref().to_vec()))
     }
 
+    /// Visits one stored row without copying its bytes.
+    pub fn with_pinned_raw<R>(
+        &self,
+        column: Column,
+        key: &[u8],
+        read: impl FnOnce(Option<&[u8]>) -> R,
+    ) -> Result<R> {
+        let row = DbReader::get(self, column, key)?;
+        Ok(read(row.as_deref()))
+    }
+
     pub fn seek_forward(&self, col: Column, key: &[u8]) -> Result<Option<KeyValueEntry>> {
         DbReader::get_at_or_after(self, col, key)
     }

@@ -1,7 +1,7 @@
 //! Nested CREATE admission, address selection, and initcode setup.
 
 use super::frame_result::{immediate_result, insert_create_result, spent_result};
-use super::frame_trace::observe_frame_enter;
+use super::frame_trace::{frame_bytes, observe_frame_enter, omit_frame};
 use super::{ActiveFrame, ExecutionDriverError, ParentInsertion, PendingFrameKind, big_uint};
 use crate::frame::{CreateScheme, create_address};
 use crate::journal::ExecutionJournal;
@@ -24,6 +24,7 @@ pub(super) fn prepare_create_frame<R: ConcreteExecutionRead>(
 ) -> Result<Option<ActiveFrame>, ExecutionDriverError> {
     let child_depth = parent.interpreter.input.depth.saturating_add(1);
     if child_depth > 1_024 {
+        omit_frame(observer);
         insert_create_result(
             &mut parent.interpreter,
             [0_u8; 20],
@@ -39,6 +40,7 @@ pub(super) fn prepare_create_frame<R: ConcreteExecutionRead>(
     if creator != [0_u8; 20]
         && journal.account(creator)?.balance.value() < &BigInt::from(value.clone())
     {
+        omit_frame(observer);
         insert_create_result(
             &mut parent.interpreter,
             [0_u8; 20],
@@ -65,6 +67,7 @@ pub(super) fn prepare_create_frame<R: ConcreteExecutionRead>(
     journal.set_nonce(creator, nonce.next())?;
     let target = journal.account_metadata(attempted_address)?;
     if !target.nonce.is_zero() || target.code_size != 0 {
+        omit_frame(observer);
         insert_create_result(
             &mut parent.interpreter,
             attempted_address,
@@ -86,7 +89,7 @@ pub(super) fn prepare_create_frame<R: ConcreteExecutionRead>(
         return Err(error.into());
     }
 
-    observe_frame_enter(observer, || TraceFrameEnter {
+    observe_frame_enter(observer, |include_bytes| TraceFrameEnter {
         depth: u16::try_from(child_depth + 1).expect("bounded frame depth"),
         kind: match scheme {
             CreateScheme::Create { .. } => TraceFrameKind::Create,
@@ -97,8 +100,8 @@ pub(super) fn prepare_create_frame<R: ConcreteExecutionRead>(
         code_address: None,
         gas: inputs.gas_limit(),
         value: value.to_bytes_be(),
-        input: inputs.init_code().to_vec(),
-        code: inputs.init_code().to_vec(),
+        input: frame_bytes(include_bytes, inputs.init_code()),
+        code: frame_bytes(include_bytes, inputs.init_code()),
         precompile: false,
     });
     let child_memory = parent.interpreter.memory.new_child_context();

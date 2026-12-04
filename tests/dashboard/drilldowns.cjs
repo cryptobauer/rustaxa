@@ -2,6 +2,7 @@
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const { chromium } = require("playwright");
+const { diagnosticJourney, narrowDiagnostics } = require("./drilldowns/diagnostics.cjs");
 const { restartJourney, restartPaging, transferJourney, observeInspector } = require("./drilldowns/review.cjs");
 
 const origin = "http://localhost:12345";
@@ -64,7 +65,17 @@ async function fixture(browser, viewport) {
   await page.addInitScript(() => {
     const fetchOriginal = window.fetch;
     window.certificateResponses = 0;
+    window.replayRequests = [];
     window.fetch = (url, options) => {
+      if (url.startsWith("/replay/")) {
+        const replay = { signal: options.signal, responded: false };
+        window.replayRequests.push(replay);
+        const settings = window.ignoreReplayAbort ? { ...options, signal: undefined } : options;
+        return fetchOriginal(url, settings).then((response) => {
+          replay.responded = true;
+          return response;
+        });
+      }
       if (!url.startsWith("/detail/period/42/certificate")) return fetchOriginal(url, options);
       return fetchOriginal(url, { ...options, signal: undefined }).then((response) => {
         window.certificateResponses++;
@@ -77,7 +88,7 @@ async function fixture(browser, viewport) {
     const url = new URL(route.request().url());
     if (url.pathname === "/snapshot.json") {
       await route.fulfill({ json: latest, headers: { "x-rustaxa-snapshot-age-ms": "0" } });
-    } else if (url.pathname.startsWith("/detail/")) {
+    } else if (url.pathname.startsWith("/detail/") || url.pathname.startsWith("/replay/")) {
       requests.push([url.pathname + url.search, route]);
     } else {
       await route.fulfill({ path: path.join(assets, url.pathname.slice(1) || "index.html") });
@@ -331,6 +342,12 @@ async function run() {
     const receipt = await fixture(browser, { width: 1130, height: 900 });
     await transferJourney(receipt, fixtures);
     assert.deepEqual(receipt.failures, []);
+    const diagnostics = await fixture(browser, { width: 1130, height: 900 });
+    await diagnosticJourney(diagnostics, fixtures);
+    assert.deepEqual(diagnostics.failures, []);
+    const narrowReplay = await fixture(browser, { width: 360, height: 780 });
+    await narrowDiagnostics(narrowReplay, fixtures);
+    assert.deepEqual(narrowReplay.failures, []);
   } finally {
     await browser.close();
   }
