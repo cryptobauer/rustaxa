@@ -58,9 +58,11 @@ impl Services {
         let rpc_plugin = settings.plugins.active.iter().any(|plugin| plugin == "RPC");
         let rpc_connection = configured(&network.rpc).filter(|_| rpc_plugin);
         let graphql_connection = configured(&network.graphql).filter(|_| rpc_plugin);
+        let query = application.query_client();
         let dashboard = network
             .dashboard_port
             .map(|port| {
+                let detail = query.clone();
                 dashboard::Dashboard::bind(
                     port,
                     settings.chain_id,
@@ -70,6 +72,7 @@ impl Services {
                         .iter()
                         .map(|wallet| wallet.address)
                         .collect(),
+                    move |request| detail.dashboard_detail(request),
                 )
             })
             .transpose()?;
@@ -111,7 +114,7 @@ impl Services {
             metrics,
             dashboard,
             host,
-            query: application.query_client(),
+            query,
             progress: Progress::new(restored_period),
             observation_drain_failed: AtomicBool::new(false),
             all_listeners_bound: true,

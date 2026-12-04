@@ -440,6 +440,8 @@ fn packet_observations_distinguish_versions_filters_queueing_and_writes() {
     assert_eq!(filtered.source.peer, v5);
     assert!(filtered.source.packet_id >= (1 << 63));
     assert_eq!(filtered.stages[0].decision, "reader_deep_sync");
+    assert!(filtered.references.is_empty());
+    assert_eq!(filtered.references_omitted, 0);
 
     host.set_deep_sync(false);
     let mut expected = 0;

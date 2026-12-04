@@ -518,3 +518,5 @@ fn persisted_vote_egress_survives_unrelated_storage_writes() -> Result<()> {
     assert_eq!(completion.generation, generation);
     Ok(())
 }
+
+mod dashboard;

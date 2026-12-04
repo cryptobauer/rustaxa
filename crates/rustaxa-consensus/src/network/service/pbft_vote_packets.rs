@@ -229,6 +229,17 @@ impl ConsensusNetworkService {
         request: NetworkConsensusPacketRequest<impl AsRef<[u8]>>,
         slashing_submitters: &[crate::SlashingSubmitterIdentity],
     ) -> Result<NetworkVotePacketReport> {
+        self.ingest_pbft_vote_packet_observed(pbft, final_chain, request, slashing_submitters, None)
+    }
+
+    pub(crate) fn ingest_pbft_vote_packet_observed(
+        &self,
+        pbft: &crate::PbftService,
+        final_chain: &FinalChain,
+        request: NetworkConsensusPacketRequest<impl AsRef<[u8]>>,
+        slashing_submitters: &[crate::SlashingSubmitterIdentity],
+        observe: Option<&mut dyn FnMut(u64, [u8; 32])>,
+    ) -> Result<NetworkVotePacketReport> {
         let packet_rlp = request.packet_rlp.as_ref();
         let decoded =
             decode_pbft_vote_packet(packet_rlp).context("NETWORK_PBFT_VOTE_PACKET_MALFORMED")?;
@@ -238,6 +249,9 @@ impl ConsensusNetworkService {
             inspection.signature_valid,
             "NETWORK_PBFT_VOTE_PACKET_INVALID_SIGNATURE"
         );
+        if let Some(observe) = observe {
+            observe(inspection.period, inspection.block_hash.0);
+        }
         let fact = pbft_vote_ingress_fact(&inspection);
         let mut context = pbft_vote_packet_context(&request, &inspection, decoded.vote_rlp);
         context.peer_pbft_chain_size = context
@@ -275,6 +289,23 @@ impl ConsensusNetworkService {
         request: NetworkConsensusPacketRequest<impl AsRef<[u8]>>,
         slashing_submitters: &[crate::SlashingSubmitterIdentity],
     ) -> Result<NetworkVotePacketReport> {
+        self.ingest_pbft_votes_bundle_packet_observed(
+            pbft,
+            final_chain,
+            request,
+            slashing_submitters,
+            None,
+        )
+    }
+
+    pub(crate) fn ingest_pbft_votes_bundle_packet_observed(
+        &self,
+        pbft: &crate::PbftService,
+        final_chain: &FinalChain,
+        request: NetworkConsensusPacketRequest<impl AsRef<[u8]>>,
+        slashing_submitters: &[crate::SlashingSubmitterIdentity],
+        observe: Option<&mut dyn FnMut(u64, [u8; 32])>,
+    ) -> Result<NetworkVotePacketReport> {
         let vote_rlps = decode_pbft_votes_bundle_packet(request.packet_rlp.as_ref())
             .context("NETWORK_PBFT_VOTES_BUNDLE_PACKET_MALFORMED")?;
         let inspected = vote_rlps
@@ -286,6 +317,9 @@ impl ConsensusNetworkService {
             inspected.iter().all(|vote| vote.signature_valid),
             "NETWORK_PBFT_VOTES_BUNDLE_INVALID_SIGNATURE"
         );
+        if let (Some(observe), Some(vote)) = (observe, inspected.first()) {
+            observe(vote.period, vote.block_hash.0);
+        }
         let facts = inspected
             .iter()
             .map(pbft_vote_ingress_fact)

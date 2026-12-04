@@ -40,6 +40,7 @@ let dagSignature;
 let dagScrollToEnd = true;
 let traces = [];
 let retainedTraceIds;
+const chainViews = [];
 
 function text(id, value) {
   if ($(id).textContent !== value) $(id).textContent = value;
@@ -147,7 +148,13 @@ function renderHealth(sample) {
   $("catch-up").hidden = !catchingUp;
   if (catchingUp) renderProgress(sample);
 
+  const finalized = periodKey(sample.finalized_period);
+  $("finalized").hidden = finalized !== null;
   text("finalized", count(sample.finalized_period));
+  $("finalized-link").hidden = finalized === null;
+  $("finalized-link").dataset.period = finalized ?? "";
+  $("finalized-link").setAttribute("aria-label", "Inspect finalized period " + count(sample.finalized_period));
+  text("finalized-link", count(sample.finalized_period));
   text("finalized-age", sample.last_finalized_age_ms == null ? "Age unknown" : age(sample.last_finalized_age_ms) + " ago");
   text("target", count(sample.peer_target_period));
   text("target-note", sample.peer_count === 0 ? "No connected peers" : "");
@@ -191,7 +198,9 @@ function renderActivity(sample) {
   const summaries = [rows.length ? count(rows.length) + " recent events" : "No activity observed"];
   if (sample.observation_drops > 0) summaries.push(count(sample.observation_drops) + " observations dropped");
   text("activity-summary", summaries.join(" · "));
-  $("activity-list").replaceChildren(...rows.map((event) => {
+  const events = $("activity-list");
+  const focus = events.contains(document.activeElement) ? document.activeElement.dataset.key : undefined;
+  events.replaceChildren(...rows.map((event) => {
     const row = element("li");
     const timestamp = element("time", time(event.at_ms));
     if (event.at_ms != null) timestamp.dateTime = new Date(event.at_ms).toISOString();
@@ -202,9 +211,17 @@ function renderActivity(sample) {
     if (event.hash != null) scope.push(short(event.hash));
     const details = element("small", scope.join(" · "));
     if (event.hash != null) details.title = event.hash;
-    row.append(timestamp, element("strong", name), details);
+    const period = periodKey(event.period);
+    const title = element("strong", name);
+    if (event.kind === "finalized" && period !== null) {
+      const link = chainLink(name, { kind: "period", period }, undefined, "activity-list");
+      link.dataset.key = JSON.stringify([sample.instance, event.id]);
+      title.replaceChildren(link);
+    }
+    row.append(timestamp, title, details);
     return row;
   }));
+  restoreFocus(events, focus);
 }
 
 function renderDag(sample) {
@@ -274,7 +291,7 @@ function drawGraph(graph) {
   const edges = [];
   const nodes = [];
   const scroll = $("dag-scroll");
-  const follow = dagScrollToEnd && !graph.contains(document.activeElement);
+  const follow = dagScrollToEnd && !$("chain-detail").open && !graph.contains(document.activeElement);
   const selectedHash = selectedBlock?.instance === visible.instance ? selectedBlock.block.hash : undefined;
   for (const block of blocks.values()) {
     const point = points.get(block.hash);
@@ -362,6 +379,7 @@ function selectBlock(hash) {
 function renderBlockDetails() {
   $("block-facts").hidden = !selectedBlock;
   $("references").hidden = !selectedBlock;
+  $("block-chain-link").hidden = !selectedBlock || selectedBlock.instance !== visible.instance;
   if (!selectedBlock) return;
 
   const { block, instance } = selectedBlock;
@@ -637,7 +655,38 @@ function renderPinned() {
     fact("Source session", trace.session), fact("Packet ID", trace.packet_id), fact("Outcome", label(trace.outcome)),
     fact("Capability", trace.version == null ? "Unknown" : "tarcap v" + trace.version), fact("Queue priority", priority(trace.priority)),
   );
+  renderTraceReferences(trace);
   renderWaterfall(trace);
+}
+
+function renderTraceReferences(trace) {
+  const rows = [];
+  for (const reference of trace.references ?? []) {
+    let caption;
+    let target;
+    switch (reference.kind) {
+      case "dag":
+        caption = "DAG block";
+        target = { kind: "dag", hash: reference.hash };
+        break;
+      case "transaction":
+        caption = "Transaction";
+        target = { kind: "transaction", hash: reference.hash };
+        break;
+      case "pbft":
+        caption = "Observed PBFT block · Period " + reference.period;
+        target = { kind: "period", period: reference.period, target: reference.hash };
+        break;
+      default:
+        continue;
+    }
+    rows.push(objectRow(caption, [chainLink(reference.hash, target, caption + " " + reference.hash)]));
+  }
+  $("trace-reference-list").replaceChildren(...rows);
+  const omitted = trace.references_omitted ?? 0;
+  $("trace-references").hidden = !rows.length && omitted === 0;
+  $("trace-reference-omissions").hidden = omitted === 0;
+  text("trace-reference-omissions", count(omitted) + (omitted === 1 ? " additional reference omitted." : " additional references omitted."));
 }
 
 function renderWaterfall(trace) {
@@ -794,6 +843,415 @@ async function poll() {
     refreshStatus();
   }
 }
+
+const detailPageSize = 25;
+
+function periodKey(value) {
+  if (typeof value === "number" && (!Number.isSafeInteger(value) || value < 0)) return null;
+  return /^\d+$/.test(String(value)) ? String(value) : null;
+}
+
+function chainLink(caption, target, accessibleLabel, fallback) {
+  const link = element("a", caption, "object-link");
+  link.href = "#chain-detail";
+  if (accessibleLabel) link.setAttribute("aria-label", accessibleLabel);
+  link.addEventListener("click", (event) => {
+    event.preventDefault();
+    openChainView(target, link, fallback);
+  });
+  return link;
+}
+
+function nodeFact(name, node, wide = false) {
+  const field = fact(name, "", wide);
+  field.lastChild.append(node);
+  return field;
+}
+
+function appendFacts(parent, ...fields) {
+  const facts = element("dl", undefined, "facts");
+  facts.append(...fields);
+  parent.append(facts);
+}
+
+function objectRow(name, children) {
+  const item = element("li");
+  item.append(element("span", name, "object-label"), ...children);
+  return item;
+}
+
+function appendObjects(parent, items, emptyLabel, renderItem) {
+  if (!items.length) {
+    parent.append(element("p", emptyLabel, "muted"));
+    return;
+  }
+  const list = element("ul", undefined, "object-list");
+  list.append(...items.map(renderItem));
+  parent.append(list);
+}
+
+function action(name, run) {
+  const button = element("button", name);
+  button.type = "button";
+  button.addEventListener("click", run);
+  return button;
+}
+
+function selectedView() {
+  return chainViews.at(-1);
+}
+
+function updateChainHeader() {
+  text("chain-back", chainViews.length > 1 ? "Back" : "Close");
+  text("chain-context", chainViews.length > 1 ? chainViews.at(-2).title.textContent : "");
+}
+
+function openChainView(target, source, fallback) {
+  const parent = selectedView();
+  const dialog = $("chain-detail");
+  const names = {
+    dag: "DAG block",
+    period: (target.target ? "Observed PBFT block · Period " : "Finalized period ") + target.period,
+    transaction: "Transaction and receipt",
+    balance: "Native balance",
+  };
+  const panel = element("section", undefined, "chain-view");
+  const title = element("h2", names[target.kind]);
+  title.tabIndex = -1;
+  panel.append(title);
+  const view = { panel, title, source, fallback, pending: new Set() };
+  if (parent) {
+    for (const cancel of parent.pending) cancel();
+    parent.panel.hidden = true;
+  }
+  chainViews.push(view);
+  $("chain-views").append(panel);
+  if (!dialog.open) dialog.showModal();
+  updateChainHeader();
+  title.focus();
+  if (target.hash) panel.append(element("code", target.hash, "object-key"));
+  if (target.target) {
+    panel.append(element("p", "Observed PBFT hash", "muted"), element("code", target.target, "object-key"));
+  }
+  if (target.address) panel.append(element("code", target.address, "object-key"));
+  renderChainRead(view, target);
+}
+
+function leaveChainView() {
+  const outgoing = chainViews.pop();
+  if (!outgoing) return;
+  for (const cancel of outgoing.pending) cancel();
+  outgoing.panel.remove();
+  const parent = selectedView();
+  if (parent) {
+    parent.panel.hidden = false;
+    updateChainHeader();
+  } else {
+    $("chain-detail").close();
+  }
+  const source = outgoing.source;
+  if (source.isConnected && !source.closest("[hidden]")) {
+    source.focus({ preventScroll: true });
+  } else if (outgoing.fallback === "activity-list") {
+    restoreFocus($("activity-list"), source.dataset.key);
+  } else {
+    (parent?.title ?? $(outgoing.fallback ?? "packets-title")).focus({ preventScroll: true });
+  }
+}
+
+function renderChainRead(view, target) {
+  const prefix = "/detail/";
+  const hash = target.hash && encodeURIComponent(target.hash);
+  const period = target.period && encodeURIComponent(target.period);
+  switch (target.kind) {
+    case "dag":
+      detailRead(view, view.panel, prefix + "dag/" + hash, { render: renderDagRead, paged: true, recheck: (data) => data.period == null })();
+      break;
+    case "period": {
+      const canonicalPath = prefix + "period/" + period;
+      const path = target.target ? canonicalPath + "?target=" + encodeURIComponent(target.target) : canonicalPath;
+      detailRead(view, view.panel, path, { render: renderPeriodRead, canonicalPath })();
+      break;
+    }
+    case "transaction":
+      detailRead(view, view.panel, prefix + "transaction/" + hash, { render: renderTransactionRead, paged: true })();
+      break;
+    case "balance":
+      detailRead(view, view.panel, prefix + "balance/" + period + "/" + encodeURIComponent(target.address), {
+        render: renderBalanceRead,
+        showUnavailableData: true,
+        unavailable: "The after-state for this period is unavailable.",
+      })();
+      break;
+  }
+}
+
+function detailRead(view, parent, path, options) {
+  const feedback = element("p", undefined, "detail-status muted");
+  feedback.setAttribute("role", "status");
+  const content = element("div", undefined, "detail-content");
+  const controls = element("div", undefined, "detail-controls");
+  const offsets = [0];
+  let page = 0;
+  let nextOffset = null;
+  let activeRequest;
+  let retryRead;
+
+  const retry = action("Check again", () => retryRead());
+  const previous = action("Previous page", () => load(page - 1, offsets[page - 1]));
+  const next = action("Next page", () => load(page + 1, nextOffset));
+  const pageLabel = element("span", undefined, "muted");
+  retry.hidden = true;
+  controls.append(retry, previous, pageLabel, next);
+  parent.append(feedback, content, controls);
+  updatePaging();
+
+  function updatePaging() {
+    previous.hidden = page === 0;
+    next.hidden = nextOffset == null;
+    pageLabel.hidden = previous.hidden && next.hidden;
+    pageLabel.textContent = "Page " + (page + 1);
+  }
+
+  function report(message, canRetry) {
+    const focused = document.activeElement;
+    feedback.textContent = message;
+    feedback.hidden = message === "";
+    retry.hidden = !canRetry;
+    updatePaging();
+    if (controls.contains(focused) && focused.hidden) {
+      view.title.focus({ preventScroll: true });
+    }
+  }
+
+  async function load(requestedPage, offset) {
+    if (activeRequest || selectedView() !== view) return;
+    const request = new AbortController();
+    activeRequest = request;
+    retryRead = () => load(requestedPage, offset);
+    const cancel = () => {
+      activeRequest = undefined;
+      request.abort();
+      view.pending.delete(cancel);
+      report("Request interrupted. Check again to continue.", true);
+    };
+    view.pending.add(cancel);
+    const timeout = setTimeout(() => request.abort(), 8000);
+    feedback.textContent = "Loading chain details…";
+    feedback.hidden = false;
+    content.setAttribute("aria-busy", "true");
+    const url = options.paged ? path + "?offset=" + offset + "&limit=" + detailPageSize : path;
+    try {
+      const response = await fetch(url, { cache: "no-store", signal: request.signal });
+      const { status, data } = await response.json();
+      if (activeRequest !== request || selectedView() !== view) return;
+      const partial = status === "unavailable" && options.showUnavailableData;
+      if ((status === "available" || partial) && data != null) {
+        const wasPage = requestedPage !== page;
+        offsets[requestedPage] = offset;
+        page = requestedPage;
+        nextOffset = data.next_offset ?? null;
+        content.replaceChildren();
+        options.render(content, data, view, options);
+        report(partial ? options.unavailable : "", partial || options.recheck?.(data) === true);
+        if (wasPage) {
+          const heading = content.querySelector("h4") ?? view.title;
+          heading.tabIndex = -1;
+          heading.focus();
+        }
+      } else {
+        if (status === "mismatch") {
+          appendFacts(content, fact("Canonical PBFT hash", data?.canonical_hash, true));
+        }
+        const messages = {
+          pending: "This object is pending. Check again after the validator advances.",
+          unknown: "The validator has no record for this identifier.",
+          unavailable: options.unavailable ?? "The validator could not read this history.",
+          mismatch: "The observed PBFT hash differs from the canonical PBFT hash for this period.",
+          busy: "The validator is busy with other detail requests.",
+          error: "The validator could not complete the detail request.",
+          invalid: "The validator rejected the detail request.",
+          too_large: "The detail response exceeds the validator's size limit.",
+        };
+        report(messages[status] ?? "The detail response is unavailable.",
+          ["pending", "unknown", "unavailable", "busy", "error"].includes(status));
+      }
+    } catch (_) {
+      if (activeRequest === request) report("Could not load chain details. Check again to retry.", true);
+    } finally {
+      clearTimeout(timeout);
+      view.pending.delete(cancel);
+      if (activeRequest === request) activeRequest = undefined;
+      if (!activeRequest) content.removeAttribute("aria-busy");
+    }
+  }
+
+  return () => load(0, 0);
+}
+
+function renderDagRead(parent, data) {
+  const period = periodKey(data.period);
+  appendFacts(parent,
+    fact("Author", data.author, true), fact("Timestamp", blockTime(data.timestamp)),
+    fact("DAG level", data.level),
+    period === null ? fact("Finalized period", "Pending") : nodeFact("Finalized period",
+      chainLink("Period " + period, { kind: "period", period })),
+    fact("Schedule position", data.position ?? "Pending"),
+  );
+  const metadata = detailDisclosure(parent, "DAG references");
+  appendFacts(metadata, fact("DAG pivot", data.pivot, true));
+  appendObjects(metadata, data.tips ?? [], "No tips recorded.", (tip) =>
+    objectRow("Tip", [chainLink(tip, { kind: "dag", hash: tip })]));
+  if (data.omitted_tips > 0) metadata.append(element("p", data.omitted_tips + " tips omitted.", "muted"));
+  parent.append(element("h4", "DAG transaction order"),
+    element("p", "These transactions appear in this DAG block. A receipt shows where a transaction executed.", "muted"));
+  appendObjects(parent, data.items, "This block has no transactions.", (item) => transactionRow(item, false));
+}
+
+function blockTime(seconds) {
+  if (seconds == null) return "Unknown";
+  const date = new Date(Number(seconds) * 1000);
+  return Number.isNaN(date.getTime()) ? seconds + " UNIX seconds" : date.toISOString().replace("T", " ").replace(".000Z", " UTC");
+}
+
+function detailDisclosure(parent, name) {
+  const details = element("details", undefined, "chain-section");
+  details.append(element("summary", name));
+  parent.append(details);
+  return details;
+}
+
+function readDisclosure(parent, view, name, path, render, unavailable) {
+  const details = detailDisclosure(parent, name);
+  const load = detailRead(view, details, path, { render, unavailable, paged: true });
+  const handle = () => {
+    if (!details.open) return;
+    details.removeEventListener("toggle", handle);
+    load();
+  };
+  details.addEventListener("toggle", handle);
+}
+
+function renderPeriodRead(parent, data, view, { canonicalPath }) {
+  view.title.textContent = "Finalized period " + data.period;
+  appendFacts(parent, fact("Proposer", data.proposer, true), fact("Timestamp", blockTime(data.timestamp)));
+  const metadata = detailDisclosure(parent, "PBFT block identifiers");
+  appendFacts(metadata, fact("PBFT block hash", data.hash, true), fact("Previous PBFT hash", data.previous_hash, true),
+    fact("DAG pivot", data.pivot, true), fact("DAG order hash", data.order_hash, true));
+  readDisclosure(parent, view, "Finalized DAG order", canonicalPath + "/dag", renderPeriodDag);
+  readDisclosure(parent, view, "Finalized execution", canonicalPath + "/execution", renderExecution);
+  readDisclosure(parent, view, "Certificate", canonicalPath + "/certificate", renderCertificate, "Certificate details unavailable.");
+}
+
+function renderPeriodDag(parent, data) {
+  parent.append(element("h4", "DAG schedule"));
+  appendObjects(parent, data.items, "No DAG blocks in this period.", (item) =>
+    objectRow("Schedule position " + item.index, [chainLink(item.hash, { kind: "dag", hash: item.hash })]));
+}
+
+function transactionRow(item, execution) {
+  const position = (execution ? "Execution index " : "Inclusion index ") + item.index;
+  const caption = execution && item.system ? position + " · System transaction" : position;
+  return objectRow(caption, [chainLink(item.hash, { kind: "transaction", hash: item.hash })]);
+}
+
+function renderExecution(parent, data) {
+  appendFacts(parent, fact("Execution block number", data.number), fact("Execution-block hash", data.hash, true),
+    fact("Block gas used", data.gas_used));
+  parent.append(element("h4", "Execution transaction order"));
+  appendObjects(parent, data.items, "No transactions executed in this period.", (item) => transactionRow(item, true));
+}
+
+function renderCertificate(parent, data) {
+  appendFacts(parent, fact("Certified period", data.period), fact("Round", data.round),
+    fact("Step", data.step), fact("Recorded vote count", data.vote_count), fact("Certified PBFT hash", data.hash, true));
+  parent.append(element("h4", "Recorded voters"));
+  appendObjects(parent, data.items, "No votes on this page.", (vote) =>
+    objectRow("Vote index " + vote.index, [element("code", vote.voter ?? "Voter unavailable")]));
+}
+
+function exactTara(value, showSign = false) {
+  if (value == null) return "Unavailable";
+  const integer = BigInt(value);
+  const unit = 10n ** 18n;
+  const magnitude = integer < 0n ? -integer : integer;
+  const fraction = (magnitude % unit).toString().padStart(18, "0").replace(/0+$/, "");
+  const sign = integer < 0n ? "-" : showSign && integer > 0n ? "+" : "";
+  return sign + (magnitude / unit) + (fraction ? "." + fraction : "") + " TARA";
+}
+
+function renderTransactionRead(parent, data) {
+  const period = periodKey(data.period);
+  const receiptStatus = data.success === true ? "Success" : data.success === false ? "Failed" : "Unavailable";
+  appendFacts(parent,
+    fact("Receipt result", receiptStatus), fact("Gas used", data.gas_used), fact("Execution index", data.index),
+    fact("Sender", data.from, true), fact("Destination", data.to ?? "Contract creation", true),
+    fact("Requested value", exactTara(data.value_wei)), fact("Selector", data.selector ?? "None"),
+    fact("Transaction type", data.system ? "System transaction" : "User transaction"),
+    fact("Execution-block hash", data.block_hash, true),
+  );
+  if (period !== null) {
+    appendFacts(parent, nodeFact("Finalized period", chainLink("Period " + period, { kind: "period", period })),
+      ...(data.contract_address ? [fact("Created address", data.contract_address, true)] : []));
+    const addresses = new Map();
+    for (const [role, address] of [["Sender", data.from], ["Destination", data.to], ["Created contract", data.contract_address]]) {
+      if (address == null) continue;
+      if (addresses.has(address)) addresses.get(address).push(role.toLowerCase());
+      else addresses.set(address, [role]);
+    }
+    const balances = detailDisclosure(parent, "Compare native balance");
+    appendObjects(balances, [...addresses], "No addresses recorded.", ([address, roles]) =>
+      objectRow(roles.join(" and "), [chainLink(address, { kind: "balance", period, address })]));
+  }
+  parent.append(element("h4", "Receipt logs"),
+    element("p", "The emitting contracts supply the topics and event data.", "muted"));
+  appendObjects(parent, data.items, data.success == null ? "Receipt logs unavailable." : "No receipt logs.",
+    (log) => renderLog(log, period));
+}
+
+function renderLog(log, period) {
+  const item = element("li");
+  const details = detailDisclosure(item, "Log index " + log.index);
+  const emitter = period === null ? fact("Emitter", log.address, true) : nodeFact("Emitter",
+    chainLink(log.address, { kind: "balance", period, address: log.address }), true);
+  appendFacts(details, emitter, fact("Event data", log.data, true));
+  appendObjects(details, [...(log.topics ?? []).entries()], "No topics.", ([index, topic]) =>
+    objectRow("Topic " + index, [element("code", topic)]));
+  if (log.omitted_data_bytes > 0) details.append(element("p", log.omitted_data_bytes + " event data bytes omitted.", "muted"));
+  return item;
+}
+
+function balanceSide(side) {
+  if (side?.status === "present") return exactTara(side.balance_wei);
+  if (side?.status === "absent") return "0 TARA · Account absent";
+  return "Historical state unavailable";
+}
+
+function renderBalanceRead(parent, data) {
+  const previous = data.previous_period;
+  appendFacts(parent,
+    fact("Before · " + (previous == null ? "No predecessor at period 0" : "Period " + previous),
+      previous == null ? "Unavailable" : balanceSide(data.before)),
+    fact("After · Period " + data.period, balanceSide(data.after)),
+    fact("Net change across this block", exactTara(data.net_change_wei, true)),
+  );
+  parent.append(element("p", "Transactions, fees and rewards can contribute to this block's balance change.", "muted"));
+}
+
+$("chain-back").addEventListener("click", leaveChainView);
+$("chain-detail").addEventListener("cancel", (event) => {
+  event.preventDefault();
+  leaveChainView();
+});
+$("finalized-link").addEventListener("click", (event) => {
+  event.preventDefault();
+  const link = event.currentTarget;
+  openChainView({ kind: "period", period: link.dataset.period }, link, "state");
+});
+$("block-chain-link").addEventListener("click", (event) => {
+  event.preventDefault();
+  openChainView({ kind: "dag", hash: selectedBlock.block.hash }, event.currentTarget, "block-title");
+});
 
 $("dag-scroll").addEventListener("scroll", () => {
   const plot = $("dag-scroll");

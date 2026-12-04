@@ -73,6 +73,7 @@ fn proposed_block_bundle_rejects_malformed_and_oversized_packets_before_callback
         41,
         10,
         10,
+        None,
         |_, _| {
             eligibility_calls += 1;
             Ok(true)
@@ -94,6 +95,7 @@ fn proposed_block_bundle_rejects_malformed_and_oversized_packets_before_callback
         42,
         10,
         10,
+        None,
         |_, _| {
             eligibility_calls += 1;
             Ok(true)
@@ -114,6 +116,7 @@ fn proposed_block_bundle_rejects_malformed_and_oversized_packets_before_callback
         47,
         10,
         10,
+        None,
         |_, _| {
             eligibility_calls += 1;
             Ok(true)
@@ -147,6 +150,7 @@ fn proposed_block_bundle_rejects_legacy_constructor_invariant_violations() {
             48,
             10,
             10,
+            None,
             |_, _| panic!("malformed block must not query DPoS"),
             |_, _| panic!("malformed block must not publish"),
         )
@@ -166,6 +170,7 @@ fn proposed_block_bundle_ignores_irrelevant_blocks_before_eligibility() {
         43,
         10,
         100,
+        None,
         |_, _| panic!("irrelevant blocks must not query DPoS"),
         |_, _| panic!("irrelevant blocks must not publish"),
     )
@@ -177,11 +182,13 @@ fn proposed_block_bundle_ignores_irrelevant_blocks_before_eligibility() {
 fn proposed_block_bundle_preserves_sequential_publication_before_late_duplicate() {
     let blocks = vec![signed_pbft_block(8, 10, 1), signed_pbft_block(8, 10, 2)];
     let mut published = Vec::new();
+    let mut observed = Vec::new();
     let decision = admit_pbft_blocks_bundle(
         &pbft_blocks_bundle(&blocks),
         44,
         10,
         10,
+        Some(&mut |period, hash| observed.push((period, hash))),
         |_, _| Ok(true),
         |link, _| {
             published.push(link.block_hash);
@@ -194,6 +201,10 @@ fn proposed_block_bundle_preserves_sequential_publication_before_late_duplicate(
         NETWORK_INGRESS_STATUS_PBFT_BLOCKS_BUNDLE_DUPLICATE_AUTHOR
     );
     assert_eq!(published.len(), 1);
+    assert_eq!(observed.len(), 2);
+    assert_eq!(observed[0], (10, published[0].0));
+    assert_eq!(observed[1].0, 10);
+    assert_ne!(observed[1].1, observed[0].1);
 }
 
 #[test]
@@ -207,6 +218,7 @@ fn proposed_block_bundle_uses_head_gate_and_rejects_ineligible_author() {
         45,
         12,
         10,
+        None,
         |period, _| {
             queried.push(period);
             Ok(false)
@@ -226,6 +238,7 @@ fn proposed_block_bundle_uses_head_gate_and_rejects_ineligible_author() {
         46,
         12,
         11,
+        None,
         |period, _| {
             queried.push(period);
             Ok(false)
@@ -248,6 +261,7 @@ fn proposed_block_bundle_propagates_eligibility_lookup_failure() {
         47,
         12,
         11,
+        None,
         |_, _| Err(anyhow!("FINAL_CHAIN_DPOS_LOOKUP_FAILED")),
         |_, _| panic!("lookup failure must not publish or become a peer-fault decision"),
     )

@@ -46,6 +46,9 @@ impl ConsensusIngressService {
             },
             |_| DagIngressDecision::Decoded,
         )?;
+        if let Some(trace) = trace.as_mut() {
+            trace.observe_block(block_hash, &block.transactions);
+        }
         let initial = observe_dag_ingress(
             trace,
             DagIngressStage::Precheck,

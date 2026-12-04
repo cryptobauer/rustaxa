@@ -23,7 +23,7 @@
   <main>
     <div class="intro">
       <p class="eyebrow" id="validator">Validator</p>
-      <h1 id="state">Starting</h1>
+      <h1 id="state" tabindex="-1">Starting</h1>
       <p id="state-detail">Waiting for validator observations.</p>
     </div>
 
@@ -41,7 +41,7 @@
     </section>
 
     <dl class="panel stats" aria-label="Validator status">
-      <div><dt>Finalized period</dt><dd id="finalized">—</dd><small id="finalized-age"></small></div>
+      <div><dt>Finalized period</dt><dd><span id="finalized">—</span><a id="finalized-link" class="object-link" href="#chain-detail" hidden></a></dd><small id="finalized-age"></small></div>
       <div><dt>Best peer period</dt><dd id="target">—</dd><small id="target-note"></small></div>
       <div><dt>Ready peers</dt><dd id="peer-count">—</dd></div>
       <div><dt>Last observed local production</dt><dd id="local-age">—</dd></div>
@@ -97,8 +97,9 @@
         <span><span aria-hidden="true">┄</span> Tip</span>
       </div>
       <div class="inspector" aria-labelledby="block-title">
-        <h3 id="block-title">Block details</h3>
+        <h3 id="block-title" tabindex="-1">Block details</h3>
         <p id="block-detail">Select a block to inspect it.</p>
+        <a id="block-chain-link" class="object-link" href="#chain-detail" hidden>Inspect DAG block</a>
         <dl class="facts" id="block-facts" hidden></dl>
         <div id="references" hidden>
           <h4>References</h4>
@@ -151,6 +152,12 @@
         <p id="trace-status">Pin a packet sample to inspect its handoffs.</p>
         <div id="trace-content" hidden>
           <dl id="trace-facts" class="facts"></dl>
+          <div id="trace-references" class="trace-references" hidden>
+            <h4>Observed objects</h4>
+            <p>These identifiers were observed in the packet path. Check each object for its chain status.</p>
+            <ul id="trace-reference-list" class="object-list"></ul>
+            <p id="trace-reference-omissions" hidden></p>
+          </div>
           <div class="section-header timeline-caption">
             <span>Elapsed time from receipt</span>
             <span id="trace-duration"></span>
@@ -166,10 +173,17 @@
         <h2 id="activity-title">Recent activity</h2>
         <span id="activity-summary" class="muted">Waiting for a sample.</span>
       </div>
-      <ul id="activity-list" class="activity-list"></ul>
+      <ul id="activity-list" class="activity-list" tabindex="-1"></ul>
     </section>
 
     <footer id="sample-time">Waiting for first sample</footer>
   </main>
+  <dialog id="chain-detail" aria-label="Chain details">
+    <div class="chain-header">
+      <button id="chain-back" type="button">Close</button>
+      <span id="chain-context" class="muted"></span>
+    </div>
+    <div id="chain-views"></div>
+  </dialog>
 </body>
 </html>

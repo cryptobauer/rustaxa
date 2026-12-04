@@ -122,9 +122,16 @@ impl Worker {
                             ..command
                         })?;
                 if allowed.accepted {
-                    let outcome = self
-                        .client
-                        .ingest_pbft_blocks_bundle(payload, source.packet_id)?;
+                    let outcome = {
+                        let mut observe = self.packet_observation.pbft_observer(source);
+                        self.client.ingest_pbft_blocks_bundle_observed(
+                            payload,
+                            source.packet_id,
+                            observe
+                                .as_mut()
+                                .map(|observe| observe as &mut dyn FnMut(u64, [u8; 32])),
+                        )?
+                    };
                     self.observe_native_decision(outcome.status);
                     if outcome.status != NETWORK_INGRESS_STATUS_ACCEPTED {
                         self.malicious_disconnect(&source.peer);

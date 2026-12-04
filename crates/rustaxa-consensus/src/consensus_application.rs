@@ -297,6 +297,8 @@ pub enum DagIngressDecision {
 pub trait DagIngressTrace {
     fn start(&mut self, stage: DagIngressStage) -> Option<usize>;
     fn finish(&mut self, stage: usize, decision: DagIngressDecision);
+    fn observe_block(&mut self, _hash: H256, _transactions: &[H256]) {}
+    fn observe_transaction(&mut self, _hash: H256) {}
 }
 
 pub(crate) fn observe_dag_ingress<T>(

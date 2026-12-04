@@ -2,12 +2,13 @@
 
 use super::*;
 
+use ethereum_types::H256;
 use rustaxa_consensus::{DagIngressDecision, DagIngressStage};
-use rustaxa_network::telemetry::PacketCapture;
+use rustaxa_network::telemetry::{PacketCapture, PacketObjectReference};
 
 pub(super) struct DagAdmissionTrace<'a> {
     capture: &'a mut PacketCapture,
-    admission: usize,
+    admission: Option<usize>,
 }
 
 impl DagIngressTrace for DagAdmissionTrace<'_> {
@@ -29,7 +30,7 @@ impl DagIngressTrace for DagAdmissionTrace<'_> {
             label,
             "started",
             Instant::now(),
-            Some(self.admission),
+            Some(self.admission?),
         )
     }
 
@@ -45,6 +46,19 @@ impl DagIngressTrace for DagAdmissionTrace<'_> {
         };
         self.capture.end_stage(stage, label);
     }
+
+    fn observe_block(&mut self, hash: H256, transactions: &[H256]) {
+        self.capture
+            .record_reference(PacketObjectReference::Dag(hash.0));
+        for hash in transactions {
+            self.observe_transaction(*hash);
+        }
+    }
+
+    fn observe_transaction(&mut self, hash: H256) {
+        self.capture
+            .record_reference(PacketObjectReference::Transaction(hash.0));
+    }
 }
 
 pub(super) fn dag_admission_trace<'a>(
@@ -53,6 +67,7 @@ pub(super) fn dag_admission_trace<'a>(
     source: &PacketSource,
 ) -> Option<DagAdmissionTrace<'a>> {
     let capture = capture.as_deref_mut()?;
-    let admission = admission?;
-    (capture.packet_id() == source.packet_id).then_some(DagAdmissionTrace { capture, admission })
+    capture
+        .matches_source(source)
+        .then_some(DagAdmissionTrace { capture, admission })
 }

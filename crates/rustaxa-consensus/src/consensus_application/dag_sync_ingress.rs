@@ -105,6 +105,11 @@ impl ConsensusIngressService {
                 },
             )?
         };
+        if let Some(trace) = trace.as_mut() {
+            for transaction in &transactions {
+                trace.observe_transaction(transaction.submission.transaction_hash);
+            }
+        }
         if transactions
             .last()
             .is_some_and(|report| !report.submission.accepted)
