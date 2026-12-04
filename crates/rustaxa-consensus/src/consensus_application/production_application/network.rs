@@ -104,10 +104,16 @@ impl BoundConsensusApplication {
     #[doc(hidden)]
     pub fn network_ingest_pbft_vote_packet(
         &self,
-        request: NetworkConsensusPacketRequest<impl AsRef<[u8]>>,
+        mut request: NetworkConsensusPacketRequest<impl AsRef<[u8]>>,
         slashing_submitters: &[SlashingSubmitterIdentity],
     ) -> Result<NetworkVotePacketReport> {
         let _action = self.source.mutation()?;
+        let live = self.core.pbft.manager_snapshot();
+        (
+            request.current_period,
+            request.current_round,
+            request.current_step,
+        ) = (live.period, live.round, live.step);
         self.core
             .network_api
             .ingest_pbft_vote_packet(request, slashing_submitters)
@@ -116,10 +122,16 @@ impl BoundConsensusApplication {
     #[doc(hidden)]
     pub fn network_ingest_pbft_votes_bundle_packet(
         &self,
-        request: NetworkConsensusPacketRequest<impl AsRef<[u8]>>,
+        mut request: NetworkConsensusPacketRequest<impl AsRef<[u8]>>,
         slashing_submitters: &[SlashingSubmitterIdentity],
     ) -> Result<NetworkVotePacketReport> {
         let _action = self.source.mutation()?;
+        let live = self.core.pbft.manager_snapshot();
+        (
+            request.current_period,
+            request.current_round,
+            request.current_step,
+        ) = (live.period, live.round, live.step);
         self.core
             .network_api
             .ingest_pbft_votes_bundle_packet(request, slashing_submitters)
@@ -192,10 +204,15 @@ impl BoundConsensusApplication {
     #[doc(hidden)]
     pub fn network_ingest_get_dag_sync_request(
         &self,
-        context: NetworkGetDagSyncContext,
+        mut context: NetworkGetDagSyncContext,
         request_rlp: &[u8],
+        throttled_period: Option<u64>,
     ) -> Result<NetworkIngressDecision> {
         let _action = self.source.mutation()?;
+        if let Some(period) = throttled_period {
+            let local = self.core.pbft.application_status_snapshot()?;
+            context.request_allowed &= local.finalized_chain_size > period;
+        }
         self.core
             .network_api
             .ingest_get_dag_sync_request(context, request_rlp)

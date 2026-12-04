@@ -33,6 +33,7 @@ use self::seeds::SeedResolver;
 const WORK_LIMIT: usize = 32;
 const REQUEST_TTL_SECONDS: u32 = 60;
 const REQUEST_TTL: Duration = Duration::from_secs(REQUEST_TTL_SECONDS as u64);
+const CONFIGURED_PROBE_TIMEOUT: Duration = Duration::from_secs(5);
 const LOOKUP_INTERVAL: Duration = Duration::from_millis(7200);
 const LOOKUP_FANOUT: usize = 3;
 const NEAREST_PEERS: usize = 16;
@@ -221,7 +222,7 @@ impl Discovery {
         for (trusted, peers) in [(false, config.boot_peers), (true, config.trusted_peers)] {
             for peer in peers {
                 if !discovery.valid_peer(peer)
-                    || !discovery.register_candidate(peer.node, peer.endpoint.into())
+                    || !discovery.register_candidate(peer.node, peer.endpoint.into(), false)
                 {
                     return Err(invalid_config(
                         "invalid discovery peer or peer limit exceeded",
@@ -267,7 +268,7 @@ impl Discovery {
         self.records.get(&node).is_some_and(|peer| peer.trusted)
     }
 
-    fn register_candidate(&mut self, node: NodeId, candidate: Route) -> bool {
+    fn register_candidate(&mut self, node: NodeId, candidate: Route, signed_ping: bool) -> bool {
         let at_limit = self.records.len() >= self.max_peers
             || (self.seed_slots.len() >= self.max_peers - self.records.len()
                 && !self.seed_slots.contains(&node)
@@ -288,7 +289,18 @@ impl Discovery {
                         bond.route = candidate;
                     }
                     true
-                } else if state.probe.is_none() {
+                } else if state.probe.is_none()
+                    || (signed_ping
+                        && state.configured.is_none()
+                        && state.bond.is_none()
+                        && state
+                            .probe
+                            .as_ref()
+                            .is_some_and(|probe| probe.hash.is_some()))
+                {
+                    // A signed Ping can redirect an unproven route. The new endpoint
+                    // still has to answer a separate challenge before TCP can use it.
+                    state.probe = None;
                     state.candidate = candidate;
                     true
                 } else {
@@ -351,9 +363,15 @@ impl Discovery {
                     sequence: None,
                 },
             )?;
-            self.records.get_mut(&node).unwrap().probe = Some(Probe {
+            let state = self.records.get_mut(&node).unwrap();
+            let timeout = if state.configured.is_some() {
+                CONFIGURED_PROBE_TIMEOUT
+            } else {
+                REQUEST_TTL
+            };
+            state.probe = Some(Probe {
                 hash,
-                expires: now + REQUEST_TTL,
+                expires: now + timeout,
             });
         }
 

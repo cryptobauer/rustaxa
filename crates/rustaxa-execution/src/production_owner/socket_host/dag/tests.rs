@@ -21,23 +21,69 @@ fn dag_sync_completion_releases_only_the_requested_period() {
 #[test]
 fn status_retries_missing_tip_repair_after_the_cooldown() {
     let mut dag = PeerDagState {
-        synced_at: Some(Instant::now()),
+        synced: true,
+        synced_at: Some(DagSyncStamp::now(5)),
         repair_needed: true,
         ..PeerDagState::default()
     };
-    assert!(!dag.needs_sync_on_status());
-    dag.synced_at = Some(Instant::now() - Duration::from_secs(DAG_SYNC_LIMIT_SECONDS + 1));
-    assert!(dag.needs_sync_on_status());
+    assert!(!dag.needs_sync_on_status(5));
+    dag.synced = true;
+    dag.synced_at = Some(DagSyncStamp {
+        period: 5,
+        time: Instant::now() - Duration::from_secs(DAG_SYNC_LIMIT_SECONDS + 1),
+    });
+    assert!(dag.needs_sync_on_status(5));
 
-    dag.reset_synced();
+    dag.reset_synced(5);
     dag.pending_period = Some(6);
-    assert!(!dag.needs_sync_on_status());
+    assert!(!dag.needs_sync_on_status(5));
     dag.complete_request(6);
-    assert!(dag.needs_sync_on_status());
+    assert!(dag.needs_sync_on_status(5));
 
-    dag.synced_at = Some(Instant::now() - Duration::from_secs(DAG_SYNC_LIMIT_SECONDS + 1));
+    dag.synced = true;
+    dag.synced_at = Some(DagSyncStamp {
+        period: 5,
+        time: Instant::now() - Duration::from_secs(DAG_SYNC_LIMIT_SECONDS + 1),
+    });
     dag.repair_needed = false;
-    assert!(!dag.needs_sync_on_status());
+    assert!(!dag.needs_sync_on_status(5));
+}
+
+#[test]
+fn a_new_finalized_period_allows_dag_repair_without_waiting_for_cooldown() {
+    let mut dag = PeerDagState {
+        synced: true,
+        synced_at: Some(DagSyncStamp::now(5)),
+        repair_needed: true,
+        period_cooldown: true,
+        ..PeerDagState::default()
+    };
+    assert!(!dag.needs_sync_on_status(5));
+    assert!(dag.needs_sync_on_status(6));
+    assert!(dag.sync_allowed(6));
+
+    dag.reset_synced(6);
+    dag.pending_period = Some(6);
+    assert!(!dag.needs_sync_on_status(6));
+    dag.complete_request(6);
+    dag.synced = true;
+    dag.synced_at = Some(DagSyncStamp::now(6));
+    assert!(!dag.needs_sync_on_status(6));
+
+    dag.repair_needed = false;
+    assert!(!dag.needs_sync_on_status(7));
+}
+
+#[test]
+fn advancing_the_period_does_not_bypass_an_older_peers_cooldown() {
+    let mut dag = PeerDagState::new(false);
+    dag.synced = true;
+    dag.synced_at = Some(DagSyncStamp::now(5));
+    dag.repair_needed = true;
+    dag.reset_synced(6);
+    assert!(dag.synced());
+    assert!(!dag.sync_allowed(6));
+    assert!(!dag.needs_sync_on_status(6));
 }
 
 #[test]

@@ -166,11 +166,12 @@ impl ProductionNetworkClient {
         &self,
         context: NetworkGetDagSyncContext,
         request_rlp: &[u8],
+        throttled_period: Option<u64>,
     ) -> Result<NetworkIngressDecision> {
         self.owner
             .inner
             .application
-            .network_ingest_get_dag_sync_request(context, request_rlp)
+            .network_ingest_get_dag_sync_request(context, request_rlp, throttled_period)
     }
     pub fn ingest_transaction_packet(
         &self,

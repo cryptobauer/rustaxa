@@ -279,8 +279,30 @@ fn sync_metrics_count_one_due_retry_and_one_terminal_result_per_batch() {
 
     let mut state = host.state.lock().unwrap();
     let worker = state.as_mut().unwrap();
+    application
+        .inner
+        .application
+        .with_finalized_state(None, |_, _| {
+            let session = worker.sync_session.as_ref().unwrap();
+            worker.sync_command(0, session)?;
+            worker.sync_command(1, session)?;
+            worker.continue_sync(Retry::Continue(0), Some(20), None, Some(123))
+        })
+        .unwrap()
+        .unwrap();
+    let pending = worker.sync_session.as_ref().unwrap().retry.unwrap();
+    assert!(matches!(pending.retry, Retry::Continue(0)));
+    assert_eq!(pending.remote_period, Some(20));
+    assert_eq!(pending.source_id, Some(123));
+    assert_eq!(host.sync_metrics_snapshot().unwrap().retries, [0, 0]);
+
     let due = Instant::now() + SYNC_RETRY;
-    worker.sync_session.as_mut().unwrap().retry = Some((due, Retry::Complete));
+    worker.sync_session.as_mut().unwrap().retry = Some(PendingRetry {
+        due,
+        retry: Retry::Complete,
+        remote_period: None,
+        source_id: None,
+    });
     worker.retry_sync(due - SYNC_RETRY).unwrap();
     worker.retry_sync(due - Duration::from_nanos(1)).unwrap();
     let before = host.sync_metrics_snapshot().unwrap();
@@ -297,17 +319,17 @@ fn sync_metrics_count_one_due_retry_and_one_terminal_result_per_batch() {
         unavailable.downcast_ref::<rustaxa_storage::StorageCoordinationError>(),
         Some(rustaxa_storage::StorageCoordinationError::ReadUnavailable)
     ));
-    let (due, retry) = worker
+    let pending = worker
         .sync_session
         .as_ref()
         .unwrap()
         .retry
         .expect("busy read must preserve the queued sync retry");
-    assert!(matches!(retry, Retry::Complete));
+    assert!(matches!(pending.retry, Retry::Complete));
     assert_eq!(host.sync_metrics_snapshot().unwrap().retries, [0, 0]);
-    worker.retry_sync(due).unwrap();
-    worker.retry_sync(due).unwrap();
-    worker.retry_sync(due + SYNC_RETRY).unwrap();
+    worker.retry_sync(pending.due).unwrap();
+    worker.retry_sync(pending.due).unwrap();
+    worker.retry_sync(pending.due + SYNC_RETRY).unwrap();
     let after = host.sync_metrics_snapshot().unwrap();
     assert_eq!(after.retries, [1, 0]);
     assert_eq!(after.batches[SyncBatchOutcome::Completed as usize], 1);

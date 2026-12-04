@@ -187,6 +187,94 @@ fn sync_final_chain_hash_admission_reports_missing_hash() {
 }
 
 #[test]
+fn sync_legacy_first_commitment_still_requires_a_valid_certificate() {
+    use crate::pbft::sync::{
+        PbftSyncFactStatus, PbftSyncProcessRuntimeNextCheck, PbftSyncRuntimeFinalChainHashStatus,
+    };
+    use rustaxa_types::{
+        DposTokenAmount, FinalChainLogBloom, GenesisDposConfig, StoredFinalChainBlockHeader,
+        codec::rlp::final_chain::StoredBlockHeaderRlpOwned,
+    };
+
+    let (path, storage) = temp_storage("rustaxa_consensus_sync_legacy_commitment");
+    let service = PbftService::restore(storage.clone(), config(0)).unwrap();
+    service.complete_bootstrap();
+    let final_chain = FinalChain::new_with_rewards_config(
+        storage.clone(),
+        0.into(),
+        0,
+        vec![],
+        vec![],
+        GenesisDposConfig {
+            delegation_delay: 1,
+            ..Default::default()
+        },
+        crate::FinalChainRewardsConfig {
+            cornus_period: 10.into(),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let hash = H256::repeat_byte(0x51);
+    let header = StoredBlockHeaderRlpOwned::from(&StoredFinalChainBlockHeader {
+        parent_hash: H256::zero(),
+        state_root: H256::repeat_byte(0x52),
+        transactions_root: H256::zero(),
+        receipts_root: H256::zero(),
+        log_bloom: FinalChainLogBloom::ZERO,
+        gas_used: 0.into(),
+        total_reward: DposTokenAmount::zero(),
+    });
+    storage
+        .final_chain()
+        .write_block_header_with_snapshots(1, hash, header.as_bytes(), &[0xc0], None, None)
+        .unwrap();
+    assert_eq!(
+        final_chain.pbft_final_chain_hash(2).unwrap(),
+        Some([0x52; 32])
+    );
+    let reward_block = H256::repeat_byte(0x53);
+    let reward_votes = seed_reward_cert_votes(&service, reward_block, 1);
+    let reset = service
+        .apply_reward_votes_reset(crate::pbft_vote_runtime::RewardVoteResetApplyRequest {
+            period: 1,
+            round: 2,
+            step: 3,
+            block_hash: reward_block,
+            sync: false,
+        })
+        .unwrap();
+    assert!(reset.status.is_success());
+    assert!(service.begin_pbft_sync_admission(sync_final_chain_admission_fact(hash, reward_votes)));
+    let (check, _, _) = service
+        .validate_pbft_sync_admission_final_chain_hash(&final_chain)
+        .unwrap();
+    assert_eq!(
+        check.next_check,
+        PbftSyncProcessRuntimeNextCheck::ValidateCertVotes
+    );
+    assert!(!check.plan.accept_period_data);
+    let rejected = service
+        .report_pbft_sync_admission_status(
+            check.cursor,
+            check.next_check,
+            PbftSyncRuntimeFinalChainHashStatus::NotChecked,
+            PbftSyncFactStatus::Invalid,
+        )
+        .unwrap();
+    assert!(!rejected.plan.accept_period_data);
+    assert!(rejected.plan.report_malicious_peer);
+    assert_eq!(
+        final_chain.pbft_final_chain_hash(2).unwrap(),
+        Some([0x52; 32])
+    );
+    drop(final_chain);
+    drop(service);
+    drop(storage);
+    std::fs::remove_dir_all(path).unwrap();
+}
+
+#[test]
 fn stale_sync_final_chain_completion_preserves_replacement_reward_request() {
     let (path, storage) = temp_storage("rustaxa_consensus_sync_final_chain_stale");
     let service = PbftService::restore(storage.clone(), config(0)).unwrap();

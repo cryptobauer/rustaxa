@@ -88,7 +88,18 @@ impl PbftService {
             .manager
             .pbft_sync_admission_final_chain_hash_request()?;
         after_capture();
-        let expected = match final_chain.pbft_final_chain_hash(identity.block_period) {
+        let expected = (|| -> Result<_> {
+            let expected = final_chain.pbft_final_chain_hash(identity.block_period)?;
+            let candidate = identity.candidate_final_chain_hash.0;
+            if expected.is_some_and(|hash| hash != candidate)
+                && final_chain
+                    .matches_first_legacy_sync_commitment(identity.block_period, candidate)?
+            {
+                return Ok(Some(candidate));
+            }
+            Ok(expected)
+        })();
+        let expected = match expected {
             Ok(expected) => expected,
             Err(error) => {
                 let step = self

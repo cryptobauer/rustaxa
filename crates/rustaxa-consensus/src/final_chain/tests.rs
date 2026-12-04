@@ -36,6 +36,7 @@ mod delegation_value;
 mod eligibility_limits;
 mod eligibility_queries;
 mod genesis;
+mod pbft_commitments;
 mod publication;
 mod redelegation_fork;
 mod redelegation_history;

@@ -85,6 +85,34 @@ fn eip8_session_uses_independent_directions_and_negotiates_highest_shared_versio
 }
 
 #[test]
+fn old_hello_client_name_keeps_legacy_dag_repair_policy() {
+    let (client, server) = sockets();
+    let (client_key, server_key) = keys();
+    thread::scope(|scope| {
+        let listener = scope.spawn(|| {
+            let old = SessionConfig {
+                client_name: "rustaxa",
+                ..SessionConfig::default()
+            };
+            let (info, _, _) = Session::accept(server, server_key, &old)
+                .unwrap()
+                .into_parts();
+            assert!(info.peer_supports_period_dag_repair);
+        });
+        let (info, _, _) = Session::connect(
+            client,
+            client_key,
+            node_id(&server_key),
+            &SessionConfig::default(),
+        )
+        .unwrap()
+        .into_parts();
+        assert!(!info.peer_supports_period_dag_repair);
+        listener.join().unwrap();
+    });
+}
+
+#[test]
 fn listener_accepts_legacy_auth_and_replies_to_ping() {
     let (client, server) = sockets();
     let (client_key, server_key) = keys();
