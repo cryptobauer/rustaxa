@@ -50,7 +50,11 @@ class Phase:
 
 class StageMeasurements:
     def __init__(
-        self, phases: Sequence[Phase], soak_windows: int, recovery_timeout: float
+        self,
+        phases: Sequence[Phase],
+        soak_windows: int,
+        recovery_timeout: float,
+        recovery_observation_seconds: float | None = None,
     ) -> None:
         self.phases = phases
         self.ends = [phase.end for phase in phases]
@@ -63,7 +67,12 @@ class StageMeasurements:
         self.window_seconds = phases[1].duration / soak_windows if soak_windows else 0
         self.windows = [ReceiptMeasurements() for _ in range(soak_windows)]
         self.recovery_timeout = recovery_timeout
-        self.recovery_deadline = phases[-1].start + recovery_timeout
+        self.recovery_observation_seconds = (
+            recovery_timeout
+            if recovery_observation_seconds is None
+            else recovery_observation_seconds
+        )
+        self.recovery_deadline = phases[-1].start + self.recovery_observation_seconds
         self.recovery_latencies = LatencyDistribution()
         self.recovery_latency_lower_bounds = LatencyDistribution()
         self.recovery_failed = 0
@@ -331,6 +340,7 @@ def report_burst(
             verdict = "insufficient_observations"
     stage["recovery"] = {
         "deadline_seconds": measurements.recovery_timeout,
+        "observation_deadline_seconds": measurements.recovery_observation_seconds,
         "peak_outstanding": measurements.peak_outstanding,
         "burst_outstanding_at_recovery_start": (
             burst_outstanding + measurements.burst_receipts_observed_after_burst
@@ -602,6 +612,9 @@ def run_transfer_scenario(
                     expect.get(
                         "recovery_timeout_seconds",
                         parameters.get("recovery_seconds", 0),
+                    ),
+                    recovery_observation_seconds=expect.get(
+                        "recovery_observation_seconds"
                     ),
                 )
                 futures = [

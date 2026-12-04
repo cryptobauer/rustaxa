@@ -350,9 +350,14 @@ def test_burst_carries_pending_across_phases(
     report = run_scenario(
         fake_network,
         parameters={"shape": "burst", "rates_tps": [1, 4, 1], "recovery_seconds": 2},
-        expect={"recovery_timeout_seconds": 1.5, "max_recovery_p95_ratio": 1.5},
+        expect={
+            "recovery_timeout_seconds": 1.5,
+            "recovery_observation_seconds": 2.5,
+            "max_recovery_p95_ratio": 1.5,
+        },
     )
     (stage,) = report["stages"]
+    assert stage["recovery"]["observation_deadline_seconds"] == 2.5
     assert stage["recovery"]["burst_outstanding_at_recovery_start"] == remaining
     assert stage["recovery"]["burst_backlog_clear_seconds"] == cleared_after
     assert stage["recovery"]["recovery_p95_ratio"] == 1
@@ -438,6 +443,34 @@ def test_burst_one_late_receipt_can_fall_outside_p95_rank(
     assert recovery["recovery_p95_seconds"] == recovery["recovery_p95_limit_seconds"]
     assert recovery["recovery_latency_verdict"] == "passed"
     assert report["passed"], report["failures"]
+
+
+@pytest.mark.parametrize("observation_seconds", [1.5, 3])
+def test_burst_observation_can_continue_after_submissions_end(
+    fake_network: tuple[FakeRpc, Path, Path], observation_seconds: float
+) -> None:
+    fake_network[0].delay = lambda submitted: 2.0 if submitted == 105 else 0.20
+    report = run_scenario(
+        fake_network,
+        parameters={"shape": "burst", "rates_tps": [1, 4, 1], "recovery_seconds": 2},
+        expect={
+            "recovery_timeout_seconds": 1.5,
+            "recovery_observation_seconds": observation_seconds,
+            "max_recovery_p95_ratio": 8,
+        },
+    )
+    (stage,) = report["stages"]
+    recovery = stage["recovery"]
+    assert recovery["deadline_seconds"] == 1.5
+    assert recovery["observation_deadline_seconds"] == observation_seconds
+    assert stage["phases"]["recovery"]["submitted"] == 2
+    assert stage["drain"]["successful_finalized"] == 1
+    assert recovery["recovery_cohort_size"] == 2
+    assert recovery["recovery_p95_required_receipts"] == 2
+    assert recovery["recovery_receipts_by_deadline"] == (
+        2 if observation_seconds == 3 else 1
+    )
+    assert report["passed"] is (observation_seconds == 3)
 
 
 def test_burst_baseline_includes_receipt_after_baseline_phase(

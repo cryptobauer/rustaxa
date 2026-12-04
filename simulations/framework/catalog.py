@@ -162,6 +162,7 @@ def _validate_transfers(
     elif shape == "burst":
         required.add("recovery_seconds")
         required_expect.update(("recovery_timeout_seconds", "max_recovery_p95_ratio"))
+        optional_expect.add("recovery_observation_seconds")
     elif shape == "soak":
         required.add("window_seconds")
         required_expect.update(
@@ -214,6 +215,13 @@ def _validate_transfers(
         if expect["recovery_timeout_seconds"] > parameters["recovery_seconds"]:
             raise CatalogError(
                 "recovery_timeout_seconds must be within recovery_seconds"
+            )
+        if "recovery_observation_seconds" in expect:
+            _number(
+                expect["recovery_observation_seconds"],
+                "recovery_observation_seconds",
+                parameters["recovery_seconds"] + parameters["drain_timeout_seconds"],
+                positive=True,
             )
         _number(
             expect["max_recovery_p95_ratio"],
