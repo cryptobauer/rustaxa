@@ -354,6 +354,27 @@ mod tests {
             assert_eq!(encode_signed_dag_block(&decoded), expected);
         }
         assert!(blocks.next().is_none());
+        assert_eq!(
+            bundle.canonical_block_rlp(3).unwrap_err().to_string(),
+            "finalized DAG block bundle position out of range"
+        );
+    }
+
+    #[test]
+    fn indexed_read_skips_malformed_middle_dag_block() {
+        let mut bytes = *include_bytes!("fixtures/dag_bundle_cpp/bundle.rlp");
+        // Reproduce the fuzz seed by setting the middle block's first index to 3.
+        bytes[109] = 3;
+        let bundle = FinalizedDagBlockBundleRlp::new(&bytes);
+
+        assert_eq!(
+            bundle.canonical_block_rlp(1).unwrap_err().to_string(),
+            "finalized DAG block transaction index out of range"
+        );
+        assert_eq!(
+            bundle.canonical_block_rlp(2).unwrap(),
+            include_bytes!("fixtures/dag_bundle_cpp/block-2.rlp").as_slice()
+        );
     }
 
     #[test]
