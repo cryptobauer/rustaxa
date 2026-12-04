@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "purpose": "On a five-validator network, offer funded transfers at a fixed rate and verify that they finalize with no backlog after drain.",
+  "profile": "integration",
+  "driver": "signed-transfers",
+  "parameters": {
+    "rates_tps": [2],
+    "warmup_seconds": 2,
+    "measure_seconds": 12,
+    "drain_timeout_seconds": 30,
+    "seed": 17,
+    "workers": 2,
+    "max_pending": 64
+  },
+  "expect": {
+    "min_finalized_ratio": 0.99,
+    "max_rejected": 0,
+    "outstanding_after_drain": 0
+  }
+}

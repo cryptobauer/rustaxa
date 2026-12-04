@@ -1,0 +1,408 @@
+"""Exercise signed transfer shapes with a deterministic clock and RPC."""
+
+import json
+from collections.abc import Callable, Sequence
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+from eth_account import Account
+from web3 import Web3
+
+from simulations.workloads import sim_workload, transfer_scenarios
+from simulations.workloads.transfer_measurements import (
+    RECEIPT_SAMPLE_LIMIT,
+    LatencyDistribution,
+    ReceiptMeasurements,
+)
+
+
+class Clock:
+    now = 100.0
+
+    def monotonic(self) -> float:
+        return self.now
+
+    def sleep(self, seconds: float) -> None:
+        self.now += seconds
+
+
+class FakeRpc:
+    def __init__(self, clock: Clock) -> None:
+        self.clock = clock
+        self.delay: Callable[[float], float] = lambda _: 0.20
+        self.receipt_batch_delay: Callable[[float], float] = lambda _: 0
+        self.receipt_batch_error = False
+        self.ambiguous_submission = False
+        self.status = "0x1"
+        self.accepted: dict[str, tuple[float, int]] = {}
+
+    def __enter__(self) -> "FakeRpc":
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        pass
+
+    def call(self, method: str, params: Sequence[str], deadline: float) -> str:
+        if self.clock.now >= deadline:
+            raise sim_workload.RequestNotSent("Request deadline expired.")
+        if method in {"eth_chainId", "eth_gasPrice"}:
+            return "0x1"
+        assert method == "eth_sendRawTransaction"
+        tx_hash = Web3.keccak(hexstr=params[0]).hex()
+        assert tx_hash not in self.accepted
+        self.accepted[tx_hash] = (
+            self.clock.now + self.delay(self.clock.now),
+            len(self.accepted) + 1,
+        )
+        if self.ambiguous_submission:
+            raise sim_workload.WorkloadError("No response for the transfer.")
+        return tx_hash
+
+    def batch(
+        self, method: str, params: Sequence[Sequence[str]], deadline: float
+    ) -> list[Any]:
+        assert self.clock.now < deadline
+        if method == "eth_getTransactionCount":
+            return ["0x0"] * len(params)
+        assert method == "eth_getTransactionReceipt"
+        if self.receipt_batch_error:
+            raise sim_workload.WorkloadError("No response for the receipt batch.")
+        self.clock.sleep(self.receipt_batch_delay(self.clock.now))
+        replies = []
+        for (tx_hash,) in params:
+            available, block = self.accepted[tx_hash]
+            replies.append(
+                {**make_receipt(tx_hash, block), "status": self.status}
+                if self.clock.now >= available
+                else None
+            )
+        return replies
+
+
+def make_receipt(tx_hash: str, block: int) -> dict[str, str]:
+    return {
+        "transactionHash": tx_hash,
+        "blockHash": f"0x{block:064x}",
+        "blockNumber": hex(block),
+        "status": "0x1",
+    }
+
+
+@pytest.fixture
+def fake_network(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> tuple[FakeRpc, Path, Path]:
+    clock = Clock()
+    fake = FakeRpc(clock)
+    workload_time = SimpleNamespace(
+        monotonic=clock.monotonic, sleep=clock.sleep, process_time=lambda: 0.0
+    )
+    monkeypatch.setattr(sim_workload, "time", workload_time)
+    monkeypatch.setattr(transfer_scenarios, "time", workload_time)
+    monkeypatch.setattr(transfer_scenarios, "Rpc", lambda _: fake)
+    accounts = [Account.from_key(f"0x{index:064x}") for index in (1, 2)]
+    wallets = tmp_path / "wallets.json"
+    wallets.write_text(
+        json.dumps(
+            {
+                "chain_id": 1,
+                "senders": [
+                    {"address": account.address, "private_key": account.key.hex()}
+                    for account in accounts
+                ],
+            }
+        )
+    )
+    return fake, wallets, tmp_path / "journal"
+
+
+def run_scenario(
+    fake_network: tuple[FakeRpc, Path, Path],
+    *,
+    parameters: dict[str, Any] | None = None,
+    expect: dict[str, Any] | None = None,
+    on_start: Callable[[float, float], None] | None = None,
+    on_receipt: transfer_scenarios.ReceiptObserver | None = None,
+) -> dict[str, Any]:
+    _, wallets, journal = fake_network
+    return transfer_scenarios.run_transfer_scenario(
+        "http://unused",
+        wallets,
+        journal,
+        {
+            "rates_tps": [2],
+            "warmup_seconds": 0,
+            "measure_seconds": 2,
+            "drain_timeout_seconds": 3,
+            "seed": 17,
+            "workers": 1,
+            "max_pending": 16,
+            "senders": 2,
+            **(parameters or {}),
+        },
+        expect or {},
+        on_start=on_start,
+        on_receipt=on_receipt,
+    )
+
+
+def test_steady_counts_and_observers(fake_network: tuple[FakeRpc, Path, Path]) -> None:
+    starts = []
+    receipts = []
+    report = run_scenario(
+        fake_network,
+        parameters={"warmup_seconds": 1},
+        expect={
+            "min_finalized_ratio": 1,
+            "min_finalized_tps": 2,
+            "max_p95_seconds": 0.25,
+        },
+        on_start=lambda *times: starts.append(times),
+        on_receipt=lambda receipt, observed: receipts.append((receipt, observed)),
+    )
+    assert report["passed"], report
+    assert starts == [(101, 103)]
+    assert len(receipts) == 6
+    assert sum(101 <= observed < 103 for _, observed in receipts) == 4
+    (stage,) = report["stages"]
+    assert stage["warmup"]["submitted"] == 2
+    assert stage["measurement"]["submitted"] == 4
+    assert stage["measurement"]["finalized_tps"] == 2
+    assert stage["measurement"]["achieved_submission_tps"] == 2
+    assert stage["measurement"]["p95_finalization_seconds"] == 0.25
+    assert stage["drain"]["outstanding_after_drain"] == 0
+    assert len(report["receipt_samples"]) == RECEIPT_SAMPLE_LIMIT
+
+
+def test_threshold_miss_fails_steady(fake_network: tuple[FakeRpc, Path, Path]) -> None:
+    report = run_scenario(
+        fake_network,
+        expect={"min_finalized_tps": 3, "max_p95_seconds": 0.125},
+    )
+    assert not report["passed"]
+    assert report["failures"] == ["min_finalized_tps", "max_p95_seconds"]
+
+
+def test_receipt_observed_after_drain_cutoff_is_outstanding(
+    fake_network: tuple[FakeRpc, Path, Path],
+) -> None:
+    fake_network[0].delay = lambda _: 2.2
+    fake_network[0].receipt_batch_delay = lambda start: 0.6 if start == 101.75 else 0
+    receipts = []
+    report = run_scenario(
+        fake_network,
+        parameters={"rates_tps": [1], "measure_seconds": 1, "drain_timeout_seconds": 1},
+        on_receipt=lambda receipt, _: receipts.append(receipt),
+    )
+    assert not report["passed"]
+    assert not receipts
+    assert report["receipt_samples"] == []
+    (stage,) = report["stages"]
+    assert stage["drain"]["outstanding_after_drain"] == 1
+    assert stage["drain"]["finalized"] == 0
+    assert stage["measurement"]["finalized"] == 0
+
+
+def test_journal_write_cannot_extend_submission_window(
+    fake_network: tuple[FakeRpc, Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake, _, journal = fake_network
+    save = sim_workload.save_submission
+
+    def slow_save(
+        sender: sim_workload.Sender, submission: sim_workload.Submission | None
+    ) -> None:
+        save(sender, submission)
+        if submission is not None:
+            fake.clock.sleep(1)
+
+    monkeypatch.setattr(sim_workload, "save_submission", slow_save)
+    report = run_scenario(
+        fake_network, parameters={"rates_tps": [1], "measure_seconds": 1}
+    )
+    assert not report["passed"]
+    assert fake.accepted == {}
+    assert list(journal.iterdir()) == []
+    assert report["stages"][0]["measurement"]["submission_not_sent"] == 1
+
+
+@pytest.mark.parametrize("crossing_expected", [True, False])
+def test_staircase_records_first_miss(
+    fake_network: tuple[FakeRpc, Path, Path], crossing_expected: bool
+) -> None:
+    fake_network[0].delay = lambda submitted: 0.20 if submitted < 102 else 0.60
+    report = run_scenario(
+        fake_network,
+        parameters={"shape": "staircase", "rates_tps": [1, 2, 4]},
+        expect={"max_p95_seconds": 0.3, "expect_threshold_crossing": crossing_expected},
+    )
+    assert report["passed"] is crossing_expected
+    assert report["last_passing_rate_tps"] == 1
+    assert report["first_missed_threshold"] == {
+        "rate_tps": 2,
+        "failures": ["max_p95_seconds"],
+    }
+    assert report["lower_bound_tps"] is None
+    assert report["stages"][-1]["drain"]["successful_finalized"] > 0
+    assert report["stages"][-1]["pending_cleared"]
+
+
+@pytest.mark.parametrize("crossing_expected", [True, False])
+def test_staircase_reports_lower_bound(
+    fake_network: tuple[FakeRpc, Path, Path], crossing_expected: bool
+) -> None:
+    report = run_scenario(
+        fake_network,
+        parameters={"shape": "staircase", "rates_tps": [1, 2, 4]},
+        expect={"expect_threshold_crossing": crossing_expected},
+    )
+    assert report["passed"] is not crossing_expected
+    assert report["lower_bound_tps"] == 4
+    assert report["first_missed_threshold"] is None
+
+
+def test_staircase_cannot_advance_with_undrained_work(
+    fake_network: tuple[FakeRpc, Path, Path],
+) -> None:
+    fake_network[0].delay = lambda _: 60
+    report = run_scenario(
+        fake_network,
+        parameters={"shape": "staircase", "rates_tps": [1, 2]},
+        expect={"outstanding_after_drain": 2, "min_finalized_ratio": 0},
+    )
+    assert not report["passed"]
+    assert report["failures"] == ["staircase_drain_incomplete"]
+    assert len(report["stages"]) == 1
+    assert report["lower_bound_tps"] is None
+
+
+def test_staircase_fails_on_unsuccessful_receipt(
+    fake_network: tuple[FakeRpc, Path, Path],
+) -> None:
+    fake_network[0].status = "0x0"
+    report = run_scenario(
+        fake_network,
+        parameters={"shape": "staircase", "rates_tps": [1, 2]},
+        expect={"expect_threshold_crossing": True},
+    )
+    assert not report["passed"]
+    assert report["failures"] == ["failed_receipts"]
+    assert report["first_missed_threshold"] is None
+    assert report["receipt_samples"] == []
+    assert report["stages"][0]["measurement"]["successful_finalized"] == 0
+
+
+@pytest.mark.parametrize("failure", ["unresolved_submission", "receipt_poll_errors"])
+def test_staircase_execution_errors_do_not_count_as_threshold_crossings(
+    fake_network: tuple[FakeRpc, Path, Path], failure: str
+) -> None:
+    fake = fake_network[0]
+    fake.ambiguous_submission = failure == "unresolved_submission"
+    fake.receipt_batch_error = failure == "receipt_poll_errors"
+    fake.delay = lambda _: 30
+    report = run_scenario(
+        fake_network,
+        parameters={"shape": "staircase", "rates_tps": [1, 2], "measure_seconds": 1},
+        expect={"expect_threshold_crossing": True},
+    )
+    assert not report["passed"]
+    assert report["failures"] == [failure]
+    assert report["first_missed_threshold"] is None
+
+
+def test_staircase_generator_saturation_is_inconclusive(
+    fake_network: tuple[FakeRpc, Path, Path],
+) -> None:
+    fake_network[0].delay = lambda _: 0.90
+    report = run_scenario(
+        fake_network,
+        parameters={"shape": "staircase", "rates_tps": [2, 4], "max_pending": 1},
+        expect={"expect_threshold_crossing": True},
+    )
+    assert not report["passed"]
+    assert report["inconclusive"]
+    assert report["first_missed_threshold"] is None
+    assert report["first_inconclusive_rate_tps"] == 2
+    assert report["stages"][0]["generator_limits"] == ["skipped_pending_limit"]
+
+
+@pytest.mark.parametrize(
+    ("burst_delay", "remaining", "cleared_after"),
+    [
+        (1.0, 4, 0.75),
+        (3.0, 8, 2.75),
+    ],
+)
+def test_burst_carries_pending_across_phases(
+    fake_network: tuple[FakeRpc, Path, Path],
+    burst_delay: float,
+    remaining: int,
+    cleared_after: float,
+) -> None:
+    fake_network[0].delay = lambda submitted: (
+        burst_delay if 102 <= submitted < 104 else 0.20
+    )
+    report = run_scenario(
+        fake_network,
+        parameters={"shape": "burst", "rates_tps": [1, 4, 1], "recovery_seconds": 2},
+        expect={"recovery_timeout_seconds": 1.5, "max_recovery_p95_ratio": 1.5},
+    )
+    (stage,) = report["stages"]
+    assert stage["recovery"]["burst_outstanding_at_recovery_start"] == remaining
+    assert stage["recovery"]["burst_backlog_clear_seconds"] == cleared_after
+    assert stage["recovery"]["recovery_p95_ratio"] == 1
+    assert stage["phases"]["recovery"]["submitted"] == 2
+    assert (report["failures"] == ["recovery_timeout_seconds"]) is (cleared_after > 1.5)
+    assert report["passed"] is (cleared_after <= 1.5)
+
+
+def test_burst_checks_recovery_latency(
+    fake_network: tuple[FakeRpc, Path, Path],
+) -> None:
+    fake_network[0].delay = lambda submitted: 0.50 if submitted >= 104 else 0.20
+    report = run_scenario(
+        fake_network,
+        parameters={"shape": "burst", "rates_tps": [1, 4, 1], "recovery_seconds": 2},
+        expect={"recovery_timeout_seconds": 1.5, "max_recovery_p95_ratio": 1.5},
+    )
+    assert not report["passed"]
+    assert report["failures"] == ["max_recovery_p95_ratio"]
+
+
+@pytest.mark.parametrize("max_drift", [0.25, 0.5])
+def test_soak_compares_equal_windows(
+    fake_network: tuple[FakeRpc, Path, Path], max_drift: float
+) -> None:
+    fake_network[0].delay = lambda submitted: 0.60 if submitted >= 102 else 0.20
+    report = run_scenario(
+        fake_network,
+        parameters={
+            "shape": "soak",
+            "rates_tps": [1],
+            "measure_seconds": 4,
+            "window_seconds": 2,
+        },
+        expect={"max_p95_drift_seconds": max_drift},
+    )
+    (stage,) = report["stages"]
+    assert [window["offset_seconds"] for window in stage["windows"]] == [0, 2]
+    assert [window["successful_finalized"] for window in stage["windows"]] == [2, 2]
+    assert stage["p95_drift_seconds"] == 0.5
+    assert report["passed"] is (max_drift == 0.5)
+    assert report["failures"] == ([] if max_drift == 0.5 else ["max_p95_drift_seconds"])
+
+
+def test_latency_and_receipt_storage_is_bounded() -> None:
+    latencies = LatencyDistribution()
+    receipts = ReceiptMeasurements()
+    for number in range(20_000):
+        latencies.add(number / 1000)
+        receipts.add(make_receipt(f"0x{number:064x}", number), 0.25, True)
+    assert latencies.count == receipts.successful == 20_000
+    assert len(latencies.buckets) <= 1000 + 64 * 21 + 1
+    p95 = latencies.percentile(0.95)
+    assert p95 is not None and 18.999 <= p95 < 19.25
+    assert len(receipts.samples) == RECEIPT_SAMPLE_LIMIT
+    assert receipts.samples[-1]["blockNumber"] == hex(19_999)

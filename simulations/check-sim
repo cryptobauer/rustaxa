@@ -1,0 +1,254 @@
+#!/usr/bin/env python3
+"""Exercise a simulation through the public CLI and JSON-RPC."""
+
+import argparse
+import json
+import os
+import shlex
+import subprocess
+import sys
+import uuid
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from typing import Any
+from urllib.request import Request, urlopen
+
+
+def rpc(url: str, method: str, *params: object) -> Any:
+    request = Request(
+        url,
+        json.dumps(
+            {"jsonrpc": "2.0", "id": 1, "method": method, "params": params}
+        ).encode(),
+        {"Content-Type": "application/json"},
+    )
+    with urlopen(request, timeout=5) as output:
+        return json.load(output)["result"]
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--engine", choices=["docker", "podman"], default="docker")
+    parser.add_argument(
+        "--profile", choices=["demo", "integration"], default="integration"
+    )
+    parser.add_argument(
+        "--validator-image", default="localhost/rustaxa-sim-validator:dev"
+    )
+    parser.add_argument("--tools-image", default="localhost/rustaxa-sim-tools:dev")
+    parser.add_argument("--timeout", type=int, default=180)
+    parser.add_argument(
+        "--state-dir",
+        type=Path,
+        default=Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local/state"))
+        / "rustaxa/sim",
+    )
+    parser.add_argument(
+        "--artifacts", type=Path, default=Path.home() / "artifacts/rustaxa"
+    )
+    args = parser.parse_args()
+    prefix = f"check-{uuid.uuid4().hex[:10]}"
+    sim = Path(__file__).with_name("sim")
+
+    state = args.state_dir.resolve()
+
+    def invocation(run: str, *options: str, timeout: int | None = None) -> list[str]:
+        return [
+            str(sim.resolve()),
+            "--engine",
+            args.engine,
+            "--run-id",
+            run,
+            "--timeout",
+            str(timeout or args.timeout),
+            "--state-dir",
+            str(state),
+            "--artifacts",
+            str(args.artifacts.resolve()),
+            "--validator-image",
+            args.validator_image,
+            "--tools-image",
+            args.tools_image,
+            *options,
+        ]
+
+    def command(
+        run: str,
+        *options: str,
+        fail: bool = False,
+        timeout: int | None = None,
+        diagnostic: str | None = None,
+    ) -> str:
+        result = subprocess.run(
+            invocation(run, *options, timeout=timeout), text=True, capture_output=True
+        )
+        if result.stderr:
+            print(result.stderr, end="", file=sys.stderr)
+        if diagnostic and diagnostic not in result.stderr:
+            raise RuntimeError(f"{run} did not report {diagnostic!r}")
+        if (result.returncode != 0) != fail:
+            raise RuntimeError(f"{run} {options} exited with {result.returncode}")
+        return result.stdout
+
+    def check_receipts(status: dict[str, Any], *transactions: dict[str, Any]) -> None:
+        for name, node in status["nodes"].items():
+            for transaction in transactions:
+                receipt = rpc(
+                    node["rpc_url"],
+                    "eth_getTransactionReceipt",
+                    transaction["transaction_hash"],
+                )
+                if (
+                    not receipt
+                    or receipt["status"] != "0x1"
+                    or receipt["blockHash"] != transaction["block_hash"]
+                ):
+                    raise RuntimeError(
+                        f"{name} did not return the expected finalized receipt"
+                    )
+
+    runs = [prefix] if args.profile == "demo" else [prefix, f"{prefix}-peer"]
+    stopped = set()
+    collected = set()
+    try:
+        with ThreadPoolExecutor(max_workers=len(runs)) as workers:
+            first = list(
+                workers.map(
+                    lambda run: json.loads(
+                        command(run, "up", "--profile", args.profile)
+                    ),
+                    runs,
+                )
+            )
+        original = first[0]
+        transfer = original["readiness_transfer"]
+        balance = rpc(
+            original["host_rpc_url"], "eth_getBalance", transfer["recipient"], "latest"
+        )
+        if int(balance, 16) != transfer["balance_after"]:
+            raise RuntimeError("Published endpoint did not show the demo balance")
+        if len(runs) == 2:
+            if (
+                original["network"] == first[1]["network"]
+                or original["host_rpc_url"] == first[1]["host_rpc_url"]
+            ):
+                raise RuntimeError("The runs share a network or published endpoint")
+            with ThreadPoolExecutor(max_workers=2) as workers:
+                restarted = list(
+                    workers.map(
+                        lambda run: json.loads(
+                            command(run, "restart", "consensus-node-0")
+                        ),
+                        runs,
+                    )
+                )
+            for before, after in zip(first, restarted, strict=True):
+                check_receipts(
+                    after, before["readiness_transfer"], after["readiness_transfer"]
+                )
+            command(
+                prefix, "up", "--profile", "demo", fail=True, diagnostic="validator set"
+            )
+            command(prefix, "run", "load", "--rates", "1", "--duration", "3")
+            command(prefix, "run", "stress", "--rates", "1,2", "--duration", "3")
+            failure = json.loads(
+                command(
+                    prefix,
+                    "run",
+                    "load",
+                    "--rates",
+                    "1",
+                    "--duration",
+                    "2",
+                    "--min-finalized-tps",
+                    "10000",
+                    fail=True,
+                )
+            )
+            if failure["passed"] or not any(
+                "min_finalized_tps" in stage["failures"] for stage in failure["results"]
+            ):
+                raise RuntimeError("Load failure did not identify the TPS threshold")
+            command(runs[1], "stop")
+            second_state = Path(first[1]["state_path"])
+            genesis = second_state / "rpc-node-0/genesis.json"
+            contents = genesis.read_bytes()
+            try:
+                genesis.write_bytes(contents + b"\n")
+                command(runs[1], "up", fail=True, diagnostic="Genesis changed")
+            finally:
+                genesis.write_bytes(contents)
+            config = second_state / "rpc-node-0/config.toml"
+            contents = config.read_bytes()
+            try:
+                config.write_text("invalid toml [")
+                command(
+                    runs[1],
+                    "up",
+                    fail=True,
+                    timeout=8,
+                    diagnostic="RPC readiness failed",
+                )
+                failure_log = Path(first[1]["artifact_path"]) / "nodes.log"
+                failure_logs = failure_log.read_bytes()
+                if b"invalid toml" not in failure_logs and b"TOML" not in failure_logs:
+                    raise RuntimeError(
+                        "Failed startup logs did not identify the TOML error"
+                    )
+                failure_log.with_name("failed-startup.log").write_bytes(failure_logs)
+            finally:
+                config.write_bytes(contents)
+            command(runs[1], "collect")
+            collected.add(runs[1])
+            command(runs[1], "down")
+            stopped.add(runs[1])
+            check_receipts(json.loads(command(prefix, "status")), transfer)
+        command(prefix, "stop")
+        resumed = json.loads(command(prefix, "up"))
+        check_receipts(resumed, transfer, resumed["readiness_transfer"])
+    finally:
+        active_error = sys.exc_info()[0] is not None
+        cleanup_errors = []
+        for run in runs:
+            if run in stopped:
+                continue
+            actions = ("down",) if run in collected else ("collect", "down")
+            for action in actions:
+                try:
+                    command(run, action)
+                except RuntimeError as error:
+                    cleanup_errors.append(str(error))
+        if not active_error and not cleanup_errors:
+            for run in runs:
+                try:
+                    command(run, "down", "--reset")
+                except RuntimeError as error:
+                    cleanup_errors.append(str(error))
+        if active_error or cleanup_errors:
+            for run in runs:
+                for path in state.glob(f"rustaxa-{run}-??????????"):
+                    if (path / "run.json").is_file():
+                        print(f"Retained state: {path}", file=sys.stderr)
+                        print(
+                            f"Resume: {shlex.join(invocation(run, 'up'))}",
+                            file=sys.stderr,
+                        )
+        if cleanup_errors:
+            message = "\n".join(cleanup_errors)
+            if not active_error:
+                raise RuntimeError(message)
+            print(message, file=sys.stderr)
+
+    print(
+        json.dumps(
+            {
+                "runs": runs,
+                "result": "passed",
+                "artifacts": [item["artifact_path"] for item in first],
+            }
+        )
+    )
+
+
+if __name__ == "__main__":
+    main()

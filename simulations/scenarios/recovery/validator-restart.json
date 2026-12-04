@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "purpose": "On a five-validator network, restart one validator and verify that it agrees with the network on the original finalized transfer.",
+  "profile": "integration",
+  "driver": "validator-restart",
+  "parameters": {
+    "offline_seconds": 2
+  },
+  "expect": {}
+}

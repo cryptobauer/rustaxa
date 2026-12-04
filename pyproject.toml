@@ -4,8 +4,11 @@ extend-include = [
     "scripts/check-release-hardening",
     "scripts/check-staged-file-size",
     "scripts/local-net/check-sim",
+    "simulations/check-sim",
     "scripts/local-net/local-net",
+    "simulations/local-net",
     "scripts/local-net/sim",
+    "simulations/sim",
 ]
 extend-exclude = ["vendor", "third_party", "target"]
 
@@ -19,9 +22,9 @@ files = [
     ".",
     "scripts/check-release-hardening",
     "scripts/check-staged-file-size",
-    "scripts/local-net/check-sim",
-    "scripts/local-net/local-net",
-    "scripts/local-net/sim",
+    "simulations/check-sim",
+    "simulations/local-net",
+    "simulations/sim",
 ]
 exclude = '(^|/)(vendor|third_party|target)/'
 python_version = "3.10"
@@ -31,3 +34,7 @@ disallow_any_generics = true
 warn_unused_ignores = true
 warn_redundant_casts = true
 warn_return_any = true
+
+[tool.pytest.ini_options]
+# The simulator uses Web3 as a client and does not use its Ethereum testing plugin.
+addopts = "-p no:pytest_ethereum"

@@ -11,7 +11,7 @@ target/release/rustaxad --version
 | --- | --- |
 | Install build tools and build either executable | [Build and test](docs/building.md) |
 | Start one node, query its finalized height, or reopen its stores | [Operator quickstart](docs/quickstart_guide.md) |
-| Start several nodes on a private chain with a funded faucet | [Local development network](scripts/local-net/README.md) |
+| Start several nodes on a private chain with a funded faucet | [Local development network](simulations/README.md) |
 | Call the node or subscribe to events | [JSON-RPC and WebSocket](docs/RPC.md) |
 | Check contract and transaction behavior | [EVM compatibility](docs/evm_incompatibilities.md) |
 | Understand finalization and validator rewards | PBFT paper ([PDF](https://github.com/Taraxa-project/taraxa-node/blob/a0e85fe31eb03573cd92c165a5f81035cec9907e/doc/pbft/pbft.pdf), [LaTeX](https://github.com/Taraxa-project/taraxa-node/blob/a0e85fe31eb03573cd92c165a5f81035cec9907e/doc/pbft/latex/pbft.tex)) · [Reward distribution](docs/rewards_distribution.md) |

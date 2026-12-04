@@ -8,27 +8,32 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from argparse import Namespace
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager, redirect_stderr, redirect_stdout
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from importlib.machinery import SourceFileLoader
-from importlib.util import module_from_spec, spec_from_loader
 from pathlib import Path
 from threading import Thread
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import patch
 
-import sim_workload as workload
 from eth_account import Account
 from eth_account._utils.legacy_transactions import Transaction
 from web3 import Web3
 
-HERE = Path(__file__).resolve().parent
-spec = spec_from_loader("sim_cli", SourceFileLoader("sim_cli", str(HERE / "sim")))
-assert spec is not None and spec.loader is not None
-sim = module_from_spec(spec)
-spec.loader.exec_module(sim)
+from simulations.framework import lifecycle as sim
+from simulations.workloads import sim_workload as workload
+
+HERE = Path(__file__).resolve().parents[1]
+
+
+def replace_method(
+    test: unittest.TestCase, instance: sim.Simulation, name: str, method: object
+) -> None:
+    replacement = patch.object(instance, name, method)
+    replacement.start()
+    test.addCleanup(replacement.stop)
 
 
 class PathTests(unittest.TestCase):
@@ -56,7 +61,7 @@ class PathTests(unittest.TestCase):
                 state_root = root / "state"
                 artifacts_root = root / "new-artifacts"
                 instance = sim.Simulation(
-                    SimpleNamespace(
+                    Namespace(
                         engine="docker",
                         state_dir=state_root,
                         artifacts=artifacts_root,
@@ -145,7 +150,7 @@ class PathTests(unittest.TestCase):
                     root = Path(temporary)
                     state_root = root / "state"
                     artifacts_root = root / "evidence"
-                    args = SimpleNamespace(
+                    args = Namespace(
                         engine="docker",
                         state_dir=state_root,
                         artifacts=artifacts_root,
@@ -194,7 +199,7 @@ class PathTests(unittest.TestCase):
     def test_disjoint_collected_evidence_survives_reset(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            args = SimpleNamespace(
+            args = Namespace(
                 engine="docker",
                 state_dir=root / "state",
                 artifacts=root / "evidence",
@@ -216,9 +221,17 @@ class PathTests(unittest.TestCase):
             )
             instance.manifest.write_text(json.dumps(metadata | {"engine": "docker"}))
             instance.compose_file.write_text("{}")
-            instance.compose = lambda *a, **kw: SimpleNamespace(stdout="node log")
-            instance.command = lambda *a, **kw: SimpleNamespace(stdout="")
-            instance.engine_info = instance.status = instance.resource_sample = dict
+            replace_method(
+                self,
+                instance,
+                "compose",
+                lambda *a, **kw: SimpleNamespace(stdout="node log"),
+            )
+            replace_method(
+                self, instance, "command", lambda *a, **kw: SimpleNamespace(stdout="")
+            )
+            for method in ("engine_info", "status", "resource_sample"):
+                replace_method(self, instance, method, dict)
             with redirect_stdout(io.StringIO()):
                 self.assertEqual(instance.main(), 0)
             evidence = {
@@ -242,7 +255,7 @@ class ReadinessTests(unittest.TestCase):
     def check_final_health(self, action: str, final_probe: str) -> None:
         with tempfile.TemporaryDirectory() as root:
             path = Path(root)
-            args = SimpleNamespace(
+            args = Namespace(
                 engine="docker",
                 state_dir=path / "state",
                 artifacts=path / "evidence",
@@ -255,14 +268,23 @@ class ReadinessTests(unittest.TestCase):
             instance.state.mkdir(parents=True)
             instance.manifest.touch()
             instance.metadata["nodes"] = [args.node]
-            instance.load = instance.check_state = instance.engine_info = lambda: None
-            instance.compose = lambda *a, **kw: SimpleNamespace(
-                stdout="node diagnostics"
+            for method in ("load", "check_state", "engine_info"):
+                replace_method(self, instance, method, lambda: None)
+            replace_method(
+                self,
+                instance,
+                "compose",
+                lambda *a, **kw: SimpleNamespace(stdout="node diagnostics"),
             )
             transfer = {"transaction_hash": "0x123"}
-            instance.workload = lambda *a, **kw: SimpleNamespace(
-                stdout=json.dumps(transfer),
-                returncode=0,
+            replace_method(
+                self,
+                instance,
+                "workload",
+                lambda *a, **kw: SimpleNamespace(
+                    stdout=json.dumps(transfer),
+                    returncode=0,
+                ),
             )
             clock = [0]
             deadlines = []
@@ -280,8 +302,13 @@ class ReadinessTests(unittest.TestCase):
                     "sample": len(deadlines),
                 }
 
-            instance.status = snapshot
-            instance.check_receipt = lambda _, deadline: self.assertEqual(deadline, 2)
+            replace_method(self, instance, "status", snapshot)
+            replace_method(
+                self,
+                instance,
+                "check_receipt",
+                lambda _, deadline: self.assertEqual(deadline, 2),
+            )
             stdout, stderr = io.StringIO(), io.StringIO()
             with (
                 patch.object(sim, "Simulation", return_value=instance),
@@ -433,7 +460,7 @@ class NonceTests(unittest.TestCase):
                 result = subprocess.run(
                     [
                         sys.executable,
-                        str(HERE / "sim_workload.py"),
+                        str(HERE / "workloads" / "sim_workload.py"),
                         "load",
                         "--rpc",
                         url,
@@ -508,7 +535,7 @@ class NonceTests(unittest.TestCase):
                     result = subprocess.run(
                         [
                             sys.executable,
-                            str(HERE / "sim_workload.py"),
+                            str(HERE / "workloads" / "sim_workload.py"),
                             "load",
                             "--rpc",
                             url,
