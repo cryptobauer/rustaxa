@@ -64,7 +64,7 @@ impl PbftService {
         period: u64,
         hash: H256,
         block_rlp: &[u8],
-    ) -> Result<()> {
+    ) -> Result<bool> {
         let entry = self
             .proposed_block(period, hash)
             .context("PRODUCTION_CERTIFIED_PROPOSAL_MISSING")?;
@@ -73,12 +73,20 @@ impl PbftService {
             "PRODUCTION_CERTIFIED_PROPOSAL_CHANGED"
         );
         let plan = self.validate_retained_proposal(final_chain, dag, &entry)?;
+        use crate::pbft::manager::PbftManagerBlockValidationStatus as Status;
+        // Reward selection rejects when referenced votes are missing from the local index.
+        if matches!(
+            plan.status,
+            Status::DagOrderMissing | Status::RewardVotesInvalid
+        ) {
+            return Ok(false);
+        }
         ensure!(
             plan.action == crate::pbft::manager::PbftManagerBlockValidationAction::Accept,
             "PRODUCTION_CERTIFIED_PROPOSAL_NOT_QUALIFIED: {}",
             plan.error_code
         );
-        Ok(())
+        Ok(true)
     }
 
     pub(crate) fn validate_retained_proposal(

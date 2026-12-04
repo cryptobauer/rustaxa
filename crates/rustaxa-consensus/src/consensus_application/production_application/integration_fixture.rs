@@ -95,6 +95,38 @@ impl BoundConsensusApplication {
             .integration_retain_certificate_input(weighted.vote_rlp)
     }
 
+    /// Exercises the live proposal proof checks in both vote scopes.
+    pub fn integration_check_proposal_vote(
+        &self,
+        proof: &CheckedProposalExecution,
+        block_rlp: &[u8],
+        period: u64,
+    ) -> Result<(bool, bool)> {
+        let source = &self.source;
+        let services = crate::consensus_application_runtime::ConsensusRuntimeServices {
+            pbft: &self.core.pbft,
+            dag: &self.core.dag_transaction,
+            final_chain: &self.core.final_chain,
+        };
+        let sign = source.check_proposal_vote(
+            proof,
+            &ApplicationOperationScope::Read(source.read()?),
+            block_rlp,
+            period,
+            false,
+            &services,
+        )?;
+        let admit = source.check_proposal_vote(
+            proof,
+            &ApplicationOperationScope::Mutation(source, source.mutation()?),
+            block_rlp,
+            period,
+            true,
+            &services,
+        )?;
+        Ok((sign, admit))
+    }
+
     pub fn integration_certificate_input_snapshot(
         &self,
     ) -> Result<crate::pbft_vote_runtime::VerifiedVotesStateSnapshot> {

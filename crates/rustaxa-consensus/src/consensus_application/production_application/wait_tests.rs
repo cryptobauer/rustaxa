@@ -426,3 +426,95 @@ fn handoff_verifies_the_prior_root_and_both_final_chain_hash_indexes() -> Result
     );
     Ok(())
 }
+
+#[test]
+fn persisted_vote_egress_survives_unrelated_storage_writes() -> Result<()> {
+    use crate::consensus_application_runtime::GossipVoteRequest;
+
+    let fixture = fixture()?;
+    let source = &fixture.application.source;
+    let vote = GossipVoteRequest {
+        effect_id: ConsensusEffectId {
+            generation: 1,
+            sequence: 12,
+        },
+        vote_rlp: vec![1, 2, 3],
+        proposed_block_rlp: vec![4, 5, 6],
+        rebroadcast: false,
+    };
+    let vote_packet = ProposalEgressPacket::Vote(
+        vote.clone(),
+        Some(crate::pbft_service::VoteHandoffSource::New),
+    );
+    let mut batch = {
+        let scope = ApplicationOperationScope::Mutation(source, source.mutation()?);
+        scope.bind_admitted_vote_egress(vec![vote_packet.clone()])?
+    };
+    let request = NetworkEgressPrepareRequest {
+        family: NETWORK_EGRESS_FAMILY_PBFT_VOTE,
+        transport_lane: 6,
+        source_payload_id: vote.effect_id.sequence,
+        source_peer_id: [0; 64],
+        rebroadcast: false,
+        object_hash: [0; 32],
+        payload_bytes: vote.vote_rlp,
+        related_payload_bytes: vote.proposed_block_rlp,
+    };
+    let unrelated_write = || -> Result<()> {
+        let _operation = source.mutation()?;
+        write_status(&fixture.storage, b"unrelated-vote-egress-write", b"present")
+    };
+    unrelated_write()?;
+    let generation = batch.generation();
+    assert!(
+        source
+            .begin_proposal_egress(generation, vote_packet)?
+            .is_none()
+    );
+    let NextProposalEgress::Send(_, lease) = batch.next(source, generation)? else {
+        bail!("the admitted vote must open after an unrelated write");
+    };
+    unrelated_write()?;
+    {
+        let _operation = source.mutation()?;
+        let mut changed = request.clone();
+        changed.related_payload_bytes.push(7);
+        assert!(
+            source
+                .authorize_proposal_egress_preparation(&changed)
+                .is_err()
+        );
+        source.authorize_proposal_egress_preparation(&request)?;
+        source.note_proposal_egress_preparation(43, request.transport_lane)?;
+    }
+    unrelated_write()?;
+    {
+        let _operation = source.mutation()?;
+        assert!(source.authorize_proposal_egress_plan(44).is_err());
+        source.authorize_proposal_egress_plan(43)?;
+        source.note_proposal_egress_plan()?;
+    }
+    unrelated_write()?;
+    let operation = source.mutation()?;
+    let generation = operation.generation();
+    assert_eq!(
+        source.authorize_proposal_egress_drain(6, request.source_payload_id, true),
+        Some(true)
+    );
+    source.note_proposal_egress_drain(
+        generation,
+        6,
+        request.source_payload_id,
+        true,
+        &NetworkEffectBatch {
+            status: NETWORK_EFFECT_BATCH_STATUS_OK,
+            effects: vec![],
+            more_available: false,
+            error_code: String::new(),
+        },
+    );
+    let completion = lease.finish()?;
+    assert!(completion.complete);
+    assert_eq!(completion.generation, generation);
+    Ok(())
+}

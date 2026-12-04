@@ -26,7 +26,7 @@ use rustaxa_types::concrete_state::{ConcreteRead, ConcreteStateIdentity};
 use crate::period_kernel::{PeriodState, PeriodTransactionOutput, settlement_delta};
 use crate::result_codec::gas_used;
 
-use super::{TransactionPhase, run_transaction_phase};
+use super::{TransactionEffects, TransactionPhase, run_transaction_phase};
 
 /// Unpublished output from a real application owner. Drop discards all effects.
 pub struct PreparedProductionTransition {
@@ -165,7 +165,8 @@ pub(crate) fn execute(
     timing: Option<&mut Option<Duration>>,
 ) -> Result<PreparedProductionTransition> {
     let started = Instant::now();
-    let phase = run_transaction_phase(&mut context, concrete, session)?;
+    let phase =
+        run_transaction_phase(&mut context, concrete, session, TransactionEffects::Collect)?;
     finish_period(context, phase, started, timing)
 }
 

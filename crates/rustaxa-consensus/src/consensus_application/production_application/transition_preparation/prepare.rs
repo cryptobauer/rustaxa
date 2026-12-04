@@ -17,7 +17,7 @@ impl BoundConsensusApplication {
         self.with_transition_inputs(block_rlp, None, None, operation)
     }
 
-    /// Checks a signed proposal without crossing a change in owner generation.
+    /// Checks a signed proposal under one protected storage read.
     pub fn with_proposal_transition_preparation(
         &self,
         authority: &ProductionOwnerPublicationAuthority,
@@ -33,9 +33,14 @@ impl BoundConsensusApplication {
             block_rlp,
             None,
             Some(owner_generation),
-            |context, concrete, native| {
+            |mut context, concrete, native| {
                 authority.validate(self)?;
                 let request = Arc::new(context.request().clone());
+                let inputs = context
+                    .proposal_inputs
+                    .take()
+                    .context("PRODUCTION_PROPOSAL_INPUT_PROOF_MISSING")?;
+                let observation = context.observation.clone();
                 let report = operation(context, concrete, native)?;
                 let proof = ValidatedPbftExecution::from_report(request, report.clone())?;
                 Ok(match report {
@@ -46,6 +51,10 @@ impl BoundConsensusApplication {
                     PbftExecutionValidation::Valid { .. } => {
                         ProposalExecutionCheck::Checked(CheckedProposalExecution {
                             issuer: Arc::clone(&self.source.identity),
+                            sources: Box::new(ProposalExecutionSources {
+                                inputs,
+                                observation,
+                            }),
                             execution: proof
                                 .context("PRODUCTION_PROPOSAL_EXECUTION_PROOF_MISSING")?,
                         })
@@ -163,13 +172,15 @@ impl BoundConsensusApplication {
             }
             let candidate =
                 rustaxa_types::pbft::PbftBlockLink::try_from(SignedPbftBlockRlp::new(block_rlp))?;
-            self.core.pbft.qualify_retained_certified_proposal(
+            if !self.core.pbft.qualify_retained_certified_proposal(
                 &self.core.final_chain,
                 &self.core.dag_transaction,
                 selection.period,
                 candidate.block_hash,
                 block_rlp,
-            )?;
+            )? {
+                return Err(ScheduledCertificateStale.into());
+            }
         }
         let synced = match certified_round {
             Some(CertificateInput::Synced(selection)) => {
@@ -343,6 +354,7 @@ impl BoundConsensusApplication {
                     ApplicationTransitionContext {
                         application: self,
                         request,
+                        proposal_inputs: proposal_generation.map(|_| inputs.clone()),
                         observation: observation.clone(),
                         reward_votes: rewards,
                         blocks_per_year,

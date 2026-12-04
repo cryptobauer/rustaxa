@@ -87,6 +87,21 @@ impl ApplicationConcreteState {
             scope.matches_owner(&self.owner.key),
             "APPLICATION_CONCRETE_FOREIGN_READ_SCOPE"
         );
+        self.observe_lifecycle()
+    }
+
+    pub fn observation_in_mutation(
+        &self,
+        scope: &ApplicationMutationScope<'_>,
+    ) -> Result<ConcreteLifecycleObservation> {
+        ensure!(
+            std::ptr::eq(scope.owner_key, &self.owner.key),
+            "APPLICATION_CONCRETE_FOREIGN_MUTATION_SCOPE"
+        );
+        self.observe_lifecycle()
+    }
+
+    fn observe_lifecycle(&self) -> Result<ConcreteLifecycleObservation> {
         Ok(self
             .lifecycle
             .lock()

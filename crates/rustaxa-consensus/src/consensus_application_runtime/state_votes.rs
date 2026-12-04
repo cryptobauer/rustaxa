@@ -117,6 +117,7 @@ impl ConsensusApplicationRuntime {
                 generation,
                 action_generation,
                 &manager,
+                request,
                 task,
                 &services,
                 signer,
@@ -144,6 +145,7 @@ impl ConsensusApplicationRuntime {
         generation: u64,
         action_generation: u64,
         manager: &crate::pbft_manager::PbftManagerRuntimeSnapshot,
+        request: ConsensusStateActionRequest,
         task: &ConsensusStateVoteTask,
         services: &ConsensusRuntimeServices<'_>,
         signer: &S,
@@ -210,16 +212,30 @@ impl ConsensusApplicationRuntime {
                 Some(ProposalExecutionCheck::Checked(proof)) => Some(proof),
             }
         };
-        let current = |operation: &crate::consensus_application::production_application::ApplicationOperationScope<'_>, writing| {
-            if let Some(proof) = &proof {
-                source.check_proposal_vote(proof, operation, &task.proposed_block_rlp, task.period, writing)
+        let current = |operation: &ApplicationOperationScope<'_>, writing| {
+            let same_generation = if writing {
+                operation.follows(Some(action_generation))
             } else {
-                Ok(if writing {
-                    operation.follows(Some(action_generation))
-                } else {
-                    operation.generation()==Some(action_generation)
-                })
+                operation.generation() == Some(action_generation)
+            };
+            let Some(proof) = &proof else {
+                return Ok(same_generation);
+            };
+            if !same_generation
+                && !compose_bound_state_vote(pbft, final_chain, services.dag, request)?
+                    .votes
+                    .contains(task)
+            {
+                return Ok(false);
             }
+            source.check_proposal_vote(
+                proof,
+                operation,
+                &task.proposed_block_rlp,
+                task.period,
+                writing,
+                services,
+            )
         };
         let split_slots = task.vote_type == PbftVoteType::Next && !task.step.is_multiple_of(2);
         let (signed, conflicted) = {
@@ -312,7 +328,7 @@ impl ConsensusApplicationRuntime {
         if signed.is_empty() && (conflicted || task.commit == ConsensusStateVoteCommit::None) {
             return Ok(Some(action_generation));
         }
-        let (admitted_generation, egress) = {
+        let egress = {
             let operation = self.composition.mutation()?;
             if pbft.manager_snapshot() != *manager || !current(&operation, true)? {
                 return Ok(None);
@@ -350,13 +366,9 @@ impl ConsensusApplicationRuntime {
                     Some(source),
                 ));
             }
-            let admitted_generation = operation
-                .generation()
-                .context("PRODUCTION_BOUND_VOTE_GENERATION_MISSING")?;
-            (admitted_generation, egress)
+            operation.bind_admitted_vote_egress(egress)?
         };
-        let sent =
-            self.send_persisted_proposal(admitted_generation, egress, pbft, transport, false)?;
+        let sent = self.send_proposal_egress(egress, pbft, transport, false)?;
         let current_generation = match sent {
             OwnedVoteTransport::Completed(generation) => generation,
             OwnedVoteTransport::Stale | OwnedVoteTransport::Incomplete => return Ok(None),
@@ -374,8 +386,23 @@ impl ConsensusApplicationRuntime {
 
     pub(super) fn send_persisted_proposal<T: ConsensusTransportPort>(
         &self,
-        mut generation: u64,
+        generation: u64,
         packets: Vec<ProposalEgressPacket>,
+        pbft: &PbftService,
+        transport: &T,
+        require_delivery: bool,
+    ) -> Result<OwnedVoteTransport> {
+        self.send_proposal_egress(
+            ProposalEgressBatch::from_generation(generation, packets),
+            pbft,
+            transport,
+            require_delivery,
+        )
+    }
+
+    pub(super) fn send_proposal_egress<T: ConsensusTransportPort>(
+        &self,
+        mut batch: ProposalEgressBatch,
         pbft: &PbftService,
         transport: &T,
         require_delivery: bool,
@@ -383,11 +410,16 @@ impl ConsensusApplicationRuntime {
         let ApplicationComposition::Production(source) = &self.composition else {
             bail!("PRODUCTION_PROPOSAL_OWNER_MISSING");
         };
-        for packet in packets {
-            let request_id = packet.effect_id();
-            let Some(lease) = source.begin_proposal_egress(generation, packet.clone())? else {
-                return Ok(OwnedVoteTransport::Stale);
+        let mut generation = batch.generation();
+        loop {
+            let (packet, lease) = match batch.next(source, generation)? {
+                NextProposalEgress::Exhausted => {
+                    return Ok(OwnedVoteTransport::Completed(generation));
+                }
+                NextProposalEgress::Stale => return Ok(OwnedVoteTransport::Stale),
+                NextProposalEgress::Send(packet, lease) => (packet, lease),
             };
+            let request_id = packet.effect_id();
             let is_rewards = matches!(packet, ProposalEgressPacket::VoteBundle(_));
             let report = packet.send(transport, pbft);
             let completion = lease.finish()?;
@@ -402,9 +434,6 @@ impl ConsensusApplicationRuntime {
             }
             let report = report?;
             self.validate_report_in_scope(request_id, report.effect_id)?;
-            if completion.stale {
-                return Ok(OwnedVoteTransport::Stale);
-            }
             if require_delivery && !report.succeeded {
                 return Ok(OwnedVoteTransport::Incomplete);
             }
@@ -429,6 +458,5 @@ impl ConsensusApplicationRuntime {
             }
             generation = completion.generation;
         }
-        Ok(OwnedVoteTransport::Completed(generation))
     }
 }

@@ -17,7 +17,7 @@ use crate::{
     TransactionPoolStatus,
 };
 pub use certified_publication::ProductionOwnerPublicationAuthority;
-pub(crate) use proposal_egress::ProposalEgressPacket;
+pub(crate) use proposal_egress::{NextProposalEgress, ProposalEgressBatch, ProposalEgressPacket};
 use rustaxa_pbft_voting::PbftVoteType;
 use rustaxa_storage::application_control::{
     ApplicationConcreteState, ApplicationMutationScope, ApplicationOwner, ApplicationReadScope,

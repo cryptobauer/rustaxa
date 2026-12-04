@@ -79,6 +79,7 @@ impl ConsensusApplicationRuntime {
                         &candidate.block_rlp,
                         candidate.task.period,
                         true,
+                        services,
                     )?;
                 }
                 if !current {
@@ -225,17 +226,9 @@ impl ConsensusApplicationRuntime {
                 }
             }
             if let Some(write) = owner_write {
-                let owner_generation = write
-                    .generation()
-                    .context("PRODUCTION_PROPOSAL_EGRESS_GENERATION_MISSING")?;
+                let egress = write.bind_admitted_vote_egress(production_egress)?;
                 drop(write);
-                self.send_persisted_proposal(
-                    owner_generation,
-                    production_egress,
-                    pbft,
-                    transport,
-                    false,
-                )?;
+                self.send_proposal_egress(egress, pbft, transport, false)?;
             }
         }
 

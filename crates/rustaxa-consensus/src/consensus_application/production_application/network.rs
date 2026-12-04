@@ -13,7 +13,6 @@ impl BoundConsensusApplication {
     ) -> Result<NetworkEffectBatch> {
         let action = self.source.mutation()?;
         let batch = match self.source.authorize_proposal_egress_drain(
-            action.generation(),
             transport_lane,
             source_payload_id,
             source_scoped,
@@ -51,11 +50,10 @@ impl BoundConsensusApplication {
         &self,
         results: Vec<NetworkEffectResult>,
     ) -> Result<NetworkEffectAck> {
-        let action = self.source.mutation()?;
+        let _action = self.source.mutation()?;
         let ids: Vec<_> = results.iter().map(|result| result.effect_id).collect();
         let ack = self.core.network_api.report_effect_results(results)?;
-        self.source
-            .note_proposal_egress_acknowledgement(action.generation(), &ids, &ack);
+        self.source.note_proposal_egress_acknowledgement(&ids, &ack);
         Ok(ack)
     }
     #[doc(hidden)]
@@ -282,12 +280,12 @@ impl BoundConsensusApplication {
         &self,
         request: NetworkEgressPrepareRequest,
     ) -> Result<NetworkEgressPreparation> {
-        let action = self.source.mutation()?;
+        let _action = self.source.mutation()?;
         if !proposal_egress::requires_proposal_egress_lease(&request) {
             return self.core.network_api.prepare_egress(request);
         }
         self.source
-            .authorize_proposal_egress_preparation(action.generation(), &request)?;
+            .authorize_proposal_egress_preparation(&request)?;
         let lane = request.transport_lane;
         self.core
             .pbft
@@ -295,7 +293,7 @@ impl BoundConsensusApplication {
             .check_proposal_egress_slot(lane, request.source_payload_id)?;
         let prepared = self.core.network_api.prepare_egress(request)?;
         self.source
-            .note_proposal_egress_preparation(action.generation(), prepared.token, lane)?;
+            .note_proposal_egress_preparation(prepared.token, lane)?;
         Ok(prepared)
     }
     #[doc(hidden)]
@@ -303,7 +301,7 @@ impl BoundConsensusApplication {
         &self,
         request: NetworkEgressPlanRequest,
     ) -> Result<NetworkIngressDecision> {
-        let action = self.source.mutation()?;
+        let _action = self.source.mutation()?;
         if !self
             .core
             .pbft
@@ -312,14 +310,13 @@ impl BoundConsensusApplication {
         {
             return self.core.network_api.plan_egress(request);
         }
-        self.source
-            .authorize_proposal_egress_plan(action.generation(), request.token)?;
+        self.source.authorize_proposal_egress_plan(request.token)?;
         let result = self
             .core
             .pbft
             .network_service()
             .plan_proposal_egress(request)?;
-        self.source.note_proposal_egress_plan(action.generation())?;
+        self.source.note_proposal_egress_plan()?;
         Ok(result)
     }
     #[doc(hidden)]

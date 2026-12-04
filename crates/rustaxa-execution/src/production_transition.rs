@@ -35,11 +35,18 @@ pub(crate) use prepared::execute;
 pub use prepared::{PreparedProductionTransition, PreparedVerifiedProductionTransition};
 use prepared::{project_native_invocation, transaction_result_fields};
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TransactionEffects {
+    Collect,
+    Omit,
+}
+
 struct ProductionState<'a> {
     builder: ConcreteTransitionBuilder<'a>,
     touched: BTreeSet<[u8; 20]>,
     catalog: BTreeSet<ConcreteStorageSlot>,
     effects: Vec<FinalChainConcreteTransactionEffect>,
+    transaction_effects: TransactionEffects,
 }
 impl PeriodState for ProductionState<'_> {
     type View<'a>
@@ -77,6 +84,9 @@ impl PeriodState for ProductionState<'_> {
         true
     }
     fn transaction_completed(&mut self, output: &PeriodTransactionOutput) -> Result<()> {
+        if self.transaction_effects == TransactionEffects::Omit {
+            return Ok(());
+        }
         let result = transaction_result_fields(&output.transaction, &output.result);
         self.effects.push(FinalChainConcreteTransactionEffect {
             index: self.effects.len() as u64,
@@ -252,6 +262,7 @@ fn run_transaction_phase<'store>(
     context: &mut ApplicationTransitionContext<'_>,
     concrete: ConcreteTransitionBuilder<'store>,
     session: FinalChainPreparedNativeSession,
+    transaction_effects: TransactionEffects,
 ) -> Result<TransactionPhase<'store>> {
     let system_transactions = bridge_system_transactions(context)?;
     let observation = context.concrete_observation();
@@ -263,6 +274,7 @@ fn run_transaction_phase<'store>(
         touched: BTreeSet::new(),
         catalog: catalog.into_iter().collect(),
         effects: Vec::new(),
+        transaction_effects,
     };
     let request = context.request();
     let facts = request.context().facts();
@@ -351,18 +363,19 @@ pub(crate) fn check_candidate_transactions(
     };
     let started = std::time::Instant::now();
     let request_digest = context.request().digest();
-    let phase = match run_transaction_phase(&mut context, concrete, session) {
-        Ok(phase) => phase,
-        Err(error) => {
-            let bad = error.downcast::<ProductionTransitionHardError>()?;
-            return Ok(PbftExecutionValidation::Invalid {
-                request_digest,
-                transaction_position: bad.position,
-                native_sequence: bad.native_sequence,
-                cause: PbftExecutionHardError::MalformedNestedSlashingProof(bad.message),
-            });
-        }
-    };
+    let phase =
+        match run_transaction_phase(&mut context, concrete, session, TransactionEffects::Omit) {
+            Ok(phase) => phase,
+            Err(error) => {
+                let bad = error.downcast::<ProductionTransitionHardError>()?;
+                return Ok(PbftExecutionValidation::Invalid {
+                    request_digest,
+                    transaction_position: bad.position,
+                    native_sequence: bad.native_sequence,
+                    cause: PbftExecutionHardError::MalformedNestedSlashingProof(bad.message),
+                });
+            }
+        };
     let executed_transactions = u64::try_from(phase.transactions.len())?;
     let results_digest = result_digest(
         request_digest,
