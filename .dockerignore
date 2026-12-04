@@ -1,0 +1,14 @@
+**
+!.cargo/
+!Cargo.toml
+!Cargo.lock
+!rust-toolchain.toml
+!crates/
+!vendor/
+!scripts/
+scripts/*
+!scripts/local-net/
+
+**/target
+**/__pycache__
+**/local-net-data
