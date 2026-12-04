@@ -51,24 +51,15 @@ impl Worker {
             self.observe_packet_outcome(PacketOutcome::DomainIgnored);
             return Ok(());
         };
-        let (current_period, current_round, current_step) = if matches!(
-            source.packet_type,
-            PacketType::VotePacket | PacketType::VotesBundlePacket
-        ) {
-            let local = self.query.consensus_live_status()?;
-            (local.period, local.round, local.step)
-        } else {
-            (0, 0, 0)
-        };
         let request = NetworkConsensusPacketRequest {
             transport_lane: source.capability_version,
             peer_id: source.peer.node.0.0,
             source_payload_id: source.packet_id,
             packet_rlp: payload,
             peer_pbft_chain_size: state.chain_size,
-            current_period,
-            current_round,
-            current_step,
+            current_period: 0,
+            current_round: 0,
+            current_step: 0,
             max_future_period_delta: self.vote_accepting_periods,
             max_future_round_delta: self.vote_accepting_rounds,
             max_future_step_delta: self.vote_accepting_steps,

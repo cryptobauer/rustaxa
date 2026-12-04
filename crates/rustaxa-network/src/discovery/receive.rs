@@ -91,7 +91,9 @@ impl Discovery {
                     observed: source,
                     advertised,
                 };
-                if self.register_candidate(sender, route) || self.has_bond(sender, source, now) {
+                if self.register_candidate(sender, route, true)
+                    || self.has_bond(sender, source, now)
+                {
                     self.send(
                         source,
                         &Payload::Pong {
@@ -156,7 +158,7 @@ impl Discovery {
                 }
                 for peer in peers {
                     if !self.records.contains_key(&peer.node) && self.valid_peer(peer) {
-                        self.register_candidate(peer.node, peer.endpoint.into());
+                        self.register_candidate(peer.node, peer.endpoint.into(), false);
                     }
                 }
             }

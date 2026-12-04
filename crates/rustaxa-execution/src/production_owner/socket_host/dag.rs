@@ -1,6 +1,7 @@
 //! Runs native DAG packet decisions for exact transport sessions.
 
 mod admission_trace;
+mod egress;
 
 use admission_trace::dag_admission_trace;
 
@@ -23,42 +24,70 @@ use rustaxa_network::telemetry::PacketOutcome;
 
 const DAG_SYNC_LIMIT_SECONDS: u64 = 60;
 
+#[derive(Clone, Copy)]
+struct DagSyncStamp {
+    period: u64,
+    time: Instant,
+}
+
+impl DagSyncStamp {
+    fn now(period: u64) -> Self {
+        Self {
+            period,
+            time: Instant::now(),
+        }
+    }
+
+    fn cooldown_active(self) -> bool {
+        self.time.elapsed().as_secs() <= DAG_SYNC_LIMIT_SECONDS
+    }
+}
+
 /// DAG sync state belongs to one authenticated peer session.
 #[derive(Default)]
 pub(super) struct PeerDagState {
-    synced_at: Option<Instant>,
-    served_at: Option<Instant>,
+    synced: bool,
+    synced_at: Option<DagSyncStamp>,
+    period_cooldown: bool,
+    served_at: Option<DagSyncStamp>,
     pending_period: Option<u64>,
     repair_needed: bool,
 }
 
 impl PeerDagState {
-    /// Reports whether a DAG response has completed this session's sync.
-    pub(super) fn synced(&self) -> bool {
-        self.synced_at.is_some()
-    }
-
-    pub(super) fn needs_sync_on_status(&self) -> bool {
-        self.pending_period.is_none() && (!self.synced() || self.repair_due())
-    }
-
-    pub(super) fn repair_due(&self) -> bool {
-        self.repair_needed && self.sync_allowed()
-    }
-
-    /// Clears the synced flag before PBFT sync if DAG sync is allowed again.
-    pub(super) fn reset_synced(&mut self) {
-        if self.sync_allowed() {
-            self.synced_at = None;
+    pub(super) fn new(period_cooldown: bool) -> Self {
+        Self {
+            period_cooldown,
+            ..Self::default()
         }
     }
 
-    fn sync_allowed(&self) -> bool {
-        Self::delay_elapsed(self.synced_at)
+    /// Reports whether a DAG response has completed this session's sync.
+    pub(super) fn synced(&self) -> bool {
+        self.synced
     }
 
-    fn delay_elapsed(previous: Option<Instant>) -> bool {
-        previous.is_none_or(|previous| previous.elapsed().as_secs() > DAG_SYNC_LIMIT_SECONDS)
+    pub(super) fn needs_sync_on_status(&self, period: u64) -> bool {
+        self.pending_period.is_none()
+            && self.sync_allowed(period)
+            && (!self.synced() || self.repair_needed)
+    }
+
+    pub(super) fn repair_due(&self, period: u64) -> bool {
+        self.repair_needed && self.sync_allowed(period)
+    }
+
+    /// Clears the synced flag before PBFT sync if DAG sync is allowed again.
+    pub(super) fn reset_synced(&mut self, period: u64) {
+        if self.sync_allowed(period) {
+            self.synced = false;
+        }
+    }
+
+    fn sync_allowed(&self, period: u64) -> bool {
+        self.synced_at.is_none_or(|stamp| {
+            (self.period_cooldown && stamp.period < period) || !stamp.cooldown_active()
+        })
     }
 
     fn complete_request(&mut self, period: u64) {
@@ -70,7 +99,7 @@ impl PeerDagState {
 
 impl PeerState {
     /// Copies the compact facts needed by native PBFT and DAG peer selection.
-    pub(super) fn sync_candidate(&self) -> NetworkPbftSyncPeerCandidate {
+    pub(super) fn sync_candidate(&self, period: u64) -> NetworkPbftSyncPeerCandidate {
         NetworkPbftSyncPeerCandidate {
             peer_id: self.session.node.0.0,
             pbft_chain_size: self.chain_size,
@@ -79,7 +108,7 @@ impl PeerState {
             light_node_history: self.light_history,
             peer_dag_synced: self.dag.synced(),
             peer_dag_syncing: self.dag.pending_period.is_some(),
-            dag_sync_allowed: self.dag.sync_allowed(),
+            dag_sync_allowed: self.dag.sync_allowed(period),
         }
     }
 }
@@ -100,18 +129,19 @@ impl Worker {
             self.observe_packet_outcome(PacketOutcome::DomainIgnored);
             return Ok(());
         };
+        let local = self.query.consensus_live_status()?;
+        let period = local.finalized_chain_size;
         let context = NetworkDagBlockIngressContext {
             transport_lane: source.capability_version,
             peer_id: source.peer.node.0.0,
             source_payload_id: source.packet_id,
             rebroadcast: true,
             peer_dag_synced: state.dag.synced(),
-            dag_sync_allowed: state.dag.sync_allowed(),
+            dag_sync_allowed: state.dag.sync_allowed(period),
             transactions_dropped: self.query.transaction_pool_status()?.transactions_dropped,
             pending_dag_request: state.dag.pending_period.is_some(),
-            local_pbft_syncing: self.query.consensus_live_status()?.syncing_period != 0,
+            local_pbft_syncing: local.syncing_period != 0,
         };
-        let sync_on_cooldown = context.peer_dag_synced && !context.dag_sync_allowed;
         let admission_stage = self.start_packet_stage(
             "native_handler",
             "dag_admission",
@@ -176,10 +206,7 @@ impl Worker {
         if let Some(admission) = report.admission {
             if let Some(state) = self.current_dag_peer_mut(&source.peer) {
                 state.dag_level = state.dag_level.max(admission.block_level);
-                if admission.reject_code == DAG_VERIFY_REJECT_MISSING_TIP
-                    && report.rejection_action == NETWORK_DAG_REJECTION_ACTION_IGNORE
-                    && sync_on_cooldown
-                {
+                if admission.reject_code == DAG_VERIFY_REJECT_MISSING_TIP {
                     state.dag.repair_needed = true;
                 }
             }
@@ -203,7 +230,7 @@ impl Worker {
                 if report.rejection_action == NETWORK_DAG_REJECTION_ACTION_REQUEST_DAG_SYNC
                     && let Some(state) = self.current_dag_peer_mut(&source.peer)
                 {
-                    state.dag.reset_synced();
+                    state.dag.reset_synced(period);
                 }
                 self.request_pending_dag(&source.peer, source.packet_id)
             }
@@ -325,7 +352,8 @@ impl Worker {
                 for block in report.blocks {
                     state.dag_level = state.dag_level.max(block.block_level);
                 }
-                state.dag.synced_at = Some(Instant::now());
+                state.dag.synced = true;
+                state.dag.synced_at = Some(DagSyncStamp::now(report.response_period));
                 state.dag.repair_needed = false;
                 state.dag.complete_request(report.request_period);
                 tracing::debug!(target: "rustaxa::sync", event = "dag_sync_batch",
@@ -347,9 +375,14 @@ impl Worker {
                 transport_lane: source.capability_version,
                 peer_id: source.peer.node.0.0,
                 source_payload_id: source.packet_id,
-                request_allowed: PeerDagState::delay_elapsed(state.dag.served_at),
+                request_allowed: true,
             },
             payload,
+            state
+                .dag
+                .served_at
+                .filter(|stamp| stamp.cooldown_active())
+                .map(|stamp| stamp.period),
         )?;
         self.observe_native_decision(decision.status);
         self.drain_effects(
@@ -373,13 +406,18 @@ impl Worker {
             return Ok(());
         };
         let lane = state.lane;
+        let local = self.query.consensus_live_status()?;
+        if state.dag.pending_period.is_some() || !state.dag.sync_allowed(local.finalized_chain_size)
+        {
+            return Ok(());
+        }
         let decision = self.client.request_pending_dag_blocks(
             lane,
             source_id,
             NetworkPendingDagBlocksRequestFacts {
-                local_pbft_syncing_period: self.query.consensus_live_status()?.syncing_period,
+                local_pbft_syncing_period: local.syncing_period,
                 has_explicit_peer: true,
-                explicit_peer: state.sync_candidate(),
+                explicit_peer: state.sync_candidate(local.finalized_chain_size),
                 candidates: Vec::new(),
             },
         )?;
@@ -402,14 +440,18 @@ impl Worker {
         let Some(first) = states.first() else {
             return Ok(());
         };
+        let local = self.query.consensus_live_status()?;
         let decision = self.client.request_pending_dag_blocks(
             lane,
             source_id,
             NetworkPendingDagBlocksRequestFacts {
-                local_pbft_syncing_period: self.query.consensus_live_status()?.syncing_period,
+                local_pbft_syncing_period: local.syncing_period,
                 has_explicit_peer: false,
-                explicit_peer: first.sync_candidate(),
-                candidates: states.iter().map(|state| state.sync_candidate()).collect(),
+                explicit_peer: first.sync_candidate(local.finalized_chain_size),
+                candidates: states
+                    .iter()
+                    .map(|state| state.sync_candidate(local.finalized_chain_size))
+                    .collect(),
             },
         )?;
         let targets = states
@@ -417,62 +459,6 @@ impl Worker {
             .map(|state| (state.session.node, state.session.clone()))
             .collect();
         self.drain_effects(lane, decision.payload_id, &targets)
-    }
-
-    /// Sends the native sync effect and applies its session-local bookkeeping.
-    pub(super) fn send_dag_sync_effect(
-        &mut self,
-        peer: &PeerRef,
-        kind: PacketType,
-        effect: &NetworkEffect,
-    ) -> Result<()> {
-        ensure!(
-            effect.object_kind == NETWORK_OBJECT_KIND_DAG_SYNC_EGRESS_REQUEST,
-            "unexpected DAG sync object kind"
-        );
-        if !self.socket.is_live(peer) {
-            self.packet_observation
-                .expired_send(effect.source_payload_id, peer, kind);
-            anyhow::bail!("DAG sync target session expired");
-        }
-        let state = self
-            .peers
-            .get_mut(&peer.node)
-            .filter(|state| state.session == *peer && state.ready)
-            .context("DAG sync target session expired")?;
-        match kind {
-            PacketType::GetDagSyncPacket => {
-                ensure!(
-                    state.dag.pending_period.is_none(),
-                    "DAG sync already pending"
-                );
-                state.dag.pending_period = Some(effect.period);
-                let result = self.packet_observation.send(
-                    &mut self.socket,
-                    effect.source_payload_id,
-                    peer,
-                    kind,
-                    &effect.payload_bytes,
-                );
-                if result.is_err() {
-                    state.dag.complete_request(effect.period);
-                }
-                result
-            }
-            PacketType::DagSyncPacket => {
-                if effect.sync_start == effect.period {
-                    state.syncing = false;
-                    state.dag.served_at = Some(Instant::now());
-                }
-                self.send_packet_observed(
-                    effect.source_payload_id,
-                    peer,
-                    kind,
-                    &effect.payload_bytes,
-                )
-            }
-            _ => anyhow::bail!("unexpected DAG sync effect packet type"),
-        }
     }
 
     fn current_dag_peer(&self, peer: &PeerRef) -> Option<&PeerState> {

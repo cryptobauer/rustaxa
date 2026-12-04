@@ -88,20 +88,85 @@ impl FinalChain {
     ///
     /// Periods through the delegation delay commit to zero. Later periods
     /// commit to the delayed state root before Cornus and to the delayed
-    /// block hash from the Cornus activation period.
+    /// block hash from the Cornus activation period. Existing databases that
+    /// finalized the first delayed commitment with the legacy Rust rule keep
+    /// using block hashes, as proven by their local finalized history.
     pub fn pbft_final_chain_hash(&self, period: u64) -> Result<Option<[u8; 32]>, anyhow::Error> {
         if period <= self.dpos_delegation_delay {
             return Ok(Some([0; 32]));
         }
 
         let lookup_block = period - self.dpos_delegation_delay;
-        if !self.is_on_cornus(period.into()) {
-            let Some(raw) = self.storage.final_chain().block_header_raw(lookup_block)? else {
-                return Ok(None);
-            };
-            let header = StoredFinalChainBlockHeader::try_from(StoredBlockHeaderRlp::new(&raw))?;
-            return Ok(Some(header.state_root.into()));
+        if !self.is_on_cornus(period.into()) && self.local_delayed_commitment_rule()? != Some(true)
+        {
+            return self.delayed_state_root(lookup_block);
         }
+        self.delayed_block_hash(lookup_block)
+    }
+
+    /// Checks the legacy hash at the first pre-Cornus commitment in synced history.
+    /// The caller must still verify the certificate and commit the exact block.
+    pub(crate) fn matches_first_legacy_sync_commitment(
+        &self,
+        period: u64,
+        candidate: [u8; 32],
+    ) -> Result<bool> {
+        Ok(self.dpos_delegation_delay.checked_add(1) == Some(period)
+            && !self.is_on_cornus(period.into())
+            && self.last_block_number()? == self.dpos_delegation_delay
+            && self.delayed_block_hash(1)? == Some(candidate))
+    }
+
+    fn local_delayed_commitment_rule(&self) -> Result<Option<bool>> {
+        let Some(first) = self.dpos_delegation_delay.checked_add(1) else {
+            return Ok(None);
+        };
+        let head = self.last_block_number()?;
+        if head < first || self.is_on_cornus(first.into()) {
+            return Ok(None);
+        }
+        let first_rule = self.recorded_delayed_commitment_rule(first)?;
+        if first_rule.is_some() || head == first || self.is_on_cornus(head.into()) {
+            return Ok(first_rule);
+        }
+        self.recorded_delayed_commitment_rule(head)
+    }
+
+    fn recorded_delayed_commitment_rule(&self, period: u64) -> Result<Option<bool>> {
+        use rustaxa_types::codec::rlp::pbft::SignedPbftBlockRlp;
+        use rustaxa_types::pbft::PbftBlockLink;
+
+        let period_data = self.storage.period().data_raw(period)?;
+        if period_data.is_empty() {
+            return Ok(None);
+        }
+        let block = Rlp::new(&period_data).at(0)?;
+        let link = PbftBlockLink::try_from(SignedPbftBlockRlp::new(block.as_raw()))?;
+        ensure!(
+            link.period == period
+                && self.storage.period().by_pbft_hash(link.block_hash)? == Some(period),
+            "PBFT_DELAYED_COMMITMENT_HISTORY_MISMATCH"
+        );
+        let recorded: H256 = block.val_at(3)?;
+        let delayed = period - self.dpos_delegation_delay;
+        let state_root = self.delayed_state_root(delayed)?;
+        let block_hash = self.delayed_block_hash(delayed)?;
+        Ok(match (state_root, block_hash) {
+            (Some(root), Some(hash)) if root != hash && recorded.0 == hash => Some(true),
+            (Some(root), Some(hash)) if root != hash && recorded.0 == root => Some(false),
+            _ => None,
+        })
+    }
+
+    fn delayed_state_root(&self, block: u64) -> Result<Option<[u8; 32]>> {
+        let Some(raw) = self.storage.final_chain().block_header_raw(block)? else {
+            return Ok(None);
+        };
+        let header = StoredFinalChainBlockHeader::try_from(StoredBlockHeaderRlp::new(&raw))?;
+        Ok(Some(header.state_root.into()))
+    }
+
+    fn delayed_block_hash(&self, lookup_block: u64) -> Result<Option<[u8; 32]>> {
         let Some(hash) = self.block_hash(lookup_block.into())? else {
             return Ok(None);
         };

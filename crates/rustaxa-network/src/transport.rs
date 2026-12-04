@@ -61,11 +61,13 @@ pub struct SessionConfig<'a> {
     pub packet_timeout: Duration,
 }
 
+const PERIOD_DAG_REPAIR_CLIENT: &str = "rustaxa/period-dag-repair";
+
 impl Default for SessionConfig<'_> {
     fn default() -> Self {
         Self {
             versions: &[TarcapVersion::V5, TarcapVersion::V6],
-            client_name: "rustaxa",
+            client_name: PERIOD_DAG_REPAIR_CLIENT,
             listen_port: 0,
             handshake_timeout: Duration::from_secs(10),
             packet_timeout: Duration::from_secs(10),
@@ -90,6 +92,8 @@ pub struct SessionInfo {
     pub capability_offset: u8,
     /// Base protocol version announced in the authenticated Hello.
     pub peer_wire_version: u32,
+    /// Peer advertised a DAG repair cooldown scoped to each finalized period.
+    pub peer_supports_period_dag_repair: bool,
     /// Remote TCP address of the authenticated socket.
     pub remote_addr: std::net::SocketAddr,
 }

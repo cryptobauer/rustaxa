@@ -35,7 +35,7 @@ impl Worker {
                 light_node: false,
                 light_history: 0,
                 known: Default::default(),
-                dag: Default::default(),
+                dag: super::dag::PeerDagState::new(info.peer_supports_period_dag_repair),
             },
         );
         Ok(())
@@ -202,7 +202,7 @@ impl Worker {
                 local_pbft_synced_period: local.syncing_period,
                 local_pbft_period: local.period,
                 local_pbft_round: local.round,
-                peer_dag_synced: !state.dag.needs_sync_on_status(),
+                peer_dag_synced: !state.dag.needs_sync_on_status(local.finalized_chain_size),
             })?;
         self.observe_packet_outcome(if report.disconnect_peer {
             PacketOutcome::StatusRejected
@@ -246,8 +246,9 @@ impl Worker {
                 state.light_node = report.peer_is_light_node;
                 state.light_history = report.peer_light_node_history;
             }
-            if report.request_pending_dag_blocks && state.dag.repair_due() {
-                state.dag.reset_synced();
+            if report.request_pending_dag_blocks && state.dag.repair_due(local.finalized_chain_size)
+            {
+                state.dag.reset_synced(local.finalized_chain_size);
             }
         }
         if report.request_pbft_sync {

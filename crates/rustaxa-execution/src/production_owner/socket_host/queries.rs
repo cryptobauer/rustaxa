@@ -136,7 +136,7 @@ impl ProductionNetworkHost {
                     .peers
                     .values()
                     .filter(|peer| peer.ready && worker.socket.is_live(&peer.session))
-                    .map(PeerState::sync_candidate)
+                    .map(|peer| peer.sync_candidate(local.finalized_chain_size))
                     .collect(),
             });
             Ok(selection

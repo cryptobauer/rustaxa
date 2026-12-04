@@ -25,7 +25,7 @@ pub(super) struct SyncSession {
     peer: PeerRef,
     lane: u32,
     generation: u64,
-    retry: Option<(Instant, Retry)>,
+    retry: Option<PendingRetry>,
     batch: Option<SyncBatch>,
     batch_started_at: Option<Instant>,
 }
@@ -34,6 +34,14 @@ pub(super) struct SyncSession {
 enum Retry {
     Complete,
     Continue(u32),
+}
+
+#[derive(Clone, Copy)]
+struct PendingRetry {
+    due: Instant,
+    retry: Retry,
+    remote_period: Option<u64>,
+    source_id: Option<u64>,
 }
 
 impl Retry {
@@ -153,7 +161,7 @@ impl Worker {
                     && self.socket.is_live(&state.session)
                     && preferred.is_none_or(|peer| state.session == *peer)
             })
-            .map(PeerState::sync_candidate)
+            .map(|state| state.sync_candidate(local.finalized_chain_size))
             .collect();
         let outcome = self.client.begin_pbft_sync(NetworkPbftSyncStartRequest {
             start: true,
@@ -168,7 +176,7 @@ impl Worker {
                 .peers
                 .get_mut(&NodeId::new(outcome.peer_id))
                 .context("PBFT sync selected unknown peer")?;
-            state.dag.reset_synced();
+            state.dag.reset_synced(local.finalized_chain_size);
             self.sync_session = Some(SyncSession {
                 peer: state.session.clone(),
                 lane,
@@ -192,7 +200,16 @@ impl Worker {
         kind: u8,
         session: &SyncSession,
     ) -> Result<NetworkPbftSyncCommandRequest> {
-        let local = self.query.consensus_live_status()?;
+        let (sync_queue_size, syncing_period, finalized_period) = if matches!(kind, 2 | 5..=7) {
+            let local = self.query.consensus_live_status()?;
+            (
+                local.sync_queue_size,
+                local.syncing_period,
+                local.finalized_chain_size,
+            )
+        } else {
+            (0, 0, 0)
+        };
         Ok(NetworkPbftSyncCommandRequest {
             kind,
             now_ms: self.now_ms(),
@@ -201,9 +218,9 @@ impl Worker {
             peer_session_id: session.peer.session.0,
             source: NETWORK_PBFT_SYNC_SOURCE_ACTIVE,
             reason: NETWORK_PBFT_SYNC_STOP_REASON_NONE,
-            sync_queue_size: local.sync_queue_size,
-            syncing_period: local.syncing_period,
-            finalized_period: local.finalized_chain_size,
+            sync_queue_size,
+            syncing_period,
+            finalized_period,
             remote_period: 0,
             sync_level_size: self.sync_level_size,
             retry_count: 0,
@@ -275,16 +292,22 @@ impl Worker {
         let mut command = match self.sync_command(kind, session) {
             Ok(command) => command,
             Err(error)
-                if due_retry.is_some()
-                    && matches!(
-                        error.downcast_ref::<rustaxa_storage::StorageCoordinationError>(),
-                        Some(rustaxa_storage::StorageCoordinationError::ReadUnavailable)
-                    ) =>
+                if matches!(
+                    error.downcast_ref::<rustaxa_storage::StorageCoordinationError>(),
+                    Some(rustaxa_storage::StorageCoordinationError::ReadUnavailable)
+                ) =>
             {
                 // The timer has not submitted a command yet. Keep its retry count.
-                self.sync_session.as_mut().unwrap().retry =
-                    Some((Instant::now() + SYNC_RETRY, retry));
-                return Err(error);
+                self.sync_session.as_mut().unwrap().retry = Some(PendingRetry {
+                    due: Instant::now() + SYNC_RETRY,
+                    retry,
+                    remote_period,
+                    source_id,
+                });
+                if due_retry.is_some() {
+                    return Err(error);
+                }
+                return Ok(());
             }
             Err(error) => return Err(error),
         };
@@ -317,7 +340,12 @@ impl Worker {
                 Retry::Complete => Retry::Complete,
                 Retry::Continue(count) => Retry::Continue(count + 1),
             };
-            self.sync_session.as_mut().unwrap().retry = Some((Instant::now() + SYNC_RETRY, next));
+            self.sync_session.as_mut().unwrap().retry = Some(PendingRetry {
+                due: Instant::now() + SYNC_RETRY,
+                retry: next,
+                remote_period: None,
+                source_id: None,
+            });
         } else if outcome.request_next {
             self.finish_sync_batch(SyncBatchOutcome::Queued, None);
             self.request_sync_period(next_period, source_id)?;
@@ -351,14 +379,19 @@ impl Worker {
 
     pub(super) fn retry_sync(&mut self, now: Instant) -> Result<()> {
         let retry = self.sync_session.as_mut().and_then(|session| {
-            if session.retry.is_some_and(|(due, _)| due <= now) {
-                session.retry.take().map(|(_, retry)| retry)
+            if session.retry.is_some_and(|pending| pending.due <= now) {
+                session.retry.take()
             } else {
                 None
             }
         });
-        if let Some(retry) = retry {
-            self.continue_sync(retry, None, Some(retry.reason()), None)?;
+        if let Some(pending) = retry {
+            self.continue_sync(
+                pending.retry,
+                pending.remote_period,
+                Some(pending.retry.reason()),
+                pending.source_id,
+            )?;
         }
         Ok(())
     }

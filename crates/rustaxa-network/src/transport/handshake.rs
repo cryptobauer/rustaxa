@@ -42,7 +42,7 @@ pub(super) fn negotiate(
     let encryption = authenticate(&mut io, secret, direction).context("RLPx authentication")?;
     let peer = NodeId::new(encryption.remote_id().0);
     let (mut ingress, mut egress) = encryption.into_frame_states()?;
-    let (version, peer_wire_version) = hello(
+    let (version, peer_wire_version, peer_supports_period_dag_repair) = hello(
         &mut io,
         &mut ingress,
         &mut egress,
@@ -60,6 +60,7 @@ pub(super) fn negotiate(
             version,
             capability_offset: super::CAPABILITY_OFFSET,
             peer_wire_version,
+            peer_supports_period_dag_repair,
             remote_addr: socket.peer_addr()?,
         },
         ingress,
@@ -156,7 +157,7 @@ fn hello(
     local: NodeId,
     peer: NodeId,
     config: &SessionConfig<'_>,
-) -> Result<(TarcapVersion, u32)> {
+) -> Result<(TarcapVersion, u32, bool)> {
     let mut hello = RlpStream::new_list(5);
     hello.append(&WIRE_VERSION).append(&config.client_name);
     hello.begin_list(config.versions.len());
@@ -187,7 +188,7 @@ fn hello(
         wire_version >= WIRE_VERSION - 1,
         "unsupported Hello version {wire_version}"
     );
-    hello.at(1)?.data().context("invalid Hello client name")?;
+    let client_name = hello.at(1)?.data().context("invalid Hello client name")?;
     hello
         .val_at::<u16>(3)
         .context("invalid Hello listen port")?;
@@ -213,5 +214,9 @@ fn hello(
             }
         }
     }
-    Ok((shared.context("no shared chain capability")?, wire_version))
+    Ok((
+        shared.context("no shared chain capability")?,
+        wire_version,
+        client_name == super::PERIOD_DAG_REPAIR_CLIENT.as_bytes(),
+    ))
 }

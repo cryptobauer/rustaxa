@@ -105,6 +105,69 @@ fn codec_round_trips_signed_packet_types_and_addresses() {
 }
 
 #[test]
+fn configured_peer_retries_a_lost_probe_before_the_wire_expiry() {
+    let mut seed = Discovery::bind(config(31001), secret(1)).unwrap();
+    let seed_id = seed.node_id();
+    let mut observer_config = config(31002);
+    observer_config.boot_peers = vec![peer(&seed)];
+    let mut observer = Discovery::bind(observer_config, secret(2)).unwrap();
+
+    let start = Instant::now();
+    let unix = unix_time().unwrap();
+    observer.maintain(start, unix).unwrap();
+    let first = observer.records[&seed_id].probe.as_ref().unwrap();
+    assert_eq!(first.expires, start + CONFIGURED_PROBE_TIMEOUT);
+    let old_hash = first.hash.unwrap();
+
+    let retry = start + CONFIGURED_PROBE_TIMEOUT;
+    observer
+        .maintain(retry, unix + CONFIGURED_PROBE_TIMEOUT.as_secs() as u32)
+        .unwrap();
+    let current = observer.records[&seed_id].probe.as_ref().unwrap();
+    assert_ne!(current.hash, Some(old_hash));
+    assert!(retry < start + REQUEST_TTL);
+    assert!(observer.peers().next().is_none());
+
+    run_until(&mut [&mut observer, &mut seed], |nodes| {
+        nodes[0].peers().any(|peer| peer.node == seed_id)
+    });
+}
+
+#[test]
+fn signed_ping_moves_an_unproven_cached_route_without_waiting_for_expiry() {
+    let mut validator = Discovery::bind(config(31001), secret(1)).unwrap();
+    let mut settings = config(31002);
+    settings.boot_peers = vec![peer(&validator)];
+    let mut observer = Discovery::bind(settings, secret(2)).unwrap();
+    let observer_id = observer.node_id();
+    let stale_socket = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let stale = Route::from(DiscoveryEndpoint {
+        udp_port: stale_socket.local_addr().unwrap().port(),
+        ..observer.advertised_endpoint()
+    });
+
+    assert!(validator.register_candidate(observer_id, stale, false));
+    validator
+        .maintain(Instant::now(), unix_time().unwrap())
+        .unwrap();
+    let first_probe = validator.records[&observer_id].probe.as_ref().unwrap().hash;
+    assert!(first_probe.is_some());
+    assert!(validator.peers().next().is_none());
+
+    observer.poll().unwrap();
+    validator.poll().unwrap();
+    assert_eq!(
+        validator.records[&observer_id].candidate.observed,
+        observer.local_addr()
+    );
+    assert!(validator.peers().next().is_none());
+
+    run_until(&mut [&mut validator, &mut observer], |nodes| {
+        nodes[0].peers().any(|peer| peer.node == observer_id)
+    });
+}
+
+#[test]
 fn configured_peers_bond_and_preserve_advertised_ports_and_identity() {
     let boot_key = secret(1);
     let mut boot_config = config(31001);

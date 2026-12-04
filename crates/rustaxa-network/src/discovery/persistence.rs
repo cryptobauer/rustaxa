@@ -63,7 +63,7 @@ impl Discovery {
             if !self.records.contains_key(&peer.node)
                 && route.observed.port() != 0
                 && self.valid_peer(peer)
-                && self.register_candidate(peer.node, route)
+                && self.register_candidate(peer.node, route, false)
             {
                 loaded += 1;
             }
