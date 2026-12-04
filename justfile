@@ -6,8 +6,8 @@ build:
 check-release:
     scripts/check-release-hardening --build
 
-# Check formatting and documentation, run Clippy, and run the workspace tests.
-check:
+# Check Python and Rust, build documentation, and run the workspace tests.
+check: check-python
     cargo fmt --all --check
     cargo clippy --locked --workspace --lib --bins
     cargo clippy --locked --workspace --all-targets
@@ -15,6 +15,12 @@ check:
     cargo doc --locked --workspace --all-features --no-deps
     cargo test --locked --workspace --all-features
     git diff --check
+
+# Check Python lint, formatting, and types.
+check-python:
+    python3 -m ruff check .
+    python3 -m ruff format --check .
+    python3 -m mypy
 
 # Check the fixed PBFT parser inputs without starting a fuzz campaign.
 fuzz-pbft-fixtures:
