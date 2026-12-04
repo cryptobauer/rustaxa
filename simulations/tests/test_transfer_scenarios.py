@@ -35,6 +35,7 @@ class FakeRpc:
         self.receipt_batch_delay: Callable[[float], float] = lambda _: 0
         self.receipt_batch_error = False
         self.ambiguous_submission = False
+        self.reject: Callable[[float], bool] = lambda _: False
         self.status = "0x1"
         self.accepted: dict[str, tuple[float, int]] = {}
 
@@ -50,6 +51,8 @@ class FakeRpc:
         if method in {"eth_chainId", "eth_gasPrice"}:
             return "0x1"
         assert method == "eth_sendRawTransaction"
+        if self.reject(self.clock.now):
+            raise sim_workload.RejectedTransaction("Transfer rejected.")
         tx_hash = Web3.keccak(hexstr=params[0]).hex()
         assert tx_hash not in self.accepted
         self.accepted[tx_hash] = (
@@ -368,6 +371,129 @@ def test_burst_checks_recovery_latency(
         expect={"recovery_timeout_seconds": 1.5, "max_recovery_p95_ratio": 1.5},
     )
     assert not report["passed"]
+    assert report["failures"] == ["max_recovery_p95_ratio"]
+
+
+@pytest.mark.parametrize(
+    ("deadline", "lower_bound", "verdict"),
+    [(1.5, 0.50, "threshold_exceeded"), (1.25, 0.25, "insufficient_observations")],
+)
+def test_burst_late_recovery_receipt_prevents_pass(
+    fake_network: tuple[FakeRpc, Path, Path],
+    deadline: float,
+    lower_bound: float,
+    verdict: str,
+) -> None:
+    def delay(submitted: float) -> float:
+        if 102 <= submitted < 104:
+            return 1.0
+        return 2.0 if submitted == 105 else 0.20
+
+    fake_network[0].delay = delay
+    report = run_scenario(
+        fake_network,
+        parameters={"shape": "burst", "rates_tps": [1, 4, 1], "recovery_seconds": 2},
+        expect={"recovery_timeout_seconds": deadline, "max_recovery_p95_ratio": 1.5},
+    )
+    (stage,) = report["stages"]
+    recovery = stage["recovery"]
+    assert recovery["baseline_p95_seconds"] == 0.25
+    assert recovery["burst_backlog_clear_seconds"] == 0.75
+    phase = stage["phases"]["recovery"]
+    assert phase["successful_finalized"] == 2
+    assert phase["p95_finalization_seconds"] == 2.0
+    assert stage["drain"]["successful_finalized"] == 1
+    assert not report["passed"], recovery
+    assert report["failures"] == ["max_recovery_p95_ratio"]
+    assert recovery["recovery_cohort_size"] == 2
+    assert recovery["recovery_receipts_by_deadline"] == 1
+    assert recovery["recovery_p95_required_receipts"] == 2
+    assert recovery["recovery_p95_seconds"] is None
+    assert recovery["recovery_p95_lower_bound_seconds"] == lower_bound
+    assert recovery["recovery_p95_limit_seconds"] == 0.375
+    assert recovery["recovery_latency_verdict"] == verdict
+
+
+def test_burst_one_late_receipt_can_fall_outside_p95_rank(
+    fake_network: tuple[FakeRpc, Path, Path],
+) -> None:
+    def delay(submitted: float) -> float:
+        if submitted < 104:
+            return 0.20
+        return 2.0 if submitted == 106.375 else 0.05
+
+    fake_network[0].delay = delay
+    report = run_scenario(
+        fake_network,
+        parameters={"shape": "burst", "rates_tps": [1, 4, 8], "recovery_seconds": 2.5},
+        expect={"recovery_timeout_seconds": 2.5, "max_recovery_p95_ratio": 1.0},
+    )
+    (stage,) = report["stages"]
+    recovery = stage["recovery"]
+    assert stage["phases"]["recovery"]["successful_finalized"] == 20
+    assert stage["drain"]["p95_finalization_seconds"] >= 2.0
+    assert recovery["recovery_cohort_size"] == 20
+    assert recovery["recovery_receipts_by_deadline"] == 19
+    assert recovery["recovery_p95_required_receipts"] == 19
+    assert recovery["recovery_p95_seconds"] == recovery["recovery_p95_limit_seconds"]
+    assert recovery["recovery_latency_verdict"] == "passed"
+    assert report["passed"], report["failures"]
+
+
+def test_burst_baseline_includes_receipt_after_baseline_phase(
+    fake_network: tuple[FakeRpc, Path, Path],
+) -> None:
+    fake_network[0].delay = lambda submitted: 1.25 if submitted == 101 else 0.20
+    report = run_scenario(
+        fake_network,
+        parameters={"shape": "burst", "rates_tps": [1, 4, 1], "recovery_seconds": 2},
+        expect={"recovery_timeout_seconds": 1.0, "max_recovery_p95_ratio": 1.5},
+    )
+    (stage,) = report["stages"]
+    assert stage["recovery"]["baseline_receipts"] == 2
+    assert stage["recovery"]["baseline_p95_seconds"] == 1.25
+    assert stage["recovery"]["recovery_cohort_size"] == 1
+    assert stage["phases"]["recovery"]["submitted"] == 2
+    assert report["passed"], report["failures"]
+
+
+def test_burst_counts_transfer_still_outstanding_after_drain(
+    fake_network: tuple[FakeRpc, Path, Path],
+) -> None:
+    fake_network[0].delay = lambda submitted: 10.0 if submitted == 105 else 0.20
+    report = run_scenario(
+        fake_network,
+        parameters={"shape": "burst", "rates_tps": [1, 4, 1], "recovery_seconds": 2},
+        expect={"recovery_timeout_seconds": 1.5, "max_recovery_p95_ratio": 1.5},
+    )
+    (stage,) = report["stages"]
+    assert stage["drain"]["outstanding_after_drain"] == 1
+    assert stage["recovery"]["recovery_cohort_size"] == 2
+    assert stage["recovery"]["recovery_receipts_by_deadline"] == 1
+    assert stage["recovery"]["recovery_p95_lower_bound_seconds"] == 0.50
+    assert stage["recovery"]["recovery_latency_verdict"] == "threshold_exceeded"
+    assert "max_recovery_p95_ratio" in report["failures"]
+
+
+def test_burst_includes_rejected_recovery_submission(
+    fake_network: tuple[FakeRpc, Path, Path],
+) -> None:
+    fake_network[0].reject = lambda submitted: submitted == 105
+    report = run_scenario(
+        fake_network,
+        parameters={"shape": "burst", "rates_tps": [1, 4, 1], "recovery_seconds": 2},
+        expect={
+            "recovery_timeout_seconds": 1.5,
+            "max_recovery_p95_ratio": 1.5,
+            "max_rejected": 1,
+            "min_finalized_ratio": 0.90,
+        },
+    )
+    (stage,) = report["stages"]
+    assert stage["phases"]["recovery"]["rejected"] == 1
+    assert stage["recovery"]["recovery_cohort_size"] == 2
+    assert stage["recovery"]["recovery_receipts_by_deadline"] == 1
+    assert stage["recovery"]["recovery_latency_verdict"] == "threshold_exceeded"
     assert report["failures"] == ["max_recovery_p95_ratio"]
 
 

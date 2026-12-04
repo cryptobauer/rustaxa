@@ -17,7 +17,7 @@ class LatencyDistribution:
     """
 
     def __init__(self) -> None:
-        self.buckets: dict[int, tuple[int, float]] = {}
+        self.buckets: dict[int, tuple[int, float, float]] = {}
         self.count = 0
 
     def add(self, seconds: float) -> None:
@@ -28,16 +28,21 @@ class LatencyDistribution:
         else:
             fraction, exponent = math.frexp(seconds)
             bucket = 1000 + 64 * (exponent - 1) + int(128 * (fraction - 0.5))
-        count, maximum = self.buckets.get(bucket, (0, 0.0))
-        self.buckets[bucket] = count + 1, max(maximum, seconds)
+        count, minimum, maximum = self.buckets.get(bucket, (0, seconds, seconds))
+        self.buckets[bucket] = count + 1, min(minimum, seconds), max(maximum, seconds)
         self.count += 1
 
     def percentile(self, fraction: float) -> float | None:
-        rank = math.ceil(fraction * self.count)
-        for _, (count, maximum) in sorted(self.buckets.items()):
+        bounds = self.rank_bounds(math.ceil(fraction * self.count))
+        return bounds[1] if bounds is not None else None
+
+    def rank_bounds(self, rank: int) -> tuple[float, float] | None:
+        if not 1 <= rank <= self.count:
+            return None
+        for _, (count, minimum, maximum) in sorted(self.buckets.items()):
             rank -= count
             if rank <= 0:
-                return maximum
+                return minimum, maximum
         return None
 
 

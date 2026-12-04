@@ -407,6 +407,7 @@ class Worker:
             submit(self.rpc, sender, signed, deadline)
         except RejectedTransaction:
             counts.rejected += 1
+            self.observe_rejection(counts, submitted_at)
             return
         except RequestNotSent:
             counts.submission_not_sent += 1
@@ -423,6 +424,9 @@ class Worker:
         self.observe_pending(counts)
 
     def observe_pending(self, counts: Counts) -> None:
+        pass
+
+    def observe_rejection(self, counts: Counts, submitted_at: float) -> None:
         pass
 
     def poll(self, deadline: float) -> None:
