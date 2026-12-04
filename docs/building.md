@@ -43,7 +43,7 @@ The validator runs the chain. The bootnode provides peer discovery. To start a v
 
 Install [just](https://just.systems/man/en/installation.html) for the build and check recipes and the Git pre-commit hook. Run `just --list` to see the available recipes.
 
-`just check` checks formatting, runs Clippy, builds the Rustdoc documentation, and runs the workspace tests. Clippy checks production libraries and binaries with the default features. It also checks all targets with the default features and with all features. Rustdoc and the tests use all features. The workspace manifest sets the lint levels. To test a single crate first, use its Cargo package name in the focused command.
+`just check` runs the Python checks, checks Rust formatting, runs Clippy, builds the Rustdoc documentation, and runs the workspace tests. Clippy checks production libraries and binaries with the default features. It also checks all targets with the default features and with all features. Rustdoc and the tests use all features. The workspace manifest sets the lint levels. To test a single crate first, use its Cargo package name in the focused command.
 
 Cargo treats lint warnings in local packages as errors. This applies to workspace crates and vendored path dependencies, including when you run Cargo directly.
 
@@ -59,6 +59,27 @@ cargo test --locked -p rustaxa-vdf --test vrf-draft03
 ```
 
 Use the [Validator black-box tests](../crates/rustaxa-blackbox/README.md) for public node behavior and the [release qualification guide](evm_cutover_validation.md) for execution and restart changes. Branch and commit conventions are in the [repository guidelines](../AGENTS.md).
+
+## Python checks
+
+Use Python 3.12 to install the check tools and script dependencies in a
+virtual environment. Activate that environment when running `just check`
+or committing with the repository's pre-commit hook.
+
+```sh
+python3.12 -m venv ~/.venvs/rustaxa-checks
+. ~/.venvs/rustaxa-checks/bin/activate
+python3 -m pip install -r scripts/python-check-requirements.txt
+just check-python
+```
+
+Enable the repository hooks with `git config core.hooksPath .githooks` if the
+checkout has no hook path configured.
+
+Ruff checks imports, common bugs, and formatting. Mypy requires annotations
+on function parameters and return values. Both tools check the extensionless
+Python commands as well as the `.py` files. Run `python3 -m ruff format .`
+to apply the formatter.
 
 ## Dependency audit
 

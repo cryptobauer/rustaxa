@@ -4,17 +4,18 @@
 import argparse
 import json
 import os
-from pathlib import Path
 import shutil
 import stat
 import subprocess
 import sys
+from collections.abc import Iterator
+from pathlib import Path
 
 
-def hardening_failures(output):
+def hardening_failures(output: str) -> Iterator[str]:
     rows = [line.split() for line in output.splitlines() if line.strip()]
     is_dynamic = any(row[:2] == ["Type:", "DYN"] for row in rows)
-    flags = {"(FLAGS)": set(), "(FLAGS_1)": set()}
+    flags: dict[str, set[str]] = {"(FLAGS)": set(), "(FLAGS_1)": set()}
     bind_now = False
     for row in rows:
         if len(row) >= 2 and row[0].startswith("0x"):
@@ -39,7 +40,7 @@ def hardening_failures(output):
         yield "The GNU_STACK program header enables stack execution"
 
 
-def check_binary(readelf, role, path):
+def check_binary(readelf: str, role: str, path: Path) -> bool:
     label = f"{role} ({path})"
     try:
         mode = path.stat().st_mode
@@ -58,7 +59,9 @@ def check_binary(readelf, role, path):
         env={**os.environ, "LC_ALL": "C"},
     )
     if result.returncode != 0 or result.stderr:
-        detail = result.stderr.strip() or f"readelf exited with status {result.returncode}"
+        detail = (
+            result.stderr.strip() or f"readelf exited with status {result.returncode}"
+        )
         print(f"{label}: Cannot inspect the ELF file. {detail}", file=sys.stderr)
         return False
     # For an archive, readelf lists the members before their ELF headers.
@@ -74,11 +77,18 @@ def check_binary(readelf, role, path):
     return not failures
 
 
-def build_binary(package, binary):
+def build_binary(package: str, binary: str) -> Path:
     result = subprocess.run(
         [
-            "cargo", "build", "--locked", "--release", "--package", package,
-            "--bin", binary, "--message-format=json-render-diagnostics",
+            "cargo",
+            "build",
+            "--locked",
+            "--release",
+            "--package",
+            package,
+            "--bin",
+            binary,
+            "--message-format=json-render-diagnostics",
         ],
         stdout=subprocess.PIPE,
         text=True,
@@ -95,13 +105,17 @@ def build_binary(package, binary):
         ):
             paths.add(Path(artifact["executable"]))
     if len(paths) != 1:
-        raise ValueError(f"Expected one release executable for {binary}, found {len(paths)}")
+        raise ValueError(
+            f"Expected one release executable for {binary}, found {len(paths)}"
+        )
     return paths.pop()
 
 
-def main():
+def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--build", action="store_true", help="Build and check both release binaries")
+    parser.add_argument(
+        "--build", action="store_true", help="Build and check both release binaries"
+    )
     parser.add_argument("validator", type=Path, nargs="?")
     parser.add_argument("bootnode", type=Path, nargs="?")
     args = parser.parse_args()
@@ -112,11 +126,19 @@ def main():
 
     readelf = shutil.which("readelf")
     if readelf is None:
-        parser.exit(1, "Cannot check release hardening. Install GNU readelf (binutils).\n")
+        parser.exit(
+            1, "Cannot check release hardening. Install GNU readelf (binutils).\n"
+        )
 
     try:
-        validator = build_binary("rustaxad", "rustaxad") if args.build else args.validator
-        bootnode = build_binary("rustaxa-bootnode", "rustaxa-bootnode") if args.build else args.bootnode
+        validator = (
+            build_binary("rustaxad", "rustaxad") if args.build else args.validator
+        )
+        bootnode = (
+            build_binary("rustaxa-bootnode", "rustaxa-bootnode")
+            if args.build
+            else args.bootnode
+        )
         validator_ok = check_binary(readelf, "Validator", validator)
         bootnode_ok = check_binary(readelf, "Bootnode", bootnode)
     except subprocess.CalledProcessError as error:

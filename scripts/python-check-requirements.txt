@@ -1,0 +1,4 @@
+-r local-net/requirements.txt
+ruff==0.15.0
+mypy==1.19.1
+types-requests==2.32.4.20260107
