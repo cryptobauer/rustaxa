@@ -215,3 +215,52 @@ an upper bound from the receipts observed by the deadline. If the observed
 receipts do not reach the required rank, the report leaves it unset.
 Insufficient observations fail the latency criterion. Burst backlog clearance
 is checked separately.
+
+### Measure a sustained rate and repeated bursts
+
+```sh
+RUSTAXA_SIM_ENGINE=podman just sim-case load/sustained-transfer-capacity
+RUSTAXA_SIM_ENGINE=podman just sim-case stress/repeated-burst-recovery
+```
+
+The sustained case offers 8 TPS with a 12-second warmup and a 45-second
+measurement. It requires at least 6.5 finalized TPS during measurement, a
+submission-cohort p95 of at most 10 seconds, at least 99 percent successful
+finalization, zero rejections, and zero remaining transfers after drain.
+These are host-specific targets calibrated with the Linux amd64 rootless
+Podman test network.
+
+For sustained capacity, compare each stage's offered rate with
+`measurement.achieved_submission_tps` and `measurement.finalized_tps`.
+Finalized TPS counts successful receipts observed during measurement. It
+includes receipts for warmup transfers that arrive in that window. The
+submission-cohort p95 includes successful receipts for measurement transfers,
+including ones observed during drain. `drain.successful_finalized` counts
+all successful receipts observed during drain, including any warmup receipts.
+A stage can clear its final backlog and still miss the throughput target.
+For steady and staircase loads, a generator limit during warmup or measurement
+makes the stage fail with `generator_saturated` and marks it `inconclusive`.
+`generator_limits_by_phase` identifies the affected phase. Staircase calibration
+gives `first_inconclusive_rate_tps` for the first affected rate. Use passing
+stages to establish tested rates for that host and configuration.
+
+Repeated burst recovery establishes a 2 TPS baseline, then runs three cycles
+on the same chain. Each cycle submits at 5 TPS for 12 seconds and returns to
+2 TPS for 18 seconds. The burst backlog has 18 seconds to clear, and receipt
+observation has a 26-second cutoff from recovery start. The driver keeps
+pending work across cycle boundaries and drains once at the end. Each cycle's backlog deadline and receipt observation
+cutoff run from its own recovery start. A receipt observed during the next
+cycle still belongs to the phase that submitted the transfer. The observation
+cutoff covers the whole recovery submission window and must precede the
+final drain deadline, which excludes receipts received at that deadline.
+Extending the cutoff therefore keeps the submission cohort fixed.
+
+`stages[0].cycles` gives each cycle's boundaries, generator limits, backlog
+clearance, observation count, p95 rank and verdict. `first_failed_cycle`
+gives the first cycle to fail a cycle check and the criterion it failed.
+Later passes and a clean final drain cannot remove that failure. At final
+drain, each cycle counts outstanding transfers submitted during its burst
+and recovery. A cycle fails `outstanding_after_drain` if its own count exceeds
+the limit, even when its p95 passes. The stage also checks the aggregate
+rejection count, finalized fraction, and backlog. A backlog that only exceeds
+the limit in aggregate fails the stage without assigning the failure to a cycle.

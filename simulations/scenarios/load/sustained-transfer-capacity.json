@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "purpose": "Submit signed transfers at a sustained rate and check finalized throughput, latency, and drain on the five-validator integration network.",
+  "profile": "integration",
+  "driver": "signed-transfers",
+  "parameters": {
+    "shape": "steady",
+    "rates_tps": [8],
+    "warmup_seconds": 12,
+    "measure_seconds": 45,
+    "drain_timeout_seconds": 30,
+    "seed": 17,
+    "senders": 16,
+    "workers": 6,
+    "max_pending": 2048
+  },
+  "expect": {
+    "min_finalized_tps": 6.5,
+    "max_p95_seconds": 10,
+    "min_finalized_ratio": 0.99,
+    "max_rejected": 0,
+    "outstanding_after_drain": 0
+  }
+}

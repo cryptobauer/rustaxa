@@ -124,7 +124,7 @@ def _validate_rates(parameters: dict[str, Any], shape: str) -> None:
             raise CatalogError(
                 "staircase rates_tps must contain at least two increasing rates"
             )
-    elif shape == "burst":
+    elif shape in {"burst", "repeated-burst"}:
         if len(rates) != 3 or not rates[0] == rates[2] < rates[1]:
             raise CatalogError(
                 "burst rates_tps must contain a baseline, a higher rate, and the baseline again"
@@ -156,15 +156,22 @@ def _validate_transfers(
             "steady",
             "staircase",
             "burst",
+            "repeated-burst",
             "soak",
         ):
-            raise CatalogError("shape must be steady, staircase, burst, or soak")
+            raise CatalogError(
+                "shape must be steady, staircase, burst, repeated-burst, or soak"
+            )
     if shape == "staircase":
         optional_expect.add("expect_threshold_crossing")
-    elif shape == "burst":
+    elif shape in {"burst", "repeated-burst"}:
         required.add("recovery_seconds")
         required_expect.update(("recovery_timeout_seconds", "max_recovery_p95_ratio"))
-        optional_expect.add("recovery_observation_seconds")
+        if shape == "repeated-burst":
+            required.add("cycles")
+            required_expect.add("recovery_observation_seconds")
+        else:
+            optional_expect.add("recovery_observation_seconds")
     elif shape == "soak":
         required.add("window_seconds")
         required_expect.update(
@@ -201,7 +208,7 @@ def _validate_transfers(
     ):
         raise CatalogError("expect_threshold_crossing must be a boolean")
 
-    if shape == "burst":
+    if shape in {"burst", "repeated-burst"}:
         _number(
             parameters["recovery_seconds"],
             "recovery_seconds",
@@ -225,6 +232,20 @@ def _validate_transfers(
                 parameters["recovery_seconds"] + parameters["drain_timeout_seconds"],
                 positive=True,
             )
+        if shape == "repeated-burst":
+            _integer(parameters["cycles"], "cycles", 2, 8)
+            if expect["recovery_observation_seconds"] < parameters["recovery_seconds"]:
+                raise CatalogError(
+                    "recovery_observation_seconds must cover the recovery submission window"
+                )
+            cutoff = Fraction(str(expect["recovery_observation_seconds"]))
+            drain_deadline = Fraction(str(parameters["recovery_seconds"])) + Fraction(
+                str(parameters["drain_timeout_seconds"])
+            )
+            if cutoff >= drain_deadline:
+                raise CatalogError(
+                    "recovery_observation_seconds must precede the final drain deadline"
+                )
         _number(
             expect["max_recovery_p95_ratio"],
             "max_recovery_p95_ratio",
