@@ -182,3 +182,16 @@ is at most about one millisecond below one second and about 1.6 percent at
 higher latencies. Resource reports retain at most 120 snapshots. Running
 per-node RSS peaks are retained separately so a long soak can still detect a
 limit breach after old snapshots are dropped.
+
+Burst recovery uses successful receipts for transfers submitted during the
+baseline phase, including receipts observed later. The recovery cohort
+contains transfers submitted from recovery start up to but excluding the
+recovery deadline. Its p95 rank uses the full cohort size. A successful
+receipt can prove the latency target only if it is observed by the deadline.
+Each unconfirmed transfer contributes its age at the deadline as a lower
+bound, even if it later finalizes during drain. The report gives the cohort
+size, receipt count, required rank, and latency verdict. The reported p95 is
+an upper bound from the receipts observed by the deadline. If the observed
+receipts do not reach the required rank, the report leaves it unset.
+Insufficient observations fail the latency criterion. Burst backlog clearance
+is checked separately.

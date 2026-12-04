@@ -28,6 +28,7 @@ from simulations.workloads.sim_workload import (
 )
 from simulations.workloads.transfer_measurements import (
     SOAK_WINDOW_LIMIT,
+    LatencyDistribution,
     ReceiptMeasurements,
     sample_receipt,
 )
@@ -61,9 +62,12 @@ class StageMeasurements:
         self.peak_outstanding = 0
         self.window_seconds = phases[1].duration / soak_windows if soak_windows else 0
         self.windows = [ReceiptMeasurements() for _ in range(soak_windows)]
-        self.baseline = ReceiptMeasurements()
-        self.recovery = ReceiptMeasurements()
         self.recovery_timeout = recovery_timeout
+        self.recovery_deadline = phases[-1].start + recovery_timeout
+        self.recovery_latencies = LatencyDistribution()
+        self.recovery_latency_lower_bounds = LatencyDistribution()
+        self.recovery_failed = 0
+        self.recovery_rejected = 0
         self.last_burst_receipt = 0.0
         self.burst_receipts_observed_after_burst = 0
         self.lock = Lock()
@@ -98,26 +102,45 @@ class StageMeasurements:
                 self.windows[window].add(receipt, latency, successful)
             if self.recovery_timeout:
                 self.record_burst_receipt(
-                    origin, index, receipt, observed_at, latency, successful
+                    origin, index, item.submitted_at, observed_at, latency, successful
                 )
 
     def record_burst_receipt(
         self,
         origin: int,
         index: int,
-        receipt: dict[str, Any],
+        submitted_at: float,
         observed_at: float,
         latency: float,
         successful: bool,
     ) -> None:
-        if origin == 1 and index == 1:
-            self.baseline.add(receipt, latency, successful)
         if origin == 2:
             self.last_burst_receipt = max(observed_at, self.last_burst_receipt)
             if index > 2:
                 self.burst_receipts_observed_after_burst += 1
-        if origin == 3 and observed_at <= self.phases[3].start + self.recovery_timeout:
-            self.recovery.add(receipt, latency, successful)
+        if origin != 3 or submitted_at >= self.recovery_deadline:
+            return
+        if observed_at > self.recovery_deadline:
+            self.recovery_latency_lower_bounds.add(
+                self.recovery_deadline - submitted_at
+            )
+        elif successful:
+            self.recovery_latencies.add(latency)
+            self.recovery_latency_lower_bounds.add(latency)
+        else:
+            self.recovery_failed += 1
+
+    def record_recovery_outstanding(self, submitted_at: float) -> None:
+        if submitted_at < self.recovery_deadline:
+            with self.lock:
+                self.recovery_latency_lower_bounds.add(
+                    self.recovery_deadline - submitted_at
+                )
+
+    def record_recovery_rejection(self, submitted_at: float) -> None:
+        if submitted_at < self.recovery_deadline:
+            with self.lock:
+                self.recovery_rejected += 1
 
 
 class ScenarioWorker(Worker):
@@ -150,6 +173,15 @@ class ScenarioWorker(Worker):
 
     def observe_pending(self, counts: Counts) -> None:
         self.measurements.pending()
+
+    def observe_rejection(self, counts: Counts, submitted_at: float) -> None:
+        if self.origins[id(counts)] == 3:
+            self.measurements.record_recovery_rejection(submitted_at)
+
+    def record_recovery_outstanding(self) -> None:
+        for item in self.pending.values():
+            if self.origins[id(item.counts)] == 3:
+                self.measurements.record_recovery_outstanding(item.submitted_at)
 
     def observe_receipt(
         self,
@@ -189,6 +221,8 @@ def run_worker(
             on_receipt,
         )
         worker.run_windows(recipients, deadline)
+        if measurements.recovery_timeout:
+            worker.record_recovery_outstanding()
     return [window.counts for window in windows]
 
 
@@ -256,13 +290,45 @@ def report_burst(
         if burst_outstanding
         else max(0.0, measurements.last_burst_receipt - measurements.phases[3].start)
     )
-    baseline_p95 = measurements.baseline.latency.percentile(0.95)
-    recovery_p95 = measurements.recovery.latency.percentile(0.95)
+    baseline = measurements.submission[1]
+    baseline_p95 = baseline.latency.percentile(0.95)
+    cohort_size = (
+        measurements.recovery_latency_lower_bounds.count
+        + measurements.recovery_failed
+        + measurements.recovery_rejected
+    )
+    rank = math.ceil(0.95 * cohort_size)
+    observed = measurements.recovery_latencies
+    # Use the same cohort rank for the upper bound from successful receipts
+    # and the lower bound that includes the age of each missing receipt.
+    upper_bounds = observed.rank_bounds(rank)
+    lower_bounds = measurements.recovery_latency_lower_bounds.rank_bounds(rank)
+    recovery_p95 = upper_bounds[1] if upper_bounds is not None else None
+    recovery_p95_lower_bound = lower_bounds[0] if lower_bounds is not None else None
     recovery_ratio = (
         recovery_p95 / baseline_p95
         if baseline_p95 and recovery_p95 is not None
         else None
     )
+    ratio_limit = expect.get("max_recovery_p95_ratio")
+    latency_limit = (
+        baseline_p95 * ratio_limit
+        if baseline_p95 is not None and ratio_limit is not None
+        else None
+    )
+    verdict = "not_configured"
+    if ratio_limit is not None:
+        if latency_limit is None or not cohort_size:
+            verdict = "insufficient_observations"
+        elif recovery_p95 is not None and recovery_p95 <= latency_limit:
+            verdict = "passed"
+        # A rejected or reverted transfer cannot supply a successful receipt.
+        elif (
+            recovery_p95_lower_bound is None or recovery_p95_lower_bound > latency_limit
+        ):
+            verdict = "threshold_exceeded"
+        else:
+            verdict = "insufficient_observations"
     stage["recovery"] = {
         "deadline_seconds": measurements.recovery_timeout,
         "peak_outstanding": measurements.peak_outstanding,
@@ -273,15 +339,18 @@ def report_burst(
         "baseline_p95_seconds": baseline_p95,
         "recovery_p95_seconds": recovery_p95,
         "recovery_p95_ratio": recovery_ratio,
-        "baseline_receipts": measurements.baseline.successful,
-        "recovery_receipts_by_deadline": measurements.recovery.successful,
+        "baseline_receipts": baseline.successful,
+        "recovery_cohort_size": cohort_size,
+        "recovery_receipts_by_deadline": observed.count + measurements.recovery_failed,
+        "recovery_p95_required_receipts": rank,
+        "recovery_p95_lower_bound_seconds": recovery_p95_lower_bound,
+        "recovery_p95_limit_seconds": latency_limit,
+        "recovery_latency_verdict": verdict,
     }
     failures = []
     if cleared_after is None or cleared_after > measurements.recovery_timeout:
         failures.append("recovery_timeout_seconds")
-    if "max_recovery_p95_ratio" in expect and (
-        recovery_ratio is None or recovery_ratio > expect["max_recovery_p95_ratio"]
-    ):
+    if verdict in {"threshold_exceeded", "insufficient_observations"}:
         failures.append("max_recovery_p95_ratio")
     return failures
 
