@@ -71,7 +71,7 @@ class Rpc:
         deadline: float,
         batch: bool = False,
     ) -> list[Any]:
-        calls = [
+        calls: list[dict[str, Any]] = [
             {"jsonrpc": "2.0", "id": index, "method": method, "params": params}
             for index, params in enumerate(arguments)
         ]
@@ -420,6 +420,10 @@ class Worker:
         self.pending[tx_hash] = Pending(
             sender, counts, submitted_at, not sender.uncertain
         )
+        self.observe_pending(counts)
+
+    def observe_pending(self, counts: Counts) -> None:
+        pass
 
     def poll(self, deadline: float) -> None:
         hashes = list(self.pending)[:BATCH_SIZE]
@@ -438,7 +442,7 @@ class Worker:
         else:
             observed_at = time.monotonic()
             for (tx_hash, item), receipt in zip(batch, receipts, strict=True):
-                if receipt is None:
+                if receipt is None or observed_at >= deadline:
                     self.pending[tx_hash] = item
                     continue
                 self.record_receipt(tx_hash, item, receipt, observed_at)
@@ -458,16 +462,26 @@ class Worker:
             item.sender.nonce += 1
             item.sender.uncertain = False
         counts.finalized += 1
+        successful = int(receipt["status"], 16) == 1
+        if not successful:
+            counts.failed_receipts += 1
+        self.observe_receipt(item, receipt, observed_at, successful)
+
+    def observe_receipt(
+        self,
+        item: Pending,
+        receipt: dict[str, Any],
+        observed_at: float,
+        successful: bool,
+    ) -> None:
         for window in self.windows:
             if window.start <= observed_at < window.end:
                 window.counts.finalized_during_window += 1
-        counts.latencies.append(observed_at - item.submitted_at)
-        if int(receipt["status"], 16) != 1:
-            counts.failed_receipts += 1
+        item.counts.latencies.append(observed_at - item.submitted_at)
 
-    def run(
+    def run_windows(
         self, recipients: Sequence[ChecksumAddress], deadline: float
-    ) -> tuple[Counts, Counts]:
+    ) -> None:
         for window in self.windows:
             while (now := time.monotonic()) < window.end:
                 if self.pending and now >= self.poll_at:
@@ -486,6 +500,11 @@ class Worker:
             time.sleep(max(0, min(self.poll_at, deadline) - time.monotonic()))
             if time.monotonic() < deadline:
                 self.poll(deadline)
+
+    def run(
+        self, recipients: Sequence[ChecksumAddress], deadline: float
+    ) -> tuple[Counts, Counts]:
+        self.run_windows(recipients, deadline)
         warmup, measurement = self.windows
         return warmup.counts, measurement.counts
 
@@ -559,6 +578,15 @@ def evaluate(
     return failures
 
 
+def recipient_addresses(seed: int) -> list[ChecksumAddress]:
+    return [
+        Web3.to_checksum_address(
+            hashlib.sha256(f"{seed}:{index}".encode()).digest()[:20].hex()
+        )
+        for index in range(64)
+    ]
+
+
 def workload(
     args: argparse.Namespace,
     rpc: Rpc,
@@ -574,12 +602,7 @@ def workload(
         )
     init_nonces(rpc, senders, setup_deadline)
     random.Random(args.seed).shuffle(senders)
-    recipients = [
-        Web3.to_checksum_address(
-            hashlib.sha256(f"{args.seed}:{index}".encode()).digest()[:20].hex()
-        )
-        for index in range(64)
-    ]
+    recipients = recipient_addresses(args.seed)
     workers = min(args.workers, len(senders), args.max_pending)
     report.update(
         duration_seconds=args.duration,

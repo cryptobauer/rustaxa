@@ -38,3 +38,31 @@ audit-dependencies:
 pre-commit: && check
     git diff --cached --check
     scripts/check-staged-file-size
+
+# List catalog scenarios without starting containers.
+sim-list:
+    python3 -m pytest simulations/scenario_suite.py --collect-only -q
+
+# Select scenarios by pytest keyword expression.
+sim filter:
+    python3 -m pytest simulations/scenario_suite.py -k {{quote(filter)}}
+
+sim-demo:
+    python3 -m pytest simulations/scenario_suite.py -m demo
+
+sim-recovery:
+    python3 -m pytest simulations/scenario_suite.py -m recovery
+
+sim-load:
+    python3 -m pytest simulations/scenario_suite.py -m load
+
+sim-stress:
+    python3 -m pytest simulations/scenario_suite.py -m stress
+
+# Run the bounded scenarios for routine integration.
+sim-integration:
+    python3 -m pytest simulations/scenario_suite.py -k 'transfer-and-resume or validator-restart and not under-load or steady-transfers'
+
+# Select one exact category/name from the scenario catalog.
+sim-case id:
+    python3 -m pytest {{quote("simulations/scenario_suite.py::test_scenario[" + id + "]")}}

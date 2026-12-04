@@ -1,0 +1,8 @@
+{
+  "schema_version": 1,
+  "purpose": "On a demo network, finalize a funded transfer and verify its receipt after stopping and resuming the network.",
+  "profile": "demo",
+  "driver": "demo",
+  "parameters": {},
+  "expect": {}
+}

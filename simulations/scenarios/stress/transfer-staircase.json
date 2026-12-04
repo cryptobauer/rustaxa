@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "purpose": "On a five-validator network, offer increasing transfer rates and record the first rate that misses a threshold or the highest rate tested.",
+  "profile": "integration",
+  "driver": "signed-transfers",
+  "parameters": {
+    "shape": "staircase",
+    "rates_tps": [2, 5, 10],
+    "warmup_seconds": 1,
+    "measure_seconds": 8,
+    "drain_timeout_seconds": 30,
+    "seed": 17,
+    "workers": 4,
+    "max_pending": 128
+  },
+  "expect": {
+    "min_finalized_ratio": 0.99,
+    "max_rejected": 0,
+    "outstanding_after_drain": 0
+  }
+}

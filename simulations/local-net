@@ -1,0 +1,217 @@
+#!/usr/bin/env python3
+import os
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+from random import randint
+
+import click
+from web3 import Web3
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from simulations.framework.net_inputs import prepare  # noqa: E402
+
+colors = {
+    "grey": 89,
+    "darkGrey": 90,
+    "red": 91,
+    "green": 92,
+    "yellow": 93,
+    "lightPurple": 94,
+    "purple": 95,
+    "cyan": 96,
+    "lightGray": 97,
+}
+
+default_color = "grey"
+
+worker_colors: dict[str, str] = {}
+chain_id = 0
+faucet_private_key = ""
+faucet_public_address = ""
+consensus_nodes_public_addresses: dict[str, tuple[str, str]] = {}
+
+data_dir = "local-net-data"
+
+local_net = os.path.realpath(f"./{data_dir}")
+
+
+@click.group()
+def cli() -> None:
+    """Local Net CLI - A tool for managing and simulating a local blockchain testnet."""
+    pass
+
+
+@cli.command()
+@click.option(
+    "--consensus-nodes",
+    default=3,
+    show_default=True,
+    help="Number of consensus nodes to initialize. This determines the number of nodes that will participate in consensus processes.",
+)
+@click.option(
+    "--rpc-nodes",
+    default=3,
+    show_default=True,
+    help="Number of RPC nodes to initialize. These nodes provide a remote procedure call interface.",
+)
+@click.option(
+    "--tps",
+    default=0,
+    show_default=True,
+    help="Transactions per second for the faucet to simulate. If set to zero, the faucet will not start.",
+)
+@click.option(
+    "--enable-test-rpc",
+    is_flag=True,
+    default=False,
+    show_default=True,
+    help="Flag to enable Test JsonRPC endpoints, useful for testing and debugging purposes.",
+)
+@click.argument("binary")
+def start(
+    consensus_nodes: int, rpc_nodes: int, tps: int, enable_test_rpc: bool, binary: str
+) -> None:
+    """
+    Start a local testnet with configurable consensus and RPC nodes.
+
+    This command initializes a local blockchain testnet environment, allowing you
+    to simulate blockchain operations and test various configurations.
+
+    Example:
+      Start a testnet with default settings:
+      $ local-net start /path/to/rustaxad
+    """
+    # Validate the binary path
+    if not os.path.exists(binary):
+        raise click.BadParameter(f"The specified binary path does not exist: {binary}")
+
+    binary = os.path.realpath(binary)
+
+    os.makedirs(local_net, exist_ok=True)
+    config(binary, consensus_nodes, rpc_nodes)
+    start_workers(binary, consensus_nodes, rpc_nodes, tps, enable_test_rpc)
+
+
+def config(binary: str, consensus_nodes: int, rpc_nodes: int) -> None:
+    global chain_id, faucet_private_key, faucet_public_address
+    global consensus_nodes_public_addresses
+
+    faucet, consensus_nodes_public_addresses = prepare(
+        binary,
+        Path(local_net),
+        consensus_nodes,
+        rpc_nodes,
+    )
+    chain_id = faucet["chain_id"]
+    faucet_private_key = faucet["faucet_private_key"]
+    faucet_public_address = faucet["faucet_public_address"]
+
+
+def start_workers(
+    binary: str, consensus_nodes: int, rpc_nodes: int, tps: int, enable_test_rpc: bool
+) -> None:
+    c = list(colors.keys())
+    for type in ("consensus", "rpc"):
+        nodes = consensus_nodes if type == "consensus" else rpc_nodes
+
+        for i in range(nodes):
+            if type == "consensus":
+                worker_name = f"consensus-node-{i}"
+            else:
+                worker_name = f"rpc-node-{i}"
+
+            color = default_color
+            if c:
+                color = c.pop()
+
+            worker_colors[worker_name] = color
+            thread = threading.Thread(
+                target=node_worker, args=(binary, worker_name, enable_test_rpc)
+            )
+            thread.start()
+
+    if tps > 0:
+        color = default_color
+        if c:
+            color = c.pop()
+
+        worker_colors["faucet"] = color
+        thread = threading.Thread(target=faucet_worker, args=(tps,))
+        thread.start()
+
+
+def node_worker(binary: str, worker_name: str, enable_test_rpc: bool) -> None:
+    cmd = [
+        binary,
+        "--config",
+        f"{local_net}/conf-{worker_name}.toml",
+        "--wallet",
+        f"{local_net}/wallet-{worker_name}.json",
+        "--genesis",
+        f"{local_net}/genesis-{worker_name}.json",
+    ]
+    if enable_test_rpc:
+        cmd.append("--rpc.enable-test-rpc")
+
+    process = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    logs(worker_name, process)
+
+
+def faucet_worker(tps: int) -> None:
+    # Wait for the nodes to start
+    time.sleep(10)
+    web3 = Web3(Web3.HTTPProvider("http://127.0.0.1:7017"))
+    nonce = int(
+        web3.eth.get_transaction_count(Web3.to_checksum_address(faucet_public_address))
+    )
+
+    consensus_nodes = list(consensus_nodes_public_addresses.keys())
+
+    while True:
+        time.sleep(1 / tps)
+        to, _ = consensus_nodes_public_addresses[
+            consensus_nodes[randint(0, len(consensus_nodes) - 1)]
+        ]
+        tx = {
+            "nonce": nonce,
+            "to": Web3.to_checksum_address(to),
+            "value": web3.to_wei(1, "gwei"),
+            "gas": 21000,
+            "gasPrice": web3.eth.gas_price,
+            "chainId": int(chain_id),
+        }
+        nonce = nonce + 1
+        signed_tx = web3.eth.account.sign_transaction(tx, faucet_private_key)
+
+        current_time = time.localtime()
+        t = time.strftime("%Y-%m-%d %H:%M:%S", current_time)
+
+        try:
+            tx_hash = web3.eth.send_raw_transaction(signed_tx.rawTransaction)
+            log_format(
+                "faucet", f"{t} Dripped to {to}, tx_hash: {web3.to_hex(tx_hash)}"
+            )
+        except Exception as e:
+            log_format("faucet", f"{t} Failed to drip to {to}. Error: {str(e)}")
+            pass
+
+
+def logs(name: str, process: subprocess.Popen[bytes]) -> None:
+    assert process.stdout is not None
+    while process.poll() is None:
+        out = process.stdout.readline().strip().decode("utf-8")
+        if out:
+            log_format(name, out)
+
+
+def log_format(name: str, log: str) -> None:
+    worker_name = f"\033[{colors[worker_colors[name]]}m[{name}]\033[00m\t"
+    print(f"{worker_name} {log}")
+
+
+if __name__ == "__main__":
+    cli()

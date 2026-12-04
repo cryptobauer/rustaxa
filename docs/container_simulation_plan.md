@@ -1,5 +1,7 @@
 # Container simulation plan
 
+The simulator now lives in [simulations/](../simulations/README.md). This plan describes the original layout.
+
 Build a private Rustaxa network from the checked-out revision. Use the same release validator image and network definition for demonstrations, load tests, and integration tests. The first release should support Docker and rootless Podman on Linux. The target platforms are linux/amd64 (64-bit x86) and linux/arm64. The commands and paths below describe the proposed interface.
 
 ## Start from the local network launcher

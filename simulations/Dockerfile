@@ -42,7 +42,7 @@ RUN apt-get update \
         build-essential ca-certificates python3-dev python3-venv \
     && rm -rf /var/lib/apt/lists/*
 
-COPY scripts/local-net/requirements.txt /tmp/requirements.txt
+COPY simulations/requirements.txt /tmp/requirements.txt
 RUN python3 -m venv /opt/venv \
     && /opt/venv/bin/python -m pip install --no-cache-dir -r /tmp/requirements.txt
 
@@ -55,8 +55,13 @@ RUN apt-get update \
 
 COPY --from=python-dependencies /opt/venv/ /opt/venv/
 ENV PATH="/opt/venv/bin:${PATH}"
-COPY scripts/local-net/ /opt/local-net/
-RUN chmod -R a+rX /opt/local-net
+COPY simulations/ /opt/simulations/
+COPY simulations/framework/net_inputs.py /opt/local-net/net_inputs.py
+COPY simulations/workloads/sim_workload.py /opt/local-net/sim_workload.py
+RUN chmod -R a+rX /opt/local-net /opt/simulations \
+    && ln -s /opt/simulations/local-net /opt/local-net/local-net \
+    && ln -s /opt/simulations/check-sim /opt/local-net/check-sim \
+    && ln -s /opt/simulations/sim /opt/local-net/sim
 USER 10001:10001
 RUN test -r /opt/local-net/local-net && test -x /opt/local-net/local-net \
     && ldd /usr/local/bin/rustaxad && rustaxad --version \

@@ -5,9 +5,7 @@
 !rust-toolchain.toml
 !crates/
 !vendor/
-!scripts/
-scripts/*
-!scripts/local-net/
+!simulations/
 
 **/target
 **/__pycache__
