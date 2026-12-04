@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-CHECK = ROOT / "scripts/check-staged-file-size"
+CHECK = ROOT / ".githooks/check-staged-file-size"
 LIMIT = 20_000
 
 
@@ -162,7 +162,7 @@ class CheckStagedFileSizeTests(unittest.TestCase):
         for path in (
             "justfile",
             ".githooks/pre-commit",
-            "scripts/check-staged-file-size",
+            ".githooks/check-staged-file-size",
         ):
             target = self.repo / path
             target.parent.mkdir(parents=True, exist_ok=True)

@@ -4,7 +4,7 @@ build:
 
 # Build and check the Linux release validator and bootnode.
 check-release:
-    scripts/check-release-hardening --build
+    tests/check-release-hardening --build
 
 # Check Python and Rust, build documentation, and run the workspace tests.
 check: check-python
@@ -24,20 +24,33 @@ check-python:
 
 # Check the fixed PBFT parser inputs without starting a fuzz campaign.
 fuzz-pbft-fixtures:
-    cargo test --locked --manifest-path fuzz/Cargo.toml --test pbft_fixtures
+    cargo test --locked --manifest-path tests/fuzz/Cargo.toml --test pbft_fixtures
 
 # Run one bounded PBFT fuzz campaign and save its inputs and logs.
 fuzz-pbft:
-    scripts/run-pbft-fuzz
+    tests/fuzz/run-pbft-fuzz
 
 # Report known advisories and dependency sources.
+[no-exit-message]
+[script("sh")]
 audit-dependencies:
-    scripts/check-rust-dependencies report
+    set -eu
+
+    required_version=0.22.2
+    if ! installed_version=$(cargo-deny --version 2>/dev/null) ||
+        [ "$installed_version" != "cargo-deny $required_version" ]; then
+        printf 'Cargo Deny %s is required. Install it with:\n' "$required_version" >&2
+        printf '  cargo install --locked cargo-deny --version %s\n' "$required_version" >&2
+        exit 1
+    fi
+
+    exec cargo-deny --locked --format json --config deny.toml \
+        check --show-stats advisories sources
 
 [private]
 pre-commit: && check
     git diff --cached --check
-    scripts/check-staged-file-size
+    .githooks/check-staged-file-size
 
 # List catalog scenarios without starting containers.
 sim-list:

@@ -32,10 +32,10 @@ known input bytes and their generator.
 Run the deterministic seed checks first.
 
 ```sh
-cargo test --locked --manifest-path fuzz/Cargo.toml --test finalized_dag_fixtures
+cargo test --locked --manifest-path tests/fuzz/Cargo.toml --test finalized_dag_fixtures
 ```
 
-The [C++ reference bundle](../crates/rustaxa-types/src/codec/rlp/fixtures/dag_bundle_cpp/README.md)
+The [C++ reference bundle](../../crates/rustaxa-types/src/codec/rlp/fixtures/dag_bundle_cpp/README.md)
 reconstructs three standalone blocks in order. The other seeds are an outer
 bundle with mismatched counts and a copy of the reference bundle with the
 second block's first index changed from 1 to 3. The latter still reconstructs
@@ -48,12 +48,12 @@ the PBFT target. Run these commands from the repository root.
 run=$(mktemp -d /home/devbox/artifacts/rustaxa-cleanup/dag-fuzz-XXXXXXXX)
 mkdir "$run/seed" "$run/working" "$run/crashes"
 cp crates/rustaxa-types/src/codec/rlp/fixtures/dag_bundle_cpp/bundle.rlp "$run/seed/reference.rlp"
-cp fuzz/fixtures/finalized_dag_bundle/*.rlp "$run/seed/"
+cp tests/fuzz/fixtures/finalized_dag_bundle/*.rlp "$run/seed/"
 sha256sum "$run"/seed/* > "$run/seed.sha256"
 chmod 444 "$run"/seed/*
 chmod 555 "$run/seed"
 cp "$run"/seed/* "$run/working/"
-cargo +nightly-2026-11-28 fuzz run --target-dir "$run/target" \
+cargo +nightly-2026-11-28 fuzz run --fuzz-dir tests/fuzz --target-dir "$run/target" \
     finalized_dag_bundle "$run/working" -- \
     -max_total_time=600 -max_len=4096 -rss_limit_mb=2048 -jobs=0 -workers=1 \
     "-artifact_prefix=$run/crashes/"

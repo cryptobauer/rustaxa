@@ -27,7 +27,7 @@ cargo build --locked --release -p rustaxa-bootnode
 target/release/rustaxa-bootnode --version
 ```
 
-Run `just check-release` to build both Linux release executables and verify that they are position-independent, use full RELRO, and have a non-executable stack. To check binaries from a packaging build, pass their paths to `scripts/check-release-hardening` in validator and bootnode order.
+Run `just check-release` to build both Linux release executables and verify that they are position-independent, use full RELRO, and have a non-executable stack. To check binaries from a packaging build, pass their paths to `tests/check-release-hardening` in validator and bootnode order.
 
 Release builds check integer overflow in workspace crates. Use explicit wrapping operations for arithmetic that must wrap.
 
@@ -69,7 +69,7 @@ or committing with the repository's pre-commit hook.
 ```sh
 python3.12 -m venv ~/.venvs/rustaxa-checks
 . ~/.venvs/rustaxa-checks/bin/activate
-python3 -m pip install -r scripts/python-check-requirements.txt
+python3 -m pip install -r dev-requirements.txt
 just check-python
 ```
 
@@ -90,4 +90,4 @@ cargo install cargo-deny --locked --version 0.22.2
 just audit-dependencies
 ```
 
-The report checks the locked dependency graph for RustSec advisories and approved sources. It returns Cargo Deny's exit status. To save the JSON report, run `scripts/check-rust-dependencies report 2> dependency-audit.jsonl`. Review the report separately from `just check`.
+The report checks the locked dependency graph for RustSec advisories and approved sources. It returns Cargo Deny's exit status. To save the JSON report, run `just audit-dependencies 2> dependency-audit.jsonl`. Review the report separately from `just check`.
