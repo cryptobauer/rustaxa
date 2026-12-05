@@ -43,7 +43,10 @@ COPY --from=binary /src/target/release/rustaxad /usr/local/bin/
 COPY simulations/framework/compose_node.py /opt/compose_node.py
 WORKDIR /home/rustaxa
 USER 10001:10001
-RUN ldd /usr/local/bin/rustaxad && rustaxad --version
+RUN rustaxad --version || { \
+    printf '%s\n' 'Use a Linux rustaxad executable that matches the image architecture and runs on Ubuntu 24.04.' >&2; \
+    exit 1; \
+}
 
 FROM docker.io/library/ubuntu:24.04 AS python-dependencies
 
@@ -68,5 +71,4 @@ RUN install -d /opt/local-net \
     && ln -s /opt/simulations/local-net /opt/local-net/local-net
 USER 10001:10001
 RUN test -r /opt/local-net/local-net && test -x /opt/local-net/local-net \
-    && ldd /usr/local/bin/rustaxad && rustaxad --version \
     && python -c 'import click, tomlkit, web3'

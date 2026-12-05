@@ -86,10 +86,11 @@ For direct Compose commands, set the same environment variable before
 `target/container/rustaxad` and set
 `RUSTAXA_LOCAL_BINARY=target/container/rustaxad`.
 
-Use a dynamically linked Linux executable that runs on Ubuntu 24.04 and
-matches the container architecture. On macOS, supply a matching Linux
-executable or use `RUSTAXA_BINARY_SOURCE=source just dashboard` to compile
-inside the image.
+Use a Linux executable that runs on Ubuntu 24.04 and matches the container
+architecture. Both static and dynamically linked executables are supported.
+Check the format and architecture with `file target/release/rustaxad`.
+On macOS, supply a matching Linux executable or use
+`RUSTAXA_BINARY_SOURCE=source just dashboard` to compile inside the image.
 Use a fresh project when switching to a different executable. To resume an
 existing project, keep the executable that initialized its state.
 
