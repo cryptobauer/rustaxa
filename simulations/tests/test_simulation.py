@@ -261,6 +261,27 @@ def test_reset_retains_state_if_engine_left_containers(
     assert project.state.is_dir()
 
 
+def test_workload_preserves_signed_transfer_bytes(tmp_path: Path) -> None:
+    sender = workload.Sender(
+        Account.from_key("0x" + "11" * 32), tmp_path / "sender.json", nonce=3
+    )
+    recipient = Web3.to_checksum_address("0x" + "22" * 20)
+    raw = (
+        "0xf8650302825208942222222222222222222222222222222222222222843b9aca0080820525"
+        "a01a1eaac280f08027670a15eb2342441c2df58c2e508130e8ed9894a59a956ad9"
+        "a075ef3892430b60c0f1085bb7661d8af1967701c513ce1d2a714fa08731652cb0"
+    )
+    tx_hash = "0xa1927bceb3b70473d9901ecad17b504e1b6fbeb6c47e5eea00ac63c3da500cbc"
+    rpc = Mock(spec=workload.Rpc)
+    rpc.call.return_value = tx_hash
+
+    signed = workload.sign(sender, recipient, 641, 2)
+
+    assert workload.submit(rpc, sender, signed, 100) == tx_hash
+    rpc.call.assert_called_once_with("eth_sendRawTransaction", [raw], 100)
+    assert json.loads(sender.journal.read_text()) == {"nonce": 3, "hash": tx_hash}
+
+
 @pytest.mark.parametrize("fault", ["before_request", "after_accept"])
 def test_readiness_replays_only_the_recorded_payment(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fault: str
@@ -297,7 +318,7 @@ def test_readiness_replays_only_the_recorded_payment(
             submissions.append(None)
             raise KeyboardInterrupt
         submissions.append(args[0])
-        accepted = Web3.keccak(hexstr=args[0]).hex()
+        accepted = Web3.to_hex(Web3.keccak(hexstr=args[0]))
         if fault == "after_accept":
             raise KeyboardInterrupt
         return accepted

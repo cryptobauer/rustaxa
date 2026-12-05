@@ -205,12 +205,12 @@ def save_submission(sender: Sender, submission: Submission | None) -> None:
 
 def submit(rpc: Rpc, sender: Sender, signed: SignedTransaction, deadline: float) -> str:
     previous = sender.submission
-    tx_hash = signed.hash.hex()
+    tx_hash = Web3.to_hex(signed.hash)
     # Save the nonce before sending. An interrupted RPC call may still admit it.
     save_submission(sender, {"nonce": sender.nonce, "hash": tx_hash})
     try:
         reply = rpc.call(
-            "eth_sendRawTransaction", [signed.rawTransaction.hex()], deadline
+            "eth_sendRawTransaction", [Web3.to_hex(signed.raw_transaction)], deadline
         )
     except (RejectedTransaction, RequestNotSent):
         save_submission(sender, previous)
@@ -467,7 +467,7 @@ class Worker:
         if submitted_at >= window.end:
             counts.skipped_schedule += 1
             return
-        tx_hash = signed.hash.hex()
+        tx_hash = Web3.to_hex(signed.hash)
         try:
             submit(self.rpc, sender, signed, deadline)
         except RejectedTransaction:

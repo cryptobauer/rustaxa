@@ -108,20 +108,22 @@ def payment(
             "nonce": sender.nonce,
             "gas_price": gas,
             "balance_before": before,
-            "hash": signed.hash.hex(),
+            "hash": Web3.to_hex(signed.hash),
         }
         write_json(record, saved)
     sender.nonce = saved["nonce"]
     address = payment_recipient(sender)
     signed = sign(sender, address, chain, saved["gas_price"])
-    tx_hash = signed.hash.hex()
+    tx_hash = Web3.to_hex(signed.hash)
     if tx_hash != saved["hash"]:
         raise SimulationError("Cannot reproduce the recorded readiness payment")
 
     def send() -> None:
         try:
             result = rpc.call(
-                "eth_sendRawTransaction", [signed.rawTransaction.hex()], deadline
+                "eth_sendRawTransaction",
+                [Web3.to_hex(signed.raw_transaction)],
+                deadline,
             )
         except WorkloadError:
             # An ambiguous response can also mean the validator already has this payment.

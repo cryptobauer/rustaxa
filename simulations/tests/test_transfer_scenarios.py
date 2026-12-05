@@ -56,7 +56,7 @@ class FakeRpc:
         assert method == "eth_sendRawTransaction"
         if self.reject(self.clock.now):
             raise simulation_workload.RejectedTransaction("Transfer rejected.")
-        tx_hash = Web3.keccak(hexstr=params[0]).hex()
+        tx_hash = Web3.to_hex(Web3.keccak(hexstr=params[0]))
         assert tx_hash not in self.accepted
         self.accepted[tx_hash] = (
             self.clock.now + self.delay(self.clock.now),

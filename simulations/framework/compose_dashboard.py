@@ -15,6 +15,7 @@ from pathlib import Path
 from threading import Event
 
 from eth_account.datastructures import SignedTransaction
+from web3 import Web3
 
 from simulations.framework.compose_init import atomic_write
 from simulations.framework.compose_node import (
@@ -262,13 +263,13 @@ class Activity:
         *,
         first_attempt: bool = False,
     ) -> None:
-        if signed.hash.hex() != payment["hash"]:
+        if Web3.to_hex(signed.hash) != payment["hash"]:
             raise WorkloadError("Cannot reproduce the recorded dashboard payment.")
         self.retry_at[sender.journal] = time.monotonic() + RETRY_SECONDS
         try:
             result = self.rpc.call(
                 "eth_sendRawTransaction",
-                [signed.rawTransaction.hex()],
+                [Web3.to_hex(signed.raw_transaction)],
                 time.monotonic() + RPC_SECONDS,
             )
         except KnownTransaction:
@@ -300,7 +301,7 @@ class Activity:
             signed = sign(sender, PAYMENT_RECIPIENT, self.chain_id, gas_price)
             payment: Payment = {
                 "nonce": sender.nonce,
-                "hash": signed.hash.hex(),
+                "hash": Web3.to_hex(signed.hash),
                 "gas_price": gas_price,
             }
             # Record enough to reproduce the same signed transaction after an interruption.
