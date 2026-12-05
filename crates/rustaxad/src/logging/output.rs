@@ -5,7 +5,8 @@ use super::{
     file::{FileSink, Retention},
 };
 use anyhow::{Context, Result, ensure};
-use chrono::{Local, NaiveDateTime, Utc};
+use jiff::civil::DateTime;
+use jiff::{Timestamp, Zoned};
 use rustaxa_config::{HostLogChannel, HostLogProfile, HostLogging, LogFormat, LogLevel};
 use std::collections::HashSet;
 use std::fs;
@@ -122,7 +123,7 @@ impl Outputs {
                 .add_profile(&mut routes, profile)
                 .with_context(|| format!("open logging profile {}", profile.name))?;
         }
-        let now = Local::now().naive_local();
+        let now = Zoned::now().datetime();
         let mut occupied = old.map_or_else(HashSet::new, Self::paths);
         for destination in &mut outputs.sinks {
             let previous = old.and_then(|old| {
@@ -238,12 +239,7 @@ impl Outputs {
         }
     }
 
-    pub(super) fn write(
-        &mut self,
-        record: Record,
-        now: NaiveDateTime,
-        reserved: &HashSet<PathBuf>,
-    ) {
+    pub(super) fn write(&mut self, record: Record, now: DateTime, reserved: &HashSet<PathBuf>) {
         let mut transitions = Vec::new();
         let mut archives = Vec::new();
         for index in record.destinations {
@@ -379,7 +375,7 @@ pub(super) fn emit_diagnostic(
     message: &str,
     field: Option<DiagnosticField<'_>>,
 ) {
-    let timestamp = Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Micros, true);
+    let timestamp = diagnostic_timestamp(Timestamp::now());
     let mut stderr = io::stderr().lock();
     match format {
         LogFormat::Compact => {
@@ -414,6 +410,10 @@ pub(super) fn emit_diagnostic(
             );
         }
     }
+}
+
+fn diagnostic_timestamp(timestamp: Timestamp) -> String {
+    format!("{timestamp:.6}")
 }
 
 pub(super) enum DiagnosticField<'a> {

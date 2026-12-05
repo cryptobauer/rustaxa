@@ -9,7 +9,7 @@ mod tests;
 use self::output::{DiagnosticField, Outputs, emit_diagnostic};
 use self::route::{Router, subscriber};
 use anyhow::{Context, Result};
-use chrono::Local;
+use jiff::Zoned;
 use rustaxa_config::{HostLogging, LoggingReload};
 use std::collections::HashSet;
 use std::io::{self, Write};
@@ -103,7 +103,7 @@ fn run_worker(
     loop {
         let wait = next_check.saturating_duration_since(Instant::now());
         match receiver.recv_timeout(wait) {
-            Ok(record) => outputs.write(record, Local::now().naive_local(), &unreserved),
+            Ok(record) => outputs.write(record, Zoned::now().datetime(), &unreserved),
             Err(mpsc::RecvTimeoutError::Disconnected) => break,
             Err(mpsc::RecvTimeoutError::Timeout) => {}
         }
@@ -127,7 +127,7 @@ fn run_worker(
                     // Retain the old routes for events that are still being formatted.
                     let reserved = replacement.paths();
                     for record in receiver {
-                        outputs.write(record, Local::now().naive_local(), &reserved);
+                        outputs.write(record, Zoned::now().datetime(), &reserved);
                     }
                     receiver = next_receiver;
                     replacement.activate(&mut outputs);

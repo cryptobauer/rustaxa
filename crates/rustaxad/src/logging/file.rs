@@ -1,7 +1,8 @@
 //! Append-only log files with size and local-time rotation and bounded archives.
 
 use anyhow::{Context, Result, ensure};
-use chrono::{Local, NaiveDate, NaiveDateTime, NaiveTime};
+use jiff::Zoned;
+use jiff::civil::{Date, DateTime, Time};
 use regex::Regex;
 use rustaxa_config::HostLogSink;
 use std::collections::HashSet;
@@ -16,7 +17,7 @@ pub(super) struct FileSink {
     directory: PathBuf,
     pattern: Pattern,
     rotation_size: u64,
-    rotation_times: Vec<NaiveTime>,
+    rotation_times: Vec<Time>,
     counter: u64,
     current: Option<OpenFile>,
 }
@@ -25,7 +26,7 @@ struct OpenFile {
     file: File,
     path: PathBuf,
     size: u64,
-    opened_at: NaiveDateTime,
+    opened_at: DateTime,
 }
 
 impl FileSink {
@@ -58,7 +59,7 @@ impl FileSink {
     pub(super) fn start(
         &mut self,
         retention: &Retention,
-        now: NaiveDateTime,
+        now: DateTime,
         occupied: impl Fn(&Path) -> bool,
     ) -> Result<()> {
         let active = self.pattern.last_counter(&self.directory)?;
@@ -114,7 +115,7 @@ impl FileSink {
     pub(super) fn write(
         &mut self,
         retention: &Retention,
-        now: NaiveDateTime,
+        now: DateTime,
         message: &[u8],
         occupied: impl Fn(&Path) -> bool,
     ) -> Result<Option<PathBuf>> {
@@ -182,11 +183,11 @@ impl FileSink {
         Ok(None)
     }
 
-    fn file_path(&self, now: NaiveDateTime, counter: u64) -> PathBuf {
+    fn file_path(&self, now: DateTime, counter: u64) -> PathBuf {
         self.directory.join(self.pattern.name(now, counter))
     }
 
-    fn open_file(&mut self, now: NaiveDateTime, occupied: &impl Fn(&Path) -> bool) -> Result<()> {
+    fn open_file(&mut self, now: DateTime, occupied: &impl Fn(&Path) -> bool) -> Result<()> {
         let path = self.file_path(now, self.counter);
         check_path(&path, occupied)?;
         let file = OpenOptions::new()
@@ -205,8 +206,7 @@ impl FileSink {
         let started = if size == 0 {
             now
         } else {
-            let modified: chrono::DateTime<Local> = meta.modified()?.into();
-            modified.naive_local()
+            Zoned::try_from(meta.modified()?)?.datetime()
         };
         self.current = Some(OpenFile {
             file,
@@ -227,12 +227,12 @@ fn check_path(path: &Path, occupied: &impl Fn(&Path) -> bool) -> Result<()> {
     Ok(())
 }
 
-fn rotation_time(input: &str) -> Result<NaiveTime> {
+fn rotation_time(input: &str) -> Result<Time> {
     let mut parts = input.split(',');
     let mut number = || parts.next().and_then(|part| part.parse().ok());
     let time = number()
         .and_then(|hour| Some((hour, number()?, number()?)))
-        .and_then(|(hour, minute, second)| NaiveTime::from_hms_opt(hour, minute, second))
+        .and_then(|(hour, minute, second)| Time::new(hour, minute, second, 0).ok())
         .context("log rotation time requires hour,minute,second")?;
     ensure!(
         parts.next().is_none(),
@@ -241,11 +241,12 @@ fn rotation_time(input: &str) -> Result<NaiveTime> {
     Ok(time)
 }
 
-fn rotation_date(now: NaiveDateTime, rotation_time: NaiveTime) -> NaiveDate {
+fn rotation_date(now: DateTime, rotation_time: Time) -> Date {
+    let date = now.date();
     if now.time() < rotation_time {
-        now.date().pred_opt().unwrap_or(now.date())
+        date.yesterday().unwrap_or(date)
     } else {
-        now.date()
+        date
     }
 }
 
@@ -328,13 +329,13 @@ impl Pattern {
         ))
     }
 
-    fn name(&self, now: NaiveDateTime, counter: u64) -> String {
+    fn name(&self, now: DateTime, counter: u64) -> String {
         let mut name = String::new();
         for part in &self.parts {
             match part {
                 Part::Literal(text) => name.push_str(text),
                 Part::Time(format) => {
-                    write!(name, "{}", now.format(format)).expect("valid time format")
+                    write!(name, "{}", now.strftime(format)).expect("valid time format")
                 }
                 Part::Counter(width) => write!(name, "{counter:0width$}").expect("write string"),
             }

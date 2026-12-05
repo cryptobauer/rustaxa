@@ -2,6 +2,19 @@ use super::*;
 use rustaxa_config::HostLogSink;
 
 #[test]
+fn diagnostic_time_uses_utc_and_truncates_to_microseconds() {
+    let timestamp = "2026-01-01T23:59:59.123456999-05:00".parse().unwrap();
+    assert_eq!(
+        diagnostic_timestamp(timestamp),
+        "2026-01-02T04:59:59.123456Z"
+    );
+    assert_eq!(
+        diagnostic_timestamp(Timestamp::UNIX_EPOCH),
+        "1970-01-01T00:00:00.000000Z"
+    );
+}
+
+#[test]
 fn sink_failure_and_recovery_follow_the_same_destination() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path();
@@ -29,7 +42,7 @@ fn sink_failure_and_recovery_follow_the_same_destination() {
                 destinations: vec![0, 1],
                 bytes: bytes.to_vec(),
             },
-            Local::now().naive_local(),
+            Zoned::now().datetime(),
             &Default::default(),
         );
     };
@@ -127,7 +140,7 @@ fn rotation_preserves_the_current_file_when_the_next_path_is_occupied() {
         None,
     )
     .unwrap();
-    let now = Local::now().naive_local();
+    let now = Zoned::now().datetime();
     let write = |outputs: &mut Outputs, destination, bytes: &[u8]| {
         outputs.write(
             Record {
@@ -170,7 +183,7 @@ fn archive_pruning_preserves_open_replacement_files() {
     )
     .unwrap();
     let reserved = replacement.paths();
-    let now = Local::now().naive_local();
+    let now = Zoned::now().datetime();
     for bytes in [b"first\n", b"other\n"] {
         old.write(
             Record {

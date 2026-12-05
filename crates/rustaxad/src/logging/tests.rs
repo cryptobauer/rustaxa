@@ -1,5 +1,7 @@
 use super::*;
-use chrono::NaiveDateTime;
+use jiff::Timestamp;
+use jiff::civil::DateTime;
+use jiff::tz::{Offset, TimeZone};
 use rustaxa_config::{
     HostLogChannel, HostLogProfile, HostLogSink, LogFormat, LogLevel, StartupVersion,
     resolve_process_arguments,
@@ -34,7 +36,7 @@ fn settings(path: &Path, file: HostLogSink) -> HostLogging {
     }
 }
 
-fn write_at(outputs: &mut Outputs, now: NaiveDateTime, message: &str) {
+fn write_at(outputs: &mut Outputs, now: DateTime, message: &str) {
     outputs.write(
         Record {
             destinations: vec![0],
@@ -55,9 +57,9 @@ fn rotates_on_size_and_daily_time() {
     let path = directory.path();
     let mut file = file_sink(&path.join("node_%5N.log"));
     file.rotation_size = 8;
-    let today = Local::now().date_naive();
-    let first = today.and_hms_opt(23, 59, 57).unwrap();
-    let last = today.succ_opt().unwrap().and_hms_opt(0, 0, 0).unwrap();
+    let today = Zoned::now().date();
+    let first = today.at(23, 59, 57, 0);
+    let last = today.tomorrow().unwrap().at(0, 0, 0, 0);
     let (_, mut outputs) = Outputs::open(&settings(path, file), None).unwrap();
 
     write_at(&mut outputs, first, "one");
@@ -71,6 +73,101 @@ fn rotates_on_size_and_daily_time() {
 }
 
 #[test]
+fn rotates_at_the_first_record_after_a_dst_gap_and_once_during_a_fold() {
+    let zone = TimeZone::posix("EST5EDT,M3.2.0,M11.1.0").unwrap();
+    for (rotation_time, instants) in [
+        (
+            "2,30,0",
+            [
+                "2026-03-08T06:59:59Z",
+                "2026-03-08T07:00:00Z",
+                "2026-03-08T07:30:00Z",
+                "2026-03-08T08:00:00Z",
+            ],
+        ),
+        (
+            "1,30,0",
+            [
+                "2026-11-01T05:29:59Z",
+                "2026-11-01T05:30:00Z",
+                "2026-11-01T06:00:00Z",
+                "2026-11-01T06:30:00Z",
+            ],
+        ),
+    ] {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path();
+        let mut settings = file_sink(&path.join("node_%5N.log"));
+        settings.time_based_rotation = rotation_time.into();
+        let mut retention = file::Retention::new(path.to_owned());
+        let mut sink = file::FileSink::prepare(&settings, &mut retention).unwrap();
+        let times = instants.map(|instant| {
+            instant
+                .parse::<Timestamp>()
+                .unwrap()
+                .to_zoned(zone.clone())
+                .datetime()
+        });
+        sink.start(&retention, times[0], |_| false).unwrap();
+        for (now, line) in times
+            .into_iter()
+            .zip(["first\n", "second\n", "third\n", "fourth\n"])
+        {
+            sink.write(&retention, now, line.as_bytes(), |_| false)
+                .unwrap();
+        }
+        assert_eq!(read(&path.join("node_00000.log")), "first\n");
+        assert_eq!(
+            read(&path.join("node_00001.log")),
+            "second\nthird\nfourth\n"
+        );
+        assert!(!path.join("node_00002.log").exists());
+    }
+}
+
+#[test]
+fn filename_uses_local_time_and_six_fractional_digits() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path();
+    let settings = file_sink(&path.join("node_%Y-%y-%m-%d_%H%M%S_%f_%%_%5N.log"));
+    let mut retention = file::Retention::new(path.to_owned());
+    let mut sink = file::FileSink::prepare(&settings, &mut retention).unwrap();
+    let now = "2026-01-01T04:59:59.000001999Z"
+        .parse::<Timestamp>()
+        .unwrap()
+        .to_zoned(Offset::constant(-5).to_time_zone())
+        .datetime();
+    sink.start(&retention, now, |_| false).unwrap();
+    assert!(
+        path.join("node_2025-25-12-31_235959_000001_%_00000.log")
+            .is_file()
+    );
+}
+
+#[test]
+fn restart_rotates_an_old_active_file_and_prunes_an_older_archive() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path();
+    let archived = path.join("node_00004.log");
+    let active = path.join("node_00005.log");
+    let next = path.join("node_00006.log");
+    for (file, message) in [(&archived, "one\n"), (&active, "two\n")] {
+        fs::write(file, message).unwrap();
+        fs::File::open(file)
+            .unwrap()
+            .set_modified(std::time::SystemTime::UNIX_EPOCH)
+            .unwrap();
+    }
+    let mut file = file_sink(&path.join("node_%5N.log"));
+    file.max_size = 4;
+    let (_, mut outputs) = Outputs::open(&settings(path, file), None).unwrap();
+    write_at(&mut outputs, Zoned::now().datetime(), "three");
+    assert!(!archived.exists());
+    assert_eq!(read(&active), "two\n");
+    assert_eq!(read(&next), "three\n");
+}
+
+#[test]
 fn archives_nested_file_and_prunes_only_matching_closed_files() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path();
@@ -80,7 +177,7 @@ fn archives_nested_file_and_prunes_only_matching_closed_files() {
     file.max_size = 10;
     let unrelated = path.join("operator.txt");
     fs::write(&unrelated, b"Keep this file").unwrap();
-    let now = Local::now().naive_local();
+    let now = Zoned::now().datetime();
     let (_, mut outputs) = Outputs::open(&settings(path, file), None).unwrap();
 
     write_at(&mut outputs, now, "one");
@@ -246,7 +343,7 @@ fn emits_compact_and_json_and_filters_by_target_and_level() {
             period = 7_u64, elapsed_ms = 20_u64, "Request completed");
     });
     for record in receiver.try_iter() {
-        outputs.write(record, Local::now().naive_local(), &Default::default());
+        outputs.write(record, Zoned::now().datetime(), &Default::default());
     }
     let text = read(&compact);
     assert_eq!(text.lines().count(), 1);
@@ -290,11 +387,7 @@ fn shared_file_writes_once_and_uses_the_lowest_rotation_size() {
         assert_eq!(newly_dropped(&drop_counter, &mut reported_drops), 1);
         assert_eq!(newly_dropped(&drop_counter, &mut reported_drops), 0);
         assert_eq!(drop_counter.load(Ordering::Relaxed), 1);
-        outputs.write(
-            first_record,
-            Local::now().naive_local(),
-            &Default::default(),
-        );
+        outputs.write(first_record, Zoned::now().datetime(), &Default::default());
         tracing::error!(target: "rustaxa::rpc", "Second record");
         tracing::error!(target: "rustaxa::rpc", "Second dropped record");
         assert_eq!(newly_dropped(&drop_counter, &mut reported_drops), 1);
@@ -302,7 +395,7 @@ fn shared_file_writes_once_and_uses_the_lowest_rotation_size() {
     });
     outputs.write(
         receiver.try_recv().unwrap(),
-        Local::now().naive_local(),
+        Zoned::now().datetime(),
         &Default::default(),
     );
     outputs.finish(&Default::default()).unwrap();
@@ -354,7 +447,7 @@ fn reload_keeps_the_route_that_admitted_an_in_flight_event() {
             tracing::info!(target: "rustaxa::rpc", event = "after", "After reload");
         });
 
-        let now = Local::now().naive_local();
+        let now = Zoned::now().datetime();
         first_outputs.write(receiver.try_recv().unwrap(), now, &Default::default());
         assert_eq!(
             receiver.try_recv().err(),
