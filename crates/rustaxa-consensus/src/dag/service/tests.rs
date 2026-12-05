@@ -6,6 +6,7 @@ mod restore;
 mod verification;
 
 use super::*;
+use k256::ecdsa::signature::hazmat::PrehashSigner;
 
 use anyhow::Result;
 
@@ -167,7 +168,7 @@ const TEST_VRF_SECRET: [u8; 64] = [
 
 fn proposer_seed_address(seed: u8) -> [u8; 20] {
     let signing_key = SigningKey::from_slice(&[seed; 32]).expect("proposer seed");
-    let encoded = signing_key.verifying_key().to_encoded_point(false);
+    let encoded = signing_key.verifying_key().to_sec1_point(false);
     let mut hash = [0u8; 32];
     let mut hasher = Keccak::v256();
     hasher.update(&encoded.as_bytes()[1..]);
@@ -180,7 +181,7 @@ fn proposer_seed_address(seed: u8) -> [u8; 20] {
 fn sign_dag_hash(seed: u8, signing_hash: [u8; 32]) -> Vec<u8> {
     let signing_key = SigningKey::from_slice(&[seed; 32]).expect("signing seed");
     let (signature, recovery_id) = signing_key
-        .sign_prehash_recoverable(&signing_hash)
+        .sign_prehash(&signing_hash)
         .expect("sign proposer intent");
     let mut bytes = signature.to_bytes().to_vec();
     bytes.push(recovery_id.to_byte());

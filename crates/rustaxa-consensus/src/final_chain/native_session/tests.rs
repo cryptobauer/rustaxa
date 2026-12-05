@@ -1,4 +1,5 @@
 use super::*;
+use k256::ecdsa::signature::hazmat::PrehashSigner;
 mod captured_execution_probe;
 mod commission_lifecycle;
 mod owned_delayed_real_fixture;
@@ -451,7 +452,7 @@ fn owned_test_signed_block(period: u64) -> Vec<u8> {
     let mut hasher = Keccak::v256();
     hasher.update(&unsigned.out());
     hasher.finalize(&mut digest);
-    let (signature, recovery) = key.sign_prehash_recoverable(&digest).unwrap();
+    let (signature, recovery) = key.sign_prehash(&digest).unwrap();
     let mut bytes = signature.to_bytes().to_vec();
     bytes.push(recovery.to_byte());
     let mut signed = rlp::RlpStream::new_list(8);

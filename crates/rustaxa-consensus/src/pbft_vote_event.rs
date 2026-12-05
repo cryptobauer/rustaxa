@@ -265,7 +265,7 @@ mod tests {
     }
 
     fn public_key_from_signing_key(signing_key: &SigningKey) -> [u8; 64] {
-        let encoded = signing_key.verifying_key().to_encoded_point(false);
+        let encoded = signing_key.verifying_key().to_sec1_point(false);
         let mut out = [0_u8; 64];
         out.copy_from_slice(&encoded.as_bytes()[1..]);
         out

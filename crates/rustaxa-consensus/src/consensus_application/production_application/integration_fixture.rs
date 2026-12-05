@@ -2,6 +2,7 @@
 
 use super::*;
 use k256::ecdsa::SigningKey;
+use k256::ecdsa::signature::hazmat::PrehashSigner;
 use rustaxa_storage::ConcreteStateLifecycle;
 use tiny_keccak::{Hasher, Keccak};
 
@@ -78,7 +79,7 @@ impl BoundConsensusApplication {
                 &sortition,
             );
             let (signature, recovery) =
-                SigningKey::from_slice(&secret)?.sign_prehash_recoverable(hash.as_bytes())?;
+                SigningKey::from_slice(&secret)?.sign_prehash(hash.as_bytes())?;
             let mut signature = signature.to_bytes().to_vec();
             signature.push(recovery.to_byte());
             let mut vote = RlpStream::new_list(3);
@@ -237,8 +238,7 @@ impl BoundConsensusApplication {
             signature: [0; 65],
             gas_estimation: 63_000,
         };
-        let (signature, recovery) =
-            key.sign_prehash_recoverable(block.signing_hash().as_bytes())?;
+        let (signature, recovery) = key.sign_prehash(block.signing_hash().as_bytes())?;
         block.signature[..64].copy_from_slice(&signature.to_bytes());
         block.signature[64] = recovery.to_byte();
         let mut raw = RlpStream::new_list(8);
@@ -336,7 +336,7 @@ impl BoundConsensusApplication {
             let mut unsigned = RlpStream::new_list(fields_count);
             fields(&mut unsigned);
             let (signature, recovery) =
-                key.sign_prehash_recoverable(fixture_hash(&unsigned.out()).as_bytes())?;
+                key.sign_prehash(fixture_hash(&unsigned.out()).as_bytes())?;
             let mut sig = signature.to_bytes().to_vec();
             sig.push(recovery.to_byte());
             let mut signed = RlpStream::new_list(fields_count + 1);

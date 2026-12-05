@@ -16,4 +16,4 @@ num-bigint.workspace = true
 tiny-keccak.workspace = true
 
 [dev-dependencies]
-proptest = "1.0"
+proptest = "1.12"

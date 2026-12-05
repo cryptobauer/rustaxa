@@ -1,6 +1,7 @@
 //! Generate and sign canonical PBFT votes from supplied wallet and stake facts.
 //! The staged API accepts a VRF proof and signature from the caller.
 
+use k256::ecdsa::signature::hazmat::PrehashSigner;
 use std::fmt;
 
 use anyhow::{Context, Result, anyhow};
@@ -487,7 +488,7 @@ fn legacy_vrf_sortition_rlp(
 
 fn sign_hash(signing_key: &SigningKey, signing_hash: H256) -> Result<[u8; 65]> {
     let (signature, recovery_id) = signing_key
-        .sign_prehash_recoverable(signing_hash.as_bytes())
+        .sign_prehash(signing_hash.as_bytes())
         .context("PBFT vote generation failed to sign vote hash")?;
     let signature_bytes = signature.to_bytes();
     let mut out = [0_u8; 65];
@@ -497,7 +498,7 @@ fn sign_hash(signing_key: &SigningKey, signing_hash: H256) -> Result<[u8; 65]> {
 }
 
 fn public_key_from_signing_key(signing_key: &SigningKey) -> [u8; 64] {
-    let encoded = signing_key.verifying_key().to_encoded_point(false);
+    let encoded = signing_key.verifying_key().to_sec1_point(false);
     let mut out = [0_u8; 64];
     out.copy_from_slice(&encoded.as_bytes()[1..]);
     out

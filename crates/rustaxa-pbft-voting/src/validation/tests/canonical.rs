@@ -1,4 +1,5 @@
 use super::*;
+use k256::ecdsa::signature::hazmat::PrehashSigner;
 
 fn signed_pbft_vote(
     signing_key: &SigningKey,
@@ -28,9 +29,7 @@ fn signed_pbft_vote_with_proof(
     sortition.append(&proof.to_vec());
     let sortition_rlp = sortition.out().to_vec();
     let signing_hash = legacy_pbft_vote_signing_hash(block_hash, &sortition_rlp);
-    let (signature, recovery_id) = signing_key
-        .sign_prehash_recoverable(signing_hash.as_bytes())
-        .unwrap();
+    let (signature, recovery_id) = signing_key.sign_prehash(signing_hash.as_bytes()).unwrap();
     let mut signature_bytes = signature.to_bytes().to_vec();
     signature_bytes.push(recovery_id.to_byte());
 

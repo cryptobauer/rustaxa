@@ -9,5 +9,5 @@ members = ["."]
 [dependencies]
 tiny-keccak = { version = "=2.0.2", features = ["keccak"] }
 ethereum-types = { version = "=0.16.0", features = ["rlp"] }
-k256 = { version = "=0.13.4", features = ["ecdsa"] }
+k256 = { version = "=0.14.0", features = ["ecdsa"] }
 rlp = "=0.6.1"

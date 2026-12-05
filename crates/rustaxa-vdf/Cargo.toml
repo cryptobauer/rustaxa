@@ -17,9 +17,9 @@ rug = { workspace = true, features = ["integer", "float", "rand", "std"] }
 zeroize.workspace = true
 
 [dev-dependencies]
-criterion = "0.5"
-proptest = "1.0"
-rayon = "1.7"
+criterion = "0.8"
+proptest = "1.12"
+rayon = "1.12"
 
 [[bench]]
 name = "hash-to-prime"

@@ -14,7 +14,7 @@ thiserror.workspace = true
 
 [dev-dependencies]
 bytes.workspace = true
-criterion = "0.7"
+criterion = "0.8"
 
 [[bench]]
 name = "arena-bench"

@@ -1,5 +1,6 @@
 use super::*;
 use k256::ecdsa::SigningKey;
+use k256::ecdsa::signature::hazmat::PrehashSigner;
 use rlp::RlpStream;
 
 fn hash(byte: u8) -> H256 {
@@ -57,9 +58,7 @@ fn sign_vote(
 ) -> (Vec<u8>, [u8; SIGNATURE_SIZE]) {
     let vote_hash = legacy_pbft_vote_hash(block_hash, vrf_sortition_rlp);
     let signature = signature_override.unwrap_or_else(|| {
-        let (sig, recovery_id) = signing_key
-            .sign_prehash_recoverable(vote_hash.as_bytes())
-            .unwrap();
+        let (sig, recovery_id) = signing_key.sign_prehash(vote_hash.as_bytes()).unwrap();
         let signature = sig.to_bytes();
         let mut combined = [0u8; SIGNATURE_SIZE];
         combined[..64].copy_from_slice(&signature);
@@ -87,7 +86,7 @@ fn encode_vrf_sortition(period: u64, round: u64, step: u64, proof_byte: u8) -> V
 }
 
 fn address_from_signing_key(signing_key: &SigningKey) -> H160 {
-    let public_key = signing_key.verifying_key().to_encoded_point(false);
+    let public_key = signing_key.verifying_key().to_sec1_point(false);
     let public_key_hash = keccak256(&public_key.as_bytes()[1..]);
     H160::from_slice(&public_key_hash.as_bytes()[12..])
 }

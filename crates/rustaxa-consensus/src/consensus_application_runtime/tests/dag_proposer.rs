@@ -9,6 +9,7 @@ use crate::dag_transaction_service::tests::{
 };
 use ethereum_types::H256;
 use k256::ecdsa::SigningKey;
+use k256::ecdsa::signature::hazmat::PrehashSigner;
 use rustaxa_storage::{Config, Storage};
 use rustaxa_vdf::vrf;
 use std::sync::Arc;
@@ -88,7 +89,7 @@ impl ConsensusSigningPort for ProposerPorts<'_> {
         assert_eq!(self.case, DriverCase::Rejected);
         self.replace_pivot()?;
         let key = SigningKey::from_slice(&[0x44; 32])?;
-        let (signature, recovery_id) = key.sign_prehash_recoverable(&request.digest)?;
+        let (signature, recovery_id) = key.sign_prehash(&request.digest)?;
         let mut signature = signature.to_bytes().to_vec();
         signature.push(recovery_id.to_byte());
         Ok(ConsensusSignReport {

@@ -1,5 +1,6 @@
-use criterion::{BenchmarkId, Criterion, black_box, criterion_group, criterion_main};
+use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
 use rustaxa_vdf::puzzle::RswPuzzle;
+use std::hint::black_box;
 
 fn bench_time_bits(c: &mut Criterion) {
     let mut group = c.benchmark_group("puzzle_time_bits");

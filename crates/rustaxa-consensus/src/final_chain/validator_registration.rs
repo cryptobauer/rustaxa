@@ -146,7 +146,7 @@ pub(super) fn validate_dpos_registration_proof(
     } else {
         recovered
             .to_affine()
-            .to_encoded_point(false)
+            .to_sec1_point(false)
             .as_bytes()
             .to_vec()
     };

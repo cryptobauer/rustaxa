@@ -5,7 +5,7 @@ use super::*;
 #[test]
 fn successful_slash_parent_revert_keeps_proof_for_same_attempt_retry() {
     let key = k256::ecdsa::SigningKey::from_slice(&[0x52; 32]).unwrap();
-    let public = key.verifying_key().to_encoded_point(false);
+    let public = key.verifying_key().to_sec1_point(false);
     let offender: [u8; 20] = keccak256(&public.as_bytes()[1..]).0[12..]
         .try_into()
         .unwrap();

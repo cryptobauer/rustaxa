@@ -1,6 +1,7 @@
 use super::*;
 use ethereum_types::{H160, H256, U256};
 use k256::ecdsa::SigningKey;
+use k256::ecdsa::signature::hazmat::PrehashSigner;
 use rlp::RlpStream;
 use rustaxa_storage::{Config, StatusField};
 use rustaxa_types::FinalChainBlockNumber;
@@ -63,9 +64,7 @@ fn signed_public_transaction_with_gas(gas: u64) -> (Vec<u8>, [u8; 20]) {
     let mut hasher = Keccak::v256();
     hasher.update(&unsigned.out());
     hasher.finalize(&mut digest);
-    let (signature, recovery_id) = key
-        .sign_prehash_recoverable(&digest)
-        .expect("sign transaction");
+    let (signature, recovery_id) = key.sign_prehash(&digest).expect("sign transaction");
     let signature = signature.to_bytes();
     let mut signed = RlpStream::new_list(9);
     signed.append(&nonce);

@@ -1,8 +1,9 @@
 use super::*;
 use k256::ecdsa::SigningKey;
+use k256::ecdsa::signature::hazmat::PrehashSigner;
 
 fn address_from_signing_key(signing_key: &SigningKey) -> H160 {
-    let public_key = signing_key.verifying_key().to_encoded_point(false);
+    let public_key = signing_key.verifying_key().to_sec1_point(false);
     let public_key_hash = keccak256(&public_key.as_bytes()[1..]);
     H160::from_slice(&public_key_hash.as_bytes()[12..])
 }
@@ -26,7 +27,7 @@ fn signed_legacy_transaction_rlp(
     signature_stream.append(&U256::zero());
     let message_hash = keccak256(&signature_stream.out());
     let (signature, recovery_id) = signing_key
-        .sign_prehash_recoverable(message_hash.as_bytes())
+        .sign_prehash(message_hash.as_bytes())
         .expect("test transaction should sign");
     let signature = signature.to_bytes();
     let r = U256::from_big_endian(&signature[..32]);

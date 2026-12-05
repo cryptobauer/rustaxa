@@ -10,6 +10,7 @@ mod vdf_sortition;
 mod verification;
 
 use super::*;
+use k256::ecdsa::signature::hazmat::PrehashSigner;
 
 use k256::ecdsa::SigningKey;
 
@@ -74,7 +75,7 @@ fn signed_dag_block_rlp(seed: u8, level: u64, gas_estimation: u64) -> Vec<u8> {
         gas_estimation,
     };
     let (signature, recovery_id) = signing_key
-        .sign_prehash_recoverable(block.signing_hash().as_bytes())
+        .sign_prehash(block.signing_hash().as_bytes())
         .expect("sign dag block");
     block.signature[..64].copy_from_slice(&signature.to_bytes());
     block.signature[64] = recovery_id.to_byte();

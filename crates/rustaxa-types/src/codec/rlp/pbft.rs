@@ -98,6 +98,7 @@ fn recover_signed_block_author(rlp: &Rlp<'_>, item_count: usize) -> Option<H160>
 mod tests {
     use super::*;
     use k256::ecdsa::SigningKey;
+    use k256::ecdsa::signature::hazmat::PrehashSigner;
 
     fn append_pbft_fields_without_extra(stream: &mut RlpStream, period: u64, timestamp: u64) {
         stream.append(&ethereum_types::H256::from_low_u64_be(10));
@@ -110,7 +111,7 @@ mod tests {
     }
 
     fn address_from_signing_key(signing_key: &SigningKey) -> H160 {
-        let public_key = signing_key.verifying_key().to_encoded_point(false);
+        let public_key = signing_key.verifying_key().to_sec1_point(false);
         let public_key_hash = keccak256(&public_key.as_bytes()[1..]);
         H160::from_slice(&public_key_hash.as_bytes()[12..])
     }
@@ -123,9 +124,7 @@ mod tests {
         let mut unsigned_stream = RlpStream::new_list(7);
         append_pbft_fields_without_extra(&mut unsigned_stream, period, timestamp);
         let message_hash = keccak256(&unsigned_stream.out());
-        let (signature, recovery_id) = signing_key
-            .sign_prehash_recoverable(message_hash.as_bytes())
-            .unwrap();
+        let (signature, recovery_id) = signing_key.sign_prehash(message_hash.as_bytes()).unwrap();
         let mut signature_bytes = signature.to_bytes().to_vec();
         signature_bytes.push(recovery_id.to_byte());
 

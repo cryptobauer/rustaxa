@@ -18,7 +18,7 @@ fn proposer_threshold_uses_number_of_proposers() {
 
 fn proposer_sortition_request() -> PbftProposerSortitionRequest {
     let signing_key = SigningKey::from_slice(&[0x24; 32]).unwrap();
-    let point = signing_key.verifying_key().to_encoded_point(false);
+    let point = signing_key.verifying_key().to_sec1_point(false);
     let mut voter_public_key = [0_u8; 64];
     voter_public_key.copy_from_slice(&point.as_bytes()[1..]);
     let expected_voter = signer_address(&signing_key);

@@ -3,7 +3,6 @@
 use crate::SigningIdentity;
 use anyhow::{Result, anyhow, ensure};
 use k256::ecdsa::SigningKey;
-use k256::elliptic_curve::rand_core::{OsRng, RngCore};
 use rustaxa_types::keccak256;
 use rustaxa_vdf::vrf::{keypair_from_seed, validated_public_key_from_secret};
 use serde::{Deserialize, Serialize};
@@ -54,7 +53,7 @@ impl NodeKey {
                 }
             }
         };
-        let encoded = signing_key.verifying_key().to_encoded_point(false);
+        let encoded = signing_key.verifying_key().to_sec1_point(false);
         let public: [u8; 64] = encoded.as_bytes()[1..].try_into()?;
         let address = keccak256(&public).0[12..].try_into()?;
         Ok(Self {
@@ -89,9 +88,7 @@ impl VrfKey {
 }
 
 fn random_bytes(output: &mut [u8]) -> Result<()> {
-    OsRng
-        .try_fill_bytes(output)
-        .map_err(|_| anyhow!("cannot read OS random source"))
+    getrandom::fill(output).map_err(|_| anyhow!("cannot read OS random source"))
 }
 
 impl Wallet {

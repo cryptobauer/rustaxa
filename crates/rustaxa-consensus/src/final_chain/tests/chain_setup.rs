@@ -1,4 +1,5 @@
 use super::*;
+use k256::ecdsa::signature::hazmat::PrehashSigner;
 
 pub(super) fn temp_db_path(test_name: &str) -> PathBuf {
     crate::test_paths::new_path(&format!("rustaxa-consensus-final-chain-{test_name}"))
@@ -40,9 +41,7 @@ pub(super) fn signed_pbft_block(signing_key: &SigningKey, period: u64, timestamp
     let mut unsigned_stream = RlpStream::new_list(7);
     append_pbft_block_fields(&mut unsigned_stream, period, timestamp);
     let message_hash = keccak256(&unsigned_stream.out());
-    let (signature, recovery_id) = signing_key
-        .sign_prehash_recoverable(message_hash.as_bytes())
-        .unwrap();
+    let (signature, recovery_id) = signing_key.sign_prehash(message_hash.as_bytes()).unwrap();
     let mut signature_bytes = signature.to_bytes().to_vec();
     signature_bytes.push(recovery_id.to_byte());
 
@@ -53,7 +52,7 @@ pub(super) fn signed_pbft_block(signing_key: &SigningKey, period: u64, timestamp
 }
 
 pub(super) fn address_from_signing_key(signing_key: &SigningKey) -> H160 {
-    let public_key = signing_key.verifying_key().to_encoded_point(false);
+    let public_key = signing_key.verifying_key().to_sec1_point(false);
     let public_key_hash = keccak256(&public_key.as_bytes()[1..]);
     H160::from_slice(&public_key_hash.as_bytes()[12..])
 }
@@ -71,7 +70,7 @@ pub(super) fn register_validator_proof(
         hasher.finalize(&mut message);
     }
     let (signature, signature_recovery_id) = signing_key
-        .sign_prehash_recoverable(&message)
+        .sign_prehash(&message)
         .expect("register validator proof signing should succeed");
     let mut proof = signature.to_bytes().to_vec();
     proof.push(
@@ -223,9 +222,7 @@ pub(super) fn signed_legacy_pbft_vote(
     vrf_sortition_rlp: &[u8],
 ) -> Vec<u8> {
     let vote_hash = legacy_pbft_vote_hash(block_hash, vrf_sortition_rlp);
-    let (signature, recovery_id) = signing_key
-        .sign_prehash_recoverable(vote_hash.as_bytes())
-        .unwrap();
+    let (signature, recovery_id) = signing_key.sign_prehash(vote_hash.as_bytes()).unwrap();
     let mut signature_bytes = signature.to_bytes().to_vec();
     signature_bytes.push(recovery_id.to_byte());
 

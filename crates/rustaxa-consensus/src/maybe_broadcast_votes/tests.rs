@@ -18,7 +18,7 @@ const VRF_SECRET: [u8; 64] = [
 
 fn voter() -> H160 {
     let key = SigningKey::from_slice(&NODE_SECRET).unwrap();
-    let public_key = key.verifying_key().to_encoded_point(false);
+    let public_key = key.verifying_key().to_sec1_point(false);
     let mut output = [0_u8; 32];
     let mut hasher = Keccak::v256();
     hasher.update(&public_key.as_bytes()[1..]);

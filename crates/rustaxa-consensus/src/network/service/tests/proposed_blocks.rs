@@ -1,6 +1,7 @@
 //! Checks proposed-block parsing and sequential eligibility and publication.
 
 use super::*;
+use k256::ecdsa::signature::hazmat::PrehashSigner;
 
 fn signed_pbft_block_with_options(
     seed: u8,
@@ -40,7 +41,7 @@ fn signed_pbft_block_with_options(
     let mut hasher = Keccak::v256();
     hasher.update(&unsigned.out());
     hasher.finalize(&mut digest);
-    let (signature, recovery_id) = signing_key.sign_prehash_recoverable(&digest).unwrap();
+    let (signature, recovery_id) = signing_key.sign_prehash(&digest).unwrap();
     let mut signature = signature.to_bytes().to_vec();
     signature.push(recovery_id_override.unwrap_or_else(|| recovery_id.to_byte()));
 

@@ -11,6 +11,7 @@ workspace = true
 [dependencies]
 anyhow.workspace = true
 ethereum-types.workspace = true
+getrandom.workspace = true
 hex.workspace = true
 libc.workspace = true
 k256.workspace = true

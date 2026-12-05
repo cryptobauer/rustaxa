@@ -1,6 +1,7 @@
 //! Independent hard-error checks through the real consensus native port.
 //! Lifecycle checks cover concrete staging; FinalChain publication has a separate owner test.
 
+use k256::ecdsa::signature::hazmat::PrehashSigner;
 use num_bigint::BigUint;
 use revm::primitives::keccak256;
 use rlp::RlpStream;
@@ -370,9 +371,7 @@ fn signed_proof() -> Vec<u8> {
     let signed_vote = |block: u8| {
         let mut unsigned = RlpStream::new_list(2);
         unsigned.append(&vec![block; 32]).append(&sortition);
-        let (signature, recovery) = key
-            .sign_prehash_recoverable(&keccak256(unsigned.out()).0)
-            .unwrap();
+        let (signature, recovery) = key.sign_prehash(&keccak256(unsigned.out()).0).unwrap();
         let mut signature = signature.to_bytes().to_vec();
         signature.push(recovery.to_byte());
         let mut signed = RlpStream::new_list(3);

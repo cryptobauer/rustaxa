@@ -1,5 +1,6 @@
 use super::*;
 use crate::arguments::StartArgs;
+use k256::ecdsa::signature::hazmat::PrehashSigner;
 use rustaxa_vdf::vrf::{prove, verify_output};
 use std::{
     fs,
@@ -106,12 +107,12 @@ fn wallet_order_and_first_only_overrides_reach_the_indexed_keys() {
                     .is_some()
             );
             let key = SigningKey::from_slice(wallet.node_secret.as_slice()).unwrap();
-            let (signature, recovery) = key.sign_prehash_recoverable(&[42; 32]).unwrap();
+            let (signature, recovery) = key.sign_prehash(&[42; 32]).unwrap();
             let recovered =
                 k256::ecdsa::VerifyingKey::recover_from_prehash(&[42; 32], &signature, recovery)
                     .unwrap();
             assert_eq!(
-                &recovered.to_encoded_point(false).as_bytes()[1..],
+                &recovered.to_sec1_point(false).as_bytes()[1..],
                 &wallet.identity.node_public_key
             );
         }

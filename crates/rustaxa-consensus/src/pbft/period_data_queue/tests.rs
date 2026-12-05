@@ -5,6 +5,7 @@ mod queue;
 mod sync_packets;
 
 use super::*;
+use k256::ecdsa::signature::hazmat::PrehashSigner;
 
 use crate::pbft_vote_validation::legacy_pbft_vote_signing_hash;
 
@@ -52,7 +53,7 @@ fn signed_pbft_block(
     }
     let signing_key = SigningKey::from_slice(&[0x42; 32]).unwrap();
     let (signature, recovery_id) = signing_key
-        .sign_prehash_recoverable(keccak256(&unsigned.out()).as_bytes())
+        .sign_prehash(keccak256(&unsigned.out()).as_bytes())
         .unwrap();
     let mut signature_bytes = signature.to_bytes().to_vec();
     signature_bytes.push(recovery_id_override.unwrap_or_else(|| recovery_id.to_byte()));
@@ -128,9 +129,7 @@ fn signed_cert_bundle_for(period: u64, block_hash: H256) -> (Vec<u8>, Vec<u8>) {
     let sortition_bytes = sortition.out().to_vec();
     let signing_key = SigningKey::from_slice(&[0x24; 32]).unwrap();
     let (signature, recovery_id) = signing_key
-        .sign_prehash_recoverable(
-            legacy_pbft_vote_signing_hash(block_hash, &sortition_bytes).as_bytes(),
-        )
+        .sign_prehash(legacy_pbft_vote_signing_hash(block_hash, &sortition_bytes).as_bytes())
         .unwrap();
     let mut signature_bytes = signature.to_bytes().to_vec();
     signature_bytes.push(recovery_id.to_byte());

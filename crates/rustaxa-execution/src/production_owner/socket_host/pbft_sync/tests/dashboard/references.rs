@@ -1,5 +1,6 @@
 use super::*;
 use ethereum_types::H256;
+use k256::ecdsa::signature::hazmat::PrehashSigner;
 use rustaxa_network::telemetry::PacketObjectReference;
 
 #[test]
@@ -138,9 +139,7 @@ fn dashboard_keeps_a_pbft_vote_target_without_a_matching_block() {
     let sortition = sortition.out().to_vec();
     let signing_hash = legacy_pbft_vote_signing_hash(target, &sortition);
     let key = k256::ecdsa::SigningKey::from_slice(&[0x31; 32]).unwrap();
-    let (signature, recovery) = key
-        .sign_prehash_recoverable(signing_hash.as_bytes())
-        .unwrap();
+    let (signature, recovery) = key.sign_prehash(signing_hash.as_bytes()).unwrap();
     let mut signature = signature.to_bytes().to_vec();
     signature.push(recovery.to_byte());
 

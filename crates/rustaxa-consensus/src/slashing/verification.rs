@@ -293,14 +293,14 @@ pub(crate) fn recover_validator_address(
         return None;
     }
     let mut recovery_id = RecoveryId::try_from(encoded_recovery & !4).ok()?;
-    let mut signature = Signature::try_from(&signature[..SIGNATURE_SIZE - 1]).ok()?;
-    if let Some(normalized) = signature.normalize_s() {
-        signature = normalized;
+    let signature = Signature::try_from(&signature[..SIGNATURE_SIZE - 1]).ok()?;
+    let normalized = signature.normalize_s();
+    if normalized != signature {
         recovery_id = RecoveryId::new(!recovery_id.is_y_odd(), recovery_id.is_x_reduced());
     }
     let public_key =
-        VerifyingKey::recover_from_prehash(hash.as_bytes(), &signature, recovery_id).ok()?;
-    let uncompressed = public_key.to_encoded_point(false);
+        VerifyingKey::recover_from_prehash(hash.as_bytes(), &normalized, recovery_id).ok()?;
+    let uncompressed = public_key.to_sec1_point(false);
     let public_key_hash = keccak256(&uncompressed.as_bytes()[1..]);
     Some(H160::from_slice(&public_key_hash.as_bytes()[12..]))
 }

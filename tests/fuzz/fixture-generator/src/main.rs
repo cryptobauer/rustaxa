@@ -1,5 +1,6 @@
 use ethereum_types::{H160, H256};
 use k256::ecdsa::SigningKey;
+use k256::ecdsa::signature::hazmat::PrehashSigner;
 use rlp::{Rlp, RlpStream};
 use std::{env, fs, path::PathBuf};
 use tiny_keccak::{Hasher, Keccak};
@@ -30,9 +31,7 @@ fn signed_pbft_block_without_extra(
     let mut unsigned_stream = RlpStream::new_list(7);
     append_pbft_fields_without_extra(&mut unsigned_stream, period, timestamp);
     let message_hash = keccak256(&unsigned_stream.out());
-    let (signature, recovery_id) = signing_key
-        .sign_prehash_recoverable(message_hash.as_bytes())
-        .unwrap();
+    let (signature, recovery_id) = signing_key.sign_prehash(message_hash.as_bytes()).unwrap();
     let mut signature_bytes = signature.to_bytes().to_vec();
     signature_bytes.push(recovery_id.to_byte());
 
@@ -74,9 +73,7 @@ fn signed_pbft_block_rlp(
     let mut unsigned_stream = RlpStream::new_list(8);
     append_pbft_block_fields(&mut unsigned_stream, period, timestamp, extra_data);
     let msg = keccak256(&unsigned_stream.out());
-    let (signature, recovery_id) = signing_key
-        .sign_prehash_recoverable(msg.as_bytes())
-        .unwrap();
+    let (signature, recovery_id) = signing_key.sign_prehash(msg.as_bytes()).unwrap();
     let mut signature_bytes = signature.to_bytes().to_vec();
     signature_bytes.push(recovery_id.to_byte());
 
@@ -87,7 +84,7 @@ fn signed_pbft_block_rlp(
 }
 
 fn address_from_signing_key(signing_key: &SigningKey) -> H160 {
-    let public_key = signing_key.verifying_key().to_encoded_point(false);
+    let public_key = signing_key.verifying_key().to_sec1_point(false);
     let public_key_hash = keccak256(&public_key.as_bytes()[1..]);
     H160::from_slice(&public_key_hash.as_bytes()[12..])
 }

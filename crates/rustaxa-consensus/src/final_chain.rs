@@ -48,7 +48,7 @@ use crate::slashing::{
 use anyhow::{Context, Result, ensure};
 use ethereum_types::{H256, U256};
 use k256::ecdsa::VerifyingKey;
-use k256::elliptic_curve::{Group, PrimeField, sec1::ToEncodedPoint};
+use k256::elliptic_curve::{Group, PrimeField, sec1::ToSec1Point};
 use k256::{ProjectivePoint, Scalar};
 use num_bigint::{BigInt, BigUint};
 use rlp::Rlp;

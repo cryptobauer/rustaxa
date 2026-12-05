@@ -1,6 +1,7 @@
 use super::{PillarBlock, PillarVote, ValidatorVoteCountChange, WORD_SIZE};
 use crate::crypto::keccak256;
 use ethereum_types::{H160, H256};
+use k256::ecdsa::signature::hazmat::PrehashSigner;
 
 mod block;
 mod data;
@@ -46,14 +47,14 @@ fn signed_pillar_vote(seed: u8, period: u64, block_hash: H256) -> (PillarVote, H
         signature: [0u8; SIGNATURE_SIZE],
     };
     let (signature, recovery_id) = signing_key
-        .sign_prehash_recoverable(vote.hash(false).as_bytes())
+        .sign_prehash(vote.hash(false).as_bytes())
         .unwrap();
     let signature_bytes = signature.to_bytes();
     vote.signature[..2 * WORD_SIZE].copy_from_slice(&signature_bytes);
     vote.signature[64] = recovery_id.to_byte();
 
     let verifying_key = signing_key.verifying_key();
-    let public_key = verifying_key.to_encoded_point(false);
+    let public_key = verifying_key.to_sec1_point(false);
     let public_key_hash = keccak256(&public_key.as_bytes()[1..]);
     let voter = H160::from_slice(&public_key_hash.as_bytes()[12..]);
 

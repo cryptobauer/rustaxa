@@ -2,7 +2,8 @@
 
 use anyhow::{Context, Result, anyhow, ensure};
 use ethereum_types::H256;
-use k256::{Scalar, U256, ecdsa::SigningKey, elliptic_curve::ops::Reduce};
+use k256::ecdsa::signature::hazmat::PrehashSigner;
+use k256::{FieldBytes, Scalar, ecdsa::SigningKey, elliptic_curve::ops::Reduce};
 use rustaxa_config::SigningIdentity;
 use rustaxa_consensus::{ConsensusSignReport, ConsensusSignRequest};
 use rustaxa_types::keccak256;
@@ -112,10 +113,10 @@ impl ProductionNodeKeys {
             .and_then(|index| self.0.get(index))
             .ok_or(INDEX_OUT_OF_RANGE)?;
         // libsecp256k1 reduces the digest before it derives the nonce.
-        let digest_scalar = <Scalar as Reduce<U256>>::reduce_bytes(digest.into());
+        let digest_scalar = <Scalar as Reduce<FieldBytes>>::reduce(digest.into());
         let (signature, recovery_id) = wallet
             .signer
-            .sign_prehash_recoverable(&digest_scalar.to_bytes())
+            .sign_prehash(&digest_scalar.to_bytes())
             .map_err(|_| SIGNATURE_FAILED)?;
         let mut bytes = [0; 65];
         bytes[..64].copy_from_slice(&signature.to_bytes());
@@ -127,7 +128,7 @@ impl ProductionNodeKeys {
 impl WalletKey {
     fn from_secret(secret: &[u8; 32]) -> Result<(Self, [u8; 64])> {
         let signer = SigningKey::from_slice(secret)?;
-        let encoded = signer.verifying_key().to_encoded_point(false);
+        let encoded = signer.verifying_key().to_sec1_point(false);
         let public: [u8; 64] = encoded.as_bytes()[1..]
             .try_into()
             .expect("public key length");
@@ -215,12 +216,12 @@ mod tests {
                 );
 
                 let signature = Signature::from_slice(&report.signature[..64]).unwrap();
-                assert!(signature.normalize_s().is_none());
+                assert_eq!(signature.normalize_s(), signature);
                 let recovery_id = RecoveryId::try_from(report.signature[64]).unwrap();
                 let recovered =
                     VerifyingKey::recover_from_prehash(&request.digest, &signature, recovery_id)
                         .unwrap()
-                        .to_encoded_point(false);
+                        .to_sec1_point(false);
                 assert_eq!(
                     &recovered.as_bytes()[1..],
                     &identities[index].node_public_key

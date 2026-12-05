@@ -13,6 +13,7 @@ use crate::{
 };
 use ethereum_types::{H160, U256};
 use k256::ecdsa::SigningKey;
+use k256::ecdsa::signature::hazmat::PrehashSigner;
 use rlp::RlpStream;
 use rustaxa_storage::{Config, Storage};
 use rustaxa_types::{
@@ -84,7 +85,7 @@ fn test_service(name: &str) -> (PbftService, Arc<Storage>) {
 
 fn voter_from_secret(secret: &[u8; 32]) -> H160 {
     let key = SigningKey::from_slice(secret).unwrap();
-    let public_key = key.verifying_key().to_encoded_point(false);
+    let public_key = key.verifying_key().to_sec1_point(false);
     H160::from_slice(&keccak256(&public_key.as_bytes()[1..])[12..])
 }
 
@@ -324,7 +325,7 @@ fn composed_signed_pbft_block(period: u64) -> (Vec<u8>, PbftBlockLink) {
     hasher.update(&unsigned.out());
     hasher.finalize(&mut digest);
     let signing_key = SigningKey::from_slice(&[0x63; 32]).unwrap();
-    let (signature, recovery_id) = signing_key.sign_prehash_recoverable(&digest).unwrap();
+    let (signature, recovery_id) = signing_key.sign_prehash(&digest).unwrap();
     let mut signature = signature.to_bytes().to_vec();
     signature.push(recovery_id.to_byte());
 
@@ -359,7 +360,7 @@ fn composed_signed_pbft_block_with_parts(
     hasher.update(&unsigned.out());
     hasher.finalize(&mut digest);
     let signing_key = SigningKey::from_slice(&[0x63; 32]).unwrap();
-    let (signature, recovery_id) = signing_key.sign_prehash_recoverable(&digest).unwrap();
+    let (signature, recovery_id) = signing_key.sign_prehash(&digest).unwrap();
     let mut signature = signature.to_bytes().to_vec();
     signature.push(recovery_id.to_byte());
 

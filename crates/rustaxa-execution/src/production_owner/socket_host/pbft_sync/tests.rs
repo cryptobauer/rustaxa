@@ -433,7 +433,7 @@ fn fixture_socket_config(secret: u8) -> HostConfig {
 
 fn connect_fixture_peer(host: &ProductionNetworkHost, secret: u8) -> (SocketHost, PeerRef) {
     let key = k256::ecdsa::SigningKey::from_bytes((&[1; 32]).into()).unwrap();
-    let point = key.verifying_key().to_encoded_point(false);
+    let point = key.verifying_key().to_sec1_point(false);
     let node = NodeId::new(point.as_bytes()[1..].try_into().unwrap());
     let mut socket = SocketHost::bind(fixture_socket_config(secret)).unwrap();
     assert!(socket.dial(node, host.address()).unwrap());

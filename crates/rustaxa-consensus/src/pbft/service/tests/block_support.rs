@@ -1,6 +1,7 @@
 //! Provides signed PBFT proposals, period data, and candidate DAG fixtures.
 
 use super::*;
+use k256::ecdsa::signature::hazmat::PrehashSigner;
 
 pub(super) fn pbft_block_rlp(period: u64, timestamp: u64) -> (Vec<u8>, PbftBlockLink) {
     let mut stream = rlp::RlpStream::new_list(8);
@@ -74,7 +75,7 @@ pub(super) fn proposed_admission_block_rlp_with_shape(
         let mut hasher = Keccak::v256();
         hasher.update(&unsigned.out());
         hasher.finalize(&mut digest);
-        let (signature, recovery_id) = signing_key.sign_prehash_recoverable(&digest).unwrap();
+        let (signature, recovery_id) = signing_key.sign_prehash(&digest).unwrap();
         let mut bytes = signature.to_bytes().to_vec();
         bytes.push(recovery_id.to_byte());
         bytes

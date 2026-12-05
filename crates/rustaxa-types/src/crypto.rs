@@ -33,7 +33,7 @@ pub fn recover_public_key(signature: &[u8; 65], digest: &H256) -> Option<[u8; 64
     let signature = Signature::try_from(&signature[..64]).ok()?;
     let public_key =
         VerifyingKey::recover_from_prehash(digest.as_bytes(), &signature, recovery_id).ok()?;
-    let uncompressed = public_key.to_encoded_point(false);
+    let uncompressed = public_key.to_sec1_point(false);
     uncompressed.as_bytes()[1..].try_into().ok()
 }
 

@@ -12,6 +12,7 @@ use crate::crypto::{keccak256, recover_address};
 use anyhow::{Context, Result, ensure};
 use ethereum_types::{H160, H256, U256};
 use k256::ecdsa::SigningKey;
+use k256::ecdsa::signature::hazmat::PrehashSigner;
 use rlp::{Rlp, RlpStream};
 use std::borrow::Cow;
 
@@ -84,7 +85,7 @@ impl LegacyTransactionSigner {
 
     /// Returns the public account address for this signer.
     pub fn address(&self) -> H160 {
-        let point = self.0.verifying_key().to_encoded_point(false);
+        let point = self.0.verifying_key().to_sec1_point(false);
         let hash = keccak256(&point.as_bytes()[1..]);
         H160::from_slice(&hash.as_bytes()[12..])
     }
@@ -103,7 +104,7 @@ impl LegacyTransactionSigner {
             append_signature(&mut unsigned, input.chain_id, U256::zero(), U256::zero());
         }
         let digest = keccak256(&unsigned.out());
-        let (signature, recovery_id) = self.0.sign_prehash_recoverable(digest.as_bytes())?;
+        let (signature, recovery_id) = self.0.sign_prehash(digest.as_bytes())?;
         ensure!(
             !recovery_id.is_x_reduced(),
             "invalid transaction recovery ID"

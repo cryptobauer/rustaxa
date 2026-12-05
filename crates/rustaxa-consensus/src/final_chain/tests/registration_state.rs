@@ -57,9 +57,7 @@ fn dpos_registration_proof_separates_recovery_errors_from_wrong_proof() {
     let identity_hash = keccak256(&[0u8; 64]);
     let mut identity_validator = [0u8; 20];
     identity_validator.copy_from_slice(&identity_hash.as_bytes()[12..]);
-    let generator = ProjectivePoint::GENERATOR
-        .to_affine()
-        .to_encoded_point(false);
+    let generator = ProjectivePoint::GENERATOR.to_affine().to_sec1_point(false);
     let mut identity_proof = [0u8; 65];
     identity_proof[..32].copy_from_slice(&generator.as_bytes()[1..33]);
     identity_proof[32..64].copy_from_slice(keccak256(&identity_validator).as_bytes());

@@ -1,6 +1,7 @@
 use super::*;
 use ethereum_types::U256;
 use k256::ecdsa::SigningKey;
+use k256::ecdsa::signature::hazmat::PrehashSigner;
 
 use super::fixtures::*;
 
@@ -27,9 +28,7 @@ fn signed_transfer(signer: u8, nonce: u64, chain_id: u64, value: u64) -> LegacyT
         unsigned.append(&chain_id).append(&0_u8).append(&0_u8);
     }
     let key = SigningKey::from_slice(&[signer; 32]).unwrap();
-    let (sig, recovery) = key
-        .sign_prehash_recoverable(&hash(&unsigned.out()))
-        .unwrap();
+    let (sig, recovery) = key.sign_prehash(&hash(&unsigned.out())).unwrap();
     let sig = sig.to_bytes();
     let mut signed = RlpStream::new_list(9);
     fields(&mut signed);
@@ -54,9 +53,7 @@ fn signed_dag(transactions: &[H256], level: u64) -> DagSyncBlockRlp {
         signature: [0; 65],
         gas_estimation: 200_000,
     };
-    let (signature, recovery) = key
-        .sign_prehash_recoverable(block.signing_hash().as_bytes())
-        .unwrap();
+    let (signature, recovery) = key.sign_prehash(block.signing_hash().as_bytes()).unwrap();
     block.signature[..64].copy_from_slice(&signature.to_bytes());
     block.signature[64] = recovery.to_byte();
     let mut raw = RlpStream::new_list(8);

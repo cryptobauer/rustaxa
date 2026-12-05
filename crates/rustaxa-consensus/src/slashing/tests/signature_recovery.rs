@@ -1,4 +1,5 @@
 use super::*;
+use k256::ecdsa::signature::hazmat::PrehashSigner;
 
 #[test]
 fn recovery_accepts_compressed_metadata_and_rejects_high_recovery_bytes() {
@@ -7,7 +8,7 @@ fn recovery_accepts_compressed_metadata_and_rejects_high_recovery_bytes() {
     let mut seen = [false; 2];
     for nonce in 0..256_u64 {
         let hash = H256::from_low_u64_be(nonce);
-        let (signature, recovery) = key.sign_prehash_recoverable(hash.as_bytes()).unwrap();
+        let (signature, recovery) = key.sign_prehash(hash.as_bytes()).unwrap();
         let id = recovery.to_byte();
         if id > 1 {
             continue;
@@ -38,12 +39,12 @@ fn recovery_accepts_high_s_alias_with_matching_parity() {
     let mut seen = [false; 2];
     for nonce in 0..256_u64 {
         let hash = H256::from_low_u64_be(nonce);
-        let (signature, recovery) = key.sign_prehash_recoverable(hash.as_bytes()).unwrap();
+        let (signature, recovery) = key.sign_prehash(hash.as_bytes()).unwrap();
         let id = recovery.to_byte();
         if id > 1 {
             continue;
         }
-        assert!(signature.normalize_s().is_none());
+        assert_eq!(signature.normalize_s(), signature);
         let mut low = [0_u8; SIGNATURE_SIZE];
         low[..64].copy_from_slice(&signature.to_bytes());
         low[64] = id;

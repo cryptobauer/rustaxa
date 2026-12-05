@@ -10,7 +10,7 @@ workspace = true
 [dependencies]
 tracing.workspace = true
 anyhow.workspace = true
-base64 = "0.22"
+base64 = "0.23"
 async-graphql = { version = "7.2.1", default-features = false, features = ["dynamic-schema"] }
 async-graphql-parser = "7.2.1"
 bytes.workspace = true

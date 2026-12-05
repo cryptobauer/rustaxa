@@ -46,7 +46,7 @@ pub(super) fn ordered_probe_scenario(
             .unwrap(),
     )?;
     let key = SigningKey::from_slice(&bytes(&fixture["inputs"]["pbft_private_key"])).unwrap();
-    let author = hash(&key.verifying_key().to_encoded_point(false).as_bytes()[1..])[12..]
+    let author = hash(&key.verifying_key().to_sec1_point(false).as_bytes()[1..])[12..]
         .try_into()
         .unwrap();
     // This synthetic kernel context has no qualified native digest or enrollment.

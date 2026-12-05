@@ -1,6 +1,7 @@
 //! Builds disposable native storage and signs transactions for integration tests.
 
 use super::*;
+use k256::ecdsa::signature::hazmat::PrehashSigner;
 
 /// Builds only a disposable historical fixture from an actual native selection.
 /// The production loader must close and reopen these stores after this call.
@@ -134,7 +135,7 @@ fn sign_fixture_transaction(
     let mut hash = Keccak::v256();
     hash.update(&unsigned.out());
     hash.finalize(&mut digest);
-    let (signature, recovery) = key.sign_prehash_recoverable(&digest)?;
+    let (signature, recovery) = key.sign_prehash(&digest)?;
     let signature = signature.to_bytes();
     let mut signed = RlpStream::new_list(9);
     signed

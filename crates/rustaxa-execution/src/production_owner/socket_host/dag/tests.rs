@@ -274,7 +274,7 @@ fn host_config(secret_byte: u8) -> HostConfig {
 
 fn node_id(secret_byte: u8) -> NodeId {
     let key = k256::ecdsa::SigningKey::from_bytes((&[secret_byte; 32]).into()).unwrap();
-    let point = key.verifying_key().to_encoded_point(false);
+    let point = key.verifying_key().to_sec1_point(false);
     NodeId::new(point.as_bytes()[1..].try_into().unwrap())
 }
 

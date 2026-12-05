@@ -1,6 +1,7 @@
 use super::*;
 use ethereum_types::U256;
 use k256::ecdsa::SigningKey;
+use k256::ecdsa::signature::hazmat::PrehashSigner;
 use rlp::RlpStream;
 use rustaxa_storage::Config;
 use rustaxa_types::codec::rlp::final_chain::StoredBlockHeaderRlpOwned;
@@ -164,9 +165,7 @@ fn signed_pbft_block_rlp(signing_key: &SigningKey) -> Vec<u8> {
     unsigned.append_list(&[H256::from_low_u64_be(20), H256::from_low_u64_be(21)]);
     unsigned.append(&extra_data_bytes);
     let message_hash = keccak256(&unsigned.out());
-    let (signature, recovery_id) = signing_key
-        .sign_prehash_recoverable(message_hash.as_bytes())
-        .unwrap();
+    let (signature, recovery_id) = signing_key.sign_prehash(message_hash.as_bytes()).unwrap();
     let mut signature_bytes = signature.to_bytes().to_vec();
     signature_bytes.push(recovery_id.to_byte());
 
@@ -201,7 +200,7 @@ fn dag_block_rlp() -> Vec<u8> {
         gas_estimation: 987,
     };
     let (signature, recovery_id) = signing_key
-        .sign_prehash_recoverable(block.signing_hash().as_bytes())
+        .sign_prehash(block.signing_hash().as_bytes())
         .unwrap();
     block.signature[..64].copy_from_slice(&signature.to_bytes());
     block.signature[64] = recovery_id.to_byte();
@@ -237,7 +236,7 @@ fn signed_finalized_dag_bundle_rlp() -> (Vec<u8>, Vec<u8>) {
         gas_estimation: 987,
     };
     let (signature, recovery_id) = signing_key
-        .sign_prehash_recoverable(block.signing_hash().as_bytes())
+        .sign_prehash(block.signing_hash().as_bytes())
         .unwrap();
     block.signature[..64].copy_from_slice(&signature.to_bytes());
     block.signature[64] = recovery_id.to_byte();

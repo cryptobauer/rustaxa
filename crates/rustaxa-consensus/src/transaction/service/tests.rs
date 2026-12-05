@@ -3,6 +3,7 @@ use anyhow::Result;
 use ethereum_types::H160;
 use ethereum_types::H256;
 use k256::ecdsa::SigningKey;
+use k256::ecdsa::signature::hazmat::PrehashSigner;
 use rlp::RlpStream;
 use rustaxa_storage::{Config, Storage};
 use tiny_keccak::{Hasher, Keccak};
@@ -93,7 +94,7 @@ fn signed_legacy_transaction_rlp_with_fields(
     unsigned.append(&U256::zero());
     unsigned.append(&U256::zero());
     let (signature, recovery_id) = signing_key
-        .sign_prehash_recoverable(keccak256(&unsigned.out()).as_bytes())
+        .sign_prehash(keccak256(&unsigned.out()).as_bytes())
         .expect("test transaction signing must succeed");
     let signature = signature.to_bytes();
     let mut signed = RlpStream::new_list(9);

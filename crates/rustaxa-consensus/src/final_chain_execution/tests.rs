@@ -9,6 +9,7 @@ mod session;
 mod system_transactions;
 
 use super::*;
+use k256::ecdsa::signature::hazmat::PrehashSigner;
 
 use crate::concrete_state_projection::encode_concrete_execution_result;
 
@@ -383,9 +384,7 @@ fn signed_pbft_block_rlp(period: u64) -> Vec<u8> {
     let mut unsigned_stream = RlpStream::new_list(7);
     append_pbft_block_fields(&mut unsigned_stream, period, timestamp);
     let message_hash = keccak256(&unsigned_stream.out());
-    let (signature, recovery_id) = signing_key
-        .sign_prehash_recoverable(message_hash.as_bytes())
-        .unwrap();
+    let (signature, recovery_id) = signing_key.sign_prehash(message_hash.as_bytes()).unwrap();
     let mut signature_bytes = signature.to_bytes().to_vec();
     signature_bytes.push(recovery_id.to_byte());
 

@@ -7,6 +7,7 @@ mod single_admission;
 mod vote_registry;
 
 use super::*;
+use k256::ecdsa::signature::hazmat::PrehashSigner;
 
 use ethereum_types::H160;
 
@@ -393,9 +394,7 @@ fn signed_vote_with_key_and_hash(
         signature: [0u8; 65],
     };
     let unsigned_hash = vote.hash(false);
-    let (signature, recovery_id) = signing_key
-        .sign_prehash_recoverable(unsigned_hash.as_bytes())
-        .unwrap();
+    let (signature, recovery_id) = signing_key.sign_prehash(unsigned_hash.as_bytes()).unwrap();
     let signature_bytes_fixed = signature.to_bytes();
     let mut signature_bytes = [0u8; 65];
     signature_bytes[..64].copy_from_slice(&signature_bytes_fixed);
@@ -404,7 +403,7 @@ fn signed_vote_with_key_and_hash(
 
     let voter = {
         let verifying_key = signing_key.verifying_key();
-        let public_key = verifying_key.to_encoded_point(false);
+        let public_key = verifying_key.to_sec1_point(false);
         let public_key_hash = keccak256(&public_key.as_bytes()[1..]);
         public_key_hash.as_bytes()[12..].try_into().unwrap()
     };

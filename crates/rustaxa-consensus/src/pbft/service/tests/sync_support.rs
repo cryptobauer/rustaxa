@@ -1,6 +1,7 @@
 //! Provides signed packets and exact sync admission fixtures.
 
 use super::*;
+use k256::ecdsa::signature::hazmat::PrehashSigner;
 
 pub(super) fn signed_period_one_sync_packet(final_chain_hash: H256) -> (Vec<u8>, Vec<u8>) {
     let signing_key = SigningKey::from_slice(&[0x61; 32]).unwrap();
@@ -19,7 +20,7 @@ pub(super) fn signed_period_one_sync_packet(final_chain_hash: H256) -> (Vec<u8>,
     let mut hasher = Keccak::v256();
     hasher.update(&unsigned.out());
     hasher.finalize(&mut digest);
-    let (signature, recovery_id) = signing_key.sign_prehash_recoverable(&digest).unwrap();
+    let (signature, recovery_id) = signing_key.sign_prehash(&digest).unwrap();
     let mut signature = signature.to_bytes().to_vec();
     signature.push(recovery_id.to_byte());
 
@@ -88,7 +89,7 @@ pub(super) fn signed_period_two_sync_packet(
     let mut hasher = Keccak::v256();
     hasher.update(&unsigned.out());
     hasher.finalize(&mut digest);
-    let (signature, recovery_id) = signing_key.sign_prehash_recoverable(&digest).unwrap();
+    let (signature, recovery_id) = signing_key.sign_prehash(&digest).unwrap();
     let mut signature = signature.to_bytes().to_vec();
     signature.push(recovery_id.to_byte());
 

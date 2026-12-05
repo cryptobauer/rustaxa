@@ -1,10 +1,11 @@
 //! Provides FinalChain state, validators, and signed vote fixtures.
 
 use super::*;
+use k256::ecdsa::signature::hazmat::PrehashSigner;
 
 pub(super) fn voter_from_secret(secret: &[u8; 32]) -> [u8; 20] {
     let key = SigningKey::from_slice(secret).unwrap();
-    let public_key = key.verifying_key().to_encoded_point(false);
+    let public_key = key.verifying_key().to_sec1_point(false);
     let mut output = [0_u8; 32];
     let mut hasher = Keccak::v256();
     hasher.update(&public_key.as_bytes()[1..]);
@@ -23,9 +24,7 @@ pub(super) fn signed_pillar_vote(
         block_hash,
         signature: [0; 65],
     };
-    let (signature, recovery_id) = key
-        .sign_prehash_recoverable(vote.hash(false).as_bytes())
-        .unwrap();
+    let (signature, recovery_id) = key.sign_prehash(vote.hash(false).as_bytes()).unwrap();
     vote.signature[..64].copy_from_slice(&signature.to_bytes());
     vote.signature[64] = recovery_id.to_byte();
     (vote, voter_from_secret(&secret))
@@ -304,7 +303,7 @@ pub(super) fn proposer_sortition_request(
 ) -> PbftProposerSortitionRequest {
     let expected_voter = voter_from_secret(&voter_secret);
     let signing_key = SigningKey::from_slice(&voter_secret).unwrap();
-    let point = signing_key.verifying_key().to_encoded_point(false);
+    let point = signing_key.verifying_key().to_sec1_point(false);
     let mut voter_public_key = [0_u8; 64];
     voter_public_key.copy_from_slice(&point.as_bytes()[1..]);
 

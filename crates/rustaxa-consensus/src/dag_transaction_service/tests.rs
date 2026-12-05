@@ -2,6 +2,7 @@
 
 pub(crate) mod packing_fixture;
 mod restore;
+use k256::ecdsa::signature::hazmat::PrehashSigner;
 use packing_fixture::{insert_pack_transaction, insert_verify_transaction, install_pack_session};
 mod candidate_fixture;
 use candidate_fixture::InputFixture;
@@ -139,7 +140,7 @@ fn signed_legacy_transaction_rlp(signing_key: &SigningKey) -> Vec<u8> {
     unsigned.append(&U256::zero());
     unsigned.append(&U256::zero());
     let (signature, recovery_id) = signing_key
-        .sign_prehash_recoverable(keccak256(&unsigned.out()).as_bytes())
+        .sign_prehash(keccak256(&unsigned.out()).as_bytes())
         .expect("test transaction signing must succeed");
     let signature = signature.to_bytes();
     let mut signed = RlpStream::new_list(9);
@@ -165,7 +166,7 @@ pub(crate) const PROPOSER_VRF_SECRET: [u8; 64] = [
 ];
 
 fn signing_address(key: &SigningKey) -> [u8; 20] {
-    let public_key = key.verifying_key().to_encoded_point(false);
+    let public_key = key.verifying_key().to_sec1_point(false);
     let hash = keccak256(&public_key.as_bytes()[1..]);
     hash.as_bytes()[12..].try_into().expect("address bytes")
 }
@@ -257,7 +258,7 @@ fn signed_dag_block(seed: u8) -> Vec<u8> {
     .expect("test DAG block should decode");
     let key = SigningKey::from_slice(&[seed; 32]).expect("test DAG signing key");
     let (signature, recovery_id) = key
-        .sign_prehash_recoverable(block.signing_hash().as_bytes())
+        .sign_prehash(block.signing_hash().as_bytes())
         .expect("test DAG block should sign");
     block.signature[..64].copy_from_slice(&signature.to_bytes());
     block.signature[64] = recovery_id.to_byte();
@@ -294,7 +295,7 @@ fn signed_vdf_test_block(vdf_payload: Vec<u8>) -> Vec<u8> {
     .expect("test VDF DAG block should decode");
     let key = SigningKey::from_slice(&[0x44; 32]).expect("test DAG signing key");
     let (signature, recovery_id) = key
-        .sign_prehash_recoverable(block.signing_hash().as_bytes())
+        .sign_prehash(block.signing_hash().as_bytes())
         .expect("test VDF DAG block should sign");
     block.signature[..64].copy_from_slice(&signature.to_bytes());
     block.signature[64] = recovery_id.to_byte();

@@ -119,6 +119,7 @@ mod tests {
     use super::*;
     use ethereum_types::{H160, U256};
     use k256::ecdsa::SigningKey;
+    use k256::ecdsa::signature::hazmat::PrehashSigner;
     use revm::primitives::keccak256;
     use rustaxa_types::{
         LegacySystemTransactionInput, SYSTEM_ACCOUNT, encode_legacy_system_transaction,
@@ -164,9 +165,7 @@ mod tests {
             .append(&0_u8)
             .append(&0_u8);
         let payload = payload.out();
-        let (signature, recovery) = key
-            .sign_prehash_recoverable(&keccak256(&payload).0)
-            .unwrap();
+        let (signature, recovery) = key.sign_prehash(&keccak256(&payload).0).unwrap();
         let signature = signature.to_bytes();
         let mut signed = rlp::RlpStream::new_list(9);
         let raw = rlp::Rlp::new(&payload);
@@ -178,7 +177,7 @@ mod tests {
         signed.append(&U256::from_big_endian(&signature[32..]));
         let bytes = signed.out();
         let tx = decode_legacy_input(0_u32.into(), &bytes, LegacyInputKind::Signed).unwrap();
-        let public = key.verifying_key().to_encoded_point(false);
+        let public = key.verifying_key().to_sec1_point(false);
         let signer_hash = keccak256(&public.as_bytes()[1..]);
         assert_eq!(tx.sender.as_slice(), &signer_hash[12..]);
         assert_eq!(tx.hash, keccak256(&bytes).0);

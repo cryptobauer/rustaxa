@@ -267,6 +267,7 @@ mod tests {
     };
     use crate::test_keys::{NODE_SECRET, VRF_SECRET};
     use crate::validation::inspect_canonical_pbft_vote;
+    use k256::ecdsa::signature::hazmat::PrehashSigner;
     use rustaxa_vdf::vrf;
 
     fn vote_rlp(block_hash: [u8; 32]) -> Vec<u8> {
@@ -349,7 +350,7 @@ mod tests {
         let fields = inspect_signed_vote_fields(&canonical).unwrap();
         let second_key = k256::ecdsa::SigningKey::from_slice(&[0x24; 32]).unwrap();
         let (signature, recovery) = second_key
-            .sign_prehash_recoverable(fields.inspection.signing_hash.as_bytes())
+            .sign_prehash(fields.inspection.signing_hash.as_bytes())
             .unwrap();
         let mut second_signature = [0_u8; 65];
         second_signature[..64].copy_from_slice(&signature.to_bytes());

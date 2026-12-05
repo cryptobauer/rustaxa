@@ -1,6 +1,7 @@
 //! Synthetic signed candidate tests over observed genesis rows; no reference output is generated.
 mod ordered_scenario;
 
+use k256::ecdsa::signature::hazmat::PrehashSigner;
 use ordered_scenario::ordered_probe_scenario;
 
 use super::{
@@ -135,7 +136,7 @@ impl PbftProbeOwnerBinding for BorrowedSyntheticKernelBinding<'_> {
     }
 }
 fn sign(bytes: &[u8], key: &SigningKey) -> Vec<u8> {
-    let (signature, recovery) = key.sign_prehash_recoverable(&hash(bytes)).unwrap();
+    let (signature, recovery) = key.sign_prehash(&hash(bytes)).unwrap();
     let mut result = signature.to_bytes().to_vec();
     result.push(recovery.to_byte());
     result
@@ -161,9 +162,7 @@ fn request(
         signature: [0; 65],
         gas_estimation: 1_000_000,
     };
-    let (signature, recovery) = key
-        .sign_prehash_recoverable(dag.signing_hash().as_bytes())
-        .unwrap();
+    let (signature, recovery) = key.sign_prehash(dag.signing_hash().as_bytes()).unwrap();
     dag.signature[..64].copy_from_slice(&signature.to_bytes());
     dag.signature[64] = recovery.to_byte();
     let mut raw = RlpStream::new_list(8);
@@ -233,9 +232,7 @@ fn transaction(fixture: &Value, nonce: u64, receiver: [u8; 20], input: &[u8], ga
     let mut unsigned = RlpStream::new_list(9);
     fields(&mut unsigned);
     unsigned.append(&chain_id).append(&0_u8).append(&0_u8);
-    let (signature, recovery) = key
-        .sign_prehash_recoverable(&hash(&unsigned.out()))
-        .unwrap();
+    let (signature, recovery) = key.sign_prehash(&hash(&unsigned.out())).unwrap();
     let signature = signature.to_bytes();
     let mut signed = RlpStream::new_list(9);
     fields(&mut signed);

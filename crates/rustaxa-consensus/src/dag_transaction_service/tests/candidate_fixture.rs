@@ -1,6 +1,7 @@
 //! Builds and reads deterministic PBFT candidate fixtures.
 
 use super::*;
+use k256::ecdsa::signature::hazmat::PrehashSigner;
 
 type ColumnRows = (String, Vec<(Vec<u8>, Vec<u8>)>);
 
@@ -59,7 +60,7 @@ impl InputFixture {
         let decoded = DagBlock::try_from(DagBlockRlp::new(&raw))?;
         let (signature, recovery) = SigningKey::from_slice(&[0x71; 32])
             .unwrap()
-            .sign_prehash_recoverable(decoded.signing_hash().as_bytes())?;
+            .sign_prehash(decoded.signing_hash().as_bytes())?;
         let mut signature = signature.to_bytes().to_vec();
         signature.push(recovery.to_byte());
         let view = rlp::Rlp::new(&raw);
@@ -106,7 +107,7 @@ impl InputFixture {
         fields(&mut unsigned);
         let (signature, recovery) = SigningKey::from_slice(&[0x72; 32])
             .unwrap()
-            .sign_prehash_recoverable(keccak256(&unsigned.out()).as_bytes())?;
+            .sign_prehash(keccak256(&unsigned.out()).as_bytes())?;
         let mut signature = signature.to_bytes().to_vec();
         signature.push(recovery.to_byte());
         let mut signed = RlpStream::new_list(8);

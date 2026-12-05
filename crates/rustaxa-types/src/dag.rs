@@ -39,9 +39,10 @@ impl DagBlock {
 mod tests {
     use super::*;
     use k256::ecdsa::SigningKey;
+    use k256::ecdsa::signature::hazmat::PrehashSigner;
 
     fn address_from_signing_key(signing_key: &SigningKey) -> H160 {
-        let public = signing_key.verifying_key().to_encoded_point(false);
+        let public = signing_key.verifying_key().to_sec1_point(false);
         let hash = keccak256(&public.as_bytes()[1..]);
         H160::from_slice(&hash.as_bytes()[12..])
     }
@@ -59,7 +60,7 @@ mod tests {
             gas_estimation: 123,
         };
         let (signature, recovery_id) = signing_key
-            .sign_prehash_recoverable(block.signing_hash().as_bytes())
+            .sign_prehash(block.signing_hash().as_bytes())
             .expect("sign block");
         block.signature[..64].copy_from_slice(&signature.to_bytes());
         block.signature[64] = recovery_id.to_byte();

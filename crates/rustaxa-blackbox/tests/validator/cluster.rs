@@ -3,6 +3,7 @@ use super::support::*;
 use super::websocket::WebSocket;
 use anyhow::{Context, Result, ensure};
 use k256::ecdsa::SigningKey;
+use k256::ecdsa::signature::hazmat::PrehashSigner;
 use rlp::RlpStream;
 use serde_json::{Value, json};
 use std::collections::{BTreeSet, HashMap};
@@ -67,7 +68,7 @@ impl<'a> Cluster<'a> {
             )?;
             let wallet = read_json(&dir.join("wallet.json"))?;
             let key = SigningKey::from_slice(&decode(text(&wallet["node_secret"])?)?)?;
-            let public = key.verifying_key().to_encoded_point(false);
+            let public = key.verifying_key().to_sec1_point(false);
             let address = hex_data(&hash(&public.as_bytes()[1..])[12..]);
             let secret = text(&wallet["vrf_secret"])?.trim_start_matches("0x");
             let vrf = format!("0x{}", &secret[64..]);
@@ -189,7 +190,7 @@ impl<'a> Cluster<'a> {
             .append(&destination.as_slice())
             .append(&value)
             .append(&data);
-        let (signature, recovery) = node.key.sign_prehash_recoverable(&hash(&unsigned.out()))?;
+        let (signature, recovery) = node.key.sign_prehash(&hash(&unsigned.out()))?;
         let mut signed = RlpStream::new_list(9);
         signed
             .append(&nonce)

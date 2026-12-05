@@ -1,7 +1,8 @@
-use criterion::{BatchSize, BenchmarkId, Criterion, black_box, criterion_group, criterion_main};
+use criterion::{BatchSize, BenchmarkId, Criterion, criterion_group, criterion_main};
 use rustaxa_vdf::prover::{CancellationToken, WesolowskiProver};
 use rustaxa_vdf::vdf::WesolowskiVdf;
 use rustaxa_vdf::verifier::WesolowskiVerifier;
+use std::hint::black_box;
 
 fn bench_vdf_creation(c: &mut Criterion) {
     let mut group = c.benchmark_group("vdf_creation");

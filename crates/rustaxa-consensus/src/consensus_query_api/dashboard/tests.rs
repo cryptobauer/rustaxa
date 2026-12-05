@@ -1,6 +1,7 @@
 use super::*;
 use ethereum_types::U256;
 use k256::ecdsa::SigningKey;
+use k256::ecdsa::signature::hazmat::PrehashSigner;
 use rustaxa_storage::Config;
 use rustaxa_types::codec::rlp::dag::encode_signed_dag_block;
 use rustaxa_types::codec::rlp::final_chain::{
@@ -35,7 +36,7 @@ fn signed_pbft(period: u64, timestamp: u64) -> Vec<u8> {
     let unsigned = unsigned.out();
     let signing_key = SigningKey::from_slice(&[9; 32]).unwrap();
     let (signature, recovery) = signing_key
-        .sign_prehash_recoverable(keccak256(&unsigned).as_bytes())
+        .sign_prehash(keccak256(&unsigned).as_bytes())
         .unwrap();
     let mut signature = signature.to_bytes().to_vec();
     signature.push(recovery.to_byte());
@@ -172,7 +173,7 @@ fn vote_bundle(hash: H256, period: u64, step: u64) -> Vec<u8> {
     let digest = crate::pbft_vote_validation::legacy_pbft_vote_signing_hash(hash, &sortition.out());
     let (signature, recovery) = SigningKey::from_slice(&[4; 32])
         .unwrap()
-        .sign_prehash_recoverable(digest.as_bytes())
+        .sign_prehash(digest.as_bytes())
         .unwrap();
     let mut valid = [0; 65];
     valid[..64].copy_from_slice(&signature.to_bytes());

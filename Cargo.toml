@@ -25,19 +25,19 @@ broken_intra_doc_links = "deny"
 
 [workspace.dependencies]
 anyhow = "1.0.102"
-bytes = "1.11.1"
+bytes = "1.12.2"
 ethereum-types = "0.16.0"
 flate2 = "1.1"
-getrandom = "0.3"
+getrandom = "0.4"
 hex = "0.4"
-k256 = { version = "0.13", default-features = false, features = ["ecdsa", "precomputed-tables", "std"] }
+k256 = { version = "0.14", default-features = false, features = ["ecdsa", "precomputed-tables", "std"] }
 libc = "0.2"
-num-bigint = "0.4.6"
+num-bigint = "0.5.1"
 reth-ecies = { version = "=1.8.3", path = "vendor/reth-ecies" }
 revm = { git = "https://github.com/bluealloy/revm.git", rev = "6014612c86f3690e4e9173a8c4deade396af398d", default-features = false, features = ["std"] }
 rlp = "0.6.1"
 rocksdb = { version = "=0.25.0", default-features = false, features = ["lz4"] }
-rug = { version = "1.27.0", default-features = false }
+rug = { version = "1.30.0", default-features = false }
 rustaxa-arena = { version = "0.1.0", path = "crates/rustaxa-arena" }
 rustaxa-config = { path = "crates/rustaxa-config" }
 rustaxa-consensus = { path = "crates/rustaxa-consensus" }
@@ -52,13 +52,13 @@ rustaxa-vdf = { version = "0.1.0", path = "crates/rustaxa-vdf" }
 secp256k1 = "0.30"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1.0.145"
-tempfile = "3"
+tempfile = "3.27"
 thiserror = "2.0.18"
 tiny-keccak = { version = "2.0.2", features = ["keccak"] }
-toml_edit = { version = "0.23.10", features = ["serde"] }
+toml_edit = { version = "0.25.21", features = ["serde"] }
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter", "json"] }
-zeroize = "1"
+zeroize = "1.9"
 
 [profile.release]
 overflow-checks = true

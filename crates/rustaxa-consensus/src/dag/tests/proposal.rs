@@ -1,6 +1,7 @@
 //! Checks proposal tips, storage facts, block signing and add-block effects.
 
 use super::*;
+use k256::ecdsa::signature::hazmat::PrehashSigner;
 
 #[test]
 fn dag_proposer_tip_selection_skips_missing_and_prefers_unique_higher_levels() {
@@ -199,7 +200,7 @@ fn dag_proposer_block_intent_returns_signing_hash_and_signed_rlp() {
     });
     let signing_key = SigningKey::from_slice(&[0x44; 32]).expect("signing key");
     let (signature, recovery_id) = signing_key
-        .sign_prehash_recoverable(intent.signing_hash.as_bytes())
+        .sign_prehash(intent.signing_hash.as_bytes())
         .expect("sign intent");
     let mut signature_bytes = signature.to_bytes().to_vec();
     signature_bytes.push(recovery_id.to_byte());

@@ -3,6 +3,7 @@ use super::lifecycle_consensus;
 use crate::final_chain::native_session::tests::hex_decode;
 use ethereum_types::{H256, U256};
 use k256::ecdsa::SigningKey;
+use k256::ecdsa::signature::hazmat::PrehashSigner;
 use lifecycle_consensus::FinalChain;
 use rlp::RlpStream;
 use rustaxa_storage::{Column, Config, Storage};
@@ -204,7 +205,7 @@ fn commit_period(
     fields(&mut unsigned);
     let (signature, recovery) = SigningKey::from_slice(&[9; 32])
         .unwrap()
-        .sign_prehash_recoverable(&keccak(unsigned.out()))
+        .sign_prehash(&keccak(unsigned.out()))
         .unwrap();
     let mut signature = signature.to_bytes().to_vec();
     signature.push(recovery.to_byte());

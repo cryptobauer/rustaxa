@@ -2,9 +2,10 @@
 
 use super::*;
 use k256::ecdsa::SigningKey;
+use k256::ecdsa::signature::hazmat::PrehashSigner;
 
 fn address(key: &SigningKey) -> [u8; 20] {
-    hash(&key.verifying_key().to_encoded_point(false).as_bytes()[1..])[12..]
+    hash(&key.verifying_key().to_sec1_point(false).as_bytes()[1..])[12..]
         .try_into()
         .unwrap()
 }
@@ -62,9 +63,7 @@ pub(crate) fn signed_block(dag: &[DagSyncBlockRlp]) -> Vec<u8> {
     let mut unsigned = RlpStream::new_list(7);
     fields(&mut unsigned);
     let key = SigningKey::from_slice(&[1; 32]).unwrap();
-    let (signature, recovery) = key
-        .sign_prehash_recoverable(&hash(&unsigned.out()))
-        .unwrap();
+    let (signature, recovery) = key.sign_prehash(&hash(&unsigned.out())).unwrap();
     let mut signature = signature.to_bytes().to_vec();
     signature.push(recovery.to_byte());
     let mut signed = RlpStream::new_list(8);

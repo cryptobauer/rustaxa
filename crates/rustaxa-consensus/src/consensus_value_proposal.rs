@@ -349,6 +349,7 @@ fn append_unsigned_fields(stream: &mut RlpStream, input: &ConsensusValueProposal
 mod tests {
     use super::*;
     use k256::ecdsa::SigningKey;
+    use k256::ecdsa::signature::hazmat::PrehashSigner;
 
     #[test]
     fn canonical_block_signing_round_trip() {
@@ -364,7 +365,7 @@ mod tests {
         })
         .unwrap();
         let key = SigningKey::from_slice(&[0x42; 32]).unwrap();
-        let (sig, recovery) = key.sign_prehash_recoverable(&request.signing_hash).unwrap();
+        let (sig, recovery) = key.sign_prehash(&request.signing_hash).unwrap();
         let mut bytes = sig.to_bytes().to_vec();
         bytes.push(recovery.to_byte());
         let block = complete_value_proposal_signing(request, bytes).unwrap();
@@ -405,7 +406,7 @@ mod tests {
         })
         .unwrap();
         let key = SigningKey::from_slice(&[0x42; 32]).unwrap();
-        let (sig, recovery) = key.sign_prehash_recoverable(&request.signing_hash).unwrap();
+        let (sig, recovery) = key.sign_prehash(&request.signing_hash).unwrap();
         let mut bytes = sig.to_bytes().to_vec();
         bytes.push(recovery.to_byte());
         let block = complete_value_proposal_signing(request, bytes).unwrap();

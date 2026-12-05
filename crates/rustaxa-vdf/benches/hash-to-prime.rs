@@ -1,7 +1,8 @@
-use criterion::{BenchmarkId, Criterion, Throughput, black_box, criterion_group, criterion_main};
+use criterion::{BenchmarkId, Criterion, Throughput, criterion_group, criterion_main};
 use rayon::prelude::*;
 use rug::Integer;
 use rustaxa_vdf::hash::HashToPrime;
+use std::hint::black_box;
 
 fn bench_creation(c: &mut Criterion) {
     let mut group = c.benchmark_group("hash_to_prime_creation");

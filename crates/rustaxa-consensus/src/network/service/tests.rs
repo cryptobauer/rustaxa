@@ -3,6 +3,7 @@
 mod proposed_blocks;
 mod sync_packets;
 mod vote_packets;
+use k256::ecdsa::signature::hazmat::PrehashSigner;
 use proposed_blocks::signed_pbft_block;
 mod dag_packets;
 mod effects;
@@ -141,7 +142,7 @@ fn signed_pillar_vote(seed: u8, period: u64, block_hash: u64) -> PillarVote {
         signature: [0; 65],
     };
     let (signature, recovery_id) = signing_key
-        .sign_prehash_recoverable(vote.hash(false).as_bytes())
+        .sign_prehash(vote.hash(false).as_bytes())
         .unwrap();
     vote.signature[..64].copy_from_slice(&signature.to_bytes());
     vote.signature[64] = recovery_id.to_byte();
@@ -208,7 +209,7 @@ fn optimized_bundle(
 ) -> Vec<u8> {
     let node_secret = [marker; 32];
     let signing_key = SigningKey::from_slice(&node_secret).unwrap();
-    let public_key = signing_key.verifying_key().to_encoded_point(false);
+    let public_key = signing_key.verifying_key().to_sec1_point(false);
     let mut digest = [0_u8; 32];
     let mut hasher = Keccak::v256();
     hasher.update(&public_key.as_bytes()[1..]);
@@ -278,7 +279,7 @@ fn signed_pbft_sync_block(period: u64, order_hash: H256) -> Vec<u8> {
     let mut hasher = Keccak::v256();
     hasher.update(&unsigned.out());
     hasher.finalize(&mut digest);
-    let (signature, recovery_id) = signing_key.sign_prehash_recoverable(&digest).unwrap();
+    let (signature, recovery_id) = signing_key.sign_prehash(&digest).unwrap();
     let mut signature = signature.to_bytes().to_vec();
     signature.push(recovery_id.to_byte());
 
@@ -356,7 +357,7 @@ fn canonical_bundle_vote(secret_byte: u8) -> PbftVotePayloadRecord {
     let node_secret = [secret_byte; 32];
     let vrf_secret = TEST_VRF_SECRET;
     let signing_key = SigningKey::from_slice(&node_secret).unwrap();
-    let public_key = signing_key.verifying_key().to_encoded_point(false);
+    let public_key = signing_key.verifying_key().to_sec1_point(false);
     let mut digest = [0_u8; 32];
     let mut hasher = Keccak::v256();
     hasher.update(&public_key.as_bytes()[1..]);
