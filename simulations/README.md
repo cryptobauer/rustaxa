@@ -2,14 +2,30 @@
 
 ## Run the live dashboard
 
-On macOS or Linux, start the validator, RPC node, and payment activity from
-the repository root. Compose reuses a compatible Linux executable at `target/release/rustaxad`.
-If that file is missing or incompatible, Compose compiles the validator inside
-Ubuntu for the container architecture. This first source build can take several
-minutes.
+Compose packages a prebuilt Linux validator. On Linux, run these commands from
+the repository root when the host and image architectures match.
 
 ```sh
+just build
 just dashboard
+```
+
+On macOS, check the image architecture and your executable format.
+
+```sh
+docker run --rm ubuntu:24.04 dpkg --print-architecture
+file target/release/rustaxad
+```
+
+For an `arm64` image, supply a Linux AArch64 ELF executable. For an `amd64`
+image, supply a Linux x86-64 ELF executable. A native macOS build produces
+a Mach-O executable, including on Apple Silicon. To obtain the Linux binary,
+run `just build` at the same revision on a matching Ubuntu 24.04 machine or VM.
+Copy its `target/release/rustaxad` to `target/container/rustaxad` in your
+Mac checkout and run:
+
+```sh
+RUSTAXA_LOCAL_BINARY=target/container/rustaxad just dashboard
 ```
 
 To start the same dashboard directly, run this command.
@@ -76,9 +92,7 @@ volumes for that project.
 
 ### Select a different executable
 
-To require the local Linux release build, run
-`RUSTAXA_BINARY_SOURCE=local just dashboard`. This uses `target/release/rustaxad`.
-To select a debug build, set its path explicitly.
+To use a Linux debug build, select its path explicitly.
 
 ```sh
 cargo build --locked --bin rustaxad
@@ -93,8 +107,6 @@ For direct Compose commands, set the same environment variable before
 Use a Linux executable that runs on Ubuntu 24.04 and matches the container
 architecture. Both static and dynamically linked executables are supported.
 Check the format and architecture with `file target/release/rustaxad`.
-Set `RUSTAXA_BINARY_SOURCE=source` to force a container build even when
-`RUSTAXA_LOCAL_BINARY` is set.
 Use a fresh project when switching to a different executable. To resume an
 existing project, keep the executable that initialized its state.
 
