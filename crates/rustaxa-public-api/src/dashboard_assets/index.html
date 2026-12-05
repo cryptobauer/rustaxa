@@ -125,17 +125,26 @@
     <section class="panel" aria-labelledby="counter-title">
       <h2 id="counter-title">Packet counters</h2>
       <div id="packet-counters" hidden>
-        <dl class="queue-depth" aria-label="Queue depth by priority">
+        <dl class="queue-depth" aria-label="Packet rate and queue depth">
+          <div><dt>Received packets/s</dt><dd id="packet-rate">Unknown</dd></div>
           <div><dt>High queue</dt><dd id="queue-high"></dd></div>
           <div><dt>Medium queue</dt><dd id="queue-medium"></dd></div>
           <div><dt>Low queue</dt><dd id="queue-low"></dd></div>
         </dl>
-        <p class="table-note" id="counter-note">Recent traffic first. Totals cover all sessions since startup. Outbound counts complete local socket writes.</p>
+        <div class="section-header counter-controls">
+          <p class="table-note" id="counter-note">The overall rate covers all packet types. Totals cover all sessions since startup. Outbound counts complete local socket writes.</p>
+          <label class="counter-sort" for="packet-sort">Sort by total received
+            <select id="packet-sort">
+              <option value="descending">Most received first (descending)</option>
+              <option value="ascending">Fewest received first (ascending)</option>
+            </select>
+          </label>
+        </div>
         <p class="table-note" id="counter-status" hidden></p>
         <div class="table-scroll" tabindex="0" role="region" aria-label="Packet counters">
           <table aria-describedby="counter-note">
             <thead>
-              <tr><th scope="col">Packet</th><th scope="col">Version</th><th scope="col">Priority</th><th scope="col">Received/s</th><th scope="col">Received</th><th scope="col">Admitted</th><th scope="col">Outbound</th><th scope="col">Outcomes</th></tr>
+              <tr><th scope="col">Packet</th><th scope="col">Version</th><th scope="col">Priority</th><th scope="col">Received/s</th><th scope="col" id="received-heading" aria-sort="descending">Received</th><th scope="col">Admitted</th><th scope="col">Outbound</th><th scope="col">Outcomes</th></tr>
             </thead>
             <tbody id="packet-rows"></tbody>
           </table>

@@ -16,9 +16,9 @@ function row(kind, version, received = 0, receivedDelta = 0, outbound = 0, outbo
     outbound, outbound_delta: outboundDelta };
 }
 
-function snapshot(sequence, peerCount, rows) {
+function snapshot(sequence, peerCount, rows, interval = 1000) {
   return { schema: 1, instance: "packet-fixture", sequence, sampled_at_ms: start + sequence * 1000,
-    peer_count: peerCount, packets: { interval_ms: 1000, queue_depth: [0, 0, 0], rows } };
+    peer_count: peerCount, packets: { interval_ms: interval, queue_depth: [0, 0, 0], rows } };
 }
 
 async function run() {
@@ -30,7 +30,7 @@ async function run() {
     await page.clock.install({ time: new Date(start) });
     await page.clock.pauseAt(new Date(start + 1000));
     const unused = [row(dag, 6), row(pillar, 6), row(status, 5), row(status, 6), row(vote, 6)];
-    let latest = snapshot(1, 0, unused);
+    let latest = snapshot(1, 0, unused, 0);
     await page.route(origin + "/**", async (route) => {
       const url = new URL(route.request().url());
       if (url.pathname === "/snapshot.json") {
@@ -51,31 +51,55 @@ async function run() {
       await page.evaluate(() => poll());
       await page.waitForFunction((sequence) => visible?.sequence === sequence, update.sequence);
     };
+    const rate = () => page.locator("#packet-rate").innerText();
+    const sort = page.locator("#packet-sort");
+    const sortDirection = () => page.locator("#received-heading").getAttribute("aria-sort");
+    const packetOrder = async () => (await rows()).map((cells) => cells.slice(0, 2));
     assert.deepEqual(await kinds(), ["", dag, pillar, status, vote]);
+    assert.equal(await rate(), "Unknown");
+    assert.equal(await sort.inputValue(), "descending");
+    assert.equal(await sortDirection(), "descending");
+    await publish(snapshot(2, 0, unused));
+    assert.equal(await rate(), "0");
 
-    // Recent traffic outranks a larger lifetime total. The kind filter sums across versions.
-    await publish(snapshot(2, 1, [row(dag, 6, 100, 0), row(pillar, 6), row(status, 5, 0, 0, 2, 2),
-      row(status, 6, 2, 2), row(vote, 6, 3, 3)]));
+    // Sort by cumulative receipts. The picker combines all capability versions.
+    const active = [row(dag, 6, 100), row(pillar, 6), row(status, 5, 2, 2, 9, 9),
+      row(status, 6, 2, 2), row(vote, 6, 3, 3)];
+    await publish(snapshot(3, 1, active, 800));
+    assert.equal(await rate(), "8.75");
     assert.equal(await page.locator("#counter-status").isVisible(), false);
-    assert.deepEqual(await kinds(), ["", status, vote, dag, pillar]);
-    assert.deepEqual((await rows()).map((cells) => cells.slice(0, 2)),
-      [[vote, "v6"], [status, "v5"], [status, "v6"], [dag, "v6"], [pillar, "v6"]]);
-    assert.deepEqual((await rows())[1].slice(3, 7), ["0", "0", "0", "2"]);
+    assert.deepEqual(await kinds(), ["", dag, status, vote, pillar]);
+    assert.deepEqual(await packetOrder(), [[dag, "v6"], [vote, "v6"], [status, "v5"], [status, "v6"], [pillar, "v6"]]);
+    assert.deepEqual((await rows())[2].slice(3, 7), ["2.5", "2", "2", "9"]);
 
-    // A rare kind remains selectable. Updates do not reorder the focused native picker.
+    await sort.focus();
+    await sort.selectOption("ascending");
+    assert.equal(await sortDirection(), "ascending");
+    assert.deepEqual(await kinds(), ["", pillar, vote, status, dag]);
+    assert.deepEqual(await packetOrder(), [[pillar, "v6"], [status, "v5"], [status, "v6"], [vote, "v6"], [dag, "v6"]]);
+
+    // Filtering and a subsequent poll preserve the user's choice and the overall rate.
     await kind.focus();
     await kind.selectOption(pillar);
-    await publish(snapshot(3, 1, [row(dag, 6, 100), row(pillar, 6, 1, 1), row(status, 5, 0, 0, 2),
-      row(status, 6, 2), row(vote, 6, 3)]));
-    assert.deepEqual(await kinds(), ["", status, vote, dag, pillar]);
+    assert.equal(await rate(), "8.75");
+    const reordered = [row(dag, 6, 102, 2), row(pillar, 6, 6, 6), row(status, 5, 2, 0, 9),
+      row(status, 6, 2), row(vote, 6, 3)];
+    await publish(snapshot(4, 1, reordered));
+    assert.equal(await rate(), "8");
+    assert.equal(await sortDirection(), "ascending");
+    assert.deepEqual(await kinds(), ["", pillar, vote, status, dag]);
     assert.equal(await kind.inputValue(), pillar);
-    assert.deepEqual((await rows())[0].slice(3, 7), ["1", "1", "1", "0"]);
-    await page.locator("#version").focus();
-    await publish(snapshot(4, 1, latest.packets.rows));
-    assert.deepEqual(await kinds(), ["", pillar, dag, status, vote]);
+    assert.deepEqual((await rows())[0].slice(3, 7), ["6", "6", "6", "0"]);
+
+    await sort.focus();
+    await sort.selectOption("descending");
     assert.equal(await kind.inputValue(), pillar);
+    await kind.selectOption("");
+    assert.deepEqual(await kinds(), ["", dag, pillar, status, vote]);
+    assert.deepEqual(await packetOrder(), [[dag, "v6"], [pillar, "v6"], [vote, "v6"], [status, "v5"], [status, "v6"]]);
+    assert.equal(await sortDirection(), "descending");
     assert.deepEqual(errors, []);
-    console.log("PASS zeros with no peers, bidirectional activity order, exact totals, and rare-kind selection across polling");
+    console.log("PASS overall packet rate, sorting by received in both directions, and selection across polling");
   } finally {
     await browser.close();
   }

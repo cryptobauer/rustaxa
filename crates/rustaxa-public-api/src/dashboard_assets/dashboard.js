@@ -457,28 +457,17 @@ function packetMatches(packet) {
   return noFilter("kind", packet.kind) && noFilter("version", packet.version) && noFilter("priority", packet.priority);
 }
 
-function packetActivity(row) {
-  return {
-    recent: (row.received_delta ?? 0) + (row.outbound_delta ?? 0),
-    seen: row.received > 0 || row.outbound > 0,
-  };
-}
-
-function comparePacketActivity(first, second) {
-  return second.recent - first.recent || Number(second.seen) - Number(first.seen)
-    || first.kind.localeCompare(second.kind);
-}
-
-function packetKinds(rows, traces) {
-  const byKind = new Map();
-  for (const { kind } of traces) byKind.set(kind, { kind, recent: 0, seen: true });
-  for (const { kind, recent, seen } of rows) {
-    const activity = byKind.get(kind) ?? { kind, recent: 0, seen: false };
-    activity.recent += recent;
-    activity.seen ||= seen;
-    byKind.set(kind, activity);
+function packetKinds(rows, traces, compareReceived) {
+  const byKind = new Map(traces.map(({ kind }) => [kind, 0]));
+  for (const { kind, received } of rows) {
+    byKind.set(kind, (byKind.get(kind) ?? 0) + (received ?? 0));
   }
-  return [...byKind.values()].sort(comparePacketActivity).map(({ kind }) => [kind, kind]);
+  const kinds = [...byKind].map(([kind, received]) => ({ kind, received }));
+  return kinds.sort(compareReceived).map(({ kind }) => [kind, kind]);
+}
+
+function packetRate(received, interval) {
+  return interval > 0 && received != null ? count(received * 1000 / interval) : "Unknown";
 }
 
 function renderPackets(newIds = new Set()) {
@@ -496,25 +485,34 @@ function renderPackets(newIds = new Set()) {
   }
 
   const allTraces = packet.traces ?? [];
-  const rows = (packet.rows ?? []).map((row) => ({ ...row, ...packetActivity(row) }));
+  const rows = packet.rows ?? [];
+  const sort = $("packet-sort").value;
+  const direction = sort === "ascending" ? 1 : -1;
+  const compareReceived = (first, second) => direction * ((first.received ?? 0) - (second.received ?? 0))
+    || first.kind.localeCompare(second.kind);
   const versions = [...new Set([...rows, ...allTraces].map((row) => row.version))].sort((a, b) => a - b);
   // Keep the native picker stable while the operator selects a kind.
   if (document.activeElement !== $("kind")) {
-    options("kind", packetKinds(rows, allTraces), "All kinds");
+    options("kind", packetKinds(rows, allTraces, compareReceived), "All kinds");
   }
   options("version", versions.map((version) => [String(version), "v" + version]), "All versions");
   options("priority", priorities.map((name, index) => [String(index), name]), "All priorities");
   options("peer", allTraces.filter(sourceKey).map((trace) => [sourceKey(trace), sourceLabel(trace)]), "All sampled sessions");
   priorities.forEach((name, index) => text("queue-" + name.toLowerCase(), count(packet.queue_depth?.[index])));
 
-  const hasTraffic = rows.some(({ seen }) => seen);
+  const receivedDelta = rows.length && rows.every(({ received_delta }) => received_delta != null)
+    ? rows.reduce((total, row) => total + row.received_delta, 0) : null;
+  text("packet-rate", packetRate(receivedDelta, packet.interval_ms));
+
+  const hasTraffic = rows.some((row) => row.received > 0 || row.outbound > 0);
   $("counter-status").hidden = hasTraffic || rows.length === 0;
   text("counter-status", visible.peer_count === 0
     ? "No tarcap traffic observed since startup. No peers connected."
     : "No tarcap traffic observed since startup.");
 
   const matchingRows = rows.filter(packetMatches);
-  matchingRows.sort((first, second) => comparePacketActivity(first, second) || first.version - second.version);
+  matchingRows.sort((first, second) => compareReceived(first, second) || first.version - second.version);
+  $("received-heading").setAttribute("aria-sort", sort);
   const table = $("packet-rows");
   const tableRows = matchingRows.map((row) => packetRow(row, packet.interval_ms));
   if (tableRows.length === 0) {
@@ -548,7 +546,7 @@ function packetRow(row, interval) {
   const item = element("tr");
   const heading = element("th", row.kind);
   heading.scope = "row";
-  const rate = interval > 0 && row.received_delta != null ? count(row.received_delta * 1000 / interval) : "Unknown";
+  const rate = packetRate(row.received_delta, interval);
   const outcomes = Object.entries(row.outcomes ?? {}).map(([name, total]) => label(name) + " " + count(total));
   item.append(
     heading, element("td", row.version == null ? "Unknown" : "v" + row.version), element("td", priority(row.priority)),
@@ -1599,7 +1597,7 @@ $("step").addEventListener("click", () => {
   renderView(pending.shift(), false);
   refreshControls();
 });
-for (const filter of ["kind", "version", "priority", "peer"]) {
+for (const filter of ["kind", "version", "priority", "peer", "packet-sort"]) {
   $(filter).addEventListener("change", () => renderPackets());
 }
 $("sample").addEventListener("change", () => { $("pin").disabled = !selectedSample(); });
