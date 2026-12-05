@@ -1,3 +1,10 @@
+x-build: &build
+  context: ..
+  dockerfile: simulations/Dockerfile
+  args:
+    RUSTAXA_BINARY_SOURCE: ${RUSTAXA_BINARY_SOURCE:-source}
+    RUSTAXA_LOCAL_BINARY: ${RUSTAXA_LOCAL_BINARY:-target/release/rustaxad}
+
 x-tools: &tools
   image: ${RUSTAXA_TOOLS_IMAGE:-localhost/rustaxa-compose-tools:dev}
   user: "${RUSTAXA_USER:-10001:10001}"
@@ -23,8 +30,7 @@ services:
   init:
     <<: *tools
     build:
-      context: ..
-      dockerfile: simulations/Dockerfile
+      <<: *build
       target: tools
     user: "${RUSTAXA_INIT_USER:-0:0}"
     environment:
@@ -38,8 +44,7 @@ services:
   consensus-node-0:
     <<: *node
     build:
-      context: ..
-      dockerfile: simulations/Dockerfile
+      <<: *build
       target: validator
     command: [python3, /opt/compose_node.py, consensus-node-0, --config, config.toml, --wallet, wallet.json, --genesis, genesis.json, --data-dir, /storage/run/consensus-node-0/data]
 

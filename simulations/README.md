@@ -69,6 +69,26 @@ demo, use a new project name or use the preceding `down` command with
 `--volumes` after saving the evidence. The latter removes **both** named
 volumes for that project.
 
+### Reuse a Linux release executable
+
+On Linux, reuse the executable from `just build` with this command.
+
+```sh
+RUSTAXA_BINARY_SOURCE=local just dashboard rustaxa-local-binary
+```
+
+Compose copies `target/release/rustaxad` into both images and skips the Rust
+build. For direct Compose commands, set the same environment variable before
+`docker compose`. To use a Linux executable built elsewhere, place it at
+`target/container/rustaxad` and also set
+`RUSTAXA_LOCAL_BINARY=target/container/rustaxad`.
+
+Use a dynamically linked Linux executable that runs on Ubuntu 24.04 and
+matches the container architecture. On macOS, use the default source build
+or supply a matching Linux executable.
+Use a fresh project when switching to a different executable. To resume an
+existing project, keep the executable that initialized its state.
+
 ### Rootless Podman through the Docker command
 
 Select a Compose provider and use one container per service. For example,

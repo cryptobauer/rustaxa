@@ -1,4 +1,6 @@
-FROM docker.io/library/ubuntu:24.04 AS build
+ARG RUSTAXA_BINARY_SOURCE=source
+
+FROM docker.io/library/ubuntu:24.04 AS binary-source
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
@@ -22,6 +24,12 @@ COPY crates/ crates/
 COPY vendor/ vendor/
 RUN cargo build --locked --release --package rustaxad
 
+FROM scratch AS binary-local
+ARG RUSTAXA_LOCAL_BINARY=target/release/rustaxad
+COPY --chmod=0755 ${RUSTAXA_LOCAL_BINARY} /src/target/release/rustaxad
+
+FROM binary-${RUSTAXA_BINARY_SOURCE} AS binary
+
 FROM docker.io/library/ubuntu:24.04 AS validator
 
 RUN apt-get update \
@@ -31,7 +39,7 @@ RUN apt-get update \
     && useradd --uid 10001 --gid 10001 --create-home rustaxa \
     && install -d -m 0700 -o 10001 -g 10001 /storage /evidence
 
-COPY --from=build /src/target/release/rustaxad /usr/local/bin/
+COPY --from=binary /src/target/release/rustaxad /usr/local/bin/
 COPY simulations/framework/compose_node.py /opt/compose_node.py
 WORKDIR /home/rustaxa
 USER 10001:10001

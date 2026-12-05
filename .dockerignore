@@ -18,3 +18,13 @@ simulations/**
 **/target
 **/__pycache__
 **/local-net-data
+
+# Include only the executable inputs for the local-binary image build.
+!target/
+target/**
+!target/release/
+target/release/**
+!target/release/rustaxad
+!target/container/
+target/container/**
+!target/container/rustaxad
