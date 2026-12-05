@@ -25,6 +25,9 @@ target/**
 !target/release/
 target/release/**
 !target/release/rustaxad
+!target/debug/
+target/debug/**
+!target/debug/rustaxad
 !target/container/
 target/container/**
 !target/container/rustaxad

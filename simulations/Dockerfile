@@ -1,4 +1,4 @@
-ARG RUSTAXA_BINARY_SOURCE=source
+ARG RUSTAXA_BINARY_SOURCE=local
 
 FROM docker.io/library/ubuntu:24.04 AS binary-source
 

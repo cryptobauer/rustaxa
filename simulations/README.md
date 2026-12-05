@@ -2,9 +2,11 @@
 
 ## Run the live dashboard
 
-From the repository root, start the validator, RPC node, and payment activity with one command.
+On Linux, build the release executable from the repository root. Then start
+the validator, RPC node, and payment activity.
 
 ```sh
+just build
 just dashboard
 ```
 
@@ -22,9 +24,10 @@ Use a fresh UUID for each dashboard launch. Initialization and readiness record
 this ID on the state volume. Activity waits for both records to match its own
 ID before it takes the funded senders, including after an interrupted launch.
 
-The first run builds the local release images. Initialization prepares one
-validator and one RPC node. The readiness job submits a funded transfer and
-confirms its block on both nodes. The activity service then sends one signed payment per second by default. Open
+Compose packages `target/release/rustaxad` into both images. Initialization
+prepares one validator and one RPC node. The readiness job submits a funded
+transfer and confirms its block on both nodes. The activity service then
+sends one signed payment per second by default. Open
 <http://127.0.0.1:8080> and select a payment to see its details. The dashboard
 port is published on host loopback. The validator's private dashboard retains
 its loopback listener.
@@ -69,23 +72,24 @@ demo, use a new project name or use the preceding `down` command with
 `--volumes` after saving the evidence. The latter removes **both** named
 volumes for that project.
 
-### Reuse a Linux release executable
+### Select a different executable
 
-On Linux, reuse the executable from `just build` with this command.
+Build and run the dashboard with a debug executable on Linux.
 
 ```sh
-RUSTAXA_BINARY_SOURCE=local just dashboard rustaxa-local-binary
+cargo build --locked --bin rustaxad
+RUSTAXA_LOCAL_BINARY=target/debug/rustaxad just dashboard rustaxa-debug
 ```
 
-Compose copies `target/release/rustaxad` into both images and skips the Rust
-build. For direct Compose commands, set the same environment variable before
+For direct Compose commands, set the same environment variable before
 `docker compose`. To use a Linux executable built elsewhere, place it at
-`target/container/rustaxad` and also set
+`target/container/rustaxad` and set
 `RUSTAXA_LOCAL_BINARY=target/container/rustaxad`.
 
 Use a dynamically linked Linux executable that runs on Ubuntu 24.04 and
-matches the container architecture. On macOS, use the default source build
-or supply a matching Linux executable.
+matches the container architecture. On macOS, supply a matching Linux
+executable or use `RUSTAXA_BINARY_SOURCE=source just dashboard` to compile
+inside the image.
 Use a fresh project when switching to a different executable. To resume an
 existing project, keep the executable that initialized its state.
 
@@ -186,6 +190,7 @@ retain state and evidence with a direct Compose resume command. Successful
 runs remove their disposable state and retain evidence.
 
 ```sh
+just build
 python3 simulations/check-simulation --profile integration --build
 ```
 
@@ -203,6 +208,7 @@ integration topology. Collection works without a container engine.
 
 ```sh
 python3 -m pip install -r simulations/requirements-dev.txt
+just build
 docker compose -p rustaxa-scenario-build -f simulations/compose.yaml \
   -f simulations/compose.integration.yaml build
 just simulation-list
