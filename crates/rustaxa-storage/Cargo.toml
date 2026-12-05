@@ -16,7 +16,7 @@ production_integration_test = []
 anyhow.workspace = true
 ethereum-types = { workspace = true, features = ["rlp"] }
 getrandom.workspace = true
-librocksdb-sys = { version = "=0.17.3", default-features = false }
+librocksdb-sys = { version = "=0.19.0", default-features = false }
 num-bigint.workspace = true
 parking_lot = "=0.12.5"
 rlp.workspace = true
@@ -28,7 +28,7 @@ rocksdb.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 # Bindgen must find libclang in the Apple toolchain when the build script runs.
-librocksdb-sys = { version = "=0.17.3", default-features = false, features = ["bindgen-runtime"] }
+librocksdb-sys = { version = "=0.19.0", default-features = false, features = ["bindgen-runtime"] }
 
 [dev-dependencies]
 tempfile.workspace = true

@@ -246,11 +246,11 @@ impl Column {
 
     /// Creates a ColumnFamilyDescriptor for this column.
     pub fn descriptor(&self, opts: &rocksdb::Options) -> rocksdb::ColumnFamilyDescriptor {
-        let mut descriptor = rocksdb::ColumnFamilyDescriptor::new(self.name(), opts.clone());
+        let mut opts = opts.clone();
         if self.uses_uint64_comparator() {
-            descriptor.set_comparator("taraxa.UintComparator", Self::compare_uint64_keys);
+            opts.set_comparator("taraxa.UintComparator", Box::new(Self::compare_uint64_keys));
         }
-        descriptor
+        rocksdb::ColumnFamilyDescriptor::new(self.name(), opts)
     }
 
     /// Returns a comparator for uint64-based keys, matching C++ UintComparator<u64> behavior.

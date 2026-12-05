@@ -183,12 +183,15 @@ fn descriptor_comparator_releases_after_close_and_failed_open() -> Result<()> {
     let drops = Arc::new(AtomicUsize::new(0));
     let descriptor = || {
         let count = DropCount(drops.clone());
-        let mut descriptor = ColumnFamilyDescriptor::new("ordered", Options::default());
-        descriptor.set_comparator("test.ordered", move |left, right| {
-            let _keep_alive = &count;
-            left.cmp(right)
-        });
-        descriptor
+        let mut options = Options::default();
+        options.set_comparator(
+            "test.ordered",
+            Box::new(move |left, right| {
+                let _keep_alive = &count;
+                left.cmp(right)
+            }),
+        );
+        ColumnFamilyDescriptor::new("ordered", options)
     };
     let mut options = Options::default();
     options.create_if_missing(true);
