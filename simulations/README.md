@@ -1,31 +1,8 @@
 # Run a local validator network
 
-The launcher generates a private chain, starts validators and RPC nodes, and can send test transactions from a funded faucet. Use a development machine. Generated profiles listen on all interfaces by default.
-
-From the repository root, build the validator and install the launcher dependencies in a virtual environment.
-
-```sh
-just build
-python3 -m venv ~/.venvs/rustaxa-local-net
-~/.venvs/rustaxa-local-net/bin/pip install -r simulations/requirements.txt
-~/.venvs/rustaxa-local-net/bin/python simulations/local-net start \
-  --consensus-nodes 1 --rpc-nodes 1 target/release/rustaxad
-```
-
-The first consensus node serves HTTP RPC on port 7017. The first RPC node uses port 7117. From another terminal, query either node.
-
-```sh
-curl -sS http://127.0.0.1:7117 -H 'Content-Type: application/json' \
-  -d '{"jsonrpc":"2.0","id":1,"method":"eth_chainId","params":[]}'
-```
-
-Press Ctrl-C in the launcher terminal to stop the network. Run the same command from the same directory to reuse its wallets, genesis, settings, and databases under `local-net-data/`. You can add RPC nodes on restart. To create a different validator set, start in a fresh directory and use absolute paths for the launcher and validator.
-
-Use `--tps 1` to send one faucet transfer per second, or `--enable-test-rpc` to enable the test methods. Both options are off by default.
-
 ## Run the live dashboard
 
-From the repository root, run:
+From the repository root, start the validator, RPC node, and payment activity with one command.
 
 ```sh
 just dashboard
@@ -47,8 +24,7 @@ ID before it takes the funded senders, including after an interrupted launch.
 
 The first run builds the local release images. Initialization prepares one
 validator and one RPC node. The readiness job submits a funded transfer and
-confirms its block on both nodes. The activity
-service then sends one signed payment per second by default. Open
+confirms its block on both nodes. The activity service then sends one signed payment per second by default. Open
 <http://127.0.0.1:8080> and select a payment to see its details. The dashboard
 port is published on host loopback. The validator's private dashboard retains
 its loopback listener.
@@ -113,7 +89,8 @@ exit codes below to check startup from an automated caller.
 
 Use a unique Compose project name for each test. The base file starts one
 validator and one RPC node. Add the integration overlay for five validators
-and one RPC node.
+and one RPC node. If you bind mount state and evidence, use separate directories
+so that you can keep the reports when you remove the state.
 
 ```sh
 docker compose -p rustaxa-integration -f simulations/compose.yaml \
@@ -187,7 +164,7 @@ retain state and evidence with a direct Compose resume command. Successful
 runs remove their disposable state and retain evidence.
 
 ```sh
-python3 simulations/check-sim --profile integration
+python3 simulations/check-sim --profile integration --build
 ```
 
 Use `--profile demo` for the small network. Record Docker engine and Compose
@@ -196,61 +173,6 @@ arm64. For released images use `--validator-image` and `--tools-image` without
 `--build`. Select a validator and tools image built from this Compose
 Dockerfile and the same source. The validator image includes the startup
 check at `/opt/compose_node.py`.
-
-### Replace old launcher commands
-
-Use the same project name and Compose files for each command.
-
-| Previous operation | Compose or pytest operation |
-| --- | --- |
-| `build` | `docker compose build` |
-| `up` | `just dashboard` for the live demo, or the init and ready steps for detached use |
-| `status` | `docker compose ps`, `docker compose port rpc-node-0 7777`, and the readiness report |
-| `stop` | `docker compose stop` |
-| `restart NODE` | `docker compose stop NODE`, `start NODE`, and a new readiness job |
-| `run load` or `run stress` | The `workload` service or a selected pytest scenario |
-| `collect` | Save Compose logs, rendered configuration, and job reports before teardown |
-| `down` | `docker compose down` |
-| `down --reset` | Save the evidence, then use `down --volumes` for named volumes. For a bind mount, remove only the confirmed disposable state directory after teardown. |
-
-### Resume a run created by the old launcher
-
-Stop the old project with its original command and keep its state and evidence
-as a backup. Copy its complete project state to the `run/` subdirectory of a
-new, empty state bind mount. Use a separate evidence directory, outside both
-state trees. Use a new Compose project name. For example, for a previous
-five-validator run prepared with eight senders, first set
-`OLD_RUN`, `NEW_STATE`, and `NEW_EVIDENCE` to absolute paths. Set
-`OLD_VALIDATOR_IMAGE` to the validator image ID in the old `run.json`.
-The new image pair must contain the same validator binary. Build from the
-original source revision if the current validator binary differs.
-
-```sh
-mkdir -p "$NEW_STATE/run" "$NEW_EVIDENCE"
-cp -a "$OLD_RUN/." "$NEW_STATE/run/"
-export RUSTAXA_STATE_MOUNT="$NEW_STATE" RUSTAXA_EVIDENCE_MOUNT="$NEW_EVIDENCE"
-export RUSTAXA_USER="$(id -u):$(id -g)" RUSTAXA_INIT_USER="$(id -u):$(id -g)"
-legacy_validator=$(docker run --rm "$OLD_VALIDATOR_IMAGE" \
-  sha256sum /usr/local/bin/rustaxad)
-export RUSTAXA_LEGACY_VALIDATOR_SHA256=${legacy_validator%% *}
-export RUSTAXA_SENDERS=8 RUSTAXA_ADOPT_LEGACY=1
-```
-
-Run the integration startup commands above with project name
-`rustaxa-migrated`. For a one-validator copy omit the integration overlay
-and select only `consensus-node-0`, `rpc-node-0`, and `ready` in the second
-`up` command. Set the original sender count. Adoption validates the saved keys, genesis, and topology. It
-records the selected validator binary identity before it starts the nodes.
-Check the chain ID and a previous receipt on the new RPC endpoint before
-using the copy. Unset `RUSTAXA_ADOPT_LEGACY` and `RUSTAXA_LEGACY_VALIDATOR_SHA256` after successful adoption. Keep
-the original backup.
-
-The host callers require disjoint resolved state and evidence paths,
-including when a path uses a symbolic link. Apply this rule to manual
-bind mounts. To reset a bind-mounted disposable run, stop its Compose
-project, move any older reports found within its state directory to a
-separate evidence path, and then remove only the selected state directory.
-Leave wallets and databases in place until the copy and evidence are safe.
 
 ## Run scenario definitions with pytest
 
@@ -261,7 +183,7 @@ integration topology. Collection works without a container engine.
 python3 -m pip install -r simulations/requirements-dev.txt
 docker compose -p rustaxa-scenario-build -f simulations/compose.yaml \
   -f simulations/compose.integration.yaml build
-python3 -m pytest simulations/scenario_suite.py --collect-only -q
+just sim-list
 python3 -m pytest simulations/scenario_suite.py -m load -k steady
 python3 -m pytest 'simulations/scenario_suite.py::test_scenario[recovery/validator-restart]'
 just sim-integration

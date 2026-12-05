@@ -39,7 +39,7 @@ curl -sS http://127.0.0.1:7777 -H 'Content-Type: application/json' \
   -d '{"jsonrpc":"2.0","id":1,"method":"eth_blockNumber","params":[]}'
 ```
 
-A fresh isolated node can return `0x0`. To run several peers on one machine, use the [local network launcher](../simulations/README.md).
+A fresh isolated node can return `0x0`. To run several peers on one machine, use the [Compose integration network](../simulations/README.md#integrate-with-another-test).
 
 ## Open the local dashboard
 

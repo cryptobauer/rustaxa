@@ -12,7 +12,7 @@ target/release/rustaxad --version
 | Install build tools and build either executable | [Build and test](docs/building.md) |
 | Start one node, query its finalized height, or reopen its stores | [Operator quickstart](docs/quickstart_guide.md) |
 | Watch finalized payments on a local private chain | [Live dashboard demo](simulations/README.md#run-the-live-dashboard) |
-| Start several nodes on a private chain with a funded faucet | [Local development network](simulations/README.md) |
+| Start a five-validator network for integration tests | [Compose integration network](simulations/README.md#integrate-with-another-test) |
 | Call the node or subscribe to events | [JSON-RPC and WebSocket](docs/RPC.md) |
 | Observe a running validator | [Logging](docs/logging.md) · [Validator metrics](docs/validator_metrics.md) · [Deployment monitoring](docs/deployment/monitoring.md) |
 | Check contract and transaction behavior | [EVM compatibility](docs/evm_incompatibilities.md) |
