@@ -78,7 +78,7 @@ simulation-integration:
 
 # Select one exact category/name from the scenario catalog.
 simulation-case id:
-    python3 -m pytest {{quote("simulations/scenario_suite.py::test_scenario[" + id + "]")}}
+    python3 -m pytest --capture=tee-sys {{quote("simulations/scenario_suite.py::test_scenario[" + id + "]")}}
 
 # Start a live dashboard in the foreground.
 dashboard project="rustaxa-dashboard":

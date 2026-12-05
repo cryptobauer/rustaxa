@@ -1,0 +1,28 @@
+{
+  "schema_version": 1,
+  "purpose": "Find the first rate with sustained congestion or report a healthy lower bound on one five-validator network.",
+  "profile": "integration",
+  "driver": "signed-transfers",
+  "parameters": {
+    "shape": "adaptive",
+    "start_rate_tps": 2,
+    "rate_factor": 2,
+    "max_rate_tps": 64,
+    "warmup_seconds": 12,
+    "measure_seconds": 36,
+    "max_rates": 6,
+    "offering_timeout_seconds": 300,
+    "drain_timeout_seconds": 30,
+    "seed": 17,
+    "senders": 16,
+    "workers": 6,
+    "max_pending": 2048
+  },
+  "expect": {
+    "min_generator_coverage": 0.95,
+    "min_finalized_fraction": 0.9,
+    "backlog_growth_fraction": 0.1,
+    "min_backlog_growth": 2,
+    "max_poll_delay_seconds": 1.5
+  }
+}

@@ -30,6 +30,7 @@ IDS = [
     "recovery/rpc-node-outage",
     "recovery/validator-restart",
     "recovery/validator-restart-under-load",
+    "stress/adaptive-congestion",
     "stress/burst-and-recover",
     "stress/repeated-burst-recovery",
     "stress/transfer-staircase",
@@ -383,6 +384,7 @@ def collect(*args: str) -> subprocess.CompletedProcess[str]:
         (
             [SUITE, "-m", "stress"],
             [
+                "stress/adaptive-congestion",
                 "stress/burst-and-recover",
                 "stress/repeated-burst-recovery",
                 "stress/transfer-staircase",
@@ -403,6 +405,14 @@ def collect(*args: str) -> subprocess.CompletedProcess[str]:
         (
             [f"{SUITE}::test_scenario[recovery/validator-restart]"],
             ["recovery/validator-restart"],
+        ),
+        (
+            [
+                f"{SUITE}::test_scenario[stress/adaptive-congestion]",
+                "--simulation-set",
+                "max_rate_tps=8",
+            ],
+            ["stress/adaptive-congestion"],
         ),
     ],
 )
@@ -429,3 +439,29 @@ def test_pytest_invalid_override_fails_collection() -> None:
     result = collect(SUITE, "-k", "steady", "--simulation-set", "workers=false")
     assert result.returncode == pytest.ExitCode.USAGE_ERROR
     assert "load/steady-transfers: workers must be an integer" in result.stderr
+
+
+@pytest.mark.parametrize(
+    ("key", "value", "message"),
+    [
+        ("rate_factor", 1, "rate_factor"),
+        ("rate_factor", float("inf"), "finite"),
+        ("warmup_seconds", float("nan"), "finite"),
+        ("max_rate_tps", 1, "max_rate_tps"),
+        ("max_rates", 0, "max_rates"),
+        ("offering_timeout_seconds", 0, "offering_timeout_seconds"),
+        ("measure_seconds", 0.125, "full slot"),
+        ("rates_tps", [2], "unknown parameter"),
+        ("expect.outstanding_after_drain", 1, "unknown expectation"),
+        ("expect.min_generator_coverage", 1.01, "min_generator_coverage"),
+        ("expect.max_poll_delay_seconds", 0, "max_poll_delay_seconds"),
+    ],
+)
+def test_adaptive_rejects_invalid_overrides(key: str, value: Any, message: str) -> None:
+    scenario = next(
+        scenario
+        for scenario in load_catalog(CATALOG)
+        if scenario.id == "stress/adaptive-congestion"
+    )
+    with pytest.raises(CatalogError, match=message):
+        apply_overrides(scenario, {key: value})

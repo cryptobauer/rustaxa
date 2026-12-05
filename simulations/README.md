@@ -250,6 +250,64 @@ option for each value. The report records the source digest and overrides.
 Use a shorter window to check soak mechanics, and report its duration when
 comparing results.
 
+### Find sustained congestion
+
+```sh
+just simulation-case stress/adaptive-congestion
+```
+
+The scenario uses five validators and one RPC node. It starts at 2 TPS and
+doubles up to the configured ceiling. Each new rate has a 12-second warmup and
+a 36-second measurement window. A suspected rate gets a second measurement
+window on the same submission schedule. Slots that expire during the pause for
+chain sampling count against generator coverage. The report shows the pause
+and the number of slots that expired before offering resumed. Workers keep
+their pending transactions across windows. One final drain starts after the
+scenario stops offering transfers.
+
+The default ramp takes about five minutes if every rate stays healthy, plus
+startup and cleanup. Confirmations can extend the run. Offering is capped at
+300 seconds and the final drain at 30 seconds. The pytest lifecycle timeout
+also applies to readiness, agreement checks, and their RPC calls separately
+from the offering budget. Use `--simulation-timeout` if Compose startup or
+shutdown needs more time on the host. Use the exact pytest ID to set a smaller
+ceiling or change the offering budget.
+
+```sh
+python3 -m pytest --capture=tee-sys \
+  'simulations/scenario_suite.py::test_scenario[stress/adaptive-congestion]' \
+  --simulation-set max_rate_tps=8
+```
+
+The console prints attempted, accepted, and observed finalized TPS for each
+measurement. `scenario-report.json` contains the applied settings, raw counts,
+rate decisions, and chain observations. A measurement flags a rate when the
+successful receipt count falls below 90% of acceptances and accepted backlog
+grows by at least 10% of acceptances and at least two transactions. The runner
+checks polling health and uses finalized blocks to see whether unobserved
+receipts could explain the growth. Latency percentiles use the submission
+cohort and include late observations through the reported cutoff. The report
+lists censored transfers that still had no terminal receipt at that cutoff.
+
+| Stop reason | Interpretation |
+| --- | --- |
+| `congestion_found` | Two complete windows at the same rate showed congestion. The report includes the first congested offered rate and its observed finalized TPS. |
+| `ceiling_reached`, `stage_limit`, `time_limit` | The last healthy offered rate is a lower bound if at least one complete window was healthy and no confirmation remains pending. |
+| `generator_limited` | The configured generator could not deliver the rate. Check slot coverage and local limits by phase. |
+| `measurement_inconclusive` | The receipt or chain observations could not establish a verdict. |
+| `execution_error` | Check rejected or ambiguous submissions, failed receipts, and node or chain errors. |
+
+An actual receipt polling failure in a partial window gives
+`measurement_inconclusive`. If the offering deadline prevents a receipt
+observation, the runner can still report `time_limit` based on the valid
+windows it completed.
+
+The last healthy and first congested rates describe the tested host, seed,
+topology, and workload. If the first tested rate is congested, the healthy
+bound is empty. An unresolved confirmation, incomplete drain, or failed
+agreement check fails pytest and retains the run state. The report preserves
+the discovery stop reason when drain alone fails.
+
 ### Select a network demonstration or test
 
 | Scenario ID | What a passing report shows |

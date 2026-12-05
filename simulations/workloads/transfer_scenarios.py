@@ -13,6 +13,7 @@ from typing import Any
 
 from eth_typing import ChecksumAddress
 
+from simulations.workloads.adaptive_transfers import run_adaptive
 from simulations.workloads.simulation_workload import (
     Counts,
     Pending,
@@ -218,11 +219,15 @@ class ScenarioWorker(Worker):
         window: Window,
         recipients: Sequence[ChecksumAddress],
         deadline: float,
+        *,
+        slot_expiry: float | None = None,
     ) -> None:
-        super().submit(slot, window, recipients, min(window.end, deadline))
+        super().submit(
+            slot, window, recipients, min(window.end, deadline), slot_expiry=slot_expiry
+        )
 
-    def observe_pending(self, counts: Counts) -> None:
-        self.measurements.pending(self.origins[id(counts)])
+    def observe_pending(self, tx_hash: str, item: Pending) -> None:
+        self.measurements.pending(self.origins[id(item.counts)])
 
     def observe_rejection(self, counts: Counts, submitted_at: float) -> None:
         self.measurements.record_recovery_rejection(
@@ -700,8 +705,8 @@ def run_transfer_scenario(
     on_receipt: ReceiptObserver | None = None,
 ) -> dict[str, Any]:
     """Run a validated scenario. Times passed to observers use the monotonic clock."""
-    rates = parameters["rates_tps"]
     shape = parameters.get("shape", "steady")
+    rates = parameters.get("rates_tps", [])
     timeout = parameters["drain_timeout_seconds"]
     report: dict[str, Any] = {
         "shape": shape,
@@ -755,6 +760,22 @@ def run_transfer_scenario(
                 )
             reconcile_other_journals(rpc, wallets, senders, setup_deadline)
             init_nonces(rpc, senders, setup_deadline)
+            if shape == "adaptive":
+                gas_price = int(rpc.call("eth_gasPrice", [], setup_deadline), 16)
+                run_adaptive(
+                    rpc,
+                    rpc_url,
+                    pool,
+                    senders,
+                    chain_id,
+                    gas_price,
+                    recipients,
+                    parameters,
+                    expect,
+                    report,
+                    on_receipt,
+                )
+                return report
             for stage_rates in (
                 [[rate] for rate in rates] if shape == "staircase" else [rates]
             ):
@@ -836,4 +857,10 @@ def run_transfer_scenario(
     except WorkloadError as error:
         report["failures"] = ["workload_error"]
         report["error"] = str(error)
+        if shape == "adaptive":
+            report.update(
+                stop_reason="execution_error",
+                stop_detail=str(error),
+                discovery_passed=False,
+            )
     return report

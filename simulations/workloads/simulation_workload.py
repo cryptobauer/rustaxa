@@ -59,6 +59,10 @@ class RequestNotSent(WorkloadError):
     """The local deadline expired before the HTTP request started."""
 
 
+class SubmissionInterrupted(WorkloadError):
+    """The request may have reached the validator before interruption."""
+
+
 class Rpc:
     def __init__(self, url: str) -> None:
         self.url = url
@@ -215,6 +219,10 @@ def submit(rpc: Rpc, sender: Sender, signed: SignedTransaction, deadline: float)
     except (RejectedTransaction, RequestNotSent):
         save_submission(sender, previous)
         raise
+    except KeyboardInterrupt:
+        raise SubmissionInterrupted(
+            "Interrupted while submitting a transfer."
+        ) from None
     if reply != tx_hash:
         raise WorkloadError("The node returned an unexpected transaction hash.")
     return tx_hash
@@ -452,6 +460,8 @@ class Worker:
         window: Window,
         recipients: Sequence[ChecksumAddress],
         deadline: float,
+        *,
+        slot_expiry: float | None = None,
     ) -> None:
         counts = window.counts
         sender = self.senders[(slot // window.stride) % len(self.senders)]
@@ -464,12 +474,13 @@ class Worker:
         recipient = recipients[slot % len(recipients)]
         signed = sign(sender, recipient, self.chain_id, self.gas_price)
         submitted_at = time.monotonic()
-        if submitted_at >= window.end:
+        if submitted_at >= (window.end if slot_expiry is None else slot_expiry):
             counts.skipped_schedule += 1
             return
         tx_hash = Web3.to_hex(signed.hash)
+        interrupted = False
         try:
-            submit(self.rpc, sender, signed, deadline)
+            self.send(sender, signed, deadline)
         except RejectedTransaction:
             counts.rejected += 1
             self.observe_rejection(counts, submitted_at)
@@ -477,45 +488,72 @@ class Worker:
         except RequestNotSent:
             counts.submission_not_sent += 1
             return
-        except WorkloadError:
+        except WorkloadError as error:
             counts.submission_unknown += 1
             sender.uncertain = True
+            interrupted = isinstance(error, SubmissionInterrupted)
         else:
             counts.accepted += 1
             sender.nonce += 1
-        self.pending[tx_hash] = Pending(
-            sender, counts, submitted_at, not sender.uncertain
-        )
-        self.observe_pending(counts)
+        item = Pending(sender, counts, submitted_at, not sender.uncertain)
+        self.pending[tx_hash] = item
+        self.observe_pending(tx_hash, item)
+        if interrupted:
+            raise KeyboardInterrupt
 
-    def observe_pending(self, counts: Counts) -> None:
+    def send(self, sender: Sender, signed: SignedTransaction, deadline: float) -> None:
+        submit(self.rpc, sender, signed, deadline)
+
+    def observe_pending(self, tx_hash: str, item: Pending) -> None:
         pass
 
     def observe_rejection(self, counts: Counts, submitted_at: float) -> None:
         pass
 
-    def poll(self, deadline: float) -> None:
+    def poll(
+        self, deadline: float, *, observation_deadline: float | None = None
+    ) -> None:
         hashes = list(self.pending)[:BATCH_SIZE]
         if not hashes:
             return
-        batch = [(tx_hash, self.pending.pop(tx_hash)) for tx_hash in hashes]
+        batch = [(tx_hash, self.pending[tx_hash]) for tx_hash in hashes]
+        started = time.monotonic()
+        observed = False
+        rpc_failed = False
         try:
-            receipts = self.rpc.batch(
-                "eth_getTransactionReceipt", [[h] for h in hashes], deadline
-            )
-        except WorkloadError:
-            for tx_hash, item in batch:
-                self.pending[tx_hash] = item
-            for counts in {id(item.counts): item.counts for _, item in batch}.values():
-                counts.receipt_poll_errors += 1
-        else:
-            observed_at = time.monotonic()
-            for (tx_hash, item), receipt in zip(batch, receipts, strict=True):
-                if receipt is None or observed_at >= deadline:
-                    self.pending[tx_hash] = item
-                    continue
-                self.record_receipt(tx_hash, item, receipt, observed_at)
-        self.poll_at = time.monotonic() + POLL_SECONDS
+            try:
+                receipts = self.rpc.batch(
+                    "eth_getTransactionReceipt", [[h] for h in hashes], deadline
+                )
+            except WorkloadError as error:
+                rpc_failed = not isinstance(error, RequestNotSent)
+                for counts in {
+                    id(item.counts): item.counts for _, item in batch
+                }.values():
+                    counts.receipt_poll_errors += 1
+            else:
+                observed_at = time.monotonic()
+                cutoff = (
+                    deadline if observation_deadline is None else observation_deadline
+                )
+                for (tx_hash, item), receipt in zip(batch, receipts, strict=True):
+                    if receipt is not None and observed_at < cutoff:
+                        self.record_receipt(tx_hash, item, receipt, observed_at)
+                        del self.pending[tx_hash]
+                observed = observed_at < cutoff
+        finally:
+            for tx_hash in hashes:
+                # Rotate outstanding hashes so each batch gets a turn.
+                if (pending_item := self.pending.pop(tx_hash, None)) is not None:
+                    self.pending[tx_hash] = pending_item
+            finished = time.monotonic()
+            self.observe_poll(started, finished, observed, rpc_failed)
+            self.poll_at = finished + POLL_SECONDS
+
+    def observe_poll(
+        self, started: float, finished: float, observed: bool, rpc_failed: bool
+    ) -> None:
+        pass
 
     def record_receipt(
         self, tx_hash: str, item: Pending, receipt: dict[str, Any], observed_at: float

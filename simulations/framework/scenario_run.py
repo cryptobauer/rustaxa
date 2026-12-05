@@ -8,8 +8,10 @@ import os
 import shlex
 import time
 from collections import deque
+from collections.abc import Mapping
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from subprocess import TimeoutExpired
 from threading import Event, Lock
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
@@ -66,11 +68,21 @@ def _resume(simulation: Simulation) -> str:
 
 
 def _verify_receipt(
-    simulation: Simulation, transaction: dict[str, Any], deadline: float
+    simulation: Simulation,
+    transaction: dict[str, Any],
+    deadline: float,
+    *,
+    endpoints: Mapping[str, str] | None = None,
 ) -> None:
+    def check() -> None:
+        if endpoints is None:
+            simulation.check_receipt(transaction, deadline)
+        else:
+            simulation.check_receipt(transaction, deadline, endpoints=endpoints)
+
     simulation.wait(
         "Finalized receipt agreement failed",
-        lambda: simulation.check_receipt(transaction, deadline),
+        check,
         deadline,
     )
 
@@ -168,7 +180,13 @@ def _behavior(
     }
 
 
-def _traffic(simulation: Simulation, scenario: Scenario) -> dict[str, Any]:
+def _traffic(
+    simulation: Simulation,
+    scenario: Scenario,
+    *,
+    endpoints: Mapping[str, str] | None = None,
+    initial_nodes: dict[str, dict[str, Any]] | None = None,
+) -> dict[str, Any]:
     if scenario.driver in {"mixed-rpc", "restart-under-load"}:
         from simulations.framework.scenario_handlers import (
             run_mixed_rpc,
@@ -200,8 +218,9 @@ def _traffic(simulation: Simulation, scenario: Scenario) -> dict[str, Any]:
 
     journal = simulation.run_state / "workload"
     journal.mkdir(mode=0o700, exist_ok=True)
+    adaptive = scenario.parameters.get("shape") == "adaptive"
     report = run_transfer_scenario(
-        simulation.endpoint(RPC_NODE),
+        simulation.endpoint(RPC_NODE) if endpoints is None else endpoints[RPC_NODE],
         simulation.run_state / "inputs/senders.json",
         journal,
         scenario.parameters,
@@ -210,32 +229,109 @@ def _traffic(simulation: Simulation, scenario: Scenario) -> dict[str, Any]:
     )
     report["receipt_agreement"] = list(samples.values())
     deadline = time.monotonic() + simulation.args.timeout
+    if adaptive:
+        report["node_instances_before"] = initial_nodes
+        report["optional_validator_metrics"] = {
+            "status": "unavailable",
+            "reason": "The Compose integration profile does not expose validator metrics.",
+        }
+        try:
+            final_nodes = simulation.node_instances(deadline)
+            report["node_instances_after"] = final_nodes
+            if (
+                initial_nodes != final_nodes
+                or set(final_nodes) != set(simulation.nodes)
+                or not all(node["running"] for node in final_nodes.values())
+            ):
+                raise SimulationError(
+                    "A validator or RPC node stopped, restarted, or was replaced during the workload."
+                )
+        except (
+            SimulationError,
+            OSError,
+            ValueError,
+            KeyError,
+            TimeoutExpired,
+        ) as error:
+            _invalidate_adaptive_discovery(report, str(error))
     if report["passed"] and not samples:
         report["failures"] = [*report.get("failures", []), "no_successful_receipts"]
         report["passed"] = False
+    verified = 0
     try:
         for sample in samples.values():
-            _verify_receipt(simulation, sample, deadline)
+            _verify_receipt(simulation, sample, deadline, endpoints=endpoints)
+            verified += 1
     except SimulationError as error:
-        report["failures"] = [*report.get("failures", []), str(error)]
-        report["passed"] = False
+        if adaptive:
+            _invalidate_adaptive_discovery(report, str(error))
+        else:
+            report["failures"] = [*report.get("failures", []), str(error)]
+            report["passed"] = False
+    if adaptive:
+        report["verified_receipt_samples"] = verified
     return report
 
 
-def _sample(simulation: Simulation) -> dict[str, object]:
+def _invalidate_adaptive_discovery(report: dict[str, Any], reason: str) -> None:
+    report["stop_reason"] = "execution_error"
+    report["stop_detail"] = reason
+    report["discovery_passed"] = False
+    report["passed"] = False
+    report.setdefault("failures", []).append(reason)
+    for key in (
+        "last_healthy_rate_tps",
+        "first_congested_rate_tps",
+        "last_healthy_finalized_tps",
+        "first_congested_finalized_tps",
+        "confirming_finalized_tps",
+    ):
+        report[key] = None
+
+
+def _sample(
+    simulation: Simulation,
+    *,
+    container_ids: tuple[str, ...] | None = None,
+    include_disk: bool = True,
+) -> dict[str, object]:
     try:
-        return simulation.resource_sample()
+        if container_ids is None:
+            return simulation.resource_sample()
+        return simulation.resource_sample(
+            container_ids=container_ids, include_disk=include_disk
+        )
     except Exception as error:
         return {"error": str(error), "sampled_at_unix": time.time()}
 
 
-def _measure(simulation: Simulation, scenario: Scenario) -> dict[str, Any]:
+def _measure(
+    simulation: Simulation,
+    scenario: Scenario,
+    *,
+    endpoints: Mapping[str, str] | None = None,
+) -> dict[str, Any]:
     samples: deque[dict[str, object]] = deque(maxlen=118)
     peaks: dict[str, int] = {}
     stopped = Event()
+    initial_nodes = None
+    container_ids = None
+    if endpoints is not None:
+        initial_nodes = simulation.node_instances(
+            time.monotonic() + simulation.args.timeout
+        )
+        container_ids = tuple(node["id"] for node in initial_nodes.values())
+        if set(initial_nodes) != set(simulation.nodes) or not all(
+            node["running"] for node in initial_nodes.values()
+        ):
+            raise SimulationError(
+                "The adaptive workload requires every validator and RPC node to be running."
+            )
 
-    def sample() -> dict[str, object]:
-        current = _sample(simulation)
+    def sample(*, include_disk: bool = True) -> dict[str, object]:
+        current = _sample(
+            simulation, container_ids=container_ids, include_disk=include_disk
+        )
         processes = current.get("node_processes")
         if isinstance(processes, dict):
             for node, stats in processes.items():
@@ -248,12 +344,14 @@ def _measure(simulation: Simulation, scenario: Scenario) -> dict[str, Any]:
 
     def capture() -> None:
         while not stopped.wait(5):
-            samples.append(sample())
+            samples.append(sample(include_disk=container_ids is None))
 
     with ThreadPoolExecutor(max_workers=1) as pool:
         future = pool.submit(capture)
         try:
-            report = _traffic(simulation, scenario)
+            report = _traffic(
+                simulation, scenario, endpoints=endpoints, initial_nodes=initial_nodes
+            )
         except Exception as error:
             report = {"passed": False, "failure": str(error)}
         finally:
@@ -345,6 +443,7 @@ def run_scenario(
             )
         simulation.artifacts.mkdir(parents=True, exist_ok=False)
         started = time.monotonic()
+        endpoints = None
         try:
             initial = simulation.up()
             report["environment"] = {
@@ -357,6 +456,10 @@ def run_scenario(
                 "chain_id": simulation.metadata["chain_id"],
                 "genesis_sha256": simulation.metadata["genesis_sha256"],
             }
+            if scenario.parameters.get("shape") == "adaptive":
+                report["environment"]["validator_sha256"] = simulation.metadata.get(
+                    "validator_sha256"
+                )
             expected_nodes = 2 if scenario.profile == "demo" else 6
             if len(simulation.nodes) != expected_nodes:
                 raise SimulationError(f"Profile requires {expected_nodes} nodes")
@@ -368,7 +471,12 @@ def run_scenario(
             }:
                 report.update(_behavior(simulation, scenario, initial))
             else:
-                report.update(_measure(simulation, scenario))
+                endpoints = (
+                    {name: node["rpc_url"] for name, node in initial["nodes"].items()}
+                    if scenario.parameters.get("shape") == "adaptive"
+                    else None
+                )
+                report.update(_measure(simulation, scenario, endpoints=endpoints))
         except Exception as error:
             report["failure"] = str(error)
             report["passed"] = False
@@ -376,7 +484,10 @@ def run_scenario(
             report["elapsed_seconds"] = time.monotonic() - started
             if simulation.state.exists():
                 try:
-                    simulation.collect()
+                    if endpoints is None:
+                        simulation.collect()
+                    else:
+                        simulation.collect(endpoints=endpoints)
                 except Exception as error:
                     report["collection_failure"] = str(error)
                     report["passed"] = False

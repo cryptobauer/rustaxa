@@ -49,7 +49,7 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         "--simulation-timeout",
         type=_positive_integer,
         default=90,
-        help="Lifecycle readiness timeout in seconds (default: 90).",
+        help="Lifecycle timeout in seconds (default: 90). Compose startup has a 120-second minimum.",
     )
     options.addoption(
         "--simulation-validator-image",

@@ -102,7 +102,13 @@ class Network(Simulation):
         except SimulationError as error:
             raise SimulationError(f"{detail}: {error}") from error
 
-    def check_receipt(self, transaction: dict[str, Any], deadline: float) -> None:
+    def check_receipt(
+        self,
+        transaction: dict[str, Any],
+        deadline: float,
+        *,
+        endpoints: Mapping[str, str] | None = None,
+    ) -> None:
         if self.diverge and self.restarted:
             raise SimulationError("Returning validator returned a different hash")
         self.agreed.append(transaction)

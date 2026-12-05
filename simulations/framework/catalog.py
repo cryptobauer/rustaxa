@@ -133,6 +133,37 @@ def _validate_rates(parameters: dict[str, Any], shape: str) -> None:
         raise CatalogError(f"{shape} requires one rates_tps entry")
 
 
+def _validate_adaptive(parameters: dict[str, Any], expect: dict[str, Any]) -> None:
+    start = parameters["start_rate_tps"]
+    _integer(start, "start_rate_tps", 1, MAX_RATE)
+    _integer(parameters["max_rate_tps"], "max_rate_tps", start, MAX_RATE)
+    _number(parameters["rate_factor"], "rate_factor", MAX_RATE)
+    if parameters["rate_factor"] <= 1:
+        raise CatalogError("rate_factor must be greater than 1")
+    _integer(parameters["max_rates"], "max_rates", 1, 64)
+    _number(
+        parameters["offering_timeout_seconds"],
+        "offering_timeout_seconds",
+        MAX_SECONDS,
+        positive=True,
+    )
+    if parameters["measure_seconds"] < 1 / start:
+        raise CatalogError("measure_seconds must cover a full slot at start_rate_tps")
+    for key in (
+        "min_generator_coverage",
+        "min_finalized_fraction",
+        "backlog_growth_fraction",
+    ):
+        _number(expect[key], key, 1, positive=True)
+    _integer(expect["min_backlog_growth"], "min_backlog_growth", 1, 65_536)
+    _number(
+        expect["max_poll_delay_seconds"],
+        "max_poll_delay_seconds",
+        MAX_SECONDS,
+        positive=True,
+    )
+
+
 def _validate_transfers(
     parameters: dict[str, Any], expect: dict[str, Any], driver: str
 ) -> None:
@@ -158,11 +189,31 @@ def _validate_transfers(
             "burst",
             "repeated-burst",
             "soak",
+            "adaptive",
         ):
             raise CatalogError(
-                "shape must be steady, staircase, burst, repeated-burst, or soak"
+                "shape must be steady, staircase, burst, repeated-burst, soak, or adaptive"
             )
-    if shape == "staircase":
+    if shape == "adaptive":
+        required.remove("rates_tps")
+        required.update(
+            (
+                "start_rate_tps",
+                "max_rate_tps",
+                "rate_factor",
+                "max_rates",
+                "offering_timeout_seconds",
+            )
+        )
+        required_expect = {
+            "min_generator_coverage",
+            "min_finalized_fraction",
+            "backlog_growth_fraction",
+            "min_backlog_growth",
+            "max_poll_delay_seconds",
+        }
+        optional_expect = set()
+    elif shape == "staircase":
         optional_expect.add("expect_threshold_crossing")
     elif shape in {"burst", "repeated-burst"}:
         required.add("recovery_seconds")
@@ -186,7 +237,6 @@ def _validate_transfers(
     _fields(parameters, "parameter", required, optional)
     _fields(expect, "expectation", required_expect, optional_expect)
 
-    _validate_rates(parameters, shape)
     _number(parameters["warmup_seconds"], "warmup_seconds", MAX_SECONDS)
     for name in ("measure_seconds", "drain_timeout_seconds"):
         _number(parameters[name], name, MAX_SECONDS, positive=True)
@@ -195,6 +245,10 @@ def _validate_transfers(
     _integer(parameters["max_pending"], "max_pending", 1, 65_536)
     _integer(parameters.setdefault("senders", 8), "senders", 2, 64)
 
+    if shape == "adaptive":
+        _validate_adaptive(parameters, expect)
+        return
+    _validate_rates(parameters, shape)
     _number(expect["min_finalized_ratio"], "min_finalized_ratio", 1)
     _integer(expect["max_rejected"], "max_rejected", 0)
     _integer(expect["outstanding_after_drain"], "outstanding_after_drain", 0)

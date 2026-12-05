@@ -3,6 +3,7 @@
 import json
 import shlex
 import shutil
+from collections.abc import Mapping
 from contextlib import nullcontext
 from pathlib import Path
 from typing import Any
@@ -43,7 +44,7 @@ def test_scenario_cleanup_preserves_failure_state(
         def engine_info(self) -> dict[str, object]:
             return {"engine": "docker"}
 
-        def collect(self) -> None:
+        def collect(self, *, endpoints: Mapping[str, str] | None = None) -> None:
             steps.append("collect")
             (self.artifacts / "nodes.log").write_text("diagnostic")
             if outcome == "collect":
@@ -182,3 +183,164 @@ def test_payment_demo_rejects_inconsistent_rpc_data(
     monkeypatch.setattr(scenario_run, "call", Mock(side_effect=[transaction, block]))
     with pytest.raises(SimulationError, match="Payment details disagree"):
         scenario_run._payment_inclusion(simulation, receipt)
+
+
+@pytest.mark.parametrize("fault", ["none", "restarted", "inspect-timeout"])
+def test_adaptive_caller_checks_node_instances_and_preserves_windows(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    fault: str,
+) -> None:
+    from subprocess import TimeoutExpired
+
+    from simulations.scenario_suite import test_scenario as assert_scenario
+    from simulations.workloads import transfer_scenarios
+
+    simulation = Mock(spec=Simulation)
+    simulation.run_state = tmp_path
+    simulation.args = Mock(timeout=30)
+    simulation.nodes = ["rpc-node-0"]
+    initial = {"rpc-node-0": {"id": "before", "running": True}}
+    endpoints = {"rpc-node-0": "http://127.0.0.1:7777"}
+    simulation.node_instances.return_value = (
+        {"rpc-node-0": {"id": "after", "running": True}}
+        if fault == "restarted"
+        else initial
+    )
+    if fault == "inspect-timeout":
+        simulation.node_instances.side_effect = TimeoutExpired(
+            ["docker", "inspect"], 15
+        )
+    simulation.wait.side_effect = lambda detail, probe, deadline: probe()
+    scenario = Scenario(
+        "stress/adaptive-congestion",
+        "stress",
+        "Find congestion.",
+        "integration",
+        "signed-transfers",
+        {"shape": "adaptive"},
+        {},
+        "",
+    )
+
+    def workload(*args: Any, on_receipt: Any) -> dict[str, Any]:
+        assert args[0] == endpoints["rpc-node-0"]
+        on_receipt(
+            {"transactionHash": "payment", "blockHash": "hash", "blockNumber": "0x1"}, 0
+        )
+        return {
+            "passed": True,
+            "discovery_passed": True,
+            "stop_reason": "ceiling_reached",
+            "last_healthy_rate_tps": 2,
+            "windows": [{"rate_tps": 2}],
+            "report_path": str(tmp_path / "scenario-report.json"),
+        }
+
+    monkeypatch.setattr(transfer_scenarios, "run_transfer_scenario", workload)
+    report = scenario_run._traffic(
+        simulation, scenario, endpoints=endpoints, initial_nodes=initial
+    )
+    assert report["windows"] == [{"rate_tps": 2}]
+    assert report["verified_receipt_samples"] == 1
+    assert simulation.check_receipt.call_args.kwargs["endpoints"] == endpoints
+    if fault == "none":
+        assert_scenario(scenario, report)
+    else:
+        assert report["stop_reason"] == "execution_error"
+        assert report["last_healthy_rate_tps"] is None
+        assert not report["discovery_passed"]
+        with pytest.raises(pytest.fail.Exception, match="stress/adaptive-congestion"):
+            assert_scenario(scenario, report)
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [
+        "none",
+        "receipt_hash",
+        "receipt_height",
+        "block_height",
+        "membership",
+        "malformed",
+    ],
+)
+def test_receipt_agreement_validates_identity_and_block_membership(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    fault: str,
+) -> None:
+    import time
+    from argparse import Namespace
+
+    from simulations.framework import compose_project
+
+    receipt = {
+        "transactionHash": "payment",
+        "blockNumber": "0x1",
+        "blockHash": "canonical",
+        "status": "0x1",
+    }
+    block: dict[str, Any] = {
+        "number": "0x1",
+        "hash": "canonical",
+        "transactions": ["payment"],
+    }
+    if fault == "receipt_hash":
+        receipt["transactionHash"] = "other"
+    elif fault == "receipt_height":
+        receipt["blockNumber"] = "0x2"
+    elif fault == "block_height":
+        block["number"] = "0x2"
+    elif fault == "membership":
+        block["transactions"] = []
+    elif fault == "malformed":
+        del receipt["status"]
+    simulation = Simulation(
+        Namespace(
+            state_dir=tmp_path / "state",
+            artifacts=tmp_path / "reports",
+            run_id="receipt-check",
+            profile="demo",
+        )
+    )
+    simulation.metadata["nodes"] = ["rpc-node-0"]
+    monkeypatch.setattr(compose_project, "call", Mock(side_effect=[receipt, block]))
+    with (
+        nullcontext()
+        if fault == "none"
+        else pytest.raises(SimulationError, match="has not confirmed")
+    ):
+        simulation.check_receipt(
+            {
+                "transaction_hash": "payment",
+                "block_hash": "canonical",
+                "block_number": 1,
+            },
+            time.monotonic() + 10,
+            endpoints={"rpc-node-0": "http://127.0.0.1:7777"},
+        )
+
+
+def test_compose_timeout_stops_the_provider_process_group(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import signal
+    from subprocess import Popen, TimeoutExpired
+
+    from simulations.framework import compose_project
+
+    command = ["docker", "compose", "up"]
+    child = Mock(pid=42)
+    child.communicate.side_effect = TimeoutExpired(command, 10)
+    manager = Mock(spec=Popen)
+    manager.__enter__ = Mock(return_value=child)
+    manager.__exit__ = Mock(return_value=False)
+    popen = Mock(return_value=manager)
+    kill_group = Mock()
+    monkeypatch.setattr(compose_project.subprocess, "Popen", popen)
+    monkeypatch.setattr(compose_project.os, "killpg", kill_group)
+    with pytest.raises(TimeoutExpired):
+        compose_project.execute(command, timeout=10, stop_process_group=True)
+    assert popen.call_args.kwargs["start_new_session"]
+    kill_group.assert_called_once_with(42, signal.SIGKILL)

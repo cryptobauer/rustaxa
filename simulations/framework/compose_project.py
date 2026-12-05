@@ -8,11 +8,12 @@ import os
 import platform
 import re
 import shutil
+import signal
 import subprocess
 import tempfile
 import time
-from collections.abc import Callable, Iterator, Sequence
-from contextlib import contextmanager
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from contextlib import contextmanager, suppress
 from pathlib import Path
 from typing import Any, TypeVar
 from urllib.request import ProxyHandler, Request, build_opener
@@ -93,15 +94,38 @@ def execute(
     timeout: float | None = None,
     merge: bool = False,
     env: dict[str, str] | None = None,
+    stop_process_group: bool = False,
 ) -> subprocess.CompletedProcess[str]:
-    result = subprocess.run(
-        command,
-        text=True,
-        stdout=subprocess.PIPE if capture else None,
-        stderr=subprocess.STDOUT if merge else None,
-        timeout=timeout,
-        env=env,
-    )
+    stdout = subprocess.PIPE if capture else None
+    stderr = subprocess.STDOUT if merge else None
+    if stop_process_group:
+        with subprocess.Popen(
+            command,
+            text=True,
+            stdout=stdout,
+            stderr=stderr,
+            env=env,
+            start_new_session=True,
+        ) as child:
+            try:
+                output, errors = child.communicate(timeout=timeout)
+            except (subprocess.TimeoutExpired, KeyboardInterrupt):
+                # A Compose provider can outlive the Docker CLI that invoked it.
+                with suppress(ProcessLookupError):
+                    os.killpg(child.pid, signal.SIGKILL)
+                raise
+            result = subprocess.CompletedProcess(
+                command, child.returncode, output, errors
+            )
+    else:
+        result = subprocess.run(
+            command,
+            text=True,
+            stdout=stdout,
+            stderr=stderr,
+            timeout=timeout,
+            env=env,
+        )
     if check and result.returncode:
         raise SimulationError(
             f"{' '.join(map(str, command[:4]))} exited with {result.returncode}"
@@ -158,6 +182,7 @@ class Simulation:
         return execute(
             ["docker", "compose", *self.compose_options, *args],
             env=os.environ | self.compose_settings(),
+            stop_process_group=True,
             **options,
         )
 
@@ -193,7 +218,10 @@ class Simulation:
 
     def image_info(self, image: str) -> dict[str, Any]:
         details = json.loads(
-            execute(["docker", "image", "inspect", image], timeout=30).stdout
+            execute(
+                ["docker", "image", "inspect", image],
+                timeout=max(30, self.args.timeout),
+            ).stdout
         )[0]
         arch = {"x86_64": "amd64", "aarch64": "arm64"}.get(platform.machine())
         if arch is None or details["Architecture"] != arch or details["Os"] != "linux":
@@ -217,11 +245,20 @@ class Simulation:
             raise SimulationError(f"No published RPC port for {node}")
         return f"http://127.0.0.1:{port}"
 
-    def status(self, deadline: float | None = None) -> dict[str, Any]:
+    def status(
+        self,
+        deadline: float | None = None,
+        *,
+        endpoints: Mapping[str, str] | None = None,
+    ) -> dict[str, Any]:
         nodes = {}
         for node in self.nodes:
             try:
-                url = self.endpoint(node, deadline)
+                url = (
+                    self.endpoint(node, deadline)
+                    if endpoints is None
+                    else endpoints[node]
+                )
                 chain = int(
                     call(url, "eth_chainId", timeout=remaining(deadline, 2)), 16
                 )
@@ -273,9 +310,17 @@ class Simulation:
             time.sleep(max(0, min(0.5, deadline - time.monotonic())))
         raise SimulationError(f"{detail}: {last or 'deadline reached'}")
 
-    def check_receipt(self, transaction: dict[str, Any], deadline: float) -> None:
+    def check_receipt(
+        self,
+        transaction: dict[str, Any],
+        deadline: float,
+        *,
+        endpoints: Mapping[str, str] | None = None,
+    ) -> None:
         for node in self.nodes:
-            url = self.endpoint(node, deadline)
+            url = (
+                self.endpoint(node, deadline) if endpoints is None else endpoints[node]
+            )
             receipt = call(
                 url,
                 "eth_getTransactionReceipt",
@@ -289,13 +334,23 @@ class Simulation:
                 False,
                 timeout=remaining(deadline, 2),
             )
-            if (
-                not receipt
-                or not block
-                or int(receipt["status"], 16) != 1
-                or receipt["blockHash"] != transaction["block_hash"]
-                or block["hash"] != transaction["block_hash"]
-            ):
+            try:
+                confirmed = (
+                    isinstance(receipt, dict)
+                    and isinstance(block, dict)
+                    and receipt["transactionHash"] == transaction["transaction_hash"]
+                    and int(receipt["status"], 16) == 1
+                    and int(receipt["blockNumber"], 16) == transaction["block_number"]
+                    and int(block["number"], 16) == transaction["block_number"]
+                    and receipt["blockHash"]
+                    == block["hash"]
+                    == transaction["block_hash"]
+                    and isinstance(block["transactions"], list)
+                    and transaction["transaction_hash"] in block["transactions"]
+                )
+            except (KeyError, TypeError, ValueError):
+                confirmed = False
+            if not confirmed:
                 raise SimulationError(
                     f"{node} has not confirmed {transaction['transaction_hash']}"
                 )
@@ -336,11 +391,18 @@ class Simulation:
             "tools": self.image_info(self.args.tools_image),
         }
         revision = execute(["git", "-C", str(REPO), "rev-parse", "HEAD"]).stdout.strip()
-        self.compose("up", "-d", "--no-build", "init", timeout=120)
+        compose_timeout = max(self.args.timeout, 120)
+        self.compose("up", "-d", "--no-build", "init", timeout=compose_timeout)
         self.wait_job("init", time.monotonic() + self.args.timeout)
         self.load()
         self.compose(
-            "up", "-d", "--no-deps", "--no-build", *self.nodes, "ready", timeout=120
+            "up",
+            "-d",
+            "--no-deps",
+            "--no-build",
+            *self.nodes,
+            "ready",
+            timeout=compose_timeout,
         )
         self.wait_job("ready", time.monotonic() + self.args.timeout + 20)
         self.metadata.update(images=images, launcher_revision=revision)
@@ -406,8 +468,39 @@ class Simulation:
             raise SimulationError("Compose returned no node logs")
         (self.artifacts / "nodes.log").write_text(log)
 
-    def resource_sample(self) -> dict[str, object]:
-        container_ids = self.compose("ps", "-q", check=False, timeout=10).stdout.split()
+    def node_instances(self, deadline: float) -> dict[str, dict[str, Any]]:
+        ids = execute(
+            [
+                "docker",
+                "ps",
+                "-aq",
+                "--filter",
+                f"label=com.docker.compose.project={self.project}",
+            ],
+            timeout=remaining(deadline, 10),
+        ).stdout.split()
+        if not ids:
+            return {}
+        result = execute(["docker", "inspect", *ids], timeout=remaining(deadline, 15))
+        nodes = {}
+        for entry in json.loads(result.stdout):
+            service = entry["Config"]["Labels"].get("com.docker.compose.service")
+            if service in self.nodes:
+                nodes[service] = {
+                    "id": entry["Id"],
+                    "running": entry["State"]["Running"],
+                    "started_at": entry["State"]["StartedAt"],
+                    "exit_code": entry["State"]["ExitCode"],
+                }
+        return nodes
+
+    def resource_sample(
+        self, *, container_ids: Sequence[str] | None = None, include_disk: bool = True
+    ) -> dict[str, object]:
+        if container_ids is None:
+            container_ids = self.compose(
+                "ps", "-q", check=False, timeout=10
+            ).stdout.split()
         processes = {}
         if container_ids:
             inspected = execute(
@@ -446,21 +539,25 @@ class Simulation:
                     }
                 except (OSError, StopIteration):
                     processes[name] = {"error": "Process metrics unavailable"}
-        disk = {
-            name: int(
-                execute(
-                    ["du", "-sk", str(self.run_state / name / "data")], timeout=10
-                ).stdout.split()[0]
-            )
-            for name in self.nodes
-        }
+        disk = (
+            {
+                name: int(
+                    execute(
+                        ["du", "-sk", str(self.run_state / name / "data")], timeout=10
+                    ).stdout.split()[0]
+                )
+                for name in self.nodes
+            }
+            if include_disk
+            else {}
+        )
         return {
             "node_processes": processes,
             "node_disk_kib": disk,
             "sampled_at_unix": time.time(),
         }
 
-    def collect(self) -> None:
+    def collect(self, *, endpoints: Mapping[str, str] | None = None) -> None:
         self.collect_logs()
         rendered = self.compose("config", timeout=30).stdout
         (self.artifacts / "topology.yaml").write_text(rendered)
@@ -478,8 +575,19 @@ class Simulation:
         }
         write_json(self.artifacts / "environment.json", metadata | self.engine_info())
         if self.metadata:
-            write_json(self.artifacts / "status.json", self.status())
-            write_json(self.artifacts / "resources.json", self.resource_sample())
+            write_json(self.artifacts / "status.json", self.status(endpoints=endpoints))
+            try:
+                resources = self.resource_sample()
+            except (
+                OSError,
+                ValueError,
+                SimulationError,
+                subprocess.TimeoutExpired,
+            ) as error:
+                if endpoints is None:
+                    raise
+                resources = {"error": str(error)}
+            write_json(self.artifacts / "resources.json", resources)
 
     def check_reset_evidence(self) -> None:
         def scan_error(error: OSError) -> None:
@@ -499,7 +607,12 @@ class Simulation:
     def down(self) -> None:
         if self.args.reset:
             self.check_reset_evidence()
-        self.compose("down", "--remove-orphans", capture=False, timeout=60)
+        self.compose(
+            "down",
+            "--remove-orphans",
+            capture=False,
+            timeout=max(60, getattr(self.args, "timeout", 60)),
+        )
         label = f"label=com.docker.compose.project={self.project}"
         containers = execute(["docker", "ps", "-aq", "--filter", label], timeout=15)
         networks = execute(
