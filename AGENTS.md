@@ -2,6 +2,11 @@
 
 This repository builds the Rustaxa validator and bootnode with Cargo. The workspace manifest is `Cargo.toml`.
 
+## Historical references
+
+- Use `origin/archive/pre-reset-main` to trace the Rust rewrite before the history reset on `main`.
+- Use `origin/upstream-main` to check how the Taraxa team's C++ validator handled a specific case.
+
 ## Changes and validation
 
 Trace the requested behavior from the production caller to its owning crate. Check existing domain types, wire codecs, storage repositories, and startup paths before adding an interface. Keep one implementer responsible for integration. Preserve canonical bytes, persisted state, and caller-visible errors unless the task changes the contract.
