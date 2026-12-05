@@ -24,7 +24,7 @@ undocumented_unsafe_blocks = "deny"
 broken_intra_doc_links = "deny"
 
 [workspace.dependencies]
-anyhow = "1.0.102"
+anyhow = "1.0.103"
 bytes = "1.12.2"
 ethereum-types = "0.16.0"
 flate2 = "1.1"
