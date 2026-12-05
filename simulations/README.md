@@ -2,31 +2,16 @@
 
 ## Run the live dashboard
 
-Compose packages a prebuilt Linux validator. On Linux, run these commands from
-the repository root when the host and image architectures match.
+From the repository root on macOS or Linux, run:
 
 ```sh
-just build
 just dashboard
 ```
 
-On macOS, check the image architecture and your executable format.
-
-```sh
-docker run --rm ubuntu:24.04 dpkg --print-architecture
-file target/release/rustaxad
-```
-
-For an `arm64` image, supply a Linux AArch64 ELF executable. For an `amd64`
-image, supply a Linux x86-64 ELF executable. A native macOS build produces
-a Mach-O executable, including on Apple Silicon. To obtain the Linux binary,
-run `just build` at the same revision on a matching Ubuntu 24.04 machine or VM.
-Copy its `target/release/rustaxad` to `target/container/rustaxad` in your
-Mac checkout and run:
-
-```sh
-RUSTAXA_LOCAL_BINARY=target/container/rustaxad just dashboard
-```
+By default, Compose builds the release validator from the checked-out source
+inside Ubuntu for the selected container architecture. Both images use that
+executable. On Apple Silicon, the default build works with a macOS executable
+already present in `target/release`.
 
 To start the same dashboard directly, run this command.
 
@@ -42,7 +27,7 @@ Use a fresh UUID for each dashboard launch. Initialization and readiness record
 this ID on the state volume. Activity waits for both records to match its own
 ID before it takes the funded senders, including after an interrupted launch.
 
-Both images use the same Linux executable. Initialization
+Initialization
 prepares one validator and one RPC node. The readiness job submits a funded
 transfer and confirms its block on both nodes. The activity service then
 sends one signed payment per second by default. Open
@@ -92,7 +77,9 @@ volumes for that project.
 
 ### Select a different executable
 
-To use a Linux debug build, select its path explicitly.
+To package a prebuilt Linux release executable at `target/release/rustaxad`,
+run `RUSTAXA_BINARY_SOURCE=local just dashboard`. To select a debug build,
+supply its path instead.
 
 ```sh
 cargo build --locked --bin rustaxad
@@ -106,7 +93,12 @@ For direct Compose commands, set the same environment variable before
 
 Use a Linux executable that runs on Ubuntu 24.04 and matches the container
 architecture. Both static and dynamically linked executables are supported.
-Check the format and architecture with `file target/release/rustaxad`.
+Check the format and architecture with `file target/release/rustaxad` and
+the image architecture with `docker run --rm ubuntu:24.04 dpkg --print-architecture`.
+Use an AArch64 ELF executable for an `arm64` image or an x86-64 ELF executable
+for an `amd64` image. A native macOS executable uses Mach-O format.
+Set `RUSTAXA_BINARY_SOURCE=source` to force the source build even when a local
+path is set.
 Use a fresh project when switching to a different executable. To resume an
 existing project, keep the executable that initialized its state.
 

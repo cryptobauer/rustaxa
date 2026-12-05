@@ -1,3 +1,38 @@
+# Supplying a host path opts into packaging a local Linux executable.
+ARG RUSTAXA_LOCAL_BINARY
+ARG LOCAL_STAGE=${RUSTAXA_LOCAL_BINARY:+local}
+ARG RUSTAXA_BINARY_SOURCE=${LOCAL_STAGE:-source}
+
+FROM docker.io/library/ubuntu:24.04 AS binary-source
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        binutils build-essential ca-certificates clang-18 cmake curl git \
+        libclang-18-dev m4 pkg-config python3 \
+    && rm -rf /var/lib/apt/lists/*
+
+ENV PATH="/root/.cargo/bin:${PATH}"
+RUN curl --proto '=https' --tlsv1.2 --fail --silent --show-error --location \
+        https://sh.rustup.rs --output /tmp/rustup-init.sh \
+    && sh /tmp/rustup-init.sh -y --default-toolchain none --no-modify-path \
+    && rm /tmp/rustup-init.sh
+
+WORKDIR /src
+COPY rust-toolchain.toml ./
+RUN rustup toolchain install --no-self-update
+
+COPY .cargo/ .cargo/
+COPY Cargo.toml Cargo.lock ./
+COPY crates/ crates/
+COPY vendor/ vendor/
+RUN cargo build --locked --release --package rustaxad
+
+FROM scratch AS binary-local
+ARG RUSTAXA_LOCAL_BINARY=target/release/rustaxad
+COPY --chmod=0755 ${RUSTAXA_LOCAL_BINARY} /src/target/release/rustaxad
+
+FROM binary-${RUSTAXA_BINARY_SOURCE} AS binary
+
 FROM docker.io/library/ubuntu:24.04 AS validator
 
 RUN apt-get update \
@@ -8,7 +43,7 @@ RUN apt-get update \
     && install -d -m 0700 -o 10001 -g 10001 /storage /evidence
 
 ARG RUSTAXA_LOCAL_BINARY=target/release/rustaxad
-COPY --chmod=0755 ${RUSTAXA_LOCAL_BINARY} /usr/local/bin/rustaxad
+COPY --from=binary /src/target/release/rustaxad /usr/local/bin/rustaxad
 COPY simulations/framework/compose_node.py /opt/compose_node.py
 WORKDIR /home/rustaxa
 USER 10001:10001

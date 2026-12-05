@@ -2,6 +2,7 @@ x-build: &build
   context: ..
   dockerfile: simulations/Dockerfile
   args:
+    - RUSTAXA_BINARY_SOURCE
     - RUSTAXA_LOCAL_BINARY
 
 x-tools: &tools
