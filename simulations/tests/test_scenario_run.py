@@ -12,7 +12,7 @@ import pytest
 
 from simulations.framework import scenario_run
 from simulations.framework.catalog import Scenario
-from simulations.framework.lifecycle import Simulation, SimulationError
+from simulations.framework.compose_project import Simulation, SimulationError
 
 
 @pytest.mark.parametrize(
@@ -25,8 +25,9 @@ def test_scenario_cleanup_preserves_failure_state(
 
     class TestSimulation(Simulation):
         def up(self) -> dict[str, Any]:
-            self.state.mkdir()
-            self.manifest.touch()
+            self.run_state.mkdir(parents=True)
+            if outcome != "startup":
+                self.manifest.touch()
             (self.state / "database").write_bytes(b"database bytes")
             if outcome == "startup":
                 raise SimulationError("controlled startup failure")
@@ -101,9 +102,9 @@ def test_scenario_cleanup_preserves_failure_state(
     assert report["state_retained"] == (outcome != "pass")
     assert steps == ["collect", "reset" if outcome == "pass" else "down"]
     assert report["run_id"] in report["resume_command"]
-    launcher = Path(shlex.split(report["resume_command"])[1])
-    assert launcher.name == "simulator"
-    assert launcher.is_file()
+    resume = shlex.split(report["resume_command"])
+    assert resume[resume.index("docker") + 1] == "compose"
+    assert "compose.yaml" in resume[resume.index("-f") + 1]
     if report["state_retained"]:
         assert (
             Path(report["state_path"]) / "database"

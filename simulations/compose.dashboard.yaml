@@ -1,0 +1,49 @@
+x-launch: &launch "${RUSTAXA_DASHBOARD_LAUNCH:-missing}"
+
+services:
+  ready:
+    environment:
+      RUSTAXA_DASHBOARD_LAUNCH: *launch
+
+  init:
+    environment:
+      RUSTAXA_DASHBOARD_LAUNCH: *launch
+      RUSTAXA_DASHBOARD: "1"
+
+  consensus-node-0:
+    environment:
+      RUSTAXA_DASHBOARD: "1"
+    command: [python3, /opt/compose_node.py, consensus-node-0, --config, dashboard.toml, --wallet, wallet.json, --genesis, genesis.json, --data-dir, /storage/run/consensus-node-0/data]
+    ports:
+      - "127.0.0.1:${RUSTAXA_DASHBOARD_PORT:-8080}:8081"
+
+  rpc-node-0:
+    environment:
+      RUSTAXA_DASHBOARD: "1"
+
+  relay:
+    image: ${RUSTAXA_TOOLS_IMAGE:-localhost/rustaxa-compose-tools:dev}
+    user: "${RUSTAXA_USER:-10001:10001}"
+    working_dir: /opt
+    network_mode: service:consensus-node-0
+    volumes:
+      - "${RUSTAXA_STATE_MOUNT:-state}:/storage:z"
+    environment:
+      RUSTAXA_TIMEOUT: "${RUSTAXA_TIMEOUT:-90}"
+    depends_on:
+      consensus-node-0:
+        condition: service_started
+    command: [python3, -m, simulations.framework.compose_dashboard, relay]
+
+  activity:
+    image: ${RUSTAXA_TOOLS_IMAGE:-localhost/rustaxa-compose-tools:dev}
+    user: "${RUSTAXA_USER:-10001:10001}"
+    working_dir: /opt
+    volumes:
+      - "${RUSTAXA_STATE_MOUNT:-state}:/storage:z"
+    environment:
+      RUSTAXA_DASHBOARD_LAUNCH: *launch
+      RUSTAXA_TPS: "${RUSTAXA_TPS:-1}"
+      RUSTAXA_DASHBOARD_PORT: "${RUSTAXA_DASHBOARD_PORT:-8080}"
+      RUSTAXA_TIMEOUT: "${RUSTAXA_TIMEOUT:-90}"
+    command: [python3, -m, simulations.framework.compose_dashboard, activity]

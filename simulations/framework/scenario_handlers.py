@@ -10,11 +10,12 @@ from pathlib import Path
 from threading import Event, Lock
 from typing import Any
 
-from simulations.framework.lifecycle import (
+from simulations.framework.compose_project import (
     RPC_NODE,
     Simulation,
     SimulationError,
     call,
+    execute,
     remaining,
 )
 from simulations.workloads.sim_workload import (
@@ -59,9 +60,9 @@ class FinalizedTransfer:
 
 
 def transfer_inputs(sim: Simulation) -> tuple[str, Path, Path]:
-    journal = sim.state / "workload"
+    journal = sim.run_state / "workload"
     journal.mkdir(mode=0o700, exist_ok=True)
-    return sim.endpoint(RPC_NODE), sim.state / "inputs/senders.json", journal
+    return sim.endpoint(RPC_NODE), sim.run_state / "inputs/senders.json", journal
 
 
 def check_agreement(sim: Simulation, receipts: list[FinalizedTransfer]) -> None:
@@ -259,12 +260,9 @@ class RestartEvidence:
             self.receipts.setdefault(window, (final, observed_at))
 
 
-def container_state(sim: Simulation, container: str, deadline: float) -> dict[str, Any]:
-    result = sim.command(
-        "inspect",
-        "--format",
-        "{{json .State}}",
-        container,
+def container_state(container: str, deadline: float) -> dict[str, Any]:
+    result = execute(
+        ["docker", "inspect", "--format", "{{json .State}}", container],
         timeout=remaining(deadline, 10),
     )
     state = json.loads(result.stdout)
@@ -322,14 +320,17 @@ def restart_validator(
     errors = []
     stop_attempted = False
     before = None
-    ids = sim.command(
-        "ps",
-        "-a",
-        "-q",
-        "--filter",
-        f"label=com.docker.compose.project={sim.project}",
-        "--filter",
-        f"label=com.docker.compose.service={node}",
+    ids = execute(
+        [
+            "docker",
+            "ps",
+            "-a",
+            "-q",
+            "--filter",
+            f"label=com.docker.compose.project={sim.project}",
+            "--filter",
+            f"label=com.docker.compose.service={node}",
+        ],
         timeout=remaining(stop_at, 10),
     ).stdout.split()
     if len(ids) != 1:
@@ -337,7 +338,7 @@ def restart_validator(
     container = ids[0]
     details["container_id"] = container
     try:
-        before = container_state(sim, container, stop_at)
+        before = container_state(container, stop_at)
         if before["Status"] != "running":
             raise SimulationError(f"{node} was not running before the restart")
         if cancelled.wait(max(0, stop_at - time.monotonic())):
@@ -347,8 +348,8 @@ def restart_validator(
         details["stop_requested_offset_seconds"] = evidence.stop_requested - start
         stop_attempted = True
         stop_deadline = end - offline_seconds
-        sim.command("stop", container, timeout=remaining(stop_deadline, 30))
-        offline = container_state(sim, container, stop_deadline)
+        sim.compose("stop", node, timeout=remaining(stop_deadline, 30))
+        offline = container_state(container, stop_deadline)
         if offline["Status"] not in {"exited", "stopped"}:
             raise SimulationError(f"{node} did not stop")
         stopped_at = time.monotonic()
@@ -360,7 +361,7 @@ def restart_validator(
         interrupted = cancelled.wait(max(0, offline_until - time.monotonic()))
         with evidence.lock:
             evidence.offline_until = time.monotonic()
-        final_state = container_state(sim, container, end)
+        final_state = container_state(container, end)
         if interrupted or any(
             final_state[key] != offline[key]
             for key in ("Status", "StartedAt", "FinishedAt")
@@ -386,8 +387,8 @@ def restart_validator(
                 evidence.offline_until = min(evidence.offline_until, time.monotonic())
             deadline = time.monotonic() + sim.args.timeout
             try:
-                sim.command("start", container, timeout=remaining(deadline, 30))
-                running = container_state(sim, container, deadline)
+                sim.compose("start", node, timeout=remaining(deadline, 30))
+                running = container_state(container, deadline)
                 if running["Status"] != "running" or (
                     before and running["StartedAt"] == before["StartedAt"]
                 ):

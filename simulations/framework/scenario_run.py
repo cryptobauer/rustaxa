@@ -6,7 +6,6 @@ import argparse
 import json
 import os
 import shlex
-import sys
 import time
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
@@ -15,8 +14,7 @@ from threading import Event, Lock
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
-from simulations.framework.lifecycle import (
-    HERE,
+from simulations.framework.compose_project import (
     RPC_NODE,
     Simulation,
     SimulationError,
@@ -24,33 +22,45 @@ from simulations.framework.lifecycle import (
     remaining,
     write_json,
 )
+from simulations.framework.net_inputs import node_names
 
 if TYPE_CHECKING:
     from simulations.framework.catalog import Scenario
 
 
 def _resume(sim: Simulation) -> str:
-    return shlex.join(
+    command = [
+        "env",
+        *(f"{key}={value}" for key, value in sim.compose_settings().items()),
+        "docker",
+        "compose",
+        *sim.compose_options,
+    ]
+
+    def check_job(name: str) -> str:
+        find = shlex.join(
+            [
+                "docker",
+                "ps",
+                "-a",
+                "-q",
+                "--filter",
+                f"label=com.docker.compose.project={sim.project}",
+                "--filter",
+                f"label=com.docker.compose.service={name}",
+            ]
+        )
+        return f'test "$(docker wait "$({find})")" = 0'
+
+    nodes = node_names(5 if sim.args.profile == "integration" else 1, 1)
+    return " &&\n".join(
         [
-            sys.executable,
-            str(HERE / "simulator"),
-            "--run-id",
-            sim.args.run_id,
-            "--timeout",
-            str(sim.args.timeout),
-            "--state-dir",
-            str(sim.state.parent),
-            "--artifacts",
-            str(sim.artifacts.parent),
-            "--validator-image",
-            sim.args.validator_image,
-            "--tools-image",
-            sim.args.tools_image,
-            "up",
-            "--profile",
-            sim.args.profile,
-            "--senders",
-            str(sim.args.senders),
+            shlex.join([*command, "up", "-d", "--no-build", "init"]),
+            check_job("init"),
+            shlex.join(
+                [*command, "up", "-d", "--no-deps", "--no-build", *nodes, "ready"]
+            ),
+            check_job("ready"),
         ]
     )
 
@@ -184,11 +194,11 @@ def _traffic(sim: Simulation, scenario: Scenario) -> dict[str, Any]:
                 "block_number": int(receipt["blockNumber"], 16),
             }
 
-    journal = sim.state / "workload"
+    journal = sim.run_state / "workload"
     journal.mkdir(mode=0o700, exist_ok=True)
     report = run_transfer_scenario(
         sim.endpoint(RPC_NODE),
-        sim.state / "inputs/senders.json",
+        sim.run_state / "inputs/senders.json",
         journal,
         scenario.parameters,
         scenario.expect,
@@ -358,7 +368,7 @@ def run_scenario(
             report["passed"] = False
         finally:
             report["elapsed_seconds"] = time.monotonic() - started
-            if sim.manifest.is_file():
+            if sim.state.exists():
                 try:
                     sim.collect()
                 except Exception as error:

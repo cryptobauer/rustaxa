@@ -25,12 +25,14 @@ RUN cargo build --locked --release --package rustaxad
 FROM docker.io/library/ubuntu:24.04 AS validator
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates libstdc++6 \
+    && apt-get install -y --no-install-recommends ca-certificates libstdc++6 python3 \
     && rm -rf /var/lib/apt/lists/* \
     && groupadd --gid 10001 rustaxa \
-    && useradd --uid 10001 --gid 10001 --create-home rustaxa
+    && useradd --uid 10001 --gid 10001 --create-home rustaxa \
+    && install -d -m 0700 -o 10001 -g 10001 /storage /evidence
 
 COPY --from=build /src/target/release/rustaxad /usr/local/bin/
+COPY simulations/framework/compose_node.py /opt/compose_node.py
 WORKDIR /home/rustaxa
 USER 10001:10001
 RUN ldd /usr/local/bin/rustaxad && rustaxad --version
@@ -49,19 +51,13 @@ RUN python3 -m venv /opt/venv \
 FROM validator AS tools
 
 USER root
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends python3 \
-    && rm -rf /var/lib/apt/lists/*
-
 COPY --from=python-dependencies /opt/venv/ /opt/venv/
 ENV PATH="/opt/venv/bin:${PATH}"
-COPY simulations/ /opt/simulations/
-COPY simulations/framework/net_inputs.py /opt/local-net/net_inputs.py
-COPY simulations/workloads/sim_workload.py /opt/local-net/sim_workload.py
-RUN chmod -R a+rX /opt/local-net /opt/simulations \
-    && ln -s /opt/simulations/local-net /opt/local-net/local-net \
-    && ln -s /opt/simulations/check-sim /opt/local-net/check-sim \
-    && ln -s /opt/simulations/simulator /opt/local-net/sim
+COPY simulations/local-net /opt/simulations/local-net
+COPY simulations/framework/*.py /opt/simulations/framework/
+COPY simulations/workloads/*.py /opt/simulations/workloads/
+RUN install -d /opt/local-net \
+    && ln -s /opt/simulations/local-net /opt/local-net/local-net
 USER 10001:10001
 RUN test -r /opt/local-net/local-net && test -x /opt/local-net/local-net \
     && ldd /usr/local/bin/rustaxad && rustaxad --version \

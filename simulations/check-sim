@@ -1,17 +1,27 @@
 #!/usr/bin/env python3
-"""Exercise a simulation through the public CLI and JSON-RPC."""
+"""Check a Compose simulation from the host through JSON-RPC."""
 
 import argparse
 import json
 import os
+import platform
 import shlex
+import shutil
+import signal
 import subprocess
 import sys
+import time
 import uuid
-from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext, suppress
 from pathlib import Path
 from typing import Any
-from urllib.request import Request, urlopen
+from urllib.request import ProxyHandler, Request, build_opener
+
+SIMULATIONS = Path(__file__).resolve().parent
+RPC_NODE = "rpc-node-0"
+VALIDATOR = "consensus-node-0"
+HTTP = build_opener(ProxyHandler({}))
+START_INIT = ("up", "-d", "--no-build", "init")
 
 
 def rpc(url: str, method: str, *params: object) -> Any:
@@ -22,8 +32,579 @@ def rpc(url: str, method: str, *params: object) -> Any:
         ).encode(),
         {"Content-Type": "application/json"},
     )
-    with urlopen(request, timeout=5) as output:
-        return json.load(output)["result"]
+    with HTTP.open(request, timeout=5) as output:
+        reply = json.load(output)
+    if "error" in reply:
+        raise RuntimeError(f"{method} at {url} returned {reply['error']}")
+    return reply["result"]
+
+
+class Project:
+    def __init__(self, name: str, args: argparse.Namespace):
+        self.name = name
+        self.state = args.state_dir.resolve() / name
+        self.evidence = args.artifacts.resolve() / name
+        self.timeout = args.timeout
+        self.nodes = [
+            f"consensus-node-{index}"
+            for index in range(5 if args.profile == "integration" else 1)
+        ] + [RPC_NODE]
+        user = f"{os.getuid()}:{os.getgid()}"
+        self.settings = {
+            "RUSTAXA_PROFILE": args.profile,
+            "RUSTAXA_STATE_MOUNT": str(self.state),
+            "RUSTAXA_EVIDENCE_MOUNT": str(self.evidence),
+            "RUSTAXA_USER": user,
+            "RUSTAXA_INIT_USER": user,
+            "RUSTAXA_VALIDATOR_IMAGE": args.validator_image,
+            "RUSTAXA_TOOLS_IMAGE": args.tools_image,
+            "RUSTAXA_SENDERS": "8",
+            "RUSTAXA_TIMEOUT": str(self.timeout),
+            "RUSTAXA_ADOPT_LEGACY": "0",
+        }
+        self.collected = False
+        self.command = [
+            "docker",
+            "compose",
+            "-p",
+            name,
+            "-f",
+            str(SIMULATIONS / "compose.yaml"),
+        ]
+        if args.profile == "integration":
+            self.command.extend(["-f", str(SIMULATIONS / "compose.integration.yaml")])
+
+    def display(self, settings: dict[str, str], *options: str) -> str:
+        return shlex.join(
+            ["env", *(f"{k}={v}" for k, v in settings.items()), *self.command, *options]
+        )
+
+    def resume(self) -> str:
+        commands = []
+        for service, options in (
+            ("init", START_INIT),
+            ("ready", self.node_start_options()),
+        ):
+            find = shlex.join([*self.ps_args(service), "--quiet"])
+            commands.extend(
+                [
+                    self.display(self.settings, *options),
+                    f"{service}_id=$({find})",
+                    f'test -n "${service}_id"',
+                    f'test "$(docker wait "${service}_id")" = 0',
+                ]
+            )
+        return " &&\n".join(commands) + "\n"
+
+    def node_start_options(self) -> tuple[str, ...]:
+        return ("up", "-d", "--no-deps", "--no-build", *self.nodes, "ready")
+
+    def compose(
+        self,
+        *options: str,
+        timeout: int | None = None,
+        ready_timeout: int | None = None,
+        output: str | None = None,
+        check: bool = True,
+    ) -> subprocess.CompletedProcess[str]:
+        settings = self.settings.copy()
+        if ready_timeout is not None:
+            settings["RUSTAXA_TIMEOUT"] = str(ready_timeout)
+        return self.invoke(
+            [*self.command, *options],
+            settings,
+            timeout=timeout,
+            output=output,
+            merge_logs=options[0] == "logs",
+            check=check,
+        )
+
+    def invoke(
+        self,
+        command: list[str],
+        settings: dict[str, str],
+        *,
+        timeout: int | None = None,
+        output: str | None = None,
+        merge_logs: bool = False,
+        check: bool = True,
+    ) -> subprocess.CompletedProcess[str]:
+        result_path = self.evidence / output if output else None
+        stdout = result_path.open("w") if result_path else nullcontext(subprocess.PIPE)
+        with stdout as stream, (self.evidence / "commands.log").open("a") as log:
+            print(
+                shlex.join(
+                    ["env", *(f"{k}={v}" for k, v in settings.items()), *command]
+                ),
+                file=log,
+                flush=True,
+            )
+            try:
+                with subprocess.Popen(
+                    command,
+                    env=os.environ | settings,
+                    stdin=subprocess.DEVNULL,
+                    stdout=stream,
+                    stderr=subprocess.STDOUT if merge_logs else subprocess.PIPE,
+                    text=True,
+                    start_new_session=True,
+                ) as process:
+                    try:
+                        output_text, error_text = process.communicate(
+                            timeout=timeout
+                            if timeout is not None
+                            else self.timeout + 30
+                        )
+                    except (subprocess.TimeoutExpired, KeyboardInterrupt):
+                        with suppress(ProcessLookupError):
+                            os.killpg(process.pid, signal.SIGKILL)
+                        raise
+                    result = subprocess.CompletedProcess(
+                        command, process.returncode, output_text, error_text
+                    )
+            except subprocess.TimeoutExpired as error:
+                for partial in (error.stdout, error.stderr):
+                    if partial:
+                        print(partial.decode(errors="replace"), file=log, end="")
+                print(f"Timed out after {error.timeout} seconds", file=log)
+                raise RuntimeError(
+                    f"{self.name}: {shlex.join(command)} timed out after {error.timeout} seconds"
+                ) from error
+            except KeyboardInterrupt:
+                print("Interrupted", file=log)
+                raise
+            if result.stderr:
+                print(result.stderr, file=log, end="")
+            if result.returncode and result.stdout:
+                print(result.stdout, file=log, end="")
+            print(f"Exit status {result.returncode}", file=log)
+        if check and result.returncode:
+            raise RuntimeError(
+                f"{self.name}: {shlex.join(command)} exited with status {result.returncode}"
+            )
+        return result
+
+    def ps_args(self, service: str | None = None) -> list[str]:
+        options = [
+            "docker",
+            "ps",
+            "--all",
+            "--filter",
+            f"label=com.docker.compose.project={self.name}",
+        ]
+        if service:
+            options.extend(["--filter", f"label=com.docker.compose.service={service}"])
+        return options
+
+    def container_id(self, service: str) -> str:
+        ids = self.invoke([*self.ps_args(service), "--quiet"], {}).stdout.split()
+        if len(ids) != 1 or not all(
+            character in "0123456789abcdef" for character in ids[0]
+        ):
+            raise RuntimeError(f"{self.name}: expected one container ID for {service}")
+        return ids[0]
+
+    def wait(self, service: str, *, timeout: int | None = None) -> int:
+        result = self.invoke(
+            ["docker", "wait", self.container_id(service)], {}, timeout=timeout
+        )
+        status = result.stdout.strip()
+        if not status.isdecimal():
+            raise RuntimeError(
+                f"{self.name}: invalid container exit status for {service}"
+            )
+        (self.evidence / f"{service}.exit-status").write_text(f"{status}\n")
+        return int(status)
+
+    def networks(self) -> set[str]:
+        command = [
+            "docker",
+            "inspect",
+            "--format",
+            "{{range $name, $network := .NetworkSettings.Networks}}{{println $name}}{{end}}",
+            self.container_id(RPC_NODE),
+        ]
+        return set(self.invoke(command, {}).stdout.split())
+
+    def start(self, *, refresh_ready: bool = False) -> dict[str, Any]:
+        path = self.evidence / "readiness.json"
+        path.unlink(missing_ok=True)
+        if not refresh_ready:
+            self.compose(*START_INIT)
+        status = self.wait("init")
+        if status:
+            raise RuntimeError(f"{self.name}: init exited with status {status}")
+        if refresh_ready:
+            self.compose(
+                "up", "-d", "--no-build", "--no-deps", "--force-recreate", "ready"
+            )
+        else:
+            self.compose(*self.node_start_options())
+        status = self.wait("ready")
+        if status:
+            raise RuntimeError(f"{self.name}: ready exited with status {status}")
+        ready: dict[str, Any] = json.loads(path.read_text())
+        transfer = ready["readiness_transfer"]
+        urls = self.check_receipts(ready["chain_id"], transfer)
+        if len(set(urls.values())) != len(self.nodes):
+            raise RuntimeError(f"{self.name}: nodes share published RPC addresses")
+        (self.evidence / "rpc-endpoints.json").write_text(
+            json.dumps(urls, indent=2) + "\n"
+        )
+        balance = rpc(
+            urls[RPC_NODE],
+            "eth_getBalance",
+            transfer["recipient"],
+            hex(transfer["block_number"]),
+        )
+        if int(balance, 16) != transfer["balance_after"]:
+            raise RuntimeError(
+                f"{self.name}: published RPC returned the wrong recipient balance"
+            )
+        return ready | {"published_rpc_urls": urls}
+
+    def endpoint(self, node: str) -> str:
+        port = self.compose("port", node, "7777", timeout=10).stdout.strip()
+        if port.isdecimal():
+            container = self.invoke(
+                ["docker", "inspect", self.container_id(node)], {}, timeout=10
+            )
+            bindings = json.loads(container.stdout)[0]["NetworkSettings"]["Ports"][
+                "7777/tcp"
+            ]
+            port = next(
+                (
+                    f"{binding['HostIp']}:{port}"
+                    for binding in bindings
+                    if binding["HostPort"] == port
+                ),
+                "",
+            )
+        address, separator, number = port.rpartition(":")
+        if (
+            address != "127.0.0.1"
+            or not separator
+            or not number.isdecimal()
+            or not int(number)
+        ):
+            raise RuntimeError(f"{self.name}: invalid published RPC address for {node}")
+        return f"http://{port}"
+
+    def check_receipts(
+        self, chain_id: int, *transfers: dict[str, Any]
+    ) -> dict[str, str]:
+        deadline = time.monotonic() + self.timeout
+        urls = {}
+        for node in self.nodes:
+            while True:
+                try:
+                    url = self.endpoint(node)
+                    if int(rpc(url, "eth_chainId"), 16) != chain_id:
+                        raise RuntimeError(f"{node} returned a different chain ID")
+                    for transfer in transfers:
+                        check_receipt(node, url, transfer)
+                    urls[node] = url
+                    break
+                except (OSError, ValueError, RuntimeError) as error:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        raise RuntimeError(
+                            f"{self.name}: receipt check failed: {error}"
+                        ) from error
+                    time.sleep(min(0.5, remaining))
+        return urls
+
+    def workload(
+        self, report: str, *options: str, fail: bool = False
+    ) -> dict[str, Any]:
+        result = self.invoke(
+            [
+                *self.command,
+                "--profile",
+                "workload",
+                "run",
+                "--rm",
+                "-T",
+                "--no-deps",
+                "workload",
+                *options,
+                "--timeout",
+                str(self.timeout),
+            ],
+            self.settings,
+            output=report,
+            check=False,
+        )
+        if (result.returncode != 0) != fail:
+            raise RuntimeError(
+                f"{self.name}: {options[0]} exited with status {result.returncode}"
+            )
+        report_data: dict[str, Any] = json.loads((self.evidence / report).read_text())
+        if report_data["passed"] is not (not fail):
+            raise RuntimeError(
+                f"{self.name}: workload report disagrees with exit status"
+            )
+        return report_data
+
+    def collect(self) -> None:
+        if self.collected:
+            return
+        errors = []
+        for filename, options in (
+            ("nodes.log", [*self.command, "logs", "--timestamps"]),
+            ("compose.ps.json", [*self.ps_args(), "--format", "json", "--no-trunc"]),
+            ("compose.config.yaml", [*self.command, "config"]),
+        ):
+            try:
+                self.invoke(
+                    options,
+                    self.settings,
+                    output=filename,
+                    timeout=30,
+                    merge_logs=filename == "nodes.log",
+                )
+            except (OSError, RuntimeError) as error:
+                errors.append(str(error))
+        if errors:
+            raise RuntimeError("\n".join(errors))
+        self.collected = True
+
+    def down(self) -> None:
+        self.compose("down", "--remove-orphans", timeout=90)
+        if self.invoke([*self.ps_args(), "--quiet"], {}, timeout=30).stdout.strip():
+            raise RuntimeError(f"{self.name}: containers remain after teardown")
+        networks = self.invoke(
+            [
+                "docker",
+                "network",
+                "ls",
+                "--quiet",
+                "--filter",
+                f"label=com.docker.compose.project={self.name}",
+            ],
+            {},
+            timeout=30,
+        )
+        if networks.stdout.strip():
+            raise RuntimeError(f"{self.name}: networks remain after teardown")
+
+
+def record_environment(projects: list[Project]) -> None:
+    primary = projects[0]
+    host = platform.machine()
+    architecture = {"x86_64": "amd64", "aarch64": "arm64"}.get(host)
+    images = {}
+    for setting in ("RUSTAXA_VALIDATOR_IMAGE", "RUSTAXA_TOOLS_IMAGE"):
+        tag = primary.settings[setting]
+        result = primary.invoke(["docker", "image", "inspect", tag], {}, timeout=30)
+        image = json.loads(result.stdout)[0]
+        images[tag] = {
+            "id": image["Id"],
+            "architecture": image["Architecture"],
+            "os": image["Os"],
+        }
+    report = {
+        "host": host,
+        "engine": primary.invoke(["docker", "version"], {}, timeout=30).stdout.strip(),
+        "compose": primary.compose("version", timeout=30).stdout.strip(),
+        "images": images,
+    }
+    for project in projects:
+        (project.evidence / "environment.json").write_text(
+            json.dumps(report, indent=2) + "\n"
+        )
+    for tag, image in images.items():
+        if (
+            architecture is None
+            or image["architecture"] != architecture
+            or image["os"] != "linux"
+        ):
+            raise RuntimeError(
+                f"Image {tag} does not match the Linux host architecture {host}"
+            )
+
+
+def check_receipt(node: str, url: str, transfer: dict[str, Any]) -> None:
+    tx_hash = transfer["transaction_hash"]
+    block_hash = transfer["block_hash"]
+    number = hex(transfer["block_number"])
+    receipt = rpc(url, "eth_getTransactionReceipt", tx_hash)
+    block = rpc(url, "eth_getBlockByNumber", number, False)
+    if (
+        not receipt
+        or receipt["status"] != "0x1"
+        or receipt["transactionHash"] != tx_hash
+        or receipt["blockHash"] != block_hash
+        or receipt["blockNumber"] != number
+        or not block
+        or block["hash"] != block_hash
+    ):
+        raise RuntimeError(
+            f"{node} did not return the expected finalized receipt {tx_hash}"
+        )
+
+
+def check_isolation(projects: list[Project], ready: list[dict[str, Any]]) -> None:
+    first_ports, second_ports = (
+        set(result["published_rpc_urls"].values()) for result in ready
+    )
+    first_networks, second_networks = (project.networks() for project in projects)
+    if first_ports & second_ports or first_networks & second_networks:
+        raise RuntimeError("Projects share a network or published RPC address")
+    if not first_networks or not second_networks:
+        raise RuntimeError("A running RPC node has no reported network")
+
+
+def check_restart(project: Project, ready: dict[str, Any]) -> None:
+    before = project.container_id(VALIDATOR)
+    project.compose("restart", VALIDATOR)
+    if project.container_id(VALIDATOR) != before:
+        raise RuntimeError(
+            f"{project.name}: validator container changed during restart"
+        )
+    restarted = project.start(refresh_ready=True)
+    project.check_receipts(
+        ready["chain_id"], ready["readiness_transfer"], restarted["readiness_transfer"]
+    )
+
+
+def check_recreation(project: Project, ready: dict[str, Any]) -> None:
+    before = {project.container_id(node) for node in project.nodes}
+    project.down()
+    restored = project.start()
+    after = {project.container_id(node) for node in project.nodes}
+    if before & after:
+        raise RuntimeError(
+            f"{project.name}: expected all node containers to be recreated"
+        )
+    if any(ready[key] != restored[key] for key in ("chain_id", "genesis_sha256")):
+        raise RuntimeError(f"{project.name}: chain identity changed during recreation")
+    project.check_receipts(
+        ready["chain_id"], ready["readiness_transfer"], restored["readiness_transfer"]
+    )
+
+
+def check_startup_failures(project: Project) -> None:
+    run = project.state / "run"
+    config = run / RPC_NODE / "config.toml"
+    original = config.read_bytes()
+    project.compose("stop", RPC_NODE)
+    try:
+        config.write_text("invalid toml [\n")
+        project.compose("start", RPC_NODE)
+        ready_timeout = 8
+        (project.evidence / "readiness.json").unlink(missing_ok=True)
+        project.compose(
+            "up",
+            "-d",
+            "--no-build",
+            "--no-deps",
+            "--force-recreate",
+            "ready",
+            ready_timeout=ready_timeout,
+        )
+        status = project.wait("ready", timeout=ready_timeout + 30)
+        project.compose("logs", RPC_NODE, "ready", output="failed-startup.log")
+        diagnostic = (project.evidence / "failed-startup.log").read_text().lower()
+        readiness_error = project.evidence / "readiness-error.txt"
+        if (
+            not status
+            or "invalid" not in diagnostic
+            or "toml" not in diagnostic
+            or "RPC readiness failed" not in readiness_error.read_text()
+        ):
+            raise RuntimeError(
+                f"{project.name}: startup did not report the invalid TOML"
+            )
+        shutil.copyfile(readiness_error, project.evidence / "failed-readiness.txt")
+        (project.evidence / "failed-ready.exit-status").write_text(f"{status}\n")
+    finally:
+        config.write_bytes(original)
+
+    project.down()
+    genesis = run / RPC_NODE / "genesis.json"
+    original = genesis.read_bytes()
+    try:
+        genesis.write_bytes(original + b"\n")
+        ready_timeout = 8
+        result = project.compose(
+            "up", "-d", "--no-build", "ready", ready_timeout=ready_timeout, check=False
+        )
+        status = project.wait("init")
+        project.compose("logs", "init", output="genesis-mismatch.log")
+        diagnostic = (project.evidence / "initialization-error.txt").read_text()
+        if not status or "Genesis differs" not in diagnostic:
+            raise RuntimeError(
+                f"{project.name}: init did not report a genesis mismatch"
+            )
+        (project.evidence / "genesis-mismatch.txt").write_text(diagnostic)
+        if not result.returncode:
+            status = project.wait("ready", timeout=ready_timeout + 30)
+            if not status or (project.evidence / "readiness.json").exists():
+                raise RuntimeError(
+                    f"{project.name}: readiness accepted mismatched genesis"
+                )
+            (project.evidence / "genesis-mismatch-ready.exit-status").write_text(
+                f"{status}\n"
+            )
+            error = project.evidence / "readiness-error.txt"
+            if error.is_file():
+                shutil.copyfile(
+                    error, project.evidence / "genesis-mismatch-readiness.txt"
+                )
+    finally:
+        genesis.write_bytes(original)
+
+
+def check_projects(projects: list[Project], build: bool) -> None:
+    primary = projects[0]
+    if build:
+        primary.compose("build", "init", VALIDATOR, timeout=7200, output="build.log")
+    record_environment(projects)
+    ready = [project.start() for project in projects]
+    if len(projects) == 2:
+        check_isolation(projects, ready)
+    demo_transfer = primary.workload("demo.json", "demo")
+    primary.check_receipts(ready[0]["chain_id"], demo_transfer)
+    for project, readiness in zip(projects, ready, strict=True):
+        check_restart(project, readiness)
+        check_recreation(project, readiness)
+    resumed_transfer = primary.workload("demo-after-recreate.json", "demo")
+    if resumed_transfer["transaction_hash"] == demo_transfer["transaction_hash"]:
+        raise RuntimeError(
+            f"{primary.name}: did not finalize a new transfer after recreation"
+        )
+    primary.check_receipts(ready[0]["chain_id"], resumed_transfer)
+    if len(projects) == 2:
+        primary.workload("load.json", "load", "--rates", "1", "--duration", "3")
+        primary.workload("stress.json", "stress", "--rates", "1,2", "--duration", "3")
+        failure = primary.workload(
+            "load-threshold-failure.json",
+            "load",
+            "--rates",
+            "1",
+            "--duration",
+            "2",
+            "--min-finalized-tps",
+            "10000",
+            fail=True,
+        )
+        if not any(
+            "min_finalized_tps" in stage["failures"] for stage in failure["results"]
+        ):
+            raise RuntimeError(
+                "Load failure did not identify the required TPS threshold"
+            )
+        peer = projects[1]
+        check_startup_failures(peer)
+        peer.down()
+        peer.start()
+        peer.check_receipts(ready[1]["chain_id"], ready[1]["readiness_transfer"])
+        peer.collect()
+        peer.down()
+    primary.check_receipts(
+        ready[0]["chain_id"], ready[0]["readiness_transfer"], demo_transfer
+    )
 
 
 def main() -> None:
@@ -32,9 +613,20 @@ def main() -> None:
         "--profile", choices=["demo", "integration"], default="integration"
     )
     parser.add_argument(
-        "--validator-image", default="localhost/rustaxa-sim-validator:dev"
+        "--validator-image",
+        default=os.environ.get(
+            "RUSTAXA_VALIDATOR_IMAGE", "localhost/rustaxa-compose-validator:dev"
+        ),
     )
-    parser.add_argument("--tools-image", default="localhost/rustaxa-sim-tools:dev")
+    parser.add_argument(
+        "--tools-image",
+        default=os.environ.get(
+            "RUSTAXA_TOOLS_IMAGE", "localhost/rustaxa-compose-tools:dev"
+        ),
+    )
+    parser.add_argument(
+        "--build", action="store_true", help="Build the Compose images first."
+    )
     parser.add_argument("--timeout", type=int, default=180)
     parser.add_argument(
         "--state-dir",
@@ -46,190 +638,50 @@ def main() -> None:
         "--artifacts", type=Path, default=Path.home() / "artifacts/rustaxa"
     )
     args = parser.parse_args()
-    prefix = f"check-{uuid.uuid4().hex[:10]}"
-    sim = Path(__file__).with_name("simulator")
+    if args.timeout <= 0:
+        parser.error("--timeout must be positive")
 
-    state = args.state_dir.resolve()
-
-    def invocation(run: str, *options: str, timeout: int | None = None) -> list[str]:
-        return [
-            str(sim.resolve()),
-            "--run-id",
-            run,
-            "--timeout",
-            str(timeout or args.timeout),
-            "--state-dir",
-            str(state),
-            "--artifacts",
-            str(args.artifacts.resolve()),
-            "--validator-image",
-            args.validator_image,
-            "--tools-image",
-            args.tools_image,
-            *options,
-        ]
-
-    def command(
-        run: str,
-        *options: str,
-        fail: bool = False,
-        timeout: int | None = None,
-        diagnostic: str | None = None,
-    ) -> str:
-        result = subprocess.run(
-            invocation(run, *options, timeout=timeout), text=True, capture_output=True
-        )
-        if result.stderr:
-            print(result.stderr, end="", file=sys.stderr)
-        if diagnostic and diagnostic not in result.stderr:
-            raise RuntimeError(f"{run} did not report {diagnostic!r}")
-        if (result.returncode != 0) != fail:
-            raise RuntimeError(f"{run} {options} exited with {result.returncode}")
-        return result.stdout
-
-    def check_receipts(status: dict[str, Any], *transactions: dict[str, Any]) -> None:
-        for name, node in status["nodes"].items():
-            for transaction in transactions:
-                receipt = rpc(
-                    node["rpc_url"],
-                    "eth_getTransactionReceipt",
-                    transaction["transaction_hash"],
-                )
-                if (
-                    not receipt
-                    or receipt["status"] != "0x1"
-                    or receipt["blockHash"] != transaction["block_hash"]
-                ):
-                    raise RuntimeError(
-                        f"{name} did not return the expected finalized receipt"
-                    )
-
-    runs = [prefix] if args.profile == "demo" else [prefix, f"{prefix}-peer"]
-    stopped = set()
-    collected = set()
+    name = f"check-{uuid.uuid4().hex[:10]}"
+    runs = [name] if args.profile == "demo" else [name, f"{name}-peer"]
+    projects = [Project(run, args) for run in runs]
+    for state in (project.state for project in projects):
+        for evidence in (project.evidence for project in projects):
+            if state.is_relative_to(evidence) or evidence.is_relative_to(state):
+                parser.error("Project state and evidence paths must be disjoint")
+    owned = []
     try:
-        with ThreadPoolExecutor(max_workers=len(runs)) as workers:
-            first = list(
-                workers.map(
-                    lambda run: json.loads(
-                        command(run, "up", "--profile", args.profile)
-                    ),
-                    runs,
-                )
-            )
-        original = first[0]
-        transfer = original["readiness_transfer"]
-        balance = rpc(
-            original["host_rpc_url"], "eth_getBalance", transfer["recipient"], "latest"
-        )
-        if int(balance, 16) != transfer["balance_after"]:
-            raise RuntimeError("Published endpoint did not show the demo balance")
-        if len(runs) == 2:
-            if (
-                original["network"] == first[1]["network"]
-                or original["host_rpc_url"] == first[1]["host_rpc_url"]
-            ):
-                raise RuntimeError("The runs share a network or published endpoint")
-            with ThreadPoolExecutor(max_workers=2) as workers:
-                restarted = list(
-                    workers.map(
-                        lambda run: json.loads(
-                            command(run, "restart", "consensus-node-0")
-                        ),
-                        runs,
-                    )
-                )
-            for before, after in zip(first, restarted, strict=True):
-                check_receipts(
-                    after, before["readiness_transfer"], after["readiness_transfer"]
-                )
-            command(
-                prefix, "up", "--profile", "demo", fail=True, diagnostic="validator set"
-            )
-            command(prefix, "run", "load", "--rates", "1", "--duration", "3")
-            command(prefix, "run", "stress", "--rates", "1,2", "--duration", "3")
-            failure = json.loads(
-                command(
-                    prefix,
-                    "run",
-                    "load",
-                    "--rates",
-                    "1",
-                    "--duration",
-                    "2",
-                    "--min-finalized-tps",
-                    "10000",
-                    fail=True,
-                )
-            )
-            if failure["passed"] or not any(
-                "min_finalized_tps" in stage["failures"] for stage in failure["results"]
-            ):
-                raise RuntimeError("Load failure did not identify the TPS threshold")
-            command(runs[1], "stop")
-            second_state = Path(first[1]["state_path"])
-            genesis = second_state / "rpc-node-0/genesis.json"
-            contents = genesis.read_bytes()
-            try:
-                genesis.write_bytes(contents + b"\n")
-                command(runs[1], "up", fail=True, diagnostic="Genesis changed")
-            finally:
-                genesis.write_bytes(contents)
-            config = second_state / "rpc-node-0/config.toml"
-            contents = config.read_bytes()
-            try:
-                config.write_text("invalid toml [")
-                command(
-                    runs[1],
-                    "up",
-                    fail=True,
-                    timeout=8,
-                    diagnostic="RPC readiness failed",
-                )
-                failure_log = Path(first[1]["artifact_path"]) / "nodes.log"
-                failure_logs = failure_log.read_bytes()
-                if b"invalid toml" not in failure_logs and b"TOML" not in failure_logs:
-                    raise RuntimeError(
-                        "Failed startup logs did not identify the TOML error"
-                    )
-                failure_log.with_name("failed-startup.log").write_bytes(failure_logs)
-            finally:
-                config.write_bytes(contents)
-            command(runs[1], "collect")
-            collected.add(runs[1])
-            command(runs[1], "down")
-            stopped.add(runs[1])
-            check_receipts(json.loads(command(prefix, "status")), transfer)
-        command(prefix, "stop")
-        resumed = json.loads(command(prefix, "up"))
-        check_receipts(resumed, transfer, resumed["readiness_transfer"])
+        for project in projects:
+            project.evidence.mkdir(mode=0o700, parents=True)
+            project.state.mkdir(mode=0o700, parents=True)
+            owned.append(project)
+            (project.evidence / "resume.txt").write_text(project.resume())
+        check_projects(projects, args.build)
     finally:
         active_error = sys.exc_info()[0] is not None
         cleanup_errors = []
-        for run in runs:
-            if run in stopped:
+        for project in owned:
+            if not active_error and project.collected:
                 continue
-            actions = ("down",) if run in collected else ("collect", "down")
-            for action in actions:
+            for action in (project.collect, project.down):
                 try:
-                    command(run, action)
-                except RuntimeError as error:
+                    action()
+                except (OSError, RuntimeError) as error:
                     cleanup_errors.append(str(error))
         if not active_error and not cleanup_errors:
-            for run in runs:
+            for project in owned:
                 try:
-                    command(run, "down", "--reset")
-                except RuntimeError as error:
+                    shutil.rmtree(project.state)
+                except OSError as error:
                     cleanup_errors.append(str(error))
         if active_error or cleanup_errors:
-            for run in runs:
-                for path in state.glob(f"rustaxa-{run}-??????????"):
-                    if (path / "run.json").is_file():
-                        print(f"Retained state: {path}", file=sys.stderr)
-                        print(
-                            f"Resume: {shlex.join(invocation(run, 'up'))}",
-                            file=sys.stderr,
-                        )
+            for project in owned:
+                print(f"Evidence: {project.evidence}", file=sys.stderr)
+                if project.state.is_dir():
+                    print(f"Retained state: {project.state}", file=sys.stderr)
+                    print(
+                        f"Resume commands: {project.evidence / 'resume.txt'}",
+                        file=sys.stderr,
+                    )
         if cleanup_errors:
             message = "\n".join(cleanup_errors)
             if not active_error:
@@ -241,11 +693,23 @@ def main() -> None:
             {
                 "runs": runs,
                 "result": "passed",
-                "artifacts": [item["artifact_path"] for item in first],
+                "artifacts": [str(p.evidence) for p in projects],
             }
         )
     )
 
 
+def interrupt(signum: int, frame: object) -> None:
+    raise KeyboardInterrupt
+
+
 if __name__ == "__main__":
-    main()
+    signal.signal(signal.SIGTERM, interrupt)
+    try:
+        main()
+    except KeyboardInterrupt as error:
+        print("Acceptance check interrupted", file=sys.stderr)
+        raise SystemExit(130) from error
+    except (OSError, RuntimeError, ValueError, KeyError) as error:
+        print(f"Acceptance check failed: {error}", file=sys.stderr)
+        raise SystemExit(1) from error

@@ -79,3 +79,7 @@ sim-integration:
 # Select one exact category/name from the scenario catalog.
 sim-case id:
     python3 -m pytest {{quote("simulations/scenario_suite.py::test_scenario[" + id + "]")}}
+
+# Start a live dashboard in the foreground.
+dashboard project="rustaxa-dashboard":
+    RUSTAXA_DASHBOARD_LAUNCH={{uuid()}} docker compose -p {{quote(project)}} -f simulations/compose.yaml -f simulations/compose.dashboard.yaml up --build --abort-on-container-failure

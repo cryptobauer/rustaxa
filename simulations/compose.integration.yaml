@@ -1,0 +1,44 @@
+x-validator: &validator
+  image: ${RUSTAXA_VALIDATOR_IMAGE:-localhost/rustaxa-compose-validator:dev}
+  user: "${RUSTAXA_USER:-10001:10001}"
+  environment:
+    RUSTAXA_TIMEOUT: "${RUSTAXA_TIMEOUT:-90}"
+  volumes:
+    - "${RUSTAXA_STATE_MOUNT:-state}:/storage:z"
+  depends_on:
+    init:
+      condition: service_completed_successfully
+  ports:
+    - "127.0.0.1::7777"
+
+services:
+  init:
+    environment:
+      RUSTAXA_PROFILE: integration
+
+  consensus-node-1:
+    <<: *validator
+    command: [python3, /opt/compose_node.py, consensus-node-1, --config, config.toml, --wallet, wallet.json, --genesis, genesis.json, --data-dir, /storage/run/consensus-node-1/data]
+
+  consensus-node-2:
+    <<: *validator
+    command: [python3, /opt/compose_node.py, consensus-node-2, --config, config.toml, --wallet, wallet.json, --genesis, genesis.json, --data-dir, /storage/run/consensus-node-2/data]
+
+  consensus-node-3:
+    <<: *validator
+    command: [python3, /opt/compose_node.py, consensus-node-3, --config, config.toml, --wallet, wallet.json, --genesis, genesis.json, --data-dir, /storage/run/consensus-node-3/data]
+
+  consensus-node-4:
+    <<: *validator
+    command: [python3, /opt/compose_node.py, consensus-node-4, --config, config.toml, --wallet, wallet.json, --genesis, genesis.json, --data-dir, /storage/run/consensus-node-4/data]
+
+  ready:
+    depends_on:
+      consensus-node-1:
+        condition: service_started
+      consensus-node-2:
+        condition: service_started
+      consensus-node-3:
+        condition: service_started
+      consensus-node-4:
+        condition: service_started
