@@ -5,7 +5,7 @@ This repository builds the Rustaxa validator and bootnode with Cargo. The worksp
 ## Historical references
 
 - Use `origin/archive/pre-reset-main` to trace the Rust rewrite before the history reset on `main`.
-- Use `origin/upstream-main` to check how the Taraxa team's C++ validator handled a specific case.
+- Use `origin/archive/upstream-main` to check how the Taraxa team's C++ validator handled a specific case.
 
 ## Changes and validation
 
