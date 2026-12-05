@@ -470,6 +470,12 @@ function packetRate(received, interval) {
   return interval > 0 && received != null ? count(received * 1000 / interval) : "Unknown";
 }
 
+function aggregatePacketRate(rows, interval) {
+  const delta = rows.length > 0 && rows.every(({ received_delta }) => received_delta != null)
+    ? rows.reduce((total, row) => total + row.received_delta, 0) : null;
+  return packetRate(delta, interval);
+}
+
 function renderPackets(newIds = new Set()) {
   const packet = visible.packets;
   $("packet-content").hidden = packet == null;
@@ -498,11 +504,13 @@ function renderPackets(newIds = new Set()) {
   options("version", versions.map((version) => [String(version), "v" + version]), "All versions");
   options("priority", priorities.map((name, index) => [String(index), name]), "All priorities");
   options("peer", allTraces.filter(sourceKey).map((trace) => [sourceKey(trace), sourceLabel(trace)]), "All sampled sessions");
-  priorities.forEach((name, index) => text("queue-" + name.toLowerCase(), count(packet.queue_depth?.[index])));
-
-  const receivedDelta = rows.length && rows.every(({ received_delta }) => received_delta != null)
-    ? rows.reduce((total, row) => total + row.received_delta, 0) : null;
-  text("packet-rate", packetRate(receivedDelta, packet.interval_ms));
+  text("packet-rate", aggregatePacketRate(rows, packet.interval_ms));
+  priorities.forEach((name, index) => {
+    const lane = name.toLowerCase();
+    text("queue-" + lane, count(packet.queue_depth?.[index]));
+    const laneRows = rows.filter((row) => row.priority === index);
+    text("queue-rate-" + lane, aggregatePacketRate(laneRows, packet.interval_ms));
+  });
 
   const hasTraffic = rows.some((row) => row.received > 0 || row.outbound > 0);
   $("counter-status").hidden = hasTraffic || rows.length === 0;

@@ -127,9 +127,18 @@
       <div id="packet-counters" hidden>
         <dl class="queue-depth" aria-label="Packet rate and queue depth">
           <div><dt>Received packets/s</dt><dd id="packet-rate">Unknown</dd></div>
-          <div><dt>High queue</dt><dd id="queue-high"></dd></div>
-          <div><dt>Medium queue</dt><dd id="queue-medium"></dd></div>
-          <div><dt>Low queue</dt><dd id="queue-low"></dd></div>
+          <div>
+            <dt>High queue</dt><dd id="queue-high"></dd>
+            <dd class="queue-rate"><span id="queue-rate-high">Unknown</span> received/s</dd>
+          </div>
+          <div>
+            <dt>Medium queue</dt><dd id="queue-medium"></dd>
+            <dd class="queue-rate"><span id="queue-rate-medium">Unknown</span> received/s</dd>
+          </div>
+          <div>
+            <dt>Low queue</dt><dd id="queue-low"></dd>
+            <dd class="queue-rate"><span id="queue-rate-low">Unknown</span> received/s</dd>
+          </div>
         </dl>
         <div class="section-header counter-controls">
           <p class="table-note" id="counter-note">The overall rate covers all packet types. Totals cover all sessions since startup. Outbound counts complete local socket writes.</p>
