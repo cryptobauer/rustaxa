@@ -13,12 +13,21 @@ inside Ubuntu for the selected container architecture. Both images use that
 executable. On Apple Silicon, the default build works with a macOS executable
 already present in `target/release`.
 
-To start the same dashboard directly, run this command.
+The launcher builds missing images and tags them with the project name. Later
+launches reuse those images, including after `docker compose down`. Use a new
+project name to build and test a new validator against a fresh chain.
+
+For direct Compose use, set the same image names. Run the build command once
+for a new project. On each launch, generate a fresh ID and run `up`.
 
 ```sh
+export RUSTAXA_VALIDATOR_IMAGE=localhost/rustaxa-dashboard-validator:dev
+export RUSTAXA_TOOLS_IMAGE=localhost/rustaxa-dashboard-tools:dev
+docker compose -p rustaxa-dashboard -f simulations/compose.yaml \
+  -f simulations/compose.dashboard.yaml build consensus-node-0 init
 RUSTAXA_DASHBOARD_LAUNCH=$(python3 -c 'import uuid; print(uuid.uuid4())') \
   docker compose -p rustaxa-dashboard -f simulations/compose.yaml \
-  -f simulations/compose.dashboard.yaml up --build --abort-on-container-failure
+  -f simulations/compose.dashboard.yaml up --no-build --abort-on-container-failure
 ```
 
 Use Docker with a Compose provider that supports
@@ -66,8 +75,17 @@ even after the containers have been removed:
 
 ```sh
 docker run --rm -v rustaxa-dashboard_evidence:/evidence:ro \
-  localhost/rustaxa-compose-tools:dev cat /evidence/readiness.json
+  localhost/rustaxa-dashboard-tools:dev cat /evidence/readiness.json
 ```
+
+If init reports `Validator binary differs from the prepared run`, the current
+tools image contains a different executable from the one recorded in
+`/storage/run/run.json`. To keep the chain, select the original image pair
+with `RUSTAXA_VALIDATOR_IMAGE` and `RUSTAXA_TOOLS_IMAGE`. Older dashboard
+launches used `localhost/rustaxa-compose-validator:dev` and
+`localhost/rustaxa-compose-tools:dev`. If the original images are unavailable,
+`just dashboard rustaxa-dashboard-fresh` starts a separate chain and keeps the
+old volume available for recovery.
 
 On startup failure, inspect the Compose output and the evidence volume for
 `initialization-error.txt` or `readiness-error.txt`. To reset a disposable

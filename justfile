@@ -80,6 +80,17 @@ simulation-integration:
 simulation-case id:
     python3 -m pytest --capture=tee-sys {{quote("simulations/scenario_suite.py::test_scenario[" + id + "]")}}
 
-# Start a live dashboard in the foreground.
+# Start or resume a live dashboard with the images built for this project.
+[script("sh")]
 dashboard project="rustaxa-dashboard":
-    RUSTAXA_DASHBOARD_LAUNCH={{uuid()}} docker compose -p {{quote(project)}} -f simulations/compose.yaml -f simulations/compose.dashboard.yaml up --build --abort-on-container-failure
+    set -eu
+    project={{quote(project)}}
+    export RUSTAXA_VALIDATOR_IMAGE="${RUSTAXA_VALIDATOR_IMAGE:-localhost/$project-validator:dev}"
+    export RUSTAXA_TOOLS_IMAGE="${RUSTAXA_TOOLS_IMAGE:-localhost/$project-tools:dev}"
+    export RUSTAXA_DASHBOARD_LAUNCH={{uuid()}}
+    compose() { docker compose -p "$project" -f simulations/compose.yaml -f simulations/compose.dashboard.yaml "$@"; }
+    set --
+    if ! docker image inspect "$RUSTAXA_VALIDATOR_IMAGE" >/dev/null 2>&1; then set -- "$@" consensus-node-0; fi
+    if ! docker image inspect "$RUSTAXA_TOOLS_IMAGE" >/dev/null 2>&1; then set -- "$@" init; fi
+    if [ "$#" -gt 0 ]; then compose build "$@"; fi
+    compose up --no-build --abort-on-container-failure
