@@ -94,6 +94,7 @@ npm install --prefix "$dashboard_deps" playwright@1.65.2
 "$dashboard_deps/node_modules/.bin/playwright" install --only-shell chromium
 NODE_PATH="$dashboard_deps/node_modules" node tests/dashboard/freshness.cjs
 NODE_PATH="$dashboard_deps/node_modules" node tests/dashboard/drilldowns.cjs
+NODE_PATH="$dashboard_deps/node_modules" node tests/dashboard/packet-activity.cjs
 ```
 
 ## Dependency audit

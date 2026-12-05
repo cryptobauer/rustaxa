@@ -457,6 +457,30 @@ function packetMatches(packet) {
   return noFilter("kind", packet.kind) && noFilter("version", packet.version) && noFilter("priority", packet.priority);
 }
 
+function packetActivity(row) {
+  return {
+    recent: (row.received_delta ?? 0) + (row.outbound_delta ?? 0),
+    seen: row.received > 0 || row.outbound > 0,
+  };
+}
+
+function comparePacketActivity(first, second) {
+  return second.recent - first.recent || Number(second.seen) - Number(first.seen)
+    || first.kind.localeCompare(second.kind);
+}
+
+function packetKinds(rows, traces) {
+  const byKind = new Map();
+  for (const { kind } of traces) byKind.set(kind, { kind, recent: 0, seen: true });
+  for (const { kind, recent, seen } of rows) {
+    const activity = byKind.get(kind) ?? { kind, recent: 0, seen: false };
+    activity.recent += recent;
+    activity.seen ||= seen;
+    byKind.set(kind, activity);
+  }
+  return [...byKind.values()].sort(comparePacketActivity).map(({ kind }) => [kind, kind]);
+}
+
 function renderPackets(newIds = new Set()) {
   const packet = visible.packets;
   $("packet-content").hidden = packet == null;
@@ -472,18 +496,27 @@ function renderPackets(newIds = new Set()) {
   }
 
   const allTraces = packet.traces ?? [];
-  const rows = packet.rows ?? [];
-  const kinds = [...new Set([...rows, ...allTraces].map((row) => row.kind))].sort();
+  const rows = (packet.rows ?? []).map((row) => ({ ...row, ...packetActivity(row) }));
   const versions = [...new Set([...rows, ...allTraces].map((row) => row.version))].sort((a, b) => a - b);
-  options("kind", kinds.map((kind) => [kind, kind]), "All kinds");
+  // Keep the native picker stable while the operator selects a kind.
+  if (document.activeElement !== $("kind")) {
+    options("kind", packetKinds(rows, allTraces), "All kinds");
+  }
   options("version", versions.map((version) => [String(version), "v" + version]), "All versions");
   options("priority", priorities.map((name, index) => [String(index), name]), "All priorities");
   options("peer", allTraces.filter(sourceKey).map((trace) => [sourceKey(trace), sourceLabel(trace)]), "All sampled sessions");
   priorities.forEach((name, index) => text("queue-" + name.toLowerCase(), count(packet.queue_depth?.[index])));
 
-  const receivedRows = rows.filter(packetMatches);
+  const hasTraffic = rows.some(({ seen }) => seen);
+  $("counter-status").hidden = hasTraffic || rows.length === 0;
+  text("counter-status", visible.peer_count === 0
+    ? "No tarcap traffic observed since startup. No peers connected."
+    : "No tarcap traffic observed since startup.");
+
+  const matchingRows = rows.filter(packetMatches);
+  matchingRows.sort((first, second) => comparePacketActivity(first, second) || first.version - second.version);
   const table = $("packet-rows");
-  const tableRows = receivedRows.map((row) => packetRow(row, packet.interval_ms));
+  const tableRows = matchingRows.map((row) => packetRow(row, packet.interval_ms));
   if (tableRows.length === 0) {
     const empty = element("td", "No counters for these filters.");
     empty.colSpan = 8;

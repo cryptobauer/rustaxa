@@ -361,7 +361,8 @@ fn packet_json(snapshot: PacketSnapshot, instance: &str) -> Value {
             json!({
                 "kind": row.kind, "version": row.version, "priority": row.priority,
                 "received": row.received, "received_delta": row.received_delta,
-                "admitted": row.admitted, "outbound": row.outbound, "outcomes": row.outcomes,
+                "admitted": row.admitted, "outbound": row.outbound,
+                "outbound_delta": row.outbound_delta, "outcomes": row.outcomes,
             })
         })
         .collect::<Vec<_>>();

@@ -93,6 +93,12 @@ struct Counters {
     outcomes: [AtomicU64; PacketOutcome::ALL.len()],
 }
 
+#[derive(Clone, Copy, Default)]
+struct TrafficCounts {
+    received: u64,
+    outbound: u64,
+}
+
 /// Fixed-size counters and bounded samples. Writers never wait for a snapshot.
 pub struct PacketCollector {
     rows: [Counters; ROWS],
@@ -101,7 +107,7 @@ pub struct PacketCollector {
     capture_drops: AtomicU64,
     in_flight: AtomicUsize,
     traces: Mutex<VecDeque<PacketTrace>>,
-    previous: Mutex<Option<(Instant, [u64; ROWS])>>,
+    previous: Mutex<Option<(Instant, [TrafficCounts; ROWS])>>,
 }
 
 /// Packet measurements for one dashboard sample.
@@ -136,6 +142,8 @@ pub struct PacketRow {
     pub admitted: u64,
     /// Number of complete writes by the socket writer.
     pub outbound: u64,
+    /// Number of complete socket writes since the preceding sample.
+    pub outbound_delta: u64,
     /// Cumulative counts by decision label.
     pub outcomes: BTreeMap<&'static str, u64>,
 }
@@ -227,7 +235,7 @@ impl PacketCollector {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let now = Instant::now();
-        let mut received = [0; ROWS];
+        let mut traffic = [TrafficCounts::default(); ROWS];
         let interval_ms = previous.as_ref().map_or(0, |(at, _)| {
             u64::try_from(now.duration_since(*at).as_millis()).unwrap_or(u64::MAX)
         });
@@ -250,8 +258,11 @@ impl PacketCollector {
                             .collect();
                         let admitted = counters.admitted.load(Acquire);
                         let count = counters.received.load(Relaxed);
-                        received[row] = count;
                         let outbound = counters.outbound.load(Relaxed);
+                        traffic[row] = TrafficCounts {
+                            received: count,
+                            outbound,
+                        };
                         // Keep v5 protocol violations visible if a v5 session sends this message ID.
                         if version == 5
                             && kind == PacketType::PbftBlocksBundlePacket
@@ -267,16 +278,19 @@ impl PacketCollector {
                             received: count,
                             received_delta: previous
                                 .as_ref()
-                                .map_or(0, |(_, before)| count.wrapping_sub(before[row])),
+                                .map_or(0, |(_, before)| count.wrapping_sub(before[row].received)),
                             admitted,
                             outbound,
+                            outbound_delta: previous.as_ref().map_or(0, |(_, before)| {
+                                outbound.wrapping_sub(before[row].outbound)
+                            }),
                             outcomes,
                         })
                     })
                     .collect::<Vec<_>>()
             })
             .collect();
-        *previous = Some((now, received));
+        *previous = Some((now, traffic));
         PacketSnapshot {
             interval_ms,
             queue_depth: self.queue_depth.each_ref().map(|depth| depth.load(Relaxed)),

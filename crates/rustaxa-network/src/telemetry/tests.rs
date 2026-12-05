@@ -74,6 +74,31 @@ fn snapshots_read_receipts_after_their_admissions_and_outcomes() {
 }
 
 #[test]
+fn outbound_only_activity_uses_the_same_interval_as_receipts() {
+    let collector = PacketCollector::default();
+    let kind = PacketType::DagBlockPacket;
+    let write_counts = || {
+        let row = collector
+            .snapshot()
+            .rows
+            .into_iter()
+            .find(|row| row.kind == "DagBlockPacket" && row.version == 6)
+            .unwrap();
+        assert_eq!(row.received, 0);
+        assert_eq!(row.received_delta, 0);
+        (row.outbound, row.outbound_delta)
+    };
+
+    collector.outbound(6, kind);
+    assert_eq!(write_counts(), (1, 0));
+    collector.outbound(5, kind);
+    collector.outbound(6, kind);
+    collector.outbound(6, kind);
+    assert_eq!(write_counts(), (3, 2));
+    assert_eq!(write_counts(), (3, 0));
+}
+
+#[test]
 fn trace_limits_keep_a_bounded_complete_prefix() {
     let collector = Arc::new(PacketCollector::default());
     let source = source();

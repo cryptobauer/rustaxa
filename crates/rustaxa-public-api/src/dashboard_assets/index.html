@@ -130,7 +130,8 @@
           <div><dt>Medium queue</dt><dd id="queue-medium"></dd></div>
           <div><dt>Low queue</dt><dd id="queue-low"></dd></div>
         </dl>
-        <p class="table-note" id="counter-note">Exact counts for all source sessions. Outbound totals count local socket writes independently.</p>
+        <p class="table-note" id="counter-note">Recent traffic first. Totals cover all sessions since startup. Outbound counts complete local socket writes.</p>
+        <p class="table-note" id="counter-status" hidden></p>
         <div class="table-scroll" tabindex="0" role="region" aria-label="Packet counters">
           <table aria-describedby="counter-note">
             <thead>
