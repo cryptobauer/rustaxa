@@ -1,28 +1,42 @@
-ARG RUSTAXA_BINARY_SOURCE=local
+ARG RUSTAXA_LOCAL_BINARY
+ARG LOCAL_STAGE=${RUSTAXA_LOCAL_BINARY:+local}
+ARG RUSTAXA_BINARY_SOURCE=${LOCAL_STAGE:-auto}
 
-FROM docker.io/library/ubuntu:24.04 AS binary-source
-
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends \
-        binutils build-essential ca-certificates clang-18 cmake curl git \
-        libclang-18-dev m4 pkg-config python3 \
-    && rm -rf /var/lib/apt/lists/*
+FROM docker.io/library/ubuntu:24.04 AS binary-auto
 
 ENV PATH="/root/.cargo/bin:${PATH}"
-RUN curl --proto '=https' --tlsv1.2 --fail --silent --show-error --location \
-        https://sh.rustup.rs --output /tmp/rustup-init.sh \
-    && sh /tmp/rustup-init.sh -y --default-toolchain none --no-modify-path \
-    && rm /tmp/rustup-init.sh
-
 WORKDIR /src
-COPY rust-toolchain.toml ./
-RUN rustup toolchain install --no-self-update
+# The wildcard lets a clean checkout build without a host executable.
+COPY --chmod=0755 rust-toolchain.toml target/release/rustaxad* ./
+ARG RUSTAXA_BINARY_SOURCE
+# Compare the ELF magic, class, byte order and machine before executing the candidate.
+RUN set -eu; \
+    elf_target() { od -An -tx1 -N6 "$1"; od -An -tx1 -j18 -N2 "$1"; }; \
+    binary=./rustaxad; \
+    if [ "$RUSTAXA_BINARY_SOURCE" = auto ] && [ -f "$binary" ] \
+        && [ "$(elf_target "$binary")" = "$(elf_target /bin/sh)" ] \
+        && "$binary" --version; then \
+        install -D "$binary" target/release/rustaxad; \
+    else \
+        apt-get update; \
+        apt-get install -y --no-install-recommends \
+            binutils build-essential ca-certificates clang-18 cmake curl git \
+            libclang-18-dev m4 pkg-config python3; \
+        rm -rf /var/lib/apt/lists/*; \
+        curl --proto '=https' --tlsv1.2 --fail --silent --show-error --location \
+            https://sh.rustup.rs --output /tmp/rustup-init.sh; \
+        sh /tmp/rustup-init.sh -y --default-toolchain none --no-modify-path; \
+        rm /tmp/rustup-init.sh; \
+        rustup toolchain install --no-self-update; \
+    fi
 
 COPY .cargo/ .cargo/
 COPY Cargo.toml Cargo.lock ./
 COPY crates/ crates/
 COPY vendor/ vendor/
-RUN cargo build --locked --release --package rustaxad
+RUN test -x target/release/rustaxad || cargo build --locked --release --package rustaxad
+
+FROM binary-auto AS binary-source
 
 FROM scratch AS binary-local
 ARG RUSTAXA_LOCAL_BINARY=target/release/rustaxad
@@ -44,7 +58,7 @@ COPY simulations/framework/compose_node.py /opt/compose_node.py
 WORKDIR /home/rustaxa
 USER 10001:10001
 RUN rustaxad --version || { \
-    printf '%s\n' 'Use a Linux rustaxad executable that matches the image architecture and runs on Ubuntu 24.04.' >&2; \
+    printf '%s\n' 'Use a Linux rustaxad executable for this image architecture, or set RUSTAXA_BINARY_SOURCE=source to build it inside Ubuntu 24.04.' >&2; \
     exit 1; \
 }
 

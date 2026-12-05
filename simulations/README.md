@@ -2,11 +2,13 @@
 
 ## Run the live dashboard
 
-On Linux, build the release executable from the repository root. Then start
-the validator, RPC node, and payment activity.
+On macOS or Linux, start the validator, RPC node, and payment activity from
+the repository root. Compose reuses a compatible Linux executable at `target/release/rustaxad`.
+If that file is missing or incompatible, Compose compiles the validator inside
+Ubuntu for the container architecture. This first source build can take several
+minutes.
 
 ```sh
-just build
 just dashboard
 ```
 
@@ -24,7 +26,7 @@ Use a fresh UUID for each dashboard launch. Initialization and readiness record
 this ID on the state volume. Activity waits for both records to match its own
 ID before it takes the funded senders, including after an interrupted launch.
 
-Compose packages `target/release/rustaxad` into both images. Initialization
+Both images use the same Linux executable. Initialization
 prepares one validator and one RPC node. The readiness job submits a funded
 transfer and confirms its block on both nodes. The activity service then
 sends one signed payment per second by default. Open
@@ -74,7 +76,9 @@ volumes for that project.
 
 ### Select a different executable
 
-Build and run the dashboard with a debug executable on Linux.
+To require the local Linux release build, run
+`RUSTAXA_BINARY_SOURCE=local just dashboard`. This uses `target/release/rustaxad`.
+To select a debug build, set its path explicitly.
 
 ```sh
 cargo build --locked --bin rustaxad
@@ -89,8 +93,8 @@ For direct Compose commands, set the same environment variable before
 Use a Linux executable that runs on Ubuntu 24.04 and matches the container
 architecture. Both static and dynamically linked executables are supported.
 Check the format and architecture with `file target/release/rustaxad`.
-On macOS, supply a matching Linux executable or use
-`RUSTAXA_BINARY_SOURCE=source just dashboard` to compile inside the image.
+Set `RUSTAXA_BINARY_SOURCE=source` to force a container build even when
+`RUSTAXA_LOCAL_BINARY` is set.
 Use a fresh project when switching to a different executable. To resume an
 existing project, keep the executable that initialized its state.
 
@@ -191,7 +195,6 @@ retain state and evidence with a direct Compose resume command. Successful
 runs remove their disposable state and retain evidence.
 
 ```sh
-just build
 python3 simulations/check-simulation --profile integration --build
 ```
 
@@ -209,7 +212,6 @@ integration topology. Collection works without a container engine.
 
 ```sh
 python3 -m pip install -r simulations/requirements-dev.txt
-just build
 docker compose -p rustaxa-scenario-build -f simulations/compose.yaml \
   -f simulations/compose.integration.yaml build
 just simulation-list
