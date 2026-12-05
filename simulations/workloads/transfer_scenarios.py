@@ -24,6 +24,8 @@ from simulations.workloads.sim_workload import (
     init_nonces,
     open_wallets,
     recipient_addresses,
+    reconcile_other_journals,
+    sender_ownership,
     summarize,
 )
 from simulations.workloads.transfer_measurements import (
@@ -741,12 +743,17 @@ def run_transfer_scenario(
             sender_count=len(senders),
             max_pending=max_pending,
         )
-        with Rpc(rpc_url) as rpc, ThreadPoolExecutor(max_workers=workers) as pool:
+        with (
+            sender_ownership(wallets),
+            Rpc(rpc_url) as rpc,
+            ThreadPoolExecutor(max_workers=workers) as pool,
+        ):
             setup_deadline = time.monotonic() + timeout
             if int(rpc.call("eth_chainId", [], setup_deadline), 16) != chain_id:
                 raise WorkloadError(
                     "RPC chain ID does not match the sender wallet file."
                 )
+            reconcile_other_journals(rpc, wallets, senders, setup_deadline)
             init_nonces(rpc, senders, setup_deadline)
             for stage_rates in (
                 [[rate] for rate in rates] if shape == "staircase" else [rates]

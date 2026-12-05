@@ -2,16 +2,19 @@
 """Run signed transfer workloads through the public Rustaxa RPC endpoint."""
 
 import argparse
+import fcntl
 import hashlib
 import json
 import math
 import os
 import random
+import re
 import statistics
 import tempfile
 import time
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, TypedDict
@@ -46,6 +49,10 @@ class RpcError(WorkloadError):
 
 class RejectedTransaction(RpcError):
     """The validator rejected the transaction before admission."""
+
+
+class KnownTransaction(RejectedTransaction):
+    """The validator already has this exact transaction hash."""
 
 
 class RequestNotSent(WorkloadError):
@@ -102,9 +109,17 @@ class Rpc:
         # RPC rejection messages can contain the complete signed transaction.
         if not batch and method == "eth_sendRawTransaction":
             error = replies[0].get("error")
-            if isinstance(error, dict) and str(error.get("message", "")).startswith(
+            message = error.get("message") if isinstance(error, dict) else None
+            if isinstance(message, str) and message.startswith(
                 "Transaction is rejected."
             ):
+                reason = message.rpartition("\nReason: ")[2]
+                if reason == "Transaction already in transactions pool" or re.fullmatch(
+                    r"Transaction already finalized in period[0-9]+", reason
+                ):
+                    raise KnownTransaction(
+                        "The validator already knows the transaction."
+                    )
                 raise RejectedTransaction("The validator rejected the transaction.")
         if any("error" in reply for reply in replies):
             raise RpcError(f"RPC error for {method}.")
@@ -128,6 +143,29 @@ class Sender:
     nonce: int = 0
     submission: Submission | None = None
     uncertain: bool = False
+
+
+@contextmanager
+def sender_ownership(wallets: str | Path) -> Iterator[None]:
+    """Reserve the funded accounts until the runner and its workers exit."""
+    try:
+        # The wallet directory is shared by every runner and is never replaced
+        # during nonce journal updates.
+        descriptor = os.open(
+            Path(wallets).resolve().parent, os.O_RDONLY | os.O_DIRECTORY
+        )
+    except OSError:
+        raise WorkloadError("Cannot open the funded sender directory.") from None
+    try:
+        try:
+            fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise WorkloadError(
+                "Another workload owns this project's funded senders."
+            ) from None
+        yield
+    finally:
+        os.close(descriptor)
 
 
 def open_wallets(path: str, journal: Path) -> tuple[int, list[Sender]]:
@@ -237,6 +275,33 @@ def init_nonces(rpc: Rpc, senders: list[Sender], deadline: float) -> None:
             f"{sender.account.address} has not been reconciled. Check its receipt and retry "
             "after the finalized nonce advances, or start a fresh run."
         )
+
+
+def reconcile_other_journals(
+    rpc: Rpc,
+    wallets: str | Path,
+    senders: list[Sender],
+    deadline: float,
+    *,
+    check_readiness: bool = False,
+) -> None:
+    """Check payments left by a different Compose runner before reusing a nonce."""
+    path = Path(wallets).resolve()
+    if path.name != "senders.json" or path.parent.name != "inputs":
+        return
+    state = path.parent.parent
+    for directory in (state / "workload", state / "dashboard-workload"):
+        pending = []
+        for sender in senders:
+            other = directory / sender.journal.name
+            if other != sender.journal.resolve() and other.is_file():
+                pending.append(Sender(sender.account, other))
+        if pending:
+            init_nonces(rpc, pending, deadline)
+    if check_readiness:
+        record = state / "readiness-payment.json"
+        if record.is_file():
+            init_nonces(rpc, [Sender(senders[0].account, record)], deadline)
 
 
 def sign(
@@ -768,15 +833,23 @@ def main() -> int:
     report = {"scenario": args.scenario, "passed": False}
     try:
         deadline = time.monotonic() + args.timeout
-        args.journal.mkdir(mode=0o700, parents=True, exist_ok=True)
-        chain_id, senders = open_wallets(args.wallets, args.journal)
-        with Rpc(args.rpc) as rpc:
+        with sender_ownership(args.wallets), Rpc(args.rpc) as rpc:
+            args.journal.mkdir(mode=0o700, parents=True, exist_ok=True)
+            chain_id, senders = open_wallets(args.wallets, args.journal)
             if int(rpc.call("eth_chainId", [], deadline), 16) != chain_id:
                 raise WorkloadError(
                     "RPC chain ID does not match the sender wallet file."
                 )
             report["chain_id"] = chain_id
-            if args.scenario == "demo":
+            is_demo = args.scenario == "demo"
+            reconcile_other_journals(
+                rpc,
+                args.wallets,
+                senders[:1] if is_demo else senders[1:],
+                deadline,
+                check_readiness=is_demo,
+            )
+            if is_demo:
                 gas_price = int(rpc.call("eth_gasPrice", [], deadline), 16)
                 report.update(
                     demo(rpc, senders[0], chain_id, gas_price, args.seed, deadline),

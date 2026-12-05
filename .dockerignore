@@ -6,6 +6,14 @@
 !crates/
 !vendor/
 !simulations/
+simulations/**
+!simulations/Dockerfile
+!simulations/requirements.txt
+!simulations/local-net
+!simulations/framework/
+!simulations/framework/*.py
+!simulations/workloads/
+!simulations/workloads/*.py
 
 **/target
 **/__pycache__

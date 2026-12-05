@@ -53,12 +53,12 @@ def pytest_addoption(parser: pytest.Parser) -> None:
     )
     options.addoption(
         "--sim-validator-image",
-        default="localhost/rustaxa-sim-validator:scenarios",
+        default="localhost/rustaxa-compose-validator:dev",
         help="Validator image tag.",
     )
     options.addoption(
         "--sim-tools-image",
-        default="localhost/rustaxa-sim-tools:scenarios",
+        default="localhost/rustaxa-compose-tools:dev",
         help="Simulation tools image tag.",
     )
     options.addoption(

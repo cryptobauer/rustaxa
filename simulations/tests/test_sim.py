@@ -1,8 +1,6 @@
 """Focused regression tests for the simulation commands."""
 
-import io
 import json
-import shutil
 import socket
 import subprocess
 import sys
@@ -10,336 +8,306 @@ import tempfile
 import unittest
 from argparse import Namespace
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager, redirect_stderr, redirect_stdout
+from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Thread
-from types import SimpleNamespace
-from typing import Any
-from unittest.mock import patch
+from typing import Any, cast
+from unittest.mock import MagicMock, Mock, patch
 
+import pytest
 from eth_account import Account
 from eth_account._utils.legacy_transactions import Transaction
 from web3 import Web3
 
-from simulations.framework import lifecycle as sim
+from simulations.framework import compose_project as sim
+from simulations.framework import compose_ready as ready
 from simulations.workloads import sim_workload as workload
 
 HERE = Path(__file__).resolve().parents[1]
 
 
-def replace_method(
-    test: unittest.TestCase, instance: sim.Simulation, name: str, method: object
+@pytest.mark.parametrize("collision", ["equal", "nested", "symlink"])
+def test_state_and_evidence_cannot_overlap(tmp_path: Path, collision: str) -> None:
+    state = tmp_path / "state"
+    options = Namespace(run_id="test", state_dir=state, profile="demo")
+    project = sim.Simulation(Namespace(**vars(options), artifacts=tmp_path / "reports"))
+    if collision == "equal":
+        artifacts = state
+    elif collision == "nested":
+        artifacts = project.state / "nested"
+    else:
+        artifacts = tmp_path / "alias"
+        artifacts.symlink_to(state)
+    with pytest.raises(sim.SimulationError, match="overlaps artifact path") as error:
+        sim.Simulation(Namespace(**vars(options), artifacts=artifacts))
+    assert str(project.state) in str(error.value)
+    assert not state.exists()
+
+
+@pytest.mark.parametrize(
+    "evidence_name",
+    [
+        "nodes.log",
+        "topology.json",
+        "topology.yaml",
+        "scenario-report.json",
+        "stress-1700000000000000000.json",
+        "receipt-0x" + "a" * 64 + ".json",
+    ],
+)
+def test_reset_checks_for_legacy_evidence(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, evidence_name: str
 ) -> None:
-    replacement = patch.object(instance, name, method)
-    replacement.start()
-    test.addCleanup(replacement.stop)
+    simulation = sim.Simulation(
+        Namespace(
+            run_id="test",
+            state_dir=tmp_path / "state",
+            artifacts=tmp_path / "evidence",
+            profile="demo",
+            reset=True,
+        )
+    )
+    data = simulation.run_state / "consensus-node-0/data"
+    data.mkdir(parents=True)
+    database = data / "ordinary.log"
+    database.write_bytes(b"database log")
+    legacy_report = simulation.state / "legacy-reports" / evidence_name
+    legacy_report.parent.mkdir()
+    legacy_report.write_bytes(b"legacy evidence")
+    compose = Mock()
+    monkeypatch.setattr(simulation, "compose", compose)
+    engine = Mock(return_value=subprocess.CompletedProcess([], 0, ""))
+    monkeypatch.setattr(sim, "execute", engine)
+    with pytest.raises(sim.SimulationError, match="Move the evidence") as error:
+        simulation.down()
+    assert str(legacy_report) in str(error.value)
+    compose.assert_not_called()
+    engine.assert_not_called()
+    assert database.read_bytes() == b"database log"
+    assert legacy_report.read_bytes() == b"legacy evidence"
+
+    simulation.artifacts.mkdir(parents=True)
+    recovered = simulation.artifacts / evidence_name
+    legacy_report.rename(recovered)
+    simulation.down()
+    compose.assert_called_once()
+    assert not simulation.state.exists()
+    assert recovered.read_bytes() == b"legacy evidence"
 
 
-class PathTests(unittest.TestCase):
-    def test_reset_preserves_legacy_evidence_with_a_different_artifact_root(
-        self,
-    ) -> None:
-        report = {
-            "nodes.log": b"collected node logs\n",
-            "topology.json": b'{"services":{}}\n',
-            "environment.json": b'{"chain_id":641}\n',
-            "status.json": b'{"nodes":{}}\n',
-            "resources.json": b'{"node_disk_kib":{}}\n',
-        }
-        for files, has_lock in (
-            (report, True),
-            ({"nodes.log": report["nodes.log"]}, False),
-            ({"stress-1700000000000000000.json": b"{}\n"}, False),
-            ({"receipt-0x" + "a" * 64 + ".json": b"{}\n"}, False),
-        ):
-            with (
-                self.subTest(files=sorted(files), has_lock=has_lock),
-                tempfile.TemporaryDirectory() as temporary,
-            ):
-                root = Path(temporary)
-                state_root = root / "state"
-                artifacts_root = root / "new-artifacts"
-                instance = sim.Simulation(
-                    Namespace(
-                        state_dir=state_root,
-                        artifacts=artifacts_root,
-                        run_id="legacy",
-                    )
-                )
-                state = instance.state
-                legacy_artifacts = state / "previous-output" / instance.project
-                legacy_artifacts.mkdir(parents=True)
-                node = state / "rpc-node-0"
-                originals = {
-                    instance.manifest: b'{"engine":"podman"}\n',
-                    instance.compose_file: b'{"services":{}}\n',
-                    node / "wallet.json": b'{"test-wallet":true}\n',
-                    node / "genesis.json": b'{"chain_id":641}\n',
-                    node / "config.toml": b'data_path = "/node/data"\n',
-                    node / "data/logs/Taraxa_00000.log": b"ordinary validator log\n",
-                    node / "data/db/db/LOG": b"ordinary database log\n",
-                    node / "data/db/state_db/000001.sst": b"database data\0\n",
-                }
-                if has_lock:
-                    originals[instance.lock_file] = b""
-                originals.update(
-                    {
-                        legacy_artifacts / name: contents
-                        for name, contents in files.items()
-                    }
-                )
-                for path, contents in originals.items():
-                    path.parent.mkdir(parents=True, exist_ok=True)
-                    path.write_bytes(contents)
-                before = sorted(root.rglob("*"))
-                argv = [
-                    "simulator",
-                    "--run-id",
-                    "legacy",
-                    "--state-dir",
-                    str(state_root),
-                    "--artifacts",
-                    str(artifacts_root),
-                    "down",
-                    "--reset",
-                ]
-                stderr = io.StringIO()
-                with (
-                    patch.object(sys, "argv", argv),
-                    patch.object(sim, "execute") as execute,
-                    redirect_stderr(stderr),
-                ):
-                    self.assertEqual(sim.main(), 1)
-                execute.assert_not_called()
-                self.assertIn(str(legacy_artifacts), stderr.getvalue())
-                self.assertIn(
-                    f"Move the evidence files outside {state}", stderr.getvalue()
-                )
-                self.assertIn("retrying down --reset", stderr.getvalue())
-                self.assertEqual(sorted(root.rglob("*")), before)
-                for path, contents in originals.items():
-                    self.assertEqual(path.read_bytes(), contents)
-
-                recovered = root / "recovered-evidence"
-                shutil.move(legacy_artifacts, recovered)
-                # An active container forces the normal Compose teardown path.
-                engine_results = [
-                    SimpleNamespace(stdout=value) for value in ("089abc\n", "", "")
-                ]
-                with (
-                    patch.object(sys, "argv", argv),
-                    patch.object(sim, "execute", side_effect=engine_results) as execute,
-                ):
-                    self.assertEqual(sim.main(), 0)
-                self.assertEqual(execute.call_args.args[0][0], "docker")
-                self.assertIn("down", execute.call_args.args[0])
-                self.assertFalse(state.exists())
-                self.assertEqual(
-                    {file.name: file.read_bytes() for file in recovered.iterdir()},
-                    files,
-                )
-
-    def test_rejects_overlaps_before_start_or_reset(self) -> None:
-        for overlap in ("equal", "nested", "symlink", "artifact_ancestor"):
-            for action in ("up", "down"):
-                with (
-                    self.subTest(overlap=overlap, action=action),
-                    tempfile.TemporaryDirectory() as temporary,
-                ):
-                    root = Path(temporary)
-                    state_root = root / "state"
-                    artifacts_root = root / "evidence"
-                    args = Namespace(
-                        state_dir=state_root,
-                        artifacts=artifacts_root,
-                        run_id="paths",
-                    )
-                    instance = sim.Simulation(args)
-                    if overlap == "equal":
-                        artifacts_root = state_root
-                    elif overlap == "nested":
-                        artifacts_root = instance.state / "evidence"
-                    else:
-                        artifacts_root.mkdir()
-                        target = instance.state if overlap == "symlink" else state_root
-                        instance.artifacts.symlink_to(target, target_is_directory=True)
-                    if action == "down":
-                        instance.state.mkdir(parents=True)
-                        instance.manifest.write_text("{}")
-                    before = sorted(root.rglob("*"))
-                    stderr = io.StringIO()
-                    argv = [
-                        "simulator",
-                        "--run-id",
-                        "paths",
-                        "--state-dir",
-                        str(state_root),
-                        "--artifacts",
-                        str(artifacts_root),
-                        action,
-                    ]
-                    if action == "down":
-                        argv.append("--reset")
-                    with (
-                        patch.object(sys, "argv", argv),
-                        patch.object(sim, "execute") as execute,
-                        redirect_stderr(stderr),
-                    ):
-                        self.assertEqual(sim.main(), 1)
-                    execute.assert_not_called()
-                    artifacts = (artifacts_root / instance.project).resolve()
-                    self.assertIn(
-                        f"State path {instance.state} overlaps artifact path {artifacts}",
-                        stderr.getvalue(),
-                    )
-                    self.assertEqual(sorted(root.rglob("*")), before)
-
-    def test_disjoint_collected_evidence_survives_reset(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            args = Namespace(
-                state_dir=root / "state",
-                artifacts=root / "evidence",
-                run_id="paths",
-                action="collect",
-                reset=True,
-            )
-            instance = sim.Simulation(args)
-            instance.state.mkdir(parents=True)
-            metadata = dict.fromkeys(
-                (
-                    "launcher_revision",
-                    "images",
-                    "chain_id",
-                    "genesis_sha256",
-                    "profile",
-                    "nodes",
-                )
-            )
-            instance.manifest.write_text(json.dumps(metadata | {"engine": "docker"}))
-            instance.compose_file.write_text("{}")
-            replace_method(
-                self,
-                instance,
-                "compose",
-                lambda *a, **kw: SimpleNamespace(stdout="node log"),
-            )
-            replace_method(
-                self, instance, "command", lambda *a, **kw: SimpleNamespace(stdout="")
-            )
-            for method in ("engine_info", "status", "resource_sample"):
-                replace_method(self, instance, method, dict)
-            with redirect_stdout(io.StringIO()):
-                self.assertEqual(instance.main(), 0)
-            evidence = {
-                path.name: path.read_bytes() for path in instance.artifacts.iterdir()
+@pytest.mark.parametrize(
+    "result", ["wrong_chain", "deadline", "healthy", "revalidated", "init_failed"]
+)
+def test_final_readiness_snapshot(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, result: str
+) -> None:
+    evidence = tmp_path / "evidence"
+    state = tmp_path / "state"
+    (state / "inputs").mkdir(parents=True)
+    evidence.mkdir()
+    (tmp_path / ".init-success").write_text("a" * 32 + "\n")
+    names = ["consensus-node-0", sim.RPC_NODE]
+    (state / "run.json").write_text(
+        json.dumps(
+            {
+                "nodes": names,
+                "chain_id": 641,
+                "genesis_sha256": "example",
             }
-            self.assertEqual(evidence["nodes.log"], b"node log")
-            args.action = "down"
-            self.assertEqual(instance.main(), 0)
-            self.assertFalse(instance.state.exists())
-            for name, contents in evidence.items():
-                self.assertEqual((instance.artifacts / name).read_bytes(), contents)
+        )
+    )
+    receipt_checks = 0
+    now = 100.0
+    transfer = {"transaction_hash": "0x" + "a" * 64}
+
+    def call(url: str, method: str, *, timeout: float) -> str:
+        nonlocal now
+        if method == "eth_chainId":
+            return "0x1" if receipt_checks and result == "wrong_chain" else hex(641)
+        assert method == "eth_blockNumber"
+        if receipt_checks and result == "deadline" and sim.RPC_NODE in url:
+            now += timeout
+        return hex(1 + receipt_checks)
+
+    def verify(*_: object) -> None:
+        nonlocal receipt_checks, now
+        receipt_checks += 1
+        now = 101.5
+        if result == "revalidated" and receipt_checks == 1:
+            (tmp_path / ".init-success").write_text("b" * 32 + "\n")
+        if result == "init_failed":
+            (tmp_path / ".init-success").unlink()
+
+    rpc = MagicMock()
+    rpc.__enter__.return_value.call.return_value = "0x1"
+    monkeypatch.setattr(ready, "call", call)
+    monkeypatch.setattr(ready, "verify_receipt", verify)
+    monkeypatch.setattr(ready.time, "monotonic", lambda: now)
+    monkeypatch.setattr(ready, "Rpc", lambda _: rpc)
+    monkeypatch.setattr(ready, "open_wallets", lambda *_: (641, [object()]))
+    monkeypatch.setattr(ready, "payment", lambda *_: transfer)
+    monkeypatch.setenv("RUSTAXA_TIMEOUT", "2")
+    if result in {"healthy", "revalidated"}:
+        assert ready.main(state, evidence) == 0
+        report = json.loads((evidence / "readiness.json").read_text())
+        expected_height = 3 if result == "revalidated" else 2
+        assert report["health"] == {
+            name: {"healthy": True, "height": expected_height} for name in names
+        }
+        marker = "b" if result == "revalidated" else "a"
+        assert (tmp_path / ".ready-success").read_text() == marker * 32 + "\n"
+    else:
+        diagnostic = {
+            "wrong_chain": "wrong chain",
+            "deadline": "Deadline reached",
+            "init_failed": "initialization did not succeed",
+        }[result]
+        assert ready.main(state, evidence) == 1
+        assert diagnostic in (evidence / "readiness-error.txt").read_text()
+        assert not (evidence / "readiness.json").exists()
+        assert not (tmp_path / ".ready-success").exists()
 
 
-class ReadinessTests(unittest.TestCase):
-    def test_final_health_failure_and_deadline_on_up_and_restart(self) -> None:
-        for action in ("up", "restart"):
-            for final_probe in ("unhealthy", "expired", "healthy"):
-                with self.subTest(action=action, probe=final_probe):
-                    self.check_final_health(action, final_probe)
+@pytest.mark.parametrize("field", ["transactionHash", "blockNumber"])
+def test_receipt_must_confirm_the_readiness_transaction(
+    monkeypatch: pytest.MonkeyPatch,
+    field: str,
+) -> None:
+    receipt = {
+        "status": "0x1",
+        "transactionHash": "hash",
+        "blockHash": "block",
+        "blockNumber": "0x1",
+    }
+    receipt[field] = "different" if field == "transactionHash" else "0x2"
+    call = Mock(side_effect=[receipt, {"hash": "block"}])
+    monkeypatch.setattr(ready, "call", call)
+    with pytest.raises(sim.SimulationError, match="has not confirmed"):
+        ready.verify_receipt(
+            {"observer": "http://observer"},
+            {"transaction_hash": "hash", "block_hash": "block", "block_number": 1},
+            ready.time.monotonic() + 2,
+        )
 
-    def check_final_health(self, action: str, final_probe: str) -> None:
-        with tempfile.TemporaryDirectory() as root:
-            path = Path(root)
-            args = Namespace(
-                state_dir=path / "state",
-                artifacts=path / "evidence",
-                run_id="regression",
-                action=action,
-                node="rpc-node-0",
-                timeout=2,
-            )
-            instance = sim.Simulation(args)
-            instance.state.mkdir(parents=True)
-            instance.manifest.touch()
-            instance.metadata["nodes"] = [args.node]
-            for method in ("load", "check_state", "engine_info"):
-                replace_method(self, instance, method, lambda: None)
-            replace_method(
-                self,
-                instance,
-                "compose",
-                lambda *a, **kw: SimpleNamespace(stdout="node diagnostics"),
-            )
-            transfer = {"transaction_hash": "0x123"}
-            replace_method(
-                self,
-                instance,
-                "workload",
-                lambda *a, **kw: SimpleNamespace(
-                    stdout=json.dumps(transfer),
-                    returncode=0,
-                ),
-            )
-            clock = [0]
-            deadlines = []
 
-            def snapshot(deadline: float) -> dict[str, object]:
-                self.assertEqual(deadline, 2)
-                deadlines.append(deadline)
-                if len(deadlines) > 1 and final_probe == "expired":
-                    clock[0] = 3
-                healthy = len(deadlines) == 1 or final_probe != "unhealthy"
+def test_wait_keeps_the_previous_error_when_the_final_probe_expires(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    simulation = sim.Simulation(
+        Namespace(
+            run_id="test",
+            state_dir=tmp_path / "state",
+            artifacts=tmp_path / "evidence",
+            profile="demo",
+        )
+    )
+    now = 0.0
+
+    def sleep(seconds: float) -> None:
+        nonlocal now
+        now += seconds
+
+    def probe() -> None:
+        nonlocal now
+        if now == 0:
+            raise sim.SimulationError("The returning validator has no receipt")
+        now = 1.0
+        raise subprocess.TimeoutExpired(["docker", "compose", "port"], 0.5)
+
+    monkeypatch.setattr(sim.time, "monotonic", lambda: now)
+    monkeypatch.setattr(sim.time, "sleep", sleep)
+    with pytest.raises(
+        sim.SimulationError, match="The returning validator has no receipt"
+    ):
+        simulation.wait("Receipt agreement failed", probe, 1.0)
+
+
+def test_reset_retains_state_if_engine_left_containers(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    project = sim.Simulation(
+        Namespace(
+            run_id="test",
+            state_dir=tmp_path / "state",
+            artifacts=tmp_path / "evidence",
+            profile="demo",
+            reset=True,
+        )
+    )
+    project.state.mkdir(parents=True)
+    monkeypatch.setattr(project, "compose", Mock())
+    monkeypatch.setattr(
+        sim,
+        "execute",
+        Mock(
+            side_effect=[
+                subprocess.CompletedProcess([], 0, "container-id"),
+                subprocess.CompletedProcess([], 0, ""),
+            ]
+        ),
+    )
+    with pytest.raises(sim.SimulationError, match="State retained"):
+        project.down()
+    assert project.state.is_dir()
+
+
+@pytest.mark.parametrize("fault", ["before_request", "after_accept"])
+def test_readiness_replays_only_the_recorded_payment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fault: str
+) -> None:
+    record = tmp_path / "readiness-payment.json"
+    sender = workload.Sender(Account.create(), tmp_path / "workload.json")
+    submissions: list[str | None] = []
+    accepted = None
+    now = 100.0
+
+    def sleep(seconds: float) -> None:
+        nonlocal now
+        now += seconds
+
+    def call(method: str, args: list[str], end: float) -> str | dict[str, str] | None:
+        nonlocal accepted
+        assert now < end
+        if method == "eth_getTransactionReceipt":
+            if accepted:
                 return {
-                    "nodes": {
-                        args.node: {"healthy": healthy, "error": "node unavailable"}
-                    },
-                    "sample": len(deadlines),
+                    "transactionHash": accepted,
+                    "blockNumber": "0x1",
+                    "blockHash": "block",
+                    "status": "0x1",
                 }
+            return None
+        if method == "eth_gasPrice":
+            return "0x1"
+        if method == "eth_getBalance":
+            return hex(0 if args[1] == "latest" else workload.TRANSFER_VALUE)
+        assert method == "eth_sendRawTransaction"
+        assert record.exists()
+        if fault == "before_request" and not submissions:
+            submissions.append(None)
+            raise KeyboardInterrupt
+        submissions.append(args[0])
+        accepted = Web3.keccak(hexstr=args[0]).hex()
+        if fault == "after_accept":
+            raise KeyboardInterrupt
+        return accepted
 
-            replace_method(self, instance, "status", snapshot)
-            replace_method(
-                self,
-                instance,
-                "check_receipt",
-                lambda _, deadline: self.assertEqual(deadline, 2),
-            )
-            stdout, stderr = io.StringIO(), io.StringIO()
-            with (
-                patch.object(sim, "Simulation", return_value=instance),
-                patch.object(
-                    sys,
-                    "argv",
-                    ["simulator", "--run-id", "regression", action]
-                    + ([args.node] if action == "restart" else []),
-                ),
-                patch.object(sim.time, "monotonic", lambda: clock[0]),
-                patch.object(
-                    sim.time,
-                    "sleep",
-                    lambda delay: clock.__setitem__(0, clock[0] + delay),
-                ),
-                redirect_stdout(stdout),
-                redirect_stderr(stderr),
-            ):
-                result = sim.main()
-            if final_probe == "healthy":
-                self.assertEqual(result, 0)
-                self.assertEqual(json.loads(stdout.getvalue())["sample"], 2)
-                self.assertEqual(len(deadlines), 2)
-            else:
-                self.assertEqual(result, 1)
-                self.assertEqual(stdout.getvalue(), "")
-                diagnostic = (instance.artifacts / "readiness-error.txt").read_text()
-                self.assertIn("Final RPC readiness failed", diagnostic)
-                self.assertIn(
-                    "node unavailable"
-                    if final_probe == "unhealthy"
-                    else "Deadline reached",
-                    diagnostic,
-                )
+    def nonce(*_: object) -> None:
+        sender.nonce = 3
+
+    rpc = cast(workload.Rpc, Mock(call=call))
+    monkeypatch.setattr(ready, "init_nonces", nonce)
+    monkeypatch.setattr(ready.time, "monotonic", lambda: now)
+    monkeypatch.setattr(ready.time, "sleep", sleep)
+    with pytest.raises(KeyboardInterrupt):
+        ready.payment(rpc, sender, 641, record, 102)
+    recorded = json.loads(record.read_text())
+    assert recorded["nonce"] == 3
+    result = ready.payment(rpc, sender, 641, record, 102)
+    assert result["transaction_hash"] == recorded["hash"] == accepted
+    assert len([raw for raw in submissions if raw]) == 1
 
 
 @contextmanager

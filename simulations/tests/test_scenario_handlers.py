@@ -13,7 +13,7 @@ from typing import Any, TypeVar
 import pytest
 
 from simulations.framework import scenario_handlers as handlers
-from simulations.framework.lifecycle import RPC_NODE, Simulation, SimulationError
+from simulations.framework.compose_project import RPC_NODE, Simulation, SimulationError
 
 NODE = "consensus-node-0"
 CONTAINER = "validator-container"
@@ -43,6 +43,7 @@ def transfer_report(height: int) -> dict[str, Any]:
 class Network(Simulation):
     def __init__(self, state: Path) -> None:
         self.state = state
+        self.run_state = state
         self.args = argparse.Namespace(timeout=2)
         self.project = "test-project"
         self.metadata = {
@@ -65,7 +66,7 @@ class Network(Simulation):
     def endpoint(self, node: str, deadline: float | None = None) -> str:
         return RPC_URL if node == RPC_NODE else VALIDATOR_URL
 
-    def command(self, *args: str, **options: Any) -> subprocess.CompletedProcess[str]:
+    def compose(self, *args: str, **options: Any) -> subprocess.CompletedProcess[str]:
         self.commands.append(args)
         if args[0] == "ps":
             assert f"label=com.docker.compose.project={self.project}" in args
@@ -80,13 +81,13 @@ class Network(Simulation):
                     "FinishedAt": self.finished,
                 }
             )
-        elif args == ("stop", CONTAINER):
+        elif args == ("stop", NODE):
             if not self.refuse_stop:
                 self.offline_height = self.height
                 self.status_name = "exited"
                 self.finished = "stopped-for-restart"
             output = ""
-        elif args == ("start", CONTAINER):
+        elif args == ("start", NODE):
             self.status_name = "running"
             self.started = "second-start"
             self.restarted = True
@@ -259,13 +260,18 @@ def test_restart_proves_all_three_windows_and_validator_agreement(
         return transfer_report(network.height)
 
     monkeypatch.setattr(handlers, "run_transfer_scenario", transfer)
+    monkeypatch.setattr(
+        handlers,
+        "execute",
+        lambda args, **options: network.compose(*args[1:], **options),
+    )
     monkeypatch.setattr(handlers, "call", network.rpc_call)
     result = handlers.run_restart_under_load(
         network, {"rates_tps": [2], "offline_seconds": 0.12}, {}
     )
     assert network.restarted
-    assert ("stop", CONTAINER) in network.commands
-    assert ("start", CONTAINER) in network.commands
+    assert ("stop", NODE) in network.commands
+    assert ("start", NODE) in network.commands
     if failure is None:
         assert result["passed"] is True
         assert list(result["receipts"]) == ["before", "during", "after"]
