@@ -161,8 +161,8 @@ def test_soak_rss_limit_uses_peaks_even_after_samples_are_evicted() -> None:
 def test_payment_demo_rejects_inconsistent_rpc_data(
     monkeypatch: pytest.MonkeyPatch, transactions: list[str], value: str
 ) -> None:
-    sim = Mock(spec=Simulation)
-    sim.args = Mock(timeout=10)
+    simulation = Mock(spec=Simulation)
+    simulation.args = Mock(timeout=10)
     receipt = {
         "transaction_hash": "payment",
         "block_hash": "block",
@@ -181,4 +181,4 @@ def test_payment_demo_rejects_inconsistent_rpc_data(
     block = {"hash": "block", "number": "0x7", "transactions": transactions}
     monkeypatch.setattr(scenario_run, "call", Mock(side_effect=[transaction, block]))
     with pytest.raises(SimulationError, match="Payment details disagree"):
-        scenario_run._payment_inclusion(sim, receipt)
+        scenario_run._payment_inclusion(simulation, receipt)

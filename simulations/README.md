@@ -80,7 +80,7 @@ export PODMAN_COMPOSE_IN_POD=false
 ```
 
 For the dashboard's named volumes, use the default rootless UID mapping.
-For pytest, `check-sim`, or manual bind mounts owned by the invoking user,
+For pytest, `check-simulation`, or manual bind mounts owned by the invoking user,
 set `PODMAN_USERNS=keep-id` in that shell. These are host settings. The
 commands in this guide all use the Docker CLI. Use the init and readiness job
 exit codes below to check startup from an automated caller.
@@ -143,7 +143,9 @@ remains unreachable for more than three seconds during normal operation.
 An intentional project stop does not count as an upstream failure.
 
 Use the workload service for standalone measurements. It exits nonzero when
-a threshold fails and emits its JSON report on standard output.
+a threshold fails and emits its JSON report on standard output. Rebuild the
+tools image after updating the checkout so the image has the current workload
+module.
 
 ```sh
 docker compose -p rustaxa-integration -f simulations/compose.yaml \
@@ -164,7 +166,7 @@ retain state and evidence with a direct Compose resume command. Successful
 runs remove their disposable state and retain evidence.
 
 ```sh
-python3 simulations/check-sim --profile integration --build
+python3 simulations/check-simulation --profile integration --build
 ```
 
 Use `--profile demo` for the small network. Record Docker engine and Compose
@@ -183,31 +185,34 @@ integration topology. Collection works without a container engine.
 python3 -m pip install -r simulations/requirements-dev.txt
 docker compose -p rustaxa-scenario-build -f simulations/compose.yaml \
   -f simulations/compose.integration.yaml build
-just sim-list
+just simulation-list
 python3 -m pytest simulations/scenario_suite.py -m load -k steady
 python3 -m pytest 'simulations/scenario_suite.py::test_scenario[recovery/validator-restart]'
-just sim-integration
-just sim-case recovery/validator-restart
-just sim 'steady and not soak'
-just sim-load
-just sim-stress
+just simulation-integration
+just simulation-case recovery/validator-restart
+just simulation 'steady and not soak'
+just simulation-load
+just simulation-stress
 ```
 
 Device and container runtime versions belong in the qualification report.
 Ordinary pytest discovery runs the framework tests and skips this explicit
 scenario file. Collection and definition validation work offline. An empty selection returns
 pytest exit code 5. Category recipes run every item in their category,
-including the opt-in soak when explicitly selecting `sim-load`. Use
-`sim-integration` for the demo, restart, and short steady workload.
+including the opt-in soak when explicitly selecting `simulation-load`. Use
+`simulation-integration` for the demo, restart, and short steady workload.
 
 For each selected item, pytest starts an isolated network and writes
 `scenario-report.json` in the project's artifact directory. It collects
 evidence before removing disposable state. A failed case retains its database,
 genesis, and wallet files. Use the report's `state_path` and `resume_command`
 to continue that run. Evidence and state must use disjoint locations.
+The default state root is `~/.local/state/rustaxa/simulation`, or
+`$XDG_STATE_HOME/rustaxa/simulation` when set. To use another state root,
+pass `--simulation-state-dir` to pytest or `--state-dir` to `check-simulation`.
 
-Use `--sim-set NAME=JSON` to override a selected scenario parameter and
-`--sim-set expect.NAME=JSON` to override a threshold. Supply a separate
+Use `--simulation-set NAME=JSON` to override a selected scenario parameter and
+`--simulation-set expect.NAME=JSON` to override a threshold. Supply a separate
 option for each value. The report records the source digest and overrides.
 Use a shorter window to check soak mechanics, and report its duration when
 comparing results.
@@ -220,7 +225,7 @@ comparing results.
 | `load/two-sender-transfers` | Two funded accounts submit at a combined two transfers per second for a 20-second measurement. The report checks finalization, rejection, and backlog after drain. |
 | `recovery/rpc-node-outage` | A validator accepts a transfer while the RPC node is stopped. After restart, all nodes agree on the receipt and its block. |
 
-Run one case with `just sim-case demo/payment-inclusion`. Substitute another scenario ID to select it.
+Run one case with `just simulation-case demo/payment-inclusion`. Substitute another scenario ID to select it.
 
 ### Add a parameter-only scenario
 
@@ -235,7 +240,7 @@ python3 -m pytest 'simulations/scenario_suite.py::test_scenario[load/steady-thre
 ```
 
 The new file is automatically selected by `-m load` and
-`just sim steady-three-tps`. It needs no Python registry entry or just recipe.
+`just simulation steady-three-tps`. It needs no Python registry entry or just recipe.
 
 Latency percentiles in catalog transfer reports use fixed-size buckets. The
 reported percentile is the largest observation in its bucket. Its rounding
@@ -270,8 +275,8 @@ is checked separately.
 ### Measure a sustained rate and repeated bursts
 
 ```sh
-just sim-case load/sustained-transfer-capacity
-just sim-case stress/repeated-burst-recovery
+just simulation-case load/sustained-transfer-capacity
+just simulation-case stress/repeated-burst-recovery
 ```
 
 The sustained case offers 8 TPS with a 12-second warmup and a 45-second

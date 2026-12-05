@@ -331,8 +331,8 @@ def test_overrides_preserve_catalog_definition() -> None:
     ("settings", "message"),
     [
         (["workers"], "expected NAME=JSON"),
-        (["workers=two"], "invalid JSON for --sim-set workers"),
-        (["workers=2", "workers=4"], "duplicate --sim-set for workers"),
+        (["workers=two"], "invalid JSON for --simulation-set workers"),
+        (["workers=2", "workers=4"], "duplicate --simulation-set for workers"),
         (["rates_tps=[1, 2]"], "one rates_tps entry"),
         (["expect.max_p95_seconds=1e309"], "max_p95_seconds"),
         (["typo=1"], "unknown parameter fields"),
@@ -389,7 +389,15 @@ def collect(*args: str) -> subprocess.CompletedProcess[str]:
             ],
         ),
         (
-            [SUITE, "-m", "load", "-k", "steady", "--sim-set", "measure_seconds=0.5"],
+            [
+                SUITE,
+                "-m",
+                "load",
+                "-k",
+                "steady",
+                "--simulation-set",
+                "measure_seconds=0.5",
+            ],
             ["load/steady-transfers"],
         ),
         (
@@ -418,6 +426,6 @@ def test_pytest_ordinary_discovery_omits_scenarios() -> None:
 
 
 def test_pytest_invalid_override_fails_collection() -> None:
-    result = collect(SUITE, "-k", "steady", "--sim-set", "workers=false")
+    result = collect(SUITE, "-k", "steady", "--simulation-set", "workers=false")
     assert result.returncode == pytest.ExitCode.USAGE_ERROR
     assert "load/steady-transfers: workers must be an integer" in result.stderr

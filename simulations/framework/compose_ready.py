@@ -29,7 +29,7 @@ from simulations.framework.compose_project import (
     remaining,
     write_json,
 )
-from simulations.workloads.sim_workload import (
+from simulations.workloads.simulation_workload import (
     POLL_SECONDS,
     TRANSFER_VALUE,
     Rpc,

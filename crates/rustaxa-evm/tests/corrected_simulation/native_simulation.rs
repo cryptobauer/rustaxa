@@ -99,10 +99,10 @@ fn actual_nested_native_hard_error_stops_call_create_and_estimate_mapper() {
             let code = native_parent(20_000, &malformed(), create);
             reader.add_account(PARENT, 0, Some(code.clone()));
             let before = reader.accounts.clone();
-            let sim = CorrectedSimulation::new(&reader, binding(&reader, STAGE)).unwrap();
+            let simulation = CorrectedSimulation::new(&reader, binding(&reader, STAGE)).unwrap();
             let request = tx(create, if create { code } else { vec![] });
             let sequences = Arc::new(Mutex::new(Vec::new()));
-            let error = sim
+            let error = simulation
                 .with_native(
                     &External,
                     &External,
@@ -121,7 +121,7 @@ fn actual_nested_native_hard_error_stops_call_create_and_estimate_mapper() {
             ));
             assert_eq!(*sequences.lock().unwrap(), vec![0]);
             let factories = Cell::new(0);
-            let error = sim
+            let error = simulation
                 .estimate_with_native(
                     &External,
                     &External,
@@ -164,10 +164,10 @@ fn actual_native_estimate_probes_and_retry_use_fresh_sequence_and_state() {
         code.extend_from_slice(&[0x57, 0, 0x5b, 0x60, 0, 0x60, 0, 0xfd]);
         reader.add_account(PARENT, 0, Some(code));
         let before = reader.accounts.clone();
-        let sim = CorrectedSimulation::new(&reader, binding(&reader, STAGE)).unwrap();
+        let simulation = CorrectedSimulation::new(&reader, binding(&reader, STAGE)).unwrap();
         let sequences = Arc::new(Mutex::new(Vec::new()));
         let factories = Cell::new(0);
-        let estimate = sim
+        let estimate = simulation
             .estimate_with_native(
                 &External,
                 &External,
@@ -206,7 +206,7 @@ fn actual_native_estimate_probes_and_retry_use_fresh_sequence_and_state() {
         );
         let failed = tx(false, vec![1]);
         let prepares_before_failure = sequences.lock().unwrap().len();
-        let failed = sim
+        let failed = simulation
             .with_native(
                 &External,
                 &External,
@@ -220,7 +220,7 @@ fn actual_native_estimate_probes_and_retry_use_fresh_sequence_and_state() {
             executed(failed.execution).status,
             CodeExecutionStatus::Failure(CodeExecutionError::Revert)
         );
-        let first = sim
+        let first = simulation
             .with_native(
                 &External,
                 &External,
@@ -229,7 +229,7 @@ fn actual_native_estimate_probes_and_retry_use_fresh_sequence_and_state() {
                 &tx(false, vec![]),
             )
             .unwrap();
-        let second = sim
+        let second = simulation
             .with_native(
                 &External,
                 &External,

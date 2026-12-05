@@ -11,9 +11,9 @@ from pathlib import Path
 from unittest.mock import patch
 
 
-class CheckSimTest(unittest.TestCase):
+class CheckSimulationTest(unittest.TestCase):
     def setUp(self) -> None:
-        script = Path(__file__).parents[1] / "check-sim"
+        script = Path(__file__).parents[1] / "check-simulation"
         self.main = runpy.run_path(str(script))["main"]
         self.script = self.main.__globals__
         self.project = self.script["Project"]
@@ -128,7 +128,7 @@ class CheckSimTest(unittest.TestCase):
                     sys,
                     "argv",
                     [
-                        "check-sim",
+                        "check-simulation",
                         "--state-dir",
                         str(state),
                         "--artifacts",
@@ -151,7 +151,7 @@ class CheckSimTest(unittest.TestCase):
             state = root / "state"
             evidence = root / "evidence"
             args = [
-                "check-sim",
+                "check-simulation",
                 "--state-dir",
                 str(state),
                 "--artifacts",
@@ -197,7 +197,7 @@ class CheckSimTest(unittest.TestCase):
             other.mkdir(parents=True)
             (other / "keep").write_text("keep")
             args = [
-                "check-sim",
+                "check-simulation",
                 "--profile",
                 "demo",
                 "--state-dir",

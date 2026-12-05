@@ -10,7 +10,7 @@ from typing import Any
 import requests
 
 from simulations.framework.compose_dashboard import PAYMENT_RECIPIENT
-from simulations.workloads.sim_workload import (
+from simulations.workloads.simulation_workload import (
     POLL_SECONDS,
     RPC_SECONDS,
     TRANSFER_VALUE,

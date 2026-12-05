@@ -20,8 +20,8 @@ from simulations.framework import compose_dashboard as dashboard
 from simulations.framework import compose_ready as ready
 from simulations.framework.compose_node import INIT_SUCCESS_FILE, READY_SUCCESS_FILE
 from simulations.tests.test_sender_ownership import prepare
-from simulations.tests.test_sim import rpc_server
-from simulations.workloads.sim_workload import (
+from simulations.tests.test_simulation import rpc_server
+from simulations.workloads.simulation_workload import (
     TRANSFER_VALUE,
     WorkloadError,
     sender_ownership,
@@ -225,7 +225,7 @@ def test_readiness_contender_leaves_saved_success_untouched(
 ) -> None:
     hold = """
 import sys
-from simulations.workloads.sim_workload import sender_ownership
+from simulations.workloads.simulation_workload import sender_ownership
 with sender_ownership(sys.argv[1]):
     print('locked', flush=True)
     sys.stdin.readline()

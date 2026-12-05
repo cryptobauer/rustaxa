@@ -28,13 +28,13 @@ if TYPE_CHECKING:
     from simulations.framework.catalog import Scenario
 
 
-def _resume(sim: Simulation) -> str:
+def _resume(simulation: Simulation) -> str:
     command = [
         "env",
-        *(f"{key}={value}" for key, value in sim.compose_settings().items()),
+        *(f"{key}={value}" for key, value in simulation.compose_settings().items()),
         "docker",
         "compose",
-        *sim.compose_options,
+        *simulation.compose_options,
     ]
 
     def check_job(name: str) -> str:
@@ -45,14 +45,14 @@ def _resume(sim: Simulation) -> str:
                 "-a",
                 "-q",
                 "--filter",
-                f"label=com.docker.compose.project={sim.project}",
+                f"label=com.docker.compose.project={simulation.project}",
                 "--filter",
                 f"label=com.docker.compose.service={name}",
             ]
         )
         return f'test "$(docker wait "$({find})")" = 0'
 
-    nodes = node_names(5 if sim.args.profile == "integration" else 1, 1)
+    nodes = node_names(5 if simulation.args.profile == "integration" else 1, 1)
     return " &&\n".join(
         [
             shlex.join([*command, "up", "-d", "--no-build", "init"]),
@@ -66,18 +66,20 @@ def _resume(sim: Simulation) -> str:
 
 
 def _verify_receipt(
-    sim: Simulation, transaction: dict[str, Any], deadline: float
+    simulation: Simulation, transaction: dict[str, Any], deadline: float
 ) -> None:
-    sim.wait(
+    simulation.wait(
         "Finalized receipt agreement failed",
-        lambda: sim.check_receipt(transaction, deadline),
+        lambda: simulation.check_receipt(transaction, deadline),
         deadline,
     )
 
 
-def _payment_inclusion(sim: Simulation, original: dict[str, Any]) -> dict[str, Any]:
-    deadline = time.monotonic() + sim.args.timeout
-    url = sim.endpoint(RPC_NODE, deadline)
+def _payment_inclusion(
+    simulation: Simulation, original: dict[str, Any]
+) -> dict[str, Any]:
+    deadline = time.monotonic() + simulation.args.timeout
+    url = simulation.endpoint(RPC_NODE, deadline)
     tx_hash = original["transaction_hash"]
     transfer = call(
         url, "eth_getTransactionByHash", tx_hash, timeout=remaining(deadline, 2)
@@ -116,18 +118,20 @@ def _payment_inclusion(sim: Simulation, original: dict[str, Any]) -> dict[str, A
 
 
 def _behavior(
-    sim: Simulation, scenario: Scenario, initial: dict[str, Any]
+    simulation: Simulation, scenario: Scenario, initial: dict[str, Any]
 ) -> dict[str, Any]:
     original = initial["readiness_transfer"]
     if scenario.driver == "payment-inclusion":
-        return _payment_inclusion(sim, original)
+        return _payment_inclusion(simulation, original)
 
     if scenario.driver == "demo":
-        sim.compose("stop", timeout=sim.args.timeout)
-        resumed = sim.up()
+        simulation.compose("stop", timeout=simulation.args.timeout)
+        resumed = simulation.up()
         if resumed["genesis_sha256"] != initial["genesis_sha256"]:
             raise SimulationError("Genesis changed during resume")
-        _verify_receipt(sim, original, time.monotonic() + sim.args.timeout)
+        _verify_receipt(
+            simulation, original, time.monotonic() + simulation.args.timeout
+        )
         return {"passed": True, "original_receipt": original, "resumed": resumed}
 
     submission_node = RPC_NODE
@@ -136,12 +140,12 @@ def _behavior(
         submission_node = "consensus-node-0"
     else:
         node = scenario.parameters.get("node", "consensus-node-0")
-        if node == RPC_NODE or node not in sim.nodes:
+        if node == RPC_NODE or node not in simulation.nodes:
             raise SimulationError(f"Select a validator in the run, got {node}")
-    sim.compose("stop", node, timeout=sim.args.timeout)
+    simulation.compose("stop", node, timeout=simulation.args.timeout)
     time.sleep(scenario.parameters.get("offline_seconds", 0))
-    budget = sim.args.timeout
-    result = sim.workload(
+    budget = simulation.args.timeout
+    result = simulation.workload(
         ["demo"], max(0.1, budget - 1), outer_timeout=budget, rpc_node=submission_node
     )
     if result.returncode or not result.stdout:
@@ -149,11 +153,11 @@ def _behavior(
             f"Transfer via {submission_node} failed while {node} was offline"
         )
     offline_receipt = json.loads(result.stdout)
-    sim.compose("start", node, timeout=sim.args.timeout)
-    resumed = sim.ready()
-    deadline = time.monotonic() + sim.args.timeout
-    _verify_receipt(sim, original, deadline)
-    _verify_receipt(sim, offline_receipt, deadline)
+    simulation.compose("start", node, timeout=simulation.args.timeout)
+    resumed = simulation.ready()
+    deadline = time.monotonic() + simulation.args.timeout
+    _verify_receipt(simulation, original, deadline)
+    _verify_receipt(simulation, offline_receipt, deadline)
     return {
         "passed": True,
         ("rpc_node" if node == RPC_NODE else "validator"): node,
@@ -164,7 +168,7 @@ def _behavior(
     }
 
 
-def _traffic(sim: Simulation, scenario: Scenario) -> dict[str, Any]:
+def _traffic(simulation: Simulation, scenario: Scenario) -> dict[str, Any]:
     if scenario.driver in {"mixed-rpc", "restart-under-load"}:
         from simulations.framework.scenario_handlers import (
             run_mixed_rpc,
@@ -174,7 +178,7 @@ def _traffic(sim: Simulation, scenario: Scenario) -> dict[str, Any]:
         run = (
             run_mixed_rpc if scenario.driver == "mixed-rpc" else run_restart_under_load
         )
-        return run(sim, scenario.parameters, scenario.expect)
+        return run(simulation, scenario.parameters, scenario.expect)
 
     from simulations.workloads.transfer_scenarios import run_transfer_scenario
 
@@ -194,44 +198,44 @@ def _traffic(sim: Simulation, scenario: Scenario) -> dict[str, Any]:
                 "block_number": int(receipt["blockNumber"], 16),
             }
 
-    journal = sim.run_state / "workload"
+    journal = simulation.run_state / "workload"
     journal.mkdir(mode=0o700, exist_ok=True)
     report = run_transfer_scenario(
-        sim.endpoint(RPC_NODE),
-        sim.run_state / "inputs/senders.json",
+        simulation.endpoint(RPC_NODE),
+        simulation.run_state / "inputs/senders.json",
         journal,
         scenario.parameters,
         scenario.expect,
         on_receipt=remember,
     )
     report["receipt_agreement"] = list(samples.values())
-    deadline = time.monotonic() + sim.args.timeout
+    deadline = time.monotonic() + simulation.args.timeout
     if report["passed"] and not samples:
         report["failures"] = [*report.get("failures", []), "no_successful_receipts"]
         report["passed"] = False
     try:
         for sample in samples.values():
-            _verify_receipt(sim, sample, deadline)
+            _verify_receipt(simulation, sample, deadline)
     except SimulationError as error:
         report["failures"] = [*report.get("failures", []), str(error)]
         report["passed"] = False
     return report
 
 
-def _sample(sim: Simulation) -> dict[str, object]:
+def _sample(simulation: Simulation) -> dict[str, object]:
     try:
-        return sim.resource_sample()
+        return simulation.resource_sample()
     except Exception as error:
         return {"error": str(error), "sampled_at_unix": time.time()}
 
 
-def _measure(sim: Simulation, scenario: Scenario) -> dict[str, Any]:
+def _measure(simulation: Simulation, scenario: Scenario) -> dict[str, Any]:
     samples: deque[dict[str, object]] = deque(maxlen=118)
     peaks: dict[str, int] = {}
     stopped = Event()
 
     def sample() -> dict[str, object]:
-        current = _sample(sim)
+        current = _sample(simulation)
         processes = current.get("node_processes")
         if isinstance(processes, dict):
             for node, stats in processes.items():
@@ -249,7 +253,7 @@ def _measure(sim: Simulation, scenario: Scenario) -> dict[str, Any]:
     with ThreadPoolExecutor(max_workers=1) as pool:
         future = pool.submit(capture)
         try:
-            report = _traffic(sim, scenario)
+            report = _traffic(simulation, scenario)
         except Exception as error:
             report = {"passed": False, "failure": str(error)}
         finally:
@@ -259,7 +263,7 @@ def _measure(sim: Simulation, scenario: Scenario) -> dict[str, Any]:
     last = sample()
     report["resource_samples"] = [first, *samples, last]
     report["peak_resident_memory_kib"] = peaks
-    _check_resources(report, scenario.expect, first, last, len(sim.nodes))
+    _check_resources(report, scenario.expect, first, last, len(simulation.nodes))
     return report
 
 
@@ -305,7 +309,7 @@ def run_scenario(
     tools_image: str,
 ) -> dict[str, Any]:
     run_id = f"sc-{scenario.id.split('/')[-1][:22]}-{uuid4().hex[:10]}"
-    sim = Simulation(
+    simulation = Simulation(
         argparse.Namespace(
             state_dir=state_dir,
             artifacts=artifacts,
@@ -318,7 +322,7 @@ def run_scenario(
             reset=False,
         )
     )
-    report_path = sim.artifacts / "scenario-report.json"
+    report_path = simulation.artifacts / "scenario-report.json"
     report: dict[str, Any] = {
         "scenario_id": scenario.id,
         "scenario_digest": scenario.digest,
@@ -329,30 +333,32 @@ def run_scenario(
         "expect": scenario.expect,
         "overrides": scenario.overrides,
         "run_id": run_id,
-        "state_path": str(sim.state),
+        "state_path": str(simulation.state),
         "report_path": str(report_path),
-        "resume_command": _resume(sim),
+        "resume_command": _resume(simulation),
         "passed": False,
     }
-    with sim.lock():
-        if os.path.lexists(sim.state):
-            raise SimulationError(f"Scenario state already exists at {sim.state}")
-        sim.artifacts.mkdir(parents=True, exist_ok=False)
+    with simulation.lock():
+        if os.path.lexists(simulation.state):
+            raise SimulationError(
+                f"Scenario state already exists at {simulation.state}"
+            )
+        simulation.artifacts.mkdir(parents=True, exist_ok=False)
         started = time.monotonic()
         try:
-            initial = sim.up()
+            initial = simulation.up()
             report["environment"] = {
-                **sim.engine_info(),
-                "images": sim.metadata["images"],
-                "launcher_revision": sim.metadata["launcher_revision"],
+                **simulation.engine_info(),
+                "images": simulation.metadata["images"],
+                "launcher_revision": simulation.metadata["launcher_revision"],
                 "cpu_count": os.cpu_count(),
                 "host_memory_bytes": os.sysconf("SC_PHYS_PAGES")
                 * os.sysconf("SC_PAGE_SIZE"),
-                "chain_id": sim.metadata["chain_id"],
-                "genesis_sha256": sim.metadata["genesis_sha256"],
+                "chain_id": simulation.metadata["chain_id"],
+                "genesis_sha256": simulation.metadata["genesis_sha256"],
             }
             expected_nodes = 2 if scenario.profile == "demo" else 6
-            if len(sim.nodes) != expected_nodes:
+            if len(simulation.nodes) != expected_nodes:
                 raise SimulationError(f"Profile requires {expected_nodes} nodes")
             if scenario.driver in {
                 "demo",
@@ -360,17 +366,17 @@ def run_scenario(
                 "rpc-restart",
                 "validator-restart",
             }:
-                report.update(_behavior(sim, scenario, initial))
+                report.update(_behavior(simulation, scenario, initial))
             else:
-                report.update(_measure(sim, scenario))
+                report.update(_measure(simulation, scenario))
         except Exception as error:
             report["failure"] = str(error)
             report["passed"] = False
         finally:
             report["elapsed_seconds"] = time.monotonic() - started
-            if sim.state.exists():
+            if simulation.state.exists():
                 try:
-                    sim.collect()
+                    simulation.collect()
                 except Exception as error:
                     report["collection_failure"] = str(error)
                     report["passed"] = False
@@ -379,21 +385,21 @@ def run_scenario(
                 pending = report | {
                     "passed": False,
                     "cleanup_status": "pending",
-                    "state_retained": sim.state.exists(),
+                    "state_retained": simulation.state.exists(),
                 }
                 try:
                     write_json(report_path, pending)
                 except OSError as error:
                     report["collection_failure"] = str(error)
                     report["passed"] = False
-                sim.args.reset = report["passed"]
+                simulation.args.reset = report["passed"]
                 try:
-                    sim.down()
+                    simulation.down()
                     report["cleanup_status"] = "complete"
                 except Exception as error:
                     report["teardown_failure"] = str(error)
                     report["cleanup_status"] = "failed"
                     report["passed"] = False
-            report["state_retained"] = sim.state.exists()
+            report["state_retained"] = simulation.state.exists()
             write_json(report_path, report)
     return report

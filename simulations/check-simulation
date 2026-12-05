@@ -632,7 +632,7 @@ def main() -> None:
         "--state-dir",
         type=Path,
         default=Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local/state"))
-        / "rustaxa/sim",
+        / "rustaxa/simulation",
     )
     parser.add_argument(
         "--artifacts", type=Path, default=Path.home() / "artifacts/rustaxa"

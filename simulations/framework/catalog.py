@@ -357,13 +357,17 @@ def parse_overrides(settings: list[str]) -> dict[str, Any]:
     for setting in settings:
         name, separator, raw = setting.partition("=")
         if not separator or not re.fullmatch(r"(?:expect\.)?[a-z][a-z0-9_]*", name):
-            raise CatalogError(f"expected NAME=JSON for --sim-set, got {setting!r}")
+            raise CatalogError(
+                f"expected NAME=JSON for --simulation-set, got {setting!r}"
+            )
         if name in overrides:
-            raise CatalogError(f"duplicate --sim-set for {name}")
+            raise CatalogError(f"duplicate --simulation-set for {name}")
         try:
             overrides[name] = _json(raw)
         except ValueError as error:
-            raise CatalogError(f"invalid JSON for --sim-set {name}: {error}") from error
+            raise CatalogError(
+                f"invalid JSON for --simulation-set {name}: {error}"
+            ) from error
     return overrides
 
 

@@ -33,36 +33,36 @@ def _positive_integer(value: str) -> int:
 def pytest_addoption(parser: pytest.Parser) -> None:
     options = parser.getgroup("simulation scenarios")
     options.addoption(
-        "--sim-state-dir",
+        "--simulation-state-dir",
         type=Path,
         default=Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local/state"))
-        / "rustaxa/sim",
+        / "rustaxa/simulation",
         help="Directory for simulation state.",
     )
     options.addoption(
-        "--sim-artifacts",
+        "--simulation-artifacts",
         type=Path,
         default=Path.home() / "artifacts/rustaxa",
         help="Directory for simulation reports and logs.",
     )
     options.addoption(
-        "--sim-timeout",
+        "--simulation-timeout",
         type=_positive_integer,
         default=90,
         help="Lifecycle readiness timeout in seconds (default: 90).",
     )
     options.addoption(
-        "--sim-validator-image",
+        "--simulation-validator-image",
         default="localhost/rustaxa-compose-validator:dev",
         help="Validator image tag.",
     )
     options.addoption(
-        "--sim-tools-image",
+        "--simulation-tools-image",
         default="localhost/rustaxa-compose-tools:dev",
         help="Simulation tools image tag.",
     )
     options.addoption(
-        "--sim-set",
+        "--simulation-set",
         action="append",
         default=[],
         metavar="NAME=JSON",
@@ -81,7 +81,7 @@ def pytest_configure(config: pytest.Config) -> None:
 def pytest_collection_modifyitems(
     config: pytest.Config, items: list[pytest.Item]
 ) -> None:
-    overrides = config.getoption("--sim-set")
+    overrides = config.getoption("--simulation-set")
     try:
         settings = parse_overrides(overrides)
         for item in items:
@@ -101,9 +101,9 @@ def scenario_report(request: pytest.FixtureRequest) -> dict[str, Any]:
     resolved = request.node.stash[RESOLVED_SCENARIO]
     return run_scenario(
         resolved,
-        state_dir=request.config.getoption("--sim-state-dir"),
-        artifacts=request.config.getoption("--sim-artifacts"),
-        timeout=request.config.getoption("--sim-timeout"),
-        validator_image=request.config.getoption("--sim-validator-image"),
-        tools_image=request.config.getoption("--sim-tools-image"),
+        state_dir=request.config.getoption("--simulation-state-dir"),
+        artifacts=request.config.getoption("--simulation-artifacts"),
+        timeout=request.config.getoption("--simulation-timeout"),
+        validator_image=request.config.getoption("--simulation-validator-image"),
+        tools_image=request.config.getoption("--simulation-tools-image"),
     )

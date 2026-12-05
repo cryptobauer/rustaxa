@@ -33,8 +33,8 @@ from simulations.framework.compose_node import (
     READY_SUCCESS_FILE,
     signal_demo_stop,
 )
-from simulations.tests.test_sim import rpc_server
-from simulations.workloads.sim_workload import Rpc, Sender, WorkloadError
+from simulations.tests.test_simulation import rpc_server
+from simulations.workloads.simulation_workload import Rpc, Sender, WorkloadError
 
 
 def test_relay_forwards_both_directions_after_client_half_close() -> None:
@@ -481,7 +481,7 @@ def test_duplicate_retry_waits_for_the_finalized_receipt(
 def test_rejection_exits_and_preserves_only_ambiguous_payments(
     tmp_path: Path, ambiguous: bool
 ) -> None:
-    from simulations.workloads.sim_workload import RejectedTransaction
+    from simulations.workloads.simulation_workload import RejectedTransaction
 
     class RejectingRpc(PaymentRpc):
         def call(self, method: str, params: Sequence[object], deadline: float) -> str:
@@ -518,7 +518,7 @@ def test_rejection_exits_and_preserves_only_ambiguous_payments(
 def test_activity_reports_definitive_rejection_as_failure(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    from simulations.workloads.sim_workload import RejectedTransaction
+    from simulations.workloads.simulation_workload import RejectedTransaction
 
     class RejectingRpc(PaymentRpc):
         def call(self, method: str, params: Sequence[object], deadline: float) -> str:

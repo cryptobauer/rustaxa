@@ -18,7 +18,7 @@ from simulations.framework.compose_project import (
     execute,
     remaining,
 )
-from simulations.workloads.sim_workload import (
+from simulations.workloads.simulation_workload import (
     RequestNotSent,
     Rpc,
     Window,
@@ -59,20 +59,24 @@ class FinalizedTransfer:
         )
 
 
-def transfer_inputs(sim: Simulation) -> tuple[str, Path, Path]:
-    journal = sim.run_state / "workload"
+def transfer_inputs(simulation: Simulation) -> tuple[str, Path, Path]:
+    journal = simulation.run_state / "workload"
     journal.mkdir(mode=0o700, exist_ok=True)
-    return sim.endpoint(RPC_NODE), sim.run_state / "inputs/senders.json", journal
+    return (
+        simulation.endpoint(RPC_NODE),
+        simulation.run_state / "inputs/senders.json",
+        journal,
+    )
 
 
-def check_agreement(sim: Simulation, receipts: list[FinalizedTransfer]) -> None:
-    deadline = time.monotonic() + sim.args.timeout
+def check_agreement(simulation: Simulation, receipts: list[FinalizedTransfer]) -> None:
+    deadline = time.monotonic() + simulation.args.timeout
 
     def check() -> None:
         for receipt in receipts:
-            sim.check_receipt(asdict(receipt), deadline)
+            simulation.check_receipt(asdict(receipt), deadline)
 
-    sim.wait("Finalized receipt agreement failed", check, deadline)
+    simulation.wait("Finalized receipt agreement failed", check, deadline)
 
 
 @dataclass
@@ -131,9 +135,9 @@ def compare_transfers(
 
 
 def run_mixed_rpc(
-    sim: Simulation, parameters: Mapping[str, Any], expect: Mapping[str, Any]
+    simulation: Simulation, parameters: Mapping[str, Any], expect: Mapping[str, Any]
 ) -> dict[str, Any]:
-    inputs = transfer_inputs(sim)
+    inputs = transfer_inputs(simulation)
     transfer_parameters = dict(parameters)
     rate = transfer_parameters.pop("read_rate_tps")
     workers = transfer_parameters.pop("read_workers")
@@ -152,7 +156,7 @@ def run_mixed_rpc(
         try:
             if not samples:
                 raise SimulationError("No successful receipt sample")
-            check_agreement(sim, [FinalizedTransfer.from_receipt(samples[-1])])
+            check_agreement(simulation, [FinalizedTransfer.from_receipt(samples[-1])])
         except SCENARIO_ERRORS as error:
             failures.append(f"{name}: receipt_agreement")
             agreement_errors[name] = str(error)
@@ -279,12 +283,12 @@ def finalized_tip(url: str, deadline: float) -> tuple[int, str]:
 
 
 def check_catch_up(
-    sim: Simulation, node: str, tip: tuple[int, str], deadline: float
+    simulation: Simulation, node: str, tip: tuple[int, str], deadline: float
 ) -> int:
     height, block_hash = tip
 
     def check() -> int:
-        url = sim.endpoint(node, deadline)
+        url = simulation.endpoint(node, deadline)
         chain_id = int(call(url, "eth_chainId", timeout=remaining(deadline, 2)), 16)
         caught_height, _ = finalized_tip(url, deadline)
         block = call(
@@ -295,7 +299,7 @@ def check_catch_up(
             timeout=remaining(deadline, 2),
         )
         if (
-            chain_id != sim.metadata["chain_id"]
+            chain_id != simulation.metadata["chain_id"]
             or caught_height < height
             or not block
             or block["hash"] != block_hash
@@ -303,11 +307,11 @@ def check_catch_up(
             raise SimulationError(f"{node} has not confirmed block {height}")
         return caught_height
 
-    return sim.wait("Validator catch-up failed", check, deadline)
+    return simulation.wait("Validator catch-up failed", check, deadline)
 
 
 def restart_validator(
-    sim: Simulation,
+    simulation: Simulation,
     url: str,
     node: str,
     offline_seconds: float,
@@ -327,7 +331,7 @@ def restart_validator(
             "-a",
             "-q",
             "--filter",
-            f"label=com.docker.compose.project={sim.project}",
+            f"label=com.docker.compose.project={simulation.project}",
             "--filter",
             f"label=com.docker.compose.service={node}",
         ],
@@ -348,7 +352,7 @@ def restart_validator(
         details["stop_requested_offset_seconds"] = evidence.stop_requested - start
         stop_attempted = True
         stop_deadline = end - offline_seconds
-        sim.compose("stop", node, timeout=remaining(stop_deadline, 30))
+        simulation.compose("stop", node, timeout=remaining(stop_deadline, 30))
         offline = container_state(container, stop_deadline)
         if offline["Status"] not in {"exited", "stopped"}:
             raise SimulationError(f"{node} did not stop")
@@ -385,9 +389,9 @@ def restart_validator(
         if stop_attempted:
             with evidence.lock:
                 evidence.offline_until = min(evidence.offline_until, time.monotonic())
-            deadline = time.monotonic() + sim.args.timeout
+            deadline = time.monotonic() + simulation.args.timeout
             try:
-                sim.compose("start", node, timeout=remaining(deadline, 30))
+                simulation.compose("start", node, timeout=remaining(deadline, 30))
                 running = container_state(container, deadline)
                 if running["Status"] != "running" or (
                     before and running["StartedAt"] == before["StartedAt"]
@@ -401,23 +405,25 @@ def restart_validator(
                     evidence.after_from = time.monotonic()
                 details["restart_offset_seconds"] = evidence.after_from - start
                 details["catch_up_target"] = {"height": tip[0], "block_hash": tip[1]}
-                details["caught_up_height"] = check_catch_up(sim, node, tip, deadline)
+                details["caught_up_height"] = check_catch_up(
+                    simulation, node, tip, deadline
+                )
             except SCENARIO_ERRORS as error:
                 errors.append(str(error))
     return details | {"errors": errors}
 
 
 def run_restart_under_load(
-    sim: Simulation, parameters: Mapping[str, Any], expect: Mapping[str, Any]
+    simulation: Simulation, parameters: Mapping[str, Any], expect: Mapping[str, Any]
 ) -> dict[str, Any]:
-    inputs = transfer_inputs(sim)
+    inputs = transfer_inputs(simulation)
     transfer_parameters = dict(parameters)
     node = transfer_parameters.pop("node", "consensus-node-0")
     offline_seconds = transfer_parameters.pop("offline_seconds")
     if (
-        sim.metadata["profile"] != "integration"
+        simulation.metadata["profile"] != "integration"
         or node == RPC_NODE
-        or node not in sim.nodes
+        or node not in simulation.nodes
     ):
         raise SimulationError(
             "Restart under load requires a validator in the integration profile"
@@ -437,7 +443,7 @@ def run_restart_under_load(
             evidence.measurement = (start, end)
             attempt = pool.submit(
                 restart_validator,
-                sim,
+                simulation,
                 inputs[0],
                 node,
                 offline_seconds,
@@ -471,7 +477,9 @@ def run_restart_under_load(
     agreement_error = None
     if evidence.receipts:
         try:
-            check_agreement(sim, [receipt for receipt, _ in evidence.receipts.values()])
+            check_agreement(
+                simulation, [receipt for receipt, _ in evidence.receipts.values()]
+            )
         except SCENARIO_ERRORS as error:
             failures.append("receipt_agreement")
             agreement_error = str(error)

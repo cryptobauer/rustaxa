@@ -13,7 +13,7 @@ import pytest
 from eth_account import Account
 from web3 import Web3
 
-from simulations.workloads import sim_workload, transfer_scenarios
+from simulations.workloads import simulation_workload, transfer_scenarios
 from simulations.workloads.transfer_measurements import (
     RECEIPT_SAMPLE_LIMIT,
     LatencyDistribution,
@@ -50,12 +50,12 @@ class FakeRpc:
 
     def call(self, method: str, params: Sequence[str], deadline: float) -> str:
         if self.clock.now >= deadline:
-            raise sim_workload.RequestNotSent("Request deadline expired.")
+            raise simulation_workload.RequestNotSent("Request deadline expired.")
         if method in {"eth_chainId", "eth_gasPrice"}:
             return "0x1"
         assert method == "eth_sendRawTransaction"
         if self.reject(self.clock.now):
-            raise sim_workload.RejectedTransaction("Transfer rejected.")
+            raise simulation_workload.RejectedTransaction("Transfer rejected.")
         tx_hash = Web3.keccak(hexstr=params[0]).hex()
         assert tx_hash not in self.accepted
         self.accepted[tx_hash] = (
@@ -63,7 +63,7 @@ class FakeRpc:
             len(self.accepted) + 1,
         )
         if self.ambiguous_submission:
-            raise sim_workload.WorkloadError("No response for the transfer.")
+            raise simulation_workload.WorkloadError("No response for the transfer.")
         return tx_hash
 
     def batch(
@@ -74,7 +74,9 @@ class FakeRpc:
             return ["0x0"] * len(params)
         assert method == "eth_getTransactionReceipt"
         if self.receipt_batch_error:
-            raise sim_workload.WorkloadError("No response for the receipt batch.")
+            raise simulation_workload.WorkloadError(
+                "No response for the receipt batch."
+            )
         self.clock.sleep(self.receipt_batch_delay(self.clock.now))
         replies = []
         for (tx_hash,) in params:
@@ -105,7 +107,7 @@ def fake_network(
     workload_time = SimpleNamespace(
         monotonic=clock.monotonic, sleep=clock.sleep, process_time=lambda: 0.0
     )
-    monkeypatch.setattr(sim_workload, "time", workload_time)
+    monkeypatch.setattr(simulation_workload, "time", workload_time)
     monkeypatch.setattr(transfer_scenarios, "time", workload_time)
     monkeypatch.setattr(transfer_scenarios, "Rpc", lambda _: fake)
     accounts = [Account.from_key(f"0x{index:064x}") for index in (1, 2)]
@@ -215,16 +217,17 @@ def test_journal_write_cannot_extend_submission_window(
     fake_network: tuple[FakeRpc, Path, Path], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     fake, _, journal = fake_network
-    save = sim_workload.save_submission
+    save = simulation_workload.save_submission
 
     def slow_save(
-        sender: sim_workload.Sender, submission: sim_workload.Submission | None
+        sender: simulation_workload.Sender,
+        submission: simulation_workload.Submission | None,
     ) -> None:
         save(sender, submission)
         if submission is not None:
             fake.clock.sleep(1)
 
-    monkeypatch.setattr(sim_workload, "save_submission", slow_save)
+    monkeypatch.setattr(simulation_workload, "save_submission", slow_save)
     report = run_scenario(
         fake_network, parameters={"rates_tps": [1], "measure_seconds": 1}
     )

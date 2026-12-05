@@ -64,7 +64,7 @@ services:
     entrypoint:
       - python3
       - -m
-      - simulations.workloads.sim_workload
+      - simulations.workloads.simulation_workload
       - --rpc
       - http://rpc-node-0:7777
       - --wallets

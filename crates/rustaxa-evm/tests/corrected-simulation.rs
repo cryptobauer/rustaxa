@@ -307,13 +307,13 @@ fn corrected_selection_rejects_root_period_and_changed_reader() {
         CorrectedSimulation::new(&reader, selected),
         Err(SimulationError::StatePeriodMismatch { .. })
     ));
-    let sim = CorrectedSimulation::new(&reader, binding(&reader, STAGE)).unwrap();
+    let simulation = CorrectedSimulation::new(&reader, binding(&reader, STAGE)).unwrap();
     reader.identity.set(ConcreteStateIdentity {
         period: 0.into(),
         state_root: [0x66; 32],
     });
     assert!(matches!(
-        sim.ordinary(&External, &External, &tx(false, vec![])),
+        simulation.ordinary(&External, &External, &tx(false, vec![])),
         Err(SimulationError::StateIdentityMismatch { .. })
     ));
     assert_eq!(reader.reads.get(), 0);
@@ -323,9 +323,9 @@ fn corrected_selection_rejects_root_period_and_changed_reader() {
 fn native_binding_and_all_correction_stage_mismatches_precede_execution() {
     let reader = Reader::new();
     for stage in [CorrectionStage::TransientRollback, STAGE] {
-        let sim = CorrectedSimulation::new(&reader, binding(&reader, stage)).unwrap();
+        let simulation = CorrectedSimulation::new(&reader, binding(&reader, stage)).unwrap();
         for actual in [None, Some(CorrectionStage::Historical)] {
-            let error = sim
+            let error = simulation
                 .with_native(
                     &External,
                     &External,
@@ -350,7 +350,7 @@ fn native_binding_and_all_correction_stage_mismatches_precede_execution() {
             );
         }
         for field in 0..5 {
-            let error = sim
+            let error = simulation
                 .with_native(
                     &External,
                     &External,
@@ -402,11 +402,11 @@ fn corrected_call_and_create_catch_child_revert_and_restore_transient_value() {
     );
     reader.add_account(PARENT, 0, Some(rollback_parent()));
     let before = reader.accounts.clone();
-    let sim = CorrectedSimulation::new(&reader, binding(&reader, STAGE)).unwrap();
+    let simulation = CorrectedSimulation::new(&reader, binding(&reader, STAGE)).unwrap();
     for create in [false, true] {
         let request = tx(create, if create { rollback_parent() } else { vec![] });
-        let first = sim.ordinary(&External, &External, &request).unwrap();
-        let second = sim.ordinary(&External, &External, &request).unwrap();
+        let first = simulation.ordinary(&External, &External, &request).unwrap();
+        let second = simulation.ordinary(&External, &External, &request).unwrap();
         assert_eq!(first, second);
         let result = executed(first.execution);
         assert_eq!(result.status, CodeExecutionStatus::Success);
@@ -417,10 +417,12 @@ fn corrected_call_and_create_catch_child_revert_and_restore_transient_value() {
         let mut different_nonce = request.clone();
         different_nonce.nonce = 0.into();
         assert_eq!(
-            sim.ordinary(&External, &External, &different_nonce)
+            simulation
+                .ordinary(&External, &External, &different_nonce)
                 .unwrap()
                 .execution,
-            sim.ordinary(&External, &External, &request)
+            simulation
+                .ordinary(&External, &External, &request)
                 .unwrap()
                 .execution
         );
@@ -436,10 +438,11 @@ fn corrected_envelope_and_revert_keep_gas_value_output_and_input() {
         0,
         Some(vec![0x60, 0xab, 0x60, 0, 0x53, 0x60, 1, 0x60, 0, 0xfd]),
     );
-    let sim = CorrectedSimulation::new(&reader, binding(&reader, STAGE)).unwrap();
+    let simulation = CorrectedSimulation::new(&reader, binding(&reader, STAGE)).unwrap();
     let request = tx(false, vec![]);
     let result = executed(
-        sim.ordinary(&External, &External, &request)
+        simulation
+            .ordinary(&External, &External, &request)
             .unwrap()
             .execution,
     );
@@ -453,7 +456,10 @@ fn corrected_envelope_and_revert_keep_gas_value_output_and_input() {
     let mut low = request.clone();
     low.gas_limit = 20_000.into();
     assert!(matches!(
-        sim.ordinary(&External, &External, &low).unwrap().execution,
+        simulation
+            .ordinary(&External, &External, &low)
+            .unwrap()
+            .execution,
         TransactionExecutionResult::ConsensusFailure(ConsensusFailureResult {
             error: ConsensusFailure::IntrinsicGas,
             ..
@@ -462,7 +468,8 @@ fn corrected_envelope_and_revert_keep_gas_value_output_and_input() {
     let mut expensive = request.clone();
     expensive.value = ExecutionValue::new(20_000_000_u64.into());
     assert!(matches!(
-        sim.ordinary(&External, &External, &expensive)
+        simulation
+            .ordinary(&External, &External, &expensive)
             .unwrap()
             .execution,
         TransactionExecutionResult::ConsensusFailure(ConsensusFailureResult {
@@ -470,7 +477,7 @@ fn corrected_envelope_and_revert_keep_gas_value_output_and_input() {
             ..
         })
     ));
-    let code_error = sim
+    let code_error = simulation
         .estimate_with_native(
             &External,
             &External,
@@ -504,7 +511,7 @@ fn corrected_envelope_and_revert_keep_gas_value_output_and_input() {
             error: "caller code sentinel".into()
         }
     );
-    let consensus_error = sim
+    let consensus_error = simulation
         .estimate_with_native(
             &External,
             &External,

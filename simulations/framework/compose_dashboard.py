@@ -25,7 +25,7 @@ from simulations.framework.compose_node import (
     read_success_marker,
     signal_demo_stop,
 )
-from simulations.workloads.sim_workload import (
+from simulations.workloads.simulation_workload import (
     BATCH_SIZE,
     POLL_SECONDS,
     RPC_SECONDS,

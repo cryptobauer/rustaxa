@@ -20,9 +20,9 @@ from eth_account import Account
 from eth_account._utils.legacy_transactions import Transaction
 from web3 import Web3
 
-from simulations.framework import compose_project as sim
+from simulations.framework import compose_project
 from simulations.framework import compose_ready as ready
-from simulations.workloads import sim_workload as workload
+from simulations.workloads import simulation_workload as workload
 
 HERE = Path(__file__).resolve().parents[1]
 
@@ -31,7 +31,9 @@ HERE = Path(__file__).resolve().parents[1]
 def test_state_and_evidence_cannot_overlap(tmp_path: Path, collision: str) -> None:
     state = tmp_path / "state"
     options = Namespace(run_id="test", state_dir=state, profile="demo")
-    project = sim.Simulation(Namespace(**vars(options), artifacts=tmp_path / "reports"))
+    project = compose_project.Simulation(
+        Namespace(**vars(options), artifacts=tmp_path / "reports")
+    )
     if collision == "equal":
         artifacts = state
     elif collision == "nested":
@@ -39,8 +41,10 @@ def test_state_and_evidence_cannot_overlap(tmp_path: Path, collision: str) -> No
     else:
         artifacts = tmp_path / "alias"
         artifacts.symlink_to(state)
-    with pytest.raises(sim.SimulationError, match="overlaps artifact path") as error:
-        sim.Simulation(Namespace(**vars(options), artifacts=artifacts))
+    with pytest.raises(
+        compose_project.SimulationError, match="overlaps artifact path"
+    ) as error:
+        compose_project.Simulation(Namespace(**vars(options), artifacts=artifacts))
     assert str(project.state) in str(error.value)
     assert not state.exists()
 
@@ -59,7 +63,7 @@ def test_state_and_evidence_cannot_overlap(tmp_path: Path, collision: str) -> No
 def test_reset_checks_for_legacy_evidence(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, evidence_name: str
 ) -> None:
-    simulation = sim.Simulation(
+    simulation = compose_project.Simulation(
         Namespace(
             run_id="test",
             state_dir=tmp_path / "state",
@@ -78,8 +82,10 @@ def test_reset_checks_for_legacy_evidence(
     compose = Mock()
     monkeypatch.setattr(simulation, "compose", compose)
     engine = Mock(return_value=subprocess.CompletedProcess([], 0, ""))
-    monkeypatch.setattr(sim, "execute", engine)
-    with pytest.raises(sim.SimulationError, match="Move the evidence") as error:
+    monkeypatch.setattr(compose_project, "execute", engine)
+    with pytest.raises(
+        compose_project.SimulationError, match="Move the evidence"
+    ) as error:
         simulation.down()
     assert str(legacy_report) in str(error.value)
     compose.assert_not_called()
@@ -107,7 +113,7 @@ def test_final_readiness_snapshot(
     (state / "inputs").mkdir(parents=True)
     evidence.mkdir()
     (tmp_path / ".init-success").write_text("a" * 32 + "\n")
-    names = ["consensus-node-0", sim.RPC_NODE]
+    names = ["consensus-node-0", compose_project.RPC_NODE]
     (state / "run.json").write_text(
         json.dumps(
             {
@@ -126,7 +132,7 @@ def test_final_readiness_snapshot(
         if method == "eth_chainId":
             return "0x1" if receipt_checks and result == "wrong_chain" else hex(641)
         assert method == "eth_blockNumber"
-        if receipt_checks and result == "deadline" and sim.RPC_NODE in url:
+        if receipt_checks and result == "deadline" and compose_project.RPC_NODE in url:
             now += timeout
         return hex(1 + receipt_checks)
 
@@ -183,7 +189,7 @@ def test_receipt_must_confirm_the_readiness_transaction(
     receipt[field] = "different" if field == "transactionHash" else "0x2"
     call = Mock(side_effect=[receipt, {"hash": "block"}])
     monkeypatch.setattr(ready, "call", call)
-    with pytest.raises(sim.SimulationError, match="has not confirmed"):
+    with pytest.raises(compose_project.SimulationError, match="has not confirmed"):
         ready.verify_receipt(
             {"observer": "http://observer"},
             {"transaction_hash": "hash", "block_hash": "block", "block_number": 1},
@@ -194,7 +200,7 @@ def test_receipt_must_confirm_the_readiness_transaction(
 def test_wait_keeps_the_previous_error_when_the_final_probe_expires(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    simulation = sim.Simulation(
+    simulation = compose_project.Simulation(
         Namespace(
             run_id="test",
             state_dir=tmp_path / "state",
@@ -211,14 +217,16 @@ def test_wait_keeps_the_previous_error_when_the_final_probe_expires(
     def probe() -> None:
         nonlocal now
         if now == 0:
-            raise sim.SimulationError("The returning validator has no receipt")
+            raise compose_project.SimulationError(
+                "The returning validator has no receipt"
+            )
         now = 1.0
         raise subprocess.TimeoutExpired(["docker", "compose", "port"], 0.5)
 
-    monkeypatch.setattr(sim.time, "monotonic", lambda: now)
-    monkeypatch.setattr(sim.time, "sleep", sleep)
+    monkeypatch.setattr(compose_project.time, "monotonic", lambda: now)
+    monkeypatch.setattr(compose_project.time, "sleep", sleep)
     with pytest.raises(
-        sim.SimulationError, match="The returning validator has no receipt"
+        compose_project.SimulationError, match="The returning validator has no receipt"
     ):
         simulation.wait("Receipt agreement failed", probe, 1.0)
 
@@ -227,7 +235,7 @@ def test_reset_retains_state_if_engine_left_containers(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    project = sim.Simulation(
+    project = compose_project.Simulation(
         Namespace(
             run_id="test",
             state_dir=tmp_path / "state",
@@ -239,7 +247,7 @@ def test_reset_retains_state_if_engine_left_containers(
     project.state.mkdir(parents=True)
     monkeypatch.setattr(project, "compose", Mock())
     monkeypatch.setattr(
-        sim,
+        compose_project,
         "execute",
         Mock(
             side_effect=[
@@ -248,7 +256,7 @@ def test_reset_retains_state_if_engine_left_containers(
             ]
         ),
     )
-    with pytest.raises(sim.SimulationError, match="State retained"):
+    with pytest.raises(compose_project.SimulationError, match="State retained"):
         project.down()
     assert project.state.is_dir()
 
@@ -425,7 +433,7 @@ class NonceTests(unittest.TestCase):
                 result = subprocess.run(
                     [
                         sys.executable,
-                        str(HERE / "workloads" / "sim_workload.py"),
+                        str(HERE / "workloads" / "simulation_workload.py"),
                         "load",
                         "--rpc",
                         url,
@@ -500,7 +508,7 @@ class NonceTests(unittest.TestCase):
                     result = subprocess.run(
                         [
                             sys.executable,
-                            str(HERE / "workloads" / "sim_workload.py"),
+                            str(HERE / "workloads" / "simulation_workload.py"),
                             "load",
                             "--rpc",
                             url,

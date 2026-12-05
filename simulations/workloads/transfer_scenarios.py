@@ -13,7 +13,7 @@ from typing import Any
 
 from eth_typing import ChecksumAddress
 
-from simulations.workloads.sim_workload import (
+from simulations.workloads.simulation_workload import (
     Counts,
     Pending,
     Rpc,

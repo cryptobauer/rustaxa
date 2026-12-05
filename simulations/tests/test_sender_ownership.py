@@ -12,7 +12,7 @@ from eth_account import Account
 from eth_account._utils.legacy_transactions import Transaction
 from web3 import Web3
 
-from simulations.tests.test_sim import rpc_server
+from simulations.tests.test_simulation import rpc_server
 
 DASHBOARD = """
 import os
@@ -53,7 +53,7 @@ def command(wallets: Path, url: str, seed: int = 0) -> list[str]:
     return [
         sys.executable,
         "-m",
-        "simulations.workloads.sim_workload",
+        "simulations.workloads.simulation_workload",
         "load",
         "--rpc",
         url,

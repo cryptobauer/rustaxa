@@ -53,31 +53,31 @@ pre-commit: && check
     .githooks/check-staged-file-size
 
 # List catalog scenarios without starting containers.
-sim-list:
+simulation-list:
     python3 -m pytest simulations/scenario_suite.py --collect-only -q
 
 # Select scenarios by pytest keyword expression.
-sim filter:
+simulation filter:
     python3 -m pytest simulations/scenario_suite.py -k {{quote(filter)}}
 
-sim-demo:
+simulation-demo:
     python3 -m pytest simulations/scenario_suite.py -m demo
 
-sim-recovery:
+simulation-recovery:
     python3 -m pytest simulations/scenario_suite.py -m recovery
 
-sim-load:
+simulation-load:
     python3 -m pytest simulations/scenario_suite.py -m load
 
-sim-stress:
+simulation-stress:
     python3 -m pytest simulations/scenario_suite.py -m stress
 
 # Run the bounded scenarios for routine integration.
-sim-integration:
+simulation-integration:
     python3 -m pytest simulations/scenario_suite.py -k 'transfer-and-resume or validator-restart and not under-load or steady-transfers'
 
 # Select one exact category/name from the scenario catalog.
-sim-case id:
+simulation-case id:
     python3 -m pytest {{quote("simulations/scenario_suite.py::test_scenario[" + id + "]")}}
 
 # Start a live dashboard in the foreground.
