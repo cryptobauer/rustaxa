@@ -62,6 +62,7 @@ fn eip8_session_uses_independent_directions_and_negotiates_highest_shared_versio
             assert_eq!(info.version, TarcapVersion::V6);
             assert_eq!(info.capability_offset, CAPABILITY_OFFSET);
             assert_eq!(info.peer_wire_version, 1029);
+            assert!(writer.socket.nodelay().unwrap());
             let _writer = exchange_pings(&mut reader, writer);
             let (message, _) = reader.receive().unwrap();
             assert_eq!(message, Message::Disconnect { reason: 8 });
@@ -77,6 +78,7 @@ fn eip8_session_uses_independent_directions_and_negotiates_highest_shared_versio
         .into_parts();
         assert_eq!(info.peer, node_id(&server_key));
         assert_eq!(info.version, TarcapVersion::V6);
+        assert!(writer.socket.nodelay().unwrap());
         exchange_pings(&mut reader, writer)
             .send_disconnect(8)
             .unwrap();

@@ -182,6 +182,10 @@ impl Session {
             let idle_timeout = socket.read_timeout()?;
             let (info, ingress, egress) =
                 handshake::negotiate(&mut socket, secret, direction, config)?;
+            // Disable Nagle's algorithm to reduce latency for small consensus packets.
+            if let Err(error) = socket.set_nodelay(true) {
+                tracing::debug!(%error, "Could not set TCP_NODELAY");
+            }
             let writer_socket = socket.try_clone()?;
             // Move the original handle only after every operation that can fail.
             Ok((info, ingress, egress, writer_socket, idle_timeout))
