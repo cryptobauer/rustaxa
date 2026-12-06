@@ -9,6 +9,7 @@ target/release/rustaxad --version
 
 | Task | Guide |
 | --- | --- |
+| Trace validator startup and period finalization | [Architecture overview](docs/ARCHITECTURE.md) |
 | Install build tools and build either executable | [Build and test](docs/building.md) |
 | Start one node, query its finalized height, or reopen its stores | [Operator quickstart](docs/quickstart_guide.md) |
 | Watch finalized payments on a local private chain | [Live dashboard demo](simulations/README.md#run-the-live-dashboard) |

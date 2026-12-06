@@ -2,6 +2,18 @@
 
 This repository builds the Rustaxa validator and bootnode with Cargo. The workspace manifest is `Cargo.toml`.
 
+Before work, read the [README](README.md), the [architecture overview](docs/ARCHITECTURE.md), and [Gravity](docs/GRAVITY.md). Follow accepted architecture rules within their scope. For domain work, read the [glossary](docs/GLOSSARY.md) and follow its terminology rules.
+
+## Documentation
+
+Keep the permanent document set small. Update the document that owns the subject. Keep the README current when entry points change and the architecture overview current when responsibilities or runtime paths change.
+
+Before creating a permanent Markdown document or promoting a working document, obtain explicit user approval. Identify its readers, the information it will own, where its scope ends, and why an existing document cannot serve that purpose. For new permanent project documents, use an uppercase filename at the repository root or directly under `docs/`. Preserve established paths when editing existing guides.
+
+A plan can live in the repository when the team explicitly wants to version and review it with the code. Use lowercase filenames for new working plans. Record each plan's scope, status, open work, completion or removal condition, and destination for lasting results.
+
+Before retiring a plan, transfer accepted decisions to their owning document, preserve required evidence in tests or retained artifacts, and resolve or transfer open work. Keep links from permanent documents durable so readers can use them after a plan is retired.
+
 ## Historical references
 
 - Use `origin/archive/pre-reset-main` to trace the Rust rewrite before the history reset on `main`.
