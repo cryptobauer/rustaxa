@@ -410,7 +410,10 @@ fn run_arm(
             row.received == count as u64
                 && row.admitted == count as u64
                 && row.outcomes.get("domain_accepted") == Some(&(count as u64)),
-            "{kind} counts: {row:?}"
+            "{kind}: expected {count}, received {}, admitted {}, outcomes {:?}",
+            row.received,
+            row.admitted,
+            row.outcomes
         );
     }
     let sync_writes = snapshot
