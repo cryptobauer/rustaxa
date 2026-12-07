@@ -78,15 +78,7 @@ pub(super) fn run(mut row: Value, options: &Options, root: &Path) -> Result<Valu
             && snapshot.total.failed == 0,
         "Vote workload did not dispatch and drain every input"
     );
-    let mut by_kind: [Admission; PACKET_KINDS] = std::array::from_fn(|_| Admission::default());
-    by_kind[usize::from(u8::from(VOTE))] = phase.aggregate();
-    let terminal = check_terminal_outcomes(&baseline, &end, &by_kind, false)?;
-    let votes = &terminal[u8::from(VOTE).to_string()];
-    ensure!(
-        votes["domain_accepted"].as_u64() == Some(unique as u64)
-            && votes["domain_duplicate"].as_u64().unwrap_or(0) == count - unique as u64,
-        "Vote terminal outcomes differ from the fixture: {votes}"
-    );
+    let terminal = vote_terminals(&baseline, &end, phase.aggregate(), unique as u64)?;
     let mut first_offer = vec![None; unique];
     for &((_, group), instant) in &phase.producers[0].offered_at {
         first_offer[group].get_or_insert(instant);
@@ -199,16 +191,47 @@ fn check_second_source(
         &AtomicU64::new(before.dispatched),
     )?;
     let end = pipeline.barrier(false)?;
-    let mut by_kind: [Admission; PACKET_KINDS] = std::array::from_fn(|_| Admission::default());
-    by_kind[usize::from(u8::from(VOTE))] = offered.aggregate();
-    let terminal = check_terminal_outcomes(&before, &end, &by_kind, false)?;
+    vote_terminals(&before, &end, offered.aggregate(), 0)?;
     ensure!(
         end.dispatched - before.dispatched == count
-            && terminal[u8::from(VOTE).to_string()]["domain_duplicate"].as_u64() == Some(count)
             && relay_count() == relay_count_before
             && end.outstanding_bytes == 0
             && end.outstanding_slots == 0,
         "Second source replay changed vote decisions, relays or reservations"
     );
     Ok(count)
+}
+
+fn vote_terminals(
+    before: &PipelineCheckpoint,
+    after: &PipelineCheckpoint,
+    ingress: Admission,
+    accepted: u64,
+) -> Result<Value> {
+    let outcomes = PacketOutcome::all()
+        .iter()
+        .filter_map(|&outcome| {
+            let count = after.terminal_outcomes.terminal(VOTE, outcome)
+                - before.terminal_outcomes.terminal(VOTE, outcome);
+            (count != 0).then_some((outcome.label(), count))
+        })
+        .collect::<BTreeMap<_, _>>();
+    let duplicates = ingress.queued.saturating_sub(accepted);
+    ensure!(
+        ingress.offered == ingress.queued
+            && ingress.queued == after.dispatched - before.dispatched
+            && outcomes.values().sum::<u64>() == ingress.queued
+            && outcomes
+                .get(PacketOutcome::DomainAccepted.label())
+                .copied()
+                .unwrap_or(0)
+                == accepted
+            && outcomes
+                .get(PacketOutcome::DomainDuplicate.label())
+                .copied()
+                .unwrap_or(0)
+                == duplicates,
+        "Vote terminal outcomes differ from the fixture: {outcomes:?}"
+    );
+    Ok(json!(BTreeMap::from([(u8::from(VOTE), outcomes)])))
 }
