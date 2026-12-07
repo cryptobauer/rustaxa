@@ -31,6 +31,7 @@ mod diagnostics;
 mod dpos_threshold;
 mod finalization_support;
 mod network_vote_retry;
+mod section6_vote_vectors;
 mod sortition;
 mod vote_admission;
 mod vote_signing;

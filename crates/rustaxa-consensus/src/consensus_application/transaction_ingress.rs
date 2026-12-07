@@ -1,5 +1,7 @@
 //! Admits canonical network and public transactions through the native owner.
 
+#[cfg(feature = "packet_pipeline_bench")]
+use super::benchmark_tx::{TxStage, finish_stage, start_stage};
 use super::*;
 use crate::dag_transaction_service::PublicTransactionRules;
 use rustaxa_types::FinalChainBlockNumber;
@@ -75,11 +77,15 @@ impl ConsensusIngressService {
         packet_head: &mut Option<u64>,
     ) -> Result<PublicTransactionSubmissionReport> {
         let _operation = self.composition.mutation()?;
+        #[cfg(feature = "packet_pipeline_bench")]
+        let start = start_stage();
         let envelope = self
             .transaction_verification_cache
             .decode(transaction_rlp.as_ref())
-            .context("PUBLIC_TRANSACTION_DECODE_FAILED")?;
-        self.admit_packet_member_at_head(envelope, packet_head)
+            .context("PUBLIC_TRANSACTION_DECODE_FAILED");
+        #[cfg(feature = "packet_pipeline_bench")]
+        finish_stage(TxStage::Decode, start);
+        self.admit_packet_member_at_head(envelope?, packet_head)
     }
 
     fn admit_packet_member_at_head(
@@ -148,7 +154,12 @@ impl ConsensusIngressService {
         let sender = envelope
             .sender
             .context("PUBLIC_TRANSACTION_SENDER_MISSING")?;
-        Ok((sender.0, self.final_chain.last_block_number_typed()?))
+        #[cfg(feature = "packet_pipeline_bench")]
+        let start = start_stage();
+        let head = self.final_chain.last_block_number_typed();
+        #[cfg(feature = "packet_pipeline_bench")]
+        finish_stage(TxStage::CurrentHead, start);
+        Ok((sender.0, head?))
     }
 
     fn admit_at_observed_head(
@@ -165,13 +176,26 @@ impl ConsensusIngressService {
         let facts = if let production_application::ApplicationComposition::Production(source) =
             &self.composition
         {
-            let records = source.account_records(observed_block, &[sender])?;
-            let account = records.into_iter().next().flatten();
+            #[cfg(feature = "packet_pipeline_bench")]
+            let start = start_stage();
+            let records = source.account_records(observed_block, &[sender]);
+            #[cfg(feature = "packet_pipeline_bench")]
+            finish_stage(TxStage::AccountFacts, start);
+            let account = records?.into_iter().next().flatten();
+            #[cfg(feature = "packet_pipeline_bench")]
+            let start = start_stage();
             let finalized_period = self
                 .final_chain
-                .transaction_location(envelope.hash.0)?
-                .map(|raw| Rlp::new(&raw).val_at::<u64>(0))
-                .transpose()?;
+                .transaction_location(envelope.hash.0)
+                .and_then(|location| {
+                    location
+                        .map(|raw| Rlp::new(&raw).val_at::<u64>(0))
+                        .transpose()
+                        .map_err(Into::into)
+                });
+            #[cfg(feature = "packet_pipeline_bench")]
+            finish_stage(TxStage::DurableLocation, start);
+            let finalized_period = finalized_period?;
             let nonce = account
                 .as_ref()
                 .map(|row| row.account.nonce.to_bytes())
@@ -188,16 +212,29 @@ impl ConsensusIngressService {
                 finalized_period,
             }
         } else {
-            let account = self.final_chain.account_at_block(observed_block, sender)?;
+            #[cfg(feature = "packet_pipeline_bench")]
+            let start = start_stage();
+            let account = self.final_chain.account_at_block(observed_block, sender);
+            #[cfg(feature = "packet_pipeline_bench")]
+            finish_stage(TxStage::AccountFacts, start);
+            let account = account?;
+            #[cfg(feature = "packet_pipeline_bench")]
+            let start = start_stage();
             let finalized_period = self
                 .final_chain
-                .transaction_location(envelope.hash.0)?
-                .map(|bytes| {
-                    Rlp::new(&bytes)
-                        .val_at::<u64>(0)
-                        .context("PUBLIC_TRANSACTION_FINALIZED_LOCATION_DECODE")
-                })
-                .transpose()?;
+                .transaction_location(envelope.hash.0)
+                .and_then(|location| {
+                    location
+                        .map(|bytes| {
+                            Rlp::new(&bytes)
+                                .val_at::<u64>(0)
+                                .context("PUBLIC_TRANSACTION_FINALIZED_LOCATION_DECODE")
+                        })
+                        .transpose()
+                });
+            #[cfg(feature = "packet_pipeline_bench")]
+            finish_stage(TxStage::DurableLocation, start);
+            let finalized_period = finalized_period?;
             PublicTransactionFinalChainFacts {
                 sender,
                 account_found: account.is_some(),
@@ -216,7 +253,13 @@ impl ConsensusIngressService {
             }
         };
         let _operation = self.composition.mutation()?;
-        self.dag_transaction
-            .submit_decoded_public_transaction(envelope, rules, facts)
+        #[cfg(feature = "packet_pipeline_bench")]
+        let start = start_stage();
+        let report = self
+            .dag_transaction
+            .submit_decoded_public_transaction(envelope, rules, facts);
+        #[cfg(feature = "packet_pipeline_bench")]
+        finish_stage(TxStage::Admission, start);
+        report
     }
 }

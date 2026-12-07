@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 
 use anyhow::Result;
+use rustaxa_execution::production_owner::socket_host::NetworkObservation;
 use serde_json::{Value, json};
 
 use super::{
@@ -87,4 +88,11 @@ pub(super) fn signing_accounts(traffic: &Traffic) -> Value {
         "measured_fixture": distribution(false),
         "disjoint_warmup_fixture": distribution(true),
     })
+}
+
+pub(super) fn transaction_observations(observations: &[NetworkObservation]) -> usize {
+    observations
+        .iter()
+        .filter(|observation| matches!(observation, NetworkObservation::Transaction(_)))
+        .count()
 }

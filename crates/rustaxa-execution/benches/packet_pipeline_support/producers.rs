@@ -157,12 +157,17 @@ pub(super) fn offer(
     claimed: &AtomicU64,
 ) -> Result<Phase> {
     let dag = options.case.is_dag();
-    let workers = if dag {
+    let single_packet_groups = dag || options.case.is_tx_diagnostic();
+    let workers = if single_packet_groups {
         1
     } else {
         ingress.len().min(inputs.len() / (options.copies + 2))
     };
-    let width = if dag { 1 } else { options.copies + 2 };
+    let width = if single_packet_groups {
+        1
+    } else {
+        options.copies + 2
+    };
     let mut partitions = (0..workers)
         .map(|_| Vec::with_capacity(inputs.len().div_ceil(workers)))
         .collect::<Vec<_>>();

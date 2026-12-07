@@ -188,10 +188,17 @@ use pbft_vote_codec::{
     decode_pbft_votes_bundle_packet_with_limit, encode_pbft_vote_egress_packet,
 };
 use pbft_vote_effects::{PendingVoteAdmissionContext, PendingVoteBundle};
+#[cfg(feature = "packet_pipeline_bench")]
+pub use pbft_vote_packets::attribution::{
+    PbftVoteAttribution, PbftVoteStageCost, reset_pbft_vote_attribution, take_pbft_vote_attribution,
+};
+pub(crate) use pbft_vote_packets::measure_pbft_vote_stage;
 use pbft_vote_packets::pbft_vote_ingress_error_code;
 pub use pbft_vote_packets::{
     NetworkConsensusPacketRequest, NetworkPbftVoteAdmissionOutcome, NetworkPbftVoteIngressContext,
 };
+#[cfg(feature = "packet_pipeline_bench")]
+pub(crate) use pbft_vote_packets::{VoteStage, measure};
 pub use peer_selection::plan_max_chain_peer_selection;
 use peer_selection::plan_pbft_sync_start;
 pub use peer_selection::{

@@ -1,6 +1,7 @@
 //! Checks vote validation and thresholds against native FinalChain state.
 
 use super::*;
+use crate::network::service::measure_pbft_vote_stage;
 
 impl PbftService {
     /// Validates one canonical PBFT vote through Rust-owned FinalChain composition.
@@ -117,7 +118,10 @@ impl PbftService {
             return Ok(initial);
         }
 
-        match final_chain.pbft_dpos_eligible_total_vote_count(fact.pbft_period) {
+        match measure_pbft_vote_stage!(
+            ReadThresholdStake,
+            final_chain.pbft_dpos_eligible_total_vote_count(fact.pbft_period)
+        ) {
             Ok(Some(total)) => {
                 fact.has_total_dpos_votes_count = true;
                 fact.total_dpos_votes_count = total;
@@ -283,7 +287,10 @@ impl PbftService {
         };
 
         let voter = inspection.recovered_voter.0;
-        match final_chain.pbft_dpos_eligible_vote_count(dpos_period, voter) {
+        match measure_pbft_vote_stage!(
+            ReadVoterStake,
+            final_chain.pbft_dpos_eligible_vote_count(dpos_period, voter)
+        ) {
             Ok(Some(votes)) => {
                 facts.voter_dpos_ready = true;
                 facts.voter_dpos_vote_count = votes;
@@ -305,7 +312,10 @@ impl PbftService {
             facts.has_vrf_key = true;
             facts.vrf_public_key = key;
         } else {
-            match final_chain.pbft_vrf_key_with_fallback(dpos_period, voter) {
+            match measure_pbft_vote_stage!(
+                LoadVrfKey,
+                final_chain.pbft_vrf_key_with_fallback(dpos_period, voter)
+            ) {
                 Ok(Some(key)) => {
                     facts.has_vrf_key = true;
                     facts.vrf_public_key = key;
@@ -322,12 +332,15 @@ impl PbftService {
 
         facts.vrf_key_ready = !facts.unknown_error;
 
-        let validation = vote.validate(facts)?;
+        let validation = measure_pbft_vote_stage!(CheckVrfProof, vote.validate(facts))?;
         if validation.rejected {
             return Ok(validation);
         }
 
-        match final_chain.pbft_dpos_eligible_total_vote_count(dpos_period) {
+        match measure_pbft_vote_stage!(
+            ReadTotalStake,
+            final_chain.pbft_dpos_eligible_total_vote_count(dpos_period)
+        ) {
             Ok(Some(total)) => {
                 facts.total_dpos_ready = true;
                 facts.total_dpos_vote_count = total;
@@ -336,6 +349,6 @@ impl PbftService {
             Err(_) => facts.unknown_error = true,
         }
 
-        vote.validate(facts)
+        measure_pbft_vote_stage!(CalculateWeight, vote.validate(facts))
     }
 }

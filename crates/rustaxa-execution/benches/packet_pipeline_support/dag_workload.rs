@@ -269,6 +269,7 @@ pub(super) fn run(
         "processing_cpu_ns_per_committed_dag_block": per_item(processing, accepted),
         "duplicate_dag_packets": duplicates,
         "source_known_block_effects": source_known_effects,
+        "transaction_reference_counts_source": "fixture",
         "resolved_transaction_references": resolved,
         "attached_transaction_references": resolved - traffic.setup.len() * ATTACHED,
         "locally_resolved_transaction_references": traffic.setup.len() * ATTACHED,

@@ -36,11 +36,14 @@ mod options;
 mod producers;
 #[path = "traffic.rs"]
 mod traffic;
+#[path = "tx_workload.rs"]
+mod tx_workload;
 #[path = "verification.rs"]
 mod verification;
 
 use crate::checks::check_member_counts;
 
+use cohort::transaction_observations;
 use controls::{sink_control, sync};
 use options::Case;
 pub use options::Options;
@@ -72,7 +75,7 @@ pub fn run(options: &Options, trial: usize) -> Result<Value> {
         std::env::var_os("RUSTAXA_PIPELINE_STATE").map_or_else(std::env::temp_dir, PathBuf::from);
     let directory = tempfile::tempdir_in(state)?;
     let fresh = options.case == Case::Fresh;
-    let fixture = if fresh || options.senders > 1 {
+    let fixture = if fresh || options.senders > 1 || options.case.is_tx_diagnostic() {
         Fixture::with_senders(
             directory.path(),
             options.senders,
@@ -106,6 +109,17 @@ pub fn run(options: &Options, trial: usize) -> Result<Value> {
 
     if options.case.is_dag() {
         return dag_workload::run(
+            row,
+            &application,
+            &fixture,
+            options,
+            &pipeline,
+            &sink,
+            collector.as_deref(),
+        );
+    }
+    if options.case.is_tx_diagnostic() {
+        return tx_workload::run(
             row,
             &application,
             &fixture,
@@ -272,7 +286,7 @@ pub fn run(options: &Options, trial: usize) -> Result<Value> {
             "Transaction source knowledge differs from the fixture"
         );
     }
-    results::add_dag_cost_report(&mut row, &pipeline)?;
+    results::add_cost_reports(&mut row, &pipeline)?;
     pipeline.stop();
 
     let expected = transaction_hashes;
@@ -502,13 +516,6 @@ pub fn run(options: &Options, trial: usize) -> Result<Value> {
         row["dispatch_cost_by_wire_kind"] = results::dispatch_cost(&baseline, &admission);
     }
     Ok(row)
-}
-
-fn transaction_observations(observations: &[NetworkObservation]) -> usize {
-    observations
-        .iter()
-        .filter(|observation| matches!(observation, NetworkObservation::Transaction(_)))
-        .count()
 }
 
 fn node(id: u8) -> NodeId {

@@ -6,7 +6,12 @@ use std::sync::{
 };
 
 use bytes::Bytes;
-use rustaxa_consensus::consensus_application::benchmark_gate;
+pub use rustaxa_consensus::consensus_application::benchmark_tx::TransactionCostReport;
+use rustaxa_consensus::{
+    consensus_application::{benchmark_gate, benchmark_tx},
+    network::service::{reset_pbft_vote_attribution, take_pbft_vote_attribution},
+};
+use serde_json::{Value, json};
 
 pub use super::benchmark_sink::{BenchmarkSink, SinkCounts, SinkPacket, SinkSnapshot};
 use super::*;
@@ -221,6 +226,25 @@ impl Pipeline {
             .with_worker(|worker| Ok(worker.benchmark_dag_costs.as_deref().cloned()))
     }
 
+    /// Returns the transaction stage costs at the last completed barrier.
+    pub fn transaction_cost_report(&self) -> Result<Option<TransactionCostReport>> {
+        Ok(self
+            .control()
+            .tx_report
+            .lock()
+            .expect("transaction costs")
+            .clone())
+    }
+
+    /// Returns vote stage costs for the interval ending at the last completed barrier.
+    pub fn vote_cost_report(&self) -> Option<Value> {
+        self.control()
+            .vote_report
+            .lock()
+            .expect("vote costs")
+            .clone()
+    }
+
     /// Stops and joins the native scheduler.
     pub fn stop(&self) {
         self.host.stop_and_join();
@@ -246,6 +270,11 @@ pub(super) struct SchedulerControl {
     receive: Mutex<Receiver<Barrier>>,
     completed: AtomicU64,
     pub(super) measure_dispatch: bool,
+    measure_tx: bool,
+    allocation_clock: Option<benchmark_tx::AllocationClock>,
+    measure_vote: bool,
+    vote_report: Mutex<Option<Value>>,
+    tx_report: Mutex<Option<TransactionCostReport>>,
     pub(super) cpu: Option<usize>,
 }
 
@@ -262,6 +291,11 @@ impl SchedulerControl {
             receive: Mutex::new(receive),
             completed: AtomicU64::new(0),
             measure_dispatch,
+            measure_tx: std::env::var_os("RUSTAXA_PIPELINE_TX_CPU").is_some(),
+            tx_report: Mutex::default(),
+            allocation_clock: allocation_clock()?,
+            measure_vote: std::env::var_os("RUSTAXA_PIPELINE_VOTE_CPU").is_some(),
+            vote_report: Mutex::default(),
             cpu,
         })
     }
@@ -270,6 +304,8 @@ impl SchedulerControl {
 #[derive(Default)]
 pub(super) struct SchedulerSample {
     pending: Option<Barrier>,
+    tx_active: bool,
+    vote_active: bool,
     dispatched: u64,
     dispatch_errors: u64,
     gossip_passes: u64,
@@ -291,6 +327,14 @@ impl SchedulerSample {
         worker: &mut Worker,
         packet: NetworkEvent,
     ) -> Result<()> {
+        if control.measure_tx && !self.tx_active {
+            benchmark_tx::enable(thread_cpu_ns, control.allocation_clock);
+            self.tx_active = true;
+        }
+        if control.measure_vote && !self.vote_active {
+            reset_pbft_vote_attribution(thread_cpu_ns);
+            self.vote_active = true;
+        }
         if !control.measure_dispatch {
             return worker.dispatch(packet);
         }
@@ -366,6 +410,22 @@ impl SchedulerSample {
                 .benchmark_outcomes
                 .as_ref()
                 .context("benchmark outcomes missing")?;
+            if control.measure_tx {
+                *control.tx_report.lock().expect("transaction costs") =
+                    Some(benchmark_tx::report());
+            }
+            if control.measure_vote && self.vote_active {
+                let report = take_pbft_vote_attribution();
+                let mut snapshot = control.vote_report.lock().expect("vote costs");
+                if report.stages().any(|(_, cost)| cost.calls > 0) {
+                    *snapshot = Some(Value::Object(report.stages().map(|(name, cost)| {
+                        (name.to_owned(), json!({
+                            "calls": cost.calls, "samples": cost.samples, "cpu_ns": cost.cpu_ns,
+                        }))
+                    }).collect()));
+                }
+                self.vote_active = false;
+            }
             let checkpoint = PipelineCheckpoint {
                 at: Instant::now(),
                 dispatched: self.dispatched,
@@ -389,6 +449,35 @@ impl SchedulerSample {
         })();
         let _ = command.response.send(result);
     }
+}
+
+fn allocation_clock() -> Result<Option<benchmark_tx::AllocationClock>> {
+    if std::env::var_os("RUSTAXA_PIPELINE_ALLOC").is_none() {
+        return Ok(None);
+    }
+    #[cfg(target_os = "linux")]
+    {
+        type NativeClock = unsafe extern "C" fn(*mut u64);
+        static CLOCK: std::sync::OnceLock<NativeClock> = std::sync::OnceLock::new();
+        fn read() -> [u64; 2] {
+            let mut values = [0; 2];
+            let clock = CLOCK.get().expect("native allocation clock");
+            // SAFETY: The probe function writes two u64 counters to the supplied buffer.
+            unsafe { clock(values.as_mut_ptr()) };
+            values
+        }
+        // SAFETY: The process-wide library supplied for the probe exports this function.
+        let address =
+            unsafe { libc::dlsym(libc::RTLD_DEFAULT, c"rustaxa_read_allocations".as_ptr()) };
+        ensure!(!address.is_null(), "Missing native allocation probe");
+        CLOCK.get_or_init(|| {
+            // SAFETY: The named symbol is the native allocation probe with this ABI.
+            unsafe { std::mem::transmute::<*mut libc::c_void, NativeClock>(address) }
+        });
+        Ok(Some(read))
+    }
+    #[cfg(not(target_os = "linux"))]
+    anyhow::bail!("The native allocation probe requires Linux")
 }
 
 #[cfg(target_os = "linux")]
