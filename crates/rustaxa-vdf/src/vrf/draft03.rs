@@ -4,6 +4,7 @@
 #![deny(deprecated)]
 #![deny(unsafe_code)]
 use crypto_bigint::{U256, const_monty_params, modular::ConstMontyForm};
+use curve25519_dalek::traits::VartimeMultiscalarMul;
 use curve25519_dalek::{EdwardsPoint, MontgomeryPoint};
 use curve25519_dalek::{Scalar, edwards::CompressedEdwardsY};
 use sha2::{Digest, Sha512};
@@ -162,16 +163,44 @@ pub(super) fn verify(pk: &[u8; 32], proof: &[u8; 80], message: &[u8]) -> Option<
     let c = challenge_scalar(&proof[32..48]);
     let s = Scalar::from_bytes_mod_order(proof[48..].try_into().unwrap());
     let h = hash_point(&key, message)?;
-    // Subtract points after multiplication. Reducing a negative scalar first can
-    // change the result on an input with a torsion component.
-    let u = EdwardsPoint::mul_base(&s) - c * key;
-    let v = s * h - c * gamma;
+    let (u, v) = verification_points(key, gamma, h, c, s);
     (challenge([&h, &gamma, &u, &v]) == proof[32..48]).then(|| output(&gamma))
+}
+
+fn verification_points(
+    key: EdwardsPoint,
+    gamma: EdwardsPoint,
+    h: EdwardsPoint,
+    c: Scalar,
+    s: Scalar,
+) -> (EdwardsPoint, EdwardsPoint) {
+    // Verification uses public scalars. Negate the points because reducing a
+    // negative scalar modulo the prime group order can change torsion results.
+    let u = EdwardsPoint::vartime_double_scalar_mul_basepoint(&c, &-key, &s);
+    let v = EdwardsPoint::vartime_multiscalar_mul([s, c], [h, -gamma]);
+    (u, v)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn simultaneous_multiplication_preserves_mixed_order_points() {
+        use curve25519_dalek::constants::{ED25519_BASEPOINT_POINT, EIGHT_TORSION};
+
+        let h = Scalar::from(13_u64) * ED25519_BASEPOINT_POINT;
+        let s = Scalar::from_bytes_mod_order([0xff; 32]);
+        for (i, torsion) in EIGHT_TORSION.into_iter().enumerate() {
+            let key = ED25519_BASEPOINT_POINT + torsion;
+            let gamma = h + EIGHT_TORSION[(i + 1) % EIGHT_TORSION.len()];
+            for c in [Scalar::ZERO, Scalar::ONE, challenge_scalar(&[0xff; 16])] {
+                let (u, v) = verification_points(key, gamma, h, c, s);
+                assert_eq!(u, EdwardsPoint::mul_base(&s) - c * key);
+                assert_eq!(v, s * h - c * gamma);
+            }
+        }
+    }
 
     #[test]
     fn secret_hash_matches_sha512_for_both_signer_inputs() {
