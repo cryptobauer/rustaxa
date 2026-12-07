@@ -64,6 +64,19 @@ impl InspectedPbftVote {
         self.validate_with_strict_vrf_cache(facts, None, |_| {})
     }
 
+    /// Calls the observer on each actual strict VRF verification.
+    pub fn validate_observing_strict_vrf(
+        &mut self,
+        facts: PbftVoteValidationExternalFacts,
+        on_verify: impl FnOnce(),
+    ) -> Result<PbftCanonicalVoteValidation> {
+        self.validate_with_strict_vrf_cache(facts, None, |work| {
+            if matches!(work, StrictVrfVerification::Invoked) {
+                on_verify();
+            }
+        })
+    }
+
     /// Reuses strict VRF output across votes. Each call evaluates the supplied
     /// stake facts. The observer records a shared cache hit or a verifier call.
     pub fn validate_with_strict_vrf_cache(

@@ -138,6 +138,24 @@ mod tests {
     }
 
     #[test]
+    fn strict_vrf_observer_counts_only_new_verifications() {
+        let facts = validation_facts();
+        let proof = vrf::prove(&VRF_SECRET, &legacy_vrf_message_rlp(13, 4, 3)).unwrap();
+        let vote = signed_vote(13, 4, 3, &proof, 0x20);
+        let mut inspected = InspectedPbftVote::from_rlp(&vote).unwrap();
+        let mut calls = 0;
+        let first = inspected
+            .validate_observing_strict_vrf(facts, || calls += 1)
+            .unwrap();
+        let second = inspected
+            .validate_observing_strict_vrf(facts, || calls += 1)
+            .unwrap();
+        assert!(first.accepted);
+        assert_eq!(first, second);
+        assert_eq!(calls, 1);
+    }
+
+    #[test]
     fn compares_cached_strict_output_with_fresh_validation() {
         use StrictVrfVerification::{CacheHit, Invoked};
 
