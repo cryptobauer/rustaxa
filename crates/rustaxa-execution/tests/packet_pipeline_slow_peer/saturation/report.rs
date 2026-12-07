@@ -21,6 +21,8 @@ pub(super) struct Row {
     pub(super) kind: PacketType,
     pub(super) index: usize,
     pub(super) hash: H256,
+    pub(super) packet_hash: H256,
+    pub(super) offer: Offer,
     pub(super) timing: Timings,
     pub(super) sync: Option<SyncRead>,
 }
@@ -30,6 +32,8 @@ pub(super) struct Group {
     pub(super) queued_jobs: usize,
     pub(super) queued_bytes: usize,
     pub(super) paced_start: Instant,
+    pub(super) planned_release: Instant,
+    pub(super) blocked: Vec<(Instant, Instant)>,
 }
 
 pub(super) struct Arm {
@@ -37,6 +41,7 @@ pub(super) struct Arm {
     pub(super) clock: Instant,
     pub(super) elapsed: Duration,
     pub(super) cpu: Duration,
+    pub(super) sessions: BTreeMap<NodeId, u64>,
 }
 
 impl Arm {
@@ -80,12 +85,62 @@ impl Arm {
         [vote_p99, gossip_p99]
     }
 
-    pub(super) fn write_csv(&self, path: &Path, fixture_hash: H256) -> Result<()> {
+    pub(super) fn print_sweep(&self, reader: &str, sessions: usize) {
+        for (kind, name) in [
+            (PacketType::VotePacket, "vote"),
+            (PacketType::TransactionPacket, "gossip"),
+        ] {
+            for (index, stratum) in [(0, "all"), (1, "scheduled_overlap"), (2, "post_release")] {
+                let mut actual = Vec::new();
+                let mut planned = Vec::new();
+                let mut blocked_offers = 0;
+                for group in &self.groups {
+                    for row in &group.rows {
+                        if row.kind != kind || row.destination != Destination::Healthy(0) {
+                            continue;
+                        }
+                        let overlap = row.offer.plan < group.planned_release;
+                        if (index == 1 && !overlap) || (index == 2 && overlap) {
+                            continue;
+                        }
+                        let receipt = row.timing.receipt;
+                        actual.push((receipt - row.offer.actual).as_nanos());
+                        planned.push((receipt - row.offer.plan).as_nanos());
+                        blocked_offers += usize::from(group.blocked_at(row.offer.actual));
+                    }
+                }
+                actual.sort_unstable();
+                planned.sort_unstable();
+                let count = actual.len();
+                let p99 = (count * 99).div_ceil(100) - 1;
+                println!(
+                    "reader={reader} sessions={sessions} kind={name} stratum={stratum} distinct_receipts={count} blocked_offers={blocked_offers} actual_p99_ns={} planned_p99_ns={}",
+                    actual[p99], planned[p99],
+                );
+            }
+        }
+        let max_jobs = self
+            .groups
+            .iter()
+            .map(|group| group.queued_jobs)
+            .max()
+            .unwrap_or(0);
+        println!("reader={reader} sessions={sessions} max_barrier_jobs={max_jobs} drain=complete");
+    }
+
+    pub(super) fn write_csv(&self, path: &Path, fixture_hash: H256, sweep: bool) -> Result<()> {
         let mut file = BufWriter::new(File::create_new(path)?);
-        writeln!(
+        write!(
             file,
             "group,kind,destination,member,fixture_hash,object_hash,peer,source_id,effect_id,payload_bytes,deferred,barrier_jobs,barrier_bytes,readable_bytes,pending_ns,read_start_ns,paced_start_ns,offer_ns,write_start_ns,write_complete_ns,receipt_ns,ack_ns"
         )?;
+        if sweep {
+            write!(
+                file,
+                ",packet_hash,session,planned_offer_ns,planned_release_ns,scheduled_overlap,blocked_at_offer"
+            )?;
+        }
+        writeln!(file)?;
         let ns = |instant: Instant| (instant - self.clock).as_nanos();
         for (index, group) in self.groups.iter().enumerate() {
             for row in &group.rows {
@@ -104,7 +159,7 @@ impl Arm {
                 let (pending, read_start, readable) = row.sync.as_ref().map_or((0, 0, 0), |read| {
                     (ns(read.pending), ns(read.read_start), read.readable_bytes)
                 });
-                writeln!(
+                write!(
                     file,
                     "{index},{kind},{role}{destination},{},{fixture_hash:#x},{:#x},{:#x},{},{},{},{},{},{},{readable},{pending},{read_start},{},{},{},{},{},{}",
                     row.index,
@@ -123,9 +178,32 @@ impl Arm {
                     ns(timing.receipt),
                     ns(timing.sample.acknowledged),
                 )?;
+                if sweep {
+                    write!(
+                        file,
+                        ",{:#x},{},{},{},{},{}",
+                        row.packet_hash,
+                        self.sessions
+                            .get(&start.target)
+                            .context("Missing peer session")?,
+                        ns(row.offer.plan),
+                        ns(group.planned_release),
+                        row.offer.plan < group.planned_release,
+                        group.blocked_at(row.offer.actual),
+                    )?;
+                }
+                writeln!(file)?;
             }
         }
         file.flush()?;
         Ok(())
+    }
+}
+
+impl Group {
+    fn blocked_at(&self, offer: Instant) -> bool {
+        self.blocked
+            .iter()
+            .any(|(start, end)| (*start..*end).contains(&offer))
     }
 }

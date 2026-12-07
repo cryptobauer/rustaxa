@@ -118,6 +118,10 @@ fn compare(groups: usize, votes_per_group: usize) -> Result<()> {
 }
 
 fn sync_period(fixture: &Fixture) -> Result<Vec<u8>> {
+    sync_period_with_transactions(fixture, 128, 128)
+}
+
+fn sync_period_with_transactions(fixture: &Fixture, count: u64, varied: u64) -> Result<Vec<u8>> {
     let (packet, _) = fixture.sync_response(H256::zero())?;
     let small_period = Rlp::new(&packet).at(1)?;
     let block = small_period.at(0)?;
@@ -126,13 +130,17 @@ fn sync_period(fixture: &Fixture) -> Result<Vec<u8>> {
     let key = SigningKey::from_slice(&[0x77; 32])?;
     let mut data = vec![0; 64 * 1024];
     let mut seed = 0x3b5a48b2a1a1eeb7u64;
-    let transactions = (0..128)
+    let transactions = (0..count)
         .map(|nonce| {
-            for word in data.as_chunks_mut::<8>().0 {
-                seed ^= seed << 13;
-                seed ^= seed >> 7;
-                seed ^= seed << 17;
-                *word = seed.to_le_bytes();
+            if nonce < varied {
+                for word in data.as_chunks_mut::<8>().0 {
+                    seed ^= seed << 13;
+                    seed ^= seed >> 7;
+                    seed ^= seed << 17;
+                    *word = seed.to_le_bytes();
+                }
+            } else if nonce == varied {
+                data.fill(0);
             }
             sign_sync_transaction(&key, nonce, &data)
         })
