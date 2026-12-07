@@ -4,7 +4,10 @@
 use super::benchmark_tx::{TxStage, finish_stage, start_stage};
 use super::*;
 use crate::dag_transaction_service::PublicTransactionRules;
+use production_application::ApplicationScopeSource;
+use rustaxa_storage::application_control::ApplicationMutationScope;
 use rustaxa_types::FinalChainBlockNumber;
+use rustaxa_types::concrete_state::ConcreteAccountRecord;
 
 mod verification_cache;
 pub(super) use verification_cache::TransactionVerificationCache;
@@ -47,6 +50,56 @@ impl TransactionAdmissionPolicy {
     }
 }
 
+pub(crate) struct TransactionPacketAccounts<'a> {
+    source: &'a ApplicationScopeSource,
+    _operation: ApplicationMutationScope<'a>,
+    last: Option<PacketAccount>,
+}
+
+struct PacketAccount {
+    block: FinalChainBlockNumber,
+    sender: [u8; 20],
+    record: Option<ConcreteAccountRecord>,
+}
+
+impl<'a> TransactionPacketAccounts<'a> {
+    pub(in crate::consensus_application) fn new(
+        source: &'a ApplicationScopeSource,
+    ) -> Result<Self> {
+        Ok(Self {
+            source,
+            _operation: source.mutation()?,
+            last: None,
+        })
+    }
+
+    fn account(
+        &mut self,
+        block: FinalChainBlockNumber,
+        sender: [u8; 20],
+    ) -> Result<Option<ConcreteAccountRecord>> {
+        // The packet owns the mutation scope until its effects are queued.
+        // Paired publication cannot replace this account's proof during that scope.
+        if let Some(account) = &self.last
+            && account.block == block
+            && account.sender == sender
+        {
+            return Ok(account.record.clone());
+        }
+        let record = self
+            .source
+            .account_records(block, &[sender])?
+            .pop()
+            .flatten();
+        self.last = Some(PacketAccount {
+            block,
+            sender,
+            record: record.clone(),
+        });
+        Ok(record)
+    }
+}
+
 impl ConsensusIngressService {
     /// Takes the current FinalChain head for signed bytes or one packet's admission policy.
     pub(crate) fn transaction_request(
@@ -67,14 +120,24 @@ impl ConsensusIngressService {
         let _operation = self.composition.mutation()?;
         let envelope = LegacyTransactionEnvelope::decode_owned(transaction_rlp)
             .context("PUBLIC_TRANSACTION_DECODE_FAILED")?;
-        self.admit_packet_member_at_head(envelope, &mut None)
+        self.admit_packet_member_at_head(envelope, &mut None, None)
     }
 
-    /// Captures the first valid member's head and rejects later members if finalization advances.
+    #[cfg(test)]
     pub(crate) fn submit_packet_member_at_head(
         &self,
         transaction_rlp: impl AsRef<[u8]>,
         packet_head: &mut Option<u64>,
+    ) -> Result<PublicTransactionSubmissionReport> {
+        self.submit_packet_member(transaction_rlp, packet_head, None)
+    }
+
+    /// Captures the first valid member's head and rejects later members if finalization advances.
+    pub(crate) fn submit_packet_member(
+        &self,
+        transaction_rlp: impl AsRef<[u8]>,
+        packet_head: &mut Option<u64>,
+        accounts: Option<&mut TransactionPacketAccounts<'_>>,
     ) -> Result<PublicTransactionSubmissionReport> {
         let _operation = self.composition.mutation()?;
         #[cfg(feature = "packet_pipeline_bench")]
@@ -85,18 +148,19 @@ impl ConsensusIngressService {
             .context("PUBLIC_TRANSACTION_DECODE_FAILED");
         #[cfg(feature = "packet_pipeline_bench")]
         finish_stage(TxStage::Decode, start);
-        self.admit_packet_member_at_head(envelope?, packet_head)
+        self.admit_packet_member_at_head(envelope?, packet_head, accounts)
     }
 
     fn admit_packet_member_at_head(
         &self,
         envelope: LegacyTransactionEnvelope,
         packet_head: &mut Option<u64>,
+        accounts: Option<&mut TransactionPacketAccounts<'_>>,
     ) -> Result<PublicTransactionSubmissionReport> {
         let (sender, observed) = self.transaction_context(&envelope)?;
         let head = *packet_head.get_or_insert(observed.as_u64());
         let rules = self.transaction_policy.rules_at_head(head);
-        self.admit_at_observed_head(envelope, rules, sender, observed)
+        self.admit_at_observed_head(envelope, rules, sender, observed, accounts)
     }
 
     /// Admits one canonical transaction packet and selects exact transport and
@@ -143,7 +207,7 @@ impl ConsensusIngressService {
         let envelope = LegacyTransactionEnvelope::decode_owned(bytes)
             .context("PUBLIC_TRANSACTION_DECODE_FAILED")?;
         let (sender, observed) = self.transaction_context(&envelope)?;
-        self.admit_at_observed_head(envelope, rules, sender, observed)
+        self.admit_at_observed_head(envelope, rules, sender, observed, None)
     }
 
     /// Rejects an envelope without a recovered sender before reading the finalized head.
@@ -168,6 +232,7 @@ impl ConsensusIngressService {
         rules: PublicTransactionRules,
         sender: [u8; 20],
         observed_block: FinalChainBlockNumber,
+        accounts: Option<&mut TransactionPacketAccounts<'_>>,
     ) -> Result<PublicTransactionSubmissionReport> {
         ensure!(
             observed_block.as_u64() == rules.last_block_number,
@@ -178,10 +243,17 @@ impl ConsensusIngressService {
         {
             #[cfg(feature = "packet_pipeline_bench")]
             let start = start_stage();
-            let records = source.account_records(observed_block, &[sender]);
+            let account = match accounts {
+                Some(accounts) if std::ptr::eq(accounts.source, source.as_ref()) => {
+                    accounts.account(observed_block, sender)
+                }
+                _ => source
+                    .account_records(observed_block, &[sender])
+                    .map(|mut records| records.pop().flatten()),
+            };
             #[cfg(feature = "packet_pipeline_bench")]
             finish_stage(TxStage::AccountFacts, start);
-            let account = records?.into_iter().next().flatten();
+            let account = account?;
             #[cfg(feature = "packet_pipeline_bench")]
             let start = start_stage();
             let finalized_period = self

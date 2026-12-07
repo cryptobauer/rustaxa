@@ -257,10 +257,27 @@ impl BoundConsensusApplication {
         context: NetworkTransactionPacketContext,
         packet_rlp: &[u8],
     ) -> Result<NetworkTransactionPacketReport> {
-        let _action = self.source.mutation()?;
+        let mut accounts = TransactionPacketAccounts::new(&self.source)?;
         self.core
             .network_api
-            .ingest_transaction_packet(context, packet_rlp)
+            .ingest_transaction_packet_with_accounts(context, packet_rlp, &mut accounts)
+    }
+
+    #[cfg(feature = "production_integration_test")]
+    #[doc(hidden)]
+    pub fn integration_ingest_transaction_packet_observed(
+        &self,
+        context: NetworkTransactionPacketContext,
+        packet_rlp: &[u8],
+        member_admitted: impl FnMut(),
+    ) -> Result<NetworkTransactionPacketReport> {
+        let mut accounts = TransactionPacketAccounts::new(&self.source)?;
+        self.core.network_api.ingest_transaction_packet_observed(
+            context,
+            packet_rlp,
+            &mut accounts,
+            member_admitted,
+        )
     }
     /// Returns a benchmark snapshot of this application's signed transaction cache.
     #[cfg(feature = "packet_pipeline_bench")]
