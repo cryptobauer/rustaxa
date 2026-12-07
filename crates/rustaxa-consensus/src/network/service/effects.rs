@@ -219,6 +219,12 @@ fn effect_result_matches_effect(result: &NetworkEffectResult, effect: &Outstandi
 }
 
 impl ConsensusNetworkService {
+    #[cfg(feature = "packet_pipeline_bench")]
+    pub(crate) fn benchmark_effect_counts(&self) -> Result<(usize, usize)> {
+        let api = self.lock_api()?;
+        Ok((api.pending_effects.len(), api.outstanding_effects.len()))
+    }
+
     /// Drains at most the fixed native limit of dependency-ready lane effects.
     pub fn drain_work(&self, transport_lane: u32, budget: u32) -> Result<NetworkEffectBatch> {
         Ok(self.lock_api()?.drain_work(transport_lane, budget))

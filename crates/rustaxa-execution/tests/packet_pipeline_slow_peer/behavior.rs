@@ -2,11 +2,15 @@
 
 use rustaxa_consensus::{ConsensusEffectId, ConsensusTransportPort, GossipVoteRequest};
 
+use rustaxa_execution::{
+    ProductionApplication, production_owner::socket_host::slow_peer_benchmark::DeferredUsage,
+};
+
 use super::*;
 
 #[test]
 fn required_send_follows_the_pending_sync_response() -> Result<()> {
-    let (_root, host, status, expected_sync) = setup()?;
+    let (_root, _app, host, status, expected_sync) = setup()?;
     let mut peer = Endpoint::connect(&host, 2, TarcapVersion::V5, &status)?;
     wait_for_peers(&host, 1)?;
     let trace = host.trace_benchmark_writes()?;
@@ -44,7 +48,7 @@ fn required_send_follows_the_pending_sync_response() -> Result<()> {
     ensure!(
         samples[0].write.start.packet == PacketType::PbftSyncPacket
             && samples[1].write.start.packet == PacketType::VotePacket
-            && samples[0].acknowledged <= samples[1].write.start.started,
+            && samples[0].acknowledged <= samples[1].write.completed,
         "Required write overtook the sync acknowledgment"
     );
     ensure!(
@@ -56,7 +60,7 @@ fn required_send_follows_the_pending_sync_response() -> Result<()> {
 
 #[test]
 fn same_session_sync_waits_while_another_peer_in_its_lane_gets_a_response() -> Result<()> {
-    let (_root, host, status, expected_sync) = setup()?;
+    let (_root, _app, host, status, expected_sync) = setup()?;
     let mut slow = Endpoint::connect(&host, 2, TarcapVersion::V5, &status)?;
     let mut other = Endpoint::connect(&host, 3, TarcapVersion::V5, &status)?;
     wait_for_peers(&host, 2)?;
@@ -93,20 +97,118 @@ fn same_session_sync_waits_while_another_peer_in_its_lane_gets_a_response() -> R
 }
 
 #[test]
-fn shutdown_interrupts_pending_sync_and_acknowledges_failure() -> Result<()> {
-    let (_root, host, status, _) = setup()?;
-    let mut peer = Endpoint::connect(&host, 2, TarcapVersion::V5, &status)?;
-    wait_for_peers(&host, 1)?;
+fn healthy_relay_in_the_same_lane_completes_while_the_sync_peer_cannot_read() -> Result<()> {
+    let (_root, app, host, status, expected_sync) = setup()?;
+    let (mut slow, mut source, mut healthy) = relay_peers(&host, &status)?;
     let trace = host.trace_benchmark_writes()?;
-    peer.request_sync()?;
-    let pending = peer.sync_read_start()?;
+    slow.request_sync()?;
+    let pending = slow.sync_read_start()?;
+
+    let votes = (1..=3)
+        .map(|round| Fixture::validator_vote(0, round))
+        .collect::<Result<Vec<_>>>()?;
+    let mut last_healthy_receipt = pending;
+    for vote in &votes {
+        source.send_vote(vote)?;
+        let (receipt, bytes) = healthy.receive(PacketType::VotePacket)?;
+        ensure!(
+            bytes.as_ref() == vote.packet,
+            "Wrong healthy vote bytes or order"
+        );
+        last_healthy_receipt = receipt;
+    }
+    let (_, bytes) = slow.receive(PacketType::PbftSyncPacket)?;
+    ensure!(bytes.as_ref() == expected_sync, "Wrong sync bytes");
+    for vote in &votes {
+        let (_, bytes) = slow.receive(PacketType::VotePacket)?;
+        ensure!(
+            bytes.as_ref() == vote.packet,
+            "Wrong retained vote bytes or order"
+        );
+    }
+
+    let samples = wait_for_samples(&trace, 1 + votes.len() * 2)?;
+    let sync = samples
+        .iter()
+        .find(|sample| sample.write.start.packet == PacketType::PbftSyncPacket)
+        .context("Missing sync write")?;
+    ensure!(
+        last_healthy_receipt < sync.write.completed,
+        "Healthy votes waited for the sync writer"
+    );
+    for (target, healthy) in [(healthy.id, true), (slow.id, false)] {
+        let relays = samples
+            .iter()
+            .filter(|sample| {
+                sample.write.start.packet == PacketType::VotePacket
+                    && sample.write.start.target == target
+            })
+            .collect::<Vec<_>>();
+        ensure!(
+            relays.len() == votes.len(),
+            "Wrong number of vote acknowledgments"
+        );
+        for (sample, vote) in relays.into_iter().zip(&votes) {
+            ensure!(
+                sample.write.succeeded
+                    && sample.write.start.object_hash == vote.hash.0
+                    && sample.write.completed <= sample.acknowledged
+                    && if healthy {
+                        sample.acknowledged < sync.write.completed
+                    } else {
+                        sample.write.start.started >= sync.acknowledged
+                    },
+                "Vote write or acknowledgment was out of order"
+            );
+        }
+    }
     host.stop_and_join();
+    ensure!(
+        trace.shutdown_usage() == Some(DeferredUsage::default()),
+        "Deferred reservations remain"
+    );
+    ensure!(
+        app.benchmark_effect_counts()? == (0, 0),
+        "Native effects remain"
+    );
+    Ok(())
+}
+
+#[test]
+fn shutdown_interrupts_pending_sync_and_acknowledges_failure() -> Result<()> {
+    let (_root, app, host, status, _) = setup()?;
+    let (mut slow, mut source, mut healthy) = relay_peers(&host, &status)?;
+    let trace = host.trace_benchmark_writes()?;
+    slow.request_sync()?;
+    let pending = slow.sync_read_start()?;
+    let vote = Fixture::validator_vote(0, 1)?;
+    source.send_vote(&vote)?;
+    ensure!(
+        healthy.receive(PacketType::VotePacket)?.1.as_ref() == vote.packet,
+        "Wrong healthy vote"
+    );
+    ensure!(
+        app.benchmark_effect_counts()?.1 >= 2,
+        "No retained sync and vote effects"
+    );
+    host.stop_and_join();
+    ensure!(
+        trace.shutdown_usage() == Some(DeferredUsage::default()),
+        "Deferred reservations remain"
+    );
+    ensure!(
+        app.benchmark_effect_counts()? == (0, 0),
+        "Native effects remain"
+    );
     let samples = trace.take();
     ensure!(
-        samples.len() == 1,
-        "Expected one final native send acknowledgment"
+        samples.len() == 2,
+        "Wrong native write acknowledgment count"
     );
-    let sample = &samples[0];
+    let sample = samples
+        .iter()
+        .find(|sample| sample.write.start.packet == PacketType::PbftSyncPacket)
+        .context("Missing failed sync write")?;
     ensure!(
         sample.write.start.started <= pending
             && pending <= sample.write.completed
@@ -118,7 +220,36 @@ fn shutdown_interrupts_pending_sync_and_acknowledges_failure() -> Result<()> {
     Ok(())
 }
 
-fn setup() -> Result<(tempfile::TempDir, ProductionNetworkHost, Vec<u8>, Vec<u8>)> {
+fn relay_peers(
+    host: &ProductionNetworkHost,
+    status: &[u8],
+) -> Result<(Endpoint, Endpoint, Endpoint)> {
+    let mut keys = [2, 3, 4]
+        .map(|key| Ok((node_id(key)?, key)))
+        .into_iter()
+        .collect::<Result<Vec<_>>>()?;
+    keys.sort_unstable();
+    let connect = |index: usize| {
+        Endpoint::connect_with_receive_limit(
+            host,
+            keys[index].1,
+            TarcapVersion::V6,
+            status,
+            index == 0,
+        )
+    };
+    let peers = (connect(0)?, connect(1)?, connect(2)?);
+    wait_for_peers(host, 3)?;
+    Ok(peers)
+}
+
+fn setup() -> Result<(
+    tempfile::TempDir,
+    ProductionApplication,
+    ProductionNetworkHost,
+    Vec<u8>,
+    Vec<u8>,
+)> {
     let root = tempfile::tempdir()?;
     let fixture = Fixture::with_votes(&root.path().join("inputs"), 0, 0, 1)?;
     let app = fixture.open(&root.path().join("owner"))?;
@@ -126,8 +257,8 @@ fn setup() -> Result<(tempfile::TempDir, ProductionNetworkHost, Vec<u8>, Vec<u8>
     app.stage_benchmark_sync_data(&period)?;
     let mut payload = RlpStream::new_list(3);
     payload.append(&true).append_raw(&period, 1).append(&0u8);
-    let (host, _, status) = start_host(&app, 2)?;
-    Ok((root, host, status, payload.out().to_vec()))
+    let (host, _, status) = start_host(&app, 4)?;
+    Ok((root, app, host, status, payload.out().to_vec()))
 }
 
 fn wait_for_samples(trace: &WriteTrace, expected: usize) -> Result<Vec<WriteSample>> {

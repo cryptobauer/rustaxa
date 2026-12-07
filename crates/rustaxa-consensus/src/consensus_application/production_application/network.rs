@@ -3,6 +3,14 @@
 use super::*;
 
 impl BoundConsensusApplication {
+    /// Returns pending and outstanding native effects for the socket benchmark.
+    #[cfg(feature = "packet_pipeline_bench")]
+    #[doc(hidden)]
+    pub fn benchmark_effect_counts(&self) -> Result<(usize, usize)> {
+        let _action = self.source.mutation()?;
+        self.core.pbft.network_service().benchmark_effect_counts()
+    }
+
     #[doc(hidden)]
     pub fn network_drain_work(
         &self,

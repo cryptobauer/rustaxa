@@ -47,6 +47,18 @@ impl SocketHost {
         matches!(&self.io, HostIo::Socket { .. })
     }
 
+    /// Returns the active job count and charged bytes of deferred socket writes.
+    pub fn deferred_sync_usage(&self) -> (usize, usize) {
+        self.active
+            .values()
+            .filter_map(|active| match &active.io {
+                ActiveIo::Socket(socket) => socket.deferred.as_ref(),
+                #[cfg(feature = "packet_pipeline_bench")]
+                ActiveIo::Benchmark(_) => None,
+            })
+            .fold((0, 0), |(jobs, bytes), job| (jobs + 1, bytes + job.bytes))
+    }
+
     /// Starts one ordered write for a served PBFT sync response.
     ///
     /// A busy or expired exact session and a full writer budget return an error.
@@ -66,15 +78,7 @@ impl SocketHost {
             "Unsupported deferred packet type {kind:?}"
         );
         ensure!(self.is_live(peer), "Sync write target session expired");
-        let (jobs, bytes) = self
-            .active
-            .values()
-            .filter_map(|active| match &active.io {
-                ActiveIo::Socket(socket) => socket.deferred.as_ref(),
-                #[cfg(feature = "packet_pipeline_bench")]
-                ActiveIo::Benchmark(_) => None,
-            })
-            .fold((0, 0), |(jobs, bytes), job| (jobs + 1, bytes + job.bytes));
+        let (jobs, bytes) = self.deferred_sync_usage();
         let charge = payload.capacity();
         check_capacity(jobs, bytes, payload.len(), charge)?;
         let active = self.active.get_mut(&peer.node).expect("Live sync session");

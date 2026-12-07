@@ -143,6 +143,7 @@ impl ProductionNetworkHost {
             peer_log: diagnostics::PeerLog::new(clock_start, expects_peers),
             sync_session: None,
             deferred_sync: Default::default(),
+            deferred_relays: Default::default(),
             sync_log: Default::default(),
             sync_metrics: runtime.sync_metrics.clone(),
             discovery,

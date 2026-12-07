@@ -331,6 +331,7 @@ struct Worker {
     peer_log: diagnostics::PeerLog,
     sync_session: Option<pbft_sync::SyncSession>,
     deferred_sync: deferred_sync::Responses,
+    deferred_relays: deferred_sync::Relays,
     sync_log: pbft_sync::SyncLog,
     sync_metrics: Option<Arc<Mutex<SyncMetricsSnapshot>>>,
     discovery: Option<discovery_io::DiscoveryIo>,

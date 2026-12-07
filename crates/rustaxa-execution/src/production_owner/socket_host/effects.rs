@@ -41,7 +41,7 @@ impl Worker {
 
     pub(super) fn plan_egress(&mut self, request: NetworkEgressPrepareRequest) -> Result<()> {
         let source = request.source_payload_id;
-        let failed = self.execute_egress(request)?;
+        let failed = self.execute_egress(request, false)?;
         ensure!(
             failed == 0,
             "{failed} network effect(s) failed for {source}"
@@ -56,7 +56,7 @@ impl Worker {
             self.packet_observation.handler,
         );
         self.packet_observation.relay = stage;
-        let result = self.execute_egress(request).map(|_| ());
+        let result = self.execute_egress(request, true).map(|_| ());
         self.packet_observation.relay = None;
         self.end_packet_stage(
             stage,
@@ -69,7 +69,7 @@ impl Worker {
         result
     }
 
-    fn execute_egress(&mut self, request: NetworkEgressPrepareRequest) -> Result<u64> {
+    fn execute_egress(&mut self, request: NetworkEgressPrepareRequest, relay: bool) -> Result<u64> {
         let lane = request.transport_lane;
         let source = request.source_payload_id;
         let preparation = self.client.prepare_egress(request)?;
@@ -117,7 +117,11 @@ impl Worker {
             std::slice::from_ref(&lane)
         };
         for lane in lanes {
-            failed += self.drain_effects_count(*lane, source, &targets)?;
+            let result = self.drain_effects_with_batch(*lane, source, &targets, None, relay);
+            if relay {
+                self.deferred_relays.finish_plan(*lane, source);
+            }
+            failed += result?;
         }
         ensure!(
             decision.status == NETWORK_INGRESS_STATUS_ACCEPTED,
@@ -160,7 +164,7 @@ impl Worker {
         source: u64,
         targets: &BTreeMap<NodeId, PeerRef>,
     ) -> Result<u64> {
-        self.drain_effects_with_batch(lane, source, targets, None)
+        self.drain_effects_with_batch(lane, source, targets, None, false)
     }
 
     pub(super) fn drain_effects_with_batch(
@@ -169,6 +173,7 @@ impl Worker {
         source: u64,
         targets: &BTreeMap<NodeId, PeerRef>,
         mut first_batch: Option<NetworkEffectBatch>,
+        relay: bool,
     ) -> Result<u64> {
         let (from, parent) = self.packet_observation.relay.map_or(
             ("native_handler", self.packet_observation.handler),
@@ -176,7 +181,7 @@ impl Worker {
         );
         let stage = self.start_packet_stage(from, "native_effects", parent);
         self.packet_observation.effects = stage;
-        let result = self.execute_effects(lane, source, targets, &mut first_batch);
+        let result = self.execute_effects(lane, source, targets, &mut first_batch, relay);
         self.packet_observation.effects = None;
         let decision = match &result {
             Ok(0) => "effects_drained",
@@ -193,6 +198,7 @@ impl Worker {
         source: u64,
         targets: &BTreeMap<NodeId, PeerRef>,
         first_batch: &mut Option<NetworkEffectBatch>,
+        relay: bool,
     ) -> Result<u64> {
         let mut failed = 0;
         loop {
@@ -206,10 +212,23 @@ impl Worker {
                 batch.error_code
             );
             if batch.effects.is_empty() {
-                ensure!(!batch.more_available, "no ready effect in source {source}");
+                ensure!(
+                    !batch.more_available || (relay && self.deferred_relays.waiting(lane, source)),
+                    "no ready effect in source {source}"
+                );
                 return Ok(failed);
             }
-            failed += self.execute_effect_batch(batch.effects, targets)?;
+            if relay && self.deferred_sync.active() {
+                let (ready, overflow) = self.retain_busy_relays(batch.effects, targets);
+                if !ready.is_empty() {
+                    failed += self.execute_effect_batch(ready, targets)?;
+                }
+                if !overflow.is_empty() {
+                    failed += self.execute_effect_batch(overflow, targets)?;
+                }
+            } else {
+                failed += self.execute_effect_batch(batch.effects, targets)?;
+            }
         }
     }
 

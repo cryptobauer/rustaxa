@@ -37,9 +37,19 @@ impl Endpoint {
         version: TarcapVersion,
         status: &[u8],
     ) -> Result<Self> {
+        Self::connect_with_receive_limit(host, key, version, status, version == TarcapVersion::V5)
+    }
+
+    pub(super) fn connect_with_receive_limit(
+        host: &ProductionNetworkHost,
+        key: u8,
+        version: TarcapVersion,
+        status: &[u8],
+        limit_receive: bool,
+    ) -> Result<Self> {
         let socket = TcpStream::connect(host.address())?;
         socket.set_read_timeout(Some(WAIT))?;
-        if version == TarcapVersion::V5 {
+        if limit_receive {
             let capacity: libc::c_int = 512 * 1024;
             // The socket owns its descriptor throughout this call.
             let result = unsafe {
@@ -79,6 +89,12 @@ impl Endpoint {
             .send_packet(PacketType::StatusPacket, status)?;
         endpoint.receive(PacketType::StatusPacket)?;
         Ok(endpoint)
+    }
+
+    pub(super) fn send_vote(&mut self, vote: &VoteFixture) -> Result<()> {
+        self.writer
+            .send_packet(PacketType::VotePacket, &vote.packet)?;
+        Ok(())
     }
 
     pub(super) fn request_sync(&mut self) -> Result<()> {

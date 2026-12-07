@@ -5,6 +5,11 @@ use rustaxa_consensus::network::service::{NETWORK_EFFECT_KIND_SEND_PACKET, Netwo
 use super::*;
 
 impl ProductionApplication {
+    /// Returns pending and outstanding native effects for this application.
+    pub fn benchmark_effect_counts(&self) -> Result<(usize, usize)> {
+        self.inner.application.benchmark_effect_counts()
+    }
+
     /// Stages benchmark-only period data in a temporary application.
     pub fn stage_benchmark_sync_data(&self, period_data: &[u8]) -> Result<()> {
         self.inner
@@ -41,12 +46,41 @@ impl ProductionNetworkHost {
 
 /// Per-host record of sends with an accepted native effect acknowledgment.
 #[derive(Default)]
-pub struct WriteTrace(Mutex<Vec<WriteSample>>);
+pub struct WriteTrace {
+    samples: Mutex<Vec<WriteSample>>,
+    shutdown_usage: Mutex<Option<DeferredUsage>>,
+}
+
+/// Deferred work still retained at scheduler shutdown.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct DeferredUsage {
+    /// The count and charged bytes of sync responses.
+    pub responses: (usize, usize),
+    /// The count and charged bytes of socket writes.
+    pub socket_writes: (usize, usize),
+    /// The count and charged bytes of retained relay sends.
+    pub relays: (usize, usize),
+}
 
 impl WriteTrace {
+    /// Returns the final deferred work counts after scheduler shutdown.
+    pub fn shutdown_usage(&self) -> Option<DeferredUsage> {
+        *self
+            .shutdown_usage
+            .lock()
+            .expect("Write trace shutdown mutex")
+    }
+
+    pub(super) fn record_shutdown(&self, usage: DeferredUsage) {
+        *self
+            .shutdown_usage
+            .lock()
+            .expect("Write trace shutdown mutex") = Some(usage);
+    }
+
     /// Takes the recorded samples.
     pub fn take(&self) -> Vec<WriteSample> {
-        std::mem::take(&mut *self.0.lock().expect("Write trace mutex"))
+        std::mem::take(&mut *self.samples.lock().expect("Write trace mutex"))
     }
 
     pub(super) fn start(&self, effect: &NetworkEffect) -> Option<WriteStart> {
@@ -73,7 +107,7 @@ impl WriteTrace {
             return;
         }
         let acknowledged = Instant::now();
-        self.0
+        self.samples
             .lock()
             .expect("Write trace mutex")
             .extend(writes.into_iter().map(|write| WriteSample {
