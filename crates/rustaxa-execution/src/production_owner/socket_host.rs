@@ -332,6 +332,8 @@ struct Worker {
     observations: Option<Arc<Mutex<queries::ObservationQueue>>>,
     observers: ProductionNetworkObservers,
     packet_observation: packet_observation::DispatchObservation,
+    #[cfg(feature = "packet_pipeline_bench")]
+    benchmark_outcomes: Option<Box<benchmark::TerminalOutcomes>>,
 }
 
 struct PeerState {

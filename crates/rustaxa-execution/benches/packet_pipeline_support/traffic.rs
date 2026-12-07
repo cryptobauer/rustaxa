@@ -1,10 +1,12 @@
-use anyhow::Result;
+use std::collections::BTreeMap;
+
+use anyhow::{Context, Result};
 use bytes::Bytes;
 use ethereum_types::H256;
 use rustaxa_network::packet::PacketType;
 use rustaxa_types::keccak256;
 
-use crate::fixtures::{DagFixture, Fixture, VoteFixture, transaction_packet};
+use crate::fixtures::{DagFixture, Fixture, SenderPhase, VoteFixture, transaction_packet};
 
 use super::{BATCH_SIZE, Case, DAG, GET_DAG_SYNC, Options, TIMESTAMP, TRANSACTION, VOTE};
 
@@ -22,10 +24,19 @@ impl Input {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct Member {
+    pub(super) sender: usize,
+    pub(super) nonce: u64,
+    pub(super) batch: usize,
+    pub(super) warmup: bool,
+}
+
 pub(super) struct Traffic {
     pub(super) warmup: Vec<Input>,
     pub(super) measured: Vec<Input>,
     pub(super) transactions: Vec<Vec<u8>>,
+    pub(super) members: BTreeMap<H256, Member>,
     pub(super) dag_transactions: Vec<Vec<u8>>,
     pub(super) vote: VoteFixture,
     pub(super) dag: DagFixture,
@@ -35,8 +46,55 @@ pub(super) struct Traffic {
 
 impl Traffic {
     pub(super) fn prepare(fixture: &Fixture, options: &Options) -> Result<Self> {
-        let transactions = (0..options.unique_groups * BATCH_SIZE)
-            .map(|nonce| fixture.transaction(nonce as u64))
+        let fresh = options.case == Case::Fresh;
+        let measured_batches = options.unique_groups * if fresh { 2 } else { 1 };
+        let warmup_batches = if fresh { options.warmup_groups * 2 } else { 0 };
+        let mut members = BTreeMap::new();
+        let transactions = (0..measured_batches + warmup_batches)
+            .flat_map(|batch| (0..BATCH_SIZE).map(move |position| (batch, position)))
+            .map(|(batch, position)| -> Result<_> {
+                let warmup = batch >= measured_batches;
+                let (sender, nonce) = if warmup {
+                    let warmup_batch = batch - measured_batches;
+                    (
+                        options.senders + warmup_batch / 2,
+                        (warmup_batch % 2 * BATCH_SIZE + position) as u64,
+                    )
+                } else if fresh {
+                    (
+                        batch / 2 % options.senders,
+                        (batch / 2 / options.senders * 2 * BATCH_SIZE
+                            + batch % 2 * BATCH_SIZE
+                            + position) as u64,
+                    )
+                } else {
+                    (
+                        batch % options.senders,
+                        (batch / options.senders * BATCH_SIZE + position) as u64,
+                    )
+                };
+                let transaction = if warmup {
+                    fixture.transaction_from(
+                        SenderPhase::Warmup,
+                        sender - options.senders,
+                        nonce,
+                    )?
+                } else if fresh || options.senders > 1 {
+                    fixture.transaction_from(SenderPhase::Measured, sender, nonce)?
+                } else {
+                    fixture.transaction(nonce)?
+                };
+                members.insert(
+                    keccak256(&transaction),
+                    Member {
+                        sender,
+                        nonce,
+                        batch,
+                        warmup,
+                    },
+                );
+                Ok(transaction)
+            })
             .collect::<Result<Vec<_>>>()?;
         let dag_transactions = if options.case == Case::DagTransactions {
             (transactions.len()..transactions.len() + BATCH_SIZE)
@@ -78,7 +136,13 @@ impl Traffic {
             };
             let mut inputs = Vec::with_capacity(groups * (options.copies + 2));
             for group in 0..groups {
-                let batch = if warmup { 0 } else { group % batches.len() };
+                let batch = if fresh {
+                    usize::from(warmup) * measured_batches + group * 2
+                } else if warmup {
+                    0
+                } else {
+                    group % batches.len()
+                };
                 inputs.extend([
                     input(TRANSACTION, batch, &batches[batch]),
                     input(VOTE, 0, &vote_packet),
@@ -89,7 +153,8 @@ impl Traffic {
                         if !warmup && group == 0 && copy == 1 && !dag_request.is_empty() {
                             input(GET_DAG_SYNC, 0, &dag_request)
                         } else {
-                            input(TRANSACTION, batch, &batches[batch])
+                            let copy_batch = batch + usize::from(fresh) * copy;
+                            input(TRANSACTION, copy_batch, &batches[copy_batch])
                         },
                     );
                 }
@@ -120,11 +185,19 @@ impl Traffic {
             warmup,
             measured,
             transactions,
+            members,
             dag_transactions,
             vote,
             dag,
             digest: keccak256(&fixture_bytes),
             backing_bytes,
         })
+    }
+
+    pub(super) fn member(&self, transaction: &[u8]) -> Result<Member> {
+        self.members
+            .get(&keccak256(transaction))
+            .copied()
+            .context("Unexpected transaction gossip member")
     }
 }

@@ -10,9 +10,13 @@ use ethereum_types::H256;
 use k256::ecdsa::SigningKey;
 use rustaxa_execution::production_owner::socket_host::{
     NetworkObservation,
-    benchmark::{BenchmarkIngress, BenchmarkSink, PACKET_KINDS, Pipeline},
+    benchmark::{BenchmarkIngress, BenchmarkSink, PACKET_KINDS, Pipeline, PipelineCheckpoint},
 };
-use rustaxa_network::{packet::PacketType, peers::PeerRef, telemetry::PacketCollector};
+use rustaxa_network::{
+    packet::PacketType,
+    peers::PeerRef,
+    telemetry::{PacketCollector, PacketOutcome},
+};
 use rustaxa_types::{ethereum::NodeId, keccak256};
 use serde_json::{Value, json};
 
@@ -21,6 +25,8 @@ use super::{
     results::{self, per_item, rate, since},
 };
 
+#[path = "cohort.rs"]
+mod cohort;
 #[path = "controls.rs"]
 mod controls;
 #[path = "options.rs"]
@@ -32,12 +38,14 @@ mod traffic;
 #[path = "verification.rs"]
 mod verification;
 
+use crate::checks::check_member_counts;
+
 use controls::{sink_control, sync};
 use options::Case;
 pub use options::Options;
 use producers::{Admission, Phase, offer};
 use traffic::{Input, InputId, Traffic};
-use verification::{check_outcomes, delivery_tails, validate_outputs};
+use verification::{check_outcomes, check_terminal_outcomes, delivery_tails, validate_outputs};
 
 const BATCH_SIZE: usize = 8;
 const DEFAULT_GROUPS: usize = 32;
@@ -60,7 +68,16 @@ pub fn run(options: &Options, trial: usize) -> Result<Value> {
     let state =
         std::env::var_os("RUSTAXA_PIPELINE_STATE").map_or_else(std::env::temp_dir, PathBuf::from);
     let directory = tempfile::tempdir_in(state)?;
-    let fixture = Fixture::new(directory.path())?;
+    let fresh = options.case == Case::Fresh;
+    let fixture = if fresh || options.senders > 1 {
+        Fixture::with_senders(
+            directory.path(),
+            options.senders,
+            if fresh { options.warmup_groups } else { 0 },
+        )?
+    } else {
+        Fixture::new(directory.path())?
+    };
     let application = fixture.open(&directory.path().join("node"))?;
     let collector = options
         .collector
@@ -121,6 +138,11 @@ pub fn run(options: &Options, trial: usize) -> Result<Value> {
             &claimed,
         )?)
     };
+    let measured_floor = if matches!(options.case, Case::Fresh | Case::Paced) {
+        Some(pipeline.barrier(false)?)
+    } else {
+        None
+    };
     let mut measured = offer(
         &pipeline,
         &ingress,
@@ -131,18 +153,15 @@ pub fn run(options: &Options, trial: usize) -> Result<Value> {
     let after_offers = pipeline.take_observations()?;
     let admission = pipeline.barrier(false)?;
     let at_admission = pipeline.take_observations()?;
-    let delivery = pipeline.barrier(true)?;
+    let required_gossip_passes = traffic.transactions.len().div_ceil(500);
+    let delivery = pipeline.barrier_with_gossip(required_gossip_passes)?;
     let snapshot = sink.snapshot();
     ensure!(
         pipeline.take_observations()?.is_empty(),
         "Delivery created new domain observations"
     );
     let collector_snapshot = collector.as_ref().map(|collector| collector.snapshot());
-    let transaction_hashes = traffic
-        .transactions
-        .iter()
-        .map(|member| keccak256(member))
-        .collect::<BTreeSet<_>>();
+    let transaction_hashes = traffic.members.keys().copied().collect::<BTreeSet<_>>();
     let dag_transaction_hashes = traffic
         .dag_transactions
         .iter()
@@ -163,6 +182,17 @@ pub fn run(options: &Options, trial: usize) -> Result<Value> {
         "Accepted transaction gossip membership differs from peer-known acknowledgments"
     );
     let received_dag_members = known_by_targets(&pipeline, &targets, &dag_transaction_hashes)?;
+    if ingress.len() == 1 && !options.allow_overload {
+        let source = ingress[0].peer();
+        ensure!(
+            !snapshot
+                .by_destination_kind
+                .contains_key(&((source.node, source.session.0), TRANSACTION.into()))
+                && known_by_targets(&pipeline, std::slice::from_ref(source), &transaction_hashes)?
+                    == transaction_hashes.len() as u64,
+            "Transaction source knowledge differs from the fixture"
+        );
+    }
     pipeline.stop();
 
     let start = warmup
@@ -242,15 +272,25 @@ pub fn run(options: &Options, trial: usize) -> Result<Value> {
     );
     let mut observed_members = BTreeSet::new();
     let mut observed_dags = 0;
+    let mut observed_measured_members = 0;
+    let mut observed_warmup_members = 0;
+    let during_offers = warmup
+        .iter_mut()
+        .chain([&mut measured])
+        .flat_map(|phase| phase.producers.iter_mut())
+        .flat_map(|producer| std::mem::take(&mut producer.observations))
+        .collect::<Vec<_>>();
     let cut_counts = [
         transaction_observations(&measured.observations_before_start),
         transaction_observations(&after_offers),
         transaction_observations(&at_admission),
+        transaction_observations(&during_offers),
     ];
     for observation in std::mem::take(&mut measured.observations_before_start)
         .into_iter()
         .chain(after_offers)
         .chain(at_admission)
+        .chain(during_offers)
     {
         match observation {
             NetworkObservation::Transaction(hash) => {
@@ -259,6 +299,11 @@ pub fn run(options: &Options, trial: usize) -> Result<Value> {
                     expected.contains(&hash) && observed_members.insert(hash),
                     "Unexpected or duplicate transaction observation {hash:#x}"
                 );
+                if traffic.members[&hash].warmup {
+                    observed_warmup_members += 1;
+                } else {
+                    observed_measured_members += 1;
+                }
             }
             NetworkObservation::Dag(bytes) => {
                 ensure!(
@@ -317,6 +362,41 @@ pub fn run(options: &Options, trial: usize) -> Result<Value> {
             "Sink acknowledged an unobserved transaction"
         );
     }
+    let terminal_outcomes =
+        check_terminal_outcomes(&baseline, &admission, &by_kind, options.allow_overload)?;
+    let members = cohort::member_outcomes(&baseline, &admission);
+    let tx_queued = by_kind[usize::from(u8::from(TRANSACTION))].queued * BATCH_SIZE as u64;
+    let stale_transaction_packets = admission
+        .terminal_outcomes
+        .terminal(TRANSACTION, PacketOutcome::DispatchSession)
+        - baseline
+            .terminal_outcomes
+            .terminal(TRANSACTION, PacketOutcome::DispatchSession);
+    check_member_counts(
+        members,
+        known_members,
+        tx_queued,
+        stale_transaction_packets * BATCH_SIZE as u64,
+        options.allow_overload,
+    )?;
+    let measured_members = measured_floor
+        .as_ref()
+        .map(|floor| cohort::member_outcomes(floor, &admission));
+    let measured_members_offered = measured
+        .producers
+        .iter()
+        .map(|producer| producer.by_kind[usize::from(u8::from(TRANSACTION))].offered)
+        .sum::<u64>()
+        * BATCH_SIZE as u64;
+    if fresh {
+        let measured_members = measured_members.context("Missing fresh measurement checkpoint")?;
+        ensure!(
+            measured_members.0 == observed_measured_members
+                && members.0 - measured_members.0 == observed_warmup_members
+                && measured_members.0 * 10 >= measured_members_offered * 9,
+            "Fresh cohorts differ from observations or the measured fresh share is below 90%"
+        );
+    }
     if let Some(ref collector) = collector_snapshot {
         check_outcomes(collector, &by_kind, options)?;
     }
@@ -332,15 +412,24 @@ pub fn run(options: &Options, trial: usize) -> Result<Value> {
             }
         }
     }
-    let delivery_tails = delivery_tails(&snapshot, &targets, &first_offered)?;
+    let delivery_tails = delivery_tails(&snapshot, &traffic, &targets, &first_offered)?;
     row["warmup"] = warmup.as_mut().map(Phase::report).unwrap_or(Value::Null);
     row["offered_load_window"] = measured.report();
-    row["offered_load_window"]["warmup_packets_in_flight_at_start"] = json!(
-        warmup
-            .as_ref()
-            .map_or(0, |phase| phase.aggregate().queued + baseline.dispatched
-                - measured.before_completed)
-    );
+    let carryover = warmup.as_ref().map_or(0, |phase| {
+        phase.aggregate().queued + baseline.dispatched - measured.before_completed
+    });
+    row["offered_load_window"]["warmup_packets_in_flight_at_start"] = json!(carryover);
+    row["offered_load_window"]["packets_in_flight_at_end"] =
+        json!(measured.aggregate().queued + carryover - measured.completions());
+    if let Some(floor) = measured_floor {
+        row["measured_admission_cohort"] = cohort::report(
+            &measured,
+            &floor,
+            &admission,
+            measured_members_offered,
+            options,
+        )?;
+    }
     let terminal = dispatched + total.rejected() + total.ignored;
     row["completion"] = json!({
         "offer_elapsed_including_warmup_ns": since(start, offer_end),
@@ -353,6 +442,7 @@ pub fn run(options: &Options, trial: usize) -> Result<Value> {
         "terminal_packets": terminal,
         "terminal_packets_per_second": rate(terminal, admission_ns),
         "dispatched_packets": dispatched,
+        "terminal_outcomes_by_wire_kind": terminal_outcomes,
         "dispatch_errors": errors,
         "dispatched_packets_per_second": rate(dispatched, admission_ns),
         "scheduler_thread_admission_cpu_ns": cpu,
@@ -370,10 +460,16 @@ pub fn run(options: &Options, trial: usize) -> Result<Value> {
         "offered_transaction_packet_members": by_kind[usize::from(u8::from(TRANSACTION))].offered * BATCH_SIZE as u64,
         "fixture_distinct_transaction_packet_members": desired_members,
         "new_transaction_packet_members": known_members,
+        "known_transaction_packet_members": members.1,
+        "other_transaction_packet_members": members.2,
+        "fresh_fixture_warmup_members_observed": fresh.then_some(observed_warmup_members),
+        "fresh_fixture_measured_members_observed": fresh.then_some(observed_measured_members),
+        "signing_accounts": cohort::signing_accounts(&traffic),
         "transaction_observations_by_read": {
             "before_measured_offer": cut_counts[0],
             "after_measured_producers_joined": cut_counts[1],
             "after_admission_barrier": cut_counts[2],
+            "during_producer_offers": cut_counts[3],
         },
         "new_transaction_packet_members_per_second": rate(known_members, admission_ns),
         "known_transaction_bearing_dag_members": observed_dag_members,
@@ -389,27 +485,7 @@ pub fn run(options: &Options, trial: usize) -> Result<Value> {
         .map(results::collector)
         .unwrap_or(Value::Null);
     if options.collector {
-        row["dispatch_cost_by_wire_kind"] = json!(
-            admission
-                .dispatch_cost
-                .iter()
-                .zip(baseline.dispatch_cost)
-                .enumerate()
-                .filter_map(|(id, (after, before))| {
-                    let count = after.count - before.count;
-                    (count != 0).then(|| {
-                        json!({
-                            "wire_kind": id,
-                            "packets": count,
-                            "wall_ns": after.wall_ns - before.wall_ns,
-                            "thread_cpu_ns": after.cpu_ns - before.cpu_ns,
-                            "mutation_gate_calls": after.gate_calls - before.gate_calls,
-                            "mutation_gate_wall_ns": after.gate_ns - before.gate_ns,
-                        })
-                    })
-                })
-                .collect::<Vec<_>>()
-        );
+        row["dispatch_cost_by_wire_kind"] = results::dispatch_cost(&baseline, &admission);
     }
     Ok(row)
 }

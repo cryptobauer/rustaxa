@@ -51,6 +51,12 @@ macro_rules! outcomes {
         impl PacketOutcome {
             const ALL: [Self; [$(stringify!($name)),+].len()] = [$(Self::$name),+];
 
+            /// Returns all decision kinds for benchmark reconciliation.
+            #[cfg(feature = "packet_pipeline_bench")]
+            pub const fn all() -> &'static [Self] {
+                &Self::ALL
+            }
+
             /// Returns the decision label used in snapshots.
             pub const fn label(self) -> &'static str {
                 match self { $(Self::$name => $label),+ }

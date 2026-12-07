@@ -16,9 +16,13 @@ use rustaxa_execution::production_owner::socket_host::{
 use serde_json::{Value, json};
 
 use super::{
-    Input, InputId, Options, PACKET_KINDS,
+    Case, Input, InputId, Options, PACKET_KINDS,
     results::{rate, since, tails, thread_cpu_ns},
 };
+
+use crate::checks::claim_slot;
+
+const STALL_TIMEOUT: Duration = Duration::from_secs(10);
 
 #[derive(Default)]
 pub(super) struct Admission {
@@ -87,6 +91,7 @@ pub(super) struct Producer {
     pub(super) end: Instant,
     completed: u64,
     lag_ns: Vec<u64>,
+    pub(super) observations: Vec<NetworkObservation>,
     pub(super) offered_at: Vec<(InputId, Instant)>,
 }
 
@@ -115,9 +120,17 @@ impl Phase {
         total
     }
 
+    pub(super) fn cpu_ns(&self) -> Option<u64> {
+        self.producers.iter().map(|producer| producer.cpu_ns).sum()
+    }
+
+    pub(super) fn completions(&self) -> u64 {
+        self.end().completed - self.before_completed
+    }
+
     pub(super) fn report(&mut self) -> Value {
         let elapsed = since(self.start, self.end().end);
-        let completions = self.end().completed - self.before_completed;
+        let completions = self.completions();
         let admission = self.aggregate();
         let mut lag = self
             .producers
@@ -129,6 +142,7 @@ impl Phase {
             "ingress": admission.report(elapsed),
             "dispatch_completions_during_offer": completions,
             "dispatch_completions_during_offer_per_second": rate(completions, elapsed),
+            "total_producer_thread_cpu_ns": self.cpu_ns(),
             "producer_thread_cpu_ns": self.producers.iter().map(|producer| producer.cpu_ns).collect::<Vec<_>>(),
             "pacing_lag": tails(&mut lag),
         })
@@ -177,6 +191,7 @@ pub(super) fn offer(
                             } else {
                                 0
                             }),
+                            observations: Vec::new(),
                             offered_at: Vec::with_capacity(if options.exact {
                                 inputs.len()
                             } else {
@@ -187,7 +202,10 @@ pub(super) fn offer(
                         let start = *start.wait();
                         pin?;
                         let cpu = thread_cpu_ns();
-                        for (index, input) in inputs {
+                        for (local_index, (index, input)) in inputs.into_iter().enumerate() {
+                            if options.case == Case::Fresh && local_index % 32 == 0 {
+                                producer.observations.extend(pipeline.take_observations()?);
+                            }
                             if let Some(rate) = options.rate {
                                 let deadline = start
                                     + Duration::from_nanos(index as u64 * 1_000_000_000 / rate);
@@ -197,16 +215,12 @@ pub(super) fn offer(
                                 }
                                 producer.lag_ns.push(since(deadline, Instant::now()));
                             } else {
-                                while claimed
-                                    .try_update(Relaxed, Relaxed, |count| {
-                                        (count.saturating_sub(pipeline.completed())
-                                            < options.in_flight)
-                                            .then_some(count + 1)
-                                    })
-                                    .is_err()
-                                {
-                                    thread::yield_now();
-                                }
+                                claim_slot(
+                                    claimed,
+                                    options.in_flight,
+                                    || pipeline.completed(),
+                                    STALL_TIMEOUT,
+                                )?;
                             }
                             if options.exact {
                                 producer.offered_at.push((input.id(), Instant::now()));
@@ -221,8 +235,8 @@ pub(super) fn offer(
                             producer.by_kind[usize::from(u8::from(input.kind))]
                                 .record(admission, bytes);
                         }
-                        producer.end = Instant::now();
                         producer.completed = pipeline.completed();
+                        producer.end = Instant::now();
                         producer.cpu_ns = thread_cpu_ns()
                             .zip(cpu)
                             .map(|(after, before)| after - before);

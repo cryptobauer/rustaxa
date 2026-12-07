@@ -10,6 +10,7 @@ pub(super) enum Case {
     Smoke,
     Steady,
     Paced,
+    Fresh,
     DagTransactions,
     MixedPriorities,
     Sync,
@@ -22,6 +23,7 @@ impl Case {
             Self::Smoke => "smoke",
             Self::Steady => "steady",
             Self::Paced => "paced",
+            Self::Fresh => "fresh",
             Self::DagTransactions => "dag-transactions",
             Self::MixedPriorities => "mixed-priorities",
             Self::Sync => "sync",
@@ -36,6 +38,7 @@ pub struct Options {
     pub(super) groups: usize,
     pub(super) warmup_groups: usize,
     pub(super) unique_groups: usize,
+    pub(super) senders: usize,
     pub(super) copies: usize,
     pub(super) producers: usize,
     pub(super) sinks: usize,
@@ -56,6 +59,7 @@ impl Options {
         let mut warmup_groups = None;
         let mut unique_groups = None;
         let mut trials = 1;
+        let mut senders = None;
         let mut copies = 2;
         let mut producers = 1;
         let mut sinks = 1;
@@ -76,8 +80,8 @@ impl Options {
                 "--bench" => (),
                 "--help" | "-h" => {
                     println!(
-                        "packet_pipeline --case smoke|steady|paced|dag-transactions|mixed-priorities|sync|sink-control\n\
-                         --trials N --groups N --warmup-groups N --unique-groups N --copies N\n\
+                        "packet_pipeline --case smoke|steady|paced|fresh|dag-transactions|mixed-priorities|sync|sink-control\n\
+                         --trials N --groups N --warmup-groups N --unique-groups N --senders N --copies N\n\
                          --producers N --sinks N --rate N --in-flight N --gossip-ms N\n\
                          --collector --exact --allow-overload --distinct-buffers\n\
                          RUSTAXA_PIPELINE_STATE selects the parent directory for temporary databases.\n\
@@ -91,6 +95,7 @@ impl Options {
                         "smoke" => Case::Smoke,
                         "steady" => Case::Steady,
                         "paced" => Case::Paced,
+                        "fresh" => Case::Fresh,
                         "dag-transactions" => Case::DagTransactions,
                         "mixed-priorities" => Case::MixedPriorities,
                         "sync" => Case::Sync,
@@ -102,6 +107,7 @@ impl Options {
                 "--warmup-groups" => warmup_groups = Some(next()?.parse()?),
                 "--unique-groups" => unique_groups = Some(next()?.parse()?),
                 "--trials" => trials = next()?.parse()?,
+                "--senders" => senders = Some(next()?.parse()?),
                 "--copies" => copies = next()?.parse()?,
                 "--producers" => producers = next()?.parse()?,
                 "--sinks" => sinks = next()?.parse()?,
@@ -118,12 +124,25 @@ impl Options {
         let load = matches!(case, Case::Steady | Case::Paced);
         let groups = groups.unwrap_or(match case {
             Case::Steady | Case::Paced => 4_096,
+            Case::Fresh => 336,
             Case::SinkControl => 100_000,
             Case::Sync => 1,
             _ => DEFAULT_GROUPS,
         });
-        let unique_groups = unique_groups.unwrap_or(groups.min(DEFAULT_GROUPS));
-        let warmup_groups = warmup_groups.unwrap_or(if load { 128 } else { 0 });
+        let fresh = case == Case::Fresh;
+        let unique_groups = unique_groups.unwrap_or(if fresh {
+            groups
+        } else {
+            groups.min(DEFAULT_GROUPS)
+        });
+        let warmup_groups = warmup_groups.unwrap_or(if fresh {
+            4
+        } else if load {
+            128
+        } else {
+            0
+        });
+        let senders = senders.unwrap_or(if fresh { unique_groups } else { 1 });
         let rate = if case == Case::Paced {
             Some(rate.unwrap_or(1_000))
         } else {
@@ -135,10 +154,28 @@ impl Options {
             "Group count is outside the supported range"
         );
         ensure!(
-            (1..=groups.min(DEFAULT_GROUPS)).contains(&unique_groups),
-            "Distinct group count must be in 1..={}",
-            groups.min(DEFAULT_GROUPS)
+            (1..=groups).contains(&unique_groups),
+            "Distinct group count must be in 1..={groups}"
         );
+        ensure!(
+            (1..=unique_groups).contains(&senders),
+            "Senders must be in 1..={unique_groups}"
+        );
+        let unique_batches = if fresh {
+            unique_groups * 2 + warmup_groups * 2
+        } else {
+            unique_groups
+        };
+        ensure!(
+            unique_batches * BATCH_SIZE <= 5_500,
+            "The production gossip snapshot covers at most 5500 live fixture members"
+        );
+        if fresh {
+            ensure!(
+                copies == 2 && unique_groups == groups && warmup_groups > 0,
+                "The fresh case requires two unique batches per group and a separate warm-up"
+            );
+        }
         ensure!(
             (1..=16).contains(&copies)
                 && (1..=8).contains(&producers)
@@ -168,6 +205,10 @@ impl Options {
                 "The sync case requires one group, one producer and one peer"
             );
         }
+        ensure!(
+            senders == 1 || matches!(case, Case::Steady | Case::Paced | Case::Fresh),
+            "Multiple senders require the steady, paced or fresh case"
+        );
         if case == Case::MixedPriorities {
             ensure!(
                 copies >= 2,
@@ -205,6 +246,7 @@ impl Options {
             warmup_groups,
             unique_groups,
             copies,
+            senders,
             producers,
             sinks,
             rate,
@@ -222,7 +264,8 @@ impl Options {
         json!({
             "groups": self.groups,
             "warmup_groups": self.warmup_groups,
-            "distinct_transaction_batches": self.unique_groups,
+            "distinct_transaction_batches": if self.case == Case::Fresh { self.unique_groups * 2 } else { self.unique_groups },
+            "measured_signing_accounts": self.senders,
             "distinct_input_backing_buffers": self.distinct_buffers,
             "transaction_copies_per_group": self.copies,
             "transaction_members_per_batch": BATCH_SIZE,

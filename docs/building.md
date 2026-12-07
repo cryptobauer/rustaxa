@@ -89,8 +89,9 @@ valid CPUs for the host. Use `--help` to list cases and fixture controls.
 ```sh
 export RUSTAXA_PIPELINE_SCHEDULER_CPU=2
 export RUSTAXA_PIPELINE_PRODUCER_CPUS=3
-taskset -c 2,3 cargo bench --locked -p rustaxa-execution --features packet_pipeline_bench --bench packet_pipeline --   --case steady --groups 1024 --warmup-groups 128 --gossip-ms 20
-taskset -c 2,3 cargo bench --locked -p rustaxa-execution --features packet_pipeline_bench --bench packet_pipeline --   --case paced --groups 512 --warmup-groups 0 --rate 1400 --gossip-ms 20 --collector
+taskset -c 2,3 cargo bench --locked -p rustaxa-execution --features packet_pipeline_bench --bench packet_pipeline -- --case steady --groups 1024 --warmup-groups 128 --gossip-ms 20
+taskset -c 2,3 cargo bench --locked -p rustaxa-execution --features packet_pipeline_bench --bench packet_pipeline -- --case fresh --gossip-ms 20
+taskset -c 2,3 cargo bench --locked -p rustaxa-execution --features packet_pipeline_bench --bench packet_pipeline -- --case paced --groups 5200 --warmup-groups 128 --unique-groups 32 --rate 2000 --gossip-ms 20 --collector --allow-overload
 ```
 
 Standard output contains one JSON object per trial. Schema version 1 identifies
@@ -100,9 +101,14 @@ handlers and their immediate effects release all packet reservations. Delivery
 also includes the requested production gossip pass and its acknowledgments.
 Use `--exact` for per-object delivery latency and canonical output checks.
 The offer window reports scheduler completions during load and records any
-warm-up backlog present at its start. In overload, check the terminal outcome
-breakdown for stale-session drops. Useful transaction counts in these fixtures
-measure native admission. Use finalized-chain observations for finalized
+warm-up backlog at its start and pending work at its end. Each joined row
+checks terminal outcomes by kind and native transaction member results,
+including known members. The paced overload case accounts for rejected
+offers and stale-session drops. Check those counts before using its completion
+rate as a capacity result. The fresh case uses separate funded accounts for
+warm-up. Its measured admission cohort records the unique member ratio and
+scheduler plus producer CPU per new transaction. Useful transaction counts
+in these fixtures measure native admission. Use finalized-chain observations for finalized
 throughput.
 
 To compare revisions, build each from a clean worktree with the same toolchain,

@@ -21,6 +21,11 @@ pub(super) struct DispatchObservation {
 
 impl Worker {
     pub(super) fn observe_packet_outcome(&mut self, outcome: PacketOutcome) {
+        #[cfg(feature = "packet_pipeline_bench")]
+        if self.benchmark_outcomes.is_some() {
+            self.packet_observation.outcome = Some(outcome);
+            return;
+        }
         if self.observers.packets.is_some() {
             self.packet_observation.outcome = Some(outcome);
         }
@@ -72,6 +77,10 @@ impl Worker {
         source: &PacketSource,
         outcome: PacketOutcome,
     ) {
+        #[cfg(feature = "packet_pipeline_bench")]
+        if let Some(outcomes) = self.benchmark_outcomes.as_mut() {
+            outcomes.record(source.packet_type, outcome);
+        }
         if let Some(collector) = &self.observers.packets {
             if let Some(domain) = self
                 .packet_observation

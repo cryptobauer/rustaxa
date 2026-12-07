@@ -1,5 +1,7 @@
 //! Exercises the native packet pipeline from decoded payload to memory writer.
 
+#[path = "packet_pipeline_support/checks.rs"]
+mod checks;
 #[path = "packet_pipeline_support/fixtures.rs"]
 mod fixtures;
 #[path = "packet_pipeline_support/results.rs"]

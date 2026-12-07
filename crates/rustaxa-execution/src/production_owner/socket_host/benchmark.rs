@@ -12,6 +12,9 @@ pub use super::benchmark_sink::{BenchmarkSink, SinkCounts, SinkPacket, SinkSnaps
 use super::*;
 pub use rustaxa_network::host::{BenchmarkAdmission, BenchmarkIngress};
 
+mod outcomes;
+pub use outcomes::{TerminalOutcomes, TransactionMemberOutcomes};
+
 const TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Number of packet IDs covered by the dispatch cost table.
@@ -64,6 +67,10 @@ pub struct PipelineCheckpoint {
     pub gossip_cpu_ns: u64,
     /// Cumulative per-kind dispatch costs when packet collection is enabled.
     pub dispatch_cost: [DispatchCost; PACKET_KINDS],
+    /// Terminal dispatch outcomes by wire kind, independent of sampled traces.
+    pub terminal_outcomes: TerminalOutcomes,
+    /// Results of the transaction members that entered native admission.
+    pub transaction_members: TransactionMemberOutcomes,
 }
 
 impl Pipeline {
@@ -152,9 +159,16 @@ impl Pipeline {
     /// Stop the producers before calling this method. For a delivery checkpoint,
     /// the scheduler also runs production gossip and seals the completed sink.
     pub fn barrier(&self, deliver: bool) -> Result<PipelineCheckpoint> {
+        self.barrier_with_gossip(usize::from(deliver))
+    }
+
+    /// Runs the requested number of native gossip passes before sealing the sink.
+    /// A zero-pass checkpoint leaves the sink open.
+    pub fn barrier_with_gossip(&self, passes: usize) -> Result<PipelineCheckpoint> {
         let (response, result) = channel();
         self.control().send.send(Barrier {
-            seal: deliver.then(|| self.sink.clone()),
+            passes,
+            seal: (passes != 0).then(|| self.sink.clone()),
             response,
         })?;
         result
@@ -201,6 +215,7 @@ impl Pipeline {
 }
 
 struct Barrier {
+    passes: usize,
     seal: Option<BenchmarkSink>,
     response: Sender<Result<PipelineCheckpoint>>,
 }
@@ -323,9 +338,13 @@ impl SchedulerSample {
                 bytes == 0 && slots == 0,
                 "packet reservations remain at barrier: {slots} slots, {bytes} bytes"
             );
-            if command.seal.is_some() {
+            for _ in 0..command.passes {
                 self.gossip(worker)?;
             }
+            let outcomes = **worker
+                .benchmark_outcomes
+                .as_ref()
+                .context("benchmark outcomes missing")?;
             let checkpoint = PipelineCheckpoint {
                 at: Instant::now(),
                 dispatched: self.dispatched,
@@ -338,6 +357,8 @@ impl SchedulerSample {
                 gossip_ns: self.gossip_ns,
                 gossip_cpu_ns: self.gossip_cpu_ns,
                 dispatch_cost: self.dispatch_cost,
+                terminal_outcomes: outcomes,
+                transaction_members: outcomes.transaction_members,
             };
             if let Some(sink) = command.seal {
                 sink.seal_in_place();

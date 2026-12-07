@@ -115,6 +115,8 @@ impl ProductionNetworkHost {
             .as_ref()
             .is_some_and(discovery_io::DiscoveryIo::expects_peers);
         let state = Arc::new(Mutex::new(Some(Worker {
+            #[cfg(feature = "packet_pipeline_bench")]
+            benchmark_outcomes: runtime.benchmark.as_ref().map(|_| Box::default()),
             socket,
             client: application.network_client(),
             query: application.query_client(),

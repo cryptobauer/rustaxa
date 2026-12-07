@@ -58,6 +58,10 @@ pub struct DagFixture {
 
 impl Fixture {
     pub fn new(root: &Path) -> Result<Self> {
+        Self::with_senders(root, 0, 0)
+    }
+
+    pub fn with_senders(root: &Path, measured: usize, warmup: usize) -> Result<Self> {
         fs::create_dir_all(root)?;
         let reference =
             Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/node_configuration");
@@ -72,6 +76,17 @@ impl Fixture {
             serde_json::from_slice(&fs::read(reference.join("qualified_devnet_genesis.json"))?)?;
         genesis_data["chain_id"] = json!(CHAIN_ID);
         genesis_data["initial_balances"][&address] = json!("0x9000000000000000000000");
+        for (phase, senders) in [
+            (SenderPhase::Measured, measured),
+            (SenderPhase::Warmup, warmup),
+        ] {
+            for sender in 0..senders {
+                let key = fixture_sender(phase, sender)?;
+                let digest = keccak256(&key.verifying_key().to_sec1_point(false).as_bytes()[1..]);
+                let address = format!("0x{}", hex::encode(&digest.as_bytes()[12..]));
+                genesis_data["initial_balances"][&address] = json!("0xde0b6b3a7640000");
+            }
+        }
         let delegations = json!({ &address: STAKE });
         genesis_data["dpos"]["initial_validators"] = json!([{
             "address": address,
@@ -124,19 +139,16 @@ impl Fixture {
     }
 
     pub fn transaction(&self, nonce: u64) -> Result<Vec<u8>> {
-        let mut unsigned = RlpStream::new_list(9);
-        append_transfer(&mut unsigned, nonce);
-        unsigned.append(&CHAIN_ID).append(&0u8).append(&0u8);
-        let (signature, recovery) = self
-            .key
-            .sign_prehash(keccak256(&unsigned.out()).as_bytes())?;
-        let signature = signature.to_bytes();
-        let mut signed = RlpStream::new_list(9);
-        append_transfer(&mut signed, nonce);
-        signed.append(&(CHAIN_ID * 2 + 35 + u64::from(recovery.to_byte())));
-        signed.append(&U256::from_big_endian(&signature[..32]));
-        signed.append(&U256::from_big_endian(&signature[32..]));
-        Ok(signed.out().to_vec())
+        sign_transfer(&self.key, nonce)
+    }
+
+    pub fn transaction_from(
+        &self,
+        phase: SenderPhase,
+        sender: usize,
+        nonce: u64,
+    ) -> Result<Vec<u8>> {
+        sign_transfer(&fixture_sender(phase, sender)?, nonce)
     }
 
     pub fn vote(&self, round: u64) -> Result<VoteFixture> {
@@ -276,6 +288,36 @@ impl Fixture {
             .append_raw(&bundle.bundle_rlp, 1);
         Ok((packet.out().to_vec(), block_hash))
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SenderPhase {
+    Measured,
+    Warmup,
+}
+
+fn fixture_sender(phase: SenderPhase, index: usize) -> Result<SigningKey> {
+    let mut seed = [0; 9];
+    seed[0] = match phase {
+        SenderPhase::Measured => 1,
+        SenderPhase::Warmup => 2,
+    };
+    seed[1..].copy_from_slice(&(index as u64).to_le_bytes());
+    Ok(SigningKey::from_slice(keccak256(&seed).as_bytes())?)
+}
+
+fn sign_transfer(key: &SigningKey, nonce: u64) -> Result<Vec<u8>> {
+    let mut unsigned = RlpStream::new_list(9);
+    append_transfer(&mut unsigned, nonce);
+    unsigned.append(&CHAIN_ID).append(&0u8).append(&0u8);
+    let (signature, recovery) = key.sign_prehash(keccak256(&unsigned.out()).as_bytes())?;
+    let signature = signature.to_bytes();
+    let mut signed = RlpStream::new_list(9);
+    append_transfer(&mut signed, nonce);
+    signed.append(&(CHAIN_ID * 2 + 35 + u64::from(recovery.to_byte())));
+    signed.append(&U256::from_big_endian(&signature[..32]));
+    signed.append(&U256::from_big_endian(&signature[32..]));
+    Ok(signed.out().to_vec())
 }
 
 fn startup(root: &Path, config: &Path, genesis: &Path, wallet: &Path) -> Result<ProductionStartup> {

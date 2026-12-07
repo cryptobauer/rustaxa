@@ -8,7 +8,9 @@ use std::{
 };
 
 use anyhow::Result;
-use rustaxa_execution::production_owner::socket_host::benchmark::{SinkCounts, SinkSnapshot};
+use rustaxa_execution::production_owner::socket_host::benchmark::{
+    PipelineCheckpoint, SinkCounts, SinkSnapshot,
+};
 use rustaxa_network::{packet::PacketType, telemetry::PacketSnapshot};
 use serde_json::{Value, json};
 
@@ -126,6 +128,7 @@ pub fn collector(snapshot: PacketSnapshot) -> Value {
         "trace_capacity": snapshot.sample_limit,
         "capture_drops": snapshot.capture_drops,
         "trace_timestamp_resolution_ns": 1_000,
+        "tail_cohort": "recent_completed_traces_retained_at_delivery",
         "queue_wait_by_priority": {
             "high": tails(&mut queue[0]),
             "medium": tails(&mut queue[1]),
@@ -191,4 +194,28 @@ pub fn thread_cpu_ns() -> Option<u64> {
         }
     }
     None
+}
+
+pub fn dispatch_cost(before: &PipelineCheckpoint, after: &PipelineCheckpoint) -> Value {
+    json!(
+        after
+            .dispatch_cost
+            .iter()
+            .zip(before.dispatch_cost)
+            .enumerate()
+            .filter_map(|(id, (after, before))| {
+                let count = after.count - before.count;
+                (count != 0).then(|| {
+                    json!({
+                        "wire_kind": id,
+                        "packets": count,
+                        "wall_ns": after.wall_ns - before.wall_ns,
+                        "thread_cpu_ns": after.cpu_ns - before.cpu_ns,
+                        "mutation_gate_calls": after.gate_calls - before.gate_calls,
+                        "mutation_gate_wall_ns": after.gate_ns - before.gate_ns,
+                    })
+                })
+            })
+            .collect::<Vec<_>>()
+    )
 }

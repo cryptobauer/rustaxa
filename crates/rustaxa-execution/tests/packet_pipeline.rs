@@ -9,8 +9,22 @@
 #[path = "../benches/packet_pipeline_support/fixtures.rs"]
 mod fixtures;
 
+#[path = "../benches/packet_pipeline_support/checks.rs"]
+mod checks;
+
+#[allow(dead_code, reason = "The bench entry point writes standalone reports.")]
+#[path = "../benches/packet_pipeline_support/results.rs"]
+mod results;
+
+#[allow(
+    dead_code,
+    reason = "The bench entry point runs optional cases and multiple trials."
+)]
+#[path = "../benches/packet_pipeline_support/workload.rs"]
+mod workload;
+
 use std::{
-    sync::Arc,
+    sync::{Arc, atomic::AtomicU64},
     thread,
     time::{Duration, Instant},
 };
@@ -207,6 +221,51 @@ fn memory_smoke(fixture: &Fixture, root: &std::path::Path, input: &Traffic) -> R
     delivery.verify(input)?;
     driver.stop();
     Ok(delivery)
+}
+
+#[test]
+fn detects_silent_duplicate_drop_at_unchanged_dispatch_count() -> Result<()> {
+    let kind = PacketType::DagBlockPacket.into();
+    checks::check_terminal_counts(kind, 2, 1, 1, 2, 1, 1)?;
+    assert!(checks::check_terminal_counts(kind, 2, 2, 0, 2, 1, 1).is_err());
+    checks::check_member_counts((8, 8, 0), 8, 16, 0, false)?;
+    assert!(checks::check_member_counts((8, 0, 0), 8, 16, 0, false).is_err());
+    Ok(())
+}
+
+#[test]
+fn stalled_scheduler_cannot_leave_producer_waiting() -> Result<()> {
+    let claimed = AtomicU64::new(1);
+    let stall = Duration::from_millis(1);
+    let error = checks::claim_slot(&claimed, 1, || 0, stall).unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("scheduler stalled at 0 completions")
+    );
+    checks::claim_slot(&claimed, 1, || 1, stall)?;
+    Ok(())
+}
+
+#[test]
+fn fresh_members_complete_and_gossip_across_writes() -> Result<()> {
+    let options =
+        workload::Options::parse("--case fresh --exact".split_whitespace().map(str::to_owned))?
+            .context("fresh options")?;
+    let row = workload::run(&options, 1)?;
+    let cohort = &row["measured_admission_cohort"];
+    assert_eq!(cohort["new_transaction_members"], 5_376);
+    assert_eq!(cohort["offered_transaction_members"], 5_376);
+    assert_eq!(
+        row["useful_work"]["fresh_fixture_warmup_members_observed"],
+        64
+    );
+    assert_eq!(
+        row["useful_work"]["acknowledged_transaction_members_at_sinks"],
+        5_440
+    );
+    assert_eq!(row["completion"]["gossip_passes"], 11);
+    Ok(())
 }
 
 #[test]

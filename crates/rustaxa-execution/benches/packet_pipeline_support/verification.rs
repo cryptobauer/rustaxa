@@ -1,10 +1,18 @@
 use std::{collections::BTreeMap, time::Instant};
 
 use anyhow::{Context, Result, bail, ensure};
-use rustaxa_execution::production_owner::socket_host::benchmark::SinkSnapshot;
-use rustaxa_network::{packet::PacketType, peers::PeerRef, telemetry::PacketSnapshot};
+use rustaxa_execution::production_owner::socket_host::benchmark::{
+    PipelineCheckpoint, SinkSnapshot,
+};
+use rustaxa_network::{
+    packet::PacketType,
+    peers::PeerRef,
+    telemetry::{PacketOutcome, PacketSnapshot},
+};
 use rustaxa_types::keccak256;
 use serde_json::{Value, json};
+
+use crate::checks::{check_nonce_order, check_terminal_counts};
 
 use super::{
     BATCH_SIZE, Case, DAG, DAG_SYNC, EMPTY_DAG_SYNC, GET_DAG_SYNC, InputId, Options, PACKET_KINDS,
@@ -13,6 +21,68 @@ use super::{
     results::{since, tails},
     transaction_packet,
 };
+
+pub(super) fn check_terminal_outcomes(
+    before: &PipelineCheckpoint,
+    after: &PipelineCheckpoint,
+    counts: &[Admission; PACKET_KINDS],
+    overload: bool,
+) -> Result<Value> {
+    use PacketOutcome::*;
+    let mut rows = BTreeMap::new();
+    let mut all_terminal = 0;
+    for (id, admission) in counts.iter().enumerate() {
+        let Ok(kind) = PacketType::try_from(id as u8) else {
+            continue;
+        };
+        let counts: BTreeMap<_, _> = PacketOutcome::all()
+            .iter()
+            .filter_map(|&outcome| {
+                let count = after.terminal_outcomes.terminal(kind, outcome)
+                    - before.terminal_outcomes.terminal(kind, outcome);
+                (count != 0).then_some((outcome.label(), count))
+            })
+            .collect();
+        let terminal: u64 = counts.values().sum();
+        all_terminal += terminal;
+        if admission.offered == 0 && terminal == 0 {
+            continue;
+        }
+        let actual = |outcome: PacketOutcome| counts.get(outcome.label()).copied().unwrap_or(0);
+        let accepted = actual(DomainAccepted);
+        let duplicate = actual(DomainDuplicate);
+        let stale = actual(DispatchSession);
+        let (expected_accepted, expected_duplicate) = match kind {
+            VOTE | DAG => {
+                let eligible = admission.queued.saturating_sub(stale);
+                let first_accepted = before.terminal_outcomes.terminal(kind, DomainAccepted) == 0;
+                let accepted = u64::from(eligible > 0 && first_accepted);
+                (accepted, eligible - accepted)
+            }
+            _ => (admission.queued.saturating_sub(stale), 0),
+        };
+        let allowed = accepted + duplicate + if overload { stale } else { 0 };
+        ensure!(
+            terminal == allowed,
+            "Unexpected {kind:?} terminal outcome: {counts:?}"
+        );
+        check_terminal_counts(
+            id as u8,
+            admission.queued,
+            accepted,
+            duplicate,
+            terminal,
+            expected_accepted,
+            expected_duplicate,
+        )?;
+        rows.insert(id, counts);
+    }
+    ensure!(
+        all_terminal == after.dispatched - before.dispatched,
+        "Terminal outcomes differ from scheduler completions"
+    );
+    Ok(json!(rows))
+}
 
 pub(super) fn check_outcomes(
     snapshot: &PacketSnapshot,
@@ -192,6 +262,7 @@ pub(super) fn validate_outputs(
             .chain(sources.iter().copied())
             .collect::<Vec<_>>();
         let mut delivered = vec![vec![false; traffic.transactions.len()]; peers.len()];
+        let mut last_nonce = vec![BTreeMap::<usize, Option<u64>>::new(); peers.len()];
         let mut peer_votes = vec![0; peers.len()];
         let mut peer_dags = vec![0; peers.len()];
         for packet in packets {
@@ -237,33 +308,44 @@ pub(super) fn validate_outputs(
                 TRANSACTION => {
                     let envelope = rlp::Rlp::new(&packet.payload);
                     ensure!(
-                        envelope.item_count()? == 2 && envelope.at(1)?.item_count()? == 0,
+                        envelope.item_count()? == 2,
                         "Unexpected transaction gossip envelope"
                     );
                     let members = envelope.at(0)?;
-                    let mut previous_nonce = None;
+                    let advertised_hashes = envelope.at(1)?.as_list::<ethereum_types::H256>()?;
+                    ensure!(
+                        members.item_count()? <= 500
+                            && advertised_hashes.len() <= 5_000
+                            && advertised_hashes
+                                .iter()
+                                .all(|hash| traffic.members.contains_key(hash)),
+                        "Unexpected transaction gossip member count or advertised hash"
+                    );
+                    let mut packet_nonce = BTreeMap::new();
+                    let previous_nonce = if sources.len() == 1 {
+                        &mut last_nonce[index]
+                    } else {
+                        &mut packet_nonce
+                    };
                     let mut canonical = Vec::with_capacity(members.item_count()?);
                     for member in members.iter() {
-                        let nonce = usize::try_from(member.val_at::<u64>(0)?)?;
-                        let expected = traffic
-                            .transactions
-                            .get(nonce)
-                            .context("Unexpected transaction gossip member")?;
+                        let entry = traffic.member(member.as_raw())?;
+                        let offset = entry.batch * BATCH_SIZE + entry.nonce as usize % BATCH_SIZE;
+                        let expected = &traffic.transactions[offset];
                         ensure!(
                             expected == member.as_raw()
-                                && !std::mem::replace(&mut delivered[index][nonce], true),
+                                && !std::mem::replace(&mut delivered[index][offset], true),
                             "Changed or duplicate transaction gossip member"
                         );
-                        ensure!(
-                            previous_nonce.is_none_or(|previous| previous < nonce),
-                            "Transaction gossip members are out of nonce order"
-                        );
-                        previous_nonce = Some(nonce);
+                        check_nonce_order(
+                            previous_nonce.entry(entry.sender).or_default(),
+                            entry.nonce,
+                        )?;
                         canonical.push(expected.clone());
                     }
                     ensure!(
-                        !canonical.is_empty()
-                            && transaction_packet(&canonical, &[]) == packet.payload,
+                        (!canonical.is_empty() || !advertised_hashes.is_empty())
+                            && transaction_packet(&canonical, &advertised_hashes) == packet.payload,
                         "Transaction gossip changed canonical packet bytes"
                     );
                 }
@@ -303,6 +385,7 @@ pub(super) fn validate_outputs(
 
 pub(super) fn delivery_tails(
     snapshot: &SinkSnapshot,
+    traffic: &Traffic,
     targets: &[PeerRef],
     first_offered: &BTreeMap<InputId, Instant>,
 ) -> Result<Value> {
@@ -325,9 +408,8 @@ pub(super) fn delivery_tails(
         match packet.kind {
             TRANSACTION => {
                 for member in rlp::Rlp::new(&packet.payload).at(0)?.iter() {
-                    let nonce = usize::try_from(member.val_at::<u64>(0)?)?;
-                    let batch = nonce / BATCH_SIZE;
-                    transaction.push(since(first(TRANSACTION, batch)?, packet.at));
+                    let member = traffic.member(member.as_raw())?;
+                    transaction.push(since(first(TRANSACTION, member.batch)?, packet.at));
                 }
             }
             VOTE => vote.push(since(first(VOTE, 0)?, packet.at)),
@@ -340,4 +422,54 @@ pub(super) fn delivery_tails(
         "first_offer_to_vote_accept": tails(&mut vote),
         "first_offer_to_dag_accept": tails(&mut dag),
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn rejects_two_individually_sorted_writes_in_reverse_nonce_order() -> anyhow::Result<()> {
+        use rustaxa_execution::production_owner::socket_host::benchmark::BenchmarkSink;
+        use rustaxa_network::peers::SessionId;
+
+        use crate::{fixtures::Fixture, workload::node};
+
+        use super::*;
+
+        let storage = tempfile::tempdir()?;
+        let options = Options::parse(
+            "--case smoke --groups 1"
+                .split_whitespace()
+                .map(str::to_owned),
+        )?
+        .context("smoke options")?;
+        let traffic = Traffic::prepare(&Fixture::new(storage.path())?, &options)?;
+        let source = PeerRef::new(node(1), SessionId(1));
+        let target = PeerRef::new(node(2), SessionId(2));
+        let sink = BenchmarkSink::new(true);
+        let packets = [
+            transaction_packet(&traffic.transactions[..4], &[]),
+            transaction_packet(&traffic.transactions[4..], &[]),
+        ];
+        let validate = |first: usize, second: usize| -> Result<Value> {
+            sink.reset();
+            let mut write = sink.writer();
+            write(&target, VOTE, &traffic.vote.packet)?;
+            write(&target, DAG, &traffic.dag.packet)?;
+            write(&target, TRANSACTION, &packets[first])?;
+            write(&target, TRANSACTION, &packets[second])?;
+            validate_outputs(
+                &sink.seal(),
+                &traffic,
+                std::slice::from_ref(&target),
+                &[&source],
+                &options,
+                2,
+                1,
+            )
+        };
+        validate(0, 1)?;
+        let error = validate(1, 0).unwrap_err();
+        assert!(error.to_string().contains("out of nonce order"));
+        Ok(())
+    }
 }
