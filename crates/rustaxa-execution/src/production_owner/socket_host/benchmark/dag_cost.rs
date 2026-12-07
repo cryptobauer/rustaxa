@@ -22,12 +22,14 @@ const STAGES: [&str; 13] = [
     "publication_commit",
 ];
 
-const WORK: [&str; 5] = [
+const WORK: [&str; 7] = [
     "prepared_native_transaction_views",
     "attached_payload_resolutions",
     "native_payload_resolutions",
     "publication_account_members",
     "concrete_account_requests",
+    "native_transaction_signature_decodes",
+    "native_transaction_verified_envelope_hits",
 ];
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -130,6 +132,10 @@ impl DagIngressTrace for DagCostTrace {
     fn observe_publication_account_requests(&mut self, members: usize, concrete: usize) {
         self.work[3] += members as u64;
         self.work[4] += concrete as u64;
+    }
+
+    fn observe_native_transaction_decode(&mut self, cache_hit: bool) {
+        self.work[5 + usize::from(cache_hit)] += 1;
     }
 
     fn finish(&mut self, stage: usize, _: DagIngressDecision) {

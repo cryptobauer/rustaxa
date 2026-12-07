@@ -228,6 +228,20 @@ pub(super) fn directory() -> Result<tempfile::TempDir> {
 }
 
 pub(super) fn fixture(root: &std::path::Path, options: &Options) -> Result<Fixture> {
+    if options.case.is_dag()
+        && let Some(proposers) = std::env::var_os("RUSTAXA_PACKET_PIPELINE_DAG_PROPOSERS")
+    {
+        let proposers: usize = proposers
+            .to_str()
+            .context("DAG proposer count must be UTF-8")?
+            .parse()
+            .context("Invalid DAG proposer count")?;
+        ensure!(
+            options.case != Case::DagRepeated && options.unique_groups >= proposers,
+            "Multiple DAG proposers require at least one fresh block per proposer"
+        );
+        return Fixture::with_dag_proposers(root, proposers);
+    }
     let fresh = options.case == Case::Fresh;
     if fresh || options.senders > 1 || options.case.is_tx_diagnostic() {
         Fixture::with_senders(

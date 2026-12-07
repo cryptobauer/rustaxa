@@ -43,7 +43,8 @@ fn dag_verification_gas_uses_declared_weight_below_estimation_limit() {
     ];
 
     let supplied = std::collections::HashMap::from([(direct_hash, direct_attachment)]);
-    let plan = plan_dag_verification_gas(&payloads, &supplied).unwrap();
+    let plan =
+        plan_dag_verification_gas(&payloads, &supplied, DecodedDagTransaction::decode).unwrap();
     assert_eq!(plan.direct_gas, 71_676);
     assert_eq!(plan.estimate_requests.len(), 1);
     assert_eq!(plan.estimate_requests[0].hash, estimated.hash.0);
@@ -76,13 +77,44 @@ fn dag_verification_gas_decodes_different_bytes_at_the_same_hash() {
         transaction_rlp: vec![0xc0],
     };
 
-    let error = plan_dag_verification_gas(&[payload], &supplied)
+    let error = plan_dag_verification_gas(&[payload], &supplied, DecodedDagTransaction::decode)
         .err()
         .expect("different payload bytes must be decoded");
     assert_eq!(
         error.to_string(),
         "DAG_BLOCK_INGRESS_GAS_TRANSACTION_DECODE"
     );
+}
+
+#[test]
+fn dag_native_transaction_lookup_reuses_only_exact_verified_bytes() -> Result<()> {
+    let path = temp_path("dag_native_transaction_lookup");
+    let (bytes, sender) = signed_public_transaction_with_gas(71_676);
+    let mut config = bootstrap(path.clone());
+    config.consensus.pbft.network_identity.chain_id = 2_999;
+    config.final_chain.genesis_accounts.push(GenesisAccount {
+        address: sender,
+        balance: rustaxa_types::FinalChainAccountBalance::new_account(U256::from(1_000_000)),
+    });
+    let root = config.bootstrap()?;
+    let admitted = root
+        .ingress
+        .submit_packet_member_at_head(&bytes, &mut None)?;
+    assert!(admitted.accepted && admitted.transaction_observed);
+    let cache = &root.ingress.transaction_verification_cache;
+    let before = cache.stats();
+    let cached = cache.lookup(&bytes).context("Admitted envelope missing")?;
+    assert_eq!(cached, LegacyTransactionEnvelope::decode(&bytes)?);
+
+    let (other, _) = signed_public_transaction_with_gas(71_677);
+    assert!(cache.lookup(&other).is_none());
+    let mut malformed = bytes;
+    malformed.push(0x80);
+    assert!(cache.lookup(&malformed).is_none());
+    assert_eq!(cache.stats(), before);
+    drop(root);
+    let _ = std::fs::remove_dir_all(path);
+    Ok(())
 }
 
 #[test]

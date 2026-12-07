@@ -42,6 +42,7 @@ pub struct Fixture {
     pivot: H256,
     sortition: LegacySortitionParams,
     empty_dag_proof: OnceLock<Vec<u8>>,
+    dag_proposers: Vec<(SigningKey, Zeroizing<[u8; 64]>)>,
 }
 
 pub struct VoteFixture {
@@ -70,6 +71,24 @@ impl Fixture {
         measured: usize,
         warmup: usize,
         validators: usize,
+    ) -> Result<Self> {
+        Self::with_validators(root, measured, warmup, validators, 0)
+    }
+
+    pub fn with_dag_proposers(root: &Path, proposers: usize) -> Result<Self> {
+        ensure!(
+            (2..=8).contains(&proposers),
+            "Expected two to eight DAG proposers"
+        );
+        Self::with_validators(root, 0, 0, 0, proposers - 1)
+    }
+
+    fn with_validators(
+        root: &Path,
+        measured: usize,
+        warmup: usize,
+        validators: usize,
+        extra_proposers: usize,
     ) -> Result<Self> {
         fs::create_dir_all(root)?;
         let reference =
@@ -108,24 +127,31 @@ impl Fixture {
         }]);
         if validators > 0 {
             genesis_data["pbft"]["committee_size"] = json!("0x100000");
-            let vote_stake = genesis_data["dpos"]["eligibility_balance_threshold"].clone();
-            for index in 0..validators {
-                let (signer, public_key, _) = vote_keys(index)?;
-                let address = format!("{:#x}", signer_address(&signer));
-                genesis_data["initial_balances"][&address] = vote_stake.clone();
-                genesis_data["dpos"]["initial_validators"]
-                    .as_array_mut()
-                    .context("Missing genesis validators")?
-                    .push(json!({
-                        "address": address,
-                        "owner": address,
-                        "commission": "0x0",
-                        "description": "Packet benchmark validator",
-                        "endpoint": "",
-                        "vrf_key": format!("0x{}", hex::encode(public_key)),
-                        "delegations": { &address: vote_stake.clone() },
-                    }));
-            }
+        }
+        let mut dag_proposers = Vec::with_capacity(extra_proposers);
+        let vote_stake = genesis_data["dpos"]["eligibility_balance_threshold"].clone();
+        for index in 0..validators + extra_proposers {
+            let (signer, public_key, secret) = vote_keys(index)?;
+            let address = format!("{:#x}", signer_address(&signer));
+            let (balance, stake) = if index < validators {
+                (vote_stake.clone(), vote_stake.clone())
+            } else {
+                dag_proposers.push((signer, secret));
+                (json!("0x9000000000000000000000"), json!(STAKE))
+            };
+            genesis_data["initial_balances"][&address] = balance;
+            genesis_data["dpos"]["initial_validators"]
+                .as_array_mut()
+                .context("Missing genesis validators")?
+                .push(json!({
+                    "address": address,
+                    "owner": address,
+                    "commission": "0x0",
+                    "description": "Packet benchmark validator",
+                    "endpoint": "",
+                    "vrf_key": format!("0x{}", hex::encode(public_key)),
+                    "delegations": { &address: stake },
+                }));
         }
         fs::write(&genesis, serde_json::to_vec(&genesis_data)?)?;
         fs::write(
@@ -148,6 +174,7 @@ impl Fixture {
             vrf_secret,
             pivot,
             empty_dag_proof: OnceLock::new(),
+            dag_proposers,
             sortition: LegacySortitionParams {
                 vrf_threshold_upper: sortition.threshold_upper,
                 vdf_difficulty_min: sortition.difficulty_min,
@@ -252,6 +279,24 @@ impl Fixture {
         self.pivot
     }
 
+    pub fn dag_proposer_count(&self) -> usize {
+        self.dag_proposers.len() + 1
+    }
+
+    pub fn dag_proposer_address(&self, proposer: usize) -> H160 {
+        let (key, _) = self.dag_proposer_keys(proposer);
+        signer_address(key)
+    }
+
+    fn dag_proposer_keys(&self, proposer: usize) -> (&SigningKey, &[u8; 64]) {
+        if proposer == 0 {
+            (&self.key, &self.vrf_secret)
+        } else {
+            let (key, secret) = &self.dag_proposers[proposer - 1];
+            (key, secret)
+        }
+    }
+
     pub fn dag_with_references(
         &self,
         pivot: H256,
@@ -261,18 +306,35 @@ impl Fixture {
         transactions: &[Vec<u8>],
         attached: usize,
     ) -> Result<DagFixture> {
+        self.dag_with_proposer(0, (pivot, level, tips), timestamp, transactions, attached)
+    }
+
+    pub fn dag_with_proposer(
+        &self,
+        proposer: usize,
+        parents: (H256, u64, Vec<H256>),
+        timestamp: u64,
+        transactions: &[Vec<u8>],
+        attached: usize,
+    ) -> Result<DagFixture> {
+        let (pivot, level, tips) = parents;
+        let (key, vrf_secret) = self.dag_proposer_keys(proposer);
         let transaction_hashes = transactions
             .iter()
             .map(|rlp| keccak256(rlp))
             .collect::<Vec<_>>();
-        let vdf = if pivot == self.pivot && level == 1 && transaction_hashes.is_empty() {
+        let vdf = if proposer == 0
+            && pivot == self.pivot
+            && level == 1
+            && transaction_hashes.is_empty()
+        {
             if self.empty_dag_proof.get().is_none() {
-                let proof = self.dag_proof(pivot, level, &transaction_hashes)?;
+                let proof = self.dag_proof(vrf_secret, pivot, level, &transaction_hashes)?;
                 let _ = self.empty_dag_proof.set(proof);
             }
             self.empty_dag_proof.get().unwrap().clone()
         } else {
-            self.dag_proof(pivot, level, &transaction_hashes)?
+            self.dag_proof(vrf_secret, pivot, level, &transaction_hashes)?
         };
         let mut block = DagBlock {
             pivot,
@@ -284,7 +346,7 @@ impl Fixture {
             transactions: transaction_hashes,
             signature: [0; 65],
         };
-        block.signature = sign(&self.key, block.signing_hash())?;
+        block.signature = sign(key, block.signing_hash())?;
         let block_rlp = encode_signed_dag_block(&block);
         let hash = keccak256(&block_rlp);
         Ok(DagFixture {
@@ -294,10 +356,16 @@ impl Fixture {
         })
     }
 
-    fn dag_proof(&self, pivot: H256, level: u64, transaction_hashes: &[H256]) -> Result<Vec<u8>> {
+    fn dag_proof(
+        &self,
+        vrf_secret: &[u8; 64],
+        pivot: H256,
+        level: u64,
+        transaction_hashes: &[H256],
+    ) -> Result<Vec<u8>> {
         let proof = prove_legacy_vdf_sortition(
             self.sortition,
-            &self.vrf_secret,
+            vrf_secret,
             &construct_dag_vrf_input(level, H256::zero()),
             &construct_dag_vdf_message(pivot, transaction_hashes),
             VOTE_COUNT,

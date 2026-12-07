@@ -39,6 +39,7 @@ pub(in super::super) struct DagVerificationGasPlan<'a> {
 pub(in super::super) fn plan_dag_verification_gas<'a>(
     transactions: &[DagAddBlockTransactionPayload],
     supplied: &'a HashMap<H256, DecodedDagTransaction>,
+    mut decode_native: impl FnMut(&[u8]) -> Result<DecodedDagTransaction>,
 ) -> Result<DagVerificationGasPlan<'a>> {
     const ESTIMATE_GAS_LIMIT: u64 = 200_000;
     let mut direct_gas = 0_u64;
@@ -52,7 +53,7 @@ pub(in super::super) fn plan_dag_verification_gas<'a>(
                 Cow::Borrowed(attachment)
             }
             _ => Cow::Owned(
-                DecodedDagTransaction::decode(&transaction.transaction_rlp)
+                decode_native(&transaction.transaction_rlp)
                     .context("DAG_BLOCK_INGRESS_GAS_TRANSACTION_DECODE")?,
             ),
         };

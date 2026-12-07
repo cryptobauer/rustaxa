@@ -77,6 +77,23 @@ impl TransactionVerificationCache {
         self.hash.hash_one(bytes) as usize % SET_COUNT
     }
 
+    /// Reads verified facts for exact bytes without changing packet cache eviction order.
+    pub(in crate::consensus_application) fn lookup(
+        &self,
+        bytes: &[u8],
+    ) -> Option<LegacyTransactionEnvelope> {
+        if bytes.len() > MAX_ENTRY_BUFFER_BYTES {
+            return None;
+        }
+        let state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+        let set = &state.sets[self.set_index(bytes)];
+        set.recent
+            .iter()
+            .chain(&set.older)
+            .find(|entry| entry.rlp == bytes)
+            .map(|entry| (**entry).clone())
+    }
+
     pub(super) fn decode(&self, bytes: &[u8]) -> Result<LegacyTransactionEnvelope> {
         if bytes.len() > MAX_ENTRY_BUFFER_BYTES {
             #[cfg(any(feature = "packet_pipeline_bench", test))]

@@ -25,14 +25,17 @@ pub(crate) struct DecodedDagTransaction {
 
 impl DecodedDagTransaction {
     pub(crate) fn decode(bytes: &[u8]) -> Result<Self> {
-        let envelope = LegacyTransactionEnvelope::decode(bytes)?;
-        Ok(Self {
+        LegacyTransactionEnvelope::decode(bytes).map(Self::from_envelope)
+    }
+
+    pub(crate) fn from_envelope(envelope: LegacyTransactionEnvelope) -> Self {
+        Self {
             transaction_rlp: envelope.rlp,
             hash: envelope.hash,
             nonce: envelope.nonce,
             sender: envelope.sender,
             gas: envelope.gas,
-        })
+        }
     }
 
     pub(crate) fn transaction_rlp(&self) -> &[u8] {

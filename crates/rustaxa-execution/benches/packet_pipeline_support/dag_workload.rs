@@ -13,6 +13,7 @@ use rustaxa_execution::{
     production_owner::socket_host::benchmark::{BenchmarkAdmission, SinkSnapshot},
 };
 use rustaxa_network::peers::PeerRef;
+use rustaxa_types::{DagBlock, codec::rlp::dag::DagBlockRlp};
 
 use crate::fixtures::{DagFixture, dag_packet};
 
@@ -60,11 +61,10 @@ impl DagTraffic {
                     .map(|nonce| fixture.transaction(nonce as u64))
                     .collect::<Result<Vec<_>>>()?
             };
-            let signed = fixture.dag_with_references(
-                pivot,
-                level,
+            let signed = fixture.dag_with_proposer(
+                index % fixture.dag_proposer_count(),
+                (pivot, level, tips),
                 TIMESTAMP + index as u64,
-                tips,
                 &transactions,
                 transactions.len().min(ATTACHED),
             )?;
@@ -303,8 +303,92 @@ pub(super) fn run(
                 .collect::<Vec<_>>()
         );
     }
+    if fixture.dag_proposer_count() > 1 {
+        let mut proposers = BTreeMap::new();
+        for (index, block) in traffic.blocks.iter().enumerate() {
+            let expected = fixture.dag_proposer_address(index % fixture.dag_proposer_count());
+            let author = DagBlock::try_from(DagBlockRlp::new(&block.signed.block_rlp))?
+                .recover_sender()
+                .context("Missing signed fixture proposer")?;
+            ensure!(
+                author == expected,
+                "DAG fixture proposer differs from the planned signer"
+            );
+            *proposers.entry(format!("{author:#x}")).or_insert(0_u64) += 1;
+        }
+        ensure!(
+            proposers.len() == fixture.dag_proposer_count(),
+            "DAG fixture did not exercise all configured proposers"
+        );
+        row["dag_proposer_blocks"] = json!(proposers);
+        row["aged_dag_replay"] = verify_aged_replay(pipeline, sink, &traffic)?;
+    }
     pipeline.stop();
     Ok(row)
+}
+
+fn verify_aged_replay(
+    pipeline: &Pipeline,
+    sink: &BenchmarkSink,
+    traffic: &DagTraffic,
+) -> Result<Value> {
+    let block = &traffic.blocks[0];
+    let source = pipeline.add_peer(node(8))?;
+    let baseline = pipeline.barrier(false)?;
+    sink.reset();
+    ensure!(
+        !pipeline.peer_knows_dag(source.peer(), block.signed.hash.0)?,
+        "Replay source knows the block before delivery"
+    );
+    let start = std::time::Instant::now();
+    ensure!(
+        matches!(
+            source.submit(DAG, Bytes::copy_from_slice(&block.signed.packet)),
+            BenchmarkAdmission::Queued
+        ),
+        "Could not queue aged DAG replay"
+    );
+    let completed = pipeline.barrier(false)?;
+    ensure!(
+        completed.outstanding_slots == 0
+            && completed.outstanding_bytes == 0
+            && completed.dispatched == baseline.dispatched + 1
+            && completed.dispatch_errors == baseline.dispatch_errors
+            && completed
+                .terminal_outcomes
+                .terminal(DAG, PacketOutcome::DomainDuplicate)
+                == baseline
+                    .terminal_outcomes
+                    .terminal(DAG, PacketOutcome::DomainDuplicate)
+                    + 1
+            && completed.dag_source_known_effects == baseline.dag_source_known_effects + 1
+            && pipeline.take_observations()?.is_empty()
+            && pipeline.peer_knows_dag(source.peer(), block.signed.hash.0)?,
+        "Aged DAG replay changed terminal, source knowledge, observation, or drain"
+    );
+    let snapshot = sink.snapshot();
+    ensure!(
+        snapshot.total.failed == 0
+            && snapshot
+                .packets
+                .context("Missing replay captures")?
+                .iter()
+                .all(|packet| { packet.kind == PacketType::StatusPacket }),
+        "Aged DAG replay issued a relay or repair request"
+    );
+    Ok(json!({
+        "block_hash": format!("{:#x}", block.signed.hash),
+        "intervening_fresh_blocks": traffic.blocks.len() - 1,
+        "domain_duplicate": 1,
+        "source_known_block_effects": 1,
+        "wall_ns": since(start, completed.at),
+        "scheduler_cpu_ns": completed
+            .scheduler_cpu_ns
+            .zip(baseline.scheduler_cpu_ns)
+            .map(|(after, before)| after - before),
+        "relays": 0,
+        "repair_requests": 0,
+    }))
 }
 
 fn seed_referenced_transactions(

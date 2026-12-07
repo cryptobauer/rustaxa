@@ -312,6 +312,7 @@ pub trait DagIngressTrace {
     fn observe_transaction(&mut self, _hash: H256) {}
     fn observe_transaction_resolution(&mut self, _views: usize, _attached: usize, _native: usize) {}
     fn observe_publication_account_requests(&mut self, _members: usize, _concrete: usize) {}
+    fn observe_native_transaction_decode(&mut self, _cache_hit: bool) {}
 }
 
 pub(crate) fn observe_dag_ingress<T>(

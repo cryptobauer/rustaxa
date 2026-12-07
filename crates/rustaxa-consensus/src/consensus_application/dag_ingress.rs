@@ -175,12 +175,26 @@ impl ConsensusIngressService {
                 )?;
             }
             if !step.complete {
-                step = observe_dag_ingress(
+                step = observe_dag_ingress_with_trace(
                     trace,
                     DagIngressStage::GasChecks,
-                    || {
-                        let plan =
-                            plan_dag_verification_gas(&transactions.payloads, &supplied_payloads)?;
+                    |trace| {
+                        let plan = plan_dag_verification_gas(
+                            &transactions.payloads,
+                            &supplied_payloads,
+                            |bytes| {
+                                let cached = self.transaction_verification_cache.lookup(bytes);
+                                if let Some(trace) = trace.as_mut() {
+                                    trace.observe_native_transaction_decode(cached.is_some());
+                                }
+                                match cached {
+                                    Some(envelope) => {
+                                        Ok(DecodedDagTransaction::from_envelope(envelope))
+                                    }
+                                    None => DecodedDagTransaction::decode(bytes),
+                                }
+                            },
+                        )?;
                         transactions.decoded = plan.decoded_transactions;
                         self.verify_dag_ingress_gas(
                             &operation,
