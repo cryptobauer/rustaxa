@@ -122,8 +122,10 @@ fn cache_hit_preserves_ordered_source_knowledge_across_peers() -> Result<()> {
     }
     invalid.append(&0u8).append(&0u8);
     let invalid = invalid.out();
-    for id in 4..=5 {
-        let error = packet(&root, &[&invalid], [8; 64], id).unwrap_err();
+    let invalid_only: &[&[u8]] = &[&invalid];
+    let known_then_invalid: &[&[u8]] = &[&replacement, &invalid];
+    for (id, members) in [(4, invalid_only), (5, known_then_invalid)] {
+        let error = packet(&root, members, [8; 64], id).unwrap_err();
         assert_eq!(error.to_string(), "PUBLIC_TRANSACTION_SENDER_MISSING");
         assert!(
             root.network_api
@@ -133,6 +135,7 @@ fn cache_hit_preserves_ordered_source_knowledge_across_peers() -> Result<()> {
         );
     }
     let stats = root.ingress.transaction_verification_cache.stats();
+    assert_eq!(stats.hits, 3);
     assert_eq!(stats.misses, 5);
     assert!(stats.retained_entries <= 3);
     drop(root);
