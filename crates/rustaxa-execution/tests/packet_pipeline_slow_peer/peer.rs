@@ -51,7 +51,7 @@ impl Endpoint {
         socket.set_read_timeout(Some(WAIT))?;
         if limit_receive {
             let capacity: libc::c_int = 512 * 1024;
-            // The socket owns its descriptor throughout this call.
+            // SAFETY: the socket stays open and capacity has the SO_RCVBUF type.
             let result = unsafe {
                 libc::setsockopt(
                     socket.as_raw_fd(),
@@ -139,7 +139,7 @@ impl Endpoint {
         let started = Instant::now();
         loop {
             let mut pending: libc::c_int = 0;
-            // FIONREAD examines bytes in the socket without consuming a frame.
+            // SAFETY: FIONREAD writes one libc::c_int to pending.
             let result =
                 unsafe { libc::ioctl(self.socket.as_raw_fd(), libc::FIONREAD, &raw mut pending) };
             if result == -1 {

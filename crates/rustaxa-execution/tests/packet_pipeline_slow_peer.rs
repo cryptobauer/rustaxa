@@ -577,10 +577,11 @@ fn check_group(
 
 fn process_cpu() -> Result<Duration> {
     let mut usage = std::mem::MaybeUninit::<libc::rusage>::uninit();
-    // getrusage initializes the structure on success.
+    // SAFETY: usage points to writable storage for a libc::rusage.
     if unsafe { libc::getrusage(libc::RUSAGE_SELF, usage.as_mut_ptr()) } == -1 {
         return Err(io::Error::last_os_error().into());
     }
+    // SAFETY: the successful getrusage call initialized usage.
     let usage = unsafe { usage.assume_init() };
     let duration = |time: libc::timeval| -> Result<Duration> {
         Ok(Duration::from_secs(u64::try_from(time.tv_sec)?)
