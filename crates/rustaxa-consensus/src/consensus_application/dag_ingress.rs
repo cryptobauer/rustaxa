@@ -4,11 +4,18 @@ mod gas;
 mod payloads;
 mod publication_nonces;
 
+use std::borrow::Cow;
+
+use crate::dag_transaction_service::DecodedDagTransaction;
+
 use super::*;
 
-pub(super) use payloads::{
-    AttachedDagTransaction, plan_dag_verification_gas, resolve_dag_block_transaction_payloads,
-};
+pub(super) use payloads::{plan_dag_verification_gas, resolve_dag_block_transaction_payloads};
+
+struct DagPublicationTransactions<'a> {
+    payloads: Vec<DagAddBlockTransactionPayload>,
+    decoded: Vec<Cow<'a, DecodedDagTransaction>>,
+}
 
 impl ConsensusIngressService {
     /// Verifies and publishes one canonical DAG block through native services.
@@ -43,7 +50,10 @@ impl ConsensusIngressService {
                 let supplied_payloads = request
                     .transaction_rlps
                     .iter()
-                    .map(|bytes| AttachedDagTransaction::decode(bytes))
+                    .map(|bytes| {
+                        let transaction = DecodedDagTransaction::decode(bytes)?;
+                        Ok((transaction.hash(), transaction))
+                    })
                     .collect::<Result<std::collections::HashMap<_, _>>>()?;
                 Ok((block, block_hash, supplied_payloads))
             },
@@ -126,6 +136,10 @@ impl ConsensusIngressService {
                 },
                 |(step, _)| verifier_decision(step),
             )?;
+            let mut transactions = DagPublicationTransactions {
+                payloads: resolved_transactions,
+                decoded: Vec::new(),
+            };
             let mut author = None;
             if !step.complete {
                 (step, author) = observe_dag_ingress(
@@ -165,15 +179,16 @@ impl ConsensusIngressService {
                     trace,
                     DagIngressStage::GasChecks,
                     || {
-                        let gas_plan =
-                            plan_dag_verification_gas(&resolved_transactions, &supplied_payloads)?;
+                        let plan =
+                            plan_dag_verification_gas(&transactions.payloads, &supplied_payloads)?;
+                        transactions.decoded = plan.decoded_transactions;
                         self.verify_dag_ingress_gas(
                             &operation,
                             execution,
                             &step,
                             block_hash,
                             block.gas_estimation,
-                            gas_plan,
+                            (plan.direct_gas, plan.estimate_requests),
                         )
                     },
                     verifier_decision,
@@ -201,7 +216,7 @@ impl ConsensusIngressService {
                         block,
                         block_hash,
                         author,
-                        resolved_transactions,
+                        transactions,
                         trace,
                     )
                 },
@@ -229,7 +244,7 @@ impl ConsensusIngressService {
         mut block: rustaxa_types::dag::DagBlock,
         block_hash: H256,
         author: Option<ethereum_types::H160>,
-        resolved_transactions: Vec<DagAddBlockTransactionPayload>,
+        transactions: DagPublicationTransactions<'_>,
         trace: &mut Option<&mut dyn DagIngressTrace>,
     ) -> Result<DagBlockIngressReport> {
         let prepared = observe_dag_ingress(
@@ -237,14 +252,17 @@ impl ConsensusIngressService {
             DagIngressStage::PublicationPrepare,
             || {
                 self.dag_transaction
-                    .prepare_add_block(DagAddBlockPrepareRequest {
-                        expected_hash: block_hash,
-                        block_rlp: request.block_rlp.clone(),
-                        validate_hash: true,
-                        save: true,
-                        proposed: request.proposed,
-                        transactions: resolved_transactions,
-                    })
+                    .prepare_add_block_with_decoded_transactions(
+                        DagAddBlockPrepareRequest {
+                            expected_hash: block_hash,
+                            block_rlp: request.block_rlp.clone(),
+                            validate_hash: true,
+                            save: true,
+                            proposed: request.proposed,
+                            transactions: transactions.payloads,
+                        },
+                        &transactions.decoded,
+                    )
             },
             |prepared| {
                 if prepared.duplicate {

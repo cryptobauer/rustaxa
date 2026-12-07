@@ -4,27 +4,9 @@ use std::collections::HashMap;
 
 use super::*;
 
-pub(in super::super) struct AttachedDagTransaction {
-    transaction_rlp: Vec<u8>,
-    declared_gas: u64,
-}
-
-impl AttachedDagTransaction {
-    pub(in super::super) fn decode(bytes: &[u8]) -> Result<(H256, Self)> {
-        let envelope = LegacyTransactionEnvelope::decode(bytes)?;
-        Ok((
-            envelope.hash,
-            Self {
-                transaction_rlp: envelope.rlp,
-                declared_gas: envelope.gas,
-            },
-        ))
-    }
-}
-
 pub(in super::super) fn resolve_dag_block_transaction_payloads(
     block_hashes: &[H256],
-    supplied: &HashMap<H256, AttachedDagTransaction>,
+    supplied: &HashMap<H256, DecodedDagTransaction>,
     native: &HashMap<H256, Vec<u8>>,
 ) -> Vec<DagAddBlockTransactionPayload> {
     block_hashes
@@ -32,14 +14,20 @@ pub(in super::super) fn resolve_dag_block_transaction_payloads(
         .filter_map(|hash| {
             supplied
                 .get(hash)
-                .map(|attachment| &attachment.transaction_rlp)
-                .or_else(|| native.get(hash))
+                .map(DecodedDagTransaction::transaction_rlp)
+                .or_else(|| native.get(hash).map(Vec::as_slice))
                 .map(|transaction_rlp| DagAddBlockTransactionPayload {
                     hash: *hash,
-                    transaction_rlp: transaction_rlp.clone(),
+                    transaction_rlp: transaction_rlp.to_vec(),
                 })
         })
         .collect()
+}
+
+pub(in super::super) struct DagVerificationGasPlan<'a> {
+    pub(in super::super) direct_gas: u64,
+    pub(in super::super) estimate_requests: Vec<crate::DagGasEstimateInput>,
+    pub(in super::super) decoded_transactions: Vec<Cow<'a, DecodedDagTransaction>>,
 }
 
 /// Splits DAG verification gas work according to the legacy consensus rule.
@@ -48,34 +36,42 @@ pub(in super::super) fn resolve_dag_block_transaction_payloads(
 /// value. Only larger transactions cross the concrete-EVM estimation leaf.
 /// The returned direct sum preserves checked arithmetic so malformed payloads
 /// cannot wrap the consensus comparison.
-pub(in super::super) fn plan_dag_verification_gas(
+pub(in super::super) fn plan_dag_verification_gas<'a>(
     transactions: &[DagAddBlockTransactionPayload],
-    supplied: &HashMap<H256, AttachedDagTransaction>,
-) -> Result<(u64, Vec<crate::DagGasEstimateInput>)> {
+    supplied: &'a HashMap<H256, DecodedDagTransaction>,
+) -> Result<DagVerificationGasPlan<'a>> {
     const ESTIMATE_GAS_LIMIT: u64 = 200_000;
     let mut direct_gas = 0_u64;
-    let mut estimates = Vec::new();
+    let mut estimate_requests = Vec::new();
+    let mut decoded_transactions = Vec::with_capacity(transactions.len());
     for transaction in transactions {
-        let gas = match supplied.get(&transaction.hash) {
-            Some(attachment) if attachment.transaction_rlp == transaction.transaction_rlp => {
-                attachment.declared_gas
+        let decoded = match supplied.get(&transaction.hash) {
+            Some(attachment)
+                if attachment.transaction_rlp() == transaction.transaction_rlp.as_slice() =>
+            {
+                Cow::Borrowed(attachment)
             }
-            _ => {
-                LegacyTransactionEnvelope::decode(&transaction.transaction_rlp)
-                    .context("DAG_BLOCK_INGRESS_GAS_TRANSACTION_DECODE")?
-                    .gas
-            }
+            _ => Cow::Owned(
+                DecodedDagTransaction::decode(&transaction.transaction_rlp)
+                    .context("DAG_BLOCK_INGRESS_GAS_TRANSACTION_DECODE")?,
+            ),
         };
+        let gas = decoded.gas();
+        decoded_transactions.push(decoded);
         if gas <= ESTIMATE_GAS_LIMIT {
             direct_gas = direct_gas
                 .checked_add(gas)
                 .context("DAG_BLOCK_INGRESS_GAS_OVERFLOW")?;
         } else {
-            estimates.push(crate::DagGasEstimateInput {
+            estimate_requests.push(crate::DagGasEstimateInput {
                 hash: transaction.hash.0,
                 transaction_rlp: transaction.transaction_rlp.clone(),
             });
         }
     }
-    Ok((direct_gas, estimates))
+    Ok(DagVerificationGasPlan {
+        direct_gas,
+        estimate_requests,
+        decoded_transactions,
+    })
 }

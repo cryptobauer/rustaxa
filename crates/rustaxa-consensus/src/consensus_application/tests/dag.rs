@@ -1,8 +1,9 @@
 use super::super::dag_ingress::{
-    AttachedDagTransaction, plan_dag_verification_gas, resolve_dag_block_transaction_payloads,
+    plan_dag_verification_gas, resolve_dag_block_transaction_payloads,
 };
 use super::super::dag_sync_ingress::select_dag_sync_transaction_payloads;
 use super::*;
+use crate::dag_transaction_service::DecodedDagTransaction;
 
 #[test]
 fn dag_gas_policy_activates_cornus_at_proposal_period_and_preserves_cap() {
@@ -26,7 +27,8 @@ fn dag_gas_policy_activates_cornus_at_proposal_period_and_preserves_cap() {
 #[test]
 fn dag_verification_gas_uses_declared_weight_below_estimation_limit() {
     let (direct_rlp, _) = signed_public_transaction_with_gas(71_676);
-    let (direct_hash, direct_attachment) = AttachedDagTransaction::decode(&direct_rlp).unwrap();
+    let direct_attachment = DecodedDagTransaction::decode(&direct_rlp).unwrap();
+    let direct_hash = direct_attachment.hash();
     let (estimated_rlp, _) = signed_public_transaction_with_gas(200_001);
     let estimated = LegacyTransactionEnvelope::decode(&estimated_rlp).unwrap();
     let payloads = vec![
@@ -41,24 +43,42 @@ fn dag_verification_gas_uses_declared_weight_below_estimation_limit() {
     ];
 
     let supplied = std::collections::HashMap::from([(direct_hash, direct_attachment)]);
-    let (direct_gas, requests) = plan_dag_verification_gas(&payloads, &supplied).unwrap();
-    assert_eq!(direct_gas, 71_676);
-    assert_eq!(requests.len(), 1);
-    assert_eq!(requests[0].hash, estimated.hash.0);
-    assert_eq!(requests[0].transaction_rlp, estimated_rlp);
+    let plan = plan_dag_verification_gas(&payloads, &supplied).unwrap();
+    assert_eq!(plan.direct_gas, 71_676);
+    assert_eq!(plan.estimate_requests.len(), 1);
+    assert_eq!(plan.estimate_requests[0].hash, estimated.hash.0);
+    assert_eq!(plan.estimate_requests[0].transaction_rlp, estimated_rlp);
+    assert!(matches!(
+        plan.decoded_transactions[0],
+        std::borrow::Cow::Borrowed(_)
+    ));
+    assert!(matches!(
+        plan.decoded_transactions[1],
+        std::borrow::Cow::Owned(_)
+    ));
+    for (decoded, payload) in plan.decoded_transactions.iter().zip(&payloads) {
+        assert_eq!(decoded.hash(), payload.hash);
+        assert_eq!(
+            decoded.transaction_rlp(),
+            payload.transaction_rlp.as_slice()
+        );
+    }
 }
 
 #[test]
 fn dag_verification_gas_decodes_different_bytes_at_the_same_hash() {
     let (attached_rlp, _) = signed_public_transaction_with_gas(71_676);
-    let (hash, attachment) = AttachedDagTransaction::decode(&attached_rlp).unwrap();
+    let attachment = DecodedDagTransaction::decode(&attached_rlp).unwrap();
+    let hash = attachment.hash();
     let supplied = std::collections::HashMap::from([(hash, attachment)]);
     let payload = DagAddBlockTransactionPayload {
         hash,
         transaction_rlp: vec![0xc0],
     };
 
-    let error = plan_dag_verification_gas(&[payload], &supplied).unwrap_err();
+    let error = plan_dag_verification_gas(&[payload], &supplied)
+        .err()
+        .expect("different payload bytes must be decoded");
     assert_eq!(
         error.to_string(),
         "DAG_BLOCK_INGRESS_GAS_TRANSACTION_DECODE"
@@ -69,7 +89,8 @@ fn dag_verification_gas_decodes_different_bytes_at_the_same_hash() {
 fn resolved_dag_transactions_merge_packet_and_native_views_in_block_order() {
     let first = H256::repeat_byte(1);
     let (attached_rlp, _) = signed_public_transaction_with_gas(71_676);
-    let (second, attachment) = AttachedDagTransaction::decode(&attached_rlp).unwrap();
+    let attachment = DecodedDagTransaction::decode(&attached_rlp).unwrap();
+    let second = attachment.hash();
     let supplied = std::collections::HashMap::from([(second, attachment)]);
     let native = std::collections::HashMap::from([(first, vec![0x11]), (second, vec![0x22])]);
     let resolved = resolve_dag_block_transaction_payloads(&[second, first], &supplied, &native);

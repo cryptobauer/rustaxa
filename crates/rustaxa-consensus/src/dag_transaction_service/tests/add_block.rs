@@ -1,5 +1,7 @@
 //! Checks atomic DAG and transaction publication and failure cleanup.
 
+use std::borrow::Cow;
+
 use super::*;
 
 #[test]
@@ -35,6 +37,120 @@ fn add_block_commits_once_and_restores_native_state() -> Result<()> {
     assert_eq!(restored.lock_dag()?.state.vertex_count(), 2);
     assert_eq!(restored.lock_dag()?.persistence_counters()?.dag_blocks, 1);
     drop(restored);
+    drop(storage);
+    std::fs::remove_dir_all(path)?;
+    Ok(())
+}
+
+#[test]
+fn add_block_reuses_only_facts_bound_to_the_transaction_bytes() -> Result<()> {
+    let path = unique_temp_dir("rustaxa_consensus_dag_transaction_reuse_decoded");
+    let storage = Arc::new(Storage::new(Config::new(path.clone()))?);
+    let root = DagTransactionService::restore(storage.clone(), service_config())?;
+    let transaction_rlp = signed_legacy_transaction_rlp(&SigningKey::from_slice(&[0x42; 32])?);
+    let envelope = LegacyTransactionEnvelope::decode(&transaction_rlp)?;
+    let hint = [Cow::Owned(DecodedDagTransaction::decode(&transaction_rlp)?)];
+    let other_hash = H256::repeat_byte(0x77);
+    let request = |block_hash, payload_hash, transaction_rlp| {
+        let block_rlp = composed_add_block_rlp(H256::repeat_byte(1), 1, &[block_hash]);
+        DagAddBlockPrepareRequest {
+            expected_hash: keccak256(&block_rlp),
+            block_rlp,
+            validate_hash: true,
+            save: true,
+            proposed: false,
+            transactions: vec![DagAddBlockTransactionPayload {
+                hash: payload_hash,
+                transaction_rlp,
+            }],
+        }
+    };
+    for (block_hash, payload_hash, bytes, expected_error) in [
+        (
+            envelope.hash,
+            other_hash,
+            vec![0xc0],
+            "DAG_ADD_BLOCK_PREPARE_TRANSACTION_ORDER_MISMATCH",
+        ),
+        (
+            envelope.hash,
+            envelope.hash,
+            vec![0xc0],
+            "DAG_ADD_BLOCK_PREPARE_TRANSACTION_DECODE",
+        ),
+        (
+            other_hash,
+            other_hash,
+            transaction_rlp.clone(),
+            "DAG_ADD_BLOCK_PREPARE_TRANSACTION_HASH_MISMATCH",
+        ),
+    ] {
+        let reused_error = root
+            .prepare_add_block_with_decoded_transactions(
+                request(block_hash, payload_hash, bytes.clone()),
+                &hint,
+            )
+            .expect_err("invalid transaction must fail preparation");
+        let direct_error = root
+            .prepare_add_block(request(block_hash, payload_hash, bytes))
+            .expect_err("direct preparation must return the same error");
+        assert_eq!(reused_error.to_string(), expected_error);
+        assert_eq!(direct_error.to_string(), expected_error);
+    }
+
+    let signed = rlp::Rlp::new(&transaction_rlp);
+    let mut without_signature = RlpStream::new_list(9);
+    for field in 0..7 {
+        without_signature.append_raw(signed.at(field)?.as_raw(), 1);
+    }
+    without_signature
+        .append(&U256::zero())
+        .append(&U256::zero());
+    let without_signature = without_signature.out().to_vec();
+    let unsigned = DecodedDagTransaction::decode(&without_signature)?;
+    let error = root
+        .prepare_add_block_with_decoded_transactions(
+            request(unsigned.hash(), unsigned.hash(), without_signature),
+            &[Cow::Owned(unsigned)],
+        )
+        .expect_err("the original sender check must reject");
+    assert_eq!(
+        error.to_string(),
+        "DAG_ADD_BLOCK_PREPARE_TRANSACTION_SENDER_MISSING"
+    );
+
+    let prepared = root.prepare_add_block_with_decoded_transactions(
+        request(envelope.hash, envelope.hash, transaction_rlp.clone()),
+        &hint,
+    )?;
+    let account = &prepared.account_requests[0];
+    assert_eq!(account.input_index, 0);
+    assert_eq!(Some(account.sender), envelope.sender);
+    {
+        let dag = root.lock_dag()?;
+        let session = dag
+            .pending_add_block
+            .as_ref()
+            .context("pending DAG publication")?;
+        assert_eq!(
+            session.transactions[0].transaction_nonce,
+            envelope.nonce.to_big_endian()
+        );
+    }
+    let report = root.complete_add_block(DagAddBlockCompletion {
+        cursor_id: prepared.cursor_id,
+        account_nonce_facts: vec![DagAddBlockAccountNonceFact {
+            input_index: 0,
+            account_nonce: envelope.nonce,
+        }],
+    })?;
+    assert!(report.accepted);
+    assert_eq!(
+        storage.transaction().rlp(envelope.hash)?,
+        Some(transaction_rlp)
+    );
+
+    drop(root);
     drop(storage);
     std::fs::remove_dir_all(path)?;
     Ok(())

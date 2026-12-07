@@ -1,5 +1,7 @@
 //! Plans DAG and transaction publication, verifies durable facts, and commits or cancels it.
 
+use std::borrow::Cow;
+
 use super::*;
 
 /// Canonical transaction payload supplied while preparing a DAG block.
@@ -9,6 +11,41 @@ pub struct DagAddBlockTransactionPayload {
     pub hash: H256,
     /// Canonical signed transaction RLP.
     pub transaction_rlp: Vec<u8>,
+}
+
+/// Immutable facts bound to the exact bytes from one full signed-envelope decode.
+#[derive(Clone)]
+pub(crate) struct DecodedDagTransaction {
+    transaction_rlp: Vec<u8>,
+    hash: H256,
+    nonce: U256,
+    sender: Option<H160>,
+    gas: u64,
+}
+
+impl DecodedDagTransaction {
+    pub(crate) fn decode(bytes: &[u8]) -> Result<Self> {
+        let envelope = LegacyTransactionEnvelope::decode(bytes)?;
+        Ok(Self {
+            transaction_rlp: envelope.rlp,
+            hash: envelope.hash,
+            nonce: envelope.nonce,
+            sender: envelope.sender,
+            gas: envelope.gas,
+        })
+    }
+
+    pub(crate) fn transaction_rlp(&self) -> &[u8] {
+        &self.transaction_rlp
+    }
+
+    pub(crate) fn hash(&self) -> H256 {
+        self.hash
+    }
+
+    pub(crate) fn gas(&self) -> u64 {
+        self.gas
+    }
 }
 
 /// Native request for one DAG add-block preparation.
@@ -123,6 +160,14 @@ impl DagTransactionService {
         &self,
         request: DagAddBlockPrepareRequest,
     ) -> Result<DagAddBlockPreparation> {
+        self.prepare_add_block_with_decoded_transactions(request, &[])
+    }
+
+    pub(crate) fn prepare_add_block_with_decoded_transactions(
+        &self,
+        request: DagAddBlockPrepareRequest,
+        decoded: &[Cow<'_, DecodedDagTransaction>],
+    ) -> Result<DagAddBlockPreparation> {
         let (mut dag, _transaction) = self.lock_dag_and_transaction()?;
         ensure!(
             dag.pending_add_block.is_none(),
@@ -178,20 +223,28 @@ impl DagTransactionService {
                     expected_hash == payload.hash,
                     "DAG_ADD_BLOCK_PREPARE_TRANSACTION_ORDER_MISMATCH"
                 );
-                let envelope = LegacyTransactionEnvelope::decode(&payload.transaction_rlp)
-                    .context("DAG_ADD_BLOCK_PREPARE_TRANSACTION_DECODE")?;
+                let (hash, nonce, sender) = match decoded.get(input_index) {
+                    Some(transaction)
+                        if transaction.transaction_rlp() == payload.transaction_rlp.as_slice() =>
+                    {
+                        (transaction.hash, transaction.nonce, transaction.sender)
+                    }
+                    _ => {
+                        let envelope = LegacyTransactionEnvelope::decode(&payload.transaction_rlp)
+                            .context("DAG_ADD_BLOCK_PREPARE_TRANSACTION_DECODE")?;
+                        (envelope.hash, envelope.nonce, envelope.sender)
+                    }
+                };
                 ensure!(
-                    envelope.hash == payload.hash,
+                    hash == payload.hash,
                     "DAG_ADD_BLOCK_PREPARE_TRANSACTION_HASH_MISMATCH"
                 );
-                let sender = envelope
-                    .sender
-                    .context("DAG_ADD_BLOCK_PREPARE_TRANSACTION_SENDER_MISSING")?;
+                let sender = sender.context("DAG_ADD_BLOCK_PREPARE_TRANSACTION_SENDER_MISSING")?;
                 transactions.push(DagAddBlockPreparedTransaction {
                     input_index: input_index as u64,
                     hash: expected_hash,
                     trx_rlp: payload.transaction_rlp,
-                    transaction_nonce: envelope.nonce.to_big_endian(),
+                    transaction_nonce: nonce.to_big_endian(),
                 });
                 account_requests.push(DagAddBlockAccountRequest {
                     input_index: input_index as u64,

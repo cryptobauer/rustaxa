@@ -103,6 +103,7 @@ mod transaction_queue;
 mod verification;
 mod verification_vdf;
 
+pub(crate) use add_block::DecodedDagTransaction;
 use add_block::keccak256_bytes;
 pub use add_block::{
     DagAddBlockAccountNonceFact, DagAddBlockCompletion, DagAddBlockPrepareRequest,
