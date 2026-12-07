@@ -24,3 +24,6 @@ thiserror.workspace = true
 [dev-dependencies]
 proptest = "1.12"
 rtrb = "0.4"
+
+[features]
+packet_pipeline_bench = ["rustaxa-arena/inspect_slots"]

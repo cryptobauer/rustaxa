@@ -5,6 +5,9 @@
 //! may invoke task-family operations through this root, but CXX never receives
 //! a separately constructible service or a service accessor.
 
+#[cfg(feature = "packet_pipeline_bench")]
+/// Application gate timings for the native packet benchmark.
+pub mod benchmark_gate;
 #[cfg(test)]
 mod execution_predecessor;
 pub(crate) mod production_application;
@@ -17,6 +20,8 @@ mod storage_conformance;
 #[cfg(test)]
 mod test_bootstrap;
 mod transaction_ingress;
+#[cfg(feature = "packet_pipeline_bench")]
+pub use transaction_ingress::TransactionVerificationCacheStats;
 
 pub use bootstrap::ConsensusApplicationBootstrap;
 use rustaxa_types::concrete_lifecycle::concrete_chain_config_identity;
@@ -186,6 +191,7 @@ pub struct ConsensusApplication {
 /// exact execution leaf borrowed for the duration of each call.
 pub(crate) struct ConsensusIngressService {
     transaction_policy: transaction_ingress::TransactionAdmissionPolicy,
+    transaction_verification_cache: transaction_ingress::TransactionVerificationCache,
     composition: production_application::ApplicationComposition,
     final_chain: Arc<FinalChain>,
     dag_transaction: Arc<DagTransactionService>,

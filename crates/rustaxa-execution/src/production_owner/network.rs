@@ -210,6 +210,16 @@ impl ProductionNetworkClient {
             .application
             .network_ingest_transaction_packet(context, packet_rlp)
     }
+    /// Returns a benchmark snapshot of this application's signed transaction cache.
+    #[cfg(feature = "packet_pipeline_bench")]
+    pub fn transaction_verification_cache_stats(
+        &self,
+    ) -> rustaxa_consensus::consensus_application::TransactionVerificationCacheStats {
+        self.owner
+            .inner
+            .application
+            .transaction_verification_cache_stats()
+    }
     pub fn ingest_dag_block_packet(
         &self,
         context: NetworkDagBlockIngressContext,

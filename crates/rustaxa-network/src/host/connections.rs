@@ -23,7 +23,12 @@ impl HandshakeSource {
 impl SocketHost {
     pub(super) fn accept_connections(&mut self) -> Result<()> {
         while self.active.len() + self.pending.len() < self.max_peers {
-            let (socket, _) = match self.listener.accept() {
+            let listener = match &self.io {
+                HostIo::Socket { listener, .. } => listener,
+                #[cfg(feature = "packet_pipeline_bench")]
+                HostIo::Benchmark(_) => return Ok(()),
+            };
+            let (socket, _) = match listener.accept() {
                 Ok(connection) => connection,
                 Err(error) if error.kind() == ErrorKind::WouldBlock => break,
                 Err(error) => return Err(error).context("accept RLPx socket"),
@@ -58,7 +63,11 @@ impl SocketHost {
         })?;
         let pending_io = cancel.clone();
         let metrics = self.connection_metrics.clone();
-        let secret = self.secret;
+        let secret = match &self.io {
+            HostIo::Socket { secret, .. } => *secret,
+            #[cfg(feature = "packet_pipeline_bench")]
+            HostIo::Benchmark(_) => unreachable!("benchmark host cannot start a handshake"),
+        };
         let port = self.address.port();
         let wake = self.wake.clone();
         let worker = thread::Builder::new()
@@ -134,42 +143,30 @@ impl SocketHost {
         let Ok(peer) = self.registry.connect_socket(info.peer) else {
             return;
         };
-        let alive = Arc::new(AtomicBool::new(true));
-        let ready = Arc::new(AtomicBool::new(false));
-        let fault_due = Arc::new(AtomicBool::new(false));
-        let pong_due = Arc::new(AtomicBool::new(false));
-        let processing = Arc::new(Processing::default());
-        let receive = SessionIngress {
-            peer: peer.clone(),
-            lane: info.version.into(),
-            alive: alive.clone(),
-            ready: ready.clone(),
-            fault_due: fault_due.clone(),
-            pong_due: pong_due.clone(),
-            registry: self.registry.clone(),
-            deep_sync: self.deep_sync.clone(),
-            pressure: self.pressure.clone(),
-            processing: processing.clone(),
-            packets: self.packets.clone(),
-            packet_collector: self.packet_collector.clone(),
-            wake: self.wake.clone(),
-        };
+        let receive = self.session_ingress(peer.clone(), info.version.into());
+        let alive = receive.alive.clone();
+        let ready = receive.ready.clone();
+        let fault_due = receive.fault_due.clone();
+        let pong_due = receive.pong_due.clone();
+        let processing = receive.processing.clone();
         match spawn_reader(receive, reader) {
             Ok(worker) => {
                 self.active.insert(
                     peer.node,
                     Active {
                         peer: peer.clone(),
-                        direction,
                         ready,
-                        writer,
                         lane: info.version.into(),
-                        worker,
                         alive,
                         fault_due,
-                        pong_due,
                         processing,
-                        _cancellation: cancellation,
+                        io: ActiveIo::Socket(SocketIo {
+                            direction,
+                            writer,
+                            worker,
+                            pong_due,
+                            _cancellation: cancellation,
+                        }),
                     },
                 );
                 self.lifecycle.push_back(HostEvent::Open(peer, info));
@@ -250,7 +247,7 @@ mod tests {
         .unwrap();
         let remote_secret = SecretKey::from_byte_array(&[2; 32]).unwrap();
         let remote = crate::transport::node_id(&remote_secret);
-        let local = host.local_node;
+        let local = crate::transport::node_id(&SecretKey::from_byte_array(&[1; 32]).unwrap());
         let socket = TcpStream::connect(host.address()).unwrap();
         let dial = thread::spawn(move || {
             socket

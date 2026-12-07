@@ -9,6 +9,8 @@ publish = false
 workspace = true
 
 [dependencies]
+bytes = { workspace = true, optional = true }
+libc = { workspace = true, optional = true }
 tracing.workspace = true
 zeroize.workspace = true
 k256.workspace = true
@@ -35,4 +37,11 @@ rocksdb.workspace = true
 revm.workspace = true
 
 [features]
+packet_pipeline_bench = ["dep:bytes", "dep:libc", "rustaxa-network/packet_pipeline_bench", "rustaxa-consensus/packet_pipeline_bench"]
 production_integration_test = ["rustaxa-consensus/production_integration_test"]
+
+[[bench]]
+name = "packet_pipeline"
+path = "benches/packet_pipeline.rs"
+harness = false
+required-features = ["packet_pipeline_bench"]

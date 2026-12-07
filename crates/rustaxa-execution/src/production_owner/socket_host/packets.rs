@@ -276,6 +276,10 @@ impl Worker {
             },
             payload,
         )?;
+        #[cfg(feature = "packet_pipeline_bench")]
+        if let Some(outcomes) = self.benchmark_outcomes.as_mut() {
+            outcomes.record_transaction_members(&report.transactions);
+        }
         if let Some(capture) = self.packet_observation.capture_for(source) {
             for member in &report.transactions {
                 capture.record_reference(PacketObjectReference::Transaction(

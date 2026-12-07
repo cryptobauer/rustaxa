@@ -262,6 +262,13 @@ impl BoundConsensusApplication {
             .network_api
             .ingest_transaction_packet(context, packet_rlp)
     }
+    /// Returns a benchmark snapshot of this application's signed transaction cache.
+    #[cfg(feature = "packet_pipeline_bench")]
+    pub fn transaction_verification_cache_stats(
+        &self,
+    ) -> crate::consensus_application::TransactionVerificationCacheStats {
+        self.core.ingress.transaction_verification_cache.stats()
+    }
     #[doc(hidden)]
     pub fn network_ingest_dag_block_packet<E: ConsensusExecutionPort>(
         &self,

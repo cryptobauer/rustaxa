@@ -213,6 +213,18 @@ impl<T> Arena<T> {
         self.slots.len()
     }
 
+    /// Counts occupied slots and pending reservations.
+    ///
+    /// The count is exact when producers and consumers have stopped modifying
+    /// this arena. Otherwise, each slot can reflect a different instant.
+    #[cfg(feature = "inspect_slots")]
+    pub fn slots_in_use(&self) -> usize {
+        self.slots
+            .iter()
+            .filter(|slot| slot.state.load(Ordering::Acquire) != SlotState::Free.as_u8())
+            .count()
+    }
+
     /// Rejects invalid handles before attempting to lock their slot.
     fn occupied_slot(&self, id: SlotId) -> Result<&SlotMeta, BorrowError> {
         let slot = self

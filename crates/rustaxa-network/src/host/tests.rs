@@ -3,9 +3,20 @@
 use std::{io::Write, time::Instant};
 
 use super::*;
-use crate::transport::{SessionConfig, TarcapVersion, node_id};
+use crate::{
+    telemetry::PacketOutcome,
+    transport::{Message, SessionConfig, TarcapVersion, node_id},
+};
 
 mod status_admission;
+
+fn local_node(host: &SocketHost) -> NodeId {
+    match &host.io {
+        HostIo::Socket { local_node, .. } => *local_node,
+        #[cfg(feature = "packet_pipeline_bench")]
+        HostIo::Benchmark(_) => panic!("expected a socket host"),
+    }
+}
 
 fn next_event(host: &mut SocketHost) -> HostEvent {
     let deadline = Instant::now() + Duration::from_secs(5);
@@ -37,7 +48,7 @@ fn authenticate(
     versions: &'static [TarcapVersion],
 ) -> (PeerRef, SessionReader, SessionWriter) {
     let address = host.address();
-    let expected = node_id(&host.secret);
+    let expected = local_node(host);
     let dial = thread::spawn(move || {
         let socket = TcpStream::connect(address).unwrap();
         socket
@@ -69,7 +80,7 @@ fn stale_packet_retires_without_access_and_cannot_send_to_replacement() {
         max_peers: 1,
     })
     .unwrap();
-    assert!(!host.dial(node_id(&host.secret), host.address()).unwrap());
+    assert!(!host.dial(local_node(&host), host.address()).unwrap());
     let secret = SecretKey::from_byte_array(&[2; 32]).unwrap();
     let (original, reader, mut writer) = dial(&mut host, secret);
     writer
@@ -231,7 +242,7 @@ fn connection_counters_distinguish_failed_dials_and_handshakes_from_shutdown() {
     let unreachable = listener.local_addr().unwrap();
     drop(listener);
 
-    assert!(!host.dial(host.local_node, unreachable).unwrap());
+    assert!(!host.dial(local_node(&host), unreachable).unwrap());
     for failed_dials in 1..=2 {
         assert!(host.dial(peer, unreachable).unwrap());
         assert!(!host.dial(peer, unreachable).unwrap());
@@ -341,7 +352,7 @@ fn authenticated_sessions_count_usable_admission_and_pressure_refusal_separately
         }
     }
     let address = host.address();
-    let expected = host.local_node;
+    let expected = local_node(&host);
     let dial = thread::spawn(move || {
         let socket = TcpStream::connect(address).unwrap();
         let secret = SecretKey::from_byte_array(&[3; 32]).unwrap();

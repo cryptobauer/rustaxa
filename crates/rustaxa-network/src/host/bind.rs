@@ -43,13 +43,23 @@ impl SocketHost {
         let listener = TcpListener::bind(settings.listen).context("bind RLPx listener")?;
         listener.set_nonblocking(true)?;
         let address = listener.local_addr()?;
+        Self::with_io(
+            HostIo::Socket {
+                listener,
+                secret,
+                local_node: crate::transport::node_id(&secret),
+            },
+            address,
+            settings.max_peers,
+        )
+    }
+
+    pub(super) fn with_io(io: HostIo, address: SocketAddr, max_peers: usize) -> Result<Self> {
         let (wake, wakeups) = sync_channel(1);
         Ok(Self {
-            listener,
+            io,
             address,
-            secret,
-            local_node: crate::transport::node_id(&secret),
-            max_peers: settings.max_peers,
+            max_peers,
             registry: Arc::new(PeerRegistry::new()),
             deep_sync: Arc::new(AtomicBool::new(false)),
             packets: Arc::new(PacketQueue::new()?),
