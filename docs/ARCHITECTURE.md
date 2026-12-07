@@ -16,6 +16,20 @@ flowchart LR
     api -->|Query finalized data| exec
 ```
 
+## Peer packet delivery
+
+The socket reader authenticates its session and passes owned packet bytes to
+the arena. The scheduler checks the exact session before it dispatches the
+packet. Consensus and storage handle admission, then the socket host writes
+the native effects and reports their results. [Ingress and scheduler](../crates/rustaxa-execution/src/production_owner/socket_host/scheduler.rs) · [Effect delivery](../crates/rustaxa-execution/src/production_owner/socket_host/effects.rs)
+
+The socket host can move a large PBFT sync response to a separate writer for
+that session. It retains a bounded number of responses and bytes. During a
+deferred response, the host can send relay effects to idle peers and retain
+a bounded FIFO for the busy peer. The host acknowledges sends after the
+socket write returns. Required sends and resource limits can still make the
+scheduler wait for the session. [Deferred sync responses](../crates/rustaxa-execution/src/production_owner/socket_host/deferred_sync.rs)
+
 ## One finalized period
 
 1. The consensus worker processes peer votes. When it selects a PBFT certificate for publication, it passes the certificate and candidate to the production execution owner. [Certificate handling](../crates/rustaxa-consensus/src/consensus_application_runtime/runner/certificates.rs)
