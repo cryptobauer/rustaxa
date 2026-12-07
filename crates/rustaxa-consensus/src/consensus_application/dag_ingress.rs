@@ -1,9 +1,14 @@
 //! Resolves, verifies, and publishes an ingress DAG block and its transactions.
 
 mod gas;
+mod payloads;
 mod publication_nonces;
 
 use super::*;
+
+pub(super) use payloads::{
+    AttachedDagTransaction, plan_dag_verification_gas, resolve_dag_block_transaction_payloads,
+};
 
 impl ConsensusIngressService {
     /// Verifies and publishes one canonical DAG block through native services.
@@ -38,10 +43,7 @@ impl ConsensusIngressService {
                 let supplied_payloads = request
                     .transaction_rlps
                     .iter()
-                    .map(|bytes| {
-                        LegacyTransactionEnvelope::decode(bytes)
-                            .map(|value| (value.hash, bytes.clone()))
-                    })
+                    .map(|bytes| AttachedDagTransaction::decode(bytes))
                     .collect::<Result<std::collections::HashMap<_, _>>>()?;
                 Ok((block, block_hash, supplied_payloads))
             },
@@ -163,13 +165,15 @@ impl ConsensusIngressService {
                     trace,
                     DagIngressStage::GasChecks,
                     || {
+                        let gas_plan =
+                            plan_dag_verification_gas(&resolved_transactions, &supplied_payloads)?;
                         self.verify_dag_ingress_gas(
                             &operation,
                             execution,
                             &step,
                             block_hash,
                             block.gas_estimation,
-                            &resolved_transactions,
+                            gas_plan,
                         )
                     },
                     verifier_decision,
@@ -404,52 +408,4 @@ fn verifier_decision(step: &crate::dag_service::DagVerifyBlockSessionStep) -> Da
     } else {
         DagIngressDecision::Rejected
     }
-}
-
-pub(super) fn resolve_dag_block_transaction_payloads(
-    block_hashes: &[H256],
-    supplied: &std::collections::HashMap<H256, Vec<u8>>,
-    native: &std::collections::HashMap<H256, Vec<u8>>,
-) -> Vec<DagAddBlockTransactionPayload> {
-    block_hashes
-        .iter()
-        .filter_map(|hash| {
-            supplied
-                .get(hash)
-                .or_else(|| native.get(hash))
-                .map(|transaction_rlp| DagAddBlockTransactionPayload {
-                    hash: *hash,
-                    transaction_rlp: transaction_rlp.clone(),
-                })
-        })
-        .collect()
-}
-
-/// Splits DAG verification gas work according to the legacy consensus rule.
-///
-/// Transactions whose declared gas is at most 200,000 contribute that exact
-/// value. Only larger transactions cross the concrete-EVM estimation leaf.
-/// The returned direct sum preserves checked arithmetic so malformed payloads
-/// cannot wrap the consensus comparison.
-pub(super) fn plan_dag_verification_gas(
-    transactions: &[DagAddBlockTransactionPayload],
-) -> Result<(u64, Vec<crate::DagGasEstimateInput>)> {
-    const ESTIMATE_GAS_LIMIT: u64 = 200_000;
-    let mut direct_gas = 0_u64;
-    let mut estimates = Vec::new();
-    for transaction in transactions {
-        let envelope = LegacyTransactionEnvelope::decode(&transaction.transaction_rlp)
-            .context("DAG_BLOCK_INGRESS_GAS_TRANSACTION_DECODE")?;
-        if envelope.gas <= ESTIMATE_GAS_LIMIT {
-            direct_gas = direct_gas
-                .checked_add(envelope.gas)
-                .context("DAG_BLOCK_INGRESS_GAS_OVERFLOW")?;
-        } else {
-            estimates.push(crate::DagGasEstimateInput {
-                hash: transaction.hash.0,
-                transaction_rlp: transaction.transaction_rlp.clone(),
-            });
-        }
-    }
-    Ok((direct_gas, estimates))
 }

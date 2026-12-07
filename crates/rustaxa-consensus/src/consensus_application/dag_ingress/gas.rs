@@ -10,10 +10,9 @@ impl ConsensusIngressService {
         step: &crate::dag_service::DagVerifyBlockSessionStep,
         block_hash: H256,
         block_gas_estimation: u64,
-        resolved_transactions: &[DagAddBlockTransactionPayload],
+        gas_plan: (u64, Vec<crate::DagGasEstimateInput>),
     ) -> Result<crate::dag_service::DagVerifyBlockSessionStep> {
-        let (mut estimated_transactions_weight, estimate_requests) =
-            plan_dag_verification_gas(resolved_transactions)?;
+        let (mut estimated_transactions_weight, estimate_requests) = gas_plan;
         if !estimate_requests.is_empty() {
             let effect_id = self.runtime.next_operation_effect()?;
             let request = crate::DagGasEstimateRequest {
