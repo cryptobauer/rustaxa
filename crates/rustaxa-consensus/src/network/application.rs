@@ -313,7 +313,7 @@ impl ConsensusNetworkApi {
             .ingest_transaction_packet(context, packet_rlp, |transaction_rlp| {
                 let submission = self
                     .ingress
-                    .submit_packet_member_at_head(transaction_rlp.clone(), &mut packet_head)?;
+                    .submit_packet_member_at_head(&transaction_rlp, &mut packet_head)?;
                 Ok(TransactionPacketIngressReport {
                     observe_transaction: submission.transaction_observed,
                     submission,

@@ -1,0 +1,156 @@
+use std::hash::{BuildHasher, RandomState};
+use std::sync::Mutex;
+
+use anyhow::Result;
+use rustaxa_types::LegacyTransactionEnvelope;
+
+const SET_COUNT: usize = 1_024;
+const MAX_ENTRY_BUFFER_BYTES: usize = 4_096;
+
+/// Counts member lookups and retained allocations for one application.
+#[cfg(any(feature = "packet_pipeline_bench", test))]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct TransactionVerificationCacheStats {
+    /// Members whose exact bytes matched a verified envelope.
+    pub hits: u64,
+    /// Members that required decoding, including oversized input and failed verification.
+    pub misses: u64,
+    /// Envelopes replaced by a different verified member.
+    pub evictions: u64,
+    /// Verified envelopes now in the cache.
+    pub retained_entries: usize,
+    /// Bytes in all retained envelopes, including both buffer capacities.
+    pub retained_bytes: usize,
+    /// Bytes in the allocated slot table.
+    pub table_bytes: usize,
+}
+
+/// Retains only the result of signed legacy decoding for this application's lifetime.
+pub(in crate::consensus_application) struct TransactionVerificationCache {
+    hash: RandomState,
+    state: Mutex<CacheState>,
+}
+
+struct CacheState {
+    sets: Box<[CacheSet; SET_COUNT]>,
+    #[cfg(any(feature = "packet_pipeline_bench", test))]
+    stats: TransactionVerificationCacheStats,
+}
+
+#[derive(Default)]
+struct CacheSet {
+    recent: Option<Box<LegacyTransactionEnvelope>>,
+    older: Option<Box<LegacyTransactionEnvelope>>,
+}
+
+impl CacheSet {
+    fn find(&mut self, bytes: &[u8]) -> Option<&LegacyTransactionEnvelope> {
+        if self.recent.as_ref().is_some_and(|entry| entry.rlp == bytes) {
+            return self.recent.as_deref();
+        }
+        if self.older.as_ref().is_some_and(|entry| entry.rlp == bytes) {
+            std::mem::swap(&mut self.recent, &mut self.older);
+            return self.recent.as_deref();
+        }
+        None
+    }
+}
+
+impl Default for TransactionVerificationCache {
+    fn default() -> Self {
+        Self {
+            hash: RandomState::new(),
+            state: Mutex::new(CacheState {
+                sets: Box::new(std::array::from_fn(|_| CacheSet::default())),
+                #[cfg(any(feature = "packet_pipeline_bench", test))]
+                stats: TransactionVerificationCacheStats {
+                    table_bytes: size_of::<[CacheSet; SET_COUNT]>(),
+                    ..TransactionVerificationCacheStats::default()
+                },
+            }),
+        }
+    }
+}
+
+impl TransactionVerificationCache {
+    pub(super) fn decode(&self, bytes: &[u8]) -> Result<LegacyTransactionEnvelope> {
+        if bytes.len() > MAX_ENTRY_BUFFER_BYTES {
+            #[cfg(any(feature = "packet_pipeline_bench", test))]
+            {
+                let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+                state.stats.misses += 1;
+            }
+            return LegacyTransactionEnvelope::decode(bytes);
+        }
+
+        let index = self.hash.hash_one(bytes) as usize % SET_COUNT;
+        {
+            let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+            if let Some(envelope) = state.sets[index].find(bytes).cloned() {
+                #[cfg(any(feature = "packet_pipeline_bench", test))]
+                {
+                    state.stats.hits += 1;
+                }
+                return Ok(envelope);
+            }
+            #[cfg(any(feature = "packet_pipeline_bench", test))]
+            {
+                state.stats.misses += 1;
+            }
+        }
+
+        let envelope = LegacyTransactionEnvelope::decode(bytes)?;
+        if envelope.signature_valid
+            && envelope.sender.is_some()
+            && envelope.rlp.len() + envelope.data.len() <= MAX_ENTRY_BUFFER_BYTES
+        {
+            self.remember(index, &envelope);
+        }
+        Ok(envelope)
+    }
+
+    fn remember(&self, index: usize, envelope: &LegacyTransactionEnvelope) {
+        let retained = Box::new(envelope.clone());
+        if retained.rlp.capacity() + retained.data.capacity() > MAX_ENTRY_BUFFER_BYTES {
+            return;
+        }
+        #[cfg(any(feature = "packet_pipeline_bench", test))]
+        let retained_bytes = envelope_bytes(&retained);
+
+        let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+        let set = &mut state.sets[index];
+        // Another caller can fill this slot while decoding runs outside the lock.
+        if set.find(&retained.rlp).is_some() {
+            return;
+        }
+        let evicted = std::mem::replace(&mut set.older, set.recent.replace(retained));
+        #[cfg(any(feature = "packet_pipeline_bench", test))]
+        {
+            state.stats.retained_bytes += retained_bytes;
+            if let Some(evicted) = evicted.as_deref() {
+                state.stats.evictions += 1;
+                state.stats.retained_bytes -= envelope_bytes(evicted);
+            } else {
+                state.stats.retained_entries += 1;
+            }
+        }
+        drop(state);
+        drop(evicted);
+    }
+
+    #[cfg(any(feature = "packet_pipeline_bench", test))]
+    pub(in crate::consensus_application) fn stats(&self) -> TransactionVerificationCacheStats {
+        self.state
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .stats
+    }
+}
+
+#[cfg(any(feature = "packet_pipeline_bench", test))]
+fn envelope_bytes(envelope: &LegacyTransactionEnvelope) -> usize {
+    size_of::<LegacyTransactionEnvelope>() + envelope.rlp.capacity() + envelope.data.capacity()
+}
+
+#[cfg(test)]
+mod tests;

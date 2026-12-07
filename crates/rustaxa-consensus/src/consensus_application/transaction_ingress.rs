@@ -4,6 +4,11 @@ use super::*;
 use crate::dag_transaction_service::PublicTransactionRules;
 use rustaxa_types::FinalChainBlockNumber;
 
+mod verification_cache;
+pub(super) use verification_cache::TransactionVerificationCache;
+#[cfg(feature = "packet_pipeline_bench")]
+pub use verification_cache::TransactionVerificationCacheStats;
+
 /// Immutable limits for signed transactions. Cornus activates at its configured period.
 pub(super) struct TransactionAdmissionPolicy {
     pub(super) chain_id: u64,
@@ -57,17 +62,32 @@ impl ConsensusIngressService {
         &self,
         transaction_rlp: Vec<u8>,
     ) -> Result<PublicTransactionSubmissionReport> {
-        self.submit_packet_member_at_head(transaction_rlp, &mut None)
+        let _operation = self.composition.mutation()?;
+        let envelope = LegacyTransactionEnvelope::decode_owned(transaction_rlp)
+            .context("PUBLIC_TRANSACTION_DECODE_FAILED")?;
+        self.admit_packet_member_at_head(envelope, &mut None)
     }
 
     /// Captures the first valid member's head and rejects later members if finalization advances.
     pub(crate) fn submit_packet_member_at_head(
         &self,
-        transaction_rlp: Vec<u8>,
+        transaction_rlp: impl AsRef<[u8]>,
         packet_head: &mut Option<u64>,
     ) -> Result<PublicTransactionSubmissionReport> {
         let _operation = self.composition.mutation()?;
-        let (envelope, sender, observed) = self.transaction_context(transaction_rlp)?;
+        let envelope = self
+            .transaction_verification_cache
+            .decode(transaction_rlp.as_ref())
+            .context("PUBLIC_TRANSACTION_DECODE_FAILED")?;
+        self.admit_packet_member_at_head(envelope, packet_head)
+    }
+
+    fn admit_packet_member_at_head(
+        &self,
+        envelope: LegacyTransactionEnvelope,
+        packet_head: &mut Option<u64>,
+    ) -> Result<PublicTransactionSubmissionReport> {
+        let (sender, observed) = self.transaction_context(&envelope)?;
         let head = *packet_head.get_or_insert(observed.as_u64());
         let rules = self.transaction_policy.rules_at_head(head);
         self.admit_at_observed_head(envelope, rules, sender, observed)
@@ -114,25 +134,21 @@ impl ConsensusIngressService {
     ) -> Result<PublicTransactionSubmissionReport> {
         let _operation = self.composition.mutation()?;
         let (bytes, rules) = request.into_parts();
-        let (envelope, sender, observed) = self.transaction_context(bytes)?;
+        let envelope = LegacyTransactionEnvelope::decode_owned(bytes)
+            .context("PUBLIC_TRANSACTION_DECODE_FAILED")?;
+        let (sender, observed) = self.transaction_context(&envelope)?;
         self.admit_at_observed_head(envelope, rules, sender, observed)
     }
 
-    /// Validates the envelope and recovers its sender before reading the finalized head.
+    /// Rejects an envelope without a recovered sender before reading the finalized head.
     fn transaction_context(
         &self,
-        transaction_rlp: Vec<u8>,
-    ) -> Result<(LegacyTransactionEnvelope, [u8; 20], FinalChainBlockNumber)> {
-        let envelope = LegacyTransactionEnvelope::decode_owned(transaction_rlp)
-            .context("PUBLIC_TRANSACTION_DECODE_FAILED")?;
+        envelope: &LegacyTransactionEnvelope,
+    ) -> Result<([u8; 20], FinalChainBlockNumber)> {
         let sender = envelope
             .sender
             .context("PUBLIC_TRANSACTION_SENDER_MISSING")?;
-        Ok((
-            envelope,
-            sender.0,
-            self.final_chain.last_block_number_typed()?,
-        ))
+        Ok((sender.0, self.final_chain.last_block_number_typed()?))
     }
 
     fn admit_at_observed_head(
