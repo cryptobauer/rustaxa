@@ -103,9 +103,20 @@ pub struct WriteStart {
 
 impl WriteStart {
     pub(super) fn complete(self, succeeded: bool) -> CompletedWrite {
+        let started = self.started;
+        self.complete_at(started, Instant::now(), succeeded)
+    }
+
+    pub(super) fn complete_at(
+        mut self,
+        started: Instant,
+        completed: Instant,
+        succeeded: bool,
+    ) -> CompletedWrite {
+        self.started = started;
         CompletedWrite {
             start: self,
-            completed: Instant::now(),
+            completed,
             succeeded,
         }
     }

@@ -162,10 +162,11 @@ impl SocketHost {
                         processing,
                         io: ActiveIo::Socket(SocketIo {
                             direction,
-                            writer,
+                            writer: Some(writer),
+                            deferred: None,
                             worker,
                             pong_due,
-                            _cancellation: cancellation,
+                            cancellation,
                         }),
                     },
                 );

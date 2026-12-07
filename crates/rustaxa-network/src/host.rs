@@ -5,6 +5,7 @@ mod benchmark;
 mod bind;
 mod connection_metrics;
 mod connections;
+mod deferred_writer;
 mod ingress;
 mod pressure;
 mod queue;
@@ -44,6 +45,7 @@ pub use self::connection_metrics::{
 };
 use self::connection_metrics::{Direction, Outcome};
 use self::connections::HandshakeSource;
+pub use self::deferred_writer::DeferredWriteCompletion;
 use self::ingress::{IngressFault, SessionIngress};
 pub use self::pressure::PressureConfig;
 use self::pressure::{Pressure, Processing};
@@ -102,10 +104,11 @@ enum ActiveIo {
 
 struct SocketIo {
     direction: Direction,
-    writer: SessionWriter,
+    writer: Option<SessionWriter>,
+    deferred: Option<deferred_writer::DeferredWrite>,
     worker: ReaderWorker,
     pong_due: Arc<AtomicBool>,
-    _cancellation: Arc<Mutex<PendingSocket>>,
+    cancellation: Arc<Mutex<PendingSocket>>,
 }
 
 enum HostIo {
@@ -211,6 +214,15 @@ impl SocketHost {
         allow_proposals: bool,
         can_dispatch: impl Fn(PacketType) -> bool,
     ) -> Result<Option<HostEvent>> {
+        self.try_poll_sources(allow_proposals, |source| can_dispatch(source.packet_type))
+    }
+
+    /// Polls lifecycle work and packets selected by exact source.
+    pub fn try_poll_sources(
+        &mut self,
+        allow_proposals: bool,
+        can_dispatch: impl Fn(&PacketSource) -> bool,
+    ) -> Result<Option<HostEvent>> {
         if self.lifecycle.is_empty() {
             self.reap_sessions();
             self.accept_connections()?;
@@ -223,7 +235,7 @@ impl SocketHost {
             .packets
             .pop(self.packet_collector.as_deref(), |source| {
                 !self.accepts(source)
-                    || (can_dispatch(source.packet_type)
+                    || (can_dispatch(source)
                         && (allow_proposals
                             || source.packet_type != PacketType::PbftBlocksBundlePacket))
             })
@@ -238,7 +250,10 @@ impl SocketHost {
         for session in self.active.values_mut() {
             match &mut session.io {
                 ActiveIo::Socket(socket) => {
-                    if session.alive.load(Ordering::Acquire) && socket.writer.send_ping().is_err() {
+                    if session.alive.load(Ordering::Acquire)
+                        && let Some(writer) = &mut socket.writer
+                        && writer.send_ping().is_err()
+                    {
                         session.alive.store(false, Ordering::Release);
                         log_disconnect(&session.peer, "ping_failed", None, None);
                     }
@@ -362,7 +377,13 @@ impl SocketHost {
                 return benchmark.send(writer, kind, payload);
             }
         };
-        let (outcome, result) = socket.writer.send_packet_with_status(kind, payload);
+        let Some(writer) = &mut socket.writer else {
+            return (
+                Some(PacketWriteOutcome::Rejected),
+                Err(std::io::Error::from(std::io::ErrorKind::WouldBlock).into()),
+            );
+        };
+        let (outcome, result) = writer.send_packet_with_status(kind, payload);
         if outcome == PacketWriteOutcome::Written
             && let Some(collector) = &self.packet_collector
         {
@@ -379,8 +400,12 @@ impl SocketHost {
                 ActiveIo::Socket(socket) => {
                     session.alive.store(false, Ordering::Release);
                     log_disconnect(peer, "local_disconnect", Some(reason), None);
-                    let _ = socket.writer.send_disconnect(reason);
-                    let _ = socket.writer.close();
+                    if let Some(writer) = &mut socket.writer {
+                        let _ = writer.send_disconnect(reason);
+                        let _ = writer.close();
+                    } else {
+                        socket.interrupt();
+                    }
                 }
                 #[cfg(feature = "packet_pipeline_bench")]
                 ActiveIo::Benchmark(benchmark) => {
@@ -410,16 +435,22 @@ impl Active {
     fn should_reap(&mut self) -> bool {
         match &mut self.io {
             ActiveIo::Socket(socket) => {
-                if socket.pong_due.swap(false, Ordering::AcqRel)
+                if let Some(writer) = &mut socket.writer
+                    && socket.pong_due.swap(false, Ordering::AcqRel)
                     && self.alive.load(Ordering::Acquire)
-                    && socket.writer.send_pong().is_err()
+                    && writer.send_pong().is_err()
                 {
                     self.alive.store(false, Ordering::Release);
                     log_disconnect(&self.peer, "pong_failed", None, None);
                 }
-                !self.alive.load(Ordering::Acquire)
+                let closed = !self.alive.load(Ordering::Acquire)
                     || self.fault_due.load(Ordering::Acquire)
-                    || socket.worker.is_finished()
+                    || socket.worker.is_finished();
+                if closed && socket.deferred.is_some() {
+                    socket.interrupt();
+                    return false;
+                }
+                closed
             }
             #[cfg(feature = "packet_pipeline_bench")]
             ActiveIo::Benchmark(benchmark) => benchmark.stopped(),
@@ -430,7 +461,10 @@ impl Active {
 impl SocketIo {
     fn finish(self, peer: &PeerRef, fault_due: &AtomicBool) -> bool {
         let mut writer = self.writer;
-        if !self.worker.is_finished() && !fault_due.load(Ordering::Acquire) {
+        if let Some(writer) = &writer
+            && !self.worker.is_finished()
+            && !fault_due.load(Ordering::Acquire)
+        {
             let _ = writer.close();
         }
         let mut malicious = false;
@@ -442,9 +476,13 @@ impl SocketIo {
             };
             log_disconnect(peer, reason, None, None);
             malicious = matches!(fault, IngressFault::OversizedControl);
-            let _ = writer.send_disconnect(if malicious { 2 } else { 0x10 });
+            if let Some(writer) = &mut writer {
+                let _ = writer.send_disconnect(if malicious { 2 } else { 0x10 });
+            }
         }
-        let _ = writer.close();
+        if let Some(writer) = &writer {
+            let _ = writer.close();
+        }
         malicious
     }
 }
@@ -456,7 +494,9 @@ impl Drop for SocketHost {
             match &session.io {
                 ActiveIo::Socket(socket) => {
                     session.alive.store(false, Ordering::Release);
-                    let _ = socket.writer.close();
+                    if let Some(writer) = &socket.writer {
+                        let _ = writer.close();
+                    }
                 }
                 #[cfg(feature = "packet_pipeline_bench")]
                 ActiveIo::Benchmark(benchmark) => {
@@ -470,6 +510,9 @@ impl Drop for SocketHost {
         for (_, session) in self.active.drain() {
             match session.io {
                 ActiveIo::Socket(socket) => {
+                    if let Some(deferred) = socket.deferred {
+                        deferred.join();
+                    }
                     let _ = socket.worker.join();
                 }
                 #[cfg(feature = "packet_pipeline_bench")]

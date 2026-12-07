@@ -132,6 +132,7 @@ impl Worker {
         kind: PacketType,
         payload: &[u8],
     ) -> Result<()> {
+        self.finish_sync_to_peer(peer)?;
         self.packet_observation
             .send(&mut self.socket, source_id, peer, kind, payload)
     }

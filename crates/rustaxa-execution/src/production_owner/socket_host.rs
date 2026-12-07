@@ -9,6 +9,7 @@ pub mod benchmark;
 mod benchmark_sink;
 
 mod dag;
+mod deferred_sync;
 mod diagnostics;
 mod discovery_io;
 mod effects;
@@ -329,6 +330,7 @@ struct Worker {
     clock_start: Instant,
     peer_log: diagnostics::PeerLog,
     sync_session: Option<pbft_sync::SyncSession>,
+    deferred_sync: deferred_sync::Responses,
     sync_log: pbft_sync::SyncLog,
     sync_metrics: Option<Arc<Mutex<SyncMetricsSnapshot>>>,
     discovery: Option<discovery_io::DiscoveryIo>,

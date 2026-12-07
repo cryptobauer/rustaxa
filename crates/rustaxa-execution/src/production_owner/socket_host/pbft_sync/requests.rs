@@ -53,6 +53,7 @@ impl Worker {
             if let Some(source_id) = source_id {
                 self.send_packet_observed(source_id, &peer, PacketType::GetPbftSyncPacket, &payload)
             } else {
+                self.finish_sync_to_peer(&peer)?;
                 self.socket
                     .send(&peer, PacketType::GetPbftSyncPacket, &payload)
             }

@@ -81,6 +81,12 @@ impl Endpoint {
         Ok(endpoint)
     }
 
+    pub(super) fn request_sync(&mut self) -> Result<()> {
+        self.writer
+            .send_packet(PacketType::GetPbftSyncPacket, &[0xc1, 0x80])?;
+        Ok(())
+    }
+
     pub(super) fn receive(&mut self, expected: PacketType) -> Result<(Instant, Bytes)> {
         loop {
             let (message, _) = self.reader.receive()?;
@@ -108,7 +114,7 @@ impl Endpoint {
         }
     }
 
-    fn sync_read_start(&self) -> Result<Instant> {
+    pub(super) fn sync_read_start(&self) -> Result<Instant> {
         let started = Instant::now();
         loop {
             let mut pending: libc::c_int = 0;
@@ -187,4 +193,16 @@ fn sleep_until(deadline: Instant) {
     if let Some(wait) = deadline.checked_duration_since(Instant::now()) {
         thread::sleep(wait);
     }
+}
+
+pub(super) fn wait_for_peers(host: &ProductionNetworkHost, expected: usize) -> Result<()> {
+    let start = Instant::now();
+    while host.ready_peers() != expected {
+        ensure!(
+            start.elapsed() < WAIT,
+            "Peers did not complete native status"
+        );
+        thread::sleep(Duration::from_millis(1));
+    }
+    Ok(())
 }

@@ -142,6 +142,7 @@ impl ProductionNetworkHost {
             clock_start,
             peer_log: diagnostics::PeerLog::new(clock_start, expects_peers),
             sync_session: None,
+            deferred_sync: Default::default(),
             sync_log: Default::default(),
             sync_metrics: runtime.sync_metrics.clone(),
             discovery,
@@ -175,6 +176,7 @@ impl ProductionNetworkHost {
                     if let Some(discovery) = &worker.discovery {
                         discovery.save();
                     }
+                    worker.finish_deferred_sync(true);
                     worker.end_host_sync();
                 }
                 worker_ready.store(0, Ordering::Release);

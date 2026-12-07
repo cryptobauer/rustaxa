@@ -12,6 +12,9 @@ mod fixtures;
 #[path = "packet_pipeline_slow_peer/peer.rs"]
 mod peer;
 
+#[path = "packet_pipeline_slow_peer/behavior.rs"]
+mod behavior;
+
 use std::{
     collections::{BTreeMap, HashSet},
     env,
@@ -27,7 +30,7 @@ use anyhow::{Context, Result, ensure};
 use ethereum_types::{H160, H256, U256};
 use fixtures::{Fixture, VoteFixture};
 use k256::ecdsa::{SigningKey, signature::hazmat::PrehashSigner};
-use peer::{Endpoint, READ_PAUSE, SyncReceipt, node_id, run_group};
+use peer::{Endpoint, READ_PAUSE, SyncReceipt, node_id, run_group, wait_for_peers};
 use rlp::{Rlp, RlpStream};
 use rustaxa_consensus::network::service::NetworkStatusPacketBuildRequest;
 use rustaxa_execution::production_owner::socket_host::{
@@ -286,56 +289,11 @@ fn run_arm(
 ) -> Result<Report> {
     let app = fixture.open(root)?;
     app.stage_benchmark_sync_data(period)?;
-    let collector = Arc::new(PacketCollector::default());
-    let keys = Arc::new(test_node_keys()?);
-    let host = ProductionNetworkHost::start_with_keys_and_observers(
-        &app,
-        ProductionNetworkSettings {
-            socket: SocketSettings {
-                listen: "127.0.0.1:0".parse()?,
-                max_peers: 4,
-            },
-            transaction_interval: Duration::from_secs(600),
-            peer_blacklist_timeout: Duration::ZERO,
-            disable_peer_blacklist: true,
-            transaction_cache_size: 16_384,
-            chain_id: CHAIN_ID,
-            wallet_secrets: Vec::new(),
-            vote_accepting_periods: 1,
-            vote_accepting_rounds: votes.len() as u64 + 1,
-            vote_accepting_steps: 0,
-            sync_level_size: 25,
-            pressure: PressureConfig::default(),
-            discovery: None,
-            public_observations: false,
-            metrics_enabled: false,
-        },
-        keys,
-        ProductionNetworkObservers {
-            packets: Some(collector.clone()),
-            dag: None,
-        },
-    )?;
-    let status = app
-        .network_client()
-        .build_status_packet(NetworkStatusPacketBuildRequest {
-            initial: true,
-            local_pbft_chain_size: 0,
-            local_pbft_round: 1,
-            local_dag_level: 0,
-        })?
-        .packet_rlp;
+    let (host, collector, status) = start_host(&app, votes.len() as u64)?;
     let mut sync = Endpoint::connect(&host, 2, TarcapVersion::V5, &status)?;
     let mut source = Endpoint::connect(&host, 3, TarcapVersion::V6, &status)?;
     let mut sink = Endpoint::connect(&host, 4, TarcapVersion::V6, &status)?;
-    let start = Instant::now();
-    while host.ready_peers() != 3 {
-        ensure!(
-            start.elapsed() < WAIT,
-            "Peers did not complete native status"
-        );
-        thread::sleep(Duration::from_millis(1));
-    }
+    wait_for_peers(&host, 3)?;
     let sink_id = sink.id;
     let trace = host.trace_benchmark_writes()?;
     let cpu = process_cpu()?;
@@ -449,6 +407,52 @@ fn run_arm(
         elapsed,
         cpu,
     })
+}
+
+fn start_host(
+    app: &rustaxa_execution::ProductionApplication,
+    max_round: u64,
+) -> Result<(ProductionNetworkHost, Arc<PacketCollector>, Vec<u8>)> {
+    let collector = Arc::new(PacketCollector::default());
+    let keys = Arc::new(test_node_keys()?);
+    let host = ProductionNetworkHost::start_with_keys_and_observers(
+        app,
+        ProductionNetworkSettings {
+            socket: SocketSettings {
+                listen: "127.0.0.1:0".parse()?,
+                max_peers: 4,
+            },
+            transaction_interval: Duration::from_secs(600),
+            peer_blacklist_timeout: Duration::ZERO,
+            disable_peer_blacklist: true,
+            transaction_cache_size: 16_384,
+            chain_id: CHAIN_ID,
+            wallet_secrets: Vec::new(),
+            vote_accepting_periods: 1,
+            vote_accepting_rounds: max_round + 1,
+            vote_accepting_steps: 0,
+            sync_level_size: 25,
+            pressure: PressureConfig::default(),
+            discovery: None,
+            public_observations: false,
+            metrics_enabled: false,
+        },
+        keys,
+        ProductionNetworkObservers {
+            packets: Some(collector.clone()),
+            dag: None,
+        },
+    )?;
+    let status = app
+        .network_client()
+        .build_status_packet(NetworkStatusPacketBuildRequest {
+            initial: true,
+            local_pbft_chain_size: 0,
+            local_pbft_round: 1,
+            local_dag_level: 0,
+        })?
+        .packet_rlp;
+    Ok((host, collector, status))
 }
 
 fn test_node_keys() -> Result<rustaxa_execution::production_owner::ProductionNodeKeys> {

@@ -160,13 +160,23 @@ impl Worker {
         source: u64,
         targets: &BTreeMap<NodeId, PeerRef>,
     ) -> Result<u64> {
+        self.drain_effects_with_batch(lane, source, targets, None)
+    }
+
+    pub(super) fn drain_effects_with_batch(
+        &mut self,
+        lane: u32,
+        source: u64,
+        targets: &BTreeMap<NodeId, PeerRef>,
+        mut first_batch: Option<NetworkEffectBatch>,
+    ) -> Result<u64> {
         let (from, parent) = self.packet_observation.relay.map_or(
             ("native_handler", self.packet_observation.handler),
             |stage| ("relay_planner", Some(stage)),
         );
         let stage = self.start_packet_stage(from, "native_effects", parent);
         self.packet_observation.effects = stage;
-        let result = self.execute_effects(lane, source, targets);
+        let result = self.execute_effects(lane, source, targets, &mut first_batch);
         self.packet_observation.effects = None;
         let decision = match &result {
             Ok(0) => "effects_drained",
@@ -182,10 +192,14 @@ impl Worker {
         lane: u32,
         source: u64,
         targets: &BTreeMap<NodeId, PeerRef>,
+        first_batch: &mut Option<NetworkEffectBatch>,
     ) -> Result<u64> {
         let mut failed = 0;
         loop {
-            let batch = self.client.drain_work(lane, source, true, 128)?;
+            let batch = match first_batch.take() {
+                Some(batch) => batch,
+                None => self.client.drain_work(lane, source, true, 128)?,
+            };
             ensure!(
                 batch.status == NETWORK_EFFECT_BATCH_STATUS_OK,
                 "effect drain failed: {}",
@@ -195,38 +209,53 @@ impl Worker {
                 ensure!(!batch.more_available, "no ready effect in source {source}");
                 return Ok(failed);
             }
-            #[cfg(feature = "packet_pipeline_bench")]
-            let mut writes = Vec::new();
-            let results: Vec<_> = batch
-                .effects
-                .into_iter()
-                .map(|effect| {
-                    #[cfg(feature = "packet_pipeline_bench")]
-                    let write_started = self
-                        .slow_peer_trace
-                        .as_ref()
-                        .and_then(|trace| trace.start(&effect));
-                    let result = self.execute_effect(&effect, targets);
-                    #[cfg(feature = "packet_pipeline_bench")]
-                    if let Some(started) = write_started {
-                        writes.push(started.complete(result.is_ok()));
-                    }
-                    to_effect_result(effect, result)
-                })
-                .collect();
-            let count = results.len() as u64;
-            let ack = self.client.report_effect_results(results)?;
-            failed += ack.failed_results;
-            ensure!(
-                ack.status == NETWORK_EFFECT_ACK_STATUS_ACCEPTED && ack.accepted_results == count,
-                "effect acknowledgment rejected: {}",
-                ack.error_code
-            );
-            #[cfg(feature = "packet_pipeline_bench")]
-            if let Some(trace) = &self.slow_peer_trace {
-                trace.acknowledge(writes);
-            }
+            failed += self.execute_effect_batch(batch.effects, targets)?;
         }
+    }
+
+    pub(super) fn execute_effect_batch(
+        &mut self,
+        effects: Vec<NetworkEffect>,
+        targets: &BTreeMap<NodeId, PeerRef>,
+    ) -> Result<u64> {
+        #[cfg(feature = "packet_pipeline_bench")]
+        let mut writes = Vec::new();
+        let results = effects
+            .into_iter()
+            .map(|effect| {
+                #[cfg(feature = "packet_pipeline_bench")]
+                let write_started = self
+                    .slow_peer_trace
+                    .as_ref()
+                    .and_then(|trace| trace.start(&effect));
+                let result = self.execute_effect(&effect, targets);
+                #[cfg(feature = "packet_pipeline_bench")]
+                if let Some(started) = write_started {
+                    writes.push(started.complete(result.is_ok()));
+                }
+                to_effect_result(effect, result)
+            })
+            .collect();
+        let failed = self.acknowledge_effect_results(results)?;
+        #[cfg(feature = "packet_pipeline_bench")]
+        if let Some(trace) = &self.slow_peer_trace {
+            trace.acknowledge(writes);
+        }
+        Ok(failed)
+    }
+
+    pub(super) fn acknowledge_effect_results(
+        &self,
+        results: Vec<NetworkEffectResult>,
+    ) -> Result<u64> {
+        let count = results.len() as u64;
+        let ack = self.client.report_effect_results(results)?;
+        ensure!(
+            ack.status == NETWORK_EFFECT_ACK_STATUS_ACCEPTED && ack.accepted_results == count,
+            "effect acknowledgment rejected: {}",
+            ack.error_code
+        );
+        Ok(ack.failed_results)
     }
 
     fn execute_effect(
@@ -238,6 +267,12 @@ impl Worker {
         let peer = targets
             .get(&node)
             .context("effect has no matching session snapshot")?;
+        if matches!(
+            effect.kind,
+            NETWORK_EFFECT_KIND_SEND_PACKET | NETWORK_EFFECT_KIND_REQUEST_SYNC
+        ) {
+            self.finish_sync_to_peer(peer)?;
+        }
         if !self.socket.is_live(peer) {
             let packet_kind = match (effect.kind, effect.sync_kind) {
                 (NETWORK_EFFECT_KIND_SEND_PACKET, _) => u8::try_from(effect.packet_kind)
@@ -337,7 +372,7 @@ impl Worker {
     }
 }
 
-fn to_effect_result(effect: NetworkEffect, result: Result<()>) -> NetworkEffectResult {
+pub(super) fn to_effect_result(effect: NetworkEffect, result: Result<()>) -> NetworkEffectResult {
     let (status, diagnostic) = match result {
         Ok(()) => (NETWORK_EFFECT_RESULT_STATUS_OK, String::new()),
         Err(error) => (NETWORK_EFFECT_RESULT_STATUS_FAILED, format!("{error:#}")),

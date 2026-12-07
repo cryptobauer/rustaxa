@@ -98,11 +98,7 @@ impl Worker {
                             source_payload_id: source.packet_id,
                         })?;
                 self.observe_native_decision(decision.status);
-                self.drain_effects(
-                    source.capability_version,
-                    decision.payload_id,
-                    &self.source_targets(&source.peer),
-                )?;
+                self.send_sync_response(source, decision.payload_id)?;
             }
             PacketType::PbftSyncPacket => self.receive_sync(source, payload)?,
             PacketType::PbftBlocksBundlePacket => {

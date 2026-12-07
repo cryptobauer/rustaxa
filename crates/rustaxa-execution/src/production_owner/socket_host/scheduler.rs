@@ -65,6 +65,7 @@ impl Worker {
                 .lock()
                 .map_err(|_| anyhow::anyhow!("network scheduler lock poisoned"))?;
             let worker = guard.as_mut().context("network scheduler stopped")?;
+            worker.finish_deferred_sync(false);
             for source in malicious_reports.try_iter().take(32) {
                 if worker.sync_peer().as_ref() == Some(&source) {
                     worker.malicious_disconnect(&source.0);
@@ -82,14 +83,17 @@ impl Worker {
                 Instant::now(),
             );
             let observation_capacity = worker.can_observe();
-            let event = worker.socket.try_poll_filtered(allow_proposals, |kind| {
-                observation_capacity
-                    || !matches!(
-                        kind,
-                        PacketType::TransactionPacket
-                            | PacketType::DagBlockPacket
-                            | PacketType::DagSyncPacket
-                    )
+            let pending_responses = &worker.deferred_sync;
+            let event = worker.socket.try_poll_sources(allow_proposals, |source| {
+                (source.packet_type != PacketType::GetPbftSyncPacket
+                    || !pending_responses.contains(&source.peer))
+                    && (observation_capacity
+                        || !matches!(
+                            source.packet_type,
+                            PacketType::TransactionPacket
+                                | PacketType::DagBlockPacket
+                                | PacketType::DagSyncPacket
+                        ))
             })?;
             let idle = event.is_none();
             if let Some(event) = event {
