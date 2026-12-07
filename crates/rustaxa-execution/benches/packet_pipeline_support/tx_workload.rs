@@ -325,6 +325,7 @@ pub(super) fn run(
         "finalized_transfers": 0,
     });
     row["transaction_verification_cache"] = cache;
+    results::add_allocations(&mut row, &baseline, &admission, Some(&delivery));
     row["memory_sink"] = results::sink(&snapshot, phase.start);
     if let Some(collector) = collector {
         row["packet_collector_including_setup"] = results::collector(collector.snapshot());

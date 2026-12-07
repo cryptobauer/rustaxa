@@ -284,6 +284,7 @@ pub(super) fn run(
         "finalized_transfers": 0,
         "delivery": delivery,
     });
+    results::add_allocations(&mut row, &baseline, &admission, None);
     row["memory_sink"] = results::sink(&snapshot, phase.start);
     row["packet_collector"] = collector
         .map(PacketCollector::snapshot)

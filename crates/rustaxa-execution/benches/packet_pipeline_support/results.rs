@@ -220,6 +220,29 @@ pub fn dispatch_cost(before: &PipelineCheckpoint, after: &PipelineCheckpoint) ->
     )
 }
 
+pub fn add_allocations(
+    row: &mut Value,
+    before: &PipelineCheckpoint,
+    admission: &PipelineCheckpoint,
+    delivery: Option<&PipelineCheckpoint>,
+) {
+    fn delta(before: &PipelineCheckpoint, after: &PipelineCheckpoint) -> Option<Value> {
+        let [before_calls, before_bytes] = before.scheduler_allocations?;
+        let [after_calls, after_bytes] = after.scheduler_allocations?;
+        Some(json!({
+            "calls": after_calls - before_calls,
+            "requested_bytes": after_bytes - before_bytes,
+        }))
+    }
+
+    if let Some(admission_sample) = delta(before, admission) {
+        row["scheduler_allocations"] = json!({
+            "admission": admission_sample,
+            "delivery_after_admission": delivery.and_then(|end| delta(admission, end)),
+        });
+    }
+}
+
 pub fn add_dag_cost_report(row: &mut Value, pipeline: &Pipeline) -> Result<()> {
     if let Some(report) = pipeline.dag_cost_report()? {
         row["dag_cost_report"] = json!(

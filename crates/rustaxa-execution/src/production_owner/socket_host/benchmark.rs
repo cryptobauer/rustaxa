@@ -62,6 +62,8 @@ pub struct PipelineCheckpoint {
     pub dispatch_errors: u64,
     /// Scheduler thread CPU time since thread start, when available.
     pub scheduler_cpu_ns: Option<u64>,
+    /// Scheduler allocation calls and requested bytes when the native probe is enabled.
+    pub scheduler_allocations: Option<[u64; 2]>,
     /// Queued packets remaining at the checkpoint.
     pub queued: usize,
     /// Packet store bytes still charged at the checkpoint.
@@ -431,6 +433,7 @@ impl SchedulerSample {
                 dispatched: self.dispatched,
                 dispatch_errors: self.dispatch_errors,
                 scheduler_cpu_ns: thread_cpu_ns(),
+                scheduler_allocations: control.allocation_clock.map(|clock| clock()),
                 queued,
                 outstanding_bytes: bytes,
                 outstanding_slots: slots,

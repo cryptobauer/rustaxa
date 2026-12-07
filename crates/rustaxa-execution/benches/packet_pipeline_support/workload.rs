@@ -280,6 +280,7 @@ pub fn run(options: &Options, trial: usize) -> Result<Value> {
             "Transaction source knowledge differs from the fixture"
         );
     }
+    results::add_allocations(&mut row, &baseline, &admission, Some(&delivery));
     results::add_cost_reports(&mut row, &pipeline)?;
     pipeline.stop();
 
