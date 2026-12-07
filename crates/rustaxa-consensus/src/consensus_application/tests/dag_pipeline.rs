@@ -311,12 +311,24 @@ fn dag_packet_rechecks_dependencies_and_preserves_peer_and_storage_effects() -> 
     assert_eq!(counters.dag_blocks, baseline.dag_blocks + 2);
 
     let repeat_peer = peer(9, 5);
+    let (unreferenced, _) = signed_public_transaction();
+    let unreferenced_hash = keccak256(&unreferenced);
+    let repeat_packet = packet(&child_rlp, &[&unreferenced, &transaction, &unreferenced]);
     assert_accepted(
-        network.ingest_dag_block_packet(repeat_peer.clone(), &child_packet.clone(), &execution)?,
+        network.ingest_dag_block_packet(repeat_peer.clone(), &repeat_packet, &execution)?,
         &child_rlp,
         true,
     );
-    assert_peer_marks(&network, repeat_peer, &child_peers_marks)?;
+    assert_peer_marks(
+        &network,
+        repeat_peer,
+        &[
+            (NETWORK_OBJECT_KIND_TRANSACTION, unreferenced_hash),
+            (NETWORK_OBJECT_KIND_TRANSACTION, transaction_hash),
+            (NETWORK_OBJECT_KIND_TRANSACTION, unreferenced_hash),
+            (NETWORK_OBJECT_KIND_DAG_BLOCK, child_hash),
+        ],
+    )?;
 
     let native_peer = peer(10, 6);
     assert_accepted(

@@ -29,14 +29,16 @@ impl ConsensusIngressService {
         request: DagBlockIngressRequest,
         execution: &E,
     ) -> Result<DagBlockIngressReport> {
-        self.ingest_dag_block_packet_observed(request, execution, &mut None)
+        self.ingest_dag_block_packet_observed(request, execution, &mut None, None)
     }
 
+    /// The optional hash output preserves peer attachment order and duplicates.
     pub(crate) fn ingest_dag_block_packet_observed<E: ConsensusExecutionPort>(
         &self,
         request: DagBlockIngressRequest,
         execution: &E,
         trace: &mut Option<&mut dyn DagIngressTrace>,
+        mut attachment_hashes: Option<&mut Vec<H256>>,
     ) -> Result<DagBlockIngressReport> {
         let operation = self.composition.mutation()?;
         let (block, block_hash, supplied_payloads) = observe_dag_ingress(
@@ -52,7 +54,11 @@ impl ConsensusIngressService {
                     .iter()
                     .map(|bytes| {
                         let transaction = DecodedDagTransaction::decode(bytes)?;
-                        Ok((transaction.hash(), transaction))
+                        let hash = transaction.hash();
+                        if let Some(hashes) = attachment_hashes.as_mut() {
+                            hashes.push(hash);
+                        }
+                        Ok((hash, transaction))
                     })
                     .collect::<Result<std::collections::HashMap<_, _>>>()?;
                 Ok((block, block_hash, supplied_payloads))

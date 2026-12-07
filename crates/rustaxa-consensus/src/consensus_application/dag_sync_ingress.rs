@@ -140,7 +140,7 @@ impl ConsensusIngressService {
                 },
                 |_| DagIngressDecision::Passed,
             )?;
-            let report = self.ingest_dag_block_packet_observed(block, execution, trace)?;
+            let report = self.ingest_dag_block_packet_observed(block, execution, trace, None)?;
             accepted &= report.accepted;
             let rejected = !report.accepted;
             blocks.push(report);

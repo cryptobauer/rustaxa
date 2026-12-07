@@ -273,7 +273,7 @@ impl ConsensusNetworkService {
         F: FnOnce(Vec<u8>, Vec<Vec<u8>>) -> Result<DagBlockIngressReport>,
     {
         self.ingest_dag_block_packet_observed(context, packet_rlp, &mut None, |block, txs, _| {
-            admit(block, txs)
+            admit(block, txs).map(|report| (report, None))
         })
     }
 
@@ -289,7 +289,7 @@ impl ConsensusNetworkService {
             Vec<u8>,
             Vec<Vec<u8>>,
             &mut Option<&mut dyn DagIngressTrace>,
-        ) -> Result<DagBlockIngressReport>,
+        ) -> Result<(DagBlockIngressReport, Option<Vec<H256>>)>,
     {
         let Some((transactions, block_rlp)) = observe_dag_ingress(
             trace,
@@ -314,13 +314,20 @@ impl ConsensusNetworkService {
                 rejection_action: NETWORK_DAG_REJECTION_ACTION_MALICIOUS,
             });
         };
-        let admission = admit(block_rlp, transactions.clone(), trace)?;
+        let (admission, attachment_hashes) = admit(block_rlp, transactions.clone(), trace)?;
         let (decision, rejection_action) = if admission.accepted || admission.duplicate {
-            (
-                self.lock_api()?
-                    .enqueue_dag_block_effects(&context, &admission, &transactions)?,
-                NETWORK_DAG_REJECTION_ACTION_NONE,
-            )
+            let mut api = self.lock_api()?;
+            let decision = if let Some(hashes) = attachment_hashes {
+                api.enqueue_dag_block_effects(&context, &admission, hashes.into_iter().map(Ok))?
+            } else {
+                let hashes = transactions.iter().map(|transaction| {
+                    LegacyTransactionEnvelope::decode(transaction)
+                        .context("NETWORK_DAG_TRANSACTION_DECODE")
+                        .map(|envelope| envelope.hash)
+                });
+                api.enqueue_dag_block_effects(&context, &admission, hashes)?
+            };
+            (decision, NETWORK_DAG_REJECTION_ACTION_NONE)
         } else {
             self.lock_api()?
                 .plan_dag_block_rejection_decision(&context, admission.reject_code)?

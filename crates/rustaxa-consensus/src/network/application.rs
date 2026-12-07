@@ -324,7 +324,8 @@ impl ConsensusNetworkApi {
             packet_rlp,
             trace,
             |block_rlp, transaction_rlps, trace| {
-                self.ingress.ingest_dag_block_packet_observed(
+                let mut attachment_hashes = Vec::with_capacity(transaction_rlps.len());
+                let admission = self.ingress.ingest_dag_block_packet_observed(
                     DagBlockIngressRequest {
                         block_rlp,
                         transaction_rlps,
@@ -332,7 +333,9 @@ impl ConsensusNetworkApi {
                     },
                     execution,
                     trace,
-                )
+                    Some(&mut attachment_hashes),
+                )?;
+                Ok((admission, Some(attachment_hashes)))
             },
         )
     }
