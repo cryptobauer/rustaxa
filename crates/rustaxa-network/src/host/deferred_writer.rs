@@ -82,9 +82,11 @@ impl SocketHost {
         let charge = payload.capacity();
         check_capacity(jobs, bytes, payload.len(), charge)?;
         let active = self.active.get_mut(&peer.node).expect("Live sync session");
+        #[cfg(not(feature = "packet_pipeline_bench"))]
+        let ActiveIo::Socket(socket) = &mut active.io;
+        #[cfg(feature = "packet_pipeline_bench")]
         let socket = match &mut active.io {
             ActiveIo::Socket(socket) => socket,
-            #[cfg(feature = "packet_pipeline_bench")]
             ActiveIo::Benchmark(_) => anyhow::bail!("Deferred sync requires a socket"),
         };
         let mut writer = socket.writer.take().context("Sync writer already busy")?;
@@ -141,9 +143,11 @@ impl SocketHost {
             .get_mut(&peer.node)
             .filter(|active| active.peer == *peer)
             .context("Deferred sync session expired")?;
+        #[cfg(not(feature = "packet_pipeline_bench"))]
+        let ActiveIo::Socket(socket) = &mut active.io;
+        #[cfg(feature = "packet_pipeline_bench")]
         let socket = match &mut active.io {
             ActiveIo::Socket(socket) => socket,
-            #[cfg(feature = "packet_pipeline_bench")]
             ActiveIo::Benchmark(_) => anyhow::bail!("Deferred sync requires a socket"),
         };
         let job = socket
