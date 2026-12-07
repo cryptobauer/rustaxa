@@ -249,7 +249,7 @@ impl Report {
                 } else {
                     ("vote", H256(write.start.object_hash))
                 };
-                let ns = |instant| (instant - self.clock).as_nanos();
+                let ns = |instant: Instant| (instant - self.clock).as_nanos();
                 writeln!(
                     file,
                     "{index},{kind},{member},{fixture_hash:#x},{packet_hash:#x},{},{},{},{},{},{},{},{},{},{}",
