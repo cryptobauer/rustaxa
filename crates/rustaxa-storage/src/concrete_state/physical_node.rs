@@ -87,7 +87,7 @@ pub(crate) trait PhysicalTrieStore {
 }
 
 const MAX_CACHED_BRANCHES: usize = 32;
-const MAX_CACHED_VERSIONS: usize = 32;
+const MAX_CACHED_MEMBERS: usize = 32;
 const MAX_ACCOUNT_PROOF_CACHE_BYTES: usize = 64 * 1024;
 
 #[derive(Default)]
@@ -98,7 +98,9 @@ pub(super) struct AccountProofCache {
 #[derive(Default)]
 struct ProofEntries {
     branches: HashMap<BranchPosition, Rc<CachedBranch>>,
-    versions: HashMap<[u8; 32], Vec<u8>>,
+    members: HashMap<[u8; 32], Vec<u8>>,
+    pending_members: Vec<([u8; 32], Vec<u8>)>,
+    pending_bytes: usize,
     bytes: usize,
 }
 
@@ -139,17 +141,42 @@ impl AccountProofCache {
         }
     }
 
-    fn version(&self, prefix: [u8; 32]) -> Option<Vec<u8>> {
-        self.entries.borrow().versions.get(&prefix).cloned()
+    fn member(&self, path: [u8; 32]) -> Option<Vec<u8>> {
+        self.entries.borrow().members.get(&path).cloned()
     }
 
-    fn remember_version(&self, prefix: [u8; 32], value: &[u8]) {
+    fn stage_member(&self, path: [u8; 32], value: &[u8]) {
         let mut entries = self.entries.borrow_mut();
-        if entries.versions.len() < MAX_CACHED_VERSIONS
+        if entries.members.len() + entries.pending_members.len() < MAX_CACHED_MEMBERS
             && value.len() <= MAX_ACCOUNT_PROOF_CACHE_BYTES - entries.bytes
+            && !entries.pending_members.iter().any(|(key, _)| *key == path)
         {
-            entries.versions.insert(prefix, value.to_vec());
+            entries.pending_members.push((path, value.to_vec()));
+            entries.pending_bytes += value.len();
             entries.bytes += value.len();
+        }
+    }
+
+    fn discard_pending_members(&self) {
+        let mut entries = self.entries.borrow_mut();
+        entries.bytes -= entries.pending_bytes;
+        entries.pending_bytes = 0;
+        entries.pending_members.clear();
+    }
+
+    fn finish_proof(&self, verified: bool) {
+        let mut entries = self.entries.borrow_mut();
+        if verified {
+            let ProofEntries {
+                members,
+                pending_members,
+                pending_bytes,
+                ..
+            } = &mut *entries;
+            members.extend(pending_members.drain(..));
+            *pending_bytes = 0;
+        } else {
+            *entries = ProofEntries::default();
         }
     }
 }
@@ -159,7 +186,10 @@ pub(super) fn verify_account_path<S: PhysicalTrieStore>(
     path: [u8; 32],
     cache: &AccountProofCache,
 ) -> Result<PathProof, ConcreteReadError> {
-    Context {
+    if let Some(value) = cache.member(path) {
+        return Ok(PathProof::Member(value));
+    }
+    let result = Context {
         store,
         target: bytes_to_nibbles(path),
         node_column: "2",
@@ -168,7 +198,9 @@ pub(super) fn verify_account_path<S: PhysicalTrieStore>(
         schema: TrieSchema::Account,
         account_cache: Some(cache),
     }
-    .verify(store.identity().state_root)
+    .verify(store.identity().state_root);
+    cache.finish_proof(result.is_ok());
+    result
 }
 
 /// Authenticates membership or non-membership for one already-hashed trie key.
@@ -356,6 +388,7 @@ impl<S: PhysicalTrieStore, F: Fn([u8; 32]) -> [u8; 32] + Copy> Context<'_, S, F>
                         proof: child.proof,
                     });
                 }
+                cache.discard_pending_members();
             } else {
                 return Ok(VerifiedNode {
                     canonical: self.copy(&branch.canonical)?,
@@ -424,7 +457,7 @@ impl<S: PhysicalTrieStore, F: Fn([u8; 32]) -> [u8; 32] + Copy> Context<'_, S, F>
             let value_prefix = (self.value_prefix)(nibbles_to_bytes(&leaf_path)?);
             let cached = self
                 .account_cache
-                .and_then(|cache| cache.version(value_prefix));
+                .and_then(|cache| cache.member(value_prefix));
             let from_store = cached.is_none();
             let value = match cached {
                 Some(value) => value,
@@ -466,8 +499,10 @@ impl<S: PhysicalTrieStore, F: Fn([u8; 32]) -> [u8; 32] + Copy> Context<'_, S, F>
             if content.len() == 32 && keccak256(&canonical).as_slice() != content {
                 return Err(corrupt("physical leaf hash hint does not match its value"));
             }
+            // The enclosing proof authenticates these bytes up to the pinned root.
+            // A sibling behind an unopened hash reference never reaches this point.
             if from_store && let Some(cache) = self.account_cache {
-                cache.remember_version(value_prefix, &value);
+                cache.stage_member(value_prefix, &value);
             }
             let exact_target = follows_target && matches && leaf_path == self.target;
             return Ok(VerifiedNode {

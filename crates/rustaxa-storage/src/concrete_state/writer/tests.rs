@@ -165,3 +165,28 @@ mod historical;
 mod probe;
 
 mod probe_isolation;
+
+#[test]
+fn account_proofs_require_the_same_writer_even_at_the_same_root() {
+    let address = [7; 20];
+    let source = TestDb::new();
+    let foreign = TestDb::new();
+    let (_, identity, record) = seed_two_periods(&source, address);
+    let (_, foreign_identity, _) = seed_two_periods(&foreign, address);
+    assert_eq!(identity, foreign_identity);
+
+    let source = ConcreteStateWriter::open(&source.path, identity).unwrap();
+    let foreign = ConcreteStateWriter::open(&foreign.path, identity).unwrap();
+    let mut proofs = PriorAccountProofs::default();
+    assert_eq!(
+        source.prior_account_with_proofs(address, &mut proofs),
+        Ok(ConcreteRead::Present(record))
+    );
+
+    let nodes = foreign.db.cf_handle("2").unwrap();
+    foreign.db.delete_cf(&nodes, identity.state_root).unwrap();
+    assert_eq!(
+        foreign.prior_account_with_proofs(address, &mut proofs),
+        Err(ConcreteReadError::HistoryUnavailable(identity))
+    );
+}

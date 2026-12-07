@@ -154,7 +154,7 @@ fn shares_sibling_account_reads_and_preserves_lazy_proof_errors() {
             PathProof::Member(store.inner.values[&path].clone())
         );
     }
-    assert_eq!((store.nodes.get(), store.values.get()), (8, 8));
+    assert_eq!((store.nodes.get(), store.values.get()), (1, 8));
 
     let mut absent = [0; 32];
     absent[0] = 0x90;
@@ -174,6 +174,26 @@ fn shares_sibling_account_reads_and_preserves_lazy_proof_errors() {
     let error = uncached(&store, missing);
     assert!(matches!(error, Err(ConcreteReadError::Corrupt(_))));
     assert_eq!(verify_account_path(&store, missing, &cache), error);
+}
+
+#[test]
+fn failed_root_does_not_retain_embedded_members() {
+    let (mut store, paths) = branch_with_eight_accounts();
+    let root = store.inner.identity.state_root;
+    let incorrect_root = [0xff; 32];
+    let raw = store.inner.nodes.remove(&root).unwrap();
+    store.inner.nodes.insert(incorrect_root, raw);
+    store.inner.identity.state_root = incorrect_root;
+    let cache = AccountProofCache::default();
+
+    for path in paths[..2].iter().copied() {
+        assert_eq!(
+            verify_account_path(&store, path, &cache),
+            Err(corrupt("physical trie root hash mismatch"))
+        );
+    }
+    assert_eq!((store.nodes.get(), store.values.get()), (2, 16));
+    assert!(cache.entries.borrow().members.is_empty());
 }
 
 #[test]
