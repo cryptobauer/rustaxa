@@ -190,3 +190,81 @@ fn account_proofs_require_the_same_writer_even_at_the_same_root() {
         Err(ConcreteReadError::HistoryUnavailable(identity))
     );
 }
+
+#[test]
+fn prior_account_cursor_preserves_version_selection_and_errors() {
+    let address = [7; 20];
+    let tombstone = [8; 20];
+    let absent = [9; 20];
+    let database = TestDb::new();
+    let (first, second, latest) = seed_two_periods(&database, address);
+    {
+        let writer = ConcreteStateWriter::open(&database.path, second).unwrap();
+        let versions = writer.db.cf_handle("3").unwrap();
+        writer
+            .db
+            .put_cf(
+                &versions,
+                versioned_key(account_version_prefix(tombstone), first.period),
+                [],
+            )
+            .unwrap();
+        let mut proofs = PriorAccountProofs::default();
+        assert_eq!(
+            writer.prior_account_with_proofs(address, &mut proofs),
+            Ok(ConcreteRead::Present(latest))
+        );
+    }
+    {
+        let writer =
+            ConcreteStateWriter::open_historical_read_only(&database.path, second, first).unwrap();
+        let mut proofs = PriorAccountProofs::default();
+        for (address, result) in [
+            (
+                address,
+                ConcreteRead::Present(account(0, 100, None, None, 0)),
+            ),
+            (tombstone, ConcreteRead::Tombstone),
+            (absent, ConcreteRead::Absent),
+        ] {
+            assert_eq!(writer.account(address), Ok(result.clone()));
+            assert_eq!(
+                writer.prior_account_with_proofs(address, &mut proofs),
+                Ok(result)
+            );
+        }
+    }
+
+    let writer = ConcreteStateWriter::open(&database.path, second).unwrap();
+    let versions = writer.db.cf_handle("3").unwrap();
+    let mut proofs = PriorAccountProofs::default();
+    writer
+        .db
+        .put_cf(
+            &versions,
+            versioned_key(account_version_prefix(absent), second.period),
+            account(0, 100, None, None, 0).physical_rlp,
+        )
+        .unwrap();
+    let conflict = Err(corrupt(
+        "prior account non-membership conflicts with a live physical version",
+    ));
+    assert_eq!(
+        writer.prior_account_with_proofs(absent, &mut proofs),
+        conflict
+    );
+
+    for period in [first.period, second.period] {
+        writer
+            .db
+            .delete_cf(
+                &versions,
+                versioned_key(account_version_prefix(address), period),
+            )
+            .unwrap();
+    }
+    assert_eq!(
+        writer.prior_account_with_proofs(address, &mut proofs),
+        Err(ConcreteReadError::HistoryUnavailable(second))
+    );
+}

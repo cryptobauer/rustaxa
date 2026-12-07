@@ -1,5 +1,9 @@
 //! Staging and reads of prepared or durable concrete state content.
 
+use std::cell::RefCell;
+
+use rocksdb::DBRawIteratorWithThreadMode;
+
 use super::*;
 
 impl ConcreteStateWriter {
@@ -380,7 +384,7 @@ impl ConcreteStateWriter {
             value_column: "3",
             address: None,
         };
-        store.account(path, None)
+        store.account(path)
     }
 
     pub(super) fn get(
@@ -490,17 +494,21 @@ impl ConcreteStateWriter {
                 ..PriorAccountProofs::default()
             };
         }
-        let store = PreparedTrieStore {
-            phase_rows: None,
-            writer: self,
-            prepared: None,
-            identity: self.prior,
-            node_column: "2",
-            value_column: "3",
-            address: None,
+        let store = PriorAccountStore {
+            state: PreparedTrieStore {
+                phase_rows: None,
+                writer: self,
+                prepared: None,
+                identity: self.prior,
+                node_column: "2",
+                value_column: "3",
+                address: None,
+            },
+            versions: RefCell::default(),
         };
         let path = account_version_prefix(address);
-        let result = store.account(path, Some(&proofs.cache));
+        let result = verify_account_path(&store, path, &proofs.cache)
+            .and_then(|proof| account_from_proof(proof, || store.select_version(path)));
         if result.is_err() {
             *proofs = PriorAccountProofs::default();
         }
@@ -508,33 +516,96 @@ impl ConcreteStateWriter {
     }
 }
 
+struct PriorAccountStore<'a> {
+    state: PreparedTrieStore<'a>,
+    versions: RefCell<Option<DBRawIteratorWithThreadMode<'a, DB>>>,
+}
+
+impl PriorAccountStore<'_> {
+    fn select_version(&self, prefix: [u8; 32]) -> Result<Option<Vec<u8>>, ConcreteReadError> {
+        let mut versions = self.versions.borrow_mut();
+        let db = &self.state.writer.db;
+        let cursor = match &mut *versions {
+            Some(cursor) => cursor,
+            slot => {
+                let column = db
+                    .cf_handle("3")
+                    .ok_or_else(|| corrupt("value column family \"3\" is missing"))?;
+                slot.insert(db.raw_iterator_cf(&column))
+            }
+        };
+        cursor.seek_for_prev(versioned_key(prefix, self.state.identity.period));
+        let Some((key, value)) = cursor.item() else {
+            cursor.status().map_err(|error| {
+                diagnostic_io(
+                    error,
+                    "history_seek_next_prior_prepared",
+                    "3",
+                    "versioned_value",
+                )
+            })?;
+            return Ok(None);
+        };
+        if key.len() != 40 || key[..32] != prefix {
+            return Ok(None);
+        }
+        Ok(Some(value.to_vec()))
+    }
+}
+
+impl PhysicalTrieStore for PriorAccountStore<'_> {
+    fn identity(&self) -> ConcreteStateIdentity {
+        self.state.identity
+    }
+
+    fn node(&self, column: &str, hash: [u8; 32]) -> Result<Option<Vec<u8>>, ConcreteReadError> {
+        PhysicalTrieStore::node(&self.state, column, hash)
+    }
+
+    fn value(
+        &self,
+        column: &str,
+        prefix: [u8; 32],
+        period: FinalChainBlockNumber,
+    ) -> Result<Option<SelectedVersion>, ConcreteReadError> {
+        if column != self.state.value_column || period != self.state.identity.period {
+            return Err(corrupt("trie proof requested an unexpected value view"));
+        }
+        self.select_version(prefix)
+            .map(|selected| selected.map(|value| SelectedVersion { value }))
+    }
+}
+
 impl PreparedTrieStore<'_> {
     fn account(
         &self,
         path: [u8; 32],
-        cache: Option<&AccountProofCache>,
     ) -> Result<ConcreteRead<ConcreteAccountRecord>, ConcreteReadError> {
-        let proof = match cache {
-            Some(cache) => verify_account_path(self, path, cache)?,
-            None => verify_path(
-                self,
-                self.identity.state_root,
-                path,
-                "2",
-                "3",
-                |path| path,
-                TrieSchema::Account,
-            )?,
-        };
-        match proof {
-            PathProof::Member(value) => decode_physical_account(&value).map(ConcreteRead::Present),
-            PathProof::NonMember => match self.value_for_prefix(path)? {
-                Some(value) if value.is_empty() => Ok(ConcreteRead::Tombstone),
-                Some(_) => Err(corrupt(
-                    "prior account non-membership conflicts with a live physical version",
-                )),
-                None => Ok(ConcreteRead::Absent),
-            },
-        }
+        let proof = verify_path(
+            self,
+            self.identity.state_root,
+            path,
+            "2",
+            "3",
+            |path| path,
+            TrieSchema::Account,
+        )?;
+        account_from_proof(proof, || self.value_for_prefix(path))
+    }
+}
+
+fn account_from_proof(
+    proof: PathProof,
+    select_version: impl FnOnce() -> Result<Option<Vec<u8>>, ConcreteReadError>,
+) -> Result<ConcreteRead<ConcreteAccountRecord>, ConcreteReadError> {
+    match proof {
+        PathProof::Member(value) => decode_physical_account(&value).map(ConcreteRead::Present),
+        PathProof::NonMember => match select_version()? {
+            Some(value) if value.is_empty() => Ok(ConcreteRead::Tombstone),
+            Some(_) => Err(corrupt(
+                "prior account non-membership conflicts with a live physical version",
+            )),
+            None => Ok(ConcreteRead::Absent),
+        },
     }
 }
