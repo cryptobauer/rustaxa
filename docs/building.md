@@ -184,6 +184,30 @@ native acknowledgments after the socket writes return.
 RUSTAXA_S8_SLOW_SESSIONS=5 cargo test --locked --release -p rustaxa-execution --features packet_pipeline_bench --test packet_pipeline_slow_peer saturation::packet_pipeline_writer_saturation_release -- --ignored --exact --nocapture
 ```
 
+For higher concurrency, use `saturation::packet_pipeline_writer_sweep_release`.
+Set `RUSTAXA_S9_WRITER_SESSIONS` to `1`, `4`, `5`, `6`, or `8`.
+Set `RUSTAXA_S9_WRITER_SYNC_MIB` to `8`, `23`, or `33`.
+Set `RUSTAXA_S9_WRITER_TRIAL` to an integer from `1` through `5`.
+Give each trial a separate empty directory in
+`RUSTAXA_S9_WRITER_RESULTS_DIR`. The trial number selects distinct vote and
+transaction objects. Use the same trial number and reader order on both
+revisions.
+
+```sh
+RUSTAXA_S9_WRITER_SESSIONS=6 RUSTAXA_S9_WRITER_SYNC_MIB=8 RUSTAXA_S9_WRITER_TRIAL=1 \
+  cargo test --locked --release -p rustaxa-execution --features packet_pipeline_bench \
+  --test packet_pipeline_slow_peer saturation::packet_pipeline_writer_sweep_release \
+  -- --ignored --exact --nocapture
+```
+
+Each reader condition checks 200 distinct vote packets and 200 distinct
+gossip packets at each healthy sink. The CSV distinguishes offers planned
+during the sync pause from later offers. It includes actual offer, receipt,
+acknowledgment, ready-barrier job count and charged bytes. Keep the full
+offer series and the overlap subset when comparing p99. Use the reported
+per-response charge to determine whether concurrent requests exceed the
+byte limit.
+
 ## Python checks
 
 Use Python 3.12 to install the check tools and script dependencies in a
