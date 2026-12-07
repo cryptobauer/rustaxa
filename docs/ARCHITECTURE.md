@@ -19,8 +19,9 @@ flowchart LR
 ## Peer packet delivery
 
 The socket reader authenticates its session and passes owned packet bytes to
-the arena. The scheduler checks the exact session before it dispatches the
-packet. Consensus and storage handle admission, then the socket host writes
+the arena. Ingress wakes the scheduler when a priority lane becomes nonempty.
+The idle timeout also lets the scheduler check periodic work. The scheduler
+checks the exact session before it dispatches the packet. Consensus and storage handle admission, then the socket host writes
 the native effects and reports their results. [Ingress and scheduler](../crates/rustaxa-execution/src/production_owner/socket_host/scheduler.rs) · [Effect delivery](../crates/rustaxa-execution/src/production_owner/socket_host/effects.rs)
 
 The socket host can move a large PBFT sync response to a separate writer for
