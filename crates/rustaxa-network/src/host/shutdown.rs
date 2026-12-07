@@ -6,6 +6,9 @@ use std::{
     sync::{Arc, Mutex, Weak},
 };
 
+#[cfg(feature = "packet_pipeline_bench")]
+use std::sync::atomic::{AtomicBool, Ordering};
+
 #[derive(Default)]
 pub(super) struct PendingSocket {
     pub(super) stopped: bool,
@@ -14,7 +17,10 @@ pub(super) struct PendingSocket {
 
 /// Cloneable stop signal for every socket owned by one host.
 #[derive(Clone, Default)]
-pub struct SocketShutdown(Arc<Mutex<ShutdownState>>);
+pub struct SocketShutdown(
+    Arc<Mutex<ShutdownState>>,
+    #[cfg(feature = "packet_pipeline_bench")] Arc<AtomicBool>,
+);
 
 #[derive(Default)]
 struct ShutdownState {
@@ -25,6 +31,8 @@ struct ShutdownState {
 impl SocketShutdown {
     /// Cancels handshakes and wakes outstanding reads and writes before the host joins.
     pub fn stop(&self) {
+        #[cfg(feature = "packet_pipeline_bench")]
+        self.1.store(true, Ordering::Release);
         let mut state = self.0.lock().expect("socket shutdown lock");
         state.stopping = true;
         for socket in state
@@ -38,6 +46,11 @@ impl SocketShutdown {
                 let _ = socket.shutdown(Shutdown::Both);
             }
         }
+    }
+
+    #[cfg(feature = "packet_pipeline_bench")]
+    pub(super) fn is_stopped(&self) -> bool {
+        self.1.load(Ordering::Acquire)
     }
 
     pub(super) fn register(&self, socket: &Arc<Mutex<PendingSocket>>) -> Result<()> {

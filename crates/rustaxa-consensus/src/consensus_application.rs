@@ -5,6 +5,9 @@
 //! may invoke task-family operations through this root, but CXX never receives
 //! a separately constructible service or a service accessor.
 
+#[cfg(feature = "packet_pipeline_bench")]
+/// Application gate timings for the native packet benchmark.
+pub mod benchmark_gate;
 #[cfg(test)]
 mod execution_predecessor;
 pub(crate) mod production_application;

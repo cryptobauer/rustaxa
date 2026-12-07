@@ -2,6 +2,12 @@
 
 mod startup;
 
+#[cfg(feature = "packet_pipeline_bench")]
+/// Socket-free adapter for the native packet benchmark.
+pub mod benchmark;
+#[cfg(feature = "packet_pipeline_bench")]
+mod benchmark_sink;
+
 mod dag;
 mod diagnostics;
 mod discovery_io;
@@ -134,6 +140,8 @@ pub struct ProductionNetworkHost {
 }
 
 struct RuntimeStatus {
+    #[cfg(feature = "packet_pipeline_bench")]
+    benchmark: Option<benchmark::SchedulerControl>,
     packet_queue_depth: AtomicUsize,
     packet_queue_limit: usize,
     sync: RwLock<SyncStatus>,
@@ -146,6 +154,8 @@ type DashboardPeerSample = (usize, Option<u64>);
 impl RuntimeStatus {
     fn new(packet_queue_limit: usize, metrics_enabled: bool, dashboard_enabled: bool) -> Self {
         Self {
+            #[cfg(feature = "packet_pipeline_bench")]
+            benchmark: None,
             packet_queue_depth: AtomicUsize::new(0),
             packet_queue_limit,
             sync: RwLock::default(),

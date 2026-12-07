@@ -60,6 +60,61 @@ cargo test --locked -p rustaxa-vdf --test vrf-draft03
 
 Use the [Validator black-box tests](../crates/rustaxa-blackbox/README.md) for public node behavior and the [release qualification guide](evm_cutover_validation.md) for execution and restart changes. Branch and commit conventions are in the [repository guidelines](../AGENTS.md).
 
+## Socket-free packet pipeline benchmark
+
+Run the benchmark on Linux with the normal build tools. It generates signed
+fixtures and opens private stores on the host. The default case checks 128
+input packets and 256 unique transaction admissions through the native
+scheduler, then checks exact outputs from a separate gossip pass. It starts
+with decoded, owned packet bytes and ends at an in-memory writer.
+
+```sh
+export CARGO_TARGET_DIR=/path/to/artifacts/target
+export RUSTAXA_PIPELINE_STATE=/path/to/artifacts
+mkdir -p "$RUSTAXA_PIPELINE_STATE"
+cargo bench --locked -p rustaxa-execution --features packet_pipeline_bench --bench packet_pipeline
+cargo test --locked -p rustaxa-execution --features packet_pipeline_bench --test packet_pipeline
+cargo test --locked --release -p rustaxa-execution --features packet_pipeline_bench --test packet_pipeline packet_pipeline_socket_parity -- --ignored
+```
+
+Only the last command opens loopback sockets. The benchmark feature is for
+local tests and measurements. The default validator build excludes its
+transport and probes.
+
+For capacity checks, prebuild the benchmark and reserve the measurement host.
+Use the same affinity, storage device and fixture arguments for each trial.
+These examples keep the scheduler on CPU 2 and the source on CPU 3. Select
+valid CPUs for the host. Use `--help` to list cases and fixture controls.
+
+```sh
+export RUSTAXA_PIPELINE_SCHEDULER_CPU=2
+export RUSTAXA_PIPELINE_PRODUCER_CPUS=3
+taskset -c 2,3 cargo bench --locked -p rustaxa-execution --features packet_pipeline_bench --bench packet_pipeline --   --case steady --groups 1024 --warmup-groups 128 --gossip-ms 20
+taskset -c 2,3 cargo bench --locked -p rustaxa-execution --features packet_pipeline_bench --bench packet_pipeline --   --case paced --groups 512 --warmup-groups 0 --rate 1400 --gossip-ms 20 --collector
+```
+
+Standard output contains one JSON object per trial. Schema version 1 identifies
+the fixture, host, instrumentation, packet and member counts, sink accepts,
+dispatch and delivery boundaries, CPU and elapsed time. Admission ends after
+handlers and their immediate effects release all packet reservations. Delivery
+also includes the requested production gossip pass and its acknowledgments.
+Use `--exact` for per-object delivery latency and canonical output checks.
+The offer window reports scheduler completions during load and records any
+warm-up backlog present at its start. In overload, check the terminal outcome
+breakdown for stale-session drops. Useful transaction counts in these fixtures
+measure native admission. Use finalized-chain observations for finalized
+throughput.
+
+To compare revisions, build each from a clean worktree with the same toolchain,
+Cargo feature and release settings. Use `--no-run` to build ahead of the
+measurement. Run the two binaries in alternating order for at least five
+pairs. Run the exact smoke for both builds first. Use the same arguments and
+hardware placement, and keep each JSON row. If you run an archived binary
+from another checkout, set `RUSTAXA_PIPELINE_REVISION` to its source revision.
+Compare fixture digests, terminal outcomes, admitted and delivered members
+per sink, and final reservations before comparing rates and latency. Vary the
+collector in separate paired runs to measure probe overhead.
+
 ## Python checks
 
 Use Python 3.12 to install the check tools and script dependencies in a

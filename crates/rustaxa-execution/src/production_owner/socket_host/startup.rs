@@ -63,7 +63,7 @@ impl ProductionNetworkHost {
         )
     }
 
-    fn start_inner<S>(
+    pub(super) fn start_inner<S>(
         application: &ProductionApplication,
         settings: ProductionNetworkSettings<S>,
         keys: Option<Arc<ProductionNodeKeys>>,
@@ -99,11 +99,17 @@ impl ProductionNetworkHost {
         let observations = settings
             .public_observations
             .then(|| Arc::new(Mutex::new(queries::ObservationQueue::default())));
-        let runtime = Arc::new(RuntimeStatus::new(
-            queue_limit,
-            settings.metrics_enabled,
-            observers.enabled(),
-        ));
+        let runtime =
+            RuntimeStatus::new(queue_limit, settings.metrics_enabled, observers.enabled());
+        #[cfg(feature = "packet_pipeline_bench")]
+        let runtime = RuntimeStatus {
+            benchmark: socket
+                .is_benchmark()
+                .then(|| benchmark::SchedulerControl::new(observers.packets.is_some()))
+                .transpose()?,
+            ..runtime
+        };
+        let runtime = Arc::new(runtime);
         let clock_start = Instant::now();
         let expects_peers = discovery
             .as_ref()

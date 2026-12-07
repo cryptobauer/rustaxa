@@ -86,6 +86,11 @@ impl PacketStore {
     pub fn retained_bytes(&self) -> usize {
         self.retained_bytes.load(Ordering::Relaxed)
     }
+
+    #[cfg(feature = "packet_pipeline_bench")]
+    pub(crate) fn retained_slots(&self) -> usize {
+        self.arena.slots_in_use()
+    }
 }
 
 /// Single owner of an arena slot and its byte allowance.

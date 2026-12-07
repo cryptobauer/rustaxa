@@ -180,6 +180,10 @@ impl DispatchObservation {
             Some(PacketWriteOutcome::Written) => "socket_write_succeeded",
             Some(PacketWriteOutcome::Failed) => "socket_write_failed",
             Some(PacketWriteOutcome::Rejected) => "socket_write_rejected",
+            #[cfg(feature = "packet_pipeline_bench")]
+            Some(PacketWriteOutcome::MemoryAccepted) => "memory_write_accepted",
+            #[cfg(feature = "packet_pipeline_bench")]
+            Some(PacketWriteOutcome::MemoryFailed) => "memory_write_failed",
             None => "socket_destination_expired",
         };
         self.end_stage(Some(stage), decision);

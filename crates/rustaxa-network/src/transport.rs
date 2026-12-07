@@ -273,6 +273,12 @@ pub enum PacketWriteOutcome {
     Failed,
     /// The local writer completed the packet.
     Written,
+    /// The in-memory benchmark writer accepted the complete packet.
+    #[cfg(feature = "packet_pipeline_bench")]
+    MemoryAccepted,
+    /// The in-memory benchmark writer failed.
+    #[cfg(feature = "packet_pipeline_bench")]
+    MemoryFailed,
 }
 
 impl SessionWriter {
@@ -287,19 +293,10 @@ impl SessionWriter {
         packet_type: PacketType,
         payload: &[u8],
     ) -> (PacketWriteOutcome, Result<FrameStats>) {
-        let relative_id = u8::from(packet_type);
-        let validation = (|| {
-            ensure!(
-                relative_id < u8::from(PacketType::PacketCount),
-                "unsupported tarcap message ID"
-            );
-            ensure!(payload.len() < PACKET_LIMIT, "packet exceeds size limit");
-            check_envelope(payload)?;
-            Ok(())
-        })();
-        if let Err(error) = validation {
-            return (PacketWriteOutcome::Rejected, Err(error));
-        }
+        let relative_id = match validate_outbound_packet(packet_type, payload) {
+            Ok(relative_id) => relative_id,
+            Err(error) => return (PacketWriteOutcome::Rejected, Err(error)),
+        };
         let result = self.send(CAPABILITY_OFFSET + relative_id, payload);
         let outcome = if result.is_ok() {
             PacketWriteOutcome::Written
@@ -349,6 +346,17 @@ impl Drop for SessionWriter {
     fn drop(&mut self) {
         let _ = self.close();
     }
+}
+
+pub(crate) fn validate_outbound_packet(packet_type: PacketType, payload: &[u8]) -> Result<u8> {
+    let relative_id = u8::from(packet_type);
+    ensure!(
+        relative_id < u8::from(PacketType::PacketCount),
+        "unsupported tarcap message ID"
+    );
+    ensure!(payload.len() < PACKET_LIMIT, "packet exceeds size limit");
+    check_envelope(payload)?;
+    Ok(relative_id)
 }
 
 fn decode_message(packet: Bytes) -> Result<Message> {

@@ -1,0 +1,338 @@
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    sync::OnceLock,
+};
+
+use anyhow::{Context, Result, ensure};
+use ethereum_types::{H160, H256, U256};
+use k256::ecdsa::{SigningKey, signature::hazmat::PrehashSigner};
+use rlp::RlpStream;
+use rustaxa_config::{ProductionStartup, StartupVersion, resolve_existing_node};
+use rustaxa_consensus::{
+    dag::{construct_dag_vdf_message, construct_dag_vrf_input},
+    pbft_vote_generation::{PbftVoteGenerationInput, generate_pbft_vote},
+    pbft_vote_payload::{PbftVotePayloadRecord, build_optimized_pbft_vote_bundle},
+    verified_votes::PbftVoteType,
+};
+use rustaxa_execution::ProductionApplication;
+use rustaxa_types::{DagBlock, codec::rlp::dag::encode_signed_dag_block, keccak256};
+use rustaxa_vdf::{
+    prover::CancellationToken,
+    sortition::{
+        LegacySortitionParams, LegacyVdfSortition, encode_legacy_vdf_sortition,
+        prove_legacy_vdf_sortition,
+    },
+    vrf,
+};
+use serde_json::{Value, json};
+use zeroize::Zeroizing;
+
+const CHAIN_ID: u64 = 843;
+const VOTE_COUNT: u64 = 100;
+const STAKE: &str = "0x84595161401484a000000";
+
+pub struct Fixture {
+    genesis: PathBuf,
+    config: PathBuf,
+    wallet: PathBuf,
+    key: SigningKey,
+    vrf_key: [u8; 32],
+    vrf_secret: Zeroizing<[u8; 64]>,
+    pivot: H256,
+    sortition: LegacySortitionParams,
+    empty_dag_proof: OnceLock<Vec<u8>>,
+}
+
+pub struct VoteFixture {
+    pub packet: Vec<u8>,
+    pub vote_rlp: Vec<u8>,
+    pub hash: H256,
+}
+
+pub struct DagFixture {
+    pub packet: Vec<u8>,
+    pub block_rlp: Vec<u8>,
+    pub hash: H256,
+}
+
+impl Fixture {
+    pub fn new(root: &Path) -> Result<Self> {
+        fs::create_dir_all(root)?;
+        let reference =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/node_configuration");
+        let config = reference.join("qualified_devnet.toml");
+        let genesis = root.join("genesis.json");
+        let wallet = root.join("wallet.json");
+        let key = SigningKey::from_slice(&[0x77; 32])?;
+        let digest = keccak256(&key.verifying_key().to_sec1_point(false).as_bytes()[1..]);
+        let address = format!("0x{}", hex::encode(&digest.as_bytes()[12..]));
+        let (vrf_key, vrf_secret) = vrf::keypair_from_seed(&[0x88; 32])?;
+        let mut genesis_data: Value =
+            serde_json::from_slice(&fs::read(reference.join("qualified_devnet_genesis.json"))?)?;
+        genesis_data["chain_id"] = json!(CHAIN_ID);
+        genesis_data["initial_balances"][&address] = json!("0x9000000000000000000000");
+        let delegations = json!({ &address: STAKE });
+        genesis_data["dpos"]["initial_validators"] = json!([{
+            "address": address,
+            "owner": address,
+            "commission": "0x0",
+            "description": "Packet benchmark validator",
+            "endpoint": "",
+            "vrf_key": format!("0x{}", hex::encode(vrf_key)),
+            "delegations": delegations,
+        }]);
+        fs::write(&genesis, serde_json::to_vec(&genesis_data)?)?;
+        fs::write(
+            &wallet,
+            serde_json::to_vec(&json!({
+                "node_secret": hex::encode(key.to_bytes()),
+                "vrf_secret": hex::encode(vrf_secret.as_slice()),
+            }))?,
+        )?;
+        let (selected, _, _) = startup(root, &config, &genesis, &wallet)?.into_parts();
+        let bootstrap = selected.bootstrap();
+        let pivot = H256(bootstrap.dag_genesis);
+        let sortition = &bootstrap.sortition_config;
+        Ok(Self {
+            genesis,
+            config,
+            wallet,
+            key,
+            vrf_key,
+            vrf_secret,
+            pivot,
+            empty_dag_proof: OnceLock::new(),
+            sortition: LegacySortitionParams {
+                vrf_threshold_upper: sortition.threshold_upper,
+                vdf_difficulty_min: sortition.difficulty_min,
+                vdf_difficulty_max: sortition.difficulty_max,
+                vdf_difficulty_stale: sortition.difficulty_stale,
+                vdf_lambda_bound: sortition.lambda_bound,
+            },
+        })
+    }
+
+    pub fn open(&self, root: &Path) -> Result<ProductionApplication> {
+        fs::create_dir_all(root)?;
+        ProductionApplication::open_startup(startup(
+            root,
+            &self.config,
+            &self.genesis,
+            &self.wallet,
+        )?)
+    }
+
+    pub fn transaction(&self, nonce: u64) -> Result<Vec<u8>> {
+        let mut unsigned = RlpStream::new_list(9);
+        append_transfer(&mut unsigned, nonce);
+        unsigned.append(&CHAIN_ID).append(&0u8).append(&0u8);
+        let (signature, recovery) = self
+            .key
+            .sign_prehash(keccak256(&unsigned.out()).as_bytes())?;
+        let signature = signature.to_bytes();
+        let mut signed = RlpStream::new_list(9);
+        append_transfer(&mut signed, nonce);
+        signed.append(&(CHAIN_ID * 2 + 35 + u64::from(recovery.to_byte())));
+        signed.append(&U256::from_big_endian(&signature[..32]));
+        signed.append(&U256::from_big_endian(&signature[32..]));
+        Ok(signed.out().to_vec())
+    }
+
+    pub fn vote(&self, round: u64) -> Result<VoteFixture> {
+        let vote_rlp = self.cert_vote(1, round, H256::repeat_byte(0x21))?;
+        let hash = keccak256(&vote_rlp);
+        let mut packet = RlpStream::new_list(2);
+        packet.append_raw(&vote_rlp, 1).append(&0u8);
+        Ok(VoteFixture {
+            packet: packet.out().to_vec(),
+            vote_rlp,
+            hash,
+        })
+    }
+
+    fn cert_vote(&self, period: u64, round: u64, block_hash: H256) -> Result<Vec<u8>> {
+        let node_secret = self.key.to_bytes().into();
+        let digest = keccak256(&self.key.verifying_key().to_sec1_point(false).as_bytes()[1..]);
+        Ok(generate_pbft_vote(PbftVoteGenerationInput {
+            block_hash,
+            vote_type: PbftVoteType::Cert,
+            period,
+            round,
+            step: 3,
+            node_secret,
+            vrf_secret: *self.vrf_secret,
+            expected_voter: H160::from_slice(&digest.as_bytes()[12..]),
+            expected_vrf_public_key: self.vrf_key,
+        })?
+        .vote_rlp)
+    }
+
+    pub fn dag(&self, timestamp: u64) -> Result<DagFixture> {
+        self.dag_with_transactions(timestamp, &[])
+    }
+
+    pub fn dag_with_transactions(
+        &self,
+        timestamp: u64,
+        transactions: &[Vec<u8>],
+    ) -> Result<DagFixture> {
+        let transaction_hashes = transactions
+            .iter()
+            .map(|rlp| keccak256(rlp))
+            .collect::<Vec<_>>();
+        let vdf = if transaction_hashes.is_empty() {
+            if self.empty_dag_proof.get().is_none() {
+                let proof = self.dag_proof(&transaction_hashes)?;
+                let _ = self.empty_dag_proof.set(proof);
+            }
+            self.empty_dag_proof.get().unwrap().clone()
+        } else {
+            self.dag_proof(&transaction_hashes)?
+        };
+        let mut block = DagBlock {
+            pivot: self.pivot,
+            level: 1,
+            timestamp,
+            vdf,
+            tips: Vec::new(),
+            transactions: transaction_hashes,
+            signature: [0; 65],
+            gas_estimation: 21_000 * transactions.len() as u64,
+        };
+        block.signature = sign(&self.key, block.signing_hash())?;
+        let block_rlp = encode_signed_dag_block(&block);
+        let hash = keccak256(&block_rlp);
+        let mut packet = RlpStream::new_list(2);
+        append_transactions(&mut packet, transactions);
+        packet.append_raw(&block_rlp, 1);
+        Ok(DagFixture {
+            packet: packet.out().to_vec(),
+            block_rlp,
+            hash,
+        })
+    }
+
+    fn dag_proof(&self, transaction_hashes: &[H256]) -> Result<Vec<u8>> {
+        let proof = prove_legacy_vdf_sortition(
+            self.sortition,
+            &self.vrf_secret,
+            &construct_dag_vrf_input(1, H256::zero()),
+            &construct_dag_vdf_message(self.pivot, transaction_hashes),
+            VOTE_COUNT,
+            VOTE_COUNT,
+            &CancellationToken::new(),
+        )?;
+        ensure!(proof.ok, "DAG proof generation failed");
+        Ok(encode_legacy_vdf_sortition(&LegacyVdfSortition {
+            vrf_proof: proof.vrf_proof,
+            vdf_proof: proof.vdf_proof,
+            vdf_output: proof.vdf_output,
+            difficulty: proof.difficulty,
+        }))
+    }
+
+    pub fn sync_response(&self, final_chain_hash: H256) -> Result<(Vec<u8>, H256)> {
+        let append_fields = |stream: &mut RlpStream| {
+            stream
+                .append(&H256::zero())
+                .append(&H256::zero())
+                .append(&H256::zero());
+            stream
+                .append(&final_chain_hash)
+                .append(&1u64)
+                .append(&1_700_000_000u64);
+            stream.begin_list(0);
+        };
+        let mut unsigned = RlpStream::new_list(7);
+        append_fields(&mut unsigned);
+        let mut block = RlpStream::new_list(8);
+        append_fields(&mut block);
+        let signature = sign(&self.key, keccak256(&unsigned.out()))?;
+        block.append(&signature.as_slice());
+        let block_rlp = block.out();
+        let block_hash = keccak256(&block_rlp);
+        let vote_rlp = self.cert_vote(1, 1, block_hash)?;
+        let bundle = build_optimized_pbft_vote_bundle(
+            &[PbftVotePayloadRecord {
+                hash: keccak256(&vote_rlp),
+                vote_rlp,
+            }],
+            block_hash,
+            1,
+            1,
+            3,
+        )?;
+        let mut period_data = RlpStream::new_list(4);
+        period_data
+            .append_raw(&block_rlp, 1)
+            .append_empty_data()
+            .append_empty_data();
+        period_data.begin_list(0);
+        let mut packet = RlpStream::new_list(3);
+        packet
+            .append(&true)
+            .append_raw(&period_data.out(), 1)
+            .append_raw(&bundle.bundle_rlp, 1);
+        Ok((packet.out().to_vec(), block_hash))
+    }
+}
+
+fn startup(root: &Path, config: &Path, genesis: &Path, wallet: &Path) -> Result<ProductionStartup> {
+    let mut args = [
+        format!("--config={}", config.display()),
+        format!("--genesis={}", genesis.display()),
+        format!("--data-dir={}", root.join("data").display()),
+        format!("--wallet={}", wallet.display()),
+    ];
+    let mut resolved = resolve_existing_node(
+        &mut args,
+        root.to_str().context("Fixture path must use UTF-8")?,
+        4,
+        StartupVersion {
+            schema_major: 1,
+            schema_minor: 2,
+            major: 1,
+            minor: 14,
+            patch: 1,
+            network: 6,
+        },
+    )?
+    .context("Could not resolve the benchmark startup")?;
+    Ok(*resolved
+        .take_production_startup()
+        .context("Missing benchmark startup")?)
+}
+
+fn sign(key: &SigningKey, digest: H256) -> Result<[u8; 65]> {
+    let (signature, recovery) = key.sign_prehash(digest.as_bytes())?;
+    let mut result = [0; 65];
+    result[..64].copy_from_slice(&signature.to_bytes());
+    result[64] = recovery.to_byte();
+    Ok(result)
+}
+
+fn append_transfer(stream: &mut RlpStream, nonce: u64) {
+    stream
+        .append(&nonce)
+        .append(&1_000_000_000u64)
+        .append(&21_000u64);
+    stream
+        .append(&H160::repeat_byte(0x79))
+        .append(&1u64)
+        .append_empty_data();
+}
+
+fn append_transactions(stream: &mut RlpStream, transactions: &[Vec<u8>]) {
+    stream.begin_list(transactions.len());
+    for transaction in transactions {
+        stream.append_raw(transaction, 1);
+    }
+}
+
+pub fn transaction_packet(transactions: &[Vec<u8>], hashes: &[H256]) -> Vec<u8> {
+    let mut packet = RlpStream::new_list(2);
+    append_transactions(&mut packet, transactions);
+    packet.append_list(hashes);
+    packet.out().to_vec()
+}

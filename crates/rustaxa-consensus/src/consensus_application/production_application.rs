@@ -137,6 +137,9 @@ impl ApplicationScopeSource {
     }
 
     pub(crate) fn mutation(&self) -> Result<ApplicationMutationScope<'_>> {
+        #[cfg(feature = "packet_pipeline_bench")]
+        let guard = super::benchmark_gate::measure(|| self.owner.begin_mutation())?;
+        #[cfg(not(feature = "packet_pipeline_bench"))]
         let guard = self.owner.begin_mutation()?;
         ensure!(
             self.active.load(std::sync::atomic::Ordering::Acquire),

@@ -38,6 +38,10 @@ impl Worker {
         runtime: &RuntimeStatus,
         malicious_reports: Receiver<(PeerRef, u64)>,
     ) -> Result<()> {
+        #[cfg(feature = "packet_pipeline_bench")]
+        if let Some(cpu) = runtime.benchmark.as_ref().and_then(|control| control.cpu) {
+            benchmark::pin_current_thread(cpu)?;
+        }
         let mut next_ping = Instant::now() + PING_INTERVAL;
         let mut next_status = Instant::now() + STATUS_INTERVAL;
         let mut next_gossip = Instant::now() + interval;
@@ -54,6 +58,8 @@ impl Worker {
         let mut dashboard_peers = (0, None);
         let dashboard_enabled = runtime.dashboard_peers.is_some();
         let mut dashboard_dirty = dashboard_enabled;
+        #[cfg(feature = "packet_pipeline_bench")]
+        let mut benchmark = benchmark::SchedulerSample::default();
         while !stop.load(Ordering::Acquire) {
             let mut guard = state
                 .lock()
@@ -87,6 +93,8 @@ impl Worker {
             })?;
             let idle = event.is_none();
             if let Some(event) = event {
+                #[cfg(feature = "packet_pipeline_bench")]
+                let is_packet = matches!(&event, HostEvent::Packet(_));
                 let result = match event {
                     HostEvent::Open(peer, info) => {
                         tracing::debug!(target: "rustaxa::network", event = "peer_connected",
@@ -95,7 +103,16 @@ impl Worker {
                             protocol_version = u32::from(info.version), "Authenticated peer connected");
                         worker.open(peer, info)
                     }
-                    HostEvent::Packet(packet) => worker.dispatch(packet),
+                    HostEvent::Packet(packet) => {
+                        #[cfg(feature = "packet_pipeline_bench")]
+                        if let Some(control) = &runtime.benchmark {
+                            benchmark.dispatch(control, worker, packet)
+                        } else {
+                            worker.dispatch(packet)
+                        }
+                        #[cfg(not(feature = "packet_pipeline_bench"))]
+                        worker.dispatch(packet)
+                    }
                     HostEvent::Close { peer, malicious } => {
                         if malicious {
                             worker.mark_malicious(&peer);
@@ -110,6 +127,10 @@ impl Worker {
                         worker.close_sync(&peer)
                     }
                 };
+                #[cfg(feature = "packet_pipeline_bench")]
+                if is_packet && let Some(control) = &runtime.benchmark {
+                    benchmark.complete(control, result.is_err());
+                }
                 event_log.observe("handle_event", &result, Instant::now());
                 let mut lane_counts = [0; 2];
                 let mut highest_target = None;
@@ -183,9 +204,21 @@ impl Worker {
             sync_retry_log.observe("retry_pbft_sync", &worker.retry_sync(now), now);
             if now >= next_gossip {
                 next_gossip = now + interval;
+                #[cfg(feature = "packet_pipeline_bench")]
+                if runtime.benchmark.is_some() {
+                    let result = benchmark.gossip(worker);
+                    gossip_log.observe("gossip_transactions", &result, now);
+                } else {
+                    gossip_log.observe("gossip_transactions", &worker.gossip_transactions(), now);
+                }
+                #[cfg(not(feature = "packet_pipeline_bench"))]
                 gossip_log.observe("gossip_transactions", &worker.gossip_transactions(), now);
             }
             let depth = worker.socket.queued_packets();
+            #[cfg(feature = "packet_pipeline_bench")]
+            if let Some(control) = &runtime.benchmark {
+                benchmark.checkpoint(control, worker, depth);
+            }
             let limit = runtime.packet_queue_limit;
             let queue_sample_at = Instant::now();
             runtime.packet_queue_depth.store(depth, Ordering::Release);

@@ -3977,9 +3977,11 @@ name = "rustaxa-execution"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bytes",
  "ethereum-types",
  "hex",
  "k256 0.14.0",
+ "libc",
  "num-bigint 0.5.1",
  "revm",
  "rlp 0.6.1",

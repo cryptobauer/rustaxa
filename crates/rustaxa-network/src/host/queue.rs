@@ -149,9 +149,22 @@ impl PacketQueue {
             .sum()
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "packet_pipeline_bench"))]
     pub(super) fn retained_bytes(&self) -> usize {
         self.stores.iter().map(|store| store.retained_bytes()).sum()
+    }
+
+    #[cfg(feature = "packet_pipeline_bench")]
+    pub(super) fn retained_slots(&self) -> usize {
+        self.stores.iter().map(|store| store.retained_slots()).sum()
+    }
+
+    #[cfg(feature = "packet_pipeline_bench")]
+    pub(super) fn clear(&self) {
+        let mut queues = self.queues.lock().expect("packet scheduler lock");
+        for queue in &mut queues.by_priority {
+            queue.clear();
+        }
     }
 
     #[cfg(test)]
