@@ -241,9 +241,12 @@ fn failed_root_does_not_retain_members_or_hash_references() {
         Err(ConcreteReadError::HistoryUnavailable(store.identity()))
     );
     assert_eq!(store.nodes.get(), 4);
-    let entries = cache.entries.borrow();
-    assert!(entries.members.is_empty());
-    assert!(entries.hash_references.is_empty());
+    assert!(cache.member(paths[0]).is_none());
+    assert!(
+        cache
+            .hash_reference(&bytes_to_nibbles(missing_child))
+            .is_none()
+    );
 }
 
 #[test]

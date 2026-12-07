@@ -12,15 +12,15 @@
     clippy::cast_sign_loss
 )]
 
-use std::cell::RefCell;
-use std::collections::HashMap;
-use std::rc::Rc;
-
 use rlp::{Rlp, RlpStream};
 use rustaxa_types::FinalChainBlockNumber;
 use rustaxa_types::concrete_state::{ConcreteReadError, ConcreteStateIdentity};
 
 use super::codec::{account_commitment_rlp, corrupt, keccak256};
+
+mod account_proof_cache;
+pub(super) use account_proof_cache::AccountProofCache;
+use account_proof_cache::BranchPosition;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum InventoryResource {
@@ -84,151 +84,6 @@ pub(crate) trait PhysicalTrieStore {
         prefix: [u8; 32],
         period: FinalChainBlockNumber,
     ) -> Result<Option<SelectedVersion>, ConcreteReadError>;
-}
-
-const MAX_CACHED_BRANCHES: usize = 32;
-const MAX_CACHED_MEMBERS: usize = 32;
-const MAX_CACHED_HASH_REFERENCES: usize = 32;
-const MAX_ACCOUNT_PROOF_CACHE_BYTES: usize = 64 * 1024;
-
-#[derive(Default)]
-pub(super) struct AccountProofCache {
-    entries: RefCell<ProofEntries>,
-}
-
-#[derive(Default)]
-struct ProofEntries {
-    branches: HashMap<BranchPosition, Rc<CachedBranch>>,
-    members: HashMap<[u8; 32], Vec<u8>>,
-    hash_references: Vec<ProvedHashReference>,
-    pending_references: Vec<ProvedHashReference>,
-    pending_members: Vec<([u8; 32], Vec<u8>)>,
-    pending_bytes: usize,
-    bytes: usize,
-}
-
-#[derive(Eq, Hash, PartialEq)]
-struct BranchPosition {
-    prefix: [u8; 64],
-    length: usize,
-    depth: usize,
-}
-
-struct CachedBranch {
-    physical: Vec<u8>,
-    canonical: Vec<u8>,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-struct ProvedHashReference {
-    prefix: [u8; 64],
-    length: usize,
-    child_depth: usize,
-    hash: [u8; 32],
-}
-
-impl AccountProofCache {
-    fn branch(&self, position: &BranchPosition, physical: &[u8]) -> Option<Rc<CachedBranch>> {
-        let entries = self.entries.borrow();
-        let branch = entries.branches.get(position)?;
-        (branch.physical == physical).then(|| Rc::clone(branch))
-    }
-
-    fn remember_branch(&self, position: BranchPosition, physical: &[u8], canonical: &[u8]) {
-        let mut entries = self.entries.borrow_mut();
-        let bytes = physical.len().saturating_add(canonical.len());
-        if entries.branches.len() < MAX_CACHED_BRANCHES
-            && bytes <= MAX_ACCOUNT_PROOF_CACHE_BYTES - entries.bytes
-            && !entries.branches.contains_key(&position)
-        {
-            entries.branches.insert(
-                position,
-                Rc::new(CachedBranch {
-                    physical: physical.to_vec(),
-                    canonical: canonical.to_vec(),
-                }),
-            );
-            entries.bytes += bytes;
-        }
-    }
-
-    fn member(&self, path: [u8; 32]) -> Option<Vec<u8>> {
-        self.entries.borrow().members.get(&path).cloned()
-    }
-
-    fn stage_member(&self, path: [u8; 32], value: &[u8]) {
-        let mut entries = self.entries.borrow_mut();
-        if entries.members.len() + entries.pending_members.len() < MAX_CACHED_MEMBERS
-            && value.len() <= MAX_ACCOUNT_PROOF_CACHE_BYTES - entries.bytes
-            && !entries.pending_members.iter().any(|(key, _)| *key == path)
-        {
-            entries.pending_members.push((path, value.to_vec()));
-            entries.pending_bytes += value.len();
-            entries.bytes += value.len();
-        }
-    }
-
-    fn hash_reference(&self, target: &[u8; 64]) -> Option<ProvedHashReference> {
-        self.entries
-            .borrow()
-            .hash_references
-            .iter()
-            .filter(|reference| target.starts_with(&reference.prefix[..reference.length]))
-            .max_by_key(|reference| reference.child_depth)
-            .copied()
-    }
-
-    fn stage_hash_reference(&self, prefix: &[u8], child_depth: usize, hash: [u8; 32]) {
-        let mut entries = self.entries.borrow_mut();
-        let bytes = std::mem::size_of::<ProvedHashReference>();
-        if entries.hash_references.len() + entries.pending_references.len()
-            >= MAX_CACHED_HASH_REFERENCES
-            || bytes > MAX_ACCOUNT_PROOF_CACHE_BYTES - entries.bytes
-        {
-            return;
-        }
-        let mut reference = ProvedHashReference {
-            prefix: [0; 64],
-            length: prefix.len(),
-            child_depth,
-            hash,
-        };
-        reference.prefix[..prefix.len()].copy_from_slice(prefix);
-        if !entries.hash_references.contains(&reference)
-            && !entries.pending_references.contains(&reference)
-        {
-            entries.pending_references.push(reference);
-            entries.pending_bytes += bytes;
-            entries.bytes += bytes;
-        }
-    }
-
-    fn discard_pending(&self) {
-        let mut entries = self.entries.borrow_mut();
-        entries.bytes -= entries.pending_bytes;
-        entries.pending_bytes = 0;
-        entries.pending_members.clear();
-        entries.pending_references.clear();
-    }
-
-    fn finish_proof(&self, verified: bool) {
-        let mut entries = self.entries.borrow_mut();
-        if verified {
-            let ProofEntries {
-                members,
-                hash_references,
-                pending_members,
-                pending_references,
-                pending_bytes,
-                ..
-            } = &mut *entries;
-            members.extend(pending_members.drain(..));
-            hash_references.append(pending_references);
-            *pending_bytes = 0;
-        } else {
-            *entries = ProofEntries::default();
-        }
-    }
 }
 
 pub(super) fn verify_account_path<S: PhysicalTrieStore>(
