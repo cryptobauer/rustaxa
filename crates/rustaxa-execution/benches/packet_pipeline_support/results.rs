@@ -9,7 +9,7 @@ use std::{
 
 use anyhow::Result;
 use rustaxa_execution::production_owner::socket_host::benchmark::{
-    PipelineCheckpoint, SinkCounts, SinkSnapshot,
+    Pipeline, PipelineCheckpoint, SinkCounts, SinkSnapshot,
 };
 use rustaxa_network::{packet::PacketType, telemetry::PacketSnapshot};
 use serde_json::{Value, json};
@@ -218,4 +218,21 @@ pub fn dispatch_cost(before: &PipelineCheckpoint, after: &PipelineCheckpoint) ->
             })
             .collect::<Vec<_>>()
     )
+}
+
+pub fn add_dag_cost_report(row: &mut Value, pipeline: &Pipeline) -> Result<()> {
+    if let Some(report) = pipeline.dag_cost_report()? {
+        row["dag_cost_report"] = json!(
+            report
+                .rows()
+                .map(|(outcome, stage, calls, cpu_ns)| json!({
+                    "outcome": outcome,
+                    "stage": stage,
+                    "calls": calls,
+                    "cpu_ns": cpu_ns,
+                }))
+                .collect::<Vec<_>>()
+        );
+    }
+    Ok(())
 }

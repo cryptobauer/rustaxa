@@ -12,6 +12,10 @@ pub use super::benchmark_sink::{BenchmarkSink, SinkCounts, SinkPacket, SinkSnaps
 use super::*;
 pub use rustaxa_network::host::{BenchmarkAdmission, BenchmarkIngress};
 
+mod dag_cost;
+pub use dag_cost::DagCostReport;
+pub(super) use dag_cost::DagCostTrace;
+
 mod outcomes;
 pub use outcomes::{TerminalOutcomes, TransactionMemberOutcomes};
 
@@ -71,6 +75,8 @@ pub struct PipelineCheckpoint {
     pub terminal_outcomes: TerminalOutcomes,
     /// Results of the transaction members that entered native admission.
     pub transaction_members: TransactionMemberOutcomes,
+    /// Successful native DAG knowledge effects delivered to the submitting session.
+    pub dag_source_known_effects: u64,
 }
 
 impl Pipeline {
@@ -198,6 +204,21 @@ impl Pipeline {
                 state.session == *peer && state.knows(NETWORK_OBJECT_KIND_TRANSACTION, &hash)
             }))
         })
+    }
+
+    /// Checks whether the exact peer knows this DAG block.
+    pub fn peer_knows_dag(&self, peer: &PeerRef, hash: [u8; 32]) -> Result<bool> {
+        self.host.with_worker(|worker| {
+            Ok(worker.peers.get(&peer.node).is_some_and(|state| {
+                state.session == *peer && state.knows(NETWORK_OBJECT_KIND_DAG_BLOCK, &hash)
+            }))
+        })
+    }
+
+    /// Returns optional CPU measurements for native DAG admission stages.
+    pub fn dag_cost_report(&self) -> Result<Option<DagCostReport>> {
+        self.host
+            .with_worker(|worker| Ok(worker.benchmark_dag_costs.as_deref().cloned()))
     }
 
     /// Stops and joins the native scheduler.
@@ -359,6 +380,7 @@ impl SchedulerSample {
                 dispatch_cost: self.dispatch_cost,
                 terminal_outcomes: outcomes,
                 transaction_members: outcomes.transaction_members,
+                dag_source_known_effects: outcomes.dag_source_known_effects,
             };
             if let Some(sink) = command.seal {
                 sink.seal_in_place();

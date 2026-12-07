@@ -14,7 +14,6 @@ use rustaxa_execution::production_owner::socket_host::{
 };
 use rustaxa_network::{
     packet::PacketType,
-    peers::PeerRef,
     telemetry::{PacketCollector, PacketOutcome},
 };
 use rustaxa_types::{ethereum::NodeId, keccak256};
@@ -29,6 +28,8 @@ use super::{
 mod cohort;
 #[path = "controls.rs"]
 mod controls;
+#[path = "dag_workload.rs"]
+mod dag_workload;
 #[path = "options.rs"]
 mod options;
 #[path = "producers.rs"]
@@ -45,7 +46,9 @@ use options::Case;
 pub use options::Options;
 use producers::{Admission, Phase, offer};
 use traffic::{Input, InputId, Traffic};
-use verification::{check_outcomes, check_terminal_outcomes, delivery_tails, validate_outputs};
+use verification::{
+    check_outcomes, check_terminal_outcomes, delivery_tails, known_by_targets, validate_outputs,
+};
 
 const BATCH_SIZE: usize = 8;
 const DEFAULT_GROUPS: usize = 32;
@@ -101,6 +104,17 @@ pub fn run(options: &Options, trial: usize) -> Result<Value> {
         );
     }
 
+    if options.case.is_dag() {
+        return dag_workload::run(
+            row,
+            &application,
+            &fixture,
+            options,
+            &pipeline,
+            &sink,
+            collector.as_deref(),
+        );
+    }
     let mut traffic = Traffic::prepare(&fixture, options)?;
     let planned_offered = traffic.warmup.len() + traffic.measured.len();
     row["input_backing_payload_bytes"] = json!(traffic.backing_bytes);
@@ -182,18 +196,6 @@ pub fn run(options: &Options, trial: usize) -> Result<Value> {
         "Accepted transaction gossip membership differs from peer-known acknowledgments"
     );
     let received_dag_members = known_by_targets(&pipeline, &targets, &dag_transaction_hashes)?;
-    if ingress.len() == 1 && !options.allow_overload {
-        let source = ingress[0].peer();
-        ensure!(
-            !snapshot
-                .by_destination_kind
-                .contains_key(&((source.node, source.session.0), TRANSACTION.into()))
-                && known_by_targets(&pipeline, std::slice::from_ref(source), &transaction_hashes)?
-                    == transaction_hashes.len() as u64,
-            "Transaction source knowledge differs from the fixture"
-        );
-    }
-    pipeline.stop();
 
     let start = warmup
         .as_ref()
@@ -253,13 +255,25 @@ pub fn run(options: &Options, trial: usize) -> Result<Value> {
         "Unexpected dispatch or memory writer failure"
     );
     ensure!(total.ignored == 0, "The fixture sent a priority marker");
-    if !options.allow_overload {
+    let loss = verification::packet_loss(&baseline, &admission, &total);
+    ensure!(
+        options.allow_overload || !loss,
+        "Lossless ingress rejected or dropped packets: {:?}",
+        total.rejected
+    );
+    if ingress.len() == 1 && !loss {
+        let source = ingress[0].peer();
         ensure!(
-            total.rejected() == 0,
-            "Lossless ingress rejected packets: {:?}",
-            total.rejected
+            !snapshot
+                .by_destination_kind
+                .contains_key(&((source.node, source.session.0), TRANSACTION.into()))
+                && known_by_targets(&pipeline, std::slice::from_ref(source), &transaction_hashes)?
+                    == transaction_hashes.len() as u64,
+            "Transaction source knowledge differs from the fixture"
         );
     }
+    results::add_dag_cost_report(&mut row, &pipeline)?;
+    pipeline.stop();
 
     let expected = transaction_hashes;
     let before_warmup = warmup
@@ -338,11 +352,11 @@ pub fn run(options: &Options, trial: usize) -> Result<Value> {
         &sources,
         options,
         gossip_passes,
-        observed_dags,
+        loss,
     )?;
     let known_members = observed_members.len() as u64;
     let desired_members = traffic.transactions.len() as u64;
-    if !options.allow_overload {
+    if !loss {
         ensure!(
             observed_members == expected && observed_dags == 1,
             "Missing transaction or DAG observations"
@@ -362,8 +376,7 @@ pub fn run(options: &Options, trial: usize) -> Result<Value> {
             "Sink acknowledged an unobserved transaction"
         );
     }
-    let terminal_outcomes =
-        check_terminal_outcomes(&baseline, &admission, &by_kind, options.allow_overload)?;
+    let terminal_outcomes = check_terminal_outcomes(&baseline, &admission, &by_kind, loss)?;
     let members = cohort::member_outcomes(&baseline, &admission);
     let tx_queued = by_kind[usize::from(u8::from(TRANSACTION))].queued * BATCH_SIZE as u64;
     let stale_transaction_packets = admission
@@ -377,7 +390,7 @@ pub fn run(options: &Options, trial: usize) -> Result<Value> {
         known_members,
         tx_queued,
         stale_transaction_packets * BATCH_SIZE as u64,
-        options.allow_overload,
+        loss,
     )?;
     let measured_members = measured_floor
         .as_ref()
@@ -398,7 +411,7 @@ pub fn run(options: &Options, trial: usize) -> Result<Value> {
         );
     }
     if let Some(ref collector) = collector_snapshot {
-        check_outcomes(collector, &by_kind, options)?;
+        check_outcomes(collector, &by_kind, loss)?;
     }
 
     let mut first_offered = BTreeMap::new();
@@ -444,6 +457,7 @@ pub fn run(options: &Options, trial: usize) -> Result<Value> {
         "dispatched_packets": dispatched,
         "terminal_outcomes_by_wire_kind": terminal_outcomes,
         "dispatch_errors": errors,
+        "packet_loss": loss,
         "dispatched_packets_per_second": rate(dispatched, admission_ns),
         "scheduler_thread_admission_cpu_ns": cpu,
         "scheduler_thread_delivery_cpu_ns": delivery_cpu,
@@ -495,22 +509,6 @@ fn transaction_observations(observations: &[NetworkObservation]) -> usize {
         .iter()
         .filter(|observation| matches!(observation, NetworkObservation::Transaction(_)))
         .count()
-}
-
-fn known_by_targets(
-    pipeline: &Pipeline,
-    targets: &[PeerRef],
-    hashes: &BTreeSet<H256>,
-) -> Result<u64> {
-    let mut count = 0;
-    for target in targets {
-        for hash in hashes {
-            if pipeline.peer_knows_transaction(target, hash.0)? {
-                count += 1;
-            }
-        }
-    }
-    Ok(count)
 }
 
 fn node(id: u8) -> NodeId {

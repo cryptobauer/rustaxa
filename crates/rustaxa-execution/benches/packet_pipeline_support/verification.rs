@@ -1,8 +1,12 @@
-use std::{collections::BTreeMap, time::Instant};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    time::Instant,
+};
 
 use anyhow::{Context, Result, bail, ensure};
+use ethereum_types::H256;
 use rustaxa_execution::production_owner::socket_host::benchmark::{
-    PipelineCheckpoint, SinkSnapshot,
+    Pipeline, PipelineCheckpoint, SinkSnapshot,
 };
 use rustaxa_network::{
     packet::PacketType,
@@ -21,6 +25,24 @@ use super::{
     results::{since, tails},
     transaction_packet,
 };
+
+pub(super) fn packet_loss(
+    before: &PipelineCheckpoint,
+    after: &PipelineCheckpoint,
+    total: &Admission,
+) -> bool {
+    total.rejected() != 0
+        || (0..PACKET_KINDS).any(|id| {
+            PacketType::try_from(id as u8).is_ok_and(|kind| {
+                after
+                    .terminal_outcomes
+                    .terminal(kind, PacketOutcome::DispatchSession)
+                    != before
+                        .terminal_outcomes
+                        .terminal(kind, PacketOutcome::DispatchSession)
+            })
+        })
+}
 
 pub(super) fn check_terminal_outcomes(
     before: &PipelineCheckpoint,
@@ -87,7 +109,7 @@ pub(super) fn check_terminal_outcomes(
 pub(super) fn check_outcomes(
     snapshot: &PacketSnapshot,
     counts: &[Admission; PACKET_KINDS],
-    options: &Options,
+    loss: bool,
 ) -> Result<()> {
     ensure!(
         snapshot.queue_depth == [0; 3],
@@ -136,7 +158,7 @@ pub(super) fn check_outcomes(
         } else {
             1
         };
-        if !options.allow_overload {
+        if !loss {
             ensure!(
                 row.outcomes.len() <= 2
                     && row.outcomes.get("domain_accepted") == Some(&accepted)
@@ -161,7 +183,7 @@ pub(super) fn validate_outputs(
     sources: &[&PeerRef],
     options: &Options,
     gossip_passes: u64,
-    dags_admitted: u64,
+    loss: bool,
 ) -> Result<Value> {
     let count = |kind: PacketType| {
         snapshot
@@ -172,13 +194,13 @@ pub(super) fn validate_outputs(
     let (transactions, votes, dags) = (count(TRANSACTION), count(VOTE), count(DAG));
     let fanout = targets.len() as u64;
     let all_relay_targets = fanout + sources.len() as u64 - 1;
-    if !options.allow_overload {
+    if !loss {
         ensure!(
-            dags == dags_admitted * all_relay_targets,
+            dags == all_relay_targets,
             "DAG relay count differs from observed blocks and configured fan-out"
         );
     }
-    if !options.allow_overload {
+    if !loss {
         ensure!(
             votes == all_relay_targets,
             "Vote relay count differs from configured fan-out"
@@ -189,7 +211,7 @@ pub(super) fn validate_outputs(
             "Unexpected number of transaction gossip writes"
         );
     }
-    if !options.allow_overload {
+    if !loss {
         let canonical_transaction_size =
             transaction_packet(&traffic.transactions, &[]).len() as u64;
         for target in targets {
@@ -368,7 +390,7 @@ pub(super) fn validate_outputs(
         );
         verified_transaction_sends = Some(traffic.transactions.len() as u64 * fanout);
         verified_dag_member_sends = Some(traffic.dag_transactions.len() as u64 * fanout);
-    } else if !options.allow_overload {
+    } else if !loss {
         verified_transaction_sends = Some(traffic.transactions.len() as u64 * fanout);
         verified_dag_member_sends = Some(traffic.dag_transactions.len() as u64 * fanout);
     }
@@ -424,52 +446,22 @@ pub(super) fn delivery_tails(
     }))
 }
 
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn rejects_two_individually_sorted_writes_in_reverse_nonce_order() -> anyhow::Result<()> {
-        use rustaxa_execution::production_owner::socket_host::benchmark::BenchmarkSink;
-        use rustaxa_network::peers::SessionId;
-
-        use crate::{fixtures::Fixture, workload::node};
-
-        use super::*;
-
-        let storage = tempfile::tempdir()?;
-        let options = Options::parse(
-            "--case smoke --groups 1"
-                .split_whitespace()
-                .map(str::to_owned),
-        )?
-        .context("smoke options")?;
-        let traffic = Traffic::prepare(&Fixture::new(storage.path())?, &options)?;
-        let source = PeerRef::new(node(1), SessionId(1));
-        let target = PeerRef::new(node(2), SessionId(2));
-        let sink = BenchmarkSink::new(true);
-        let packets = [
-            transaction_packet(&traffic.transactions[..4], &[]),
-            transaction_packet(&traffic.transactions[4..], &[]),
-        ];
-        let validate = |first: usize, second: usize| -> Result<Value> {
-            sink.reset();
-            let mut write = sink.writer();
-            write(&target, VOTE, &traffic.vote.packet)?;
-            write(&target, DAG, &traffic.dag.packet)?;
-            write(&target, TRANSACTION, &packets[first])?;
-            write(&target, TRANSACTION, &packets[second])?;
-            validate_outputs(
-                &sink.seal(),
-                &traffic,
-                std::slice::from_ref(&target),
-                &[&source],
-                &options,
-                2,
-                1,
-            )
-        };
-        validate(0, 1)?;
-        let error = validate(1, 0).unwrap_err();
-        assert!(error.to_string().contains("out of nonce order"));
-        Ok(())
+pub(super) fn known_by_targets(
+    pipeline: &Pipeline,
+    targets: &[PeerRef],
+    hashes: &BTreeSet<H256>,
+) -> Result<u64> {
+    let mut count = 0;
+    for target in targets {
+        for hash in hashes {
+            if pipeline.peer_knows_transaction(target, hash.0)? {
+                count += 1;
+            }
+        }
     }
+    Ok(count)
 }
+
+#[cfg(test)]
+#[path = "verification_tests.rs"]
+mod tests;

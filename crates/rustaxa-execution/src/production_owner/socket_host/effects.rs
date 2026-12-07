@@ -136,6 +136,24 @@ impl Worker {
         self.drain_effects_count(lane, source, targets).map(|_| ())
     }
 
+    pub(super) fn drain_dag_source_effects(
+        &mut self,
+        lane: u32,
+        payload_id: u64,
+        peer: &PeerRef,
+    ) -> Result<()> {
+        #[cfg(feature = "packet_pipeline_bench")]
+        if let Some(outcomes) = self.benchmark_outcomes.as_mut() {
+            outcomes.dag_source_active = true;
+        }
+        let result = self.drain_effects(lane, payload_id, &self.source_targets(peer));
+        #[cfg(feature = "packet_pipeline_bench")]
+        if let Some(outcomes) = self.benchmark_outcomes.as_mut() {
+            outcomes.dag_source_active = false;
+        }
+        result
+    }
+
     fn drain_effects_count(
         &mut self,
         lane: u32,
@@ -235,7 +253,15 @@ impl Worker {
                     effect.object_kind,
                     effect.object_hash,
                     self.transaction_cache_size,
-                )
+                )?;
+                #[cfg(feature = "packet_pipeline_bench")]
+                if effect.object_kind == NETWORK_OBJECT_KIND_DAG_BLOCK
+                    && let Some(outcomes) = self.benchmark_outcomes.as_mut()
+                    && outcomes.dag_source_active
+                {
+                    outcomes.dag_source_known_effects += 1;
+                }
+                Ok(())
             }
             NETWORK_EFFECT_KIND_SEND_PACKET => {
                 let kind = PacketType::try_from(u8::try_from(effect.packet_kind)?)?;

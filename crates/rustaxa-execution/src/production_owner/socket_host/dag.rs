@@ -152,13 +152,35 @@ impl Worker {
             admission_stage,
             source,
         );
-        let report = self.client.ingest_dag_block_packet_observed(
-            context,
-            payload,
-            trace
-                .as_mut()
-                .map(|trace| trace as &mut dyn DagIngressTrace),
-        );
+        let trace = trace
+            .as_mut()
+            .map(|trace| trace as &mut dyn DagIngressTrace);
+        #[cfg(feature = "packet_pipeline_bench")]
+        let mut cpu_trace = self
+            .benchmark_dag_costs
+            .as_ref()
+            .map(|_| benchmark::DagCostTrace::default());
+        #[cfg(feature = "packet_pipeline_bench")]
+        let trace = cpu_trace
+            .as_mut()
+            .map(|trace| trace as &mut dyn DagIngressTrace)
+            .or(trace);
+        let report = self
+            .client
+            .ingest_dag_block_packet_observed(context, payload, trace);
+        #[cfg(feature = "packet_pipeline_bench")]
+        if let Some((totals, trace)) = self.benchmark_dag_costs.as_deref_mut().zip(cpu_trace) {
+            let outcome = match report
+                .as_ref()
+                .ok()
+                .and_then(|report| report.admission.as_ref())
+            {
+                Some(admission) if admission.duplicate => "duplicate",
+                Some(admission) if admission.accepted => "accepted",
+                _ => "other",
+            };
+            totals.record(outcome, trace);
+        }
         if report.is_err() {
             self.end_packet_stage(admission_stage, PacketOutcome::HandlerError.label());
         }
@@ -198,10 +220,10 @@ impl Worker {
                 self.observe(NetworkObservation::Dag(block.block_rlp.clone()));
             }
         }
-        self.drain_effects(
+        self.drain_dag_source_effects(
             source.capability_version,
             report.decision.payload_id,
-            &self.source_targets(&source.peer),
+            &source.peer,
         )?;
         if let Some(admission) = report.admission {
             if let Some(state) = self.current_dag_peer_mut(&source.peer) {

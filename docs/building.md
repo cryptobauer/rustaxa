@@ -94,6 +94,21 @@ taskset -c 2,3 cargo bench --locked -p rustaxa-execution --features packet_pipel
 taskset -c 2,3 cargo bench --locked -p rustaxa-execution --features packet_pipeline_bench --bench packet_pipeline -- --case paced --groups 5200 --warmup-groups 128 --unique-groups 32 --rate 2000 --gossip-ms 20 --collector --allow-overload
 ```
 
+The DAG profiles check exact relays, source knowledge, canonical storage
+bytes and final packet reservations. They build and sign inputs before timing.
+The mixed profile keeps the new-block offer rate fixed when the copy count
+changes. The reported packet rate includes duplicate offers.
+
+```sh
+cargo bench --locked -p rustaxa-execution --features packet_pipeline_bench --bench packet_pipeline -- --case dag-repeated --groups 1024
+cargo bench --locked -p rustaxa-execution --features packet_pipeline_bench --bench packet_pipeline -- --case dag-fresh --groups 256
+cargo bench --locked -p rustaxa-execution --features packet_pipeline_bench --bench packet_pipeline -- --case dag-mixed --groups 256 --rate 250 --copies 2
+```
+
+Set `RUSTAXA_PIPELINE_DAG_CPU=1` for separate stage diagnostics. This mode
+counts DAG stage calls and measures their scheduler CPU time by terminal
+outcome. Keep it off when measuring throughput.
+
 Standard output contains one JSON object per trial. Schema version 1 identifies
 the fixture, host, instrumentation, packet and member counts, sink accepts,
 dispatch and delivery boundaries, CPU and elapsed time. Admission ends after

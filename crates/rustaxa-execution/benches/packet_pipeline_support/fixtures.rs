@@ -189,48 +189,68 @@ impl Fixture {
         timestamp: u64,
         transactions: &[Vec<u8>],
     ) -> Result<DagFixture> {
+        self.dag_with_references(
+            self.pivot,
+            1,
+            timestamp,
+            Vec::new(),
+            transactions,
+            transactions.len(),
+        )
+    }
+
+    pub fn genesis_pivot(&self) -> H256 {
+        self.pivot
+    }
+
+    pub fn dag_with_references(
+        &self,
+        pivot: H256,
+        level: u64,
+        timestamp: u64,
+        tips: Vec<H256>,
+        transactions: &[Vec<u8>],
+        attached: usize,
+    ) -> Result<DagFixture> {
         let transaction_hashes = transactions
             .iter()
             .map(|rlp| keccak256(rlp))
             .collect::<Vec<_>>();
-        let vdf = if transaction_hashes.is_empty() {
+        let vdf = if pivot == self.pivot && level == 1 && transaction_hashes.is_empty() {
             if self.empty_dag_proof.get().is_none() {
-                let proof = self.dag_proof(&transaction_hashes)?;
+                let proof = self.dag_proof(pivot, level, &transaction_hashes)?;
                 let _ = self.empty_dag_proof.set(proof);
             }
             self.empty_dag_proof.get().unwrap().clone()
         } else {
-            self.dag_proof(&transaction_hashes)?
+            self.dag_proof(pivot, level, &transaction_hashes)?
         };
         let mut block = DagBlock {
-            pivot: self.pivot,
-            level: 1,
+            pivot,
+            level,
             timestamp,
             vdf,
-            tips: Vec::new(),
+            tips,
+            gas_estimation: 21_000 * transaction_hashes.len() as u64,
             transactions: transaction_hashes,
             signature: [0; 65],
-            gas_estimation: 21_000 * transactions.len() as u64,
         };
         block.signature = sign(&self.key, block.signing_hash())?;
         let block_rlp = encode_signed_dag_block(&block);
         let hash = keccak256(&block_rlp);
-        let mut packet = RlpStream::new_list(2);
-        append_transactions(&mut packet, transactions);
-        packet.append_raw(&block_rlp, 1);
         Ok(DagFixture {
-            packet: packet.out().to_vec(),
+            packet: dag_packet(&block_rlp, &transactions[..attached]),
             block_rlp,
             hash,
         })
     }
 
-    fn dag_proof(&self, transaction_hashes: &[H256]) -> Result<Vec<u8>> {
+    fn dag_proof(&self, pivot: H256, level: u64, transaction_hashes: &[H256]) -> Result<Vec<u8>> {
         let proof = prove_legacy_vdf_sortition(
             self.sortition,
             &self.vrf_secret,
-            &construct_dag_vrf_input(1, H256::zero()),
-            &construct_dag_vdf_message(self.pivot, transaction_hashes),
+            &construct_dag_vrf_input(level, H256::zero()),
+            &construct_dag_vdf_message(pivot, transaction_hashes),
             VOTE_COUNT,
             VOTE_COUNT,
             &CancellationToken::new(),
@@ -363,6 +383,13 @@ fn append_transfer(stream: &mut RlpStream, nonce: u64) {
         .append(&H160::repeat_byte(0x79))
         .append(&1u64)
         .append_empty_data();
+}
+
+pub fn dag_packet(block_rlp: &[u8], transactions: &[Vec<u8>]) -> Vec<u8> {
+    let mut packet = RlpStream::new_list(2);
+    append_transactions(&mut packet, transactions);
+    packet.append_raw(block_rlp, 1);
+    packet.out().to_vec()
 }
 
 fn append_transactions(stream: &mut RlpStream, transactions: &[Vec<u8>]) {

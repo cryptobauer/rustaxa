@@ -26,6 +26,8 @@ pub struct TransactionMemberOutcomes {
 pub struct TerminalOutcomes {
     counts: [[u64; OUTCOME_COUNT]; PACKET_KINDS],
     pub(super) transaction_members: TransactionMemberOutcomes,
+    pub(in crate::production_owner::socket_host) dag_source_active: bool,
+    pub(in crate::production_owner::socket_host) dag_source_known_effects: u64,
 }
 
 impl Default for TerminalOutcomes {
@@ -33,6 +35,8 @@ impl Default for TerminalOutcomes {
         Self {
             counts: [[0; OUTCOME_COUNT]; PACKET_KINDS],
             transaction_members: TransactionMemberOutcomes::default(),
+            dag_source_active: false,
+            dag_source_known_effects: 0,
         }
     }
 }

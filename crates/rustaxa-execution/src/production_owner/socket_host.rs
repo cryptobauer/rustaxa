@@ -334,6 +334,8 @@ struct Worker {
     packet_observation: packet_observation::DispatchObservation,
     #[cfg(feature = "packet_pipeline_bench")]
     benchmark_outcomes: Option<Box<benchmark::TerminalOutcomes>>,
+    #[cfg(feature = "packet_pipeline_bench")]
+    benchmark_dag_costs: Option<Box<benchmark::DagCostReport>>,
 }
 
 struct PeerState {

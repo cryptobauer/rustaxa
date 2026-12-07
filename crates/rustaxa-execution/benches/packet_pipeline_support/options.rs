@@ -12,6 +12,9 @@ pub(super) enum Case {
     Paced,
     Fresh,
     DagTransactions,
+    DagRepeated,
+    DagFresh,
+    DagMixed,
     MixedPriorities,
     Sync,
     SinkControl,
@@ -25,10 +28,17 @@ impl Case {
             Self::Paced => "paced",
             Self::Fresh => "fresh",
             Self::DagTransactions => "dag-transactions",
+            Self::DagRepeated => "dag-repeated",
+            Self::DagFresh => "dag-fresh",
+            Self::DagMixed => "dag-mixed",
             Self::MixedPriorities => "mixed-priorities",
             Self::Sync => "sync",
             Self::SinkControl => "sink-control",
         }
+    }
+
+    pub(super) const fn is_dag(self) -> bool {
+        matches!(self, Self::DagRepeated | Self::DagFresh | Self::DagMixed)
     }
 }
 
@@ -60,7 +70,7 @@ impl Options {
         let mut unique_groups = None;
         let mut trials = 1;
         let mut senders = None;
-        let mut copies = 2;
+        let mut copies = None;
         let mut producers = 1;
         let mut sinks = 1;
         let mut rate = None;
@@ -80,9 +90,10 @@ impl Options {
                 "--bench" => (),
                 "--help" | "-h" => {
                     println!(
-                        "packet_pipeline --case smoke|steady|paced|fresh|dag-transactions|mixed-priorities|sync|sink-control\n\
+                        "packet_pipeline --case smoke|steady|paced|fresh|dag-transactions|dag-repeated|dag-fresh|dag-mixed|mixed-priorities|sync|sink-control\n\
                          --trials N --groups N --warmup-groups N --unique-groups N --senders N --copies N\n\
                          --producers N --sinks N --rate N --in-flight N --gossip-ms N\n\
+                         For dag-fresh and dag-mixed, --rate sets offered unique blocks per second.\n\
                          --collector --exact --allow-overload --distinct-buffers\n\
                          RUSTAXA_PIPELINE_STATE selects the parent directory for temporary databases.\n\
                          RUSTAXA_PIPELINE_SCHEDULER_CPU and RUSTAXA_PIPELINE_PRODUCER_CPUS select CPU affinity."
@@ -97,6 +108,9 @@ impl Options {
                         "paced" => Case::Paced,
                         "fresh" => Case::Fresh,
                         "dag-transactions" => Case::DagTransactions,
+                        "dag-repeated" => Case::DagRepeated,
+                        "dag-fresh" => Case::DagFresh,
+                        "dag-mixed" => Case::DagMixed,
                         "mixed-priorities" => Case::MixedPriorities,
                         "sync" => Case::Sync,
                         "sink-control" => Case::SinkControl,
@@ -108,7 +122,7 @@ impl Options {
                 "--unique-groups" => unique_groups = Some(next()?.parse()?),
                 "--trials" => trials = next()?.parse()?,
                 "--senders" => senders = Some(next()?.parse()?),
-                "--copies" => copies = next()?.parse()?,
+                "--copies" => copies = Some(next()?.parse()?),
                 "--producers" => producers = next()?.parse()?,
                 "--sinks" => sinks = next()?.parse()?,
                 "--rate" => rate = Some(next()?.parse()?),
@@ -127,13 +141,22 @@ impl Options {
             Case::Fresh => 336,
             Case::SinkControl => 100_000,
             Case::Sync => 1,
+            Case::DagRepeated => 1_024,
+            Case::DagFresh | Case::DagMixed => 256,
             _ => DEFAULT_GROUPS,
         });
         let fresh = case == Case::Fresh;
-        let unique_groups = unique_groups.unwrap_or(if fresh {
-            groups
-        } else {
-            groups.min(DEFAULT_GROUPS)
+        let dag = case.is_dag();
+        let copies = copies.unwrap_or(match case {
+            Case::DagRepeated | Case::DagFresh => 1,
+            Case::DagMixed => 3,
+            _ => 2,
+        });
+
+        let unique_groups = unique_groups.unwrap_or_else(|| match case {
+            Case::DagRepeated => 1,
+            Case::DagFresh | Case::DagMixed | Case::Fresh => groups,
+            _ => groups.min(DEFAULT_GROUPS),
         });
         let warmup_groups = warmup_groups.unwrap_or(if fresh {
             4
@@ -143,11 +166,17 @@ impl Options {
             0
         });
         let senders = senders.unwrap_or(if fresh { unique_groups } else { 1 });
-        let rate = if case == Case::Paced {
-            Some(rate.unwrap_or(1_000))
-        } else {
-            ensure!(rate.is_none(), "--rate requires the paced case");
-            None
+        let rate = match case {
+            Case::Paced => Some(rate.unwrap_or(1_000)),
+            Case::DagFresh => rate,
+            Case::DagMixed => Some(rate.unwrap_or(250)),
+            _ => {
+                ensure!(
+                    rate.is_none(),
+                    "--rate requires paced, dag-fresh or dag-mixed"
+                );
+                None
+            }
         };
         ensure!(
             (1..=1_000_000).contains(&groups) && warmup_groups <= 1_000_000,
@@ -167,7 +196,7 @@ impl Options {
             unique_groups
         };
         ensure!(
-            unique_batches * BATCH_SIZE <= 5_500,
+            dag || unique_batches * BATCH_SIZE <= 5_500,
             "The production gossip snapshot covers at most 5500 live fixture members"
         );
         if fresh {
@@ -199,6 +228,29 @@ impl Options {
             interval_ms.is_none_or(|value| (1..=86_400_000).contains(&value)),
             "Gossip interval must be in 1..=86400000 milliseconds"
         );
+        if dag {
+            let (expected_unique_groups, valid_copies, max_groups) = match case {
+                Case::DagRepeated => (1, copies == 1 && groups >= 2, 100_000),
+                Case::DagFresh => (groups, copies == 1, 512),
+                Case::DagMixed => (groups, copies >= 2, 512),
+                _ => unreachable!(),
+            };
+            ensure!(
+                unique_groups == expected_unique_groups && valid_copies && groups <= max_groups,
+                "Invalid group or copy count for {}",
+                case.name()
+            );
+            ensure!(
+                warmup_groups == 0 && producers == 1 && senders == 1 && interval_ms.is_none(),
+                "DAG workloads require one producer, one signer, no warmup groups and the default gossip interval"
+            );
+            distinct_buffers = true;
+        }
+        let rate = if dag {
+            rate.map(|value| value * copies as u64)
+        } else {
+            rate
+        };
         if case == Case::Sync {
             ensure!(
                 groups == 1 && warmup_groups == 0 && producers == 1 && sinks == 1,
@@ -223,7 +275,8 @@ impl Options {
             case,
             Case::Smoke | Case::DagTransactions | Case::MixedPriorities | Case::Sync
         );
-        collector |= exact && case != Case::SinkControl;
+        collector |= exact && !dag && case != Case::SinkControl;
+        exact |= dag;
         ensure!(
             !(exact && allow_overload),
             "Exact output checks require a lossless run"
@@ -260,7 +313,33 @@ impl Options {
         }))
     }
 
+    pub(super) fn dag_source(&self, index: usize) -> usize {
+        match self.case {
+            Case::DagRepeated => index % 2,
+            Case::DagMixed => usize::from(!index.is_multiple_of(self.copies)),
+            _ => 0,
+        }
+    }
+
     pub(super) fn parameters(&self) -> Value {
+        if self.case.is_dag() {
+            return json!({
+                "groups": self.groups,
+                "distinct_dag_blocks": self.unique_groups,
+                "copies_per_group": self.copies,
+                "distinct_input_backing_buffers": self.distinct_buffers,
+                "producer_threads": self.producers,
+                "producer_cpus": self.producer_cpus,
+                "scheduler_cpu": std::env::var("RUSTAXA_PIPELINE_SCHEDULER_CPU").ok().and_then(|value| value.parse::<usize>().ok()),
+                "source_sessions": 2,
+                "sink_sessions": self.sinks,
+                "target_unique_dag_blocks_per_second": self.rate.map(|rate| rate / self.copies as u64),
+                "target_packets_per_second": self.rate,
+                "max_in_flight": self.rate.is_none().then_some(self.in_flight),
+                "sink_mode": "exact",
+                "packet_collector": self.collector,
+            });
+        }
         json!({
             "groups": self.groups,
             "warmup_groups": self.warmup_groups,

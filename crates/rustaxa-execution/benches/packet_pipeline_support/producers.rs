@@ -156,8 +156,13 @@ pub(super) fn offer(
     options: &Options,
     claimed: &AtomicU64,
 ) -> Result<Phase> {
-    let width = options.copies + 2;
-    let workers = ingress.len().min(inputs.len() / width);
+    let dag = options.case.is_dag();
+    let workers = if dag {
+        1
+    } else {
+        ingress.len().min(inputs.len() / (options.copies + 2))
+    };
+    let width = if dag { 1 } else { options.copies + 2 };
     let mut partitions = (0..workers)
         .map(|_| Vec::with_capacity(inputs.len().div_ceil(workers)))
         .collect::<Vec<_>>();
@@ -172,7 +177,7 @@ pub(super) fn offer(
                 .iter()
                 .zip(partitions)
                 .enumerate()
-                .map(|(owner, (ingress, inputs))| {
+                .map(|(owner, (source, inputs))| {
                     let (ready, start) = (&ready, &start);
                     scope.spawn(move || -> Result<Producer> {
                         let pin = options
@@ -226,7 +231,12 @@ pub(super) fn offer(
                                 producer.offered_at.push((input.id(), Instant::now()));
                             }
                             let bytes = input.payload.len() as u64;
-                            let admission = ingress.submit(input.kind, input.payload);
+                            let source = if dag {
+                                &ingress[options.dag_source(index)]
+                            } else {
+                                source
+                            };
+                            let admission = source.submit(input.kind, input.payload);
                             if options.rate.is_none()
                                 && !matches!(admission, BenchmarkAdmission::Queued)
                             {

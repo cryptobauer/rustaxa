@@ -117,6 +117,10 @@ impl ProductionNetworkHost {
         let state = Arc::new(Mutex::new(Some(Worker {
             #[cfg(feature = "packet_pipeline_bench")]
             benchmark_outcomes: runtime.benchmark.as_ref().map(|_| Box::default()),
+            #[cfg(feature = "packet_pipeline_bench")]
+            benchmark_dag_costs: (runtime.benchmark.is_some()
+                && std::env::var_os("RUSTAXA_PIPELINE_DAG_CPU").is_some())
+            .then(Box::default),
             socket,
             client: application.network_client(),
             query: application.query_client(),
