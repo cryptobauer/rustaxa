@@ -88,6 +88,7 @@ pub(crate) trait PhysicalTrieStore {
 
 const MAX_CACHED_BRANCHES: usize = 32;
 const MAX_CACHED_MEMBERS: usize = 32;
+const MAX_CACHED_HASH_REFERENCES: usize = 32;
 const MAX_ACCOUNT_PROOF_CACHE_BYTES: usize = 64 * 1024;
 
 #[derive(Default)]
@@ -99,6 +100,8 @@ pub(super) struct AccountProofCache {
 struct ProofEntries {
     branches: HashMap<BranchPosition, Rc<CachedBranch>>,
     members: HashMap<[u8; 32], Vec<u8>>,
+    hash_references: Vec<ProvedHashReference>,
+    pending_references: Vec<ProvedHashReference>,
     pending_members: Vec<([u8; 32], Vec<u8>)>,
     pending_bytes: usize,
     bytes: usize,
@@ -114,6 +117,14 @@ struct BranchPosition {
 struct CachedBranch {
     physical: Vec<u8>,
     canonical: Vec<u8>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct ProvedHashReference {
+    prefix: [u8; 64],
+    length: usize,
+    child_depth: usize,
+    hash: [u8; 32],
 }
 
 impl AccountProofCache {
@@ -157,11 +168,47 @@ impl AccountProofCache {
         }
     }
 
-    fn discard_pending_members(&self) {
+    fn hash_reference(&self, target: &[u8; 64]) -> Option<ProvedHashReference> {
+        self.entries
+            .borrow()
+            .hash_references
+            .iter()
+            .filter(|reference| target.starts_with(&reference.prefix[..reference.length]))
+            .max_by_key(|reference| reference.child_depth)
+            .copied()
+    }
+
+    fn stage_hash_reference(&self, prefix: &[u8], child_depth: usize, hash: [u8; 32]) {
+        let mut entries = self.entries.borrow_mut();
+        let bytes = std::mem::size_of::<ProvedHashReference>();
+        if entries.hash_references.len() + entries.pending_references.len()
+            >= MAX_CACHED_HASH_REFERENCES
+            || bytes > MAX_ACCOUNT_PROOF_CACHE_BYTES - entries.bytes
+        {
+            return;
+        }
+        let mut reference = ProvedHashReference {
+            prefix: [0; 64],
+            length: prefix.len(),
+            child_depth,
+            hash,
+        };
+        reference.prefix[..prefix.len()].copy_from_slice(prefix);
+        if !entries.hash_references.contains(&reference)
+            && !entries.pending_references.contains(&reference)
+        {
+            entries.pending_references.push(reference);
+            entries.pending_bytes += bytes;
+            entries.bytes += bytes;
+        }
+    }
+
+    fn discard_pending(&self) {
         let mut entries = self.entries.borrow_mut();
         entries.bytes -= entries.pending_bytes;
         entries.pending_bytes = 0;
         entries.pending_members.clear();
+        entries.pending_references.clear();
     }
 
     fn finish_proof(&self, verified: bool) {
@@ -169,11 +216,14 @@ impl AccountProofCache {
         if verified {
             let ProofEntries {
                 members,
+                hash_references,
                 pending_members,
+                pending_references,
                 pending_bytes,
                 ..
             } = &mut *entries;
             members.extend(pending_members.drain(..));
+            hash_references.append(pending_references);
             *pending_bytes = 0;
         } else {
             *entries = ProofEntries::default();
@@ -189,7 +239,7 @@ pub(super) fn verify_account_path<S: PhysicalTrieStore>(
     if let Some(value) = cache.member(path) {
         return Ok(PathProof::Member(value));
     }
-    let result = Context {
+    let context = Context {
         store,
         target: bytes_to_nibbles(path),
         node_column: "2",
@@ -197,8 +247,17 @@ pub(super) fn verify_account_path<S: PhysicalTrieStore>(
         value_prefix: |path| path,
         schema: TrieSchema::Account,
         account_cache: Some(cache),
-    }
-    .verify(store.identity().state_root);
+    };
+    let result = match cache.hash_reference(&context.target) {
+        Some(reference) => context
+            .verify_child(
+                reference.hash,
+                &reference.prefix[..reference.length],
+                reference.child_depth,
+            )
+            .and_then(VerifiedNode::into_proof),
+        None => context.verify(store.identity().state_root),
+    };
     cache.finish_proof(result.is_ok());
     result
 }
@@ -250,6 +309,13 @@ struct VerifiedNode {
     proof: Option<PathProof>,
 }
 
+impl VerifiedNode {
+    fn into_proof(self) -> Result<PathProof, ConcreteReadError> {
+        self.proof
+            .ok_or_else(|| corrupt("physical trie path produced no proof outcome"))
+    }
+}
+
 impl<S: PhysicalTrieStore, F: Fn([u8; 32]) -> [u8; 32] + Copy> Context<'_, S, F> {
     fn verify(self, root: [u8; 32]) -> Result<PathProof, ConcreteReadError> {
         if root == super::codec::empty_trie_root() {
@@ -263,9 +329,7 @@ impl<S: PhysicalTrieStore, F: Fn([u8; 32]) -> [u8; 32] + Copy> Context<'_, S, F>
         if keccak256(&verified.canonical) != root {
             return Err(corrupt("physical trie root hash mismatch"));
         }
-        verified
-            .proof
-            .ok_or_else(|| corrupt("physical trie path produced no proof outcome"))
+        verified.into_proof()
     }
 
     fn copy(&self, raw: &[u8]) -> Result<Vec<u8>, ConcreteReadError> {
@@ -328,24 +392,39 @@ impl<S: PhysicalTrieStore, F: Fn([u8; 32]) -> [u8; 32] + Copy> Context<'_, S, F>
             .try_into()
             .map_err(|_| corrupt("physical trie reference must be empty or 32 bytes"))?;
         if !follows_target {
+            // Retain the reference only after its enclosing proof succeeds.
+            if let Some(cache) = self.account_cache {
+                cache.stage_hash_reference(prefix, depth + 1, hash);
+            }
             return Ok(VerifiedNode {
                 canonical: self.copy(raw)?,
                 proof: None,
             });
         }
-        let child = self
-            .store
-            .node(self.node_column, hash)?
-            .ok_or_else(|| ConcreteReadError::HistoryUnavailable(self.store.identity()))?;
-        let verified = self.node(&child, prefix, true, depth + 1)?;
-        if keccak256(&verified.canonical) != hash {
-            return Err(corrupt("physical trie child hash mismatch"));
-        }
+        let verified = self.verify_child(hash, prefix, depth + 1)?;
         Ok(VerifiedNode {
             canonical: self.copy(raw)?,
             proof: verified.proof,
         })
     }
+
+    fn verify_child(
+        &self,
+        hash: [u8; 32],
+        prefix: &[u8],
+        depth: usize,
+    ) -> Result<VerifiedNode, ConcreteReadError> {
+        let child = self
+            .store
+            .node(self.node_column, hash)?
+            .ok_or_else(|| ConcreteReadError::HistoryUnavailable(self.store.identity()))?;
+        let verified = self.node(&child, prefix, true, depth)?;
+        if keccak256(&verified.canonical) != hash {
+            return Err(corrupt("physical trie child hash mismatch"));
+        }
+        Ok(verified)
+    }
+
     fn branch(
         &self,
         rlp: &Rlp<'_>,
@@ -388,7 +467,7 @@ impl<S: PhysicalTrieStore, F: Fn([u8; 32]) -> [u8; 32] + Copy> Context<'_, S, F>
                         proof: child.proof,
                     });
                 }
-                cache.discard_pending_members();
+                cache.discard_pending();
             } else {
                 return Ok(VerifiedNode {
                     canonical: self.copy(&branch.canonical)?,

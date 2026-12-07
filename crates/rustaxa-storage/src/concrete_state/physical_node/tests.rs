@@ -62,6 +62,10 @@ impl PhysicalTrieStore for CountedStore {
 }
 
 fn branch_with_eight_accounts() -> (CountedStore, [[u8; 32]; 8]) {
+    branch_with_reference([0xab; 32])
+}
+
+fn branch_with_reference(hash: [u8; 32]) -> (CountedStore, [[u8; 32]; 8]) {
     let paths = std::array::from_fn(|index| {
         let mut path = [0; 32];
         path[0] = u8::try_from(index).unwrap() << 4;
@@ -101,9 +105,8 @@ fn branch_with_eight_accounts() -> (CountedStore, [[u8; 32]; 8]) {
         canonical_branch.append(&leaf_hash.as_slice());
         values.insert(path, physical_account.out().to_vec());
     }
-    let missing_hash = [0xab; 32];
-    physical_branch.append(&missing_hash.as_slice());
-    canonical_branch.append(&missing_hash.as_slice());
+    physical_branch.append(&hash.as_slice());
+    canonical_branch.append(&hash.as_slice());
     for _ in 9..16 {
         physical_branch.append_empty_data();
         canonical_branch.append_empty_data();
@@ -166,18 +169,56 @@ fn shares_sibling_account_reads_and_preserves_lazy_proof_errors() {
 
     let mut missing = [0; 32];
     missing[0] = 0x80;
+    let before = store.nodes.get();
     let error = Err(ConcreteReadError::HistoryUnavailable(store.identity()));
     assert_eq!(verify_account_path(&store, missing, &cache), error);
+    assert_eq!(store.nodes.get(), before + 1);
     assert_eq!(uncached(&store, missing), error);
 
-    store.inner.nodes.insert([0xab; 32], vec![0xc0]);
-    let error = uncached(&store, missing);
-    assert!(matches!(error, Err(ConcreteReadError::Corrupt(_))));
-    assert_eq!(verify_account_path(&store, missing, &cache), error);
+    for raw in [vec![0xc0], vec![0x80]] {
+        store.inner.nodes.insert([0xab; 32], raw);
+        verify_account_path(&store, paths[0], &cache).unwrap();
+        let error = uncached(&store, missing);
+        assert!(matches!(error, Err(ConcreteReadError::Corrupt(_))));
+        let before = store.nodes.get();
+        assert_eq!(verify_account_path(&store, missing, &cache), error);
+        assert_eq!(store.nodes.get(), before + 1);
+    }
 }
 
 #[test]
-fn failed_root_does_not_retain_embedded_members() {
+fn verifies_membership_and_absence_below_a_proved_hash_reference() {
+    let (fixture, _) = branch_with_eight_accounts();
+    let root = &fixture.inner.nodes[&fixture.identity().state_root];
+    let leaf = Rlp::new(root).at(0).unwrap();
+    let hash = leaf.at(1).unwrap().data().unwrap().try_into().unwrap();
+    let (mut store, paths) = branch_with_reference(hash);
+    let mut member = [0_u8; 32];
+    member[0] = 0x80;
+    let value = store.inner.values[&paths[0]].clone();
+    store.inner.nodes.insert(hash, leaf.as_raw().to_vec());
+    store.inner.values.insert(member, value.clone());
+    let cache = AccountProofCache::default();
+
+    verify_account_path(&store, paths[0], &cache).unwrap();
+    assert_eq!((store.nodes.get(), store.values.get()), (1, 8));
+    assert_eq!(
+        verify_account_path(&store, member, &cache).unwrap(),
+        PathProof::Member(value)
+    );
+    assert_eq!((store.nodes.get(), store.values.get()), (2, 9));
+
+    let mut absent = member;
+    absent[31] = 1;
+    assert_eq!(
+        verify_account_path(&store, absent, &cache).unwrap(),
+        PathProof::NonMember
+    );
+    assert_eq!((store.nodes.get(), store.values.get()), (3, 9));
+}
+
+#[test]
+fn failed_root_does_not_retain_members_or_hash_references() {
     let (mut store, paths) = branch_with_eight_accounts();
     let root = store.inner.identity.state_root;
     let incorrect_root = [0xff; 32];
@@ -193,7 +234,16 @@ fn failed_root_does_not_retain_embedded_members() {
         );
     }
     assert_eq!((store.nodes.get(), store.values.get()), (2, 16));
-    assert!(cache.entries.borrow().members.is_empty());
+    let mut missing_child = [0_u8; 32];
+    missing_child[0] = 0x80;
+    assert_eq!(
+        verify_account_path(&store, missing_child, &cache),
+        Err(ConcreteReadError::HistoryUnavailable(store.identity()))
+    );
+    assert_eq!(store.nodes.get(), 4);
+    let entries = cache.entries.borrow();
+    assert!(entries.members.is_empty());
+    assert!(entries.hash_references.is_empty());
 }
 
 #[test]
