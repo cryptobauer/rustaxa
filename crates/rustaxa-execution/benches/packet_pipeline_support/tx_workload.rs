@@ -180,6 +180,23 @@ pub(super) fn run(
         client.transaction_verification_cache_set(bytes)
     })?;
     row["fixture_keccak256"] = json!(format!("{:#x}", traffic.digest()));
+    let first = traffic
+        .inputs
+        .first()
+        .context("Missing transaction fixture packet")?;
+    let packet = rlp::Rlp::new(&first.payload);
+    let senders = packet
+        .at(0)?
+        .iter()
+        .map(|member| {
+            traffic
+                .members
+                .get(&keccak256(member.as_raw()))
+                .map(|signed| signed.sender)
+                .context("Missing signed fixture member")
+        })
+        .collect::<Result<Vec<_>>>()?;
+    row["first_batch_sender_indices"] = json!(senders);
     row["input_backing_payload_bytes"] = json!(
         traffic
             .inputs

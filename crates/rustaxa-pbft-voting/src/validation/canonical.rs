@@ -48,6 +48,15 @@ impl InspectedPbftVote {
         &mut self,
         facts: PbftVoteValidationExternalFacts,
     ) -> Result<PbftCanonicalVoteValidation> {
+        self.validate_observing_strict_vrf(facts, || {})
+    }
+
+    /// Calls the observer on each actual strict VRF verification.
+    pub fn validate_observing_strict_vrf(
+        &mut self,
+        facts: PbftVoteValidationExternalFacts,
+        on_verify: impl FnOnce(),
+    ) -> Result<PbftCanonicalVoteValidation> {
         let inspection = &self.inspection;
         let no_evidence = VoteValidationEvidence::default();
         match inspection.status {
@@ -144,6 +153,7 @@ impl InspectedPbftVote {
                         inspection.round,
                         inspection.step,
                     );
+                    on_verify();
                     vrf::verify_output(&facts.vrf_public_key, &inspection.vrf_proof, &message)?
                 } else {
                     Some(vrf::proof_to_hash(&inspection.vrf_proof)?)

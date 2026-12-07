@@ -45,6 +45,10 @@ fn dag_workloads_preserve_admission_relays_and_reservations() -> Result<()> {
     assert_eq!(mixed["useful_work"]["duplicate_dag_packets"], 8);
     assert_eq!(fresh["fixture_keccak256"], mixed["fixture_keccak256"]);
     assert_eq!(
+        fresh["useful_work"]["stored_block_and_transaction_keccak256"],
+        mixed["useful_work"]["stored_block_and_transaction_keccak256"]
+    );
+    assert_eq!(
         fresh["useful_work"]["delivery"]["wire_keccak256"],
         mixed["useful_work"]["delivery"]["wire_keccak256"]
     );

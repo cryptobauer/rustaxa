@@ -17,9 +17,11 @@ pub(crate) enum VoteStage {
     ReadVoterStake,
     LoadVrfKey,
     CheckVrfProof,
+    StrictVrfInvocations,
     ReadTotalStake,
     CalculateWeight,
     PublishAdmission,
+    BuildAdmissionPayloads,
     PlanSlashing,
     PublishSidecar,
     QueueFollowUps,
@@ -27,7 +29,7 @@ pub(crate) enum VoteStage {
 }
 
 impl VoteStage {
-    const ALL: [(Self, &'static str); 20] = [
+    const ALL: &'static [(Self, &'static str)] = &[
         (Self::DecodePacket, "decode_packet"),
         (Self::InspectIngress, "inspect_ingress"),
         (Self::DecodeSidecar, "decode_sidecar"),
@@ -41,9 +43,11 @@ impl VoteStage {
         (Self::ReadVoterStake, "read_voter_stake"),
         (Self::LoadVrfKey, "load_vrf_key"),
         (Self::CheckVrfProof, "check_vrf_proof"),
+        (Self::StrictVrfInvocations, "strict_vrf_invocations"),
         (Self::ReadTotalStake, "read_total_stake"),
         (Self::CalculateWeight, "calculate_weight"),
         (Self::PublishAdmission, "publish_admission"),
+        (Self::BuildAdmissionPayloads, "build_admission_payloads"),
         (Self::PlanSlashing, "plan_slashing"),
         (Self::PublishSidecar, "publish_sidecar"),
         (Self::QueueFollowUps, "queue_follow_ups"),
@@ -68,7 +72,8 @@ impl PbftVoteAttribution {
     ///
     /// Resolve threshold includes its threshold-stake lookup. Validate
     /// admission includes signer stake, VRF key and proof, total stake,
-    /// and the final weight validation. Do not add those times together.
+    /// and the final weight validation. Publish admission includes its payload
+    /// construction and signature recovery. Do not add nested stage times.
     pub fn stages(&self) -> impl Iterator<Item = (&'static str, PbftVoteStageCost)> + '_ {
         VoteStage::ALL
             .iter()

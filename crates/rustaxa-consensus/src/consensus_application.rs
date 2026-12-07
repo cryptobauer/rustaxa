@@ -285,6 +285,9 @@ pub enum DagIngressStage {
     VdfVerification,
     GasChecks,
     DurablePublication,
+    PublicationPrepare,
+    PublicationAccountNonces,
+    PublicationCommit,
 }
 
 /// Decision made at one DAG ingress stage.
@@ -307,6 +310,8 @@ pub trait DagIngressTrace {
     fn finish(&mut self, stage: usize, decision: DagIngressDecision);
     fn observe_block(&mut self, _hash: H256, _transactions: &[H256]) {}
     fn observe_transaction(&mut self, _hash: H256) {}
+    fn observe_transaction_resolution(&mut self, _views: usize, _attached: usize, _native: usize) {}
+    fn observe_publication_account_requests(&mut self, _members: usize, _concrete: usize) {}
 }
 
 pub(crate) fn observe_dag_ingress<T>(
@@ -315,12 +320,18 @@ pub(crate) fn observe_dag_ingress<T>(
     operation: impl FnOnce() -> Result<T>,
     decision: impl FnOnce(&T) -> DagIngressDecision,
 ) -> Result<T> {
-    let Some(trace) = trace.as_mut() else {
-        return operation();
-    };
-    let stage = trace.start(stage);
-    let result = operation();
-    if let Some(stage) = stage {
+    observe_dag_ingress_with_trace(trace, stage, |_| operation(), decision)
+}
+
+pub(crate) fn observe_dag_ingress_with_trace<T>(
+    trace: &mut Option<&mut dyn DagIngressTrace>,
+    stage: DagIngressStage,
+    operation: impl FnOnce(&mut Option<&mut dyn DagIngressTrace>) -> Result<T>,
+    decision: impl FnOnce(&T) -> DagIngressDecision,
+) -> Result<T> {
+    let stage = trace.as_mut().and_then(|trace| trace.start(stage));
+    let result = operation(trace);
+    if let Some((stage, trace)) = stage.zip(trace.as_mut()) {
         let decision = match &result {
             Ok(value) => decision(value),
             Err(_) => DagIngressDecision::HandlerError,

@@ -1,6 +1,7 @@
 //! Validates and stages vote admission with rollback on failure.
 
 use super::*;
+use crate::network::service::measure_pbft_vote_stage;
 use crate::pbft_vote_payload::build_pbft_vote_admission_payloads;
 
 fn admission_persistence_write(
@@ -340,8 +341,10 @@ impl PbftVoteAdmissionRuntime {
         let fact = precheck.progress_fact.ok_or_else(|| {
             anyhow!("PBFT vote runtime precheck requested insert without progress fact")
         })?;
-        let (storage_vote, slashing_vote) =
-            build_pbft_vote_admission_payloads(canonical_vote_rlp, fact.weight)?;
+        let (storage_vote, slashing_vote) = measure_pbft_vote_stage!(
+            BuildAdmissionPayloads,
+            build_pbft_vote_admission_payloads(canonical_vote_rlp, fact.weight)
+        )?;
         if storage_vote.hash != fact.identity.vote_hash {
             return Err(anyhow!(
                 "PBFT vote runtime payload hash mismatches progress fact"

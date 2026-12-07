@@ -1,6 +1,5 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
-    path::PathBuf,
     sync::{Arc, atomic::AtomicU64},
     time::Instant,
 };
@@ -40,6 +39,8 @@ mod traffic;
 mod tx_workload;
 #[path = "verification.rs"]
 mod verification;
+#[path = "vote_workload.rs"]
+mod vote_workload;
 
 use crate::checks::check_member_counts;
 
@@ -71,19 +72,12 @@ pub fn run(options: &Options, trial: usize) -> Result<Value> {
         return Ok(row);
     }
 
-    let state =
-        std::env::var_os("RUSTAXA_PIPELINE_STATE").map_or_else(std::env::temp_dir, PathBuf::from);
-    let directory = tempfile::tempdir_in(state)?;
+    let directory = controls::directory()?;
+    if options.case.is_vote() {
+        return vote_workload::run(row, options, directory.path());
+    }
     let fresh = options.case == Case::Fresh;
-    let fixture = if fresh || options.senders > 1 || options.case.is_tx_diagnostic() {
-        Fixture::with_senders(
-            directory.path(),
-            options.senders,
-            if fresh { options.warmup_groups } else { 0 },
-        )?
-    } else {
-        Fixture::new(directory.path())?
-    };
+    let fixture = controls::fixture(directory.path(), options)?;
     let application = fixture.open(&directory.path().join("node"))?;
     let collector = options
         .collector

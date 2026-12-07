@@ -21,7 +21,7 @@ use serde_json::{Value, json};
 use crate::fixtures::{Fixture, transaction_packet};
 
 use super::{
-    BATCH_SIZE, Options, SYNC, TRANSACTION, node,
+    BATCH_SIZE, Case, Options, SYNC, TRANSACTION, node,
     results::{self, ns, per_item, rate, since, thread_cpu_ns},
 };
 
@@ -219,4 +219,23 @@ pub(super) fn sink_control(options: &Options) -> Result<Value> {
         "cpu_ns_per_write": per_item(cpu, attempts),
         "memory_sink": results::sink(&snapshot, start),
     }))
+}
+
+pub(super) fn directory() -> Result<tempfile::TempDir> {
+    let state = std::env::var_os("RUSTAXA_PIPELINE_STATE")
+        .map_or_else(std::env::temp_dir, std::path::PathBuf::from);
+    Ok(tempfile::tempdir_in(state)?)
+}
+
+pub(super) fn fixture(root: &std::path::Path, options: &Options) -> Result<Fixture> {
+    let fresh = options.case == Case::Fresh;
+    if fresh || options.senders > 1 || options.case.is_tx_diagnostic() {
+        Fixture::with_senders(
+            root,
+            options.senders,
+            if fresh { options.warmup_groups } else { 0 },
+        )
+    } else {
+        Fixture::new(root)
+    }
 }

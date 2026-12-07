@@ -62,6 +62,15 @@ impl Fixture {
     }
 
     pub fn with_senders(root: &Path, measured: usize, warmup: usize) -> Result<Self> {
+        Self::with_votes(root, measured, warmup, 0)
+    }
+
+    pub fn with_votes(
+        root: &Path,
+        measured: usize,
+        warmup: usize,
+        validators: usize,
+    ) -> Result<Self> {
         fs::create_dir_all(root)?;
         let reference =
             Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/node_configuration");
@@ -97,6 +106,26 @@ impl Fixture {
             "vrf_key": format!("0x{}", hex::encode(vrf_key)),
             "delegations": delegations,
         }]);
+        if validators > 0 {
+            genesis_data["pbft"]["committee_size"] = json!("0x100000");
+            for index in 0..validators {
+                let (signer, public_key, _) = vote_keys(index)?;
+                let address = format!("{:#x}", signer_address(&signer));
+                genesis_data["initial_balances"][&address] = json!("0x9000000000000000000000");
+                genesis_data["dpos"]["initial_validators"]
+                    .as_array_mut()
+                    .context("Missing genesis validators")?
+                    .push(json!({
+                        "address": address,
+                        "owner": address,
+                        "commission": "0x0",
+                        "description": "Packet benchmark validator",
+                        "endpoint": "",
+                        "vrf_key": format!("0x{}", hex::encode(public_key)),
+                        "delegations": { &address: STAKE },
+                    }));
+            }
+        }
         fs::write(&genesis, serde_json::to_vec(&genesis_data)?)?;
         fs::write(
             &wallet,
@@ -163,14 +192,23 @@ impl Fixture {
 
     pub fn vote(&self, round: u64) -> Result<VoteFixture> {
         let vote_rlp = self.cert_vote(1, round, H256::repeat_byte(0x21))?;
-        let hash = keccak256(&vote_rlp);
-        let mut packet = RlpStream::new_list(2);
-        packet.append_raw(&vote_rlp, 1).append(&0u8);
-        Ok(VoteFixture {
-            packet: packet.out().to_vec(),
-            vote_rlp,
-            hash,
-        })
+        Ok(vote_fixture(vote_rlp))
+    }
+
+    pub fn validator_vote(index: usize, round: u64) -> Result<VoteFixture> {
+        let (node_key, vrf_key, vrf_secret) = vote_keys(index)?;
+        let signed = generate_pbft_vote(PbftVoteGenerationInput {
+            block_hash: H256::repeat_byte(0x21),
+            vote_type: PbftVoteType::Cert,
+            period: 1,
+            round,
+            step: 3,
+            node_secret: node_key.to_bytes().into(),
+            vrf_secret: *vrf_secret,
+            expected_voter: signer_address(&node_key),
+            expected_vrf_public_key: vrf_key,
+        })?;
+        Ok(vote_fixture(signed.vote_rlp))
     }
 
     fn cert_vote(&self, period: u64, round: u64, block_hash: H256) -> Result<Vec<u8>> {
@@ -414,4 +452,30 @@ pub fn transaction_packet(transactions: &[Vec<u8>], hashes: &[H256]) -> Vec<u8> 
     append_transactions(&mut packet, transactions);
     packet.append_list(hashes);
     packet.out().to_vec()
+}
+
+fn signer_address(key: &SigningKey) -> H160 {
+    let digest = keccak256(&key.verifying_key().to_sec1_point(false).as_bytes()[1..]);
+    H160::from_slice(&digest.as_bytes()[12..])
+}
+
+fn vote_keys(index: usize) -> Result<(SigningKey, [u8; 32], Zeroizing<[u8; 64]>)> {
+    let index = u64::try_from(index)?.to_be_bytes();
+    let mut seed = [0x71; 32];
+    seed[..8].copy_from_slice(&index);
+    let signer = SigningKey::from_slice(keccak256(&seed).as_bytes())?;
+    seed[8] = 0x72;
+    let (public, secret) = vrf::keypair_from_seed(keccak256(&seed).as_fixed_bytes())?;
+    Ok((signer, public, secret))
+}
+
+fn vote_fixture(vote_rlp: Vec<u8>) -> VoteFixture {
+    let hash = keccak256(&vote_rlp);
+    let mut packet = RlpStream::new_list(2);
+    packet.append_raw(&vote_rlp, 1).append(&0u8);
+    VoteFixture {
+        packet: packet.out().to_vec(),
+        vote_rlp,
+        hash,
+    }
 }

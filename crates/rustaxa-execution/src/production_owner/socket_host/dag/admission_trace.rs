@@ -24,6 +24,9 @@ impl DagIngressTrace for DagAdmissionTrace<'_> {
             DagIngressStage::VdfVerification => "dag_vdf_verification",
             DagIngressStage::GasChecks => "dag_gas_checks",
             DagIngressStage::DurablePublication => "dag_durable_publication",
+            DagIngressStage::PublicationPrepare => "dag_publication_prepare",
+            DagIngressStage::PublicationAccountNonces => "dag_publication_account_nonces",
+            DagIngressStage::PublicationCommit => "dag_publication_commit",
         };
         self.capture.stage(
             "dag_admission",

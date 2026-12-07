@@ -332,7 +332,12 @@ impl PbftService {
 
         facts.vrf_key_ready = !facts.unknown_error;
 
-        let validation = measure_pbft_vote_stage!(CheckVrfProof, vote.validate(facts))?;
+        let validation = measure_pbft_vote_stage!(
+            CheckVrfProof,
+            vote.validate_observing_strict_vrf(facts, || {
+                measure_pbft_vote_stage!(StrictVrfInvocations, ())
+            })
+        )?;
         if validation.rejected {
             return Ok(validation);
         }

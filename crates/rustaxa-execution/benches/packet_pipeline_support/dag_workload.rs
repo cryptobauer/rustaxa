@@ -204,6 +204,7 @@ pub(super) fn run(
         &phase,
     )?;
     let query = application.query_client();
+    let mut stored_bytes = Vec::new();
     for (observation, block) in observed.iter().zip(&traffic.blocks) {
         ensure!(
             matches!(observation, NetworkObservation::Dag(bytes) if *bytes == block.signed.block_rlp),
@@ -214,12 +215,16 @@ pub(super) fn run(
             stored.found && stored.block_rlp == block.signed.block_rlp,
             "DAG storage changed canonical block bytes"
         );
+        stored_bytes.extend_from_slice(&(stored.block_rlp.len() as u64).to_le_bytes());
+        stored_bytes.extend_from_slice(&stored.block_rlp);
         for transaction in &block.transactions {
             let view = query.transaction_by_hash(keccak256(transaction).0)?;
             ensure!(
                 view.found && view.transaction_rlp == *transaction,
                 "DAG storage did not resolve a canonical transaction reference"
             );
+            stored_bytes.extend_from_slice(&(view.transaction_rlp.len() as u64).to_le_bytes());
+            stored_bytes.extend_from_slice(&view.transaction_rlp);
         }
     }
     let finalized_period = query.consensus_live_status()?.finalized_chain_size;
@@ -266,7 +271,9 @@ pub(super) fn run(
     row["useful_work"] = json!({
         "committed_dag_blocks": accepted,
         "committed_dag_blocks_per_second": rate(accepted, elapsed),
+        "scheduler_cpu_ns_per_committed_dag_block": per_item(cpu, accepted),
         "processing_cpu_ns_per_committed_dag_block": per_item(processing, accepted),
+        "stored_block_and_transaction_keccak256": format!("{:#x}", keccak256(&stored_bytes)),
         "duplicate_dag_packets": duplicates,
         "source_known_block_effects": source_known_effects,
         "transaction_reference_counts_source": "fixture",
@@ -286,6 +293,16 @@ pub(super) fn run(
         row["dispatch_cost_by_wire_kind"] = results::dispatch_cost(&baseline, &admission);
     }
     results::add_dag_cost_report(&mut row, pipeline)?;
+    if let Some(report) = pipeline.dag_cost_report()? {
+        row["dag_runtime_work"] = json!(
+            report
+                .work_rows()
+                .map(|(outcome, work, count)| {
+                    json!({"outcome": outcome, "work": work, "count": count})
+                })
+                .collect::<Vec<_>>()
+        );
+    }
     pipeline.stop();
     Ok(row)
 }

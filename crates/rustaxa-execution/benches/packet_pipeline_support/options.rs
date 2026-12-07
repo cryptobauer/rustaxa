@@ -15,6 +15,9 @@ pub(super) enum Case {
     TxOverCapacityKnown,
     TxFresh,
     TxMixed,
+    VoteFresh,
+    VoteRepeated,
+    VoteEvicted,
     DagTransactions,
     DagRepeated,
     DagFresh,
@@ -35,6 +38,9 @@ impl Case {
             Self::TxOverCapacityKnown => "tx-over-capacity-known",
             Self::TxFresh => "tx-fresh",
             Self::TxMixed => "tx-mixed",
+            Self::VoteFresh => "vote-fresh",
+            Self::VoteRepeated => "vote-repeated",
+            Self::VoteEvicted => "vote-evicted",
             Self::DagTransactions => "dag-transactions",
             Self::DagRepeated => "dag-repeated",
             Self::DagFresh => "dag-fresh",
@@ -43,6 +49,13 @@ impl Case {
             Self::Sync => "sync",
             Self::SinkControl => "sink-control",
         }
+    }
+
+    pub(super) const fn is_vote(self) -> bool {
+        matches!(
+            self,
+            Self::VoteFresh | Self::VoteRepeated | Self::VoteEvicted
+        )
     }
 
     pub(super) const fn is_dag(self) -> bool {
@@ -108,7 +121,8 @@ impl Options {
                 "--help" | "-h" => {
                     println!(
                         "packet_pipeline --case smoke|steady|paced|fresh|dag-transactions|dag-repeated|dag-fresh|dag-mixed|mixed-priorities|sync|sink-control\n\
-                         Transaction diagnostics use --case tx-warm-known|tx-over-capacity-known|tx-fresh|tx-mixed --senders 1|8.\n\
+                         Vote diagnostics use --case vote-fresh|vote-repeated|vote-evicted.\n\
+                         Transaction diagnostics use --case tx-warm-known|tx-over-capacity-known|tx-fresh|tx-mixed --senders 1|4|8.\n\
                          --trials N --groups N --warmup-groups N --unique-groups N --senders N --copies N\n\
                          --producers N --sinks N --rate N --in-flight N --gossip-ms N\n\
                          For dag-fresh and dag-mixed, --rate sets offered unique blocks per second.\n\
@@ -129,6 +143,9 @@ impl Options {
                         "tx-over-capacity-known" => Case::TxOverCapacityKnown,
                         "tx-fresh" => Case::TxFresh,
                         "tx-mixed" => Case::TxMixed,
+                        "vote-fresh" => Case::VoteFresh,
+                        "vote-repeated" => Case::VoteRepeated,
+                        "vote-evicted" => Case::VoteEvicted,
                         "dag-transactions" => Case::DagTransactions,
                         "dag-repeated" => Case::DagRepeated,
                         "dag-fresh" => Case::DagFresh,
@@ -164,6 +181,8 @@ impl Options {
             Case::TxWarmKnown => 1_024,
             Case::TxOverCapacityKnown => TX_CAPACITY_GROUPS,
             Case::TxFresh | Case::TxMixed => 128,
+            Case::VoteFresh | Case::VoteRepeated => 256,
+            Case::VoteEvicted => 384,
             Case::SinkControl => 100_000,
             Case::Sync => 1,
             Case::DagRepeated => 1_024,
@@ -176,13 +195,18 @@ impl Options {
         let copies = copies.unwrap_or(match case {
             Case::DagRepeated | Case::DagFresh => 1,
             Case::DagMixed => 3,
+            Case::VoteFresh | Case::VoteEvicted => 1,
+            Case::VoteRepeated => 3,
             _ if tx => 1,
             _ => 2,
         });
 
         let unique_groups = unique_groups.unwrap_or_else(|| match case {
             Case::DagRepeated | Case::TxWarmKnown => 1,
-            Case::DagFresh
+            Case::VoteFresh
+            | Case::VoteRepeated
+            | Case::VoteEvicted
+            | Case::DagFresh
             | Case::DagMixed
             | Case::Fresh
             | Case::TxOverCapacityKnown
@@ -200,12 +224,12 @@ impl Options {
         let senders = senders.unwrap_or(if fresh { unique_groups } else { 1 });
         let rate = match case {
             Case::Paced => Some(rate.unwrap_or(1_000)),
-            Case::DagFresh => rate,
+            Case::DagFresh | Case::VoteFresh | Case::VoteRepeated => rate,
             Case::DagMixed => Some(rate.unwrap_or(250)),
             _ => {
                 ensure!(
                     rate.is_none(),
-                    "--rate requires paced, dag-fresh or dag-mixed"
+                    "--rate requires paced, DAG or vote profiles"
                 );
                 None
             }
@@ -228,7 +252,7 @@ impl Options {
             unique_groups
         };
         ensure!(
-            dag || unique_batches * BATCH_SIZE <= 5_500,
+            dag || case.is_vote() || unique_batches * BATCH_SIZE <= 5_500,
             "The production gossip snapshot covers at most 5500 live fixture members"
         );
         if fresh {
@@ -289,10 +313,24 @@ impl Options {
                 "The sync case requires one group, one producer and one peer"
             );
         }
+        if case.is_vote() {
+            ensure!(
+                groups <= 512
+                    && unique_groups == groups
+                    && warmup_groups == 0
+                    && senders == 1
+                    && producers == 1
+                    && ((case == Case::VoteFresh && copies == 1)
+                        || (case == Case::VoteRepeated && copies > 1)
+                        || (case == Case::VoteEvicted && copies == 1 && groups >= 384)),
+                "Invalid vote profile parameters"
+            );
+            distinct_buffers = true;
+        }
         if tx {
             ensure!(
-                matches!(senders, 1 | 8),
-                "Transaction diagnostics require one or eight senders"
+                matches!(senders, 1 | 4 | 8),
+                "Transaction diagnostics require one, four or eight senders"
             );
             ensure!(
                 copies == 1 && producers == 1 && warmup_groups == 0 && interval_ms.is_none(),
@@ -327,7 +365,7 @@ impl Options {
             Case::Smoke | Case::DagTransactions | Case::MixedPriorities | Case::Sync
         );
         collector |= exact && !dag && case != Case::SinkControl;
-        exact |= dag || tx;
+        exact |= dag || tx || case.is_vote();
         ensure!(
             !(exact && allow_overload),
             "Exact output checks require a lossless run"

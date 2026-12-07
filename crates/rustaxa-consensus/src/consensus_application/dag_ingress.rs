@@ -82,10 +82,10 @@ impl ConsensusIngressService {
             });
         }
         let result = (|| {
-            let (mut step, resolved_transactions) = observe_dag_ingress(
+            let (mut step, resolved_transactions) = observe_dag_ingress_with_trace(
                 trace,
                 DagIngressStage::TransactionResolution,
-                || {
+                |trace| {
                     let transaction_query =
                         self.dag_transaction.prepare_verify_block_transactions()?;
                     let account_nonce_facts =
@@ -101,6 +101,17 @@ impl ConsensusIngressService {
                         &supplied_payloads,
                         &native_payloads,
                     );
+                    if let Some(trace) = trace.as_mut() {
+                        let attached = resolved_transactions
+                            .iter()
+                            .filter(|payload| supplied_payloads.contains_key(&payload.hash))
+                            .count();
+                        trace.observe_transaction_resolution(
+                            views.len(),
+                            attached,
+                            resolved_transactions.len() - attached,
+                        );
+                    }
                     let step = self.dag_transaction.complete_verify_block_transactions(
                         DagVerifyBlockTransactionCompletionReport {
                             cursor_id: transaction_query.cursor_id,
@@ -176,16 +187,17 @@ impl ConsensusIngressService {
                     block_rlp: request.block_rlp,
                 });
             }
-            observe_dag_ingress(
+            observe_dag_ingress_with_trace(
                 trace,
                 DagIngressStage::DurablePublication,
-                || {
+                |trace| {
                     self.publish_dag_ingress_block(
                         request,
                         block,
                         block_hash,
                         author,
                         resolved_transactions,
+                        trace,
                     )
                 },
                 |report| {
@@ -213,17 +225,32 @@ impl ConsensusIngressService {
         block_hash: H256,
         author: Option<ethereum_types::H160>,
         resolved_transactions: Vec<DagAddBlockTransactionPayload>,
+        trace: &mut Option<&mut dyn DagIngressTrace>,
     ) -> Result<DagBlockIngressReport> {
-        let prepared = self
-            .dag_transaction
-            .prepare_add_block(DagAddBlockPrepareRequest {
-                expected_hash: block_hash,
-                block_rlp: request.block_rlp.clone(),
-                validate_hash: true,
-                save: true,
-                proposed: request.proposed,
-                transactions: resolved_transactions,
-            })?;
+        let prepared = observe_dag_ingress(
+            trace,
+            DagIngressStage::PublicationPrepare,
+            || {
+                self.dag_transaction
+                    .prepare_add_block(DagAddBlockPrepareRequest {
+                        expected_hash: block_hash,
+                        block_rlp: request.block_rlp.clone(),
+                        validate_hash: true,
+                        save: true,
+                        proposed: request.proposed,
+                        transactions: resolved_transactions,
+                    })
+            },
+            |prepared| {
+                if prepared.duplicate {
+                    DagIngressDecision::Duplicate
+                } else if prepared.accepted {
+                    DagIngressDecision::Passed
+                } else {
+                    DagIngressDecision::Rejected
+                }
+            },
+        )?;
         if prepared.cursor_id == 0 {
             let reject_code = if prepared.expired {
                 crate::dag::DAG_VERIFY_REJECT_EXPIRED_BLOCK
@@ -247,25 +274,40 @@ impl ConsensusIngressService {
             });
         }
         let commit = (|| {
-            let nonces = self.load_operation_account_nonces(
-                prepared
-                    .account_requests
-                    .iter()
-                    .map(|value| value.sender.0)
-                    .collect(),
+            let nonces = observe_dag_ingress_with_trace(
+                trace,
+                DagIngressStage::PublicationAccountNonces,
+                |trace| {
+                    self.load_operation_account_nonces(
+                        prepared
+                            .account_requests
+                            .iter()
+                            .map(|value| value.sender.0)
+                            .collect(),
+                        trace,
+                    )
+                },
+                |_| DagIngressDecision::Passed,
             )?;
-            self.dag_transaction
-                .complete_add_block(DagAddBlockCompletion {
-                    cursor_id: prepared.cursor_id,
-                    account_nonce_facts: nonces
-                        .into_iter()
-                        .enumerate()
-                        .map(|(input_index, account_nonce)| DagAddBlockAccountNonceFact {
-                            input_index: input_index as u64,
-                            account_nonce,
+            observe_dag_ingress(
+                trace,
+                DagIngressStage::PublicationCommit,
+                || {
+                    self.dag_transaction
+                        .complete_add_block(DagAddBlockCompletion {
+                            cursor_id: prepared.cursor_id,
+                            account_nonce_facts: nonces
+                                .into_iter()
+                                .enumerate()
+                                .map(|(input_index, account_nonce)| DagAddBlockAccountNonceFact {
+                                    input_index: input_index as u64,
+                                    account_nonce,
+                                })
+                                .collect(),
                         })
-                        .collect(),
-                })
+                },
+                |_| DagIngressDecision::Committed,
+            )
         })();
         let commit = match commit {
             Ok(commit) => commit,
@@ -354,12 +396,19 @@ impl ConsensusIngressService {
             .context("PRODUCTION_DAG_NONCE_CHECKPOINT_UNAVAILABLE")
     }
 
-    fn load_operation_account_nonces(&self, addresses: Vec<[u8; 20]>) -> Result<Vec<U256>> {
+    fn load_operation_account_nonces(
+        &self,
+        addresses: Vec<[u8; 20]>,
+        trace: &mut Option<&mut dyn DagIngressTrace>,
+    ) -> Result<Vec<U256>> {
         let _operation = self.composition.mutation()?;
         let block = self.final_chain.last_block_number_typed()?;
         if let production_application::ApplicationComposition::Production(source) =
             &self.composition
         {
+            if let Some(trace) = trace.as_mut() {
+                trace.observe_publication_account_requests(addresses.len(), addresses.len());
+            }
             return source
                 .account_records(block, &addresses)?
                 .into_iter()
@@ -370,6 +419,9 @@ impl ConsensusIngressService {
                     production_application::bounded_account_integer(&nonce)
                 })
                 .collect();
+        }
+        if let Some(trace) = trace.as_mut() {
+            trace.observe_publication_account_requests(addresses.len(), 0);
         }
         addresses
             .into_iter()
