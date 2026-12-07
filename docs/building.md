@@ -94,6 +94,18 @@ taskset -c 2,3 cargo bench --locked -p rustaxa-execution --features packet_pipel
 taskset -c 2,3 cargo bench --locked -p rustaxa-execution --features packet_pipeline_bench --bench packet_pipeline -- --case paced --groups 5200 --warmup-groups 128 --unique-groups 32 --rate 2000 --gossip-ms 20 --collector --allow-overload
 ```
 
+Use the vote and transaction cases to isolate scheduler costs. The vote
+cases check distinct votes, replay from multiple sources, and replay beyond
+the verification cache's capacity. The warm transaction case keeps the
+packet width at eight and varies the number of senders. The fresh case uses
+new signed members from distinct senders.
+
+```sh
+cargo bench --locked -p rustaxa-execution --features packet_pipeline_bench --bench packet_pipeline -- --case vote-repeated --groups 256
+cargo bench --locked -p rustaxa-execution --features packet_pipeline_bench --bench packet_pipeline -- --case tx-warm-known --senders 8
+cargo bench --locked -p rustaxa-execution --features packet_pipeline_bench --bench packet_pipeline -- --case tx-fresh --senders 8
+```
+
 The DAG profiles check exact relays, source knowledge, canonical storage
 bytes and final packet reservations. They build and sign inputs before timing.
 The mixed profile keeps the new-block offer rate fixed when the copy count
@@ -135,6 +147,27 @@ from another checkout, set `RUSTAXA_PIPELINE_REVISION` to its source revision.
 Compare fixture digests, terminal outcomes, admitted and delivered members
 per sink, and final reservations before comparing rates and latency. Vary the
 collector in separate paired runs to measure probe overhead.
+
+## Authenticated slow-peer benchmark
+
+This fixture measures delivery of votes to a healthy TCP peer while another
+peer writes a large PBFT sync response. The slow condition pauses the sync
+receiver after bytes reach its socket. Each trial compares this condition
+with a continuously reading receiver. Both check full sync payload bytes,
+vote identity and order, and effect acknowledgments after write completion.
+
+```sh
+cargo test --locked --release -p rustaxa-execution --features packet_pipeline_bench --test packet_pipeline_slow_peer packet_pipeline_slow_peer_smoke -- --exact
+cargo test --locked --release -p rustaxa-execution --features packet_pipeline_bench --test packet_pipeline_slow_peer packet_pipeline_slow_peer_release -- --ignored --exact --nocapture
+```
+
+Set `RUSTAXA_SLOW_PEER_RESULTS_DIR` to an existing output directory for the
+per-packet CSV records. Set `RUSTAXA_SLOW_PEER_FIRST` to `healthy` or
+`slow` to alternate condition order. Compute excess p99 by subtracting the
+healthy condition's offer-to-receipt p99 from the slow condition's p99 in
+the same trial. Compare excess across paired revisions. The sync data is
+an egress fixture. Admission and finalized throughput require separate
+workloads.
 
 ## Python checks
 
