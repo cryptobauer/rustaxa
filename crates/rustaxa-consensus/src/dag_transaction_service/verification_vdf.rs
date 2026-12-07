@@ -2,6 +2,14 @@
 
 use super::*;
 
+mod cache;
+use crate::dag::{DAG_VERIFY_VDF_STATUS_INVALID, DAG_VERIFY_VDF_STATUS_VALID};
+pub(super) use cache::ProofCache;
+use cache::ProofInputs;
+
+#[cfg(test)]
+mod tests;
+
 impl DagTransactionService {
     /// Runs native VDF sortition verification between cursor snapshot and revalidation.
     ///
@@ -35,23 +43,57 @@ impl DagTransactionService {
             .lock()?
             .params_for_period_from_storage(snapshot.proposal_period)
             .context("DAG_VERIFY_SESSION_VDF_SORTITION_PARAMS")?;
-        let vdf_status = match decoded_block.and_then(|(block, payload)| {
-            verify_decoded_block_sortition(
-                &block,
-                &payload,
-                request.proposal_period_hash,
-                &snapshot.vrf_public_key,
+        let (vdf_status, verified_inputs) = if let Ok((block, payload)) = decoded_block {
+            let inputs = ProofInputs {
+                block_level: request.block_level,
+                proposal_period: snapshot.proposal_period,
+                proposal_period_hash: request.proposal_period_hash,
                 sortition_params,
-                snapshot.vote_count,
-                snapshot.max_vote_count,
-            )
-        }) {
-            Ok(result) => result.vdf_status,
-            Err(_) => crate::dag::DAG_VERIFY_VDF_STATUS_INVALID,
+                vote_count: snapshot.vote_count,
+                max_vote_count: snapshot.max_vote_count,
+                vrf_public_key: snapshot.vrf_public_key,
+            };
+            if self
+                .vdf_proofs
+                .contains(snapshot.fingerprint, &request.block_rlp, &inputs)
+            {
+                #[cfg(test)]
+                benchmark_dag_proof::record_hit();
+                (DAG_VERIFY_VDF_STATUS_VALID, None)
+            } else {
+                let verify = || {
+                    verify_decoded_block_sortition(
+                        &block,
+                        &payload,
+                        inputs.proposal_period_hash,
+                        &inputs.vrf_public_key,
+                        inputs.sortition_params,
+                        inputs.vote_count,
+                        inputs.max_vote_count,
+                    )
+                };
+                #[cfg(test)]
+                let result = benchmark_dag_proof::measure_proof(verify);
+                #[cfg(not(test))]
+                let result = verify();
+                let status = result.map_or(DAG_VERIFY_VDF_STATUS_INVALID, |proof| proof.vdf_status);
+                (
+                    status,
+                    (status == DAG_VERIFY_VDF_STATUS_VALID).then_some(inputs),
+                )
+            }
+        } else {
+            (DAG_VERIFY_VDF_STATUS_INVALID, None)
         };
-        self.dag
+        let step = self
+            .dag
             .lock()?
-            .complete_verify_block_vdf(&snapshot, vdf_status)
+            .complete_verify_block_vdf(&snapshot, vdf_status)?;
+        if let Some(inputs) = verified_inputs {
+            self.vdf_proofs
+                .remember(snapshot.fingerprint, request.block_rlp, inputs);
+        }
+        Ok(step)
     }
 
     /// Applies retained EVM gas facts to the active native verifier cursor.

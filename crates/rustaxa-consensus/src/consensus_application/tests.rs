@@ -140,4 +140,5 @@ pub(super) fn execution_configuration_bootstrap(
 mod bootstrap;
 mod configuration;
 mod dag;
+mod dag_pipeline;
 mod transaction;

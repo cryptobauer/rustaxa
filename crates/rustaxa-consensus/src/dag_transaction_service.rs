@@ -83,10 +83,15 @@ pub struct DagTransactionService {
     transaction: TransactionService,
     dag: DagService,
     sortition: SortitionService,
+    vdf_proofs: verification_vdf::ProofCache,
     proposal_metrics: std::sync::OnceLock<proposal_metrics::DagProposalCounters>,
 }
 
 mod add_block;
+#[cfg(test)]
+/// Proof attribution for test assertions.
+#[path = "dag_transaction_service/verification_vdf/benchmark.rs"]
+pub mod benchmark_dag_proof;
 mod candidate;
 mod finalization;
 mod proposal_metrics;
@@ -140,6 +145,7 @@ impl DagTransactionService {
             transaction,
             dag,
             sortition,
+            vdf_proofs: Default::default(),
             proposal_metrics: Default::default(),
         })
     }
@@ -161,6 +167,7 @@ impl DagTransactionService {
                 transaction,
                 dag,
                 sortition,
+                vdf_proofs: Default::default(),
                 proposal_metrics: Default::default(),
             },
             max_levels_per_period,
