@@ -2,7 +2,8 @@
 
 use std::{
     collections::VecDeque,
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, OnceLock},
+    thread::{self, Thread},
 };
 
 use anyhow::Result;
@@ -22,6 +23,7 @@ const PRIORITY_BURST: [usize; 3] = [4, 4, 3];
 pub(super) struct PacketQueue {
     stores: [Arc<PacketStore>; 9],
     queues: Mutex<Queues>,
+    scheduler: OnceLock<Thread>,
 }
 
 #[derive(Default)]
@@ -47,7 +49,16 @@ impl PacketQueue {
                 PacketStore::new(SLOTS, DATA_BYTES)?,
             ],
             queues: Mutex::new(Queues::default()),
+            scheduler: OnceLock::new(),
         })
+    }
+
+    pub(super) fn register_scheduler(&self) -> Result<()> {
+        anyhow::ensure!(
+            self.scheduler.set(thread::current()).is_ok(),
+            "packet scheduler already registered"
+        );
+        Ok(())
     }
 
     #[cfg(test)]
@@ -103,7 +114,12 @@ impl PacketQueue {
         if let Some(collector) = collector {
             collector.admitted(packet.source(), queue.len() + 1);
         }
+        let first_in_lane = queue.is_empty();
         queue.push_back(packet);
+        drop(queues);
+        if first_in_lane && let Some(scheduler) = self.scheduler.get() {
+            scheduler.unpark();
+        }
         Ok(())
     }
 
@@ -187,5 +203,47 @@ impl Queues {
     fn next_priority(&mut self) {
         self.priority = (self.priority + 1) % PRIORITY_BURST.len();
         self.served = 0;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{sync::mpsc, time::Duration};
+
+    use rustaxa_types::ethereum::NodeId;
+
+    use crate::peers::{PeerRef, SessionId};
+
+    use super::*;
+
+    #[test]
+    fn accepted_packet_wakes_the_scheduler() {
+        let queue = Arc::new(PacketQueue::new().unwrap());
+        let scheduler_queue = queue.clone();
+        let (armed, ready) = mpsc::channel();
+        let (send, woke) = mpsc::channel();
+        let scheduler = thread::spawn(move || {
+            scheduler_queue.register_scheduler().unwrap();
+            armed.send(()).unwrap();
+            thread::park();
+            send.send(()).unwrap();
+        });
+        ready.recv().unwrap();
+        queue
+            .push(
+                PacketSource {
+                    peer: PeerRef::new(NodeId::new([0x42; 64]), SessionId(1)),
+                    capability_version: 6,
+                    packet_type: PacketType::DagBlockPacket,
+                    packet_id: 0,
+                },
+                Bytes::from_static(&[0xc0]),
+            )
+            .unwrap();
+        let result = woke.recv_timeout(Duration::from_secs(2));
+        scheduler.thread().unpark();
+        scheduler.join().unwrap();
+        result.unwrap();
+        assert_eq!(queue.len(), 1);
     }
 }

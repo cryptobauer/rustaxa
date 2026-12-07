@@ -265,6 +265,11 @@ impl SocketHost {
         }
     }
 
+    /// Registers the consumer that ingress wakes when a priority lane becomes nonempty.
+    pub fn register_packet_scheduler(&self) -> Result<()> {
+        self.packets.register_scheduler()
+    }
+
     /// Returns the current number of queued packets across all lanes.
     pub fn queued_packets(&self) -> usize {
         self.packets.len()

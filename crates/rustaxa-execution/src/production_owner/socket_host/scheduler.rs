@@ -42,6 +42,13 @@ impl Worker {
         if let Some(cpu) = runtime.benchmark.as_ref().and_then(|control| control.cpu) {
             benchmark::pin_current_thread(cpu)?;
         }
+        state
+            .lock()
+            .map_err(|_| anyhow::anyhow!("network scheduler lock poisoned"))?
+            .as_ref()
+            .context("network scheduler stopped")?
+            .socket
+            .register_packet_scheduler()?;
         let mut next_ping = Instant::now() + PING_INTERVAL;
         let mut next_status = Instant::now() + STATUS_INTERVAL;
         let mut next_gossip = Instant::now() + interval;
@@ -261,7 +268,7 @@ impl Worker {
             drop(guard);
             pressure_log.observe(depth, limit, queue_sample_at);
             if idle {
-                thread::sleep(Duration::from_millis(2));
+                thread::park_timeout(Duration::from_millis(2));
             }
         }
         Ok(())
