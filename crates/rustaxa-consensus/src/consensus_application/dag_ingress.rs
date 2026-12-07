@@ -1,6 +1,7 @@
 //! Resolves, verifies, and publishes an ingress DAG block and its transactions.
 
 mod gas;
+mod publication_nonces;
 
 use super::*;
 
@@ -394,45 +395,6 @@ impl ConsensusIngressService {
                 },
             )?
             .context("PRODUCTION_DAG_NONCE_CHECKPOINT_UNAVAILABLE")
-    }
-
-    fn load_operation_account_nonces(
-        &self,
-        addresses: Vec<[u8; 20]>,
-        trace: &mut Option<&mut dyn DagIngressTrace>,
-    ) -> Result<Vec<U256>> {
-        let _operation = self.composition.mutation()?;
-        let block = self.final_chain.last_block_number_typed()?;
-        if let production_application::ApplicationComposition::Production(source) =
-            &self.composition
-        {
-            if let Some(trace) = trace.as_mut() {
-                trace.observe_publication_account_requests(addresses.len(), addresses.len());
-            }
-            return source
-                .account_records(block, &addresses)?
-                .into_iter()
-                .map(|record| {
-                    let nonce = record
-                        .map(|row| row.account.nonce.to_bytes())
-                        .unwrap_or_default();
-                    production_application::bounded_account_integer(&nonce)
-                })
-                .collect();
-        }
-        if let Some(trace) = trace.as_mut() {
-            trace.observe_publication_account_requests(addresses.len(), 0);
-        }
-        addresses
-            .into_iter()
-            .map(|address| {
-                Ok(self
-                    .final_chain
-                    .account_at_block(block, address)?
-                    .map(|account| U256::from_big_endian(&account.nonce.to_bytes()))
-                    .unwrap_or_default())
-            })
-            .collect()
     }
 }
 
