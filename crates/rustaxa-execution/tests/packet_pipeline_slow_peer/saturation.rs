@@ -32,7 +32,6 @@ const SWEEP_BATCHES: usize = 20;
 const SWEEP_OFFERS: usize = 10;
 const POST_RELEASE_LEAD: Duration = Duration::from_millis(250);
 const POST_RELEASE_INTERVAL: Duration = Duration::from_millis(18);
-const MIB: usize = 1024 * 1024;
 
 #[test]
 fn packet_pipeline_writer_saturation_smoke() -> Result<()> {
