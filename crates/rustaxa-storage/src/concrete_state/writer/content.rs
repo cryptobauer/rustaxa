@@ -474,7 +474,7 @@ impl ConcreteStateWriter {
 #[derive(Default)]
 pub(crate) struct PriorAccountProofs {
     identity: Option<(u64, ConcreteStateIdentity)>,
-    branches: AccountBranchCache,
+    cache: AccountProofCache,
 }
 
 impl ConcreteStateWriter {
@@ -500,7 +500,7 @@ impl ConcreteStateWriter {
             address: None,
         };
         let path = account_version_prefix(address);
-        let result = store.account(path, Some(&proofs.branches));
+        let result = store.account(path, Some(&proofs.cache));
         if result.is_err() {
             *proofs = PriorAccountProofs::default();
         }
@@ -512,10 +512,10 @@ impl PreparedTrieStore<'_> {
     fn account(
         &self,
         path: [u8; 32],
-        branches: Option<&AccountBranchCache>,
+        cache: Option<&AccountProofCache>,
     ) -> Result<ConcreteRead<ConcreteAccountRecord>, ConcreteReadError> {
-        let proof = match branches {
-            Some(branches) => verify_account_path(self, path, branches)?,
+        let proof = match cache {
+            Some(cache) => verify_account_path(self, path, cache)?,
             None => verify_path(
                 self,
                 self.identity.state_root,

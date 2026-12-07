@@ -128,7 +128,7 @@ fn branch_with_eight_accounts() -> (CountedStore, [[u8; 32]; 8]) {
 #[test]
 fn shares_sibling_account_reads_and_preserves_lazy_proof_errors() {
     let (mut store, paths) = branch_with_eight_accounts();
-    let branches = AccountBranchCache::default();
+    let cache = AccountProofCache::default();
     let uncached = |store: &CountedStore, path| {
         verify_path(
             store,
@@ -150,30 +150,30 @@ fn shares_sibling_account_reads_and_preserves_lazy_proof_errors() {
 
     for path in paths {
         assert_eq!(
-            verify_account_path(&store, path, &branches).unwrap(),
+            verify_account_path(&store, path, &cache).unwrap(),
             PathProof::Member(store.inner.values[&path].clone())
         );
     }
-    assert_eq!((store.nodes.get(), store.values.get()), (8, 15));
+    assert_eq!((store.nodes.get(), store.values.get()), (8, 8));
 
     let mut absent = [0; 32];
     absent[0] = 0x90;
     assert_eq!(
-        verify_account_path(&store, absent, &branches).unwrap(),
+        verify_account_path(&store, absent, &cache).unwrap(),
         PathProof::NonMember
     );
-    assert_eq!(store.values.get(), 15);
+    assert_eq!(store.values.get(), 8);
 
     let mut missing = [0; 32];
     missing[0] = 0x80;
     let error = Err(ConcreteReadError::HistoryUnavailable(store.identity()));
-    assert_eq!(verify_account_path(&store, missing, &branches), error);
+    assert_eq!(verify_account_path(&store, missing, &cache), error);
     assert_eq!(uncached(&store, missing), error);
 
     store.inner.nodes.insert([0xab; 32], vec![0xc0]);
     let error = uncached(&store, missing);
     assert!(matches!(error, Err(ConcreteReadError::Corrupt(_))));
-    assert_eq!(verify_account_path(&store, missing, &branches), error);
+    assert_eq!(verify_account_path(&store, missing, &cache), error);
 }
 
 #[test]

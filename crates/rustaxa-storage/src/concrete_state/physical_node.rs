@@ -87,16 +87,18 @@ pub(crate) trait PhysicalTrieStore {
 }
 
 const MAX_CACHED_BRANCHES: usize = 32;
-const MAX_CACHED_BRANCH_BYTES: usize = 64 * 1024;
+const MAX_CACHED_VERSIONS: usize = 32;
+const MAX_ACCOUNT_PROOF_CACHE_BYTES: usize = 64 * 1024;
 
 #[derive(Default)]
-pub(super) struct AccountBranchCache {
-    entries: RefCell<BranchEntries>,
+pub(super) struct AccountProofCache {
+    entries: RefCell<ProofEntries>,
 }
 
 #[derive(Default)]
-struct BranchEntries {
+struct ProofEntries {
     branches: HashMap<BranchPosition, Rc<CachedBranch>>,
+    versions: HashMap<[u8; 32], Vec<u8>>,
     bytes: usize,
 }
 
@@ -112,18 +114,18 @@ struct CachedBranch {
     canonical: Vec<u8>,
 }
 
-impl AccountBranchCache {
-    fn get(&self, position: &BranchPosition, physical: &[u8]) -> Option<Rc<CachedBranch>> {
+impl AccountProofCache {
+    fn branch(&self, position: &BranchPosition, physical: &[u8]) -> Option<Rc<CachedBranch>> {
         let entries = self.entries.borrow();
         let branch = entries.branches.get(position)?;
         (branch.physical == physical).then(|| Rc::clone(branch))
     }
 
-    fn remember(&self, position: BranchPosition, physical: &[u8], canonical: &[u8]) {
+    fn remember_branch(&self, position: BranchPosition, physical: &[u8], canonical: &[u8]) {
         let mut entries = self.entries.borrow_mut();
         let bytes = physical.len().saturating_add(canonical.len());
         if entries.branches.len() < MAX_CACHED_BRANCHES
-            && bytes <= MAX_CACHED_BRANCH_BYTES - entries.bytes
+            && bytes <= MAX_ACCOUNT_PROOF_CACHE_BYTES - entries.bytes
             && !entries.branches.contains_key(&position)
         {
             entries.branches.insert(
@@ -136,12 +138,26 @@ impl AccountBranchCache {
             entries.bytes += bytes;
         }
     }
+
+    fn version(&self, prefix: [u8; 32]) -> Option<Vec<u8>> {
+        self.entries.borrow().versions.get(&prefix).cloned()
+    }
+
+    fn remember_version(&self, prefix: [u8; 32], value: &[u8]) {
+        let mut entries = self.entries.borrow_mut();
+        if entries.versions.len() < MAX_CACHED_VERSIONS
+            && value.len() <= MAX_ACCOUNT_PROOF_CACHE_BYTES - entries.bytes
+        {
+            entries.versions.insert(prefix, value.to_vec());
+            entries.bytes += value.len();
+        }
+    }
 }
 
 pub(super) fn verify_account_path<S: PhysicalTrieStore>(
     store: &S,
     path: [u8; 32],
-    branches: &AccountBranchCache,
+    cache: &AccountProofCache,
 ) -> Result<PathProof, ConcreteReadError> {
     Context {
         store,
@@ -150,7 +166,7 @@ pub(super) fn verify_account_path<S: PhysicalTrieStore>(
         value_column: "3",
         value_prefix: |path| path,
         schema: TrieSchema::Account,
-        branches: Some(branches),
+        account_cache: Some(cache),
     }
     .verify(store.identity().state_root)
 }
@@ -172,7 +188,7 @@ pub(crate) fn verify_path<S: PhysicalTrieStore>(
         value_column,
         value_prefix,
         schema,
-        branches: None,
+        account_cache: None,
     }
     .verify(root)
 }
@@ -194,7 +210,7 @@ struct Context<'a, S, F> {
     value_column: &'a str,
     value_prefix: F,
     schema: TrieSchema,
-    branches: Option<&'a AccountBranchCache>,
+    account_cache: Option<&'a AccountProofCache>,
 }
 
 struct VerifiedNode {
@@ -309,7 +325,7 @@ impl<S: PhysicalTrieStore, F: Fn([u8; 32]) -> [u8; 32] + Copy> Context<'_, S, F>
             return Err(corrupt("physical branch extends past a complete key"));
         }
         let selected = follows_target.then(|| self.target[prefix.len()]);
-        let cached = self.branches.map(|cache| {
+        let cached = self.account_cache.map(|cache| {
             let mut position = BranchPosition {
                 prefix: [0; 64],
                 length: prefix.len(),
@@ -321,7 +337,7 @@ impl<S: PhysicalTrieStore, F: Fn([u8; 32]) -> [u8; 32] + Copy> Context<'_, S, F>
         // Cached siblings already passed canonical reconstruction in this read view.
         // The selected child still proves membership or non-membership for this key.
         if let Some((cache, position)) = &cached
-            && let Some(branch) = cache.get(position, rlp.as_raw())
+            && let Some(branch) = cache.branch(position, rlp.as_raw())
         {
             if let Some(nibble) = selected {
                 let mut child_prefix = [0; 64];
@@ -375,7 +391,7 @@ impl<S: PhysicalTrieStore, F: Fn([u8; 32]) -> [u8; 32] + Copy> Context<'_, S, F>
         });
         let canonical = super::witness_rlp::list(&parts)?;
         if let Some((cache, position)) = cached {
-            cache.remember(position, rlp.as_raw(), &canonical);
+            cache.remember_branch(position, rlp.as_raw(), &canonical);
         }
         Ok(VerifiedNode { canonical, proof })
     }
@@ -405,16 +421,27 @@ impl<S: PhysicalTrieStore, F: Fn([u8; 32]) -> [u8; 32] + Copy> Context<'_, S, F>
             if length != 64 {
                 return Err(corrupt("physical leaf key is not 32 bytes"));
             }
-            let leaf_key = nibbles_to_bytes(&leaf_path)?;
-            let selected = self
-                .store
-                .value(
-                    self.value_column,
-                    (self.value_prefix)(leaf_key),
-                    self.store.identity().period,
-                )?
-                .ok_or_else(|| ConcreteReadError::HistoryUnavailable(self.store.identity()))?;
-            if selected.value.is_empty() {
+            let value_prefix = (self.value_prefix)(nibbles_to_bytes(&leaf_path)?);
+            let cached = self
+                .account_cache
+                .and_then(|cache| cache.version(value_prefix));
+            let from_store = cached.is_none();
+            let value = match cached {
+                Some(value) => value,
+                None => {
+                    self.store
+                        .value(
+                            self.value_column,
+                            value_prefix,
+                            self.store.identity().period,
+                        )?
+                        .ok_or_else(|| {
+                            ConcreteReadError::HistoryUnavailable(self.store.identity())
+                        })?
+                        .value
+                }
+            };
+            if value.is_empty() {
                 return Err(corrupt("physical trie references a tombstoned value"));
             }
             let content = if count == 2 {
@@ -425,26 +452,29 @@ impl<S: PhysicalTrieStore, F: Fn([u8; 32]) -> [u8; 32] + Copy> Context<'_, S, F>
             if !content.is_empty() && content.len() != 32 && content.len() > 8 {
                 return Err(corrupt("physical leaf has invalid inline value width"));
             }
-            if !content.is_empty() && content.len() <= 8 && content != selected.value {
+            if !content.is_empty() && content.len() <= 8 && content != value {
                 return Err(corrupt("physical inline leaf and versioned value differ"));
             }
             let commitment = match self.schema {
-                TrieSchema::Account => account_commitment_rlp(
-                    &super::codec::decode_physical_account(&selected.value)?,
-                )?,
-                TrieSchema::Storage => super::witness_rlp::data(&selected.value)?,
+                TrieSchema::Account => {
+                    account_commitment_rlp(&super::codec::decode_physical_account(&value)?)?
+                }
+                TrieSchema::Storage => super::witness_rlp::data(&value)?,
             };
             let canonical =
                 super::witness_rlp::list(&[Part::Data(compact), Part::Data(&commitment)])?;
             if content.len() == 32 && keccak256(&canonical).as_slice() != content {
                 return Err(corrupt("physical leaf hash hint does not match its value"));
             }
+            if from_store && let Some(cache) = self.account_cache {
+                cache.remember_version(value_prefix, &value);
+            }
             let exact_target = follows_target && matches && leaf_path == self.target;
             return Ok(VerifiedNode {
                 canonical,
                 proof: if follows_target {
                     Some(if exact_target {
-                        PathProof::Member(selected.value)
+                        PathProof::Member(value)
                     } else {
                         PathProof::NonMember
                     })

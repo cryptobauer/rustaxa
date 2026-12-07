@@ -25,7 +25,7 @@ use super::codec::{
 };
 use super::diagnostics::{diagnostic_io, io_error};
 use super::physical_node::{
-    AccountBranchCache, InventoryLimits, PathProof, PhysicalTrieStore, SelectedVersion, TrieSchema,
+    AccountProofCache, InventoryLimits, PathProof, PhysicalTrieStore, SelectedVersion, TrieSchema,
     inventory_account_trie, inventory_touched_storage_trie, verify_account_path, verify_path,
 };
 use super::reader::ConcreteStoragePath;
