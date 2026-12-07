@@ -1,11 +1,10 @@
 //! Completes native sync responses one ordered socket write at a time.
 
 use rustaxa_consensus::network::service::*;
-use rustaxa_network::transport::PACKET_LIMIT;
+use rustaxa_network::{host::MAX_DEFERRED_SYNC_WRITES, transport::PACKET_LIMIT};
 
 use super::{effects::to_effect_result, *};
 
-const MAX_RESPONSES: usize = 4;
 const MAX_RESPONSE_BYTES: usize = 128 * 1024 * 1024;
 const MIN_DEFERRED_PACKET_SIZE: usize = 256 * 1024;
 
@@ -55,7 +54,7 @@ impl Worker {
         let targets = self.source_targets(&source.peer);
         let lane = source.capability_version;
         if !self.socket.supports_deferred_sync_writes()
-            || self.deferred_sync.0.len() >= MAX_RESPONSES
+            || self.deferred_sync.0.len() >= MAX_DEFERRED_SYNC_WRITES
         {
             return self.drain_effects(lane, payload_id, &targets);
         }
@@ -138,7 +137,7 @@ impl Worker {
     }
 
     pub(super) fn finish_deferred_sync(&mut self, stopping: bool) {
-        let mut peers = [const { None }; MAX_RESPONSES];
+        let mut peers = [const { None }; MAX_DEFERRED_SYNC_WRITES];
         for (slot, response) in peers.iter_mut().zip(self.deferred_sync.0.values()) {
             *slot = Some(response.peer.clone());
         }

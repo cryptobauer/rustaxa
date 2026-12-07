@@ -6,7 +6,8 @@ use crate::transport::PACKET_LIMIT;
 
 use super::*;
 
-const MAX_DEFERRED_WRITES: usize = 4;
+/// Limits active sync write jobs per socket host.
+pub const MAX_DEFERRED_SYNC_WRITES: usize = 5;
 const MAX_DEFERRED_BYTES: usize = 128 * 1024 * 1024;
 
 pub(super) struct DeferredWrite {
@@ -248,7 +249,10 @@ impl SocketHost {
 }
 
 fn check_capacity(jobs: usize, bytes: usize, length: usize, charge: usize) -> Result<()> {
-    ensure!(jobs < MAX_DEFERRED_WRITES, "Sync writer job limit reached");
+    ensure!(
+        jobs < MAX_DEFERRED_SYNC_WRITES,
+        "Sync writer job limit reached"
+    );
     ensure!(
         length < PACKET_LIMIT,
         "Sync packet exceeds the transport limit"
@@ -268,7 +272,7 @@ mod tests {
 
     #[test]
     fn refuses_jobs_and_payloads_above_limits() {
-        assert!(check_capacity(MAX_DEFERRED_WRITES, 0, 1, 1).is_err());
+        assert!(check_capacity(MAX_DEFERRED_SYNC_WRITES, 0, 1, 1).is_err());
         assert!(check_capacity(0, 0, PACKET_LIMIT, PACKET_LIMIT).is_err());
         assert!(check_capacity(1, MAX_DEFERRED_BYTES - 1, 1, 2).is_err());
         assert!(check_capacity(1, MAX_DEFERRED_BYTES - 1, 1, 1).is_ok());

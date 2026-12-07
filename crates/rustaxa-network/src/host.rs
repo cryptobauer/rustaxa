@@ -45,7 +45,7 @@ pub use self::connection_metrics::{
 };
 use self::connection_metrics::{Direction, Outcome};
 use self::connections::HandshakeSource;
-pub use self::deferred_writer::DeferredWriteCompletion;
+pub use self::deferred_writer::{DeferredWriteCompletion, MAX_DEFERRED_SYNC_WRITES};
 use self::ingress::{IngressFault, SessionIngress};
 pub use self::pressure::PressureConfig;
 use self::pressure::{Pressure, Processing};
