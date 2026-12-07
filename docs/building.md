@@ -117,6 +117,11 @@ cargo bench --locked -p rustaxa-execution --features packet_pipeline_bench --ben
 cargo bench --locked -p rustaxa-execution --features packet_pipeline_bench --bench packet_pipeline -- --case dag-mixed --groups 256 --rate 250 --copies 2
 ```
 
+Set `RUSTAXA_PACKET_PIPELINE_DAG_PROPOSERS=4` on the fresh case to run
+a separate corpus with four eligible proposers. This case also checks
+one replay after the fresh work drains. Compare the historical corpus
+and the multi-proposer corpus in separate trials.
+
 Set `RUSTAXA_PIPELINE_DAG_CPU=1` for separate stage diagnostics. This mode
 counts DAG stage calls and measures their scheduler CPU time by terminal
 outcome. Keep it off when measuring throughput.
@@ -168,6 +173,16 @@ healthy condition's offer-to-receipt p99 from the slow condition's p99 in
 the same trial. Compare excess across paired revisions. The sync data is
 an egress fixture. Admission and finalized throughput require separate
 workloads.
+
+To sweep simultaneous sync sessions, run the saturation case with each
+of `1`, `2`, `4` and `5`. Set `RUSTAXA_S8_WRITER_RESULTS_DIR` to
+an existing empty directory for the two receipt traces. The case checks
+two independent healthy sinks, exact sync and gossip bytes, and
+native acknowledgments after the socket writes return.
+
+```sh
+RUSTAXA_S8_SLOW_SESSIONS=5 cargo test --locked --release -p rustaxa-execution --features packet_pipeline_bench --test packet_pipeline_slow_peer saturation::packet_pipeline_writer_saturation_release -- --ignored --exact --nocapture
+```
 
 ## Python checks
 
