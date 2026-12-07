@@ -165,3 +165,47 @@ fn strict_network_admission_checks_the_current_vrf_key_for_a_repeated_proof() ->
     assert!(rejected.transaction.outcome.replay.inserted);
     Ok(())
 }
+
+#[test]
+fn strict_network_vrf_cache_preserves_conflicts_and_slashing() -> Result<()> {
+    let run = |use_cache| -> Result<PbftVoteAdmissionWithSlashingResult> {
+        let (_, storage) = temp_storage("pbft_vote_cached_proof_conflict");
+        let mut policy = config(0);
+        policy.committee_size = 5;
+        let mut service = PbftService::restore_with_deferred_manager_step(storage.clone(), policy)?;
+        if !use_cache {
+            service.strict_network_vrf_cache = None;
+        }
+        let voter = voter_from_secret(&NODE_SECRET);
+        let account = [0x78; 20];
+        let chain = final_chain_with_vote_validator_and_account(
+            storage,
+            voter,
+            vrf::public_key_from_secret(&VRF_SECRET)?,
+            5_000,
+            account,
+        );
+        let submitters = [SlashingSubmitterIdentity {
+            wallet_index: 0,
+            address: account,
+            nonce: U256::zero(),
+            balance: U256::from(1_000_000u64),
+        }];
+        let input = vote_input(PbftVoteType::Cert, 3, NODE_SECRET, 1);
+        let accepted = generate_pbft_vote(input.clone())?;
+        let conflict = generate_pbft_vote(PbftVoteGenerationInput {
+            block_hash: H256::repeat_byte(0x92),
+            ..input
+        })?;
+        let first = service.admit_network_verified_vote(&chain, &accepted.vote_rlp, &submitters)?;
+        assert!(first.transport_facts().accepted);
+        let outcome =
+            service.admit_network_verified_vote(&chain, &conflict.vote_rlp, &submitters)?;
+        assert!(outcome.transport_facts().report_slashing);
+        assert!(outcome.slashing_transaction_effect.is_some());
+        Ok(outcome)
+    };
+
+    assert_eq!(run(true)?, run(false)?);
+    Ok(())
+}

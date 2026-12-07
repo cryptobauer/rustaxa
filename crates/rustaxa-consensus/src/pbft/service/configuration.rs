@@ -257,6 +257,7 @@ impl PbftService {
 
         Ok(Self {
             strict_ingress: defer_manager_step,
+            strict_network_vrf_cache: defer_manager_step.then(StrictVrfVerificationCache::default),
             execution_guard: None,
             manager,
             chain,

@@ -138,6 +138,7 @@ use ethereum_types::{H160, H256, U256};
 use rand::RngExt;
 use rlp::{Rlp, RlpStream};
 use rustaxa_pbft_voting::PbftVoteType;
+use rustaxa_pbft_voting::validation::StrictVrfVerificationCache;
 use rustaxa_storage::{Storage, StorageWriteBatch};
 use rustaxa_types::LegacyTransactionEnvelope;
 use rustaxa_types::codec::rlp::pbft::SignedPbftBlockRlp;
@@ -326,6 +327,7 @@ pub(crate) struct PbftAcceptedSyncedPeriod {
 /// monotonically through [`Self::complete_bootstrap`].
 pub struct PbftService {
     strict_ingress: bool,
+    strict_network_vrf_cache: Option<StrictVrfVerificationCache>,
     execution_guard: Option<Arc<crate::pbft::execution_guard::PbftExecutionGuard>>,
     manager: PbftManagerService,
     chain: PbftChainService,

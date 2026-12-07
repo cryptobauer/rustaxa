@@ -2,6 +2,18 @@
 
 use super::*;
 
+mod verification_cache;
+
+pub use verification_cache::StrictVrfVerificationCache;
+use verification_cache::StrictVrfVerificationInput;
+
+/// Work performed at the strict VRF verification checkpoint.
+#[derive(Debug, Eq, PartialEq)]
+pub enum StrictVrfVerification {
+    Invoked,
+    CacheHit,
+}
+
 /// Validates canonical legacy PBFT vote bytes from external state facts.
 ///
 /// This function composes byte inspection, VRF proof verification, threshold
@@ -26,6 +38,7 @@ struct CheckedProof {
     public_key: [u8; VRF_PUBLIC_KEY_BYTES],
     strict: bool,
     output: Option<[u8; VRF_OUTPUT_BYTES]>,
+    cache_on_accept: bool,
 }
 
 impl InspectedPbftVote {
@@ -48,14 +61,16 @@ impl InspectedPbftVote {
         &mut self,
         facts: PbftVoteValidationExternalFacts,
     ) -> Result<PbftCanonicalVoteValidation> {
-        self.validate_observing_strict_vrf(facts, || {})
+        self.validate_with_strict_vrf_cache(facts, None, |_| {})
     }
 
-    /// Calls the observer on each actual strict VRF verification.
-    pub fn validate_observing_strict_vrf(
+    /// Reuses strict VRF output across votes. Each call evaluates the supplied
+    /// stake facts. The observer records a shared cache hit or a verifier call.
+    pub fn validate_with_strict_vrf_cache(
         &mut self,
         facts: PbftVoteValidationExternalFacts,
-        on_verify: impl FnOnce(),
+        cache: Option<&StrictVrfVerificationCache>,
+        observe: impl FnOnce(StrictVrfVerification),
     ) -> Result<PbftCanonicalVoteValidation> {
         let inspection = &self.inspection;
         let no_evidence = VoteValidationEvidence::default();
@@ -147,21 +162,33 @@ impl InspectedPbftVote {
                 proof.output
             }
             _ => {
-                let output = if facts.strict_vrf {
-                    let message = legacy_vrf_message_rlp(
-                        inspection.period,
-                        inspection.round,
-                        inspection.step,
-                    );
-                    on_verify();
-                    vrf::verify_output(&facts.vrf_public_key, &inspection.vrf_proof, &message)?
+                let (output, cache_on_accept) = if facts.strict_vrf {
+                    let input = StrictVrfVerificationInput::new(inspection, facts.vrf_public_key);
+                    if let Some(output) = cache.and_then(|cache| cache.get(&input)) {
+                        observe(StrictVrfVerification::CacheHit);
+                        (Some(output), false)
+                    } else {
+                        let message = legacy_vrf_message_rlp(
+                            inspection.period,
+                            inspection.round,
+                            inspection.step,
+                        );
+                        observe(StrictVrfVerification::Invoked);
+                        let output = vrf::verify_output(
+                            &facts.vrf_public_key,
+                            &inspection.vrf_proof,
+                            &message,
+                        )?;
+                        (output, cache.is_some() && output.is_some())
+                    }
                 } else {
-                    Some(vrf::proof_to_hash(&inspection.vrf_proof)?)
+                    (Some(vrf::proof_to_hash(&inspection.vrf_proof)?), false)
                 };
                 self.last_proof = Some(CheckedProof {
                     public_key: facts.vrf_public_key,
                     strict: facts.strict_vrf,
                     output,
+                    cache_on_accept,
                 });
                 output
             }
@@ -199,6 +226,15 @@ impl InspectedPbftVote {
         fact.weight_ready = true;
         fact.weight = weight;
         plan = plan_pbft_vote_validation(fact);
+        if plan.accepted
+            && let Some(cache) = cache
+            && let Some(proof) = &mut self.last_proof
+            && proof.cache_on_accept
+        {
+            let input = StrictVrfVerificationInput::new(inspection, facts.vrf_public_key);
+            cache.insert(input, vrf_output);
+            proof.cache_on_accept = false;
+        }
         Ok(validation_from_plan(inspection, plan, evidence))
     }
 }

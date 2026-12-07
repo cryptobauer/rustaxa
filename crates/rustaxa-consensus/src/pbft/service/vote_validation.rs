@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::network::service::measure_pbft_vote_stage;
+use rustaxa_pbft_voting::validation::StrictVrfVerification;
 
 impl PbftService {
     /// Validates one canonical PBFT vote through Rust-owned FinalChain composition.
@@ -258,6 +259,16 @@ impl PbftService {
         vote: &mut InspectedPbftVote,
         request: PbftVoteAdmissionValidationRequest,
     ) -> Result<PbftCanonicalVoteValidation> {
+        self.validate_inspected_vote_with_cache(final_chain, vote, request, None)
+    }
+
+    pub(super) fn validate_inspected_vote_with_cache(
+        &self,
+        final_chain: &FinalChain,
+        vote: &mut InspectedPbftVote,
+        request: PbftVoteAdmissionValidationRequest,
+        cache: Option<&StrictVrfVerificationCache>,
+    ) -> Result<PbftCanonicalVoteValidation> {
         let inspection = vote.inspection();
         let mut facts = PbftVoteValidationExternalFacts {
             voter_dpos_ready: false,
@@ -334,8 +345,10 @@ impl PbftService {
 
         let validation = measure_pbft_vote_stage!(
             CheckVrfProof,
-            vote.validate_observing_strict_vrf(facts, || {
-                measure_pbft_vote_stage!(StrictVrfInvocations, ())
+            vote.validate_with_strict_vrf_cache(facts, cache, |verification| match verification {
+                StrictVrfVerification::Invoked =>
+                    measure_pbft_vote_stage!(StrictVrfInvocations, ()),
+                StrictVrfVerification::CacheHit => measure_pbft_vote_stage!(StrictVrfCacheHits, ()),
             })
         )?;
         if validation.rejected {
@@ -354,6 +367,9 @@ impl PbftService {
             Err(_) => facts.unknown_error = true,
         }
 
-        measure_pbft_vote_stage!(CalculateWeight, vote.validate(facts))
+        measure_pbft_vote_stage!(
+            CalculateWeight,
+            vote.validate_with_strict_vrf_cache(facts, cache, |_| {})
+        )
     }
 }

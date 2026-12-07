@@ -380,7 +380,12 @@ impl PbftService {
         };
         let validation = measure_pbft_vote_stage!(
             ValidateAdmission,
-            self.validate_inspected_vote(final_chain, &mut vote, request)
+            self.validate_inspected_vote_with_cache(
+                final_chain,
+                &mut vote,
+                request,
+                self.strict_network_vrf_cache.as_ref(),
+            )
         )?;
         self.admit_validated_vote_with_slashing_resolver(
             canonical_vote_rlp,

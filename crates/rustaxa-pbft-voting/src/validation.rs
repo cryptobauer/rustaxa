@@ -16,7 +16,10 @@ mod canonical;
 mod sortition;
 mod wire;
 
-pub use canonical::{InspectedPbftVote, validate_canonical_pbft_vote};
+pub use canonical::{
+    InspectedPbftVote, StrictVrfVerification, StrictVrfVerificationCache,
+    validate_canonical_pbft_vote,
+};
 pub(crate) use sortition::calculate_pbft_vote_weight;
 pub use sortition::{
     PbftProposerSortitionRequest, PbftProposerSortitionResult, PbftProposerSortitionStatus,
