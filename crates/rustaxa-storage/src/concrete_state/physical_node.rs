@@ -16,7 +16,7 @@ use rlp::{Rlp, RlpStream};
 use rustaxa_types::FinalChainBlockNumber;
 use rustaxa_types::concrete_state::{ConcreteReadError, ConcreteStateIdentity};
 
-use super::codec::{account_commitment_rlp, corrupt, keccak256};
+use super::codec::{account_commitment_rlp, corrupt, keccak256, physical_account_commitment_rlp};
 
 mod account_proof_cache;
 pub(super) use account_proof_cache::AccountProofCache;
@@ -423,9 +423,7 @@ impl<S: PhysicalTrieStore, F: Fn([u8; 32]) -> [u8; 32] + Copy> Context<'_, S, F>
                 return Err(corrupt("physical inline leaf and versioned value differ"));
             }
             let commitment = match self.schema {
-                TrieSchema::Account => {
-                    account_commitment_rlp(&super::codec::decode_physical_account(&value)?)?
-                }
+                TrieSchema::Account => physical_account_commitment_rlp(&value)?,
                 TrieSchema::Storage => super::witness_rlp::data(&value)?,
             };
             let canonical =

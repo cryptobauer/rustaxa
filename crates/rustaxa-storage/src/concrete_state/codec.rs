@@ -27,26 +27,7 @@ pub(crate) fn decode_descriptor(bytes: &[u8]) -> Result<ConcreteStateIdentity, C
 /// nonce domain requires. Balance bytes and short legacy optional hashes are
 /// accepted as the Go decoder accepts them; their physical bytes remain intact.
 pub fn decode_physical_account(bytes: &[u8]) -> Result<ConcreteAccountRecord, ConcreteReadError> {
-    let rlp = exact_rlp(bytes, "account")?;
-    if !exact_field_count(&rlp, 5) {
-        return Err(corrupt("account must be a five-field RLP list"));
-    }
-    let nonce_bytes = field_data(&rlp, 0, "nonce")?;
-    let balance_bytes = field_data(&rlp, 1, "balance")?;
-    let storage_root = optional_hash(field_data(&rlp, 2, "storage root")?, "storage root")?;
-    let code_hash = optional_hash(field_data(&rlp, 3, "code hash")?, "code hash")?;
-    let code_size = rlp.val_at::<u64>(4).map_err(corrupt)?;
-    let nonce = FinalChainNonce::from_bytes(nonce_bytes).map_err(corrupt)?;
-    Ok(ConcreteAccountRecord {
-        account: ConcreteAccount {
-            nonce,
-            balance: ConcreteAccountBalance::new(BigUint::from_bytes_be(balance_bytes)),
-            storage_root,
-            code_hash,
-            code_size,
-        },
-        physical_rlp: bytes.to_vec(),
-    })
+    PhysicalAccount::decode(bytes)?.record()
 }
 
 /// Reconstructs the four-field account bytes committed by the reference trie.
@@ -54,30 +35,76 @@ pub fn decode_physical_account(bytes: &[u8]) -> Result<ConcreteAccountRecord, Co
 pub(super) fn account_commitment_rlp(
     record: &ConcreteAccountRecord,
 ) -> Result<Vec<u8>, ConcreteReadError> {
-    if decode_physical_account(&record.physical_rlp)? != *record {
+    let physical = PhysicalAccount::decode(&record.physical_rlp)?;
+    if physical.record()? != *record {
         return Err(corrupt(
             "decoded account fields do not match preserved physical RLP",
         ));
     }
-    let physical = Rlp::new(&record.physical_rlp);
-    let nonce = field_data(&physical, 0, "nonce")?;
-    let balance = field_data(&physical, 1, "balance")?;
-    let storage_root = field_data(&physical, 2, "storage root")?;
-    let code_hash = field_data(&physical, 3, "code hash")?;
-    let mut stream = RlpStream::new_list(4);
-    stream.append(&nonce);
-    stream.append(&balance);
-    if storage_root.is_empty() {
-        stream.append(&empty_trie_root().as_slice());
-    } else {
-        stream.append(&storage_root);
+    Ok(physical.commitment_rlp())
+}
+
+pub(super) fn physical_account_commitment_rlp(bytes: &[u8]) -> Result<Vec<u8>, ConcreteReadError> {
+    let physical = PhysicalAccount::decode(bytes)?;
+    FinalChainNonce::validate_bytes(physical.nonce).map_err(corrupt)?;
+    Ok(physical.commitment_rlp())
+}
+
+struct PhysicalAccount<'a> {
+    bytes: &'a [u8],
+    nonce: &'a [u8],
+    balance: &'a [u8],
+    storage_root: &'a [u8],
+    code_hash: &'a [u8],
+    code_size: u64,
+}
+
+impl<'a> PhysicalAccount<'a> {
+    fn decode(bytes: &'a [u8]) -> Result<Self, ConcreteReadError> {
+        let rlp = exact_rlp(bytes, "account")?;
+        if !exact_field_count(&rlp, 5) {
+            return Err(corrupt("account must be a five-field RLP list"));
+        }
+        Ok(Self {
+            bytes,
+            nonce: field_data(&rlp, 0, "nonce")?,
+            balance: field_data(&rlp, 1, "balance")?,
+            storage_root: optional_hash_data(&rlp, 2, "storage root")?,
+            code_hash: optional_hash_data(&rlp, 3, "code hash")?,
+            code_size: rlp.val_at::<u64>(4).map_err(corrupt)?,
+        })
     }
-    if code_hash.is_empty() {
-        stream.append(&empty_code_hash().as_slice());
-    } else {
-        stream.append(&code_hash);
+
+    fn record(&self) -> Result<ConcreteAccountRecord, ConcreteReadError> {
+        let nonce = FinalChainNonce::from_bytes(self.nonce).map_err(corrupt)?;
+        Ok(ConcreteAccountRecord {
+            account: ConcreteAccount {
+                nonce,
+                balance: ConcreteAccountBalance::new(BigUint::from_bytes_be(self.balance)),
+                storage_root: pad_hash(self.storage_root),
+                code_hash: pad_hash(self.code_hash),
+                code_size: self.code_size,
+            },
+            physical_rlp: self.bytes.to_vec(),
+        })
     }
-    Ok(stream.out().to_vec())
+
+    fn commitment_rlp(&self) -> Vec<u8> {
+        let mut stream = RlpStream::new_list(4);
+        stream.append(&self.nonce);
+        stream.append(&self.balance);
+        if self.storage_root.is_empty() {
+            stream.append(&empty_trie_root().as_slice());
+        } else {
+            stream.append(&self.storage_root);
+        }
+        if self.code_hash.is_empty() {
+            stream.append(&empty_code_hash().as_slice());
+        } else {
+            stream.append(&self.code_hash);
+        }
+        stream.out().to_vec()
+    }
 }
 
 /// Returns the 32-byte version-column prefix for an unhashed account address.
@@ -156,16 +183,25 @@ fn field_data<'a>(rlp: &Rlp<'a>, index: usize, label: &str) -> Result<&'a [u8], 
     Ok(data)
 }
 
-fn optional_hash(bytes: &[u8], label: &str) -> Result<Option<[u8; 32]>, ConcreteReadError> {
-    if bytes.is_empty() {
-        return Ok(None);
-    }
+fn optional_hash_data<'a>(
+    rlp: &Rlp<'a>,
+    index: usize,
+    label: &str,
+) -> Result<&'a [u8], ConcreteReadError> {
+    let bytes = field_data(rlp, index, label)?;
     if bytes.len() > 32 {
         return Err(corrupt(format!("{label} exceeds 32 bytes")));
     }
+    Ok(bytes)
+}
+
+fn pad_hash(bytes: &[u8]) -> Option<[u8; 32]> {
+    if bytes.is_empty() {
+        return None;
+    }
     let mut hash = [0_u8; 32];
     hash[32 - bytes.len()..].copy_from_slice(bytes);
-    Ok(Some(hash))
+    Some(hash)
 }
 
 fn exact_hash(bytes: &[u8], label: &str) -> Result<[u8; 32], ConcreteReadError> {
@@ -176,4 +212,75 @@ fn exact_hash(bytes: &[u8], label: &str) -> Result<[u8; 32], ConcreteReadError> 
 
 pub(crate) fn corrupt(error: impl std::fmt::Display) -> ConcreteReadError {
     ConcreteReadError::Corrupt(error.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn borrowed_account_commitment_preserves_raw_fields() {
+        let physical = hex::decode("c9018200028200030480").unwrap();
+        let expected = hex::decode("c80182000282000304").unwrap();
+        assert_eq!(physical_account_commitment_rlp(&physical), Ok(expected));
+        let mut record = decode_physical_account(&physical).unwrap();
+        record.account.storage_root = None;
+        assert_eq!(
+            account_commitment_rlp(&record),
+            Err(corrupt(
+                "decoded account fields do not match preserved physical RLP"
+            ))
+        );
+
+        let nonce = [0xa1_u8; 33];
+        let mut balance = [0xb2_u8; 34];
+        balance[0] = 0;
+        let mut physical = RlpStream::new_list(5);
+        physical
+            .append(&nonce.as_slice())
+            .append(&balance.as_slice())
+            .append_empty_data()
+            .append_empty_data()
+            .append(&u64::MAX);
+        let commitment = physical_account_commitment_rlp(&physical.out()).unwrap();
+        let commitment = Rlp::new(&commitment);
+        assert_eq!(commitment.at(0).unwrap().data().unwrap(), nonce);
+        assert_eq!(commitment.at(1).unwrap().data().unwrap(), balance);
+    }
+
+    #[test]
+    fn borrowed_account_commitment_keeps_physical_row_errors() {
+        let mut long_hash = RlpStream::new_list(5);
+        long_hash
+            .append_empty_data()
+            .append_empty_data()
+            .append(&[7_u8; 33].as_slice())
+            .append_empty_data()
+            .append_empty_data();
+        for (physical, error) in [
+            (long_hash.out().to_vec(), "storage root exceeds 32 bytes"),
+            (
+                hex::decode("c50080808080").unwrap(),
+                "non-canonical FinalChain nonce with leading zero",
+            ),
+            (
+                hex::decode("c50080808000").unwrap(),
+                "RlpInvalidIndirection",
+            ),
+            (
+                hex::decode("c5808080808080").unwrap(),
+                "account has trailing bytes",
+            ),
+            (
+                hex::decode("c6808080808081").unwrap(),
+                "account must be a five-field RLP list",
+            ),
+        ] {
+            assert_eq!(
+                physical_account_commitment_rlp(&physical),
+                Err(corrupt(error))
+            );
+            assert_eq!(decode_physical_account(&physical), Err(corrupt(error)));
+        }
+    }
 }

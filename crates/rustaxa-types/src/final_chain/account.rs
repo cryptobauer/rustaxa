@@ -131,10 +131,16 @@ impl FinalChainNonce {
 
     /// Decodes canonical minimal big-endian bytes. Empty bytes represent zero.
     pub fn from_bytes(bytes: &[u8]) -> anyhow::Result<Self> {
+        Self::validate_bytes(bytes)?;
+        Ok(Self(BigUint::from_bytes_be(bytes)))
+    }
+
+    /// Checks the canonical encoding of a nonce without allocating its value.
+    pub fn validate_bytes(bytes: &[u8]) -> anyhow::Result<()> {
         if bytes.first() == Some(&0) {
             anyhow::bail!("non-canonical FinalChain nonce with leading zero")
         }
-        Ok(Self(BigUint::from_bytes_be(bytes)))
+        Ok(())
     }
 
     /// Returns canonical minimal big-endian bytes. Zero is encoded as empty.
