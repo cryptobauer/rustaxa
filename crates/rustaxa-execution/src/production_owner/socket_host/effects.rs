@@ -195,11 +195,22 @@ impl Worker {
                 ensure!(!batch.more_available, "no ready effect in source {source}");
                 return Ok(failed);
             }
+            #[cfg(feature = "packet_pipeline_bench")]
+            let mut writes = Vec::new();
             let results: Vec<_> = batch
                 .effects
                 .into_iter()
                 .map(|effect| {
+                    #[cfg(feature = "packet_pipeline_bench")]
+                    let write_started = self
+                        .slow_peer_trace
+                        .as_ref()
+                        .and_then(|trace| trace.start(&effect));
                     let result = self.execute_effect(&effect, targets);
+                    #[cfg(feature = "packet_pipeline_bench")]
+                    if let Some(started) = write_started {
+                        writes.push(started.complete(result.is_ok()));
+                    }
                     to_effect_result(effect, result)
                 })
                 .collect();
@@ -211,6 +222,10 @@ impl Worker {
                 "effect acknowledgment rejected: {}",
                 ack.error_code
             );
+            #[cfg(feature = "packet_pipeline_bench")]
+            if let Some(trace) = &self.slow_peer_trace {
+                trace.acknowledge(writes);
+            }
         }
     }
 

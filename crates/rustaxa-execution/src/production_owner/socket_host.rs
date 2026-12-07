@@ -18,6 +18,9 @@ mod pbft_sync;
 mod queries;
 mod runtime_transport;
 mod scheduler;
+#[cfg(feature = "packet_pipeline_bench")]
+#[doc(hidden)]
+pub mod slow_peer_benchmark;
 mod vote_slashing;
 mod votes;
 
@@ -336,6 +339,8 @@ struct Worker {
     benchmark_outcomes: Option<Box<benchmark::TerminalOutcomes>>,
     #[cfg(feature = "packet_pipeline_bench")]
     benchmark_dag_costs: Option<Box<benchmark::DagCostReport>>,
+    #[cfg(feature = "packet_pipeline_bench")]
+    slow_peer_trace: Option<Arc<slow_peer_benchmark::WriteTrace>>,
 }
 
 struct PeerState {

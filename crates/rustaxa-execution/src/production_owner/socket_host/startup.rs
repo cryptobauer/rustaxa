@@ -121,6 +121,8 @@ impl ProductionNetworkHost {
             benchmark_dag_costs: (runtime.benchmark.is_some()
                 && std::env::var_os("RUSTAXA_PIPELINE_DAG_CPU").is_some())
             .then(Box::default),
+            #[cfg(feature = "packet_pipeline_bench")]
+            slow_peer_trace: None,
             socket,
             client: application.network_client(),
             query: application.query_client(),

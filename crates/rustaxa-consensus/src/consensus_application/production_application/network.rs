@@ -212,6 +212,19 @@ impl BoundConsensusApplication {
         let _action = self.source.mutation()?;
         self.core.network_api.ingest_get_pbft_sync_request(request)
     }
+    /// Stages synthetic period data on a fresh database for the authenticated socket benchmark.
+    #[cfg(feature = "packet_pipeline_bench")]
+    #[doc(hidden)]
+    pub fn stage_benchmark_sync_data(&self, period_data: &[u8]) -> Result<()> {
+        let _action = self.source.mutation()?;
+        let period = self.core.storage.period();
+        ensure!(
+            period.data_raw(0)?.is_empty(),
+            "Socket benchmark requires an empty genesis period row"
+        );
+        period.write(0, period_data)
+    }
+
     #[doc(hidden)]
     pub fn network_ingest_pbft_blocks_bundle(
         &self,
