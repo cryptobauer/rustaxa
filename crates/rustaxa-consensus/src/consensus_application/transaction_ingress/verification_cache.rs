@@ -73,6 +73,10 @@ impl Default for TransactionVerificationCache {
 }
 
 impl TransactionVerificationCache {
+    pub(in crate::consensus_application) fn set_index(&self, bytes: &[u8]) -> usize {
+        self.hash.hash_one(bytes) as usize % SET_COUNT
+    }
+
     pub(super) fn decode(&self, bytes: &[u8]) -> Result<LegacyTransactionEnvelope> {
         if bytes.len() > MAX_ENTRY_BUFFER_BYTES {
             #[cfg(any(feature = "packet_pipeline_bench", test))]
@@ -83,7 +87,7 @@ impl TransactionVerificationCache {
             return LegacyTransactionEnvelope::decode(bytes);
         }
 
-        let index = self.hash.hash_one(bytes) as usize % SET_COUNT;
+        let index = self.set_index(bytes);
         {
             let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
             if let Some(envelope) = state.sets[index].find(bytes).cloned() {

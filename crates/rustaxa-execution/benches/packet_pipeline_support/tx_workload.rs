@@ -28,8 +28,30 @@ struct TxTraffic {
     inputs: Vec<Input>,
 }
 
+// Vary only the transfer value on a collision. Sender order and nonces define the workload.
+fn warm_transfer(
+    occupancy: &mut BTreeMap<usize, usize>,
+    cache_set: &impl Fn(&[u8]) -> usize,
+    sign: impl Fn(u64) -> Result<Vec<u8>>,
+) -> Result<Vec<u8>> {
+    // Bound setup time if the cache layout can no longer hold the fixture.
+    for value in 1..=256 {
+        let bytes = sign(value)?;
+        let residents = occupancy.entry(cache_set(&bytes)).or_default();
+        if *residents < 2 {
+            *residents += 1;
+            return Ok(bytes);
+        }
+    }
+    anyhow::bail!("Could not place a warm transfer after 256 signed variants")
+}
+
 impl TxTraffic {
-    fn prepare(fixture: &Fixture, options: &Options) -> Result<Self> {
+    fn prepare(
+        fixture: &Fixture,
+        options: &Options,
+        cache_set: impl Fn(&[u8]) -> usize,
+    ) -> Result<Self> {
         let mut traffic = Self::default();
         let seed_groups = match options.case {
             Case::TxWarmKnown | Case::TxMixed => 1,
@@ -42,6 +64,7 @@ impl TxTraffic {
             BATCH_SIZE
         };
         let mut nonces = vec![0; options.senders];
+        let mut warm_sets = BTreeMap::new();
         for _ in 0..seed_groups {
             let mut batch = Vec::with_capacity(seed_width);
             for position in 0..seed_width {
@@ -50,7 +73,19 @@ impl TxTraffic {
                 } else {
                     position
                 } % options.senders;
-                let hash = traffic.sign(fixture, sender, &mut nonces[sender])?;
+                let bytes = if options.case == Case::TxWarmKnown {
+                    warm_transfer(&mut warm_sets, &cache_set, |value| {
+                        fixture.transaction_with_value(
+                            SenderPhase::Measured,
+                            sender,
+                            nonces[sender],
+                            value,
+                        )
+                    })?
+                } else {
+                    fixture.transaction_from(SenderPhase::Measured, sender, nonces[sender])?
+                };
+                let hash = traffic.insert(bytes, sender, &mut nonces[sender])?;
                 batch.push(hash);
                 traffic.seeded.push(hash);
             }
@@ -67,7 +102,12 @@ impl TxTraffic {
                             traffic.seeded[position / 2]
                         } else {
                             let sender = position % options.senders;
-                            let hash = traffic.sign(fixture, sender, &mut nonces[sender])?;
+                            let bytes = fixture.transaction_from(
+                                SenderPhase::Measured,
+                                sender,
+                                nonces[sender],
+                            )?;
+                            let hash = traffic.insert(bytes, sender, &mut nonces[sender])?;
                             traffic.fresh.push(hash);
                             hash
                         };
@@ -85,8 +125,7 @@ impl TxTraffic {
         Ok(traffic)
     }
 
-    fn sign(&mut self, fixture: &Fixture, sender: usize, nonce: &mut u64) -> Result<H256> {
-        let bytes = fixture.transaction_from(SenderPhase::Measured, sender, *nonce)?;
+    fn insert(&mut self, bytes: Vec<u8>, sender: usize, nonce: &mut u64) -> Result<H256> {
         let hash = keccak256(&bytes);
         ensure!(
             self.members
@@ -136,7 +175,10 @@ pub(super) fn run(
     sink: &BenchmarkSink,
     collector: Option<&PacketCollector>,
 ) -> Result<Value> {
-    let mut traffic = TxTraffic::prepare(fixture, options)?;
+    let client = application.network_client();
+    let mut traffic = TxTraffic::prepare(fixture, options, |bytes| {
+        client.transaction_verification_cache_set(bytes)
+    })?;
     row["fixture_keccak256"] = json!(format!("{:#x}", traffic.digest()));
     row["input_backing_payload_bytes"] = json!(
         traffic
@@ -162,7 +204,6 @@ pub(super) fn run(
         "Periodic gossip changed the diagnostic setup"
     );
     sink.reset();
-    let client = application.network_client();
     let before_cache = client.transaction_verification_cache_stats();
     let before_cost = pipeline.transaction_cost_report()?;
     let mut phase = offer(
@@ -327,7 +368,7 @@ fn cache_report(
     match case {
         Case::TxWarmKnown => ensure!(
             hits == offered_members && evictions == 0,
-            "Warm diagnostic requires eight hits in each batch; random cache placement did not retain the fixture"
+            "Warm diagnostic lost a preseeded member"
         ),
         Case::TxOverCapacityKnown => ensure!(
             misses >= offered_members - CACHE_ENTRIES && evictions > 0,
@@ -441,4 +482,35 @@ fn verify_delivery(
         }
     }
     Ok(delivered.iter().map(|hashes| hashes.len() as u64).sum())
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn warm_fixture_replaces_a_third_member_in_the_same_set() -> anyhow::Result<()> {
+        use super::{BTreeMap, warm_transfer};
+
+        let mut occupancy = BTreeMap::new();
+        let mut batch = Vec::new();
+        for nonce in 0..8_u8 {
+            let bytes = warm_transfer(&mut occupancy, &|bytes| usize::from(bytes[1]), |value| {
+                Ok(vec![nonce, u8::try_from(value)?])
+            })?;
+            batch.push(bytes);
+        }
+        assert_eq!(
+            batch,
+            [
+                [0, 1],
+                [1, 1],
+                [2, 2],
+                [3, 2],
+                [4, 3],
+                [5, 3],
+                [6, 4],
+                [7, 4]
+            ]
+        );
+        Ok(())
+    }
 }

@@ -139,7 +139,7 @@ impl Fixture {
     }
 
     pub fn transaction(&self, nonce: u64) -> Result<Vec<u8>> {
-        sign_transfer(&self.key, nonce)
+        sign_transfer(&self.key, nonce, 1)
     }
 
     pub fn transaction_from(
@@ -148,7 +148,17 @@ impl Fixture {
         sender: usize,
         nonce: u64,
     ) -> Result<Vec<u8>> {
-        sign_transfer(&fixture_sender(phase, sender)?, nonce)
+        self.transaction_with_value(phase, sender, nonce, 1)
+    }
+
+    pub fn transaction_with_value(
+        &self,
+        phase: SenderPhase,
+        sender: usize,
+        nonce: u64,
+        value: u64,
+    ) -> Result<Vec<u8>> {
+        sign_transfer(&fixture_sender(phase, sender)?, nonce, value)
     }
 
     pub fn vote(&self, round: u64) -> Result<VoteFixture> {
@@ -326,14 +336,14 @@ fn fixture_sender(phase: SenderPhase, index: usize) -> Result<SigningKey> {
     Ok(SigningKey::from_slice(keccak256(&seed).as_bytes())?)
 }
 
-fn sign_transfer(key: &SigningKey, nonce: u64) -> Result<Vec<u8>> {
+fn sign_transfer(key: &SigningKey, nonce: u64, value: u64) -> Result<Vec<u8>> {
     let mut unsigned = RlpStream::new_list(9);
-    append_transfer(&mut unsigned, nonce);
+    append_transfer(&mut unsigned, nonce, value);
     unsigned.append(&CHAIN_ID).append(&0u8).append(&0u8);
     let (signature, recovery) = key.sign_prehash(keccak256(&unsigned.out()).as_bytes())?;
     let signature = signature.to_bytes();
     let mut signed = RlpStream::new_list(9);
-    append_transfer(&mut signed, nonce);
+    append_transfer(&mut signed, nonce, value);
     signed.append(&(CHAIN_ID * 2 + 35 + u64::from(recovery.to_byte())));
     signed.append(&U256::from_big_endian(&signature[..32]));
     signed.append(&U256::from_big_endian(&signature[32..]));
@@ -374,14 +384,14 @@ fn sign(key: &SigningKey, digest: H256) -> Result<[u8; 65]> {
     Ok(result)
 }
 
-fn append_transfer(stream: &mut RlpStream, nonce: u64) {
+fn append_transfer(stream: &mut RlpStream, nonce: u64, value: u64) {
     stream
         .append(&nonce)
         .append(&1_000_000_000u64)
         .append(&21_000u64);
     stream
         .append(&H160::repeat_byte(0x79))
-        .append(&1u64)
+        .append(&value)
         .append_empty_data();
 }
 

@@ -210,6 +210,15 @@ impl ProductionNetworkClient {
             .application
             .network_ingest_transaction_packet(context, packet_rlp)
     }
+    /// Identifies the cache set for a signed fixture before the benchmark starts.
+    #[cfg(feature = "packet_pipeline_bench")]
+    pub fn transaction_verification_cache_set(&self, bytes: &[u8]) -> usize {
+        self.owner
+            .inner
+            .application
+            .transaction_verification_cache_set(bytes)
+    }
+
     /// Returns a benchmark snapshot of this application's signed transaction cache.
     #[cfg(feature = "packet_pipeline_bench")]
     pub fn transaction_verification_cache_stats(
