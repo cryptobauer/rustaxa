@@ -329,6 +329,14 @@ impl ConcreteStateLifecycle {
         &self.writer
     }
 
+    pub(crate) fn prior_account_with_proofs(
+        &self,
+        address: [u8; 20],
+        proofs: &mut super::writer::PriorAccountProofs,
+    ) -> Result<ConcreteRead<ConcreteAccountRecord>, ConcreteReadError> {
+        self.writer.prior_account_with_proofs(address, proofs)
+    }
+
     /// Borrows clean committed state for private ordered execution preparation.
     /// The borrow prevents lifecycle writes; probe preparation uses independent
     /// sequence state and cannot expose rows or a publication capability.

@@ -1,7 +1,7 @@
 //! Storage capabilities for a closed application construction path.
 //! These scopes grant no vote, finalization, or production qualification authority.
 mod concrete;
-pub use concrete::ApplicationConcreteState;
+pub use concrete::{ApplicationAccountProofs, ApplicationConcreteState};
 mod publication;
 pub use publication::{CertifiedPrimaryPlan, CertifiedPublicationIntent, PreparedCertifiedState};
 

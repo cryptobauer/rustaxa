@@ -380,25 +380,7 @@ impl ConcreteStateWriter {
             value_column: "3",
             address: None,
         };
-        let proof = verify_path(
-            &store,
-            identity.state_root,
-            path,
-            "2",
-            "3",
-            |path| path,
-            TrieSchema::Account,
-        )?;
-        match proof {
-            PathProof::Member(value) => decode_physical_account(&value).map(ConcreteRead::Present),
-            PathProof::NonMember => match store.value_for_prefix(path)? {
-                Some(value) if value.is_empty() => Ok(ConcreteRead::Tombstone),
-                Some(_) => Err(corrupt(
-                    "prior account non-membership conflicts with a live physical version",
-                )),
-                None => Ok(ConcreteRead::Absent),
-            },
-        }
+        store.account(path, None)
     }
 
     pub(super) fn get(
@@ -486,5 +468,73 @@ impl ConcreteStateWriter {
         self.db
             .put(DESCRIPTOR_KEY, encode_descriptor(prepared.next))
             .map_err(io)
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct PriorAccountProofs {
+    identity: Option<(u64, ConcreteStateIdentity)>,
+    branches: AccountBranchCache,
+}
+
+impl ConcreteStateWriter {
+    pub(in crate::concrete_state) fn prior_account_with_proofs(
+        &self,
+        address: [u8; 20],
+        proofs: &mut PriorAccountProofs,
+    ) -> Result<ConcreteRead<ConcreteAccountRecord>, ConcreteReadError> {
+        let identity = (self.writer_id, self.prior);
+        if proofs.identity != Some(identity) {
+            *proofs = PriorAccountProofs {
+                identity: Some(identity),
+                ..PriorAccountProofs::default()
+            };
+        }
+        let store = PreparedTrieStore {
+            phase_rows: None,
+            writer: self,
+            prepared: None,
+            identity: self.prior,
+            node_column: "2",
+            value_column: "3",
+            address: None,
+        };
+        let path = account_version_prefix(address);
+        let result = store.account(path, Some(&proofs.branches));
+        if result.is_err() {
+            *proofs = PriorAccountProofs::default();
+        }
+        result
+    }
+}
+
+impl PreparedTrieStore<'_> {
+    fn account(
+        &self,
+        path: [u8; 32],
+        branches: Option<&AccountBranchCache>,
+    ) -> Result<ConcreteRead<ConcreteAccountRecord>, ConcreteReadError> {
+        let proof = match branches {
+            Some(branches) => verify_account_path(self, path, branches)?,
+            None => verify_path(
+                self,
+                self.identity.state_root,
+                path,
+                "2",
+                "3",
+                |path| path,
+                TrieSchema::Account,
+            )?,
+        };
+        match proof {
+            PathProof::Member(value) => decode_physical_account(&value).map(ConcreteRead::Present),
+            PathProof::NonMember => match self.value_for_prefix(path)? {
+                Some(value) if value.is_empty() => Ok(ConcreteRead::Tombstone),
+                Some(_) => Err(corrupt(
+                    "prior account non-membership conflicts with a live physical version",
+                )),
+                None => Ok(ConcreteRead::Absent),
+            },
+        }
     }
 }

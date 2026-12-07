@@ -23,8 +23,8 @@ pub use certified_publication::ProductionOwnerPublicationAuthority;
 pub(crate) use proposal_egress::{NextProposalEgress, ProposalEgressBatch, ProposalEgressPacket};
 use rustaxa_pbft_voting::PbftVoteType;
 use rustaxa_storage::application_control::{
-    ApplicationConcreteState, ApplicationMutationScope, ApplicationOwner, ApplicationReadScope,
-    PBFT_CERTIFIED_INTENT_KEY,
+    ApplicationAccountProofs, ApplicationConcreteState, ApplicationMutationScope, ApplicationOwner,
+    ApplicationReadScope, PBFT_CERTIFIED_INTENT_KEY,
 };
 use rustaxa_storage::{Column, ConcreteLifecycleObservation};
 use rustaxa_types::DposValidatorStake;
@@ -441,6 +441,33 @@ impl ApplicationScopeSource {
         expected_period: FinalChainBlockNumber,
         addresses: &[[u8; 20]],
     ) -> Result<Vec<Option<rustaxa_types::concrete_state::ConcreteAccountRecord>>> {
+        let records = self.read_account_state(expected_period, |operation, expected| {
+            self.concrete_state.accounts(operation, expected, addresses)
+        })?;
+        ensure!(
+            records.len() == addresses.len(),
+            "PRODUCTION_ACCOUNT_READ_COUNT_MISMATCH"
+        );
+        Ok(records)
+    }
+
+    pub(crate) fn packet_account_record(
+        &self,
+        expected_period: FinalChainBlockNumber,
+        address: [u8; 20],
+        proofs: &mut ApplicationAccountProofs,
+    ) -> Result<Option<rustaxa_types::concrete_state::ConcreteAccountRecord>> {
+        self.read_account_state(expected_period, |operation, expected| {
+            self.concrete_state
+                .account_with_proofs(operation, expected, address, proofs)
+        })
+    }
+
+    fn read_account_state<R>(
+        &self,
+        expected_period: FinalChainBlockNumber,
+        read: impl FnOnce(&ApplicationMutationScope<'_>, ConcreteStateIdentity) -> Result<R>,
+    ) -> Result<R> {
         let operation = self.mutation()?;
         #[cfg(feature = "packet_pipeline_bench")]
         let start = start_stage();
@@ -454,17 +481,10 @@ impl ApplicationScopeSource {
         );
         #[cfg(feature = "packet_pipeline_bench")]
         let start = start_stage();
-        let records = self
-            .concrete_state
-            .accounts(&operation, expected, addresses);
+        let records = read(&operation, expected);
         #[cfg(feature = "packet_pipeline_bench")]
         finish_stage(TxStage::AccountConcrete, start);
-        let records = records?;
-        ensure!(
-            records.len() == addresses.len(),
-            "PRODUCTION_ACCOUNT_READ_COUNT_MISMATCH"
-        );
-        Ok(records)
+        records
     }
 }
 

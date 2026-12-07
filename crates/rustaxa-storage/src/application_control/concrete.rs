@@ -1,4 +1,5 @@
 use super::{ApplicationMutationScope, ApplicationOwner, ApplicationReadScope};
+use crate::concrete_state::PriorAccountProofs;
 use crate::{
     ConcreteCheckpointReaders, ConcreteLifecycleObservation, ConcreteStateLifecycle,
     ConcreteTransitionBuilder,
@@ -21,6 +22,20 @@ use std::time::Duration;
 pub struct ApplicationConcreteState {
     pub(super) owner: Arc<ApplicationOwner>,
     pub(super) lifecycle: Mutex<Option<ConcreteStateLifecycle>>,
+}
+
+/// Shares account proof work inside one application mutation.
+#[derive(Default)]
+pub struct ApplicationAccountProofs {
+    generation: Option<u64>,
+    proofs: PriorAccountProofs,
+}
+
+fn account_record(read: ConcreteRead<ConcreteAccountRecord>) -> Option<ConcreteAccountRecord> {
+    match read {
+        ConcreteRead::Present(record) => Some(record),
+        ConcreteRead::Absent | ConcreteRead::Tombstone => None,
+    }
 }
 
 impl ApplicationConcreteState {
@@ -221,6 +236,43 @@ impl ApplicationConcreteState {
         expected: ConcreteStateIdentity,
         addresses: &[[u8; 20]],
     ) -> Result<Vec<Option<ConcreteAccountRecord>>> {
+        self.read_accounts(scope, expected, |lifecycle| {
+            let reader = lifecycle.prior_reader();
+            addresses
+                .iter()
+                .map(|address| Ok(account_record(reader.account(*address)?)))
+                .collect()
+        })
+    }
+
+    /// Reads one account on demand. Publication waits for the mutation scope.
+    pub fn account_with_proofs(
+        &self,
+        scope: &ApplicationMutationScope<'_>,
+        expected: ConcreteStateIdentity,
+        address: [u8; 20],
+        proofs: &mut ApplicationAccountProofs,
+    ) -> Result<Option<ConcreteAccountRecord>> {
+        self.read_accounts(scope, expected, |lifecycle| {
+            let generation = scope.generation();
+            if proofs.generation != Some(generation) {
+                *proofs = ApplicationAccountProofs {
+                    generation: Some(generation),
+                    ..ApplicationAccountProofs::default()
+                };
+            }
+            Ok(account_record(
+                lifecycle.prior_account_with_proofs(address, &mut proofs.proofs)?,
+            ))
+        })
+    }
+
+    fn read_accounts<R>(
+        &self,
+        scope: &ApplicationMutationScope<'_>,
+        expected: ConcreteStateIdentity,
+        read: impl FnOnce(&ConcreteStateLifecycle) -> Result<R>,
+    ) -> Result<R> {
         ensure!(
             std::ptr::eq(scope.owner_key, &self.owner.key),
             "APPLICATION_CONCRETE_FOREIGN_MUTATION_SCOPE"
@@ -242,13 +294,7 @@ impl ApplicationConcreteState {
             reader.identity() == expected,
             "APPLICATION_CONCRETE_READER_IDENTITY_CHANGED"
         );
-        let records = addresses
-            .iter()
-            .map(|address| match reader.account(*address)? {
-                ConcreteRead::Present(record) => Ok(Some(record)),
-                ConcreteRead::Absent | ConcreteRead::Tombstone => Ok(None),
-            })
-            .collect::<Result<Vec<_>>>()?;
+        let records = read(lifecycle)?;
         ensure!(
             lifecycle.observation()? == observation && reader.identity() == expected,
             "APPLICATION_CONCRETE_CHANGED_DURING_READ"

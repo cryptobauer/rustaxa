@@ -25,8 +25,8 @@ use super::codec::{
 };
 use super::diagnostics::{diagnostic_io, io_error};
 use super::physical_node::{
-    InventoryLimits, PathProof, PhysicalTrieStore, SelectedVersion, TrieSchema,
-    inventory_account_trie, inventory_touched_storage_trie, verify_path,
+    AccountBranchCache, InventoryLimits, PathProof, PhysicalTrieStore, SelectedVersion, TrieSchema,
+    inventory_account_trie, inventory_touched_storage_trie, verify_account_path, verify_path,
 };
 use super::reader::ConcreteStoragePath;
 use super::trie_writer::{IncrementalTrie, TrieWriteStore};
@@ -165,6 +165,7 @@ pub struct PreparedConcreteView<'a> {
 }
 
 mod content;
+pub(crate) use content::PriorAccountProofs;
 mod historical;
 mod preparation;
 mod probe;

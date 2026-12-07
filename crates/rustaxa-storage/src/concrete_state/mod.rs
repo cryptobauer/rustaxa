@@ -42,3 +42,5 @@ pub use writer::{
     ConcreteStateMutationBatch, ConcreteStateWriter, ConcreteStorageMutation,
     PreparedConcreteState, PreparedConcreteView,
 };
+
+pub(crate) use writer::PriorAccountProofs;

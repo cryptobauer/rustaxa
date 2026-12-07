@@ -5,7 +5,7 @@ use super::benchmark_tx::{TxStage, finish_stage, start_stage};
 use super::*;
 use crate::dag_transaction_service::PublicTransactionRules;
 use production_application::ApplicationScopeSource;
-use rustaxa_storage::application_control::ApplicationMutationScope;
+use rustaxa_storage::application_control::{ApplicationAccountProofs, ApplicationMutationScope};
 use rustaxa_types::FinalChainBlockNumber;
 use rustaxa_types::concrete_state::ConcreteAccountRecord;
 
@@ -54,6 +54,7 @@ pub(crate) struct TransactionPacketAccounts<'a> {
     source: &'a ApplicationScopeSource,
     _operation: ApplicationMutationScope<'a>,
     last: Option<PacketAccount>,
+    proofs: ApplicationAccountProofs,
 }
 
 struct PacketAccount {
@@ -70,6 +71,7 @@ impl<'a> TransactionPacketAccounts<'a> {
             source,
             _operation: source.mutation()?,
             last: None,
+            proofs: ApplicationAccountProofs::default(),
         })
     }
 
@@ -88,9 +90,7 @@ impl<'a> TransactionPacketAccounts<'a> {
         }
         let record = self
             .source
-            .account_records(block, &[sender])?
-            .pop()
-            .flatten();
+            .packet_account_record(block, sender, &mut self.proofs)?;
         self.last = Some(PacketAccount {
             block,
             sender,

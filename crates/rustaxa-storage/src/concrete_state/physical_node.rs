@@ -12,6 +12,10 @@
     clippy::cast_sign_loss
 )]
 
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::Rc;
+
 use rlp::{Rlp, RlpStream};
 use rustaxa_types::FinalChainBlockNumber;
 use rustaxa_types::concrete_state::{ConcreteReadError, ConcreteStateIdentity};
@@ -82,6 +86,75 @@ pub(crate) trait PhysicalTrieStore {
     ) -> Result<Option<SelectedVersion>, ConcreteReadError>;
 }
 
+const MAX_CACHED_BRANCHES: usize = 32;
+const MAX_CACHED_BRANCH_BYTES: usize = 64 * 1024;
+
+#[derive(Default)]
+pub(super) struct AccountBranchCache {
+    entries: RefCell<BranchEntries>,
+}
+
+#[derive(Default)]
+struct BranchEntries {
+    branches: HashMap<BranchPosition, Rc<CachedBranch>>,
+    bytes: usize,
+}
+
+#[derive(Eq, Hash, PartialEq)]
+struct BranchPosition {
+    prefix: [u8; 64],
+    length: usize,
+    depth: usize,
+}
+
+struct CachedBranch {
+    physical: Vec<u8>,
+    canonical: Vec<u8>,
+}
+
+impl AccountBranchCache {
+    fn get(&self, position: &BranchPosition, physical: &[u8]) -> Option<Rc<CachedBranch>> {
+        let entries = self.entries.borrow();
+        let branch = entries.branches.get(position)?;
+        (branch.physical == physical).then(|| Rc::clone(branch))
+    }
+
+    fn remember(&self, position: BranchPosition, physical: &[u8], canonical: &[u8]) {
+        let mut entries = self.entries.borrow_mut();
+        let bytes = physical.len().saturating_add(canonical.len());
+        if entries.branches.len() < MAX_CACHED_BRANCHES
+            && bytes <= MAX_CACHED_BRANCH_BYTES - entries.bytes
+            && !entries.branches.contains_key(&position)
+        {
+            entries.branches.insert(
+                position,
+                Rc::new(CachedBranch {
+                    physical: physical.to_vec(),
+                    canonical: canonical.to_vec(),
+                }),
+            );
+            entries.bytes += bytes;
+        }
+    }
+}
+
+pub(super) fn verify_account_path<S: PhysicalTrieStore>(
+    store: &S,
+    path: [u8; 32],
+    branches: &AccountBranchCache,
+) -> Result<PathProof, ConcreteReadError> {
+    Context {
+        store,
+        target: bytes_to_nibbles(path),
+        node_column: "2",
+        value_column: "3",
+        value_prefix: |path| path,
+        schema: TrieSchema::Account,
+        branches: Some(branches),
+    }
+    .verify(store.identity().state_root)
+}
+
 /// Authenticates membership or non-membership for one already-hashed trie key.
 pub(crate) fn verify_path<S: PhysicalTrieStore>(
     store: &S,
@@ -92,27 +165,16 @@ pub(crate) fn verify_path<S: PhysicalTrieStore>(
     value_prefix: impl Fn([u8; 32]) -> [u8; 32] + Copy,
     schema: TrieSchema,
 ) -> Result<PathProof, ConcreteReadError> {
-    if root == super::codec::empty_trie_root() {
-        return Ok(PathProof::NonMember);
-    }
-    let raw = store
-        .node(node_column, root)?
-        .ok_or_else(|| ConcreteReadError::HistoryUnavailable(store.identity()))?;
-    let context = Context {
+    Context {
         store,
         target: bytes_to_nibbles(path),
         node_column,
         value_column,
         value_prefix,
         schema,
-    };
-    let verified = context.node(&raw, &[], true, 0)?;
-    if keccak256(&verified.canonical) != root {
-        return Err(corrupt("physical trie root hash mismatch"));
+        branches: None,
     }
-    verified
-        .proof
-        .ok_or_else(|| corrupt("physical trie path produced no proof outcome"))
+    .verify(root)
 }
 
 /// Traverses and authenticates every live leaf under one storage root.
@@ -132,6 +194,7 @@ struct Context<'a, S, F> {
     value_column: &'a str,
     value_prefix: F,
     schema: TrieSchema,
+    branches: Option<&'a AccountBranchCache>,
 }
 
 struct VerifiedNode {
@@ -140,6 +203,23 @@ struct VerifiedNode {
 }
 
 impl<S: PhysicalTrieStore, F: Fn([u8; 32]) -> [u8; 32] + Copy> Context<'_, S, F> {
+    fn verify(self, root: [u8; 32]) -> Result<PathProof, ConcreteReadError> {
+        if root == super::codec::empty_trie_root() {
+            return Ok(PathProof::NonMember);
+        }
+        let raw = self
+            .store
+            .node(self.node_column, root)?
+            .ok_or_else(|| ConcreteReadError::HistoryUnavailable(self.store.identity()))?;
+        let verified = self.node(&raw, &[], true, 0)?;
+        if keccak256(&verified.canonical) != root {
+            return Err(corrupt("physical trie root hash mismatch"));
+        }
+        verified
+            .proof
+            .ok_or_else(|| corrupt("physical trie path produced no proof outcome"))
+    }
+
     fn copy(&self, raw: &[u8]) -> Result<Vec<u8>, ConcreteReadError> {
         let mut out = Vec::new();
         out.try_reserve_exact(raw.len())
@@ -229,6 +309,44 @@ impl<S: PhysicalTrieStore, F: Fn([u8; 32]) -> [u8; 32] + Copy> Context<'_, S, F>
             return Err(corrupt("physical branch extends past a complete key"));
         }
         let selected = follows_target.then(|| self.target[prefix.len()]);
+        let cached = self.branches.map(|cache| {
+            let mut position = BranchPosition {
+                prefix: [0; 64],
+                length: prefix.len(),
+                depth,
+            };
+            position.prefix[..prefix.len()].copy_from_slice(prefix);
+            (cache, position)
+        });
+        // Cached siblings already passed canonical reconstruction in this read view.
+        // The selected child still proves membership or non-membership for this key.
+        if let Some((cache, position)) = &cached
+            && let Some(branch) = cache.get(position, rlp.as_raw())
+        {
+            if let Some(nibble) = selected {
+                let mut child_prefix = [0; 64];
+                child_prefix[..prefix.len()].copy_from_slice(prefix);
+                child_prefix[prefix.len()] = nibble;
+                let child = self.child(
+                    rlp.at(usize::from(nibble)).map_err(corrupt)?.as_raw(),
+                    &child_prefix[..prefix.len() + 1],
+                    true,
+                    depth + 1,
+                )?;
+                let prior = Rlp::new(&branch.canonical);
+                if prior.at(usize::from(nibble)).map_err(corrupt)?.as_raw() == child.canonical {
+                    return Ok(VerifiedNode {
+                        canonical: self.copy(&branch.canonical)?,
+                        proof: child.proof,
+                    });
+                }
+            } else {
+                return Ok(VerifiedNode {
+                    canonical: self.copy(&branch.canonical)?,
+                    proof: None,
+                });
+            }
+        }
         let mut children: [Option<VerifiedNode>; 16] = std::array::from_fn(|_| None);
         let mut proof = None;
         for (nibble, slot) in (0_u8..).zip(&mut children) {
@@ -255,10 +373,11 @@ impl<S: PhysicalTrieStore, F: Fn([u8; 32]) -> [u8; 32] + Copy> Context<'_, S, F>
                 Part::Raw(&children[i].as_ref().unwrap().canonical)
             }
         });
-        Ok(VerifiedNode {
-            canonical: super::witness_rlp::list(&parts)?,
-            proof,
-        })
+        let canonical = super::witness_rlp::list(&parts)?;
+        if let Some((cache, position)) = cached {
+            cache.remember(position, rlp.as_raw(), &canonical);
+        }
+        Ok(VerifiedNode { canonical, proof })
     }
     fn short(
         &self,

@@ -28,7 +28,14 @@ fn packet_context(source_payload_id: u64) -> NetworkTransactionPacketContext {
 #[test]
 fn packet_account_reads_follow_certified_publication() -> Result<()> {
     let root = tempfile::tempdir()?;
-    let (selected, vrf) = super::super::fixture_tests::fixture(root.path(), true)?;
+    let second_secret = [0x56; 32];
+    let second_sender = LegacyTransactionSigner::new(&second_secret)?.address();
+    let (selected, vrf) =
+        super::super::fixture_tests::select_fixture(root.path(), true, |genesis| {
+            let address = format!("{second_sender:#x}");
+            genesis["initial_balances"][&address] = "0x100000000000000000000".into();
+        })?;
+    rustaxa_consensus::production_bootstrap::prepare_disposable_native_fixture(&selected)?;
     let selected = Arc::new(selected);
     let application = open(&selected, &vrf)?;
     let secret = [0x55; 32];
@@ -42,7 +49,11 @@ fn packet_account_reads_follow_certified_publication() -> Result<()> {
         )
     };
     let first = sign(3)?;
-    let second = sign(4)?;
+    let second = rustaxa_consensus::production_bootstrap::signed_fixture_transaction(
+        &selected,
+        second_secret,
+        0,
+    )?;
     let first_packet = packet(&first, &second);
 
     let report = std::thread::scope(|scope| -> Result<_> {
@@ -139,5 +150,46 @@ fn packet_account_reads_follow_certified_publication() -> Result<()> {
     assert!(!stale.submission.accepted && !stale.observe_transaction);
     let fresh = &follow_up.transactions[1];
     assert!(fresh.submission.accepted && fresh.observe_transaction);
+    Ok(())
+}
+
+#[test]
+fn invalid_late_member_preserves_prior_pool_admission() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let (selected, vrf) = super::super::fixture_tests::fixture(root.path(), true)?;
+    let selected = Arc::new(selected);
+    let application = open(&selected, &vrf)?;
+    let signed = rustaxa_consensus::production_bootstrap::signed_fixture_transaction;
+    let first = signed(&selected, [0x55; 32], 3)?;
+    let absent = signed(&selected, [0x57; 32], 0)?;
+    let bound = &application.inner.application;
+
+    let mut admitted = 0;
+    let mut malformed = RlpStream::new_list(2);
+    malformed
+        .begin_list(3)
+        .append_raw(&first, 1)
+        .append_raw(&absent, 1)
+        .begin_list(0);
+    malformed.begin_list(0);
+    let error = bound
+        .integration_ingest_transaction_packet_observed(packet_context(1), &malformed.out(), || {
+            admitted += 1
+        })
+        .unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("PUBLIC_TRANSACTION_DECODE_FAILED")
+    );
+    assert_eq!(admitted, 2);
+
+    let replay =
+        bound.network_ingest_transaction_packet(packet_context(2), &packet(&first, &absent))?;
+    assert!(replay.decision.payload_accepted);
+    assert_eq!(replay.transactions.len(), 2);
+    for member in replay.transactions {
+        assert!(!member.submission.accepted && !member.observe_transaction);
+    }
     Ok(())
 }

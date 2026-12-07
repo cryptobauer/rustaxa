@@ -34,6 +34,148 @@ impl PhysicalTrieStore for MemoryStore {
     }
 }
 
+struct CountedStore {
+    inner: MemoryStore,
+    nodes: std::cell::Cell<usize>,
+    values: std::cell::Cell<usize>,
+}
+
+impl PhysicalTrieStore for CountedStore {
+    fn identity(&self) -> ConcreteStateIdentity {
+        self.inner.identity()
+    }
+
+    fn node(&self, column: &str, hash: [u8; 32]) -> Result<Option<Vec<u8>>, ConcreteReadError> {
+        self.nodes.set(self.nodes.get() + 1);
+        self.inner.node(column, hash)
+    }
+
+    fn value(
+        &self,
+        column: &str,
+        prefix: [u8; 32],
+        period: FinalChainBlockNumber,
+    ) -> Result<Option<SelectedVersion>, ConcreteReadError> {
+        self.values.set(self.values.get() + 1);
+        self.inner.value(column, prefix, period)
+    }
+}
+
+fn branch_with_eight_accounts() -> (CountedStore, [[u8; 32]; 8]) {
+    let paths = std::array::from_fn(|index| {
+        let mut path = [0; 32];
+        path[0] = u8::try_from(index).unwrap() << 4;
+        path
+    });
+    let mut physical_branch = RlpStream::new_list(16);
+    let mut canonical_branch = RlpStream::new_list(17);
+    let mut values = BTreeMap::new();
+    let mut compact = [0; 32];
+    compact[0] = 0x30;
+    for (nonce, path) in (1_u64..).zip(paths) {
+        let mut physical_account = RlpStream::new_list(5);
+        physical_account
+            .append(&nonce)
+            .append(&100_u64)
+            .append_empty_data()
+            .append_empty_data()
+            .append(&0_u64);
+        let mut committed_account = RlpStream::new_list(4);
+        committed_account
+            .append(&nonce)
+            .append(&100_u64)
+            .append(&super::super::codec::empty_trie_root().as_slice())
+            .append(&super::super::codec::empty_code_hash().as_slice());
+        let committed_account = committed_account.out();
+        let mut canonical_leaf = RlpStream::new_list(2);
+        canonical_leaf
+            .append(&compact.as_slice())
+            .append(&committed_account.as_ref());
+        let leaf_hash = keccak256(&canonical_leaf.out());
+        let mut physical_leaf = RlpStream::new_list(2);
+        physical_leaf
+            .append(&compact.as_slice())
+            .append(&leaf_hash.as_slice());
+        let physical_leaf = physical_leaf.out();
+        physical_branch.append_raw(&physical_leaf, 1);
+        canonical_branch.append(&leaf_hash.as_slice());
+        values.insert(path, physical_account.out().to_vec());
+    }
+    let missing_hash = [0xab; 32];
+    physical_branch.append(&missing_hash.as_slice());
+    canonical_branch.append(&missing_hash.as_slice());
+    for _ in 9..16 {
+        physical_branch.append_empty_data();
+        canonical_branch.append_empty_data();
+    }
+    canonical_branch.append_empty_data();
+    let root = keccak256(&canonical_branch.out());
+    let store = CountedStore {
+        inner: MemoryStore {
+            identity: ConcreteStateIdentity {
+                period: FinalChainBlockNumber::GENESIS,
+                state_root: root,
+            },
+            nodes: BTreeMap::from([(root, physical_branch.out().to_vec())]),
+            values,
+        },
+        nodes: 0.into(),
+        values: 0.into(),
+    };
+    (store, paths)
+}
+
+#[test]
+fn shares_sibling_account_reads_and_preserves_lazy_proof_errors() {
+    let (mut store, paths) = branch_with_eight_accounts();
+    let branches = AccountBranchCache::default();
+    let uncached = |store: &CountedStore, path| {
+        verify_path(
+            store,
+            store.identity().state_root,
+            path,
+            "2",
+            "3",
+            |path| path,
+            TrieSchema::Account,
+        )
+    };
+    for path in paths {
+        assert_eq!(
+            uncached(&store, path).unwrap(),
+            PathProof::Member(store.inner.values[&path].clone())
+        );
+    }
+    assert_eq!((store.nodes.replace(0), store.values.replace(0)), (8, 64));
+
+    for path in paths {
+        assert_eq!(
+            verify_account_path(&store, path, &branches).unwrap(),
+            PathProof::Member(store.inner.values[&path].clone())
+        );
+    }
+    assert_eq!((store.nodes.get(), store.values.get()), (8, 15));
+
+    let mut absent = [0; 32];
+    absent[0] = 0x90;
+    assert_eq!(
+        verify_account_path(&store, absent, &branches).unwrap(),
+        PathProof::NonMember
+    );
+    assert_eq!(store.values.get(), 15);
+
+    let mut missing = [0; 32];
+    missing[0] = 0x80;
+    let error = Err(ConcreteReadError::HistoryUnavailable(store.identity()));
+    assert_eq!(verify_account_path(&store, missing, &branches), error);
+    assert_eq!(uncached(&store, missing), error);
+
+    store.inner.nodes.insert([0xab; 32], vec![0xc0]);
+    let error = uncached(&store, missing);
+    assert!(matches!(error, Err(ConcreteReadError::Corrupt(_))));
+    assert_eq!(verify_account_path(&store, missing, &branches), error);
+}
+
 #[test]
 fn verifies_pinned_go_branch_extension_and_nonmembership_fixture() {
     // public.json node_history[2], emitted by both pinned Go references.
