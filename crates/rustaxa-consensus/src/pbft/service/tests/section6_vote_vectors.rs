@@ -168,7 +168,7 @@ fn strict_network_admission_checks_the_current_vrf_key_for_a_repeated_proof() ->
 
 #[test]
 fn strict_network_vrf_cache_preserves_conflicts_and_slashing() -> Result<()> {
-    let run = |use_cache| -> Result<PbftVoteAdmissionWithSlashingResult> {
+    let run = |use_cache: bool| -> Result<PbftVoteAdmissionWithSlashingResult> {
         let (_, storage) = temp_storage("pbft_vote_cached_proof_conflict");
         let mut policy = config(0);
         policy.committee_size = 5;
