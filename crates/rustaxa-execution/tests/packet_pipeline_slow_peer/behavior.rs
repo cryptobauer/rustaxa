@@ -16,6 +16,7 @@ fn required_send_follows_the_pending_sync_response() -> Result<()> {
         host,
         status,
         expected_sync,
+        ..
     } = setup()?;
     let mut peer = Endpoint::connect(&host, 2, TarcapVersion::V5, &status)?;
     wait_for_peers(&host, 1)?;
@@ -75,6 +76,7 @@ fn same_session_sync_waits_while_another_peer_in_its_lane_gets_a_response() -> R
         host,
         status,
         expected_sync,
+        ..
     } = setup()?;
     let mut slow = Endpoint::connect(&host, 2, TarcapVersion::V5, &status)?;
     let mut other = Endpoint::connect(&host, 3, TarcapVersion::V5, &status)?;
@@ -119,6 +121,7 @@ fn healthy_relay_in_the_same_lane_completes_while_the_sync_peer_cannot_read() ->
         host,
         status,
         expected_sync,
+        ..
     } = setup()?;
     let (mut slow, mut source, mut healthy) = relay_peers(&host, &status)?;
     let trace = host.trace_benchmark_writes()?;
@@ -184,6 +187,115 @@ fn healthy_relay_in_the_same_lane_completes_while_the_sync_peer_cannot_read() ->
         }
     }
     host.stop_and_join();
+    ensure!(
+        trace.shutdown_usage() == Some(DeferredUsage::default()),
+        "Deferred reservations remain"
+    );
+    ensure!(
+        app.benchmark_effect_counts()? == (0, 0),
+        "Native effects remain"
+    );
+    Ok(())
+}
+
+#[test]
+fn replacement_session_does_not_receive_retired_sync_work() -> Result<()> {
+    let BehaviorFixture {
+        root: _root,
+        app,
+        host,
+        status,
+        expected_sync,
+        collector,
+    } = setup()?;
+    let mut old = Endpoint::connect(&host, 2, TarcapVersion::V5, &status)?;
+    wait_for_peers(&host, 1)?;
+    let old_session = host
+        .benchmark_session_id(old.id)?
+        .context("Missing old session")?;
+    let trace = host.trace_benchmark_writes()?;
+    old.request_sync()?;
+    let pending = old.sync_read_start()?;
+    old.request_sync()?;
+    let deadline = Instant::now() + WAIT;
+    while host.queued_packets()? == 0 {
+        ensure!(
+            Instant::now() < deadline,
+            "Old session sync request was never queued"
+        );
+        thread::sleep(Duration::from_micros(100));
+    }
+    drop(old);
+    wait_for_peers(&host, 0)?;
+    // The collector samples the first sync request in each capability version.
+    let mut replacement = Endpoint::connect(&host, 2, TarcapVersion::V6, &status)?;
+    wait_for_peers(&host, 1)?;
+    let new_session = host
+        .benchmark_session_id(replacement.id)?
+        .context("Missing replacement session")?;
+    ensure!(
+        new_session != old_session,
+        "Replacement reused the old session ID"
+    );
+    let replacement_offer = Instant::now();
+    replacement.request_sync()?;
+    let (receipt, bytes) = replacement.receive(PacketType::PbftSyncPacket)?;
+    ensure!(
+        bytes.as_ref() == expected_sync,
+        "Wrong replacement sync bytes"
+    );
+
+    let samples = wait_for_samples(&trace, 2)?;
+    let [old, replacement_write] = samples.as_slice() else {
+        anyhow::bail!("Expected one retired write and one replacement write");
+    };
+    let snapshot = collector.snapshot();
+    for (version, session, sample) in [(5, old_session, old), (6, new_session, replacement_write)] {
+        let request = snapshot
+            .traces
+            .iter()
+            .find(|trace| {
+                trace.source.peer.node == replacement.id
+                    && trace.source.peer.session.0 == session
+                    && trace.source.capability_version == version
+                    && trace.source.packet_type == PacketType::GetPbftSyncPacket
+            })
+            .context("Missing sync request capture")?;
+        ensure!(
+            request.outcome == "domain_accepted"
+                && request.source.packet_id == sample.write.start.source_id,
+            "Sync acknowledgment used a request from another session"
+        );
+    }
+    ensure!(
+        old.write.start.target == replacement.id
+            && old.write.start.started <= pending
+            && pending <= old.write.completed
+            && old.write.completed <= old.acknowledged
+            && old.acknowledged <= replacement_offer
+            && !old.write.succeeded
+            && old.write.deferred
+            && replacement_write.write.start.target == replacement.id,
+        "Old sync work escaped its authenticated session"
+    );
+    let timing = Timings {
+        offer: replacement_offer,
+        receipt,
+        sample: samples
+            .into_iter()
+            .nth(1)
+            .context("Missing replacement write")?,
+    };
+    timing.verify()?;
+    ensure!(
+        host.benchmark_packet_reservations()? == (0, 0),
+        "Ingress reservations remain"
+    );
+    host.stop_and_join();
+    ensure!(
+        trace.take().is_empty(),
+        "Retired work produced an extra write"
+    );
     ensure!(
         trace.shutdown_usage() == Some(DeferredUsage::default()),
         "Deferred reservations remain"
@@ -276,6 +388,7 @@ struct BehaviorFixture {
     root: tempfile::TempDir,
     status: Vec<u8>,
     expected_sync: Vec<u8>,
+    collector: Arc<PacketCollector>,
 }
 
 fn setup() -> Result<BehaviorFixture> {
@@ -286,17 +399,18 @@ fn setup() -> Result<BehaviorFixture> {
     app.stage_benchmark_sync_data(&period)?;
     let mut payload = RlpStream::new_list(3);
     payload.append(&true).append_raw(&period, 1).append(&0u8);
-    let (host, _, status) = start_host(&app, 4)?;
+    let (host, collector, status) = start_host(&app, 4)?;
     Ok(BehaviorFixture {
         host,
         app,
         root,
         status,
         expected_sync: payload.out().to_vec(),
+        collector,
     })
 }
 
-fn wait_for_samples(trace: &WriteTrace, expected: usize) -> Result<Vec<WriteSample>> {
+pub(super) fn wait_for_samples(trace: &WriteTrace, expected: usize) -> Result<Vec<WriteSample>> {
     let deadline = Instant::now() + WAIT;
     let mut samples = Vec::new();
     loop {

@@ -32,7 +32,19 @@ impl ProductionApplication {
 impl ProductionNetworkHost {
     /// Starts recording delivered vote and sync packet effects for this host.
     pub fn trace_benchmark_writes(&self) -> Result<Arc<WriteTrace>> {
-        let trace = Arc::new(WriteTrace::default());
+        self.trace_writes(false)
+    }
+
+    /// Starts recording native writes for votes, sync responses and transaction gossip.
+    pub fn trace_benchmark_saturation_writes(&self) -> Result<Arc<WriteTrace>> {
+        self.trace_writes(true)
+    }
+
+    fn trace_writes(&self, include_transactions: bool) -> Result<Arc<WriteTrace>> {
+        let trace = Arc::new(WriteTrace {
+            include_transactions,
+            ..WriteTrace::default()
+        });
         self.with_worker(|worker| {
             ensure!(
                 worker.slow_peer_trace.is_none(),
@@ -42,6 +54,45 @@ impl ProductionNetworkHost {
             Ok(())
         })?;
         Ok(trace)
+    }
+
+    /// Returns the active deferred socket count and charged bytes.
+    pub fn benchmark_pending_socket_writes(&self) -> Result<(usize, usize)> {
+        self.with_worker(|worker| Ok(worker.socket.deferred_sync_usage()))
+    }
+
+    /// Returns the ready session ID for the stated authenticated node.
+    pub fn benchmark_session_id(&self, node: NodeId) -> Result<Option<u64>> {
+        self.with_worker(|worker| {
+            Ok(worker
+                .peers
+                .get(&node)
+                .filter(|peer| peer.ready)
+                .map(|peer| peer.session.session.0))
+        })
+    }
+
+    /// Pins the authenticated host's scheduler without changing peer thread affinity.
+    #[cfg(target_os = "linux")]
+    pub fn pin_benchmark_scheduler(&self, cpu: usize) -> Result<()> {
+        use std::os::unix::thread::JoinHandleExt as _;
+
+        ensure!(
+            cpu < libc::CPU_SETSIZE as usize,
+            "CPU index exceeds affinity mask"
+        );
+        let guard = self.worker.lock().expect("Network worker lock");
+        let worker = guard.as_ref().context("Network scheduler stopped")?;
+        // SAFETY: The affinity mask has the Linux layout and the join handle stays live.
+        let status = unsafe {
+            let mut set: libc::cpu_set_t = std::mem::zeroed();
+            libc::CPU_SET(cpu, &mut set);
+            libc::pthread_setaffinity_np(worker.as_pthread_t(), std::mem::size_of_val(&set), &set)
+        };
+        if status != 0 {
+            return Err(std::io::Error::from_raw_os_error(status)).context("Pin network scheduler");
+        }
+        Ok(())
     }
 
     /// Returns the remaining packet reservations in this host.
@@ -58,6 +109,7 @@ impl ProductionNetworkHost {
 /// Per-host record of sends with an accepted native effect acknowledgment.
 #[derive(Default)]
 pub struct WriteTrace {
+    include_transactions: bool,
     samples: Mutex<Vec<WriteSample>>,
     shutdown_usage: Mutex<Option<DeferredUsage>>,
 }
@@ -99,7 +151,9 @@ impl WriteTrace {
             return None;
         }
         let packet = PacketType::try_from(u8::try_from(effect.packet_kind).ok()?).ok()?;
-        if !matches!(packet, PacketType::VotePacket | PacketType::PbftSyncPacket) {
+        if !(matches!(packet, PacketType::VotePacket | PacketType::PbftSyncPacket)
+            || (self.include_transactions && packet == PacketType::TransactionPacket))
+        {
             return None;
         }
         Some(WriteStart {
@@ -138,7 +192,7 @@ pub struct WriteStart {
     pub effect_id: u64,
     /// Target peer identity.
     pub target: NodeId,
-    /// Canonical PBFT vote hash, or zero for a sync payload.
+    /// Canonical PBFT vote hash, or zero for sync and gossip packets.
     pub object_hash: [u8; 32],
     /// Payload length before transport framing.
     pub bytes: usize,
@@ -148,8 +202,12 @@ pub struct WriteStart {
 
 impl WriteStart {
     pub(super) fn complete(self, succeeded: bool) -> CompletedWrite {
-        let started = self.started;
-        self.complete_at(started, Instant::now(), succeeded)
+        CompletedWrite {
+            start: self,
+            completed: Instant::now(),
+            succeeded,
+            deferred: false,
+        }
     }
 
     pub(super) fn complete_at(
@@ -163,6 +221,7 @@ impl WriteStart {
             start: self,
             completed,
             succeeded,
+            deferred: true,
         }
     }
 }
@@ -175,6 +234,8 @@ pub struct CompletedWrite {
     pub completed: Instant,
     /// Whether the execution result reported success.
     pub succeeded: bool,
+    /// The session writer ran outside the scheduler thread.
+    pub deferred: bool,
 }
 
 /// Completion of the write and native acknowledgment.

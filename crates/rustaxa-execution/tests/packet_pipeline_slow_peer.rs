@@ -15,6 +15,9 @@ mod peer;
 #[path = "packet_pipeline_slow_peer/behavior.rs"]
 mod behavior;
 
+#[path = "packet_pipeline_slow_peer/saturation.rs"]
+mod saturation;
+
 use std::{
     collections::{BTreeMap, HashSet},
     env,
@@ -30,7 +33,7 @@ use anyhow::{Context, Result, ensure};
 use ethereum_types::{H160, H256, U256};
 use fixtures::{Fixture, VoteFixture};
 use k256::ecdsa::{SigningKey, signature::hazmat::PrehashSigner};
-use peer::{Endpoint, READ_PAUSE, SyncReceipt, node_id, run_group, wait_for_peers};
+use peer::{Endpoint, READ_PAUSE, SyncReceipt, node_id, run_group, test_node_keys, wait_for_peers};
 use rlp::{Rlp, RlpStream};
 use rustaxa_consensus::network::service::NetworkStatusPacketBuildRequest;
 use rustaxa_execution::production_owner::socket_host::{
@@ -413,6 +416,15 @@ fn start_host(
     app: &rustaxa_execution::ProductionApplication,
     max_round: u64,
 ) -> Result<(ProductionNetworkHost, Arc<PacketCollector>, Vec<u8>)> {
+    start_host_with_settings(app, max_round, 4, Duration::from_secs(600))
+}
+
+fn start_host_with_settings(
+    app: &rustaxa_execution::ProductionApplication,
+    max_round: u64,
+    max_peers: usize,
+    transaction_interval: Duration,
+) -> Result<(ProductionNetworkHost, Arc<PacketCollector>, Vec<u8>)> {
     let collector = Arc::new(PacketCollector::default());
     let keys = Arc::new(test_node_keys()?);
     let host = ProductionNetworkHost::start_with_keys_and_observers(
@@ -420,9 +432,9 @@ fn start_host(
         ProductionNetworkSettings {
             socket: SocketSettings {
                 listen: "127.0.0.1:0".parse()?,
-                max_peers: 4,
+                max_peers,
             },
-            transaction_interval: Duration::from_secs(600),
+            transaction_interval,
             peer_blacklist_timeout: Duration::ZERO,
             disable_peer_blacklist: true,
             transaction_cache_size: 16_384,
@@ -453,20 +465,6 @@ fn start_host(
         })?
         .packet_rlp;
     Ok((host, collector, status))
-}
-
-fn test_node_keys() -> Result<rustaxa_execution::production_owner::ProductionNodeKeys> {
-    let public = node_id(1)?.0.0;
-    let digest = keccak256(&public);
-    rustaxa_execution::production_owner::ProductionNodeKeys::bind(
-        &[rustaxa_config::SigningIdentity {
-            wallet_index: 0,
-            address: digest.0[12..].try_into()?,
-            node_public_key: public,
-            vrf_public_key: [0; 32],
-        }],
-        vec![zeroize::Zeroizing::new([1; 32])],
-    )
 }
 
 #[allow(

@@ -10,12 +10,12 @@ use std::{
 use anyhow::{Result, ensure};
 use bytes::Bytes;
 use k256::ecdsa::SigningKey;
-use rustaxa_execution::production_owner::socket_host::ProductionNetworkHost;
+use rustaxa_execution::production_owner::{ProductionNodeKeys, socket_host::ProductionNetworkHost};
 use rustaxa_network::{
     packet::PacketType,
     transport::{Message, Session, SessionConfig, SessionReader, SessionWriter, TarcapVersion},
 };
-use rustaxa_types::ethereum::NodeId;
+use rustaxa_types::{ethereum::NodeId, keccak256};
 
 use super::{VoteFixture, WAIT};
 
@@ -97,6 +97,12 @@ impl Endpoint {
         Ok(())
     }
 
+    pub(super) fn send_transactions(&mut self, packet: &[u8]) -> Result<()> {
+        self.writer
+            .send_packet(PacketType::TransactionPacket, packet)?;
+        Ok(())
+    }
+
     pub(super) fn request_sync(&mut self) -> Result<()> {
         self.writer
             .send_packet(PacketType::GetPbftSyncPacket, &[0xc1, 0x80])?;
@@ -104,6 +110,14 @@ impl Endpoint {
     }
 
     pub(super) fn receive(&mut self, expected: PacketType) -> Result<(Instant, Bytes)> {
+        let (received, _, payload) = self.receive_one_of(&[expected])?;
+        Ok((received, payload))
+    }
+
+    pub(super) fn receive_one_of(
+        &mut self,
+        expected: &[PacketType],
+    ) -> Result<(Instant, PacketType, Bytes)> {
         let deadline = Instant::now() + WAIT;
         loop {
             ensure!(
@@ -116,8 +130,8 @@ impl Endpoint {
                 Message::Packet {
                     packet_type,
                     payload,
-                } if packet_type == expected => {
-                    return Ok((received, payload));
+                } if expected.contains(&packet_type) => {
+                    return Ok((received, packet_type, payload));
                 }
                 Message::Packet {
                     packet_type:
@@ -136,6 +150,10 @@ impl Endpoint {
     }
 
     pub(super) fn sync_read_start(&self) -> Result<Instant> {
+        Ok(self.wait_for_sync_bytes()?.0)
+    }
+
+    pub(super) fn wait_for_sync_bytes(&self) -> Result<(Instant, usize)> {
         let started = Instant::now();
         loop {
             let mut pending: libc::c_int = 0;
@@ -147,7 +165,7 @@ impl Endpoint {
             }
             let now = Instant::now();
             if pending >= PENDING_SYNC_BYTES {
-                return Ok(now);
+                return Ok((now, usize::try_from(pending)?));
             }
             ensure!(now - started < WAIT, "Sync bytes did not arrive");
             thread::sleep(Duration::from_micros(100));
@@ -159,6 +177,20 @@ pub(super) fn node_id(key: u8) -> Result<NodeId> {
     let key = SigningKey::from_slice(&[key; 32])?;
     let point = key.verifying_key().to_sec1_point(false);
     Ok(NodeId::new(point.as_bytes()[1..].try_into()?))
+}
+
+pub(super) fn test_node_keys() -> Result<ProductionNodeKeys> {
+    let public = node_id(1)?.0.0;
+    let digest = keccak256(&public);
+    ProductionNodeKeys::bind(
+        &[rustaxa_config::SigningIdentity {
+            wallet_index: 0,
+            address: digest.0[12..].try_into()?,
+            node_public_key: public,
+            vrf_public_key: [0; 32],
+        }],
+        vec![zeroize::Zeroizing::new([1; 32])],
+    )
 }
 
 pub(super) struct SyncReceipt {
@@ -210,7 +242,7 @@ pub(super) fn run_group(
     })
 }
 
-fn sleep_until(deadline: Instant) {
+pub(super) fn sleep_until(deadline: Instant) {
     if let Some(wait) = deadline.checked_duration_since(Instant::now()) {
         thread::sleep(wait);
     }
