@@ -137,7 +137,7 @@ impl Arm {
         if sweep {
             write!(
                 file,
-                ",packet_hash,session,planned_offer_ns,planned_release_ns,scheduled_overlap,blocked_at_offer"
+                ",packet_hash,session,planned_offer_ns,planned_release_ns,scheduled_overlap,blocked_at_offer,offer_schedule,deferred_job_limit"
             )?;
         }
         writeln!(file)?;
@@ -181,7 +181,7 @@ impl Arm {
                 if sweep {
                     write!(
                         file,
-                        ",{:#x},{},{},{},{},{}",
+                        ",{:#x},{},{},{},{},{},fixed-ready-5,{}",
                         row.packet_hash,
                         self.sessions
                             .get(&start.target)
@@ -190,6 +190,7 @@ impl Arm {
                         ns(group.planned_release),
                         row.offer.plan < group.planned_release,
                         group.blocked_at(row.offer.actual),
+                        MAX_DEFERRED_SYNC_WRITES,
                     )?;
                 }
                 writeln!(file)?;

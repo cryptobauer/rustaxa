@@ -2,6 +2,8 @@
 
 use super::*;
 
+const SWEEP_READY_SLOTS: usize = 5;
+
 struct SyncOffer {
     time: Instant,
     ready: Option<(Instant, usize)>,
@@ -33,7 +35,7 @@ pub(super) fn run_batch(
 ) -> Result<Group> {
     let expected_sync = work.sync.as_slice();
     let mut sync_offers = Vec::with_capacity(sync.len());
-    let barrier_count = if work.sweep.is_some() {
+    let capacity = if work.sweep.is_some() {
         sync_offers.push(request_at_barrier(&mut sync[0])?);
         let (jobs, charge) = host.benchmark_pending_socket_writes()?;
         ensure!(
@@ -45,6 +47,8 @@ pub(super) fn run_batch(
         DEFERRED_SLOTS
     }
     .min(sync.len());
+    // Keep the offer schedule independent of the writer's job limit.
+    let barrier_count = capacity.min(SWEEP_READY_SLOTS);
     for peer in &mut sync[sync_offers.len()..barrier_count] {
         sync_offers.push(request_at_barrier(peer)?);
     }
@@ -56,7 +60,7 @@ pub(super) fn run_batch(
     );
     if let Some(sweep) = work.sweep {
         ensure!(
-            queued_bytes % queued_jobs == 0,
+            queued_bytes.is_multiple_of(queued_jobs),
             "Equal responses have unequal charges"
         );
         let charge = queued_bytes / queued_jobs;
@@ -71,7 +75,8 @@ pub(super) fn run_batch(
                     == sync
                         .len()
                         .min(MAX_DEFERRED_SYNC_WRITES)
-                        .min(MAX_DEFERRED_BYTES / charge),
+                        .min(MAX_DEFERRED_BYTES / charge)
+                        .min(SWEEP_READY_SLOTS),
             "The response charges do not exercise the intended byte boundary"
         );
     }
@@ -214,13 +219,17 @@ pub(super) fn run_batch(
         check_healthy_writes(index, batch, reads, &offers, samples, &mut rows)?;
     }
     ensure!(writes.is_empty(), "Unexpected write destinations");
-    if slow {
-        if work.sweep.is_some() {
+    if work.sweep.is_some() {
+        if capacity == sync.len() {
             ensure!(
-                (fallback > 0) == (sync.len() > barrier_count),
-                "The stalled batch did not exercise the expected fallback boundary"
+                fallback == 0,
+                "Sync writes fell back with sufficient capacity"
             );
+        } else if slow {
+            ensure!(fallback > 0, "No sync write fell back at saturation");
         }
+    }
+    if slow {
         for offer in offers.transactions.iter().chain(&offers.votes) {
             if offer.plan < planned_release {
                 ensure!(
