@@ -7,7 +7,7 @@ use crate::transport::PACKET_LIMIT;
 use super::*;
 
 /// Limits active sync write jobs per socket host.
-pub const MAX_DEFERRED_SYNC_WRITES: usize = 5;
+pub const MAX_DEFERRED_SYNC_WRITES: usize = 8;
 const MAX_DEFERRED_BYTES: usize = 128 * 1024 * 1024;
 
 pub(super) struct DeferredWrite {
