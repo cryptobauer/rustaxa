@@ -66,6 +66,7 @@ impl SocketHost {
             packet_collector: None,
             pending: Vec::new(),
             active: HashMap::new(),
+            idle_sync_writers: Vec::new(),
             lifecycle: VecDeque::new(),
             wake,
             wakeups,

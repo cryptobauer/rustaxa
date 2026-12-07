@@ -133,6 +133,7 @@ pub struct SocketHost {
     packet_collector: Option<Arc<PacketCollector>>,
     pending: Vec<Pending>,
     active: HashMap<NodeId, Active>,
+    idle_sync_writers: Vec<deferred_writer::WriterWorker>,
     lifecycle: VecDeque<HostEvent>,
     wake: SyncSender<()>,
     wakeups: Receiver<()>,
@@ -510,9 +511,7 @@ impl Drop for SocketHost {
         for (_, session) in self.active.drain() {
             match session.io {
                 ActiveIo::Socket(socket) => {
-                    if let Some(deferred) = socket.deferred {
-                        deferred.join();
-                    }
+                    drop(socket.deferred);
                     let _ = socket.worker.join();
                 }
                 #[cfg(feature = "packet_pipeline_bench")]
@@ -521,6 +520,7 @@ impl Drop for SocketHost {
                 }
             }
         }
+        self.idle_sync_writers.clear();
         #[cfg(feature = "packet_pipeline_bench")]
         if self.is_benchmark() {
             self.packets.clear();
