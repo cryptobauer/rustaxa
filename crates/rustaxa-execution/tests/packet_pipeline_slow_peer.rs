@@ -75,6 +75,12 @@ fn compare(groups: usize, votes_per_group: usize) -> Result<()> {
     let mut payload = RlpStream::new_list(3);
     payload.append(&true).append_raw(&period, 1).append(&0u8);
     let payload = payload.out();
+    let sync_hash = keccak256(&payload);
+    let mut fixture_bytes = sync_hash.0.to_vec();
+    for vote in &votes {
+        fixture_bytes.extend_from_slice(&vote.hash.0);
+    }
+    let fixture_hash = keccak256(&fixture_bytes);
 
     let slow_first = env::var("RUSTAXA_SLOW_PEER_FIRST").is_ok_and(|first| first == "slow");
     let mut p99 = [0; 2];
@@ -93,7 +99,11 @@ fn compare(groups: usize, votes_per_group: usize) -> Result<()> {
         .with_context(|| format!("{name} reader"))?;
         p99[usize::from(slow)] = report.print(name, votes.len(), payload.len());
         if let Some(directory) = env::var_os("RUSTAXA_SLOW_PEER_RESULTS_DIR") {
-            report.write_csv(&Path::new(&directory).join(format!("{name}.csv")))?;
+            report.write_csv(
+                &Path::new(&directory).join(format!("{name}.csv")),
+                fixture_hash,
+                sync_hash,
+            )?;
         }
     }
     let excess = p99[1] as i128 - p99[0] as i128;
@@ -225,20 +235,24 @@ impl Report {
         p(99)
     }
 
-    fn write_csv(&self, path: &Path) -> Result<()> {
+    fn write_csv(&self, path: &Path, fixture_hash: H256, sync_hash: H256) -> Result<()> {
         let mut file = BufWriter::new(File::create_new(path)?);
         writeln!(
             file,
-            "group,kind,index,source_id,effect_id,payload_bytes,pending_ns,read_start_ns,offer_ns,write_start_ns,write_complete_ns,sink_receipt_ns,ack_ns"
+            "group,kind,index,fixture_hash,packet_hash,source_id,effect_id,payload_bytes,pending_ns,read_start_ns,offer_ns,write_start_ns,write_complete_ns,sink_receipt_ns,ack_ns"
         )?;
         for (index, group) in self.groups.iter().enumerate() {
             for (member, timing) in std::iter::once(&group.sync).chain(&group.votes).enumerate() {
                 let write = &timing.sample.write;
-                let kind = if member == 0 { "sync" } else { "vote" };
+                let (kind, packet_hash) = if member == 0 {
+                    ("sync", sync_hash)
+                } else {
+                    ("vote", H256(write.start.object_hash))
+                };
                 let ns = |instant| (instant - self.clock).as_nanos();
                 writeln!(
                     file,
-                    "{index},{kind},{member},{},{},{},{},{},{},{},{},{},{}",
+                    "{index},{kind},{member},{fixture_hash:#x},{packet_hash:#x},{},{},{},{},{},{},{},{},{},{}",
                     write.start.source_id,
                     write.start.effect_id,
                     write.start.bytes,
@@ -288,7 +302,7 @@ fn run_arm(
             chain_id: CHAIN_ID,
             wallet_secrets: Vec::new(),
             vote_accepting_periods: 1,
-            vote_accepting_rounds: votes.len() as u64,
+            vote_accepting_rounds: votes.len() as u64 + 1,
             vote_accepting_steps: 0,
             sync_level_size: 25,
             pressure: PressureConfig::default(),
