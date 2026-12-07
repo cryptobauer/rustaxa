@@ -20,7 +20,7 @@ The base response lists `eth`, `net`, and `taraxa`. A node with optional diagnos
 | Read logs | Use `eth_getLogs` for a query, or create a filter with `eth_newFilter` and poll it with `eth_getFilterChanges`. Release the filter with `eth_uninstallFilter`. |
 | Inspect the network | `net_peerCount` counts ready peers. `net_listening` reports whether the P2P listener is running. `eth_syncing` returns false when idle and an object with `startingBlock`, `currentBlock`, and `highestBlock` during sync. |
 
-For parameter decoding, result fields, and additional registered methods, see the [RPC handlers](../crates/rustaxa-public-api/src/rpc). For transaction encoding, see [EVM compatibility](evm_incompatibilities.md).
+For parameter decoding, result fields, and additional registered methods, see the [RPC handlers](../crates/rustaxa-public-api/src/rpc). For transaction encoding, see [EVM compatibility](EVM_COMPATIBILITY.md).
 
 ## Chain RPC methods
 
