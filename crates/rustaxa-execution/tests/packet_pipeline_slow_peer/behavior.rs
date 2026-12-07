@@ -1,6 +1,6 @@
 //! Checks ordered writes and retirement on authenticated connections.
 
-use rustaxa_consensus::{ConsensusEffectId, ConsensusTransportPort, GossipVoteRequest};
+use rustaxa_consensus::{ConsensusEffectId, GossipVoteRequest};
 
 use rustaxa_execution::{
     ProductionApplication, production_owner::socket_host::slow_peer_benchmark::DeferredUsage,
@@ -10,7 +10,7 @@ use super::*;
 
 #[test]
 fn required_send_follows_the_pending_sync_response() -> Result<()> {
-    let (_root, _app, host, status, expected_sync) = setup()?;
+    let (_root, app, host, status, expected_sync) = setup()?;
     let mut peer = Endpoint::connect(&host, 2, TarcapVersion::V5, &status)?;
     wait_for_peers(&host, 1)?;
     let trace = host.trace_benchmark_writes()?;
@@ -19,15 +19,18 @@ fn required_send_follows_the_pending_sync_response() -> Result<()> {
     peer.sync_read_start()?;
     thread::scope(|scope| -> Result<()> {
         let send = scope.spawn(|| {
-            host.gossip_vote(&GossipVoteRequest {
-                effect_id: ConsensusEffectId {
-                    generation: 1,
-                    sequence: 10_000,
+            app.send_benchmark_vote(
+                &host,
+                &GossipVoteRequest {
+                    effect_id: ConsensusEffectId {
+                        generation: 1,
+                        sequence: 10_000,
+                    },
+                    vote_rlp: vote.vote_rlp.clone(),
+                    proposed_block_rlp: Vec::new(),
+                    rebroadcast: false,
                 },
-                vote_rlp: vote.vote_rlp.clone(),
-                proposed_block_rlp: Vec::new(),
-                rebroadcast: false,
-            })
+            )
         });
         let received_sync = peer.receive(PacketType::PbftSyncPacket);
         let received_vote = peer.receive(PacketType::VotePacket);

@@ -428,7 +428,7 @@ fn handoff_verifies_the_prior_root_and_both_final_chain_hash_indexes() -> Result
 }
 
 #[test]
-fn persisted_vote_egress_survives_unrelated_storage_writes() -> Result<()> {
+fn persisted_vote_egress_survives_unrelated_writes_and_relay_followups() -> Result<()> {
     use crate::consensus_application_runtime::GossipVoteRequest;
 
     let fixture = fixture()?;
@@ -501,18 +501,54 @@ fn persisted_vote_egress_survives_unrelated_storage_writes() -> Result<()> {
         source.authorize_proposal_egress_drain(6, request.source_payload_id, true),
         Some(true)
     );
-    source.note_proposal_egress_drain(
-        generation,
-        6,
-        request.source_payload_id,
-        true,
-        &NetworkEffectBatch {
-            status: NETWORK_EFFECT_BATCH_STATUS_OK,
-            effects: vec![],
-            more_available: false,
+    let mut drained = NetworkEffectBatch {
+        status: NETWORK_EFFECT_BATCH_STATUS_OK,
+        effects: vec![NetworkEffect {
+            effect_id: 42,
+            source_payload_id: request.source_payload_id,
+            transport_lane: 6,
+            kind: NETWORK_EFFECT_KIND_SEND_PACKET,
+            peer_id: [1; 64],
+            packet_kind: 0,
+            payload_bytes: Vec::new(),
+            object_kind: 0,
+            object_hash: [0; 32],
+            sync_kind: 0,
+            sync_start: 0,
+            reason_code: 0,
+            dependency_id: 0,
+            period: 0,
+            round: 0,
+        }],
+        more_available: false,
+        error_code: String::new(),
+    };
+    source.note_proposal_egress_drain(generation, 6, request.source_payload_id, true, &drained);
+    drop(operation);
+    assert_eq!(
+        source.authorize_proposal_egress_drain(6, request.source_payload_id, true),
+        Some(false)
+    );
+    let ordinary =
+        fixture
+            .application
+            .network_drain_relay_followups(6, request.source_payload_id, 128)?;
+    assert!(ordinary.effects.is_empty() && !ordinary.more_available);
+    assert_eq!(
+        source.authorize_proposal_egress_drain(6, request.source_payload_id, true),
+        Some(false)
+    );
+    source.note_proposal_egress_acknowledgement(
+        &[42],
+        &NetworkEffectAck {
+            status: NETWORK_EFFECT_ACK_STATUS_ACCEPTED,
+            accepted_results: 1,
+            failed_results: 0,
             error_code: String::new(),
         },
     );
+    drained.effects.clear();
+    source.note_proposal_egress_drain(generation, 6, request.source_payload_id, true, &drained);
     let completion = lease.finish()?;
     assert!(completion.complete);
     assert_eq!(completion.generation, generation);

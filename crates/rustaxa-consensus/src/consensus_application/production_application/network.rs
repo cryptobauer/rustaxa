@@ -11,6 +11,28 @@ impl BoundConsensusApplication {
         self.core.pbft.network_service().benchmark_effect_counts()
     }
 
+    /// Authorizes a benchmark vote for synchronous egress.
+    #[cfg(feature = "packet_pipeline_bench")]
+    #[doc(hidden)]
+    pub fn with_benchmark_vote_egress<T>(
+        &self,
+        vote: &crate::GossipVoteRequest,
+        send: impl FnOnce() -> Result<T>,
+    ) -> Result<T> {
+        let generation = self.source.read()?.generation;
+        let packet = ProposalEgressPacket::Vote(vote.clone(), None);
+        let lease = self
+            .source
+            .begin_proposal_egress(generation, packet)?
+            .context("Benchmark proposal lease expired")?;
+        let sent = send()?;
+        ensure!(
+            lease.finish()?.complete,
+            "Incomplete benchmark proposal egress"
+        );
+        Ok(sent)
+    }
+
     #[doc(hidden)]
     pub fn network_drain_work(
         &self,
@@ -53,6 +75,21 @@ impl BoundConsensusApplication {
         );
         Ok(batch)
     }
+    /// Drains known-peer effects for a relay, even when its source ID matches the active proposal lease.
+    #[doc(hidden)]
+    pub fn network_drain_relay_followups(
+        &self,
+        lane: u32,
+        source: u64,
+        budget: u32,
+    ) -> Result<NetworkEffectBatch> {
+        let _action = self.source.mutation()?;
+        self.core
+            .pbft
+            .network_service()
+            .drain_relay_followups(lane, source, budget)
+    }
+
     #[doc(hidden)]
     pub fn network_report_effect_results(
         &self,

@@ -104,7 +104,12 @@ impl Endpoint {
     }
 
     pub(super) fn receive(&mut self, expected: PacketType) -> Result<(Instant, Bytes)> {
+        let deadline = Instant::now() + WAIT;
         loop {
+            ensure!(
+                Instant::now() < deadline,
+                "Timed out waiting for {expected:?}"
+            );
             let (message, _) = self.reader.receive()?;
             let received = Instant::now();
             match message {

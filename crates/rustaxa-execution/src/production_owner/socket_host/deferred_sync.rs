@@ -409,11 +409,35 @@ impl Worker {
                 first_error.get_or_insert(error);
             }
             if let Some(targets) = self.deferred_relays.retire(key, bytes)
-                && let Err(error) = self.drain_effects(key.0, key.1, &targets)
+                && let Err(error) = self.drain_relay_followups(key.0, key.1, &targets)
             {
                 first_error.get_or_insert(error);
             }
         }
         first_error.map_or(Ok(()), Err)
+    }
+
+    fn drain_relay_followups(
+        &mut self,
+        lane: u32,
+        source: u64,
+        targets: &BTreeMap<NodeId, PeerRef>,
+    ) -> Result<()> {
+        loop {
+            let batch = self.client.drain_relay_followups(lane, source, 128)?;
+            ensure!(
+                batch.status == NETWORK_EFFECT_BATCH_STATUS_OK,
+                "Relay follow-up drain failed: {}",
+                batch.error_code
+            );
+            if batch.effects.is_empty() {
+                ensure!(
+                    !batch.more_available,
+                    "Unresolved relay dependencies for {source}"
+                );
+                return Ok(());
+            }
+            self.execute_effect_batch(batch.effects, targets)?;
+        }
     }
 }

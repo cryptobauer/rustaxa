@@ -5,6 +5,17 @@ use rustaxa_consensus::network::service::{NETWORK_EFFECT_KIND_SEND_PACKET, Netwo
 use super::*;
 
 impl ProductionApplication {
+    /// Sends a benchmark vote through the synchronous proposal lease.
+    pub fn send_benchmark_vote(
+        &self,
+        host: &ProductionNetworkHost,
+        vote: &GossipVoteRequest,
+    ) -> Result<ConsensusTransportReport> {
+        self.inner
+            .application
+            .with_benchmark_vote_egress(vote, || host.gossip_vote(vote))
+    }
+
     /// Returns pending and outstanding native effects for this application.
     pub fn benchmark_effect_counts(&self) -> Result<(usize, usize)> {
         self.inner.application.benchmark_effect_counts()

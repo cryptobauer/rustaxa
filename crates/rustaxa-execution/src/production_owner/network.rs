@@ -21,6 +21,18 @@ impl ProductionNetworkClient {
             budget,
         )
     }
+    pub(super) fn drain_relay_followups(
+        &self,
+        lane: u32,
+        source: u64,
+        budget: u32,
+    ) -> Result<NetworkEffectBatch> {
+        self.owner
+            .inner
+            .application
+            .network_drain_relay_followups(lane, source, budget)
+    }
+
     pub fn report_effect_results(
         &self,
         results: Vec<NetworkEffectResult>,

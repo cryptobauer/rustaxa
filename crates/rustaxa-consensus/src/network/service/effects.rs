@@ -225,17 +225,14 @@ impl ConsensusNetworkService {
         Ok((api.pending_effects.len(), api.outstanding_effects.len()))
     }
 
-    /// Drains at most the fixed native limit of dependency-ready lane effects.
+    /// Drains ready effects up to the native lane limit.
     pub fn drain_work(&self, transport_lane: u32, budget: u32) -> Result<NetworkEffectBatch> {
         Ok(self.lock_api()?.drain_work(transport_lane, budget))
     }
 
     /// Drains only dependency-ready effects correlated to one source payload.
     ///
-    /// Unrelated work in the same transport lane remains queued. This is the
-    /// operation-scoped boundary used by specialized synchronous packet
-    /// adapters so concurrent protocol families cannot consume each other's
-    /// effects.
+    /// Leaves work for other sources and proposal leases in the same lane queued.
     pub fn drain_work_for_source(
         &self,
         transport_lane: u32,
@@ -248,6 +245,19 @@ impl ConsensusNetworkService {
             budget,
             false,
         ))
+    }
+
+    pub(crate) fn drain_relay_followups(
+        &self,
+        lane: u32,
+        payload: u64,
+        budget: u32,
+    ) -> Result<NetworkEffectBatch> {
+        Ok(self
+            .lock_api()?
+            .drain_work_filtered(lane, Some(payload), budget, false, |effect| {
+                effect.kind == NETWORK_EFFECT_KIND_MARK_PEER_KNOWN && effect.dependency_id != 0
+            }))
     }
 
     pub(crate) fn drain_proposal_egress(
@@ -305,6 +315,23 @@ impl ConsensusNetworkApi {
         budget: u32,
         proposal_egress: bool,
     ) -> NetworkEffectBatch {
+        self.drain_work_filtered(
+            transport_lane,
+            source_payload_id,
+            budget,
+            proposal_egress,
+            |_| true,
+        )
+    }
+
+    fn drain_work_filtered(
+        &mut self,
+        transport_lane: u32,
+        source_payload_id: Option<u64>,
+        budget: u32,
+        proposal_egress: bool,
+        selected: impl Fn(&NetworkEffect) -> bool,
+    ) -> NetworkEffectBatch {
         let mut effects = Vec::new();
         let capped_budget = usize::try_from(budget)
             .unwrap_or(usize::MAX)
@@ -321,6 +348,7 @@ impl ConsensusNetworkApi {
             if effect.transport_lane != transport_lane
                 || source_payload_id.is_some_and(|source| effect.source_payload_id != source)
                 || self.proposal_egress_effects.contains(&effect.effect_id) != proposal_egress
+                || !selected(&effect)
             {
                 retained.push_back(effect);
                 continue;
@@ -355,6 +383,7 @@ impl ConsensusNetworkApi {
                 effect.transport_lane == transport_lane
                     && source_payload_id.is_none_or(|source| effect.source_payload_id == source)
                     && self.proposal_egress_effects.contains(&effect.effect_id) == proposal_egress
+                    && selected(effect)
             }),
             error_code: ERROR_NONE.to_owned(),
         }
