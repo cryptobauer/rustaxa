@@ -8,6 +8,8 @@
 #[cfg(feature = "packet_pipeline_bench")]
 /// Application gate timings for the native packet benchmark.
 pub mod benchmark_gate;
+#[cfg(feature = "packet_pipeline_bench")]
+pub mod benchmark_tx;
 #[cfg(test)]
 mod execution_predecessor;
 pub(crate) mod production_application;

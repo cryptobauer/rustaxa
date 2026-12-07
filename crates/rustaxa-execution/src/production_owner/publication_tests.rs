@@ -3,6 +3,7 @@
 mod candidate;
 mod database_images;
 mod imported;
+mod transaction_packet;
 
 use candidate::{PublicationCandidate, admit_certificate, candidate, prepare_scheduled};
 

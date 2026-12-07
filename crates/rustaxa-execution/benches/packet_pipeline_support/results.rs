@@ -236,3 +236,14 @@ pub fn add_dag_cost_report(row: &mut Value, pipeline: &Pipeline) -> Result<()> {
     }
     Ok(())
 }
+
+pub fn add_cost_reports(row: &mut Value, pipeline: &Pipeline) -> Result<()> {
+    add_dag_cost_report(row, pipeline)?;
+    if let Some(report) = pipeline.transaction_cost_report()? {
+        row["transaction_cost_report"] = report.to_json();
+    }
+    if let Some(report) = pipeline.vote_cost_report() {
+        row["vote_cost_report"] = report;
+    }
+    Ok(())
+}

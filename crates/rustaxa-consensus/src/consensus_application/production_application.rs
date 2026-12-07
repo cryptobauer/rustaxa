@@ -1,6 +1,9 @@
 //! Closed existing-chain assembly. This module grants no corrected execution authority.
 #[cfg(feature = "production_integration_test")]
 pub(crate) mod integration_fixture;
+#[cfg(feature = "packet_pipeline_bench")]
+use super::benchmark_tx::{TxStage, finish_stage, start_stage};
+pub(crate) use super::transaction_ingress::TransactionPacketAccounts;
 use super::*;
 mod certified_publication;
 mod dag_gas;
@@ -439,14 +442,24 @@ impl ApplicationScopeSource {
         addresses: &[[u8; 20]],
     ) -> Result<Vec<Option<rustaxa_types::concrete_state::ConcreteAccountRecord>>> {
         let operation = self.mutation()?;
-        let expected = read_committed_identity(&self.storage)?;
+        #[cfg(feature = "packet_pipeline_bench")]
+        let start = start_stage();
+        let expected = read_committed_identity(&self.storage);
+        #[cfg(feature = "packet_pipeline_bench")]
+        finish_stage(TxStage::AccountPrimary, start);
+        let expected = expected?;
         ensure!(
             expected.period == expected_period,
             "PRODUCTION_ACCOUNT_HEAD_MISMATCH"
         );
+        #[cfg(feature = "packet_pipeline_bench")]
+        let start = start_stage();
         let records = self
             .concrete_state
-            .accounts(&operation, expected, addresses)?;
+            .accounts(&operation, expected, addresses);
+        #[cfg(feature = "packet_pipeline_bench")]
+        finish_stage(TxStage::AccountConcrete, start);
+        let records = records?;
         ensure!(
             records.len() == addresses.len(),
             "PRODUCTION_ACCOUNT_READ_COUNT_MISMATCH"

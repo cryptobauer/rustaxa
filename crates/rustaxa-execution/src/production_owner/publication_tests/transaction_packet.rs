@@ -1,0 +1,143 @@
+//! Checks account proof reuse against a concurrent certified publication.
+
+use super::*;
+use ethereum_types::H160;
+use rlp::RlpStream;
+use rustaxa_types::dashboard::{DetailRequest, DetailStatus};
+use rustaxa_types::transaction::{LegacyTransactionInput, LegacyTransactionSigner};
+use std::sync::mpsc::sync_channel;
+
+fn packet(first: &[u8], second: &[u8]) -> Vec<u8> {
+    let mut packet = RlpStream::new_list(2);
+    packet
+        .begin_list(2)
+        .append_raw(first, 1)
+        .append_raw(second, 1)
+        .begin_list(0);
+    packet.out().to_vec()
+}
+
+fn packet_context(source_payload_id: u64) -> NetworkTransactionPacketContext {
+    NetworkTransactionPacketContext {
+        transport_lane: 0,
+        peer_id: [0x41; 64],
+        source_payload_id,
+    }
+}
+
+#[test]
+fn packet_account_reads_follow_certified_publication() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let (selected, vrf) = super::super::fixture_tests::fixture(root.path(), true)?;
+    let selected = Arc::new(selected);
+    let application = open(&selected, &vrf)?;
+    let secret = [0x55; 32];
+    let signer = LegacyTransactionSigner::new(&secret)?;
+    let publication = candidate(&application, &selected, secret, 0, vrf, false)?;
+    let bound = &application.inner.application;
+    bound.integration_retain_finalization_candidate(&publication.block)?;
+    let sign = |nonce| {
+        rustaxa_consensus::production_bootstrap::signed_fixture_transaction(
+            &selected, secret, nonce,
+        )
+    };
+    let first = sign(3)?;
+    let second = sign(4)?;
+    let first_packet = packet(&first, &second);
+
+    let report = std::thread::scope(|scope| -> Result<_> {
+        let (prepared_identity, wait_until_prepared) = sync_channel(0);
+        let (begin_publish, wait_to_publish) = sync_channel(0);
+        let (checked_reservation, wait_until_checked) = sync_channel(0);
+        let (published, wait_until_published) = sync_channel(1);
+        let publisher = &application;
+        let sender = signer.address().0;
+        scope.spawn(move || -> Result<()> {
+            let prepared = match prepare_scheduled(publisher, &publication.block) {
+                Ok(prepared) => prepared,
+                Err(error) => {
+                    prepared_identity
+                        .send(Err(error))
+                        .map_err(|_| anyhow::anyhow!("missing preparation receiver"))?;
+                    return Ok(());
+                }
+            };
+            prepared_identity.send(Ok(prepared.next_identity()))?;
+            wait_to_publish.recv()?;
+            let status = publisher
+                .query_client()
+                .dashboard_detail(DetailRequest::Balance {
+                    period: 0,
+                    address: sender,
+                })
+                .map(|(status, _)| status);
+            checked_reservation.send(status)?;
+            let result = publisher.publish_verified_transition(prepared);
+            published
+                .send(result)
+                .map_err(|_| anyhow::anyhow!("missing publication receiver"))
+        });
+
+        let expected = wait_until_prepared.recv_timeout(Duration::from_secs(5))??;
+        let mut members = 0;
+        let report = bound.integration_ingest_transaction_packet_observed(
+            packet_context(1),
+            &first_packet,
+            || {
+                members += 1;
+                if members == 1 {
+                    begin_publish.send(()).expect("publication thread");
+                    let status = wait_until_checked
+                        .recv_timeout(Duration::from_secs(5))
+                        .expect("protected read attempt")
+                        .expect("protected read status");
+                    assert_eq!(status, DetailStatus::Busy);
+                }
+            },
+        )?;
+        assert_eq!(members, 2);
+        let committed = wait_until_published.recv_timeout(Duration::from_secs(5))??;
+        assert_eq!(committed, expected);
+        Ok(report)
+    })?;
+    assert!(report.decision.payload_accepted);
+    assert_eq!(report.transactions.len(), 2);
+    for (member, bytes) in report.transactions.iter().zip([&first, &second]) {
+        assert!(member.submission.accepted && member.observe_transaction);
+        assert_eq!(&member.transaction_rlp, bytes);
+    }
+
+    let query = application.query_client();
+    assert_eq!(query.final_chain_last_block_number()?, 1);
+    let account = query
+        .finalized_account(None, signer.address().0)?
+        .context("finalized sender")?;
+    assert_eq!(account.nonce.as_u64(), Some(3));
+    let stale = signer.sign(&LegacyTransactionInput {
+        nonce: 0.into(),
+        value: 2.into(),
+        gas_price: selected.transaction_min_gas_price().max(1).into(),
+        gas: 21_000,
+        data: Vec::new(),
+        receiver: Some(H160::repeat_byte(0x79)),
+        chain_id: selected.bootstrap().pbft_config.chain_id,
+    })?;
+    let hash = rustaxa_types::keccak256(&stale);
+    assert!(!query.transaction_by_hash(hash.0)?.found);
+
+    let follow_up = application
+        .network_client()
+        .ingest_transaction_packet(packet_context(2), &packet(&stale, &sign(5)?))?;
+    assert!(follow_up.decision.payload_accepted);
+    assert_eq!(follow_up.transactions.len(), 2);
+    let stale = &follow_up.transactions[0];
+    assert_eq!(stale.submission.transaction_hash, hash);
+    assert_eq!(
+        stale.submission.message,
+        "Transaction could not be inserted"
+    );
+    assert!(!stale.submission.accepted && !stale.observe_transaction);
+    let fresh = &follow_up.transactions[1];
+    assert!(fresh.submission.accepted && fresh.observe_transaction);
+    Ok(())
+}

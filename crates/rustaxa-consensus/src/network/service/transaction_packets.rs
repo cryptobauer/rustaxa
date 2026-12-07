@@ -118,7 +118,14 @@ impl ConsensusNetworkService {
     where
         F: FnMut(Vec<u8>) -> Result<TransactionPacketIngressReport>,
     {
-        let (transactions, extra_transaction_hashes) = match decode_transaction_packet(packet_rlp) {
+        #[cfg(feature = "packet_pipeline_bench")]
+        use crate::consensus_application::benchmark_tx::{TxStage, finish_stage, start_stage};
+        #[cfg(feature = "packet_pipeline_bench")]
+        let stage_start = start_stage();
+        let decoded = decode_transaction_packet(packet_rlp);
+        #[cfg(feature = "packet_pipeline_bench")]
+        finish_stage(TxStage::PacketDecode, stage_start);
+        let (transactions, extra_transaction_hashes) = match decoded {
             Ok(value) => value,
             Err(TransactionPacketDecodeError::Malformed) => {
                 return Ok(NetworkTransactionPacketReport {
@@ -160,11 +167,15 @@ impl ConsensusNetworkService {
                 });
             }
         }
+        #[cfg(feature = "packet_pipeline_bench")]
+        let stage_start = start_stage();
         let decision = self.lock_api()?.enqueue_transaction_packet_effects(
             &context,
             &reports,
             &extra_transaction_hashes,
         );
+        #[cfg(feature = "packet_pipeline_bench")]
+        finish_stage(TxStage::Effects, stage_start);
         Ok(NetworkTransactionPacketReport {
             decision,
             transactions: reports,

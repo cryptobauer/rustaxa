@@ -13,6 +13,8 @@ use crate::consensus_application::production_application::{
 };
 use std::sync::Arc;
 
+mod transaction_packet;
+
 use anyhow::Result;
 use ethereum_types::H256;
 
@@ -27,7 +29,7 @@ use super::service::{
     NetworkPbftSyncCommandRequest, NetworkPbftSyncStartOutcome, NetworkPbftSyncStartRequest,
     NetworkPendingDagBlocksRequestFacts, NetworkStatusPacketBuildOutcome,
     NetworkStatusPacketBuildRequest, NetworkStatusPacketReport, NetworkStatusPacketRequest,
-    NetworkTransactionPacketContext, NetworkTransactionPacketReport, NetworkVotePacketReport,
+    NetworkVotePacketReport,
 };
 use crate::consensus_application::{
     ConsensusIngressService, DagBlockIngressRequest, DagIngressTrace, DagSyncIngressRequest,
@@ -297,29 +299,6 @@ impl ConsensusNetworkApi {
         self.network
             .ingest_get_dag_sync_request(context, request_rlp, |hashes| {
                 self.dag_transaction.dag_non_finalized_sync(hashes)
-            })
-    }
-
-    /// Decodes a transaction packet, admits each canonical member through the
-    /// application ingress owner, and queues exact native network effects.
-    pub fn ingest_transaction_packet(
-        &self,
-        context: NetworkTransactionPacketContext,
-        packet_rlp: &[u8],
-    ) -> Result<NetworkTransactionPacketReport> {
-        let peer_id = context.peer_id;
-        let mut packet_head = None;
-        self.network
-            .ingest_transaction_packet(context, packet_rlp, |transaction_rlp| {
-                let submission = self
-                    .ingress
-                    .submit_packet_member_at_head(&transaction_rlp, &mut packet_head)?;
-                Ok(TransactionPacketIngressReport {
-                    observe_transaction: submission.transaction_observed,
-                    submission,
-                    peer_id,
-                    transaction_rlp,
-                })
             })
     }
 

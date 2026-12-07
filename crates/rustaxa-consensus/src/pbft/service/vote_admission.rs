@@ -1,6 +1,7 @@
 //! Persists validated network and local votes and handles slashing.
 
 use super::*;
+use crate::network::service::measure_pbft_vote_stage;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -275,15 +276,17 @@ impl PbftService {
                     |write| persist_local_vote_admission(self.verified_votes().storage(), write),
                 )?
         } else {
-            self.verified_votes()
-                .lock()?
-                .admit_validated_vote_transactional(
-                    canonical_vote_rlp,
-                    validation,
-                    flags,
-                    context,
-                    |write| persist_pbft_vote_progress(self.verified_votes().storage(), write),
-                )?
+            measure_pbft_vote_stage!(PublishAdmission, {
+                self.verified_votes().lock().and_then(|mut votes| {
+                    votes.admit_validated_vote_transactional(
+                        canonical_vote_rlp,
+                        validation,
+                        flags,
+                        context,
+                        |write| persist_pbft_vote_progress(self.verified_votes().storage(), write),
+                    )
+                })
+            })?
         };
 
         let slashing_transaction_effect = if transaction.transition_published {
@@ -292,30 +295,34 @@ impl PbftService {
                 .slashing_payloads
                 .as_ref()
                 .map(|payloads| {
-                    let submitters = resolve_submitters()?;
-                    let progress_fact = transaction
-                        .outcome
-                        .precheck
-                        .progress_fact
-                        .as_ref()
-                        .ok_or_else(|| {
-                            anyhow::anyhow!("PBFT_SERVICE_SLASHING_CONFLICT_MISSING_PROGRESS_FACT")
-                        })?;
-                    self.slashing
-                        .plan_double_voting_proof(DoubleVotingProofInput {
-                            vote_a_hash: payloads.incoming.hash,
-                            vote_b_hash: payloads.conflicting.hash,
-                            vote_a_period: progress_fact.identity.period,
-                            vote_b_period: progress_fact.identity.period,
-                            vote_a_round: progress_fact.identity.round,
-                            vote_b_round: progress_fact.identity.round,
-                            vote_a_step: progress_fact.identity.step,
-                            vote_b_step: progress_fact.identity.step,
-                            vote_a_rlp: payloads.incoming.vote_rlp.clone(),
-                            vote_b_rlp: payloads.conflicting.vote_rlp.clone(),
-                            submitters,
-                        })
-                        .map(Into::into)
+                    measure_pbft_vote_stage!(PlanSlashing, {
+                        let submitters = resolve_submitters()?;
+                        let progress_fact = transaction
+                            .outcome
+                            .precheck
+                            .progress_fact
+                            .as_ref()
+                            .ok_or_else(|| {
+                                anyhow::anyhow!(
+                                    "PBFT_SERVICE_SLASHING_CONFLICT_MISSING_PROGRESS_FACT"
+                                )
+                            })?;
+                        self.slashing
+                            .plan_double_voting_proof(DoubleVotingProofInput {
+                                vote_a_hash: payloads.incoming.hash,
+                                vote_b_hash: payloads.conflicting.hash,
+                                vote_a_period: progress_fact.identity.period,
+                                vote_b_period: progress_fact.identity.period,
+                                vote_a_round: progress_fact.identity.round,
+                                vote_b_round: progress_fact.identity.round,
+                                vote_a_step: progress_fact.identity.step,
+                                vote_b_step: progress_fact.identity.step,
+                                vote_a_rlp: payloads.incoming.vote_rlp.clone(),
+                                vote_b_rlp: payloads.conflicting.vote_rlp.clone(),
+                                submitters,
+                            })
+                            .map(Into::into)
+                    })
                 })
                 .transpose()?
         } else {
@@ -343,16 +350,22 @@ impl PbftService {
         canonical_vote_rlp: &[u8],
         slashing_submitters: &[SlashingSubmitterIdentity],
     ) -> Result<PbftVoteAdmissionWithSlashingResult> {
-        let mut vote = InspectedPbftVote::from_rlp(canonical_vote_rlp)?;
+        let mut vote = measure_pbft_vote_stage!(
+            InspectAdmission,
+            InspectedPbftVote::from_rlp(canonical_vote_rlp)
+        )?;
         let inspection = vote.inspection();
-        let manager = self.manager_snapshot();
+        let manager = measure_pbft_vote_stage!(SnapshotManager, self.manager_snapshot());
         let threshold = inspection.period.checked_sub(1).and_then(|period| {
-            self.public_vote_threshold(final_chain, period, inspection.vote_type)
-                .ok()
-                .filter(|plan| {
-                    plan.status == PbftTwoTPlusOneThresholdStatus::Available && plan.has_threshold
-                })
-                .map(|plan| plan.threshold)
+            measure_pbft_vote_stage!(
+                ResolveThreshold,
+                self.public_vote_threshold(final_chain, period, inspection.vote_type)
+            )
+            .ok()
+            .filter(|plan| {
+                plan.status == PbftTwoTPlusOneThresholdStatus::Available && plan.has_threshold
+            })
+            .map(|plan| plan.threshold)
         });
         let request = PbftVoteAdmissionValidationRequest {
             strict_vrf: true,
@@ -365,7 +378,10 @@ impl PbftService {
                 inspection.embedded_weight
             },
         };
-        let validation = self.validate_inspected_vote(final_chain, &mut vote, request)?;
+        let validation = measure_pbft_vote_stage!(
+            ValidateAdmission,
+            self.validate_inspected_vote(final_chain, &mut vote, request)
+        )?;
         self.admit_validated_vote_with_slashing_resolver(
             canonical_vote_rlp,
             &validation,

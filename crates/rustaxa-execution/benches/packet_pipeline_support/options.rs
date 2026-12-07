@@ -11,6 +11,10 @@ pub(super) enum Case {
     Steady,
     Paced,
     Fresh,
+    TxWarmKnown,
+    TxOverCapacityKnown,
+    TxFresh,
+    TxMixed,
     DagTransactions,
     DagRepeated,
     DagFresh,
@@ -27,6 +31,10 @@ impl Case {
             Self::Steady => "steady",
             Self::Paced => "paced",
             Self::Fresh => "fresh",
+            Self::TxWarmKnown => "tx-warm-known",
+            Self::TxOverCapacityKnown => "tx-over-capacity-known",
+            Self::TxFresh => "tx-fresh",
+            Self::TxMixed => "tx-mixed",
             Self::DagTransactions => "dag-transactions",
             Self::DagRepeated => "dag-repeated",
             Self::DagFresh => "dag-fresh",
@@ -40,7 +48,16 @@ impl Case {
     pub(super) const fn is_dag(self) -> bool {
         matches!(self, Self::DagRepeated | Self::DagFresh | Self::DagMixed)
     }
+
+    pub(super) const fn is_tx_diagnostic(self) -> bool {
+        matches!(
+            self,
+            Self::TxWarmKnown | Self::TxOverCapacityKnown | Self::TxFresh | Self::TxMixed
+        )
+    }
 }
+
+pub(super) const TX_CAPACITY_GROUPS: usize = 384;
 
 pub struct Options {
     pub(super) case: Case,
@@ -91,6 +108,7 @@ impl Options {
                 "--help" | "-h" => {
                     println!(
                         "packet_pipeline --case smoke|steady|paced|fresh|dag-transactions|dag-repeated|dag-fresh|dag-mixed|mixed-priorities|sync|sink-control\n\
+                         Transaction diagnostics use --case tx-warm-known|tx-over-capacity-known|tx-fresh|tx-mixed --senders 1|8.\n\
                          --trials N --groups N --warmup-groups N --unique-groups N --senders N --copies N\n\
                          --producers N --sinks N --rate N --in-flight N --gossip-ms N\n\
                          For dag-fresh and dag-mixed, --rate sets offered unique blocks per second.\n\
@@ -107,6 +125,10 @@ impl Options {
                         "steady" => Case::Steady,
                         "paced" => Case::Paced,
                         "fresh" => Case::Fresh,
+                        "tx-warm-known" => Case::TxWarmKnown,
+                        "tx-over-capacity-known" => Case::TxOverCapacityKnown,
+                        "tx-fresh" => Case::TxFresh,
+                        "tx-mixed" => Case::TxMixed,
                         "dag-transactions" => Case::DagTransactions,
                         "dag-repeated" => Case::DagRepeated,
                         "dag-fresh" => Case::DagFresh,
@@ -139,6 +161,9 @@ impl Options {
         let groups = groups.unwrap_or(match case {
             Case::Steady | Case::Paced => 4_096,
             Case::Fresh => 336,
+            Case::TxWarmKnown => 1_024,
+            Case::TxOverCapacityKnown => TX_CAPACITY_GROUPS,
+            Case::TxFresh | Case::TxMixed => 128,
             Case::SinkControl => 100_000,
             Case::Sync => 1,
             Case::DagRepeated => 1_024,
@@ -147,15 +172,22 @@ impl Options {
         });
         let fresh = case == Case::Fresh;
         let dag = case.is_dag();
+        let tx = case.is_tx_diagnostic();
         let copies = copies.unwrap_or(match case {
             Case::DagRepeated | Case::DagFresh => 1,
             Case::DagMixed => 3,
+            _ if tx => 1,
             _ => 2,
         });
 
         let unique_groups = unique_groups.unwrap_or_else(|| match case {
-            Case::DagRepeated => 1,
-            Case::DagFresh | Case::DagMixed | Case::Fresh => groups,
+            Case::DagRepeated | Case::TxWarmKnown => 1,
+            Case::DagFresh
+            | Case::DagMixed
+            | Case::Fresh
+            | Case::TxOverCapacityKnown
+            | Case::TxFresh
+            | Case::TxMixed => groups,
             _ => groups.min(DEFAULT_GROUPS),
         });
         let warmup_groups = warmup_groups.unwrap_or(if fresh {
@@ -187,7 +219,7 @@ impl Options {
             "Distinct group count must be in 1..={groups}"
         );
         ensure!(
-            (1..=unique_groups).contains(&senders),
+            tx || (1..=unique_groups).contains(&senders),
             "Senders must be in 1..={unique_groups}"
         );
         let unique_batches = if fresh {
@@ -257,9 +289,28 @@ impl Options {
                 "The sync case requires one group, one producer and one peer"
             );
         }
+        if tx {
+            ensure!(
+                matches!(senders, 1 | 8),
+                "Transaction diagnostics require one or eight senders"
+            );
+            ensure!(
+                copies == 1 && producers == 1 && warmup_groups == 0 && interval_ms.is_none(),
+                "Transaction diagnostics require one copy, one producer and the default gossip interval"
+            );
+            let valid_groups = match case {
+                Case::TxWarmKnown => unique_groups == 1 && groups <= 4_096,
+                Case::TxOverCapacityKnown => {
+                    unique_groups == groups && groups == TX_CAPACITY_GROUPS
+                }
+                _ => unique_groups == groups && groups <= 512,
+            };
+            ensure!(valid_groups, "Invalid group count for {}", case.name());
+            distinct_buffers = true;
+        }
         ensure!(
-            senders == 1 || matches!(case, Case::Steady | Case::Paced | Case::Fresh),
-            "Multiple senders require the steady, paced or fresh case"
+            senders == 1 || tx || matches!(case, Case::Steady | Case::Paced | Case::Fresh),
+            "Multiple senders require the steady, paced, fresh or transaction diagnostic case"
         );
         if case == Case::MixedPriorities {
             ensure!(
@@ -276,7 +327,7 @@ impl Options {
             Case::Smoke | Case::DagTransactions | Case::MixedPriorities | Case::Sync
         );
         collector |= exact && !dag && case != Case::SinkControl;
-        exact |= dag;
+        exact |= dag || tx;
         ensure!(
             !(exact && allow_overload),
             "Exact output checks require a lossless run"
@@ -351,7 +402,7 @@ impl Options {
             "producer_threads": self.producers,
             "producer_cpus": self.producer_cpus,
             "scheduler_cpu": std::env::var("RUSTAXA_PIPELINE_SCHEDULER_CPU").ok().and_then(|value| value.parse::<usize>().ok()),
-            "source_sessions": self.producers,
+            "source_sessions": self.producers + usize::from(matches!(self.case, Case::TxWarmKnown | Case::TxOverCapacityKnown | Case::TxMixed)),
             "sink_sessions": self.sinks,
             "target_packets_per_second": self.rate,
             "max_in_flight": self.rate.is_none().then_some(self.in_flight),
