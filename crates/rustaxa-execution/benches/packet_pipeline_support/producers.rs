@@ -157,7 +157,7 @@ pub(super) fn offer(
     claimed: &AtomicU64,
 ) -> Result<Phase> {
     let dag = options.case.is_dag();
-    let single_packet_groups = dag || options.case.is_tx_diagnostic();
+    let single_packet_groups = dag || options.case.is_tx_diagnostic() || options.case.is_vote();
     let workers = if single_packet_groups {
         1
     } else {
