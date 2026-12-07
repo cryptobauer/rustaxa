@@ -125,11 +125,11 @@ fn sync_period(fixture: &Fixture) -> Result<Vec<u8>> {
     let mut seed = 0x3b5a48b2a1a1eeb7u64;
     let transactions = (0..128)
         .map(|nonce| {
-            for word in data.chunks_exact_mut(8) {
+            for word in data.as_chunks_mut::<8>().0 {
                 seed ^= seed << 13;
                 seed ^= seed >> 7;
                 seed ^= seed << 17;
-                word.copy_from_slice(&seed.to_le_bytes());
+                *word = seed.to_le_bytes();
             }
             sign_sync_transaction(&key, nonce, &data)
         })

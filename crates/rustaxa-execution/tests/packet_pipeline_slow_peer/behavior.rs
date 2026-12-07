@@ -10,7 +10,13 @@ use super::*;
 
 #[test]
 fn required_send_follows_the_pending_sync_response() -> Result<()> {
-    let (_root, app, host, status, expected_sync) = setup()?;
+    let BehaviorFixture {
+        root: _root,
+        app,
+        host,
+        status,
+        expected_sync,
+    } = setup()?;
     let mut peer = Endpoint::connect(&host, 2, TarcapVersion::V5, &status)?;
     wait_for_peers(&host, 1)?;
     let trace = host.trace_benchmark_writes()?;
@@ -63,7 +69,13 @@ fn required_send_follows_the_pending_sync_response() -> Result<()> {
 
 #[test]
 fn same_session_sync_waits_while_another_peer_in_its_lane_gets_a_response() -> Result<()> {
-    let (_root, _app, host, status, expected_sync) = setup()?;
+    let BehaviorFixture {
+        root: _root,
+        app: _app,
+        host,
+        status,
+        expected_sync,
+    } = setup()?;
     let mut slow = Endpoint::connect(&host, 2, TarcapVersion::V5, &status)?;
     let mut other = Endpoint::connect(&host, 3, TarcapVersion::V5, &status)?;
     wait_for_peers(&host, 2)?;
@@ -101,7 +113,13 @@ fn same_session_sync_waits_while_another_peer_in_its_lane_gets_a_response() -> R
 
 #[test]
 fn healthy_relay_in_the_same_lane_completes_while_the_sync_peer_cannot_read() -> Result<()> {
-    let (_root, app, host, status, expected_sync) = setup()?;
+    let BehaviorFixture {
+        root: _root,
+        app,
+        host,
+        status,
+        expected_sync,
+    } = setup()?;
     let (mut slow, mut source, mut healthy) = relay_peers(&host, &status)?;
     let trace = host.trace_benchmark_writes()?;
     slow.request_sync()?;
@@ -179,7 +197,13 @@ fn healthy_relay_in_the_same_lane_completes_while_the_sync_peer_cannot_read() ->
 
 #[test]
 fn shutdown_interrupts_pending_sync_and_acknowledges_failure() -> Result<()> {
-    let (_root, app, host, status, _) = setup()?;
+    let BehaviorFixture {
+        root: _root,
+        app,
+        host,
+        status,
+        ..
+    } = setup()?;
     let (mut slow, mut source, mut healthy) = relay_peers(&host, &status)?;
     let trace = host.trace_benchmark_writes()?;
     slow.request_sync()?;
@@ -246,13 +270,15 @@ fn relay_peers(
     Ok(peers)
 }
 
-fn setup() -> Result<(
-    tempfile::TempDir,
-    ProductionApplication,
-    ProductionNetworkHost,
-    Vec<u8>,
-    Vec<u8>,
-)> {
+struct BehaviorFixture {
+    host: ProductionNetworkHost,
+    app: ProductionApplication,
+    root: tempfile::TempDir,
+    status: Vec<u8>,
+    expected_sync: Vec<u8>,
+}
+
+fn setup() -> Result<BehaviorFixture> {
     let root = tempfile::tempdir()?;
     let fixture = Fixture::with_votes(&root.path().join("inputs"), 0, 0, 1)?;
     let app = fixture.open(&root.path().join("owner"))?;
@@ -261,7 +287,13 @@ fn setup() -> Result<(
     let mut payload = RlpStream::new_list(3);
     payload.append(&true).append_raw(&period, 1).append(&0u8);
     let (host, _, status) = start_host(&app, 4)?;
-    Ok((root, app, host, status, payload.out().to_vec()))
+    Ok(BehaviorFixture {
+        host,
+        app,
+        root,
+        status,
+        expected_sync: payload.out().to_vec(),
+    })
 }
 
 fn wait_for_samples(trace: &WriteTrace, expected: usize) -> Result<Vec<WriteSample>> {
