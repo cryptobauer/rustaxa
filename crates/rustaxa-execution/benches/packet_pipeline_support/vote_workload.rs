@@ -170,8 +170,8 @@ fn check_second_source(
     let other = pipeline.add_peer(NodeId::new([0x20; 64]))?;
     let before = pipeline.barrier(false)?;
     ensure!(
-        before.dispatched == previous.dispatched,
-        "Second source changed vote dispatch count"
+        before.dispatched == previous.dispatched + 1,
+        "Second source setup did not dispatch exactly one Status"
     );
     let inputs = (options.groups.saturating_sub(8)..options.groups)
         .map(|batch| {
