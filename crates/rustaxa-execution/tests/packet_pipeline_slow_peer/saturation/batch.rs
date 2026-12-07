@@ -34,6 +34,11 @@ pub(super) fn run_batch(
     producer_cpu: Option<usize>,
 ) -> Result<Group> {
     let expected_sync = work.sync.as_slice();
+    let post_release_lead = work.sweep.map(|sweep| match sweep.sync_mib {
+        23 => Duration::from_millis(750),
+        33 => Duration::from_millis(1000),
+        _ => POST_RELEASE_LEAD,
+    });
     let mut sync_offers = Vec::with_capacity(sync.len());
     let capacity = if work.sweep.is_some() {
         sync_offers.push(request_at_barrier(&mut sync[0])?);
@@ -135,7 +140,7 @@ pub(super) fn run_batch(
             offer_batch(
                 source,
                 batch,
-                work.sweep.is_some(),
+                post_release_lead,
                 paced_start,
                 planned_release,
             )
@@ -251,6 +256,7 @@ pub(super) fn run_batch(
         queued_bytes,
         paced_start,
         planned_release,
+        post_release_lead,
         blocked,
     })
 }
@@ -269,7 +275,7 @@ struct BatchOffers {
 fn offer_batch(
     source: &mut Endpoint,
     batch: &Batch,
-    sweep: bool,
+    post_release_lead: Option<Duration>,
     start: Instant,
     release: Instant,
 ) -> Result<BatchOffers> {
@@ -277,7 +283,7 @@ fn offer_batch(
         transactions: Vec::new(),
         votes: Vec::new(),
     };
-    if !sweep {
+    if post_release_lead.is_none() {
         sleep_until(start);
         offers.transactions.push(Offer {
             plan: start,
@@ -286,13 +292,13 @@ fn offer_batch(
         source.send_transactions(&batch.transactions[0].packet)?;
     }
     for (index, vote) in batch.votes.iter().enumerate() {
-        let plan = if sweep && index > 0 {
-            release + POST_RELEASE_LEAD + POST_RELEASE_INTERVAL * u32::try_from(index - 1)?
+        let plan = if let Some(lead) = post_release_lead.filter(|_| index > 0) {
+            release + lead + POST_RELEASE_INTERVAL * u32::try_from(index - 1)?
         } else {
             start + VOTE_INTERVAL * u32::try_from(index)?
         };
         sleep_until(plan);
-        if sweep {
+        if post_release_lead.is_some() {
             offers.transactions.push(Offer {
                 plan,
                 actual: Instant::now(),

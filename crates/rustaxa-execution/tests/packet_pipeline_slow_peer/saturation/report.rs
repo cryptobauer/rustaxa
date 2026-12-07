@@ -33,6 +33,7 @@ pub(super) struct Group {
     pub(super) queued_bytes: usize,
     pub(super) paced_start: Instant,
     pub(super) planned_release: Instant,
+    pub(super) post_release_lead: Option<Duration>,
     pub(super) blocked: Vec<(Instant, Instant)>,
 }
 
@@ -179,9 +180,14 @@ impl Arm {
                     ns(timing.sample.acknowledged),
                 )?;
                 if sweep {
+                    let schedule = if group.post_release_lead == Some(POST_RELEASE_LEAD) {
+                        "fixed-ready-5"
+                    } else {
+                        "fixed-ready-5-fragment-lead"
+                    };
                     write!(
                         file,
-                        ",{:#x},{},{},{},{},{},fixed-ready-5,{}",
+                        ",{:#x},{},{},{},{},{},{schedule},{}",
                         row.packet_hash,
                         self.sessions
                             .get(&start.target)
