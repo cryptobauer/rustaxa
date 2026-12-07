@@ -1,6 +1,7 @@
 //! Checks strict PBFT vote ingress and source effects.
 
 use super::*;
+use crate::pbft_vote_validation::InspectedPbftVoteInput;
 
 #[test]
 fn duplicate_vote_can_publish_a_sidecar_and_marks_the_current_source() -> Result<()> {
@@ -115,6 +116,32 @@ fn duplicate_vote_can_publish_a_sidecar_and_marks_the_current_source() -> Result
         assert_eq!(effect.source_payload_id, relay.source_payload_id);
     }
 
+    for invalid_vote in [
+        &[0xc0][..],
+        invalid_signature_vote(link.block_hash, 1).as_slice(),
+    ] {
+        let mut packet = RlpStream::new_list(2);
+        packet.append_raw(invalid_vote, 1);
+        packet.append_empty_data();
+        let packet = packet.out();
+        let error = network
+            .ingest_pbft_vote_packet(
+                &service,
+                &chain,
+                NetworkConsensusPacketRequest {
+                    packet_rlp: packet.as_ref(),
+                    ..relay.clone()
+                },
+                &[],
+            )
+            .unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "NETWORK_PBFT_VOTE_PACKET_INVALID_SIGNATURE"
+        );
+        assert!(network.drain_work(6, 10)?.effects.is_empty());
+    }
+
     relay.current_round = 2;
     let report = network.ingest_pbft_vote_packet(&service, &chain, relay, &[])?;
     assert_eq!(report.rejected_count, 1);
@@ -151,9 +178,11 @@ fn strict_network_admission_checks_the_current_vrf_key_for_a_repeated_proof() ->
         second_identity.recovered_voter
     );
 
-    let accepted = service.admit_network_verified_vote(&chain, &first.vote_rlp, &[])?;
+    let first_input = InspectedPbftVoteInput::from_rlp(&first.vote_rlp);
+    let second_input = InspectedPbftVoteInput::from_rlp(&second.vote_rlp);
+    let accepted = service.admit_network_inspected_vote(&chain, &first_input, &[])?;
     assert!(accepted.transport_facts().accepted);
-    let rejected = service.admit_network_verified_vote(&chain, &second.vote_rlp, &[])?;
+    let rejected = service.admit_network_inspected_vote(&chain, &second_input, &[])?;
     assert_eq!(
         rejected.validation.status,
         PbftVoteValidationStatus::InvalidVrfProof
@@ -168,7 +197,9 @@ fn strict_network_admission_checks_the_current_vrf_key_for_a_repeated_proof() ->
 
 #[test]
 fn strict_network_vrf_cache_preserves_conflicts_and_slashing() -> Result<()> {
-    let run = |use_cache: bool| -> Result<PbftVoteAdmissionWithSlashingResult> {
+    let run = |use_cache: bool,
+               reuse_inspection: bool|
+     -> Result<[PbftVoteAdmissionWithSlashingResult; 3]> {
         let (_, storage) = temp_storage("pbft_vote_cached_proof_conflict");
         let mut policy = config(0);
         policy.committee_size = 5;
@@ -197,15 +228,26 @@ fn strict_network_vrf_cache_preserves_conflicts_and_slashing() -> Result<()> {
             block_hash: H256::repeat_byte(0x92),
             ..input
         })?;
-        let first = service.admit_network_verified_vote(&chain, &accepted.vote_rlp, &submitters)?;
+        let admit = |vote_rlp: &[u8]| {
+            if reuse_inspection {
+                let input = InspectedPbftVoteInput::from_rlp(vote_rlp);
+                service.admit_network_inspected_vote(&chain, &input, &submitters)
+            } else {
+                service.admit_network_verified_vote(&chain, vote_rlp, &submitters)
+            }
+        };
+        let first = admit(&accepted.vote_rlp)?;
         assert!(first.transport_facts().accepted);
-        let outcome =
-            service.admit_network_verified_vote(&chain, &conflict.vote_rlp, &submitters)?;
+        let duplicate = admit(&accepted.vote_rlp)?;
+        assert!(duplicate.transport_facts().already_present);
+        let outcome = admit(&conflict.vote_rlp)?;
         assert!(outcome.transport_facts().report_slashing);
         assert!(outcome.slashing_transaction_effect.is_some());
-        Ok(outcome)
+        Ok([first, duplicate, outcome])
     };
 
-    assert_eq!(run(true)?, run(false)?);
+    let baseline = run(false, false)?;
+    assert_eq!(run(true, false)?, baseline);
+    assert_eq!(run(true, true)?, baseline);
     Ok(())
 }

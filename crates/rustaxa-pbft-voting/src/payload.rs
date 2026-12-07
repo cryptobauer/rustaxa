@@ -350,7 +350,13 @@ mod tests {
         let old = build_weighted_pbft_vote_payload(&canonical, 11).unwrap();
         let expected = build_weighted_pbft_vote_payload(&canonical, 42).unwrap();
         for input in [&canonical, &old.vote_rlp] {
-            let (storage, slashing) = build_pbft_vote_admission_payloads(input, 42).unwrap();
+            let inspected = InspectedPbftVoteInput::from_rlp(input);
+            assert_eq!(inspected.vote_rlp(), input.as_slice());
+            let (storage, slashing) = inspected.build_admission_payloads(42).unwrap();
+            assert_eq!(
+                (storage.clone(), slashing.clone()),
+                build_pbft_vote_admission_payloads(input, 42).unwrap()
+            );
             assert_eq!(storage, expected);
             assert_eq!(slashing.hash, expected.hash);
             assert_eq!(slashing.vote_rlp, canonical);
