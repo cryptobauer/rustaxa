@@ -1,5 +1,7 @@
 //! Admits canonical network and public transactions through the native owner.
 
+use std::borrow::Cow;
+
 #[cfg(feature = "packet_pipeline_bench")]
 use super::benchmark_tx::{TxStage, finish_stage, start_stage};
 use super::*;
@@ -79,24 +81,27 @@ impl<'a> TransactionPacketAccounts<'a> {
         &mut self,
         block: FinalChainBlockNumber,
         sender: [u8; 20],
-    ) -> Result<Option<ConcreteAccountRecord>> {
+    ) -> Result<Option<&ConcreteAccountRecord>> {
         // The packet owns the mutation scope until its effects are queued.
         // Paired publication cannot replace this account's proof during that scope.
-        if let Some(account) = &self.last
-            && account.block == block
-            && account.sender == sender
+        if !self
+            .last
+            .as_ref()
+            .is_some_and(|account| account.block == block && account.sender == sender)
         {
-            return Ok(account.record.clone());
+            let record = self
+                .source
+                .packet_account_record(block, sender, &mut self.proofs)?;
+            self.last = Some(PacketAccount {
+                block,
+                sender,
+                record,
+            });
         }
-        let record = self
-            .source
-            .packet_account_record(block, sender, &mut self.proofs)?;
-        self.last = Some(PacketAccount {
-            block,
-            sender,
-            record: record.clone(),
-        });
-        Ok(record)
+        Ok(self
+            .last
+            .as_ref()
+            .and_then(|account| account.record.as_ref()))
     }
 }
 
@@ -244,12 +249,12 @@ impl ConsensusIngressService {
             #[cfg(feature = "packet_pipeline_bench")]
             let start = start_stage();
             let account = match accounts {
-                Some(accounts) if std::ptr::eq(accounts.source, source.as_ref()) => {
-                    accounts.account(observed_block, sender)
-                }
+                Some(accounts) if std::ptr::eq(accounts.source, source.as_ref()) => accounts
+                    .account(observed_block, sender)
+                    .map(|record| record.map(Cow::Borrowed)),
                 _ => source
                     .account_records(observed_block, &[sender])
-                    .map(|mut records| records.pop().flatten()),
+                    .map(|mut records| records.pop().flatten().map(Cow::Owned)),
             };
             #[cfg(feature = "packet_pipeline_bench")]
             finish_stage(TxStage::AccountFacts, start);
