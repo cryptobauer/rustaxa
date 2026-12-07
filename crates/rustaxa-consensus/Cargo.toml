@@ -8,7 +8,7 @@ rust-version.workspace = true
 workspace = true
 
 [features]
-packet_pipeline_bench = []
+packet_pipeline_bench = ["rustaxa-pbft-voting/packet_pipeline_bench"]
 production_integration_test = ["rustaxa-storage/production_integration_test"]
 synthetic-fixtures = ["rustaxa-storage/synthetic-fixtures"]
 

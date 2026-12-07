@@ -2,6 +2,23 @@
 
 use super::*;
 
+#[cfg(feature = "packet_pipeline_bench")]
+thread_local! {
+    static VOTE_RECOVERY_COUNT: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
+}
+
+/// Starts counting recovery calls on the calling thread.
+#[cfg(feature = "packet_pipeline_bench")]
+pub fn start_vote_recovery_count() {
+    VOTE_RECOVERY_COUNT.set(Some(0));
+}
+
+/// Returns the recovery count and disables counting on the calling thread.
+#[cfg(feature = "packet_pipeline_bench")]
+pub fn take_vote_recovery_count() -> u64 {
+    VOTE_RECOVERY_COUNT.take().unwrap_or_default()
+}
+
 /// Inspects a legacy PBFT vote and recovers its signer without external state.
 /// Malformed data and invalid signatures return distinct inspection statuses.
 pub fn inspect_canonical_pbft_vote(vote_rlp: &[u8]) -> Result<PbftCanonicalVoteInspection> {
@@ -11,7 +28,7 @@ pub fn inspect_canonical_pbft_vote(vote_rlp: &[u8]) -> Result<PbftCanonicalVoteI
     })
 }
 
-fn malformed_inspection() -> PbftCanonicalVoteInspection {
+pub(super) fn malformed_inspection() -> PbftCanonicalVoteInspection {
     PbftCanonicalVoteInspection {
         status: PbftCanonicalVoteInspectionStatus::MalformedRlp,
         error_code: "PBFT_CANONICAL_VOTE_MALFORMED_RLP",
@@ -121,6 +138,12 @@ fn byte_string<'a>(item: &Rlp<'a>) -> Result<&'a [u8], rlp::DecoderError> {
 impl BundleVoteFields<'_> {
     fn inspect_signature(&self) -> PbftCanonicalVoteInspection {
         let signing_hash = legacy_pbft_vote_signing_hash(self.block_hash, self.vrf_sortition_rlp);
+        #[cfg(feature = "packet_pipeline_bench")]
+        VOTE_RECOVERY_COUNT.with(|count| {
+            if let Some(calls) = count.get() {
+                count.set(Some(calls + 1));
+            }
+        });
         let recovered = rustaxa_types::recover_public_key(self.signature, &signing_hash);
         let (status, error_code, recovered_public_key, recovered_voter) = match recovered {
             Some(key) => (

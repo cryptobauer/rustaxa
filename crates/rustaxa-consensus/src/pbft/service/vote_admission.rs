@@ -2,6 +2,8 @@
 
 use super::*;
 use crate::network::service::measure_pbft_vote_stage;
+use crate::pbft_vote_payload::{PbftVotePayloadRecord, build_pbft_vote_admission_payloads};
+use rustaxa_pbft_voting::validation::InspectedPbftVoteInput;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -264,7 +266,26 @@ impl PbftService {
         own_vote: Option<PbftVoteStorageRecord>,
         resolve_submitters: impl FnOnce() -> Result<Vec<SlashingSubmitterFact>>,
     ) -> Result<PbftVoteAdmissionWithSlashingResult> {
-        let transaction = if let Some(own_vote) = own_vote {
+        self.admit_vote_with_slashing_resolver(
+            validation,
+            flags,
+            context,
+            own_vote.map(|vote| (canonical_vote_rlp, vote)),
+            |weight| build_pbft_vote_admission_payloads(canonical_vote_rlp, weight),
+            resolve_submitters,
+        )
+    }
+
+    fn admit_vote_with_slashing_resolver(
+        &self,
+        validation: &PbftCanonicalVoteValidation,
+        flags: PbftVoteEventFactFlags,
+        context: PbftVoteProgressContext,
+        local_vote: Option<(&[u8], PbftVoteStorageRecord)>,
+        build_payloads: impl FnOnce(u64) -> Result<(PbftVotePayloadRecord, PbftVotePayloadRecord)>,
+        resolve_submitters: impl FnOnce() -> Result<Vec<SlashingSubmitterFact>>,
+    ) -> Result<PbftVoteAdmissionWithSlashingResult> {
+        let transaction = if let Some((canonical_vote_rlp, own_vote)) = local_vote {
             self.verified_votes()
                 .lock()?
                 .admit_validated_local_vote_transactional(
@@ -278,11 +299,11 @@ impl PbftService {
         } else {
             measure_pbft_vote_stage!(PublishAdmission, {
                 self.verified_votes().lock().and_then(|mut votes| {
-                    votes.admit_validated_vote_transactional(
-                        canonical_vote_rlp,
+                    votes.admit_validated_vote_transactional_with_payload(
                         validation,
                         flags,
                         context,
+                        build_payloads,
                         |write| persist_pbft_vote_progress(self.verified_votes().storage(), write),
                     )
                 })
@@ -350,10 +371,36 @@ impl PbftService {
         canonical_vote_rlp: &[u8],
         slashing_submitters: &[SlashingSubmitterIdentity],
     ) -> Result<PbftVoteAdmissionWithSlashingResult> {
-        let mut vote = measure_pbft_vote_stage!(
+        let vote = measure_pbft_vote_stage!(
             InspectAdmission,
             InspectedPbftVote::from_rlp(canonical_vote_rlp)
         )?;
+        self.admit_network_vote(final_chain, vote, slashing_submitters, |weight| {
+            build_pbft_vote_admission_payloads(canonical_vote_rlp, weight)
+        })
+    }
+
+    pub(crate) fn admit_network_inspected_vote(
+        &self,
+        final_chain: &FinalChain,
+        input: &InspectedPbftVoteInput<'_>,
+        slashing_submitters: &[SlashingSubmitterIdentity],
+    ) -> Result<PbftVoteAdmissionWithSlashingResult> {
+        self.admit_network_vote(
+            final_chain,
+            input.start_validation(),
+            slashing_submitters,
+            |weight| input.build_admission_payloads(weight),
+        )
+    }
+
+    fn admit_network_vote(
+        &self,
+        final_chain: &FinalChain,
+        mut vote: InspectedPbftVote,
+        slashing_submitters: &[SlashingSubmitterIdentity],
+        build_payloads: impl FnOnce(u64) -> Result<(PbftVotePayloadRecord, PbftVotePayloadRecord)>,
+    ) -> Result<PbftVoteAdmissionWithSlashingResult> {
         let inspection = vote.inspection();
         let manager = measure_pbft_vote_stage!(SnapshotManager, self.manager_snapshot());
         let threshold = inspection.period.checked_sub(1).and_then(|period| {
@@ -387,8 +434,7 @@ impl PbftService {
                 self.strict_network_vrf_cache.as_ref(),
             )
         )?;
-        self.admit_validated_vote_with_slashing_resolver(
-            canonical_vote_rlp,
+        self.admit_vote_with_slashing_resolver(
             &validation,
             PbftVoteEventFactFlags {
                 vote_already_known: false,
@@ -404,6 +450,7 @@ impl PbftService {
                 slashing_enabled: self.slashing_enabled,
             },
             None,
+            build_payloads,
             || resolve_slashing_submitter_facts(final_chain, slashing_submitters),
         )
     }

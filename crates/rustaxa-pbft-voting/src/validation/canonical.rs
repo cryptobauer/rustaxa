@@ -34,6 +34,47 @@ pub struct InspectedPbftVote {
     last_proof: Option<CheckedProof>,
 }
 
+/// Binds signature inspection and decoded signed fields to the original vote bytes.
+pub struct InspectedPbftVoteInput<'a> {
+    vote_rlp: &'a [u8],
+    fields: Option<InspectedSignedVoteFields<'a>>,
+}
+
+impl<'a> InspectedPbftVoteInput<'a> {
+    /// Inspects the exact supplied bytes and retains their signed fields.
+    pub fn from_rlp(vote_rlp: &'a [u8]) -> Self {
+        Self {
+            vote_rlp,
+            fields: inspect_signed_vote_fields(vote_rlp).ok(),
+        }
+    }
+
+    /// Returns the complete input, including any embedded weight.
+    pub fn vote_rlp(&self) -> &'a [u8] {
+        self.vote_rlp
+    }
+
+    /// Returns inspection facts for a decoded vote.
+    pub fn inspection(&self) -> Option<&PbftCanonicalVoteInspection> {
+        self.fields.as_ref().map(|fields| &fields.inspection)
+    }
+
+    /// Starts validation for this input without recovering the signer again.
+    pub fn start_validation(&self) -> InspectedPbftVote {
+        InspectedPbftVote {
+            inspection: self
+                .inspection()
+                .cloned()
+                .unwrap_or_else(wire::malformed_inspection),
+            last_proof: None,
+        }
+    }
+
+    pub(crate) fn signed_fields(&self) -> Option<&InspectedSignedVoteFields<'a>> {
+        self.fields.as_ref()
+    }
+}
+
 struct CheckedProof {
     public_key: [u8; VRF_PUBLIC_KEY_BYTES],
     strict: bool,

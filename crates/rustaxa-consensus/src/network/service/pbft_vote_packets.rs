@@ -3,7 +3,9 @@
 use super::*;
 
 mod ingress_context;
+use super::pbft_vote_codec::decode_pbft_vote_packet_borrowed;
 use ingress_context::{pbft_vote_ingress_fact, pbft_vote_packet_context};
+use rustaxa_pbft_voting::validation::InspectedPbftVoteInput;
 
 #[cfg(feature = "packet_pipeline_bench")]
 pub(super) mod attribution;
@@ -135,6 +137,18 @@ impl ConsensusNetworkService {
         context: NetworkPbftVoteIngressContext,
         slashing_submitters: &[crate::SlashingSubmitterIdentity],
     ) -> Result<NetworkPbftVoteAdmissionOutcome> {
+        self.ingest_and_admit_pbft_vote_with(pbft, fact, context, |vote_rlp| {
+            pbft.admit_network_verified_vote(final_chain, vote_rlp, slashing_submitters)
+        })
+    }
+
+    fn ingest_and_admit_pbft_vote_with(
+        &self,
+        pbft: &crate::PbftService,
+        fact: PbftVoteIngressFact,
+        context: NetworkPbftVoteIngressContext,
+        admit: impl FnOnce(&[u8]) -> Result<crate::PbftVoteAdmissionWithSlashingResult>,
+    ) -> Result<NetworkPbftVoteAdmissionOutcome> {
         let mut decision =
             measure_pbft_vote_stage!(RouteIngress, self.ingest_pbft_vote(fact, context))?;
         let effect_id = decision.application_effect_id;
@@ -152,8 +166,7 @@ impl ConsensusNetworkService {
         else {
             return Err(anyhow!("NETWORK_NATIVE_VOTE_ADMISSION_EFFECT_MISSING"));
         };
-        let admission =
-            pbft.admit_network_verified_vote(final_chain, &pending.vote_rlp, slashing_submitters)?;
+        let admission = admit(&pending.vote_rlp)?;
         let add = admission.transaction.outcome.add_outcome.as_ref();
         if !pending.pbft_block_rlp.is_empty()
             && admission.transaction.transition_published
@@ -238,22 +251,24 @@ impl ConsensusNetworkService {
         #[cfg(feature = "packet_pipeline_bench")]
         let _attribution = attribution::PacketAttribution::begin();
         let packet_rlp = request.packet_rlp.as_ref();
-        let decoded = measure_pbft_vote_stage!(DecodePacket, decode_pbft_vote_packet(packet_rlp))
-            .context("NETWORK_PBFT_VOTE_PACKET_MALFORMED")?;
-        let inspection = measure_pbft_vote_stage!(
+        let decoded =
+            measure_pbft_vote_stage!(DecodePacket, decode_pbft_vote_packet_borrowed(packet_rlp))
+                .context("NETWORK_PBFT_VOTE_PACKET_MALFORMED")?;
+        let input = measure_pbft_vote_stage!(
             InspectIngress,
-            inspect_canonical_pbft_vote(&decoded.vote_rlp)
-        )
-        .context("NETWORK_PBFT_VOTE_PACKET_MALFORMED_VOTE")?;
-        ensure!(
-            inspection.signature_valid,
-            "NETWORK_PBFT_VOTE_PACKET_INVALID_SIGNATURE"
+            InspectedPbftVoteInput::from_rlp(decoded.vote_rlp)
         );
+        let Some(inspection) = input
+            .inspection()
+            .filter(|inspection| inspection.signature_valid)
+        else {
+            return Err(anyhow!("NETWORK_PBFT_VOTE_PACKET_INVALID_SIGNATURE"));
+        };
         if let Some(observe) = observe {
             observe(inspection.period, inspection.block_hash.0);
         }
-        let fact = pbft_vote_ingress_fact(&inspection);
-        let mut context = pbft_vote_packet_context(&request, &inspection, decoded.vote_rlp);
+        let fact = pbft_vote_ingress_fact(inspection);
+        let mut context = pbft_vote_packet_context(&request, inspection, input.vote_rlp().to_vec());
         context.peer_pbft_chain_size = context
             .peer_pbft_chain_size
             .max(decoded.peer_pbft_chain_size.unwrap_or_default());
@@ -273,8 +288,13 @@ impl ConsensusNetworkService {
             context.pbft_block_period = link.period;
             context.pbft_block_rlp = block_rlp;
         }
-        let outcome =
-            self.ingest_and_admit_pbft_vote(pbft, final_chain, fact, context, slashing_submitters)?;
+        let outcome = self.ingest_and_admit_pbft_vote_with(pbft, fact, context, |vote_rlp| {
+            ensure!(
+                vote_rlp == input.vote_rlp(),
+                "NETWORK_NATIVE_VOTE_ADMISSION_BYTES_MISMATCH"
+            );
+            pbft.admit_network_inspected_vote(final_chain, &input, slashing_submitters)
+        })?;
         Ok(measure_pbft_vote_stage!(BuildReport, {
             let mut report = NetworkVotePacketReport::from_pbft(
                 [outcome],

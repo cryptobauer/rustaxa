@@ -6,8 +6,8 @@ use ethereum_types::H256;
 use rlp::{Rlp, RlpStream};
 
 use super::validation::{
-    InspectedSignedVoteFields, decode_vote_for_bundle, inspect_signed_vote_fields,
-    legacy_pbft_vote_rlp,
+    InspectedPbftVoteInput, InspectedSignedVoteFields, decode_vote_for_bundle,
+    inspect_signed_vote_fields, legacy_pbft_vote_rlp,
 };
 
 /// Rust-built PBFT vote payload for a downstream executor.
@@ -79,10 +79,37 @@ pub fn build_pbft_vote_admission_payloads(
     weight: u64,
 ) -> Result<(PbftVotePayloadRecord, PbftVotePayloadRecord)> {
     let fields = inspect_vote_for_storage(canonical_vote_rlp, weight)?;
-    Ok((
-        payload_record(&fields, Some(weight)),
-        payload_record(&fields, None),
-    ))
+    Ok(admission_payloads(&fields, weight))
+}
+
+impl InspectedPbftVoteInput<'_> {
+    /// Encodes weighted storage and unweighted slashing payloads from this input.
+    pub fn build_admission_payloads(
+        &self,
+        weight: u64,
+    ) -> Result<(PbftVotePayloadRecord, PbftVotePayloadRecord)> {
+        ensure!(
+            weight > 0,
+            "PBFT weighted vote payload requires non-zero weight"
+        );
+        let fields = self
+            .signed_fields()
+            .filter(|fields| fields.inspection.signature_valid)
+            .ok_or_else(|| {
+                anyhow::anyhow!("PBFT weighted vote payload requires a valid signature")
+            })?;
+        Ok(admission_payloads(fields, weight))
+    }
+}
+
+fn admission_payloads(
+    fields: &InspectedSignedVoteFields<'_>,
+    weight: u64,
+) -> (PbftVotePayloadRecord, PbftVotePayloadRecord) {
+    (
+        payload_record(fields, Some(weight)),
+        payload_record(fields, None),
+    )
 }
 
 fn inspect_vote_for_storage(vote_rlp: &[u8], weight: u64) -> Result<InspectedSignedVoteFields<'_>> {

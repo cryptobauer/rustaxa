@@ -1,5 +1,6 @@
 //! Collects vote stage CPU on the benchmark scheduler thread.
 
+use rustaxa_pbft_voting::validation::{start_vote_recovery_count, take_vote_recovery_count};
 use std::cell::Cell;
 
 #[derive(Clone, Copy)]
@@ -27,6 +28,7 @@ pub(crate) enum VoteStage {
     PublishSidecar,
     QueueFollowUps,
     BuildReport,
+    SignatureRecoveries,
 }
 
 impl VoteStage {
@@ -54,6 +56,7 @@ impl VoteStage {
         (Self::PublishSidecar, "publish_sidecar"),
         (Self::QueueFollowUps, "queue_follow_ups"),
         (Self::BuildReport, "build_report"),
+        (Self::SignatureRecoveries, "signature_recoveries"),
     ];
 }
 
@@ -104,17 +107,37 @@ pub fn take_pbft_vote_attribution() -> PbftVoteAttribution {
     COSTS.with(|costs| PbftVoteAttribution(std::array::from_fn(|i| costs[i].take())))
 }
 
-pub(super) struct PacketAttribution(bool);
+pub(super) struct PacketAttribution {
+    previous_in_packet: bool,
+    count_recoveries: bool,
+}
 
 impl PacketAttribution {
     pub(super) fn begin() -> Self {
-        Self(IN_PACKET.replace(true))
+        let previous_in_packet = IN_PACKET.replace(true);
+        let count_recoveries = !previous_in_packet && CLOCK.get().is_some();
+        if count_recoveries {
+            start_vote_recovery_count();
+        }
+        Self {
+            previous_in_packet,
+            count_recoveries,
+        }
     }
 }
 
 impl Drop for PacketAttribution {
     fn drop(&mut self) {
-        IN_PACKET.set(self.0);
+        if self.count_recoveries {
+            let calls = take_vote_recovery_count();
+            COSTS.with(|costs| {
+                let counter = &costs[VoteStage::SignatureRecoveries as usize];
+                let mut cost = counter.get();
+                cost.calls += calls;
+                counter.set(cost);
+            });
+        }
+        IN_PACKET.set(self.previous_in_packet);
     }
 }
 

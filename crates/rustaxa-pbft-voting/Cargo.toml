@@ -7,6 +7,9 @@ rust-version.workspace = true
 [lints]
 workspace = true
 
+[features]
+packet_pipeline_bench = []
+
 [dependencies]
 anyhow.workspace = true
 ethereum-types = { version = "0.16.0", default-features = false, features = ["rlp", "std"] }

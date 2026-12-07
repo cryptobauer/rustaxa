@@ -17,7 +17,7 @@ mod sortition;
 mod wire;
 
 pub use canonical::{
-    InspectedPbftVote, StrictVrfVerification, StrictVrfVerificationCache,
+    InspectedPbftVote, InspectedPbftVoteInput, StrictVrfVerification, StrictVrfVerificationCache,
     validate_canonical_pbft_vote,
 };
 pub(crate) use sortition::calculate_pbft_vote_weight;
@@ -34,6 +34,8 @@ pub(crate) use wire::{
     legacy_pbft_vote_rlp, legacy_pbft_vote_signed_hash, legacy_vrf_message_rlp,
 };
 pub use wire::{inspect_canonical_pbft_vote, legacy_pbft_vote_signing_hash};
+#[cfg(feature = "packet_pipeline_bench")]
+pub use wire::{start_vote_recovery_count, take_vote_recovery_count};
 
 const SIGNATURE_BYTES: usize = 65;
 const RECOVERED_PUBLIC_KEY_BYTES: usize = 64;

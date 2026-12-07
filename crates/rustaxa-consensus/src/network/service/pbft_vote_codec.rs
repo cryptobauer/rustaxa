@@ -2,19 +2,30 @@
 
 use super::*;
 
-pub(super) struct DecodedPbftVotePacket {
-    pub(super) vote_rlp: Vec<u8>,
+pub(super) struct DecodedPbftVotePacket<V = Vec<u8>> {
+    pub(super) vote_rlp: V,
     pub(super) pbft_block_rlp: Option<Vec<u8>>,
     pub(super) peer_pbft_chain_size: Option<u64>,
 }
 
 pub(super) fn decode_pbft_vote_packet(packet_rlp: &[u8]) -> Result<DecodedPbftVotePacket> {
+    let decoded = decode_pbft_vote_packet_borrowed(packet_rlp)?;
+    Ok(DecodedPbftVotePacket {
+        vote_rlp: decoded.vote_rlp.to_vec(),
+        pbft_block_rlp: decoded.pbft_block_rlp,
+        peer_pbft_chain_size: decoded.peer_pbft_chain_size,
+    })
+}
+
+pub(super) fn decode_pbft_vote_packet_borrowed(
+    packet_rlp: &[u8],
+) -> Result<DecodedPbftVotePacket<&[u8]>> {
     let packet = Rlp::new(packet_rlp);
     ensure!(
         packet.item_count()? == 2,
         "NETWORK_PBFT_VOTE_PACKET_MALFORMED"
     );
-    let vote_rlp = packet.at(0)?.as_raw().to_vec();
+    let vote_rlp = packet.at(0)?.as_raw();
     let optional = packet.at(1)?;
     if optional.is_empty() {
         return Ok(DecodedPbftVotePacket {

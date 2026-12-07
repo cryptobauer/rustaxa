@@ -149,12 +149,32 @@ impl PbftVoteAdmissionRuntime {
     where
         F: FnOnce(PbftVoteProgressPersistenceWrite) -> Result<PbftVotePersistenceResult>,
     {
+        self.admit_validated_vote_transactional_with_payload(
+            validation,
+            flags,
+            context,
+            |weight| build_pbft_vote_admission_payloads(canonical_vote_rlp, weight),
+            persist,
+        )
+    }
+
+    pub(crate) fn admit_validated_vote_transactional_with_payload<F>(
+        &mut self,
+        validation: &PbftCanonicalVoteValidation,
+        flags: PbftVoteEventFactFlags,
+        context: PbftVoteProgressContext,
+        build_payloads: impl FnOnce(u64) -> Result<(PbftVotePayloadRecord, PbftVotePayloadRecord)>,
+        persist: F,
+    ) -> Result<PbftVoteAdmissionTransactionResult>
+    where
+        F: FnOnce(PbftVoteProgressPersistenceWrite) -> Result<PbftVotePersistenceResult>,
+    {
         self.admit_validated_vote_transactional_inner(
-            canonical_vote_rlp,
             validation,
             flags,
             context,
             None,
+            build_payloads,
             |progress, own_vote| {
                 debug_assert!(own_vote.is_none());
                 persist(progress)
@@ -181,11 +201,11 @@ impl PbftVoteAdmissionRuntime {
         F: FnOnce(PbftLocalVotePersistenceWrite) -> Result<PbftVotePersistenceResult>,
     {
         self.admit_validated_vote_transactional_inner(
-            canonical_vote_rlp,
             validation,
             flags,
             context,
             Some(own_vote),
+            |weight| build_pbft_vote_admission_payloads(canonical_vote_rlp, weight),
             |progress, own_vote| {
                 let Some(own_vote) = own_vote else {
                     return Ok(PbftVotePersistenceResult {
@@ -201,11 +221,11 @@ impl PbftVoteAdmissionRuntime {
 
     fn admit_validated_vote_transactional_inner<F>(
         &mut self,
-        canonical_vote_rlp: &[u8],
         validation: &PbftCanonicalVoteValidation,
         flags: PbftVoteEventFactFlags,
         context: PbftVoteProgressContext,
         own_vote: Option<PbftVoteStorageRecord>,
+        build_payloads: impl FnOnce(u64) -> Result<(PbftVotePayloadRecord, PbftVotePayloadRecord)>,
         persist: F,
     ) -> Result<PbftVoteAdmissionTransactionResult>
     where
@@ -215,14 +235,18 @@ impl PbftVoteAdmissionRuntime {
         ) -> Result<PbftVotePersistenceResult>,
     {
         let checkpoint = self.admission_checkpoint(validation);
-        let outcome =
-            match self.admit_validated_vote(canonical_vote_rlp, validation, flags, context) {
-                Ok(outcome) => outcome,
-                Err(error) => {
-                    self.restore_admission_checkpoint(checkpoint);
-                    return Err(error);
-                }
-            };
+        let outcome = match self.admit_validated_vote_with_payload(
+            validation,
+            flags,
+            context,
+            build_payloads,
+        ) {
+            Ok(outcome) => outcome,
+            Err(error) => {
+                self.restore_admission_checkpoint(checkpoint);
+                return Err(error);
+            }
+        };
         let write = match admission_persistence_write(&outcome) {
             Ok(write) => write,
             Err(_) => {
@@ -313,8 +337,20 @@ impl PbftVoteAdmissionRuntime {
         &mut self,
         canonical_vote_rlp: &[u8],
         validation: &PbftCanonicalVoteValidation,
+        flags: PbftVoteEventFactFlags,
+        context: PbftVoteProgressContext,
+    ) -> Result<PbftVoteRuntimeAdmissionOutcome> {
+        self.admit_validated_vote_with_payload(validation, flags, context, |weight| {
+            build_pbft_vote_admission_payloads(canonical_vote_rlp, weight)
+        })
+    }
+
+    fn admit_validated_vote_with_payload(
+        &mut self,
+        validation: &PbftCanonicalVoteValidation,
         mut flags: PbftVoteEventFactFlags,
         context: PbftVoteProgressContext,
+        build_payloads: impl FnOnce(u64) -> Result<(PbftVotePayloadRecord, PbftVotePayloadRecord)>,
     ) -> Result<PbftVoteRuntimeAdmissionOutcome> {
         flags.valid_stale_reward_vote = validation.period < context.current_period
             && validation.vote_type == rustaxa_pbft_voting::PbftVoteType::Cert
@@ -341,10 +377,8 @@ impl PbftVoteAdmissionRuntime {
         let fact = precheck.progress_fact.ok_or_else(|| {
             anyhow!("PBFT vote runtime precheck requested insert without progress fact")
         })?;
-        let (storage_vote, slashing_vote) = measure_pbft_vote_stage!(
-            BuildAdmissionPayloads,
-            build_pbft_vote_admission_payloads(canonical_vote_rlp, fact.weight)
-        )?;
+        let (storage_vote, slashing_vote) =
+            measure_pbft_vote_stage!(BuildAdmissionPayloads, build_payloads(fact.weight))?;
         if storage_vote.hash != fact.identity.vote_hash {
             return Err(anyhow!(
                 "PBFT vote runtime payload hash mismatches progress fact"
