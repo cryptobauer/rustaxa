@@ -108,10 +108,11 @@ impl Fixture {
         }]);
         if validators > 0 {
             genesis_data["pbft"]["committee_size"] = json!("0x100000");
+            let vote_stake = genesis_data["dpos"]["eligibility_balance_threshold"].clone();
             for index in 0..validators {
                 let (signer, public_key, _) = vote_keys(index)?;
                 let address = format!("{:#x}", signer_address(&signer));
-                genesis_data["initial_balances"][&address] = json!("0x9000000000000000000000");
+                genesis_data["initial_balances"][&address] = vote_stake.clone();
                 genesis_data["dpos"]["initial_validators"]
                     .as_array_mut()
                     .context("Missing genesis validators")?
@@ -122,7 +123,7 @@ impl Fixture {
                         "description": "Packet benchmark validator",
                         "endpoint": "",
                         "vrf_key": format!("0x{}", hex::encode(public_key)),
-                        "delegations": { &address: STAKE },
+                        "delegations": { &address: vote_stake.clone() },
                     }));
             }
         }
