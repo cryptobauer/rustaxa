@@ -151,9 +151,64 @@ pub(super) fn run(mut row: Value, options: &Options, root: &Path) -> Result<Valu
         "processing_cpu_ns_per_new_vote": per_item(processing, unique as u64),
         "finalized_transfers": 0,
     });
+    if options.case == Case::VoteRepeated {
+        row["useful_work"]["second_source_duplicates"] =
+            json!(check_second_source(&pipeline, &sink, options, &end)?);
+    }
     if let Some(collector) = collector {
         row["packet_collector"] = results::collector(collector.snapshot());
     }
     pipeline.stop();
     Ok(row)
+}
+
+fn check_second_source(
+    pipeline: &Pipeline,
+    sink: &BenchmarkSink,
+    options: &Options,
+    previous: &PipelineCheckpoint,
+) -> Result<u64> {
+    let relay_count = || {
+        sink.snapshot()
+            .by_kind
+            .get(&u8::from(VOTE))
+            .map_or(0, |count| count.accepted)
+    };
+    let relay_count_before = relay_count();
+    let other = pipeline.add_peer(NodeId::new([0x20; 64]))?;
+    let before = pipeline.barrier(false)?;
+    ensure!(
+        before.dispatched == previous.dispatched,
+        "Second source changed vote dispatch count"
+    );
+    let inputs = (options.groups.saturating_sub(8)..options.groups)
+        .map(|batch| {
+            Ok(Input {
+                kind: VOTE,
+                batch,
+                payload: Bytes::from(Fixture::validator_vote(batch, 1)?.packet),
+            })
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let count = inputs.len() as u64;
+    let offered = offer(
+        pipeline,
+        &[other],
+        inputs,
+        options,
+        &AtomicU64::new(before.dispatched),
+    )?;
+    let end = pipeline.barrier(false)?;
+    let mut by_kind: [Admission; PACKET_KINDS] = std::array::from_fn(|_| Admission::default());
+    by_kind[usize::from(u8::from(VOTE))] = offered.aggregate();
+    let terminal = check_terminal_outcomes(&before, &end, &by_kind, false)?;
+    ensure!(
+        end.dispatched - before.dispatched == count
+            && terminal[u8::from(VOTE).to_string()]["domain_duplicate"].as_u64() == Some(count)
+            && relay_count() == relay_count_before
+            && end.outstanding_bytes == 0
+            && end.outstanding_slots == 0,
+        "Second source replay changed vote decisions, relays or reservations"
+    );
+    Ok(count)
 }

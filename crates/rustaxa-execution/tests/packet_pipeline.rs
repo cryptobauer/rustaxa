@@ -486,3 +486,22 @@ fn socket_config(key: u8) -> Result<HostConfig> {
         max_peers: 4,
     })
 }
+
+#[test]
+fn packet_pipeline_checks_distinct_votes_and_replays_from_a_second_peer() -> anyhow::Result<()> {
+    for name in ["vote-fresh", "vote-repeated"] {
+        let options = workload::Options::parse(
+            ["--case", name, "--groups", "4", "--sinks", "2"]
+                .into_iter()
+                .map(str::to_owned),
+        )?
+        .expect("vote profile");
+        let row = workload::run(&options, 1)?;
+        assert_eq!(row["useful_work"]["new_votes"], 4);
+        assert_eq!(row["useful_work"]["acknowledged_vote_receipts"], 8);
+        if name == "vote-repeated" {
+            assert_eq!(row["useful_work"]["second_source_duplicates"], 4);
+        }
+    }
+    Ok(())
+}
