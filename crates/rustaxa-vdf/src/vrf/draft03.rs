@@ -89,6 +89,14 @@ fn challenge(points: [&EdwardsPoint; 4]) -> [u8; 16] {
     hash.finalize()[..16].try_into().unwrap()
 }
 
+fn verification_challenge(points: [EdwardsPoint; 4]) -> [u8; 16] {
+    let mut hash = Sha512::new().chain_update([4, 2]);
+    for point in EdwardsPoint::compress_batch(&points) {
+        hash.update(point.as_bytes());
+    }
+    hash.finalize()[..16].try_into().unwrap()
+}
+
 fn challenge_scalar(bytes: &[u8]) -> Scalar {
     let mut wide = [0; 32];
     wide[..16].copy_from_slice(bytes);
@@ -164,7 +172,7 @@ pub(super) fn verify(pk: &[u8; 32], proof: &[u8; 80], message: &[u8]) -> Option<
     let s = Scalar::from_bytes_mod_order(proof[48..].try_into().unwrap());
     let h = hash_point(&key, message)?;
     let (u, v) = verification_points(key, gamma, h, c, s);
-    (challenge([&h, &gamma, &u, &v]) == proof[32..48]).then(|| output(&gamma))
+    (verification_challenge([h, gamma, u, v]) == proof[32..48]).then(|| output(&gamma))
 }
 
 fn verification_points(
@@ -199,6 +207,22 @@ mod tests {
                 assert_eq!(u, EdwardsPoint::mul_base(&s) - c * key);
                 assert_eq!(v, s * h - c * gamma);
             }
+        }
+    }
+
+    #[test]
+    fn batch_challenge_preserves_encoded_points_with_torsion() {
+        use curve25519_dalek::constants::{ED25519_BASEPOINT_POINT, EIGHT_TORSION};
+
+        let h = Scalar::from(13_u64) * ED25519_BASEPOINT_POINT;
+        for (i, torsion) in EIGHT_TORSION.into_iter().enumerate() {
+            let gamma = ED25519_BASEPOINT_POINT + torsion;
+            let u = torsion;
+            let v = h - EIGHT_TORSION[(i + 1) % EIGHT_TORSION.len()];
+            assert_eq!(
+                verification_challenge([h, gamma, u, v]),
+                challenge([&h, &gamma, &u, &v]),
+            );
         }
     }
 
