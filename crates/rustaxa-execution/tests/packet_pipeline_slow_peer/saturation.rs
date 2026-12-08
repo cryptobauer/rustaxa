@@ -1,6 +1,10 @@
 //! Measures native writes at the deferred sync session limit.
 
 use rustaxa_network::{host::MAX_DEFERRED_SYNC_WRITES, transport::PACKET_LIMIT};
+use rustaxa_types::validator_signals::network::{
+    DEFERRED_RESPONSE_FALLBACKS, DEFERRED_USAGE, DEFERRED_WRITES, PACKET_QUEUE, PacketClass,
+    QueueOutcome, ResponseFallback, WriterOutcome, queue_row,
+};
 
 use rustaxa_execution::production_owner::socket_host::{
     benchmark::pin_current_thread, slow_peer_benchmark::DeferredUsage,
@@ -316,6 +320,8 @@ fn run_arm(
         }
     }
     let trace = host.trace_benchmark_saturation_writes()?;
+    let signals =
+        (work.sweep.is_some() && work.groups.len() == SWEEP_BATCHES).then(WriterSignals::read);
     let cpu = process_cpu()?;
     let clock = Instant::now();
     let mut groups = Vec::with_capacity(work.groups.len());
@@ -379,6 +385,9 @@ fn run_arm(
     );
     host.stop_and_join();
     ensure!(trace.take().is_empty(), "Unexpected writes at shutdown");
+    if let Some(before) = signals {
+        before.verify(&groups, vote_count, transaction_count, slow)?;
+    }
     ensure!(
         trace.shutdown_usage() == Some(DeferredUsage::default()),
         "Deferred reservations remain"
@@ -422,4 +431,75 @@ fn inbound_accepted(collector: &PacketCollector, version: u32, kind: &str) -> u6
         .iter()
         .find(|row| row.version == version && row.kind == kind)
         .map_or(0, |row| *row.outcomes.get("domain_accepted").unwrap_or(&0))
+}
+
+struct WriterSignals {
+    queued: [[u64; 3]; 2],
+    deferred: u64,
+    written: u64,
+    byte_fallbacks: u64,
+    job_fallbacks: u64,
+}
+
+impl WriterSignals {
+    fn read() -> Self {
+        Self {
+            queued: [PacketClass::Vote, PacketClass::Transaction].map(|class| {
+                [
+                    QueueOutcome::Enqueued,
+                    QueueOutcome::Dispatched,
+                    QueueOutcome::Accepted,
+                ]
+                .map(|outcome| PACKET_QUEUE.get(queue_row(class, outcome)))
+            }),
+            deferred: DEFERRED_WRITES.get(WriterOutcome::Enqueued as usize),
+            written: DEFERRED_WRITES.get(WriterOutcome::Written as usize),
+            byte_fallbacks: DEFERRED_RESPONSE_FALLBACKS.get(ResponseFallback::ByteLimit as usize),
+            job_fallbacks: DEFERRED_RESPONSE_FALLBACKS.get(ResponseFallback::JobLimit as usize),
+        }
+    }
+
+    fn verify(self, groups: &[Group], votes: usize, transactions: usize, slow: bool) -> Result<()> {
+        let end = Self::read();
+        let (deferred, fallback) = groups
+            .iter()
+            .flat_map(|group| &group.rows)
+            .filter(|row| row.sync.is_some())
+            .fold((0, 0), |(deferred, fallback), row| {
+                if row.timing.sample.write.deferred {
+                    (deferred + 1, fallback)
+                } else {
+                    (deferred, fallback + 1)
+                }
+            });
+        let byte_fallbacks = end.byte_fallbacks - self.byte_fallbacks;
+        let job_fallbacks = end.job_fallbacks - self.job_fallbacks;
+        let reader = if slow { "slow" } else { "healthy" };
+        println!(
+            "signals reader={reader} deferred_writes={deferred} byte_fallbacks={byte_fallbacks} job_fallbacks={job_fallbacks} votes={votes} transactions={transactions}"
+        );
+        ensure!(
+            end.deferred - self.deferred == deferred
+                && end.written - self.written == deferred
+                && byte_fallbacks + job_fallbacks == fallback
+                && DEFERRED_USAGE.get(0) == Some(0)
+                && DEFERRED_USAGE.get(1) == Some(0),
+            "Deferred write signals do not reconcile with physical writes"
+        );
+        for ((before, after), expected) in self
+            .queued
+            .into_iter()
+            .zip(end.queued)
+            .zip([votes, transactions])
+        {
+            ensure!(
+                after
+                    .into_iter()
+                    .zip(before)
+                    .all(|(end, start)| end - start == expected as u64),
+                "Queue enqueue, dispatch and terminal signals do not reconcile"
+            );
+        }
+        Ok(())
+    }
 }

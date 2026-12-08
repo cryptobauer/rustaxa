@@ -9,7 +9,13 @@ use bytes::Bytes;
 use rustaxa_arena::arena::{Arena, BorrowError, InsertError, SlotId, TryReserveError};
 use thiserror::Error;
 
-use crate::{packet::PacketType, peers::PeerRef, telemetry::PacketCapture};
+use rustaxa_types::validator_signals::network::{QueueOutcome, queue_event};
+
+use crate::{
+    packet::PacketType,
+    peers::PeerRef,
+    telemetry::{PacketCapture, PacketDispatch, packet_class},
+};
 
 /// Immutable routing facts captured when a packet is received.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -62,7 +68,16 @@ impl PacketStore {
         source: PacketSource,
         payload: Bytes,
     ) -> Result<NetworkEvent, StorePacketError> {
+        let kind = source.packet_type;
         self.store_packet(source, payload.len(), || payload)
+            .inspect_err(|error| {
+                let outcome = match error {
+                    StorePacketError::Reserve(_) => QueueOutcome::SlotLimit,
+                    StorePacketError::ByteLimit => QueueOutcome::ByteLimit,
+                    StorePacketError::Insert(_) => QueueOutcome::StoreError,
+                };
+                queue_event(packet_class(kind), outcome);
+            })
     }
 
     fn store_packet(
@@ -79,6 +94,7 @@ impl PacketStore {
             slot,
             bytes,
             capture: None,
+            dispatch_signal: None,
         })
     }
 
@@ -102,6 +118,7 @@ pub struct NetworkEvent {
     slot: SlotId,
     bytes: ByteReservation,
     pub(crate) capture: Option<Box<PacketCapture>>,
+    pub(crate) dispatch_signal: Option<PacketDispatch>,
 }
 
 impl NetworkEvent {
@@ -118,6 +135,11 @@ impl NetworkEvent {
     /// Transfers the optional packet trace to the dispatch owner.
     pub fn take_capture(&mut self) -> Option<Box<PacketCapture>> {
         self.capture.take()
+    }
+
+    /// Transfers the scheduler measurement to the dispatch owner.
+    pub fn take_dispatch_signal(&mut self) -> Option<PacketDispatch> {
+        self.dispatch_signal.take()
     }
 
     /// Returns the encoded length captured at receipt.

@@ -1,6 +1,7 @@
 //! Reports finalized progress from durable observations.
 
 use rustaxa_consensus::ConsensusLiveStatus;
+use rustaxa_types::validator_signals;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -33,14 +34,17 @@ impl Progress {
     }
 
     pub(super) fn record_finalization(&self, period: u64, hash: [u8; 32]) -> bool {
-        {
+        let observed = {
             let mut state = self.state.lock().expect("progress lock");
             if period <= state.finalized_period {
                 return false;
             }
             state.finalized_period = period;
-            state.last_advance = Some(Instant::now());
-        }
+            let observed = Instant::now();
+            state.last_advance = Some(observed);
+            observed
+        };
+        validator_signals::record_finalization(period, hash, observed);
         tracing::debug!(target: "rustaxa::consensus", event = "block_finalized",
             finalized_period = period, block_hash = %hex::encode(hash), "Finalized block");
         true

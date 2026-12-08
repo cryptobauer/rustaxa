@@ -1,7 +1,9 @@
 //! Records decisions at the scheduler, native owner and exact send boundaries.
 
 use rustaxa_consensus::network::service::*;
-use rustaxa_network::telemetry::{PacketCapture, PacketObjectReference, PacketOutcome};
+use rustaxa_network::telemetry::{
+    PacketCapture, PacketDispatch, PacketObjectReference, PacketOutcome,
+};
 use rustaxa_network::transport::PacketWriteOutcome;
 
 use super::*;
@@ -9,6 +11,7 @@ use super::*;
 #[derive(Default)]
 pub(super) struct DispatchObservation {
     pub(super) capture: Option<Box<PacketCapture>>,
+    pub(super) signal: Option<PacketDispatch>,
     pub(super) source: Option<(SessionId, u64)>,
     disconnect_requested: bool,
     related_egress: Option<u64>,
@@ -21,14 +24,7 @@ pub(super) struct DispatchObservation {
 
 impl Worker {
     pub(super) fn observe_packet_outcome(&mut self, outcome: PacketOutcome) {
-        #[cfg(feature = "packet_pipeline_bench")]
-        if self.benchmark_outcomes.is_some() {
-            self.packet_observation.outcome = Some(outcome);
-            return;
-        }
-        if self.observers.packets.is_some() {
-            self.packet_observation.outcome = Some(outcome);
-        }
+        self.packet_observation.outcome = Some(outcome);
     }
 
     pub(super) fn observe_native_decision(&mut self, status: u8) {
@@ -95,6 +91,9 @@ impl Worker {
             }
         }
         let observation = std::mem::take(&mut self.packet_observation);
+        if let Some(signal) = observation.signal {
+            signal.finish(outcome);
+        }
         if let Some(mut capture) = observation.capture {
             if let Some(index) = observation.dispatch {
                 capture.end_stage(index, outcome.label());

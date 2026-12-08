@@ -431,6 +431,16 @@ fn next_candidate(
         if !candidate_matches_shard(&candidate, session)? {
             continue;
         }
+        if matches!(session.owner, TransactionPackingOwner::DagProposer(_))
+            && candidate.entry.hash.0[0] < 16
+        {
+            use rustaxa_types::validator_signals::{Event, record};
+            record(|| {
+                Event::new("dag", "transaction_eligible")
+                    .number("period", session.proposal_period)
+                    .digest("transaction", candidate.entry.hash.0)
+            });
+        }
         if session
             .planner
             .consider_candidate(TransactionPackCandidate {

@@ -469,7 +469,9 @@ impl CertifiedPublicationIntent {
 }
 
 mod concrete;
+mod signals;
 pub use concrete::PreparedCertifiedState;
+pub use signals::PublicationSignals;
 
 #[cfg(test)]
 mod tests;

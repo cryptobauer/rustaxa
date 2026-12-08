@@ -1,4 +1,4 @@
-//! Verification of one key path through the chain's persisted trie-node encoding.
+//! Verifies one key path in the persisted trie-node encoding.
 //!
 //! The database stores 16-child branches and may replace a leaf's physical value with
 //! a hash hint. Verification reconstructs the canonical 17-child/hash-value
@@ -17,6 +17,8 @@ use rustaxa_types::FinalChainBlockNumber;
 use rustaxa_types::concrete_state::{ConcreteReadError, ConcreteStateIdentity};
 
 use super::codec::{account_commitment_rlp, corrupt, keccak256, physical_account_commitment_rlp};
+
+use rustaxa_types::validator_signals::network::transaction_batch;
 
 mod account_proof_cache;
 pub(super) use account_proof_cache::AccountProofCache;
@@ -92,6 +94,7 @@ pub(super) fn verify_account_path<S: PhysicalTrieStore>(
     cache: &AccountProofCache,
 ) -> Result<PathProof, ConcreteReadError> {
     if let Some(value) = cache.member(path) {
+        transaction_batch::proof_reused();
         return Ok(PathProof::Member(value));
     }
     let context = Context {
@@ -104,13 +107,16 @@ pub(super) fn verify_account_path<S: PhysicalTrieStore>(
         account_cache: Some(cache),
     };
     let result = match cache.hash_reference(&context.target) {
-        Some(reference) => context
-            .verify_child(
-                reference.hash,
-                &reference.prefix[..reference.length],
-                reference.child_depth,
-            )
-            .and_then(VerifiedNode::into_proof),
+        Some(reference) => {
+            transaction_batch::proof_reused();
+            context
+                .verify_child(
+                    reference.hash,
+                    &reference.prefix[..reference.length],
+                    reference.child_depth,
+                )
+                .and_then(VerifiedNode::into_proof)
+        }
         None => context.verify(store.identity().state_root),
     };
     cache.finish_proof(result.is_ok());
@@ -172,6 +178,15 @@ impl VerifiedNode {
 }
 
 impl<S: PhysicalTrieStore, F: Fn([u8; 32]) -> [u8; 32] + Copy> Context<'_, S, F> {
+    fn hash(&self, bytes: &[u8]) -> [u8; 32] {
+        let start = self
+            .account_cache
+            .and_then(|_| transaction_batch::node_work_start());
+        let hash = keccak256(bytes);
+        transaction_batch::node_hashed(start);
+        hash
+    }
+
     fn verify(self, root: [u8; 32]) -> Result<PathProof, ConcreteReadError> {
         if root == super::codec::empty_trie_root() {
             return Ok(PathProof::NonMember);
@@ -181,7 +196,7 @@ impl<S: PhysicalTrieStore, F: Fn([u8; 32]) -> [u8; 32] + Copy> Context<'_, S, F>
             .node(self.node_column, root)?
             .ok_or_else(|| ConcreteReadError::HistoryUnavailable(self.store.identity()))?;
         let verified = self.node(&raw, &[], true, 0)?;
-        if keccak256(&verified.canonical) != root {
+        if self.hash(&verified.canonical) != root {
             return Err(corrupt("physical trie root hash mismatch"));
         }
         verified.into_proof()
@@ -204,7 +219,7 @@ impl<S: PhysicalTrieStore, F: Fn([u8; 32]) -> [u8; 32] + Copy> Context<'_, S, F>
         let physical_is_list = exact_rlp(raw, "physical trie child")?.is_list();
         let mut verified = self.node(raw, prefix, follows_target, depth)?;
         if physical_is_list && verified.canonical.len() >= 32 {
-            verified.canonical = super::witness_rlp::data(&keccak256(&verified.canonical))?;
+            verified.canonical = super::witness_rlp::data(&self.hash(&verified.canonical))?;
         }
         Ok(verified)
     }
@@ -274,7 +289,7 @@ impl<S: PhysicalTrieStore, F: Fn([u8; 32]) -> [u8; 32] + Copy> Context<'_, S, F>
             .node(self.node_column, hash)?
             .ok_or_else(|| ConcreteReadError::HistoryUnavailable(self.store.identity()))?;
         let verified = self.node(&child, prefix, true, depth)?;
-        if keccak256(&verified.canonical) != hash {
+        if self.hash(&verified.canonical) != hash {
             return Err(corrupt("physical trie child hash mismatch"));
         }
         Ok(verified)
@@ -317,6 +332,7 @@ impl<S: PhysicalTrieStore, F: Fn([u8; 32]) -> [u8; 32] + Copy> Context<'_, S, F>
                 )?;
                 let prior = Rlp::new(&branch.canonical);
                 if prior.at(usize::from(nibble)).map_err(corrupt)?.as_raw() == child.canonical {
+                    transaction_batch::proof_reused();
                     return Ok(VerifiedNode {
                         canonical: self.copy(&branch.canonical)?,
                         proof: child.proof,
@@ -324,6 +340,7 @@ impl<S: PhysicalTrieStore, F: Fn([u8; 32]) -> [u8; 32] + Copy> Context<'_, S, F>
                 }
                 cache.discard_pending();
             } else {
+                transaction_batch::proof_reused();
                 return Ok(VerifiedNode {
                     canonical: self.copy(&branch.canonical)?,
                     proof: None,
@@ -428,7 +445,7 @@ impl<S: PhysicalTrieStore, F: Fn([u8; 32]) -> [u8; 32] + Copy> Context<'_, S, F>
             };
             let canonical =
                 super::witness_rlp::list(&[Part::Data(compact), Part::Data(&commitment)])?;
-            if content.len() == 32 && keccak256(&canonical).as_slice() != content {
+            if content.len() == 32 && self.hash(&canonical).as_slice() != content {
                 return Err(corrupt("physical leaf hash hint does not match its value"));
             }
             // The enclosing proof authenticates these bytes up to the pinned root.

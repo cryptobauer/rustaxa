@@ -2,7 +2,10 @@
 
 use super::*;
 use crate::dag_transaction_service::DagProposalOutcome;
+use rustaxa_types::validator_signals::consensus::{DAG_MEMBERS, DAG_SKIP};
+use rustaxa_types::validator_signals::{Event, capture_enabled, record};
 
+mod completion;
 mod packing;
 
 #[derive(Debug)]
@@ -60,6 +63,7 @@ impl ConsensusApplicationRuntime {
                 let prior = final_chain.last_block_number_typed()?;
                 let period = pbft.manager_snapshot().period;
                 if prior.checked_add_distance(1).map(|next| next.as_u64()) != Some(period) {
+                    DAG_SKIP.increment(8);
                     return Ok(false);
                 }
                 let votes = final_chain
@@ -67,6 +71,7 @@ impl ConsensusApplicationRuntime {
                     .context("PRODUCTION_PROPOSER_ELIGIBILITY_UNAVAILABLE")?;
                 ensure!(votes.len() == 1, "PRODUCTION_PROPOSER_ELIGIBILITY_COUNT");
                 if votes[0].vote_count == 0 {
+                    DAG_SKIP.increment(4);
                     return Ok(false);
                 }
                 source.account_records(prior, &[])?;
@@ -97,6 +102,7 @@ impl ConsensusApplicationRuntime {
                 dag.report_proposer_final_chain_facts_with_final_chain(session_id, final_chain)
             }?;
             if matches!(step.action, DagProposerSessionAction::Complete) {
+                observe_pre_vdf_skip(step.reason_code);
                 return Ok(step.return_value);
             }
             ensure!(
@@ -131,6 +137,7 @@ impl ConsensusApplicationRuntime {
                 dag.report_proposer_vrf(session_id, report)
             }?;
             if matches!(step.action, DagProposerSessionAction::Complete) {
+                observe_pre_vdf_skip(step.reason_code);
                 return Ok(step.return_value);
             }
 
@@ -151,6 +158,7 @@ impl ConsensusApplicationRuntime {
                 callback,
             )?;
             if matches!(step.action, DagProposerSessionAction::Complete) {
+                observe_pre_vdf_skip(step.reason_code);
                 return Ok(step.return_value);
             }
             ensure!(
@@ -307,6 +315,19 @@ impl ConsensusApplicationRuntime {
                 .signed_intent
                 .take()
                 .context("CONSENSUS_DAG_SIGNED_INTENT_MISSING")?;
+            DAG_MEMBERS.observe_value(2, step.selected_transactions.len() as u64);
+            if capture_enabled() {
+                for transaction in &step.selected_transactions {
+                    if transaction.hash.0[0] < 16 {
+                        record(|| {
+                            Event::new("dag", "transaction_included")
+                                .number("period", step.proposal_period)
+                                .digest("dag_block", signed.block_hash.0)
+                                .digest("transaction", transaction.hash.0)
+                        });
+                    }
+                }
+            }
             let transactions = step
                 .selected_transactions
                 .drain(..)
@@ -425,39 +446,23 @@ impl ConsensusApplicationRuntime {
             );
             Ok(step.return_value)
         })();
-        if let Some(outcome) = proposal_outcome {
-            let stale = result
-                .as_ref()
-                .is_err_and(|error| error.is::<DagProposerStale>());
-            dag.record_dag_proposal(if stale && outcome == DagProposalOutcome::Failed {
-                DagProposalOutcome::Cancelled
-            } else {
-                outcome
-            });
-        }
-        let Err(error) = result else {
-            return result;
-        };
-        let vdf = active_vdf_job
-            .map(|job_id| self.vdf_executor.cancel(job_id))
-            .transpose();
-        let cleanup = (|| {
-            let _scope = self.composition.mutation()?;
-            let add = active_add
-                .map(|cursor_id| dag.abort_add_block(cursor_id))
-                .transpose();
-            let session = dag.abort_proposer_session(session_id);
-            vdf?;
-            add?;
-            session?;
-            Ok::<_, anyhow::Error>(())
-        })();
-        if let Err(cleanup_error) = cleanup {
-            return Err(error.context(format!("CONSENSUS_DAG_PROPOSER_CLEANUP: {cleanup_error}")));
-        }
-        if error.is::<DagProposerStale>() {
-            return Ok(false);
-        }
-        Err(error)
+        self.finish_dag_proposer_attempt(
+            dag,
+            session_id,
+            active_vdf_job,
+            active_add,
+            proposal_outcome,
+            result,
+        )
+    }
+}
+
+fn observe_pre_vdf_skip(reason: u32) {
+    if let Some(index) = match reason {
+        1..=16 => Some(reason as usize - 1),
+        24 => Some(16),
+        _ => None,
+    } {
+        DAG_SKIP.increment(index);
     }
 }

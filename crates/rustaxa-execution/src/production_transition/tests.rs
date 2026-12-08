@@ -68,6 +68,7 @@ fn missing_native_storage_slot_projects_as_empty() -> Result<()> {
         catalog: BTreeSet::new(),
         effects: Vec::new(),
         transaction_effects: TransactionEffects::Collect,
+        projection_work: None,
     };
     let present = ConcreteStorageSlot {
         address,

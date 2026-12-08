@@ -58,6 +58,12 @@ fn a_new_finalized_period_allows_dag_repair_without_waiting_for_cooldown() {
         period_cooldown: true,
         ..PeerDagState::default()
     };
+    let dependency = H256::repeat_byte(7);
+    let suppressed = DAG_REPAIR.get(1);
+    dag.observe_missing_references(5, H256::repeat_byte(8), vec![dependency]);
+    dag.observe_missing_references(5, H256::repeat_byte(8), vec![dependency]);
+    assert!(DAG_REPAIR.get(1) >= suppressed + 2);
+    assert_eq!(dag.missing_references.len(), 1);
     assert!(!dag.needs_sync_on_status(5));
     assert!(dag.needs_sync_on_status(6));
     assert!(dag.sync_allowed(6));
@@ -132,13 +138,30 @@ fn dag_sync_reports_accepted_blocks_and_successful_handoff() {
         packet_id: 1,
     };
 
+    let missing_tip = H256::repeat_byte(7);
+    let resolved = DAG_REPAIR.get(2);
+    worker
+        .current_dag_peer_mut(&source.peer)
+        .unwrap()
+        .dag
+        .track_missing(missing_tip, 10);
     let accepted = dag_events(|| {
         let mut report = report(NETWORK_INGRESS_STATUS_ACCEPTED, period, period);
         report.blocks = [7, 9].into_iter().map(admitted_block).collect();
+        report.blocks[0].block_hash = missing_tip;
         worker
             .finish_dag_sync(&source, report, |_, _, _| panic!("unexpected PBFT handoff"))
             .unwrap();
     });
+    assert!(DAG_REPAIR.get(2) > resolved);
+    assert!(
+        worker
+            .current_dag_peer(&source.peer)
+            .unwrap()
+            .dag
+            .missing_references
+            .is_empty()
+    );
     assert_eq!(accepted.len(), 1);
     assert_batch(&accepted[0], period, period, "accepted", Some(2));
     let state = worker.current_dag_peer(&source.peer).unwrap();
@@ -226,6 +249,7 @@ fn admitted_block(block_level: u64) -> DagBlockIngressReport {
         accepted: true,
         duplicate: false,
         reject_code: 0,
+        missing_dag_references: Vec::new(),
         observe_block: true,
         observation: None,
         gossip_block: false,
@@ -330,4 +354,16 @@ fn open_application(root: &Path) -> ProductionApplication {
     .unwrap()
     .unwrap();
     ProductionApplication::open_startup(*startup.take_production_startup().unwrap()).unwrap()
+}
+
+#[test]
+fn repair_completion_requires_the_actual_missing_reference() {
+    let mut dag = PeerDagState::new(true);
+    let tip = H256::repeat_byte(1);
+    dag.track_missing(tip, 10);
+    dag.track_missing(tip, 20);
+    assert_eq!(dag.missing_references.get(&tip), Some(&10));
+    assert!(!dag.resolve_reference(H256::repeat_byte(2)));
+    assert!(dag.resolve_reference(tip));
+    assert!(!dag.resolve_reference(tip));
 }

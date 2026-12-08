@@ -133,7 +133,10 @@ impl Worker {
                             .get(&peer.node)
                             .is_some_and(|state| state.session == peer)
                         {
-                            worker.peers.remove(&peer.node);
+                            if let Some(state) = worker.peers.remove(&peer.node) {
+                                state.dag.observe_disconnected();
+                            }
+                            worker.update_dag_repair_age();
                         }
                         worker.close_sync(&peer)
                     }

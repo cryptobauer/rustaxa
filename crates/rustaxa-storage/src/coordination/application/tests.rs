@@ -12,11 +12,11 @@ fn owner_is_unique_and_foreign_keys_cannot_enter() {
     let owner = first.claim_application_owner().unwrap();
     assert!(
         second
-            .try_reserve_application_read_for(&owner, Duration::ZERO)
+            .try_reserve_application_read_for(&owner, Duration::ZERO, GateClass::Other)
             .is_err()
     );
     let read = first
-        .try_reserve_application_read_for(&owner, Duration::ZERO)
+        .try_reserve_application_read_for(&owner, Duration::ZERO, GateClass::Other)
         .unwrap();
     let effects = read.begin_owned_effects().unwrap();
     assert!(first.begin_mutation().is_err());
@@ -42,7 +42,7 @@ fn protected_modes_reject_all_generic_writes_and_preserve_complete_contents() {
         .unwrap();
     let read = storage
         .mutation_coordinator()
-        .try_reserve_application_read_for(&owner, Duration::ZERO)
+        .try_reserve_application_read_for(&owner, Duration::ZERO, GateClass::Other)
         .unwrap();
     let generation = read.generation();
     let mut ordinary = storage.create_write_batch();
@@ -86,7 +86,7 @@ fn queued_writer_cannot_enter_during_either_handoff() {
         .unwrap();
     let read = storage
         .mutation_coordinator()
-        .try_reserve_application_read_for(&owner, Duration::ZERO)
+        .try_reserve_application_read_for(&owner, Duration::ZERO, GateClass::Other)
         .unwrap();
     let attempts = storage.mutation_coordinator().mutation_attempts();
     let (done_tx, done_rx) = mpsc::channel();
@@ -115,7 +115,7 @@ fn queued_writer_cannot_enter_during_either_handoff() {
     worker.join().unwrap();
     let later = storage
         .mutation_coordinator()
-        .try_reserve_application_read_for(&owner, Duration::ZERO)
+        .try_reserve_application_read_for(&owner, Duration::ZERO, GateClass::Other)
         .unwrap();
     assert!(later.matches_owner(&owner));
     assert_eq!(later.generation(), generation + 1);
@@ -132,7 +132,7 @@ fn foreign_store_is_refused_before_write_and_does_not_poison_owner() {
     let owner = a.mutation_coordinator().claim_application_owner().unwrap();
     let read = a
         .mutation_coordinator()
-        .try_reserve_application_read_for(&owner, Duration::ZERO)
+        .try_reserve_application_read_for(&owner, Duration::ZERO, GateClass::Other)
         .unwrap();
     let mut effects = read.begin_owned_effects().unwrap();
     let mut batch = b.create_write_batch();
@@ -151,7 +151,7 @@ fn generation_exhaustion_releases_read_without_effects() {
     let owner = coordinator.claim_application_owner().unwrap();
     coordinator.state.lock().borrow_mut().generation = u64::MAX;
     let read = coordinator
-        .try_reserve_application_read_for(&owner, Duration::ZERO)
+        .try_reserve_application_read_for(&owner, Duration::ZERO, GateClass::Other)
         .unwrap();
     assert!(matches!(
         read.begin_owned_effects(),
@@ -171,7 +171,7 @@ fn abandoned_effects_after_a_write_require_recovery() {
         .unwrap();
     let read = storage
         .mutation_coordinator()
-        .try_reserve_application_read_for(&owner, Duration::ZERO)
+        .try_reserve_application_read_for(&owner, Duration::ZERO, GateClass::Other)
         .unwrap();
     let mut effects = read.begin_owned_effects().unwrap();
     let mut batch = storage.create_write_batch();
@@ -187,7 +187,7 @@ fn abandoned_effects_after_a_write_require_recovery() {
     assert!(
         storage
             .mutation_coordinator()
-            .try_reserve_application_read_for(&owner, Duration::ZERO)
+            .try_reserve_application_read_for(&owner, Duration::ZERO, GateClass::Other)
             .is_err()
     );
     assert!(DbWriter::put(&storage, Column::DefaultColumn, b"later", b"denied").is_err());
@@ -215,7 +215,7 @@ fn ambiguous_backend_error_poison_blocks_all_following_writers() {
         .unwrap();
     let read = storage
         .mutation_coordinator()
-        .try_reserve_application_read_for(&owner, Duration::ZERO)
+        .try_reserve_application_read_for(&owner, Duration::ZERO, GateClass::Other)
         .unwrap();
     let mut effects = read.begin_owned_effects().unwrap();
     assert!(effects.commit_batch(&storage, batch, true).is_err());
@@ -224,7 +224,7 @@ fn ambiguous_backend_error_poison_blocks_all_following_writers() {
     assert!(
         storage
             .mutation_coordinator()
-            .try_reserve_application_read_for(&owner, Duration::ZERO)
+            .try_reserve_application_read_for(&owner, Duration::ZERO, GateClass::Other)
             .is_err()
     );
 }

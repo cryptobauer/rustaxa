@@ -3,6 +3,7 @@
 use rlp::{PayloadInfo, Rlp};
 use rustaxa_consensus::PublicTransactionSubmissionReport;
 use rustaxa_execution::ProductionApplication;
+use rustaxa_types::validator_signals::rpc::SubmitOutcome;
 
 use crate::rpc::Error;
 
@@ -16,22 +17,39 @@ pub(super) fn submit_raw_transaction(
     application: &ProductionApplication,
     raw: &str,
     observe: &dyn Fn([u8; 32]),
+    decision: &mut dyn FnMut(SubmitOutcome),
 ) -> Result<String, Error> {
-    submit(
+    submit_with_outcome(
         raw,
         |rlp| application.submit_public_transaction_from_native_state(rlp),
         observe,
+        decision,
     )
 }
 
+#[cfg(test)]
 pub(super) fn submit(
     raw: &str,
     admit: impl FnOnce(Vec<u8>) -> anyhow::Result<PublicTransactionSubmissionReport>,
     observe: &dyn Fn([u8; 32]),
 ) -> Result<String, Error> {
+    submit_with_outcome(raw, admit, observe, &mut |_| {})
+}
+
+fn submit_with_outcome(
+    raw: &str,
+    admit: impl FnOnce(Vec<u8>) -> anyhow::Result<PublicTransactionSubmissionReport>,
+    observe: &dyn Fn([u8; 32]),
+    decision: &mut dyn FnMut(SubmitOutcome),
+) -> Result<String, Error> {
     let encoded = bytes(raw)?;
     check_rlp_envelope(&encoded)?;
     let report = admit(encoded).map_err(submission_error)?;
+    decision(if report.accepted {
+        SubmitOutcome::Accepted
+    } else {
+        SubmitOutcome::Rejected
+    });
     if report.transaction_observed {
         observe(report.transaction_hash.0);
     }

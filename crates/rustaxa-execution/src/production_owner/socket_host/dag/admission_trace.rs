@@ -58,6 +58,16 @@ impl DagIngressTrace for DagAdmissionTrace<'_> {
         }
     }
 
+    fn observe_proof_cache(&mut self, cache_hit: bool) {
+        self.capture.stage(
+            "dag_admission",
+            "dag_sortition_proof_cache",
+            if cache_hit { "hit" } else { "miss" },
+            Instant::now(),
+            self.admission,
+        );
+    }
+
     fn observe_transaction(&mut self, hash: H256) {
         self.capture
             .record_reference(PacketObjectReference::Transaction(hash.0));

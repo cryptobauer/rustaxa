@@ -169,12 +169,21 @@ impl ConsensusNetworkService {
                 Err(error) => Err(error),
             },
             |link, block_rlp| {
-                self.proposed_blocks.push_with_storage(
+                let inserted = self.proposed_blocks.push_with_storage(
                     link.period,
                     link.block_hash,
                     link.pivot_dag_block_hash,
                     block_rlp,
-                )
+                )?;
+                if inserted {
+                    use rustaxa_types::validator_signals::{Event, record};
+                    record(|| {
+                        Event::new("pbft", "proposal_received")
+                            .number("period", link.period)
+                            .digest("candidate", link.block_hash.0)
+                    });
+                }
+                Ok(inserted)
             },
         )
     }

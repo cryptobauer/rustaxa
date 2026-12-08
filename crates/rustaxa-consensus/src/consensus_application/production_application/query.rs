@@ -5,6 +5,7 @@ use crate::consensus_query_api::dashboard::{BalanceSide, balance_details};
 use rustaxa_storage::StorageCoordinationError;
 use rustaxa_types::concrete_state::{ConcreteRead, ConcreteReadError};
 use rustaxa_types::dashboard::{DetailRequest, DetailStatus};
+use rustaxa_types::validator_signals::rpc::RECEIPT_READ;
 
 impl BoundConsensusApplication {
     #[doc(hidden)]
@@ -153,7 +154,7 @@ impl BoundConsensusApplication {
     }
     #[doc(hidden)]
     pub fn query_final_chain_block_by_number(&self, number: u64) -> Result<FinalChainBlockView> {
-        let _action = self.source.read()?;
+        let _action = self.source.read_class(GateClass::HistoricalBlock)?;
         self.query.final_chain_block_by_number(number)
     }
     #[doc(hidden)]
@@ -161,12 +162,12 @@ impl BoundConsensusApplication {
         &self,
         block_hash: [u8; 32],
     ) -> Result<QueryNumberLookup> {
-        let _action = self.source.read()?;
+        let _action = self.source.read_class(GateClass::HistoricalBlock)?;
         self.query.final_chain_block_number_by_hash(block_hash)
     }
     #[doc(hidden)]
     pub fn query_final_chain_last_block_number(&self) -> Result<u64> {
-        let _action = self.source.read()?;
+        let _action = self.source.read_class(GateClass::FinalizedHead)?;
         self.query.final_chain_last_block_number()
     }
     #[doc(hidden)]
@@ -349,16 +350,25 @@ impl BoundConsensusApplication {
         &self,
         hash: [u8; 32],
     ) -> Result<TransactionReceiptView> {
-        let _action = self.source.read()?;
-        self.query.transaction_receipt_by_hash(hash)
+        self.query_receipt(|| self.query.transaction_receipt_by_hash(hash))
     }
     #[doc(hidden)]
     pub fn query_transaction_receipts_by_block_number(
         &self,
         block_number: u64,
     ) -> Result<Vec<TransactionReceiptView>> {
-        let _action = self.source.read()?;
-        self.query
-            .transaction_receipts_by_block_number(block_number)
+        self.query_receipt(|| {
+            self.query
+                .transaction_receipts_by_block_number(block_number)
+        })
+    }
+
+    fn query_receipt<T>(&self, read: impl FnOnce() -> Result<T>) -> Result<T> {
+        let result = (|| {
+            let _action = self.source.read_class(GateClass::Receipt)?;
+            read()
+        })();
+        RECEIPT_READ.increment(usize::from(result.is_err()));
+        result
     }
 }

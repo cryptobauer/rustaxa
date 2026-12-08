@@ -28,12 +28,14 @@ use rustaxa_types::{
 use std::collections::BTreeSet;
 
 mod prepared;
+mod projection_signals;
 #[cfg(test)]
 mod tests;
 
 pub(crate) use prepared::execute;
 pub use prepared::{PreparedProductionTransition, PreparedVerifiedProductionTransition};
 use prepared::{project_native_invocation, transaction_result_fields};
+use projection_signals::ProjectionWork;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum TransactionEffects {
@@ -47,6 +49,7 @@ struct ProductionState<'a> {
     catalog: BTreeSet<ConcreteStorageSlot>,
     effects: Vec<FinalChainConcreteTransactionEffect>,
     transaction_effects: TransactionEffects,
+    projection_work: Option<ProjectionWork>,
 }
 impl PeriodState for ProductionState<'_> {
     type View<'a>
@@ -87,8 +90,9 @@ impl PeriodState for ProductionState<'_> {
         if self.transaction_effects == TransactionEffects::Omit {
             return Ok(());
         }
+        let timer = self.projection_work.as_ref().map(ProjectionWork::start);
         let result = transaction_result_fields(&output.transaction, &output.result);
-        self.effects.push(FinalChainConcreteTransactionEffect {
+        let effect = FinalChainConcreteTransactionEffect {
             index: self.effects.len() as u64,
             transaction_rlp: projection_transaction(&output.transaction)?,
             execution_result_rlp: encode_concrete_execution_result(&result),
@@ -109,7 +113,11 @@ impl PeriodState for ProductionState<'_> {
                 .iter()
                 .map(project_native_invocation)
                 .collect(),
-        });
+        };
+        if let Some((work, timer)) = self.projection_work.as_mut().zip(timer) {
+            work.finish(timer, effect.accounts.len(), effect.storage.len());
+        }
+        self.effects.push(effect);
         Ok(())
     }
 }
@@ -275,6 +283,7 @@ fn run_transaction_phase<'store>(
         catalog: catalog.into_iter().collect(),
         effects: Vec::new(),
         transaction_effects,
+        projection_work: ProjectionWork::for_capture(),
     };
     let request = context.request();
     let facts = request.context().facts();

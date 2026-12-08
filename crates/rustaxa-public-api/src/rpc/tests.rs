@@ -27,7 +27,8 @@ fn observed_dispatch_preserves_replies_and_uses_registered_method_names() {
         (&batch, Some("batch"), error, 1, 1),
         ("{", None, error, 0, 1),
     ] {
-        let (reply, observation) = dispatcher.dispatch_observed(request);
+        let (reply, observation, _) = dispatcher.dispatch_http(request, None, true);
+        let observation = observation.unwrap();
         assert_eq!(reply, dispatcher.dispatch(request));
         assert_eq!(observation.rpc_method, method);
         assert_eq!(observation.outcome, outcome);
@@ -301,4 +302,161 @@ fn websocket_uses_shared_dispatch_and_returns_empty_text_for_parse_errors() {
     );
     assert_eq!(dispatcher.dispatch_websocket("{"), "");
     assert_eq!(dispatch(&dispatcher, "{")["error"]["code"], -32700);
+}
+
+#[test]
+fn http_dispatch_settles_admitted_rejected_and_preparse_disconnects() {
+    use std::io::{BufRead, BufReader, Read, Write};
+    use std::net::{SocketAddr, TcpStream};
+    use std::sync::{Mutex, mpsc};
+    use std::time::{Duration, Instant};
+
+    use rustaxa_types::validator_signals::rpc::{
+        PRE_DISPATCH_END, RECEIPT_BATCH_SIZE, REPLY_COMPLETION, REPLY_OUTCOMES, RpcClass,
+        SUBMIT_OUTCOMES, SUBMIT_PARSED, SUBMIT_UNFINISHED, SubmitOutcome,
+    };
+
+    fn connect(address: SocketAddr) -> TcpStream {
+        let stream = TcpStream::connect(address).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(3)))
+            .unwrap();
+        stream
+    }
+    fn send(stream: &mut TcpStream, body: &str) {
+        write!(
+            stream,
+            "POST / HTTP/1.1\r\nHost: localhost\r\nX-Rustaxa-Run-Id: 1172\r\nContent-Length: {}\r\n\r\n{}",
+            body.len(), body
+        ).unwrap();
+    }
+    fn reset(stream: TcpStream) {
+        socket2::SockRef::from(&stream)
+            .set_linger(Some(Duration::ZERO))
+            .unwrap();
+        drop(stream);
+    }
+    fn wait_for(predicate: impl Fn() -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while !predicate() {
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    let (admitted, admission) = mpsc::channel();
+    let (released, release) = mpsc::channel();
+    let release = Mutex::new(release);
+    let mut dispatcher = Dispatcher::new();
+    dispatcher.methods.insert(
+        crate::rpc_http::signals::SUBMIT,
+        super::Method {
+            parameters: &[super::ParameterType::String],
+            optional_parameters: false,
+            handler: Box::new(move |args, decision| {
+                if args[0] == "accepted" {
+                    decision(SubmitOutcome::Accepted);
+                    admitted.send(()).unwrap();
+                    release
+                        .lock()
+                        .unwrap()
+                        .recv_timeout(Duration::from_secs(3))
+                        .unwrap();
+                    Ok(json!("admitted"))
+                } else {
+                    decision(SubmitOutcome::Rejected);
+                    Err(Error::Internal("Rejected by fixture".into()))
+                }
+            }),
+        },
+    );
+    dispatcher.register_method("eth_getTransactionReceipt", &[], |_| Ok(Value::Null));
+    let listener = crate::rpc_http::bind(
+        "127.0.0.1:0".parse().unwrap(),
+        1,
+        Arc::new(dispatcher),
+        None,
+    )
+    .unwrap();
+
+    let parsed = SUBMIT_PARSED.get(0);
+    let accepted = SUBMIT_OUTCOMES.get(SubmitOutcome::Accepted as usize);
+    let rejected = SUBMIT_OUTCOMES.get(SubmitOutcome::Rejected as usize);
+    let failed = SUBMIT_OUTCOMES.get(SubmitOutcome::FailedBeforeDecision as usize);
+    let reply_index = RpcClass::Submit as usize * 3;
+    let reply_losses = || REPLY_OUTCOMES.get(reply_index + 1) + REPLY_OUTCOMES.get(reply_index + 2);
+
+    let before_dispatch = || PRE_DISPATCH_END.get(1) + PRE_DISPATCH_END.get(2);
+    let disconnected = before_dispatch();
+    let mut client = BufReader::new(connect(listener.address()));
+    client.get_mut().write_all(
+        b"POST / HTTP/1.1\r\nHost: localhost\r\nContent-Length: 80\r\nExpect: 100-continue\r\n\r\n",
+    ).unwrap();
+    let mut provisional = String::new();
+    client.read_line(&mut provisional).unwrap();
+    assert!(provisional.starts_with("HTTP/1.1 100 "));
+    reset(client.into_inner());
+    wait_for(|| before_dispatch() > disconnected);
+    assert_eq!(SUBMIT_PARSED.get(0), parsed);
+
+    let losses = reply_losses();
+    let mut client = connect(listener.address());
+    send(
+        &mut client,
+        r#"{"jsonrpc":"2.0","id":1,"method":"eth_sendRawTransaction","params":["accepted"]}"#,
+    );
+    admission.recv_timeout(Duration::from_secs(3)).unwrap();
+    assert_eq!(
+        SUBMIT_OUTCOMES.get(SubmitOutcome::Accepted as usize),
+        accepted + 1
+    );
+    reset(client);
+    released.send(()).unwrap();
+    wait_for(|| reply_losses() > losses);
+
+    let mut client = connect(listener.address());
+    send(
+        &mut client,
+        r#"{"jsonrpc":"2.0","id":2,"method":"eth_sendRawTransaction","params":["rejected"]}"#,
+    );
+    let mut response = String::new();
+    client.read_to_string(&mut response).unwrap();
+    assert!(response.contains("Rejected by fixture"));
+    assert_eq!(
+        SUBMIT_OUTCOMES.get(SubmitOutcome::Rejected as usize),
+        rejected + 1
+    );
+
+    let mut client = connect(listener.address());
+    send(
+        &mut client,
+        r#"{"jsonrpc":"2.0","id":3,"method":"eth_sendRawTransaction","params":[7]}"#,
+    );
+    response.clear();
+    client.read_to_string(&mut response).unwrap();
+    assert!(response.contains("INVALID_PARAMS"));
+    assert_eq!(
+        SUBMIT_OUTCOMES.get(SubmitOutcome::FailedBeforeDecision as usize),
+        failed + 1
+    );
+    assert_eq!(SUBMIT_PARSED.get(0), parsed + 3);
+    assert_eq!(SUBMIT_UNFINISHED.get(0), Some(0));
+
+    let receipt_batches = RECEIPT_BATCH_SIZE.count(0);
+    let receipt_replies = REPLY_COMPLETION.count(RpcClass::ReceiptBatch as usize);
+    let mut client = connect(listener.address());
+    send(
+        &mut client,
+        r#"[{"jsonrpc":"2.0","id":4,"method":"eth_getTransactionReceipt"},{"jsonrpc":"2.0","id":5,"method":"eth_getTransactionReceipt"}]"#,
+    );
+    response.clear();
+    client.read_to_string(&mut response).unwrap();
+    assert!(response.ends_with(
+        r#"[{"id":4,"jsonrpc":"2.0","result":null},{"id":5,"jsonrpc":"2.0","result":null}]"#
+    ));
+    assert_eq!(RECEIPT_BATCH_SIZE.count(0), receipt_batches + 1);
+    assert_eq!(
+        REPLY_COMPLETION.count(RpcClass::ReceiptBatch as usize),
+        receipt_replies + 1
+    );
 }

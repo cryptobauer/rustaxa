@@ -17,6 +17,7 @@ pub mod pbft;
 pub mod pillar;
 pub mod time;
 pub mod transaction;
+pub mod validator_signals;
 
 pub use crypto::{address_from_public_key, keccak256, recover_address, recover_public_key};
 pub use dag::DagBlock;

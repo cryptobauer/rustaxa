@@ -1,6 +1,8 @@
 //! Prepares and completes proposal packing against a coherent queue observation.
 
 use super::*;
+use rustaxa_types::validator_signals::consensus::{DAG_MEMBERS, DAG_PACK_STOP};
+use rustaxa_types::validator_signals::metrics_enabled;
 
 /// Prepared transaction owner output returned by one proposer-packing step.
 #[derive(Clone, Debug)]
@@ -102,6 +104,9 @@ impl TransactionServiceState {
                 Ok((entry, cached_gas_used))
             })
             .collect::<Result<Vec<_>>>()?;
+        if metrics_enabled() {
+            DAG_MEMBERS.observe_value(0, self.queue.size());
+        }
         let step = self
             .transaction_packing
             .prepare(TransactionPackingRequest {
@@ -145,7 +150,9 @@ impl TransactionServiceState {
                     return Err(error);
                 }
             };
-        if !step.request_estimates.is_empty() {
+        if step.request_estimates.is_empty() {
+            DAG_PACK_STOP.increment(usize::from(step.stopped));
+        } else {
             self.transaction_packing
                 .acknowledge_demotions(owner, demoted_hashes)?;
         }
@@ -172,6 +179,7 @@ impl TransactionServiceState {
             .context("TM_RUNTIME_PACK_FINALIZE")?;
         let (selected_transactions, _) =
             apply_packing_step_effects(self, &step, "TM_RUNTIME_PACK_FINALIZE")?;
+        DAG_PACK_STOP.increment(usize::from(step.stopped));
         Ok(TransactionServiceProposerPackFinalized {
             selected_transactions,
         })

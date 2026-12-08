@@ -1,5 +1,7 @@
 //! Admits public transactions and accesses native transaction queue and storage views.
 
+use rustaxa_types::validator_signals::network::PeerTransactionOutcome as MemberOutcome;
+
 use super::*;
 
 /// Canonical public transaction submitted to the native application owner.
@@ -125,7 +127,7 @@ impl DagTransactionService {
         envelope: LegacyTransactionEnvelope,
         rules: PublicTransactionRules,
         final_chain: PublicTransactionFinalChainFacts,
-    ) -> Result<PublicTransactionSubmissionReport> {
+    ) -> Result<(PublicTransactionSubmissionReport, MemberOutcome)> {
         let sender = envelope
             .sender
             .context("PUBLIC_TRANSACTION_SENDER_MISSING")?;
@@ -177,20 +179,52 @@ impl DagTransactionService {
             },
             entry,
         )?;
-        Ok(PublicTransactionSubmissionReport {
-            transaction_hash: hash,
-            accepted: report.public_result.accepted,
-            message: report.public_result.message,
-            verification_status: report.verification_status,
-            queue_status: report
-                .admission
-                .as_ref()
-                .map(|value| value.transaction_status),
-            transaction_observed: report
-                .admission
-                .as_ref()
-                .is_some_and(|value| value.emit_transaction_added),
-        })
+        use crate::transaction::manager::{
+            TransactionManagerInsertTransactionStatus as InsertStatus,
+            TransactionManagerVerifyTransactionStatus as VerificationStatus,
+        };
+        use crate::transaction::queue::TransactionQueueInsertStatus;
+        let outcome = match report.verification_status {
+            VerificationStatus::ChainIdMismatch => MemberOutcome::ChainIdMismatch,
+            VerificationStatus::InvalidGas => MemberOutcome::InvalidGas,
+            VerificationStatus::IntrinsicGasNotCovered => MemberOutcome::IntrinsicGas,
+            VerificationStatus::InvalidSignature => MemberOutcome::Signature,
+            VerificationStatus::GasPriceTooLow => MemberOutcome::GasPrice,
+            VerificationStatus::Accepted => match &report.admission {
+                Some(admission) if admission.inserted_hash.is_some() => MemberOutcome::Fresh,
+                Some(admission)
+                    if matches!(
+                        admission.insert_status,
+                        InsertStatus::AlreadyKnown | InsertStatus::AlreadyFinalized
+                    ) =>
+                {
+                    MemberOutcome::Known
+                }
+                Some(admission)
+                    if admission.transaction_status == TransactionQueueInsertStatus::Overflow =>
+                {
+                    MemberOutcome::Overflow
+                }
+                _ => MemberOutcome::PoolRejected,
+            },
+        };
+        Ok((
+            PublicTransactionSubmissionReport {
+                transaction_hash: hash,
+                accepted: report.public_result.accepted,
+                message: report.public_result.message,
+                verification_status: report.verification_status,
+                queue_status: report
+                    .admission
+                    .as_ref()
+                    .map(|value| value.transaction_status),
+                transaction_observed: report
+                    .admission
+                    .as_ref()
+                    .is_some_and(|value| value.emit_transaction_added),
+            },
+            outcome,
+        ))
     }
 
     pub(crate) fn transactions_are_proposable(&self, hashes: &[H256]) -> Result<bool> {

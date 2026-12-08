@@ -21,6 +21,10 @@ use crate::pbft_service::{
 use crate::pbft_vote_validation::inspect_canonical_pbft_vote;
 use crate::verified_votes::TwoTPlusOneVotedBlockType;
 use rustaxa_pbft_voting::PbftVoteType;
+use rustaxa_types::validator_signals::consensus::{
+    CERT_COMPLETED, CERT_COMPLETED_PERIOD, CERT_COMPLETED_ROUND, CERT_DECISIONS, unix_seconds,
+};
+use rustaxa_types::validator_signals::{Event, record};
 
 /// One application-root state-action request.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -81,7 +85,7 @@ pub fn compose_consensus_state_action(
     dag_transaction: &DagTransactionService,
     request: ConsensusStateActionRequest,
 ) -> Result<ConsensusStateActionBatch> {
-    compose_state_action(service, final_chain, dag_transaction, request, true)
+    compose_state_action(service, final_chain, dag_transaction, request, true, false)
 }
 
 pub(crate) fn compose_bound_state_vote(
@@ -90,7 +94,54 @@ pub(crate) fn compose_bound_state_vote(
     dag_transaction: &DagTransactionService,
     request: ConsensusStateActionRequest,
 ) -> Result<ConsensusStateActionBatch> {
-    compose_state_action(service, final_chain, dag_transaction, request, false)
+    compose_state_action(service, final_chain, dag_transaction, request, false, false)
+}
+
+pub(crate) fn compose_observed_bound_state_vote(
+    service: &PbftService,
+    final_chain: &FinalChain,
+    dag_transaction: &DagTransactionService,
+    request: ConsensusStateActionRequest,
+) -> Result<ConsensusStateActionBatch> {
+    compose_state_action(service, final_chain, dag_transaction, request, false, true)
+}
+
+pub(crate) fn observe_cert_stage(
+    index: usize,
+    stage: &'static str,
+    period: u64,
+    round: u64,
+    step: u64,
+    hash: H256,
+) {
+    CERT_COMPLETED_PERIOD.set(index, period);
+    CERT_COMPLETED_ROUND.set(index, round);
+    CERT_COMPLETED.set(index, unix_seconds());
+    record(|| {
+        Event::new("pbft", stage)
+            .number("period", period)
+            .number("round", round)
+            .number("step", step)
+            .digest("candidate", hash.0)
+    });
+}
+
+fn qualification_outcome(status: PbftProposedBlockAdmissionStatus, code: &str) -> Option<usize> {
+    match status {
+        PbftProposedBlockAdmissionStatus::Missing => Some(0),
+        PbftProposedBlockAdmissionStatus::Rejected
+            if matches!(
+                code,
+                "PBFT_MANAGER_BLOCK_VALIDATION_DAG_ORDER_MISSING"
+                    | "PBFT_MANAGER_BLOCK_VALIDATION_DAG_WEIGHT_MISSING"
+            ) =>
+        {
+            Some(1)
+        }
+        PbftProposedBlockAdmissionStatus::Rejected => Some(2),
+        PbftProposedBlockAdmissionStatus::AcceptedAlreadyValid
+        | PbftProposedBlockAdmissionStatus::AcceptedNewlyValidated => None,
+    }
 }
 
 fn compose_state_action(
@@ -99,6 +150,7 @@ fn compose_state_action(
     dag_transaction: &DagTransactionService,
     request: ConsensusStateActionRequest,
     publish_validity: bool,
+    observe: bool,
 ) -> Result<ConsensusStateActionBatch> {
     let (snapshot, deadline_ms, polling_interval_ms) = {
         let manager = service.manager_state();
@@ -201,6 +253,7 @@ fn compose_state_action(
             snapshot.step,
             snapshot.state,
             publish_validity,
+            observe,
             intent,
             H256(hash),
         )? {
@@ -230,6 +283,7 @@ fn compose_vote_task(
     current_step: u64,
     state: PbftManagerRuntimeStateCode,
     publish_validity: bool,
+    observe: bool,
     intent: PbftManagerStateActionIntent,
     requested_hash: H256,
 ) -> Result<Option<ConsensusStateVoteTask>> {
@@ -250,6 +304,20 @@ fn compose_vote_task(
                 },
                 publish_validity,
             )?;
+            if observe {
+                record(|| {
+                    let event = Event::new("pbft", "selection_deadline")
+                        .number("period", period)
+                        .number("round", round)
+                        .number("step", current_step);
+                    match inspect_canonical_pbft_vote(&selected.selected_vote.vote_rlp) {
+                        Ok(vote) if selected.selected => {
+                            event.digest("candidate", vote.block_hash.0)
+                        }
+                        _ => event,
+                    }
+                });
+            }
             if selected.status != PbftLeaderSelectionStatus::Selected || !selected.selected {
                 return Ok(None);
             }
@@ -278,12 +346,24 @@ fn compose_vote_task(
                 },
                 publish_validity,
             )?;
-            if !matches!(
-                admitted.status,
-                PbftProposedBlockAdmissionStatus::AcceptedAlreadyValid
-                    | PbftProposedBlockAdmissionStatus::AcceptedNewlyValidated
-            ) {
+            let cert = observe && intent == PbftManagerStateActionIntent::CertVoteCurrentSoftValue;
+            if let Some(outcome) = qualification_outcome(admitted.status, admitted.error_code) {
+                if cert {
+                    CERT_DECISIONS.increment(outcome);
+                    let stage =
+                        ["missing_proposal", "missing_dag", "qualification_failed"][outcome];
+                    record(|| {
+                        Event::new("pbft", stage)
+                            .number("period", period)
+                            .number("round", round)
+                            .number("step", current_step)
+                            .digest("candidate", requested_hash.0)
+                    });
+                }
                 return Ok(None);
+            }
+            if cert {
+                observe_cert_stage(1, "qualified", period, round, current_step, requested_hash);
             }
             match intent {
                 PbftManagerStateActionIntent::SoftVotePreviousRoundNextValue => (
@@ -360,4 +440,24 @@ fn compose_vote_task(
         proposed_block_rlp: block_rlp,
         commit,
     }))
+}
+
+#[cfg(test)]
+mod signal_tests {
+    use super::*;
+
+    #[test]
+    fn certificate_qualification_distinguishes_delayed_proposal_and_dag_order() {
+        use PbftProposedBlockAdmissionStatus::*;
+        assert_eq!(qualification_outcome(Missing, ""), Some(0));
+        assert_eq!(
+            qualification_outcome(Rejected, "PBFT_MANAGER_BLOCK_VALIDATION_DAG_ORDER_MISSING"),
+            Some(1)
+        );
+        assert_eq!(
+            qualification_outcome(Rejected, "PBFT_MANAGER_BLOCK_VALIDATION_DAG_ORDER_INVALID"),
+            Some(2)
+        );
+        assert_eq!(qualification_outcome(AcceptedNewlyValidated, ""), None);
+    }
 }

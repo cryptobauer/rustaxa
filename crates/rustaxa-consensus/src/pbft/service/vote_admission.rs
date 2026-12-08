@@ -310,6 +310,30 @@ impl PbftService {
             })?
         };
 
+        if transaction.transition_published
+            && let Some(bundle) = &transaction.outcome.two_t_plus_one_bundle
+        {
+            let stage = match bundle.kind {
+                crate::verified_votes::TwoTPlusOneVotedBlockType::SoftVotedBlock => {
+                    Some((0, "soft_quorum"))
+                }
+                crate::verified_votes::TwoTPlusOneVotedBlockType::CertVotedBlock => {
+                    Some((6, "cert_quorum"))
+                }
+                _ => None,
+            };
+            if let Some((index, name)) = stage {
+                crate::consensus_state_actions::observe_cert_stage(
+                    index,
+                    name,
+                    bundle.period,
+                    bundle.round,
+                    bundle.step,
+                    bundle.block_hash,
+                );
+            }
+        }
+
         let slashing_transaction_effect = if transaction.transition_published {
             transaction
                 .outcome

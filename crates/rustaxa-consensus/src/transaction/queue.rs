@@ -228,10 +228,7 @@ impl TransactionQueue {
 
     /// Returns the number of proposable transactions.
     pub fn size(&self) -> u64 {
-        self.entries
-            .values()
-            .filter(|entry| entry.proposable)
-            .count() as u64
+        (self.entries.len() - self.non_proposable_transactions.len()) as u64
     }
 
     /// Returns true when either proposer or non-proposer indexes contain `hash`.

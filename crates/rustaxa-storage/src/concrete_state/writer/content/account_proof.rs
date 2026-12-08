@@ -3,6 +3,7 @@
 use std::cell::RefCell;
 
 use rocksdb::DBRawIteratorWithThreadMode;
+use rustaxa_types::validator_signals::network::transaction_batch;
 
 use super::*;
 
@@ -18,6 +19,7 @@ impl ConcreteStateWriter {
         address: [u8; 20],
         proofs: &mut PriorAccountProofs,
     ) -> Result<ConcreteRead<ConcreteAccountRecord>, ConcreteReadError> {
+        transaction_batch::proof(self.prior.period.as_u64(), self.prior.state_root);
         let identity = (self.writer_id, self.prior);
         if proofs.identity != Some(identity) {
             *proofs = PriorAccountProofs {
@@ -90,7 +92,10 @@ impl PhysicalTrieStore for PriorAccountStore<'_> {
     }
 
     fn node(&self, column: &str, hash: [u8; 32]) -> Result<Option<Vec<u8>>, ConcreteReadError> {
-        PhysicalTrieStore::node(&self.state, column, hash)
+        let start = transaction_batch::node_work_start();
+        let result = PhysicalTrieStore::node(&self.state, column, hash);
+        transaction_batch::node_fetched(start);
+        result
     }
 
     fn value(

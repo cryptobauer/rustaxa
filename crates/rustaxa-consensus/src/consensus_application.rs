@@ -313,6 +313,7 @@ pub trait DagIngressTrace {
     fn observe_transaction_resolution(&mut self, _views: usize, _attached: usize, _native: usize) {}
     fn observe_publication_account_requests(&mut self, _members: usize, _concrete: usize) {}
     fn observe_native_transaction_decode(&mut self, _cache_hit: bool) {}
+    fn observe_proof_cache(&mut self, _cache_hit: bool) {}
 }
 
 pub(crate) fn observe_dag_ingress<T>(
@@ -351,6 +352,8 @@ pub struct DagBlockIngressReport {
     pub accepted: bool,
     pub duplicate: bool,
     pub reject_code: u32,
+    /// Exact missing pivot or tip hashes from the admission decision.
+    pub missing_dag_references: Vec<H256>,
     pub observe_block: bool,
     pub observation: Option<DagBlockObservation>,
     pub gossip_block: bool,

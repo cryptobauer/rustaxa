@@ -45,19 +45,22 @@ impl ConsensusNetworkApi {
         let peer_id = context.peer_id;
         let mut packet_head = None;
         self.network
-            .ingest_transaction_packet(context, packet_rlp, |transaction_rlp| {
-                let submission = self.ingress.submit_packet_member(
+            .ingest_transaction_packet_observed(context, packet_rlp, |transaction_rlp| {
+                let (submission, outcome) = self.ingress.submit_packet_member(
                     &transaction_rlp,
                     &mut packet_head,
                     accounts.as_deref_mut(),
                 )?;
                 member_admitted();
-                Ok(TransactionPacketIngressReport {
-                    observe_transaction: submission.transaction_observed,
-                    submission,
-                    peer_id,
-                    transaction_rlp,
-                })
+                Ok((
+                    TransactionPacketIngressReport {
+                        observe_transaction: submission.transaction_observed,
+                        submission,
+                        peer_id,
+                        transaction_rlp,
+                    },
+                    outcome,
+                ))
             })
     }
 }

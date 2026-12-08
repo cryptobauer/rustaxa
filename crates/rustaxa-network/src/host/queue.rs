@@ -8,11 +8,15 @@ use std::{
 
 use anyhow::Result;
 use bytes::Bytes;
+use rustaxa_types::validator_signals::{
+    metrics_enabled,
+    network::{PACKET_DEPTH, PACKET_PEAK},
+};
 
 use crate::{
     events::{NetworkEvent, PacketSource, PacketStore},
     packet::PacketType,
-    telemetry::{PacketCapture, PacketCollector, PacketOutcome, priority},
+    telemetry::{PacketCapture, PacketCollector, PacketDispatch, PacketOutcome, priority},
 };
 
 const SLOTS: usize = 128;
@@ -29,6 +33,7 @@ pub(super) struct PacketQueue {
 #[derive(Default)]
 struct Queues {
     by_priority: [VecDeque<NetworkEvent>; 3],
+    peak: [usize; 3],
     last_id: u64,
     priority: usize,
     served: usize,
@@ -110,12 +115,21 @@ impl PacketQueue {
             capture.enqueued(queues.last_id);
         }
         packet.capture = capture;
+        if metrics_enabled() {
+            packet.dispatch_signal = Some(PacketDispatch::enqueue(packet_type, queues.last_id));
+        }
         let queue = &mut queues.by_priority[priority];
         if let Some(collector) = collector {
             collector.admitted(packet.source(), queue.len() + 1);
         }
         let first_in_lane = queue.is_empty();
         queue.push_back(packet);
+        let depth = queue.len();
+        PACKET_DEPTH.set(priority, depth as u64);
+        if depth > queues.peak[priority] {
+            queues.peak[priority] = depth;
+            PACKET_PEAK.set(priority, depth as u64);
+        }
         drop(queues);
         if first_in_lane && let Some(scheduler) = self.scheduler.get() {
             scheduler.unpark();
@@ -139,6 +153,10 @@ impl PacketQueue {
             if let Some(mut packet) = packet {
                 if let Some(collector) = collector {
                     collector.set_depth(priority, queue.len());
+                }
+                PACKET_DEPTH.set(priority, queue.len() as u64);
+                if let Some(signal) = packet.dispatch_signal.as_ref() {
+                    signal.dequeue(priority);
                 }
                 if let Some(capture) = &mut packet.capture {
                     capture.dequeued();
@@ -175,11 +193,11 @@ impl PacketQueue {
         self.stores.iter().map(|store| store.retained_slots()).sum()
     }
 
-    #[cfg(feature = "packet_pipeline_bench")]
     pub(super) fn clear(&self) {
         let mut queues = self.queues.lock().expect("packet scheduler lock");
-        for queue in &mut queues.by_priority {
+        for (lane, queue) in queues.by_priority.iter_mut().enumerate() {
             queue.clear();
+            PACKET_DEPTH.set(lane, 0);
         }
     }
 
@@ -210,11 +228,109 @@ impl Queues {
 mod tests {
     use std::{sync::mpsc, time::Duration};
 
-    use rustaxa_types::ethereum::NodeId;
+    use rustaxa_types::{
+        ethereum::NodeId,
+        validator_signals::network::{
+            PACKET_QUEUE, PACKET_RESIDENCE, PacketClass, QueueOutcome, queue_row,
+        },
+    };
 
     use crate::peers::{PeerRef, SessionId};
 
     use super::*;
+
+    fn source(kind: PacketType) -> PacketSource {
+        PacketSource {
+            peer: PeerRef::new(NodeId::new([0x42; 64]), SessionId(1)),
+            capability_version: 6,
+            packet_type: kind,
+            packet_id: 0,
+        }
+    }
+
+    #[test]
+    fn waiting_lanes_drain_and_keep_a_high_water_mark() {
+        let queue = PacketQueue::new().unwrap();
+        let observer = Arc::new(PacketCollector::default());
+        let samples = PACKET_RESIDENCE.count(1);
+        let vote = source(PacketType::VotePacket);
+        let transaction = source(PacketType::TransactionPacket);
+
+        for source in [&transaction, &vote] {
+            queue
+                .push_observed(
+                    source.clone(),
+                    Bytes::from_static(&[0xc0]),
+                    Some(&observer),
+                    observer.receive(source),
+                )
+                .unwrap();
+        }
+        let waiting = observer.snapshot();
+        assert_eq!(waiting.queue_depth, [1, 1, 0]);
+        assert_eq!(queue.queues.lock().unwrap().peak, [1, 1, 0]);
+        let pause = Duration::from_millis(10);
+        thread::sleep(pause);
+
+        for expected in [vote, transaction] {
+            let mut event = queue.pop(Some(&observer), |_| true).unwrap();
+            assert_eq!(event.source().packet_type, expected.packet_type);
+            event
+                .take_dispatch_signal()
+                .unwrap()
+                .finish(PacketOutcome::DomainAccepted);
+            event
+                .take_capture()
+                .unwrap()
+                .finish(PacketOutcome::DomainAccepted);
+        }
+        assert!(queue.pop(Some(&observer), |_| true).is_none());
+        let drained = observer.snapshot();
+        assert_eq!(drained.queue_depth, [0, 0, 0]);
+        assert_eq!(queue.queues.lock().unwrap().peak, [1, 1, 0]);
+        assert_eq!(drained.traces.len(), 2);
+        for trace in drained.traces {
+            let queue_stage = trace
+                .stages
+                .iter()
+                .find(|stage| stage.decision == "dequeued")
+                .unwrap();
+            assert!(Duration::from_micros(queue_stage.end_us - queue_stage.start_us) >= pause);
+        }
+        assert!(PACKET_RESIDENCE.count(1) > samples);
+        assert_eq!(queue.retained_bytes(), 0);
+    }
+
+    #[test]
+    fn queue_reservations_distinguish_slot_and_byte_limits() {
+        let queue = PacketQueue::new().unwrap();
+        let class = PacketClass::VoteRequest;
+        let slot = queue_row(class, QueueOutcome::SlotLimit);
+        let byte = queue_row(class, QueueOutcome::ByteLimit);
+        let cancelled = queue_row(class, QueueOutcome::Cancelled);
+        let (initial_slots, initial_bytes, initial_cancelled) = (
+            PACKET_QUEUE.get(slot),
+            PACKET_QUEUE.get(byte),
+            PACKET_QUEUE.get(cancelled),
+        );
+        let request = source(PacketType::GetNextVotesSyncPacket);
+        assert!(
+            queue
+                .push(request.clone(), Bytes::from(vec![0; CONTROL_BYTES + 1]))
+                .is_err()
+        );
+        for _ in 0..SLOTS {
+            queue
+                .push(request.clone(), Bytes::from_static(&[0xc0]))
+                .unwrap();
+        }
+        assert!(queue.push(request, Bytes::from_static(&[0xc0])).is_err());
+        assert!(PACKET_QUEUE.get(slot) > initial_slots);
+        assert!(PACKET_QUEUE.get(byte) > initial_bytes);
+        queue.clear();
+        assert!(PACKET_QUEUE.get(cancelled) >= initial_cancelled + SLOTS as u64);
+        assert_eq!(queue.retained_bytes(), 0);
+    }
 
     #[test]
     fn accepted_packet_wakes_the_scheduler() {

@@ -5,6 +5,11 @@ use ethereum_types::H160;
 use rlp::RlpStream;
 use rustaxa_types::dashboard::{DetailRequest, DetailStatus};
 use rustaxa_types::transaction::{LegacyTransactionInput, LegacyTransactionSigner};
+use rustaxa_types::validator_signals::{
+    configure_capture,
+    network::{PEER_TRANSACTION_MEMBERS, PeerTransactionOutcome, sample_packet},
+    write_capture,
+};
 use std::sync::mpsc::sync_channel;
 
 fn packet(first: &[u8], second: &[u8]) -> Vec<u8> {
@@ -27,6 +32,10 @@ fn packet_context(source_payload_id: u64) -> NetworkTransactionPacketContext {
 
 #[test]
 fn packet_account_reads_follow_certified_publication() -> Result<()> {
+    configure_capture();
+    let mut sample_ids = (2_000..).filter(|&id| sample_packet(id));
+    let before_id = sample_ids.next().unwrap();
+    let after_id = sample_ids.next().unwrap();
     let root = tempfile::tempdir()?;
     let second_secret = [0x56; 32];
     let second_sender = LegacyTransactionSigner::new(&second_secret)?.address();
@@ -92,7 +101,7 @@ fn packet_account_reads_follow_certified_publication() -> Result<()> {
         let expected = wait_until_prepared.recv_timeout(Duration::from_secs(5))??;
         let mut members = 0;
         let report = bound.integration_ingest_transaction_packet_observed(
-            packet_context(1),
+            packet_context(before_id),
             &first_packet,
             || {
                 members += 1;
@@ -138,7 +147,7 @@ fn packet_account_reads_follow_certified_publication() -> Result<()> {
 
     let follow_up = application
         .network_client()
-        .ingest_transaction_packet(packet_context(2), &packet(&stale, &sign(5)?))?;
+        .ingest_transaction_packet(packet_context(after_id), &packet(&stale, &sign(5)?))?;
     assert!(follow_up.decision.payload_accepted);
     assert_eq!(follow_up.transactions.len(), 2);
     let stale = &follow_up.transactions[0];
@@ -150,6 +159,33 @@ fn packet_account_reads_follow_certified_publication() -> Result<()> {
     assert!(!stale.submission.accepted && !stale.observe_transaction);
     let fresh = &follow_up.transactions[1];
     assert!(fresh.submission.accepted && fresh.observe_transaction);
+    let capture = write_capture().context("Missing peer transaction capture")?;
+    let find = |id: u64| {
+        capture
+            .lines()
+            .find(|line| {
+                line.contains("stage=peer_transaction_batch")
+                    && line.contains(&format!("packet_id={id} "))
+            })
+            .context("Missing sampled transaction batch")
+    };
+    let before = find(before_id)?;
+    let after = find(after_id)?;
+    for line in [before, after] {
+        assert!(line.contains("verification_misses=2 "));
+        assert!(line.contains("proofs="));
+        assert!(line.contains("nodes_fetched="));
+    }
+    assert!(before.contains("period=0 state_root="));
+    assert!(before.contains("distinct_senders=2 "));
+    assert!(before.contains("state_lookups=2 "));
+    assert!(after.contains("period=1 state_root="));
+    assert!(after.contains("distinct_senders=1 "));
+    assert!(after.contains("state_lookups=1 "));
+    assert_ne!(
+        before.split_once("state_root=").unwrap().1,
+        after.split_once("state_root=").unwrap().1,
+    );
     Ok(())
 }
 
@@ -167,11 +203,20 @@ fn invalid_late_member_preserves_prior_pool_admission() -> Result<()> {
     let mut admitted = 0;
     let mut malformed = RlpStream::new_list(2);
     malformed
-        .begin_list(3)
+        .begin_list(4)
         .append_raw(&first, 1)
         .append_raw(&absent, 1)
-        .begin_list(0);
+        .begin_list(0)
+        .append_raw(&first, 1);
     malformed.begin_list(0);
+    let counted = |outcome| PEER_TRANSACTION_MEMBERS.get(outcome as usize);
+    let (decoded, fresh, rejected, failed, skipped) = (
+        counted(PeerTransactionOutcome::Decoded),
+        counted(PeerTransactionOutcome::Fresh),
+        counted(PeerTransactionOutcome::PoolRejected),
+        counted(PeerTransactionOutcome::MemberError),
+        counted(PeerTransactionOutcome::Unprocessed),
+    );
     let error = bound
         .integration_ingest_transaction_packet_observed(packet_context(1), &malformed.out(), || {
             admitted += 1
@@ -183,11 +228,18 @@ fn invalid_late_member_preserves_prior_pool_admission() -> Result<()> {
             .contains("PUBLIC_TRANSACTION_DECODE_FAILED")
     );
     assert_eq!(admitted, 2);
+    assert!(counted(PeerTransactionOutcome::Decoded) >= decoded + 4);
+    assert!(counted(PeerTransactionOutcome::Fresh) > fresh);
+    assert!(counted(PeerTransactionOutcome::PoolRejected) > rejected);
+    assert!(counted(PeerTransactionOutcome::MemberError) > failed);
+    assert!(counted(PeerTransactionOutcome::Unprocessed) > skipped);
 
+    let known = counted(PeerTransactionOutcome::Known);
     let replay =
         bound.network_ingest_transaction_packet(packet_context(2), &packet(&first, &absent))?;
     assert!(replay.decision.payload_accepted);
     assert_eq!(replay.transactions.len(), 2);
+    assert!(counted(PeerTransactionOutcome::Known) > known);
     for member in replay.transactions {
         assert!(!member.submission.accepted && !member.observe_transaction);
     }

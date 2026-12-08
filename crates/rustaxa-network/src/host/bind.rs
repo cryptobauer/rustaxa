@@ -67,6 +67,7 @@ impl SocketHost {
             pending: Vec::new(),
             active: HashMap::new(),
             idle_sync_writers: Vec::new(),
+            deferred_writer_usage: Default::default(),
             lifecycle: VecDeque::new(),
             wake,
             wakeups,

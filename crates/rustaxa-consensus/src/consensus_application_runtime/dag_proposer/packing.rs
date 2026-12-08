@@ -1,6 +1,8 @@
 //! Packs the proposer transaction set and completes any gas estimates.
 
 use super::*;
+use rustaxa_types::validator_signals::consensus::{DAG_GAS, DAG_MEMBERS};
+use rustaxa_types::validator_signals::metrics_enabled;
 
 impl ConsensusApplicationRuntime {
     #[allow(
@@ -143,6 +145,17 @@ impl ConsensusApplicationRuntime {
             *step = dag.finalize_proposer_pack(session_id, estimates)?.session;
         }
 
+        if metrics_enabled() {
+            DAG_MEMBERS.observe_value(1, step.selected_transactions.len() as u64);
+            DAG_GAS.set(
+                0,
+                step.selected_transactions
+                    .iter()
+                    .map(|value| value.gas_used)
+                    .sum(),
+            );
+            DAG_GAS.set(1, dag_gas_limit);
+        }
         Ok(committed_period)
     }
 }

@@ -3,10 +3,13 @@
 mod concrete;
 pub use concrete::{ApplicationAccountProofs, ApplicationConcreteState};
 mod publication;
-pub use publication::{CertifiedPrimaryPlan, CertifiedPublicationIntent, PreparedCertifiedState};
+pub use publication::{
+    CertifiedPrimaryPlan, CertifiedPublicationIntent, PreparedCertifiedState, PublicationSignals,
+};
 
 use crate::coordination::{ApplicationOwnerKey, StorageMutationGuard};
 use crate::{Storage, StorageCoordinationError};
+use rustaxa_types::validator_signals::rpc::GateClass;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -124,8 +127,19 @@ impl ApplicationOwner {
     /// Enters an ordinary operation before its first native or service lock.
     /// A protected read or owned-effect scope on this thread refuses mutation.
     pub fn begin_mutation(&self) -> Result<ApplicationMutationScope<'_>, StorageCoordinationError> {
+        self.begin_mutation_class(GateClass::Other)
+    }
+
+    #[doc(hidden)]
+    pub fn begin_mutation_class(
+        &self,
+        class: GateClass,
+    ) -> Result<ApplicationMutationScope<'_>, StorageCoordinationError> {
         Ok(ApplicationMutationScope {
-            _guard: self.storage.mutation_coordinator().begin_mutation()?,
+            _guard: self
+                .storage
+                .mutation_coordinator()
+                .begin_mutation_with_class(Some(class))?,
             owner_key: &self.key,
         })
     }
@@ -143,9 +157,18 @@ impl ApplicationOwner {
         &self,
         wait: Duration,
     ) -> Result<ApplicationReadScope<'_>, StorageCoordinationError> {
+        self.try_read_class(wait, GateClass::Other)
+    }
+
+    #[doc(hidden)]
+    pub fn try_read_class(
+        &self,
+        wait: Duration,
+        class: GateClass,
+    ) -> Result<ApplicationReadScope<'_>, StorageCoordinationError> {
         self.storage
             .mutation_coordinator()
-            .try_reserve_application_read_for(&self.key, wait)
+            .try_reserve_application_read_for(&self.key, wait, class)
     }
 }
 

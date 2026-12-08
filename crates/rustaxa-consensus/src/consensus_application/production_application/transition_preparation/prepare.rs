@@ -29,7 +29,8 @@ impl BoundConsensusApplication {
             FinalChainPreparedNativeSession,
         ) -> Result<PbftExecutionValidation>,
     ) -> Result<Option<ProposalExecutionCheck>> {
-        match self.with_transition_inputs(
+        let mut sample = PreparationSample::start();
+        let prepared = self.with_transition_inputs(
             block_rlp,
             None,
             Some(owner_generation),
@@ -41,6 +42,7 @@ impl BoundConsensusApplication {
                     .take()
                     .context("PRODUCTION_PROPOSAL_INPUT_PROOF_MISSING")?;
                 let observation = context.observation.clone();
+                sample.enter(context.request().snapshot().transactions().len());
                 let report = operation(context, concrete, native)?;
                 let proof = ValidatedPbftExecution::from_report(request, report.clone())?;
                 Ok(match report {
@@ -57,14 +59,37 @@ impl BoundConsensusApplication {
                             }),
                             execution: proof
                                 .context("PRODUCTION_PROPOSAL_EXECUTION_PROOF_MISSING")?,
+                            sample: None,
+                            sample_completed: AtomicBool::new(false),
                         })
                     }
                 })
             },
-        ) {
-            Ok(value) => Ok(Some(value)),
-            Err(error) if error.is::<ProposalPreparationStale>() => Ok(None),
-            Err(error) => Err(error),
+        );
+        sample.complete();
+        match prepared {
+            Ok(ProposalExecutionCheck::Checked(mut proof)) => {
+                if rustaxa_types::validator_signals::metrics_enabled() {
+                    proof.sample = Some(sample);
+                }
+                Ok(Some(ProposalExecutionCheck::Checked(proof)))
+            }
+            Ok(check) => {
+                let outcome = match &check {
+                    ProposalExecutionCheck::Invalid => PreparationOutcome::Failed,
+                    _ => PreparationOutcome::Unavailable,
+                };
+                sample.finish_proposal(outcome);
+                Ok(Some(check))
+            }
+            Err(error) if error.is::<ProposalPreparationStale>() => {
+                sample.finish_proposal(PreparationOutcome::RejectedBefore);
+                Ok(None)
+            }
+            Err(error) => {
+                sample.finish_proposal(PreparationOutcome::Failed);
+                Err(error)
+            }
         }
     }
 

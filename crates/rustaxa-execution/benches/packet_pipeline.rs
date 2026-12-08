@@ -10,6 +10,7 @@ mod results;
 mod workload;
 
 fn main() -> anyhow::Result<()> {
+    rustaxa_types::validator_signals::configure_from_environment(true);
     let Some(options) = workload::Options::parse(std::env::args().skip(1))? else {
         return Ok(());
     };

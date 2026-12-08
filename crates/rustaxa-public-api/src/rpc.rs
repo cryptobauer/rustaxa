@@ -17,11 +17,14 @@ use serde_json::{Map, Value};
 
 use crate::http::ProtocolResult;
 use crate::metrics::delivery::{Outcome, RpcItems};
+use crate::rpc_http::signals::{self, Dispatch, Reply, RequestContext};
+use rustaxa_types::validator_signals::rpc::SubmitOutcome;
 
 pub use filters::FilterState;
 use request::{INVALID_REQUEST, PARSE_ERROR, ReplyError, reply, valid_id};
 
-type Handler = dyn Fn(&[Value]) -> Result<Value, Error> + Send + Sync;
+type Handler =
+    dyn Fn(&[Value], &mut dyn FnMut(SubmitOutcome)) -> Result<Value, Error> + Send + Sync;
 
 struct Method {
     parameters: &'static [ParameterType],
@@ -89,7 +92,7 @@ impl Dispatcher {
             Method {
                 parameters: params,
                 optional_parameters: false,
-                handler: Box::new(handler),
+                handler: Box::new(move |args, _| handler(args)),
             },
         );
     }
@@ -107,7 +110,7 @@ impl Dispatcher {
             Method {
                 parameters: params,
                 optional_parameters: true,
-                handler: Box::new(handler),
+                handler: Box::new(move |args, _| handler(args)),
             },
         );
     }
@@ -121,23 +124,39 @@ impl Dispatcher {
         self.dispatch_request(&request)
     }
 
-    pub(crate) fn dispatch_observed(&self, input: &str) -> (String, ProtocolResult) {
-        let Some(request) = request::parse(input) else {
-            let reply = PARSE_ERROR.encode(&Value::Null);
-            return (reply.to_string(), observe_reply(&reply));
+    pub(crate) fn dispatch_http(
+        &self,
+        input: &str,
+        context: Option<RequestContext>,
+        observe_protocol: bool,
+    ) -> (String, Option<ProtocolResult>, Option<Reply>) {
+        let request = request::parse(input);
+        let mut dispatch = signals::enabled().then(|| Dispatch::new(request.as_ref(), context));
+        let mut reply = || match &request {
+            Some(request) => self.dispatch_reply_inner(request, dispatch.as_mut()),
+            None => PARSE_ERROR.encode(&Value::Null),
         };
-        let method = if request.is_array() {
-            "batch"
+        let reply = if let Some(trace) = context.and_then(|context| context.trace) {
+            trace.dispatch(reply)
         } else {
-            request["method"]
-                .as_str()
-                .and_then(|name| self.methods.get_key_value(name))
-                .map_or("unknown", |(name, _)| *name)
+            reply()
         };
-        let reply = self.dispatch_reply(&request);
-        let mut observation = observe_reply(&reply);
-        observation.rpc_method = Some(method);
-        (reply.to_string(), observation)
+        let observation = observe_protocol.then(|| {
+            let mut observation = observe_reply(&reply);
+            observation.rpc_method = request.as_ref().map(|request| {
+                if request.is_array() {
+                    "batch"
+                } else {
+                    request["method"]
+                        .as_str()
+                        .and_then(|name| self.methods.get_key_value(name))
+                        .map_or("unknown", |(name, _)| *name)
+                }
+            });
+            observation
+        });
+        let reply = reply.to_string();
+        (reply, observation, dispatch.as_ref().map(Dispatch::reply))
     }
 
     /// Dispatches a WebSocket message. The legacy listener sends an empty text
@@ -154,21 +173,52 @@ impl Dispatcher {
     }
 
     pub(crate) fn dispatch_reply(&self, request: &Value) -> Value {
+        self.dispatch_reply_inner(request, None)
+    }
+
+    fn dispatch_reply_inner(&self, request: &Value, mut dispatch: Option<&mut Dispatch>) -> Value {
         let response = match request {
             Value::Array(batch) if !batch.is_empty() => batch
                 .iter()
-                .map(|entry| self.dispatch_one(entry))
+                .enumerate()
+                .map(|(item, entry)| {
+                    if let Some(dispatch) = dispatch.as_deref_mut() {
+                        dispatch.next_item(item);
+                    }
+                    self.dispatch_one(entry, dispatch.as_deref_mut())
+                })
                 .collect::<Result<Vec<_>, _>>()
                 .map(Value::Array),
             Value::Array(_) => Ok(INVALID_REQUEST.encode(&Value::Null)),
-            _ => self.dispatch_one(request),
+            _ => self.dispatch_one(request, dispatch),
         };
         response.unwrap_or_else(|message| {
             ReplyError::new(-32603, &message).encode(valid_id(request).unwrap_or(&Value::Null))
         })
     }
 
-    fn dispatch_one(&self, request: &Value) -> Result<Value, String> {
+    fn dispatch_one(
+        &self,
+        request: &Value,
+        mut dispatch: Option<&mut Dispatch>,
+    ) -> Result<Value, String> {
+        let mut has_decision = false;
+        let result = self.invoke(request, dispatch.as_deref_mut(), &mut has_decision);
+        if let Some(dispatch) = dispatch
+            && !has_decision
+            && request.get("method").and_then(Value::as_str) == Some(signals::SUBMIT)
+        {
+            dispatch.decision(SubmitOutcome::FailedBeforeDecision);
+        }
+        result
+    }
+
+    fn invoke(
+        &self,
+        request: &Value,
+        mut dispatch: Option<&mut Dispatch>,
+        has_decision: &mut bool,
+    ) -> Result<Value, String> {
         let id = valid_id(request);
         let params = &request["params"];
         let Some(method_name) = request["method"].as_str().filter(|_| {
@@ -215,7 +265,17 @@ impl Dispatcher {
             .encode(request_id));
         };
 
-        match (method.handler)(args) {
+        let started = dispatch.as_deref_mut().map(Dispatch::method_started);
+        let result = (method.handler)(args, &mut |outcome| {
+            *has_decision = true;
+            if let Some(dispatch) = dispatch.as_deref_mut() {
+                dispatch.decision(outcome);
+            }
+        });
+        if let Some((dispatch, started)) = dispatch.zip(started) {
+            dispatch.method_finished(started);
+        }
+        match result {
             Ok(result) => Ok(reply(request_id, "result", result)),
             Err(Error::Procedure {
                 code,

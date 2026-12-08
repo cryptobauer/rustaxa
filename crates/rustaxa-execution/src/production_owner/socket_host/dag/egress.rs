@@ -40,6 +40,18 @@ impl Worker {
                 );
                 if result.is_err() {
                     state.dag.complete_request(effect.period);
+                } else if state.dag.repair_needed {
+                    DAG_REPAIR.increment(0);
+                    record(|| {
+                        let event = Event::new("dag", "repair_request_sent")
+                            .number("period", effect.period);
+                        match state.dag.synced_at {
+                            Some(stamp) if stamp.period != effect.period => {
+                                event.number("previous_period", stamp.period)
+                            }
+                            _ => event,
+                        }
+                    });
                 }
                 result
             }

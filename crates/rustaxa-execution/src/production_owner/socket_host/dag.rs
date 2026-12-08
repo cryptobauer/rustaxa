@@ -2,6 +2,7 @@
 
 mod admission_trace;
 mod egress;
+mod sync;
 
 use admission_trace::dag_admission_trace;
 
@@ -19,10 +20,16 @@ use rustaxa_consensus::network::service::{
 };
 
 use super::*;
+use ethereum_types::H256;
 use rustaxa_consensus::{DagIngressTrace, dag::DAG_VERIFY_REJECT_MISSING_TIP};
 use rustaxa_network::telemetry::PacketOutcome;
+use rustaxa_types::validator_signals::consensus::{
+    DAG_REPAIR, DAG_REPAIR_OLDEST, repair_elapsed_milliseconds,
+};
+use rustaxa_types::validator_signals::{Event, capture_enabled, metrics_enabled, record};
 
 const DAG_SYNC_LIMIT_SECONDS: u64 = 60;
+const MAX_TRACKED_REPAIR_REFERENCES: usize = 256;
 
 #[derive(Clone, Copy)]
 struct DagSyncStamp {
@@ -52,6 +59,7 @@ pub(super) struct PeerDagState {
     served_at: Option<DagSyncStamp>,
     pending_period: Option<u64>,
     repair_needed: bool,
+    missing_references: std::collections::HashMap<H256, u64>,
 }
 
 impl PeerDagState {
@@ -88,6 +96,45 @@ impl PeerDagState {
         self.synced_at.is_none_or(|stamp| {
             (self.period_cooldown && stamp.period < period) || !stamp.cooldown_active()
         })
+    }
+
+    fn observe_missing_references(&mut self, period: u64, candidate: H256, references: Vec<H256>) {
+        self.repair_needed = true;
+        if metrics_enabled() || capture_enabled() {
+            let time = repair_elapsed_milliseconds();
+            for reference in references {
+                self.track_missing(reference, time);
+                record(|| {
+                    Event::new("dag", "repair_dependency_missing")
+                        .number("period", period)
+                        .digest("dependency", reference.0)
+                });
+            }
+        }
+        if !self.sync_allowed(period) {
+            DAG_REPAIR.increment(1);
+            record(|| {
+                Event::new("dag", "repair_cooldown")
+                    .number("period", period)
+                    .digest("candidate", candidate.0)
+            });
+        }
+    }
+
+    fn track_missing(&mut self, hash: H256, time: u64) {
+        if self.missing_references.len() < MAX_TRACKED_REPAIR_REFERENCES {
+            self.missing_references.entry(hash).or_insert(time);
+        } else if !self.missing_references.contains_key(&hash) {
+            DAG_REPAIR.increment(4);
+        }
+    }
+
+    pub(super) fn observe_disconnected(&self) {
+        DAG_REPAIR.add(3, self.missing_references.len() as u64);
+    }
+
+    fn resolve_reference(&mut self, hash: H256) -> bool {
+        self.missing_references.remove(&hash).is_some()
     }
 
     fn complete_request(&mut self, period: u64) {
@@ -226,11 +273,21 @@ impl Worker {
             &source.peer,
         )?;
         if let Some(admission) = report.admission {
+            if admission.accepted || admission.duplicate {
+                self.resolve_dag_repair(admission.block_hash, period);
+            }
             if let Some(state) = self.current_dag_peer_mut(&source.peer) {
                 state.dag_level = state.dag_level.max(admission.block_level);
                 if admission.reject_code == DAG_VERIFY_REJECT_MISSING_TIP {
-                    state.dag.repair_needed = true;
+                    state.dag.observe_missing_references(
+                        period,
+                        admission.block_hash,
+                        admission.missing_dag_references,
+                    );
                 }
+            }
+            if admission.reject_code == DAG_VERIFY_REJECT_MISSING_TIP {
+                self.update_dag_repair_age();
             }
             if admission.accepted && admission.gossip_block {
                 self.plan_relay(NetworkEgressPrepareRequest {
@@ -268,65 +325,6 @@ impl Worker {
         }
     }
 
-    fn dag_sync_packet(&mut self, source: &PacketSource, payload: &[u8]) -> Result<()> {
-        if self.current_dag_peer(&source.peer).is_none() {
-            self.observe_packet_outcome(PacketOutcome::DomainIgnored);
-            return Ok(());
-        }
-        let admission_stage = self.start_packet_stage(
-            "native_handler",
-            "dag_admission",
-            self.packet_observation.handler,
-        );
-        let mut trace = dag_admission_trace(
-            &mut self.packet_observation.capture,
-            admission_stage,
-            source,
-        );
-        let report = self.client.ingest_dag_sync_packet_observed(
-            NetworkDagBlockIngressContext::sync_response(
-                source.capability_version,
-                source.peer.node.0.0,
-                source.packet_id,
-            ),
-            payload,
-            trace
-                .as_mut()
-                .map(|trace| trace as &mut dyn DagIngressTrace),
-        );
-        if report.is_err() {
-            self.end_packet_stage(admission_stage, PacketOutcome::HandlerError.label());
-        }
-        let mut report = report?;
-        self.observe_native_decision(report.decision.status);
-        let outcome = self
-            .packet_observation
-            .outcome
-            .unwrap_or(PacketOutcome::DomainAccepted);
-        self.end_packet_stage(admission_stage, outcome.label());
-        for transaction in report
-            .transactions
-            .iter()
-            .filter(|member| member.observe_transaction)
-        {
-            self.observe(NetworkObservation::Transaction(
-                transaction.submission.transaction_hash.0,
-            ));
-        }
-        for block in report.blocks.iter_mut().filter(|block| block.observe_block) {
-            self.observe_committed_dag(block.observation.as_ref(), true);
-            self.observe(NetworkObservation::Dag(std::mem::take(
-                &mut block.block_rlp,
-            )));
-        }
-        self.drain_effects(
-            source.capability_version,
-            report.decision.payload_id,
-            &self.source_targets(&source.peer),
-        )?;
-        self.finish_dag_sync(source, report, Self::start_pbft_sync)
-    }
-
     fn observe_committed_dag(&mut self, block: Option<&DagBlockObservation>, historical: bool) {
         let Some(block) = block.filter(|_| self.observers.dag.is_some()) else {
             return;
@@ -340,86 +338,6 @@ impl Worker {
             observer(block, historical);
         }
         self.end_packet_stage(stage, "observation_offered");
-    }
-
-    fn finish_dag_sync(
-        &mut self,
-        source: &PacketSource,
-        report: NetworkDagSyncIngressReport,
-        start_pbft_sync: impl FnOnce(&mut Self, u32, Option<u64>) -> Result<bool>,
-    ) -> Result<()> {
-        let Some(state) = self.current_dag_peer_mut(&source.peer) else {
-            return Ok(());
-        };
-        match report.decision.status {
-            NETWORK_INGRESS_STATUS_DAG_SYNC_LOCAL_STALE => {
-                state.dag.complete_request(report.request_period);
-            }
-            NETWORK_INGRESS_STATUS_DAG_SYNC_PERIOD_AHEAD => {
-                state.chain_size = state.chain_size.max(report.response_period);
-                state.dag.complete_request(report.request_period);
-                if start_pbft_sync(self, source.capability_version, Some(source.packet_id))? {
-                    tracing::debug!(target: "rustaxa::sync", event = "dag_sync_batch",
-                        request_period = report.request_period, response_period = report.response_period,
-                        outcome = "pbft_handoff", "DAG sync handed off to PBFT sync");
-                }
-            }
-            NETWORK_INGRESS_STATUS_DAG_PACKET_MALFORMED
-            | NETWORK_INGRESS_STATUS_DAG_BLOCK_REJECTED
-            | NETWORK_INGRESS_STATUS_DAG_SYNC_PERIOD_BEHIND => {
-                self.malicious_disconnect(&source.peer);
-            }
-            NETWORK_INGRESS_STATUS_ACCEPTED => {
-                let accepted_block_count = report.blocks.len();
-                for block in report.blocks {
-                    state.dag_level = state.dag_level.max(block.block_level);
-                }
-                state.dag.synced = true;
-                state.dag.synced_at = Some(DagSyncStamp::now(report.response_period));
-                state.dag.repair_needed = false;
-                state.dag.complete_request(report.request_period);
-                tracing::debug!(target: "rustaxa::sync", event = "dag_sync_batch",
-                    request_period = report.request_period, response_period = report.response_period,
-                    accepted_block_count, outcome = "accepted", "Accepted DAG sync response");
-            }
-            status => anyhow::bail!("unexpected native DAG-sync status {status}"),
-        }
-        Ok(())
-    }
-
-    fn get_dag_sync_packet(&mut self, source: &PacketSource, payload: &[u8]) -> Result<()> {
-        let Some(state) = self.current_dag_peer(&source.peer) else {
-            self.observe_packet_outcome(PacketOutcome::DomainIgnored);
-            return Ok(());
-        };
-        let decision = self.client.ingest_get_dag_sync_request(
-            NetworkGetDagSyncContext {
-                transport_lane: source.capability_version,
-                peer_id: source.peer.node.0.0,
-                source_payload_id: source.packet_id,
-                request_allowed: true,
-            },
-            payload,
-            state
-                .dag
-                .served_at
-                .filter(|stamp| stamp.cooldown_active())
-                .map(|stamp| stamp.period),
-        )?;
-        self.observe_native_decision(decision.status);
-        self.drain_effects(
-            source.capability_version,
-            decision.payload_id,
-            &self.source_targets(&source.peer),
-        )?;
-        if matches!(
-            decision.status,
-            NETWORK_INGRESS_STATUS_DAG_SYNC_REQUEST_MALFORMED
-                | NETWORK_INGRESS_STATUS_DAG_SYNC_REQUEST_THROTTLED
-        ) {
-            self.malicious_disconnect(&source.peer);
-        }
-        Ok(())
     }
 
     /// Requests the local period's pending DAG blocks from the exact source.
@@ -481,6 +399,34 @@ impl Worker {
             .map(|state| (state.session.node, state.session.clone()))
             .collect();
         self.drain_effects(lane, decision.payload_id, &targets)
+    }
+
+    fn resolve_dag_repair(&mut self, hash: H256, period: u64) {
+        if !metrics_enabled() && !capture_enabled() {
+            return;
+        }
+        let mut completed = 0;
+        for peer in self.peers.values_mut() {
+            completed += u64::from(peer.dag.resolve_reference(hash));
+        }
+        if completed != 0 {
+            DAG_REPAIR.add(2, completed);
+            record(|| {
+                Event::new("dag", "repair_dependency_resolved")
+                    .number("period", period)
+                    .digest("dependency", hash.0)
+            });
+            self.update_dag_repair_age();
+        }
+    }
+
+    pub(super) fn update_dag_repair_age(&self) {
+        let oldest = self
+            .peers
+            .values()
+            .flat_map(|peer| peer.dag.missing_references.values().copied())
+            .min();
+        DAG_REPAIR_OLDEST.update(oldest);
     }
 
     fn current_dag_peer(&self, peer: &PeerRef) -> Option<&PeerState> {

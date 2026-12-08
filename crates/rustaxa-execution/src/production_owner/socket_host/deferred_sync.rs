@@ -2,6 +2,10 @@
 
 use rustaxa_consensus::network::service::*;
 use rustaxa_network::{host::MAX_DEFERRED_SYNC_WRITES, transport::PACKET_LIMIT};
+use rustaxa_types::validator_signals::network::{
+    DEFERRED_EFFECT_CANCELLATIONS, DEFERRED_RELAY_FALLBACKS, DEFERRED_RESPONSE_FALLBACKS,
+    RelayFallback, ResponseFallback,
+};
 
 use super::{effects::to_effect_result, *};
 
@@ -53,9 +57,15 @@ impl Worker {
     ) -> Result<()> {
         let targets = self.source_targets(&source.peer);
         let lane = source.capability_version;
-        if !self.socket.supports_deferred_sync_writes()
-            || self.deferred_sync.0.len() >= MAX_DEFERRED_SYNC_WRITES
-        {
+        let fallback = if !self.socket.supports_deferred_sync_writes() {
+            Some(ResponseFallback::NoSocket)
+        } else if self.deferred_sync.0.len() >= MAX_DEFERRED_SYNC_WRITES {
+            Some(ResponseFallback::JobLimit)
+        } else {
+            None
+        };
+        if let Some(reason) = fallback {
+            DEFERRED_RESPONSE_FALLBACKS.increment(reason as usize);
             return self.drain_effects(lane, payload_id, &targets);
         }
         let batch = self.client.drain_work(lane, payload_id, true, 128)?;
@@ -64,16 +74,16 @@ impl Worker {
             "Sync drain failed: {}",
             batch.error_code
         );
-        let retained = (!batch.more_available)
-            .then(|| {
-                response_bytes(
-                    &batch.effects,
-                    &source.peer,
-                    self.deferred_sync.available_bytes(),
-                )
-            })
-            .flatten();
-        if let Some(charged_bytes) = retained {
+        let charged_bytes = if batch.more_available {
+            Err(ResponseFallback::Continuation)
+        } else {
+            response_bytes(
+                &batch.effects,
+                &source.peer,
+                self.deferred_sync.available_bytes(),
+            )
+        };
+        if let Ok(charged_bytes) = charged_bytes {
             let stage = self.start_packet_stage(
                 "native_handler",
                 "native_effects",
@@ -95,6 +105,7 @@ impl Worker {
             );
             return result;
         }
+        DEFERRED_RESPONSE_FALLBACKS.increment(charged_bytes.expect_err("Fallback reason") as usize);
         self.drain_effects_with_batch(lane, payload_id, &targets, Some(batch), false)
             .map(|_| ())
     }
@@ -217,7 +228,12 @@ impl Worker {
             let results = response
                 .effects
                 .into_iter()
-                .map(|effect| to_effect_result(effect, Err(anyhow::anyhow!(reason))))
+                .map(|effect| {
+                    if effect.kind == NETWORK_EFFECT_KIND_SEND_PACKET {
+                        DEFERRED_EFFECT_CANCELLATIONS.increment(0);
+                    }
+                    to_effect_result(effect, Err(anyhow::anyhow!(reason)))
+                })
                 .collect();
             self.acknowledge_effect_results(results)?;
         }
@@ -234,25 +250,34 @@ fn response_packet(effect: &NetworkEffect) -> Option<PacketType> {
     .then_some(packet)
 }
 
-fn response_bytes(effects: &[NetworkEffect], peer: &PeerRef, available: usize) -> Option<usize> {
+fn response_bytes(
+    effects: &[NetworkEffect],
+    peer: &PeerRef,
+    available: usize,
+) -> std::result::Result<usize, ResponseFallback> {
     if !effects.iter().any(|effect| {
         effect.kind == NETWORK_EFFECT_KIND_SEND_PACKET
             && effect.payload_bytes.len() >= MIN_DEFERRED_PACKET_SIZE
     }) {
-        return None;
+        return Err(ResponseFallback::Small);
     }
     effects.iter().try_fold(0usize, |bytes, effect| {
-        let fits = effect.dependency_id == 0
-            && effect.peer_id == peer.node.0.0
-            && match effect.kind {
-                NETWORK_EFFECT_KIND_SEND_PACKET => {
-                    response_packet(effect).is_some() && effect.payload_bytes.len() < PACKET_LIMIT
+        if effect.dependency_id != 0 || effect.peer_id != peer.node.0.0 {
+            return Err(ResponseFallback::Ineligible);
+        }
+        match effect.kind {
+            NETWORK_EFFECT_KIND_SEND_PACKET if response_packet(effect).is_some() => {
+                if effect.payload_bytes.len() >= PACKET_LIMIT {
+                    return Err(ResponseFallback::TransportLimit);
                 }
-                NETWORK_EFFECT_KIND_CLEAR_PEER_SYNCING => true,
-                _ => false,
-            };
-        let bytes = bytes.checked_add(effect.payload_bytes.capacity())?;
-        (fits && bytes <= available).then_some(bytes)
+            }
+            NETWORK_EFFECT_KIND_CLEAR_PEER_SYNCING => {}
+            _ => return Err(ResponseFallback::Ineligible),
+        }
+        bytes
+            .checked_add(effect.payload_bytes.capacity())
+            .filter(|&bytes| bytes <= available)
+            .ok_or(ResponseFallback::ByteLimit)
     })
 }
 
@@ -280,15 +305,29 @@ struct RelaySource {
 }
 
 impl Relays {
-    fn enqueue(&mut self, peer: &PeerRef, effect: NetworkEffect) -> Option<NetworkEffect> {
+    fn enqueue(
+        &mut self,
+        peer: &PeerRef,
+        effect: NetworkEffect,
+    ) -> Option<(NetworkEffect, RelayFallback)> {
         let bytes = effect.payload_bytes.capacity();
-        if self.count >= MAX_RETAINED_RELAYS
-            || bytes > MAX_RETAINED_RELAY_BYTES - self.bytes
-            || self.peers.get(&peer.node).is_some_and(|queued| {
-                queued.peer != *peer || queued.sends.len() >= MAX_RETAINED_RELAYS_PER_PEER
-            })
-        {
-            return Some(effect);
+        let fallback = if self.count >= MAX_RETAINED_RELAYS {
+            Some(RelayFallback::Jobs)
+        } else if bytes > MAX_RETAINED_RELAY_BYTES - self.bytes {
+            Some(RelayFallback::Bytes)
+        } else if let Some(queued) = self.peers.get(&peer.node) {
+            if queued.peer != *peer {
+                Some(RelayFallback::Session)
+            } else if queued.sends.len() >= MAX_RETAINED_RELAYS_PER_PEER {
+                Some(RelayFallback::PeerJobs)
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        if let Some(reason) = fallback {
+            return Some((effect, reason));
         }
 
         let source = self
@@ -369,10 +408,12 @@ impl Worker {
                 ready.push(effect);
                 continue;
             };
-            if full.contains(&node) {
+            if let Some((_, reason)) = full.iter().find(|(blocked, _)| *blocked == node) {
+                DEFERRED_RELAY_FALLBACKS.increment(*reason as usize);
                 overflow.push(effect);
-            } else if let Some(effect) = self.deferred_relays.enqueue(peer, effect) {
-                full.push(node);
+            } else if let Some((effect, reason)) = self.deferred_relays.enqueue(peer, effect) {
+                DEFERRED_RELAY_FALLBACKS.increment(reason as usize);
+                full.push((node, reason));
                 overflow.push(effect);
             }
         }
@@ -397,6 +438,7 @@ impl Worker {
             let key = (effect.transport_lane, effect.source_payload_id);
             let bytes = effect.payload_bytes.capacity();
             let result = if stopping {
+                DEFERRED_EFFECT_CANCELLATIONS.increment(1);
                 self.acknowledge_effect_results(vec![to_effect_result(
                     effect,
                     Err(anyhow::anyhow!("Network host stopped")),

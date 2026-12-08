@@ -2,7 +2,7 @@ use std::hash::{BuildHasher, RandomState};
 use std::sync::Mutex;
 
 use anyhow::Result;
-use rustaxa_types::LegacyTransactionEnvelope;
+use rustaxa_types::{LegacyTransactionEnvelope, validator_signals::network::transaction_batch};
 
 const SET_COUNT: usize = 1_024;
 const MAX_ENTRY_BUFFER_BYTES: usize = 4_096;
@@ -101,6 +101,7 @@ impl TransactionVerificationCache {
                 let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
                 state.stats.misses += 1;
             }
+            transaction_batch::verified_cache(false);
             return LegacyTransactionEnvelope::decode(bytes);
         }
 
@@ -112,6 +113,7 @@ impl TransactionVerificationCache {
                 {
                     state.stats.hits += 1;
                 }
+                transaction_batch::verified_cache(true);
                 return Ok(envelope);
             }
             #[cfg(any(feature = "packet_pipeline_bench", test))]
@@ -120,6 +122,7 @@ impl TransactionVerificationCache {
             }
         }
 
+        transaction_batch::verified_cache(false);
         let envelope = LegacyTransactionEnvelope::decode(bytes)?;
         if envelope.signature_valid
             && envelope.sender.is_some()

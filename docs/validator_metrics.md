@@ -140,3 +140,38 @@ public RPC path from a client network, and match the data directory to its
 host filesystem and block device. The Prometheus rules use a common
 `validator,network` label pair to correlate these checks with validator
 request and commit metrics.
+
+## Performance signals
+
+The performance families share the `rustaxa_` prefix. Counters describe
+events in this process and reset on restart. An absent gauge has no valid
+observation. A zero gauge represents a known empty state. Gauge values
+from different owners can reflect different instants. Use changes over a
+window or sample after drain to reconcile event totals.
+
+The additional counters and timings are enabled when a metrics listener is configured.
+For a paired overhead comparison, set `RUSTAXA_VALIDATOR_SIGNALS=0` before
+startup to disable these additional metrics. Keep the Prometheus listener
+and workload settings fixed across runs. The [performance capture](logging.md#validator-performance-capture)
+has a separate enable flag.
+
+| Decision | Families (omit `rustaxa_`) | Interpretation |
+| --- | --- | --- |
+| Did a voter reach certification? | `pbft_cert_decisions_total`, `pbft_cert_stage_last_completed_timestamp_seconds`, `pbft_cert_stage_in_flight_timestamp_seconds` | Compare stage age with quorum freshness. Use the accompanying period and round gauges to locate the observation. Use the capture to join stages for the same candidate. |
+| Was prepared work discarded? | `pbft_proposal_preparation_*`, `pbft_preparation_*`, `pbft_ordered_work` | Proposal and certified-period preparation have separate denominators. Compare discarded work and the last applied workload with durable progress. |
+| Is a proposal waiting for DAG work? | `dag_ingress_blocks_total`, `dag_repair_total`, `dag_repair_oldest_seconds`, `dag_proposal_skips_total`, `dag_proposal_members`, `dag_proposal_pack_stops_total`, `dag_proposal_gas` | A request sent and a dependency resolved are separate events. Check initial proposal skips before interpreting the existing VDF-start outcome totals. |
+| Did a request reach admission and reply completion? | `rpc_http_connection_queue_seconds`, `rpc_http_connection_queue_by_class_seconds`, `rpc_http_dispatch_delay_seconds`, `rpc_http_active_method_seconds`, `rpc_http_reply_completion_seconds`, `rpc_http_reply_outcomes_total`, `rpc_http_pre_dispatch_end_total`, `rpc_http_submit_*`, `rpc_http_receipt_batch*` | Connection queue starts at userspace accept. Dispatch delay measures the instrumented parsed request path. Reply completion reports local flush. The batch size counts receipt items once per request. |
+| Did the gate or publication phase delay a caller? | `application_gate_wait_seconds`, `application_gate_hold_seconds`, `application_gate_active`, `application_receipt_reads_total`, `application_publication_phase_seconds`, `application_publication_phase_active` | Check wait by caller and result, then hold and publication phase. With capture disabled, the metrics sample one in sixteen miscellaneous gate attempts per thread. Named callers have full coverage. Aggregate overlap can suggest a cause. The capture links specific intervals. |
+| Are packets stalled in a lane or at an application owner? | `peer_packet_queue_events_total`, `peer_packet_queue_depth`, `peer_packet_queue_peak_depth`, `peer_packet_queue_residence_seconds`, `peer_packet_owner_seconds` | Split application wait from service with a sample of about one in sixteen packet IDs. High-water depth retains a burst missed by a scrape. Check completion and reserve rejection during a stall. |
+| Is writer capacity delaying healthy traffic? | `peer_deferred_write_events_total`, `peer_deferred_write_seconds`, `peer_deferred_response_fallbacks_total`, `peer_deferred_relay_fallbacks_total`, `peer_deferred_write_usage`, `peer_deferred_write_oldest_milliseconds` | Job and charged byte usage describe local reservation. The scheduler refreshes oldest age while it runs. Confirm peer receipt with a separate receiver. |
+| Did transaction packets add new work? | `peer_transaction_packets_total`, `peer_transaction_members_total` | Use member outcomes for new admissions, already known members, rejects and unfinished batches. A packet can carry multiple members. |
+
+New histograms publish a label combination after its first observation.
+Packet queue counters publish a combination after its first event. Missing
+series before that point indicate no observation. Use the existing process
+and collector metrics to distinguish a quiet node from missing telemetry.
+
+The performance schema has a tested maximum of 1,800 series per process,
+including histogram buckets, sums and counts. Duration histograms use the
+standard eight finite duration bounds. Value histograms for member counts
+use bounds of 1, 2, 4, 8, 16, 32, 128 and 1,024.

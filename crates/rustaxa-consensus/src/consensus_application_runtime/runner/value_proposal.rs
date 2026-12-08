@@ -1,6 +1,7 @@
 //! Selects and publishes native PBFT proposal votes.
 
 use super::*;
+use rustaxa_types::validator_signals::consensus::PreparationOutcome;
 
 mod prepare;
 
@@ -83,6 +84,11 @@ impl ConsensusApplicationRuntime {
                     )?;
                 }
                 if !current {
+                    for candidate in &candidates {
+                        if let Some(proof) = &candidate.execution {
+                            proof.observe_revalidation(PreparationOutcome::Unavailable);
+                        }
+                    }
                     drop(operation);
                     session.discard()?;
                     return Ok(RuntimeActionFlow::Restart);
@@ -141,9 +147,19 @@ impl ConsensusApplicationRuntime {
                     block_rlp,
                     vote: generated,
                     task,
-                    ..
+                    execution: checked,
                 } in selected_candidates
                 {
+                    if production {
+                        use rustaxa_types::validator_signals::{Event, record};
+                        record(|| {
+                            Event::new("pbft", "local_proposal_selected")
+                                .number("period", task.period)
+                                .number("round", task.round)
+                                .number("step", task.step)
+                                .digest("candidate", task.block_hash.0)
+                        });
+                    }
                     if publish_selected_block {
                         {
                             let block_rlp = block_rlp.clone();
@@ -170,6 +186,11 @@ impl ConsensusApplicationRuntime {
                         "CONSENSUS_PROPOSAL_VOTE_ADMISSION_NOT_PUBLISHED: {}",
                         admission.transaction.persistence_error_code
                     );
+                    if admission.validation.accepted
+                        && let Some(proof) = &checked
+                    {
+                        proof.observe_revalidation(PreparationOutcome::Applied);
+                    }
                     if let Some(effect) = admission.slashing_transaction_effect.as_ref() {
                         self.composition
                             .require_execution_plan("split slashing signing and submission")?;

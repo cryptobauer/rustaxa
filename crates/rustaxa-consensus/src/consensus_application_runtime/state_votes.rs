@@ -1,6 +1,13 @@
-//! Prepares, signs, and publishes bound state votes and proposal egress.
+//! Prepares, signs, and publishes bound state votes.
+
+mod egress;
 
 use super::*;
+use crate::consensus_state_actions::{compose_observed_bound_state_vote, observe_cert_stage};
+use rustaxa_types::validator_signals::consensus::{
+    CERT_DECISIONS, CertStageInFlight, PreparationOutcome,
+};
+use rustaxa_types::validator_signals::{Event, record};
 
 #[allow(
     clippy::large_enum_variant,
@@ -77,7 +84,12 @@ impl ConsensusApplicationRuntime {
             );
             (
                 manager,
-                compose_bound_state_vote(pbft, services.final_chain, services.dag, request)?,
+                compose_observed_bound_state_vote(
+                    pbft,
+                    services.final_chain,
+                    services.dag,
+                    request,
+                )?,
             )
         };
         let flags = Some((batch.go_finish_state, batch.loop_back_finish_state));
@@ -182,6 +194,30 @@ impl ConsensusApplicationRuntime {
                 && task.step == manager.step,
             "PRODUCTION_BOUND_VOTE_TASK_MISMATCH"
         );
+        let cert = task.vote_type == PbftVoteType::Cert;
+        if cert {
+            observe_cert_stage(
+                2,
+                "cert_task",
+                task.period,
+                task.round,
+                task.step,
+                task.block_hash,
+            );
+        }
+        let in_flight = cert.then(|| CertStageInFlight::start(0, task.period));
+        let deferred = || {
+            if cert {
+                CERT_DECISIONS.increment(3);
+                record(|| {
+                    Event::new("pbft", "cert_task_deferred")
+                        .number("period", task.period)
+                        .number("round", task.round)
+                        .number("step", task.step)
+                        .digest("candidate", task.block_hash.0)
+                });
+            }
+        };
         let proof = if null {
             ensure!(
                 task.proposed_block_rlp.is_empty(),
@@ -199,11 +235,20 @@ impl ConsensusApplicationRuntime {
             match execution
                 .check_proposal_transactions(&task.proposed_block_rlp, action_generation)?
             {
-                None => return Ok(None),
-                Some(ProposalExecutionCheck::Invalid) => return Ok(Some(action_generation)),
+                None => {
+                    deferred();
+                    return Ok(None);
+                }
+                Some(ProposalExecutionCheck::Invalid) => {
+                    if cert {
+                        CERT_DECISIONS.increment(2);
+                    }
+                    return Ok(Some(action_generation));
+                }
                 Some(ProposalExecutionCheck::Unavailable(_))
                     if final_chain.uses_imported_concrete_state() =>
                 {
+                    deferred();
                     return Ok(Some(action_generation));
                 }
                 Some(ProposalExecutionCheck::Unavailable(reason)) => {
@@ -241,6 +286,10 @@ impl ConsensusApplicationRuntime {
         let (signed, conflicted) = {
             let operation = self.composition.callback()?;
             if pbft.manager_snapshot() != *manager || !current(&operation, false)? {
+                if let Some(proof) = &proof {
+                    proof.observe_revalidation(PreparationOutcome::Unavailable);
+                }
+                deferred();
                 return Ok(None);
             }
             let configured_voters: std::collections::HashSet<_> = self
@@ -331,9 +380,14 @@ impl ConsensusApplicationRuntime {
         let egress = {
             let operation = self.composition.mutation()?;
             if pbft.manager_snapshot() != *manager || !current(&operation, true)? {
+                if let Some(proof) = &proof {
+                    proof.observe_revalidation(PreparationOutcome::Unavailable);
+                }
+                deferred();
                 return Ok(None);
             }
             let mut egress = Vec::new();
+            let mut cert_admitted = false;
             for vote in signed {
                 use crate::pbft_service::VoteHandoffSource;
                 let (vote_rlp, source) = match vote {
@@ -353,6 +407,12 @@ impl ConsensusApplicationRuntime {
                         if !admission.validation.accepted {
                             continue;
                         }
+                        cert_admitted |= cert
+                            && admission
+                                .transaction
+                                .outcome
+                                .add_outcome
+                                .is_some_and(|add| add.inserted);
                         (vote.vote_rlp, VoteHandoffSource::New)
                     }
                 };
@@ -366,8 +426,25 @@ impl ConsensusApplicationRuntime {
                     Some(source),
                 ));
             }
+            if !egress.is_empty()
+                && let Some(proof) = &proof
+            {
+                proof.observe_revalidation(PreparationOutcome::Applied);
+            }
+            if cert_admitted {
+                CERT_DECISIONS.increment(4);
+                observe_cert_stage(
+                    3,
+                    "local_admission",
+                    task.period,
+                    task.round,
+                    task.step,
+                    task.block_hash,
+                );
+            }
             operation.bind_admitted_vote_egress(egress)?
         };
+        drop(in_flight);
         let sent = self.send_proposal_egress(egress, pbft, transport, false)?;
         let current_generation = match sent {
             OwnedVoteTransport::Completed(generation) => generation,
@@ -382,81 +459,5 @@ impl ConsensusApplicationRuntime {
         }
         pbft.commit_state_vote_task(task)?;
         Ok(operation.generation())
-    }
-
-    pub(super) fn send_persisted_proposal<T: ConsensusTransportPort>(
-        &self,
-        generation: u64,
-        packets: Vec<ProposalEgressPacket>,
-        pbft: &PbftService,
-        transport: &T,
-        require_delivery: bool,
-    ) -> Result<OwnedVoteTransport> {
-        self.send_proposal_egress(
-            ProposalEgressBatch::from_generation(generation, packets),
-            pbft,
-            transport,
-            require_delivery,
-        )
-    }
-
-    pub(super) fn send_proposal_egress<T: ConsensusTransportPort>(
-        &self,
-        mut batch: ProposalEgressBatch,
-        pbft: &PbftService,
-        transport: &T,
-        require_delivery: bool,
-    ) -> Result<OwnedVoteTransport> {
-        let ApplicationComposition::Production(source) = &self.composition else {
-            bail!("PRODUCTION_PROPOSAL_OWNER_MISSING");
-        };
-        let mut generation = batch.generation();
-        loop {
-            let (packet, lease) = match batch.next(source, generation)? {
-                NextProposalEgress::Exhausted => {
-                    return Ok(OwnedVoteTransport::Completed(generation));
-                }
-                NextProposalEgress::Stale => return Ok(OwnedVoteTransport::Stale),
-                NextProposalEgress::Send(packet, lease) => (packet, lease),
-            };
-            let request_id = packet.effect_id();
-            let is_rewards = matches!(packet, ProposalEgressPacket::VoteBundle(_));
-            let report = packet.send(transport, pbft);
-            let completion = lease.finish()?;
-            if let Some(token) = completion.pending {
-                let _operation = self.composition.mutation()?;
-                pbft.network_service().cancel_egress(token)?;
-            }
-            if let Some(lane) = completion.abandoned_lane {
-                let _operation = self.composition.mutation()?;
-                pbft.network_service()
-                    .cancel_proposal_egress_effects(lane, request_id.sequence)?;
-            }
-            let report = report?;
-            self.validate_report_in_scope(request_id, report.effect_id)?;
-            if require_delivery && !report.succeeded {
-                return Ok(OwnedVoteTransport::Incomplete);
-            }
-            ensure!(
-                !is_rewards || report.succeeded,
-                "CONSENSUS_PROPOSAL_REWARD_GOSSIP_FAILED: {}",
-                report.error_code
-            );
-            if !completion.complete {
-                if !completion.started
-                    && !report.succeeded
-                    && report.error_code == "TRANSPORT_UNAVAILABLE"
-                {
-                    let operation = self.composition.callback()?;
-                    if operation.generation() != Some(generation) {
-                        return Ok(OwnedVoteTransport::Stale);
-                    }
-                    continue;
-                }
-                ensure!(!report.succeeded, "PRODUCTION_PROPOSAL_EGRESS_INCOMPLETE");
-                return Ok(OwnedVoteTransport::Incomplete);
-            }
-            generation = completion.generation;
-        }
     }
 }

@@ -1,8 +1,9 @@
 //! Dispatches ready session packets to native owners.
 
 use super::*;
-use rustaxa_network::telemetry::{PacketObjectReference, PacketOutcome};
+use rustaxa_network::telemetry::{PacketObjectReference, PacketOutcome, packet_class};
 use rustaxa_storage::StorageCoordinationError;
+use rustaxa_types::validator_signals::network::{sample_packet, with_packet_dispatch};
 
 impl Worker {
     pub(super) fn open(&mut self, peer: PeerRef, info: SessionInfo) -> Result<()> {
@@ -20,7 +21,7 @@ impl Worker {
             self.socket.disconnect(&peer, USER_REASON);
             return Err(error);
         }
-        self.peers.insert(
+        let replaced = self.peers.insert(
             peer.node,
             PeerState {
                 session: peer,
@@ -38,6 +39,10 @@ impl Worker {
                 dag: super::dag::PeerDagState::new(info.peer_supports_period_dag_repair),
             },
         );
+        if let Some(state) = replaced {
+            state.dag.observe_disconnected();
+            self.update_dag_repair_age();
+        }
         Ok(())
     }
 
@@ -72,10 +77,21 @@ impl Worker {
         Ok(())
     }
 
-    pub(super) fn dispatch(&mut self, mut packet: NetworkEvent) -> Result<()> {
+    pub(super) fn dispatch(&mut self, packet: NetworkEvent) -> Result<()> {
+        let id = packet.source().packet_id;
+        if sample_packet(id) {
+            let class = packet_class(packet.source().packet_type);
+            with_packet_dispatch(class, id, || self.dispatch_packet(packet))
+        } else {
+            self.dispatch_packet(packet)
+        }
+    }
+
+    fn dispatch_packet(&mut self, mut packet: NetworkEvent) -> Result<()> {
         let source = packet.source().clone();
         let kind = source.packet_type;
         self.packet_observation.capture = packet.take_capture();
+        self.packet_observation.signal = packet.take_dispatch_signal();
         self.packet_observation.source = self
             .observers
             .packets

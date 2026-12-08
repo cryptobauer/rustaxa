@@ -1,5 +1,7 @@
 //! JSON-RPC HTTP adapter over the shared native dispatcher.
 
+pub(crate) mod signals;
+
 use crate::http::{self, Listener};
 use crate::metrics::{Connection, Metrics};
 use crate::rpc::Dispatcher;
@@ -33,18 +35,23 @@ pub(crate) fn bind(
                 )
                 .header("Connection", "close");
             let mut protocol = None;
+            let mut reply_signal = None;
             let body = match *request.method() {
                 Method::POST => {
                     response = response.header("Content-Type", "application/json");
                     // The dispatcher returns the parse-error response for invalid JSON.
                     let input = std::str::from_utf8(request.body()).unwrap_or_default();
-                    if request.extensions().get::<http::ObserveRequest>().is_some() {
-                        let (reply, result) = dispatcher.dispatch_observed(input);
-                        protocol = Some(result);
-                        Bytes::from(reply)
-                    } else {
-                        Bytes::from(dispatcher.dispatch(input))
-                    }
+                    let (reply, result, signal) = dispatcher.dispatch_http(
+                        input,
+                        request
+                            .extensions()
+                            .get::<signals::RequestContext>()
+                            .copied(),
+                        request.extensions().get::<http::ObserveRequest>().is_some(),
+                    );
+                    protocol = result;
+                    reply_signal = signal;
+                    Bytes::from(reply)
                 }
                 Method::OPTIONS => {
                     response = response
@@ -66,6 +73,9 @@ pub(crate) fn bind(
                 .expect("static JSON-RPC response headers");
             if let Some(protocol) = protocol {
                 response.extensions_mut().insert(protocol);
+            }
+            if let Some(reply_signal) = reply_signal {
+                response.extensions_mut().insert(reply_signal);
             }
             std::future::ready(response)
         },

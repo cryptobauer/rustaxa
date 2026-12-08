@@ -1,6 +1,9 @@
 //! Routes network operations through the production application owner.
 
 use super::*;
+use rustaxa_types::validator_signals::network::OwnerTiming;
+
+mod transaction_packets;
 
 impl BoundConsensusApplication {
     /// Returns pending and outstanding native effects for the socket benchmark.
@@ -114,7 +117,9 @@ impl BoundConsensusApplication {
         &self,
         request: NetworkStatusPacketRequest<'_>,
     ) -> Result<NetworkStatusPacketReport> {
+        let mut timing = OwnerTiming::start();
         let _action = self.source.mutation()?;
+        OwnerTiming::acquired(&mut timing);
         self.core.network_api.ingest_status_packet(request)
     }
     #[doc(hidden)]
@@ -162,7 +167,9 @@ impl BoundConsensusApplication {
         slashing_submitters: &[SlashingSubmitterIdentity],
         observe: Option<&mut dyn FnMut(u64, [u8; 32])>,
     ) -> Result<NetworkVotePacketReport> {
+        let mut timing = OwnerTiming::start();
         let _action = self.source.mutation()?;
+        OwnerTiming::acquired(&mut timing);
         let live = self.core.pbft.manager_snapshot();
         (
             request.current_period,
@@ -192,7 +199,9 @@ impl BoundConsensusApplication {
         slashing_submitters: &[SlashingSubmitterIdentity],
         observe: Option<&mut dyn FnMut(u64, [u8; 32])>,
     ) -> Result<NetworkVotePacketReport> {
+        let mut timing = OwnerTiming::start();
         let _action = self.source.mutation()?;
+        OwnerTiming::acquired(&mut timing);
         let live = self.core.pbft.manager_snapshot();
         (
             request.current_period,
@@ -209,7 +218,9 @@ impl BoundConsensusApplication {
         &self,
         request: NetworkConsensusPacketRequest<impl AsRef<[u8]>>,
     ) -> Result<NetworkVotePacketReport> {
+        let mut timing = OwnerTiming::start();
         let _action = self.source.mutation()?;
+        OwnerTiming::acquired(&mut timing);
         self.core.network_api.ingest_pillar_vote_packet(request)
     }
     /// Admits a pillar vote bundle under the application mutation guard.
@@ -218,7 +229,9 @@ impl BoundConsensusApplication {
         &self,
         request: NetworkConsensusPacketRequest<impl AsRef<[u8]>>,
     ) -> Result<NetworkVotePacketReport> {
+        let mut timing = OwnerTiming::start();
         let _action = self.source.mutation()?;
+        OwnerTiming::acquired(&mut timing);
         self.core
             .network_api
             .ingest_pillar_votes_bundle_packet(request)
@@ -230,7 +243,9 @@ impl BoundConsensusApplication {
         &self,
         request: NetworkPbftNextVotesBundlePacketRequest<'_>,
     ) -> Result<NetworkIngressDecision> {
+        let mut timing = OwnerTiming::start();
         let _action = self.source.mutation()?;
+        OwnerTiming::acquired(&mut timing);
         self.core
             .network_api
             .ingest_pbft_next_votes_bundle_request(request)
@@ -242,7 +257,9 @@ impl BoundConsensusApplication {
         &self,
         request: NetworkGetPillarVotesBundlePacketRequest<impl AsRef<[u8]>>,
     ) -> Result<NetworkIngressDecision> {
+        let mut timing = OwnerTiming::start();
         let _action = self.source.mutation()?;
+        OwnerTiming::acquired(&mut timing);
         self.core
             .network_api
             .ingest_pillar_votes_bundle_request(request)
@@ -254,7 +271,9 @@ impl BoundConsensusApplication {
         &self,
         request: NetworkGetPbftSyncRequest<impl AsRef<[u8]>>,
     ) -> Result<NetworkIngressDecision> {
+        let mut timing = OwnerTiming::start();
         let _action = self.source.mutation()?;
+        OwnerTiming::acquired(&mut timing);
         self.core.network_api.ingest_get_pbft_sync_request(request)
     }
     /// Stages synthetic period data on a fresh database for the authenticated socket benchmark.
@@ -286,7 +305,9 @@ impl BoundConsensusApplication {
         source_payload_id: u64,
         observe: Option<&mut dyn FnMut(u64, [u8; 32])>,
     ) -> Result<NetworkIngressDecision> {
+        let mut timing = OwnerTiming::start();
         let _action = self.source.mutation()?;
+        OwnerTiming::acquired(&mut timing);
         self.core.network_api.ingest_pbft_blocks_bundle_observed(
             packet_rlp,
             source_payload_id,
@@ -300,7 +321,9 @@ impl BoundConsensusApplication {
         request_rlp: &[u8],
         throttled_period: Option<u64>,
     ) -> Result<NetworkIngressDecision> {
+        let mut timing = OwnerTiming::start();
         let _action = self.source.mutation()?;
+        OwnerTiming::acquired(&mut timing);
         if let Some(period) = throttled_period {
             let local = self.core.pbft.application_status_snapshot()?;
             context.request_allowed &= local.finalized_chain_size > period;
@@ -308,50 +331,6 @@ impl BoundConsensusApplication {
         self.core
             .network_api
             .ingest_get_dag_sync_request(context, request_rlp)
-    }
-    #[doc(hidden)]
-    pub fn network_ingest_transaction_packet(
-        &self,
-        context: NetworkTransactionPacketContext,
-        packet_rlp: &[u8],
-    ) -> Result<NetworkTransactionPacketReport> {
-        let mut accounts = TransactionPacketAccounts::new(&self.source)?;
-        self.core
-            .network_api
-            .ingest_transaction_packet_with_accounts(context, packet_rlp, &mut accounts)
-    }
-
-    #[cfg(feature = "production_integration_test")]
-    #[doc(hidden)]
-    pub fn integration_ingest_transaction_packet_observed(
-        &self,
-        context: NetworkTransactionPacketContext,
-        packet_rlp: &[u8],
-        member_admitted: impl FnMut(),
-    ) -> Result<NetworkTransactionPacketReport> {
-        let mut accounts = TransactionPacketAccounts::new(&self.source)?;
-        self.core.network_api.ingest_transaction_packet_observed(
-            context,
-            packet_rlp,
-            &mut accounts,
-            member_admitted,
-        )
-    }
-    /// Identifies the cache set for a signed fixture before the benchmark starts.
-    #[cfg(feature = "packet_pipeline_bench")]
-    pub fn transaction_verification_cache_set(&self, bytes: &[u8]) -> usize {
-        self.core
-            .ingress
-            .transaction_verification_cache
-            .set_index(bytes)
-    }
-
-    /// Returns a benchmark snapshot of this application's signed transaction cache.
-    #[cfg(feature = "packet_pipeline_bench")]
-    pub fn transaction_verification_cache_stats(
-        &self,
-    ) -> crate::consensus_application::TransactionVerificationCacheStats {
-        self.core.ingress.transaction_verification_cache.stats()
     }
     #[doc(hidden)]
     pub fn network_ingest_dag_block_packet<E: ConsensusExecutionPort>(
@@ -370,7 +349,9 @@ impl BoundConsensusApplication {
         execution: &E,
         mut trace: Option<&mut dyn DagIngressTrace>,
     ) -> Result<NetworkDagBlockIngressReport> {
+        let mut timing = OwnerTiming::start();
         let _action = self.source.mutation()?;
+        OwnerTiming::acquired(&mut timing);
         self.core
             .network_api
             .ingest_dag_block_packet_observed(context, packet_rlp, execution, &mut trace)
@@ -392,7 +373,9 @@ impl BoundConsensusApplication {
         execution: &E,
         mut trace: Option<&mut dyn DagIngressTrace>,
     ) -> Result<NetworkDagSyncIngressReport> {
+        let mut timing = OwnerTiming::start();
         let _action = self.source.mutation()?;
+        OwnerTiming::acquired(&mut timing);
         let period = self.core.final_chain.last_block_number_typed()?;
         self.core.network_api.ingest_dag_sync_packet_observed(
             context,
@@ -401,21 +384,6 @@ impl BoundConsensusApplication {
             Some(period.as_u64()),
             &mut trace,
         )
-    }
-    #[doc(hidden)]
-    pub fn network_transaction_gas_price_bid(&self) -> Result<[u8; 32]> {
-        let _action = self.source.mutation()?;
-        self.core.network_api.transaction_gas_price_bid()
-    }
-    #[doc(hidden)]
-    pub fn network_submit_transaction_from_native_state(
-        &self,
-        transaction_rlp: Vec<u8>,
-    ) -> Result<PublicTransactionSubmissionReport> {
-        let _action = self.source.mutation()?;
-        self.core
-            .network_api
-            .submit_transaction_from_native_state(transaction_rlp)
     }
     #[doc(hidden)]
     pub fn network_prepare_egress(

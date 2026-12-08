@@ -345,3 +345,19 @@ fn round_snapshot_omits_unknown_thresholds_and_clears_after_read_error() {
     assert!(!current.contains("rustaxa_pbft_quorum_marker"));
     assert!(!current.contains("phase=\"finish_polling\""));
 }
+
+#[test]
+fn signal_capture_requires_local_access_and_explicit_enablement() {
+    let registry = Arc::new(Metrics::default());
+    let request = Request::builder()
+        .uri("/diagnostics/validator-signals")
+        .body(Bytes::new())
+        .unwrap();
+    assert_eq!(scrape(Arc::clone(&registry), &request, true).status(), 404);
+
+    rustaxa_types::validator_signals::configure_capture();
+    assert_eq!(scrape(Arc::clone(&registry), &request, false).status(), 404);
+    let local = scrape(registry, &request, true);
+    assert_eq!(local.status(), 200);
+    assert_eq!(local.headers()["Cache-Control"], "no-store");
+}

@@ -1,6 +1,8 @@
 //! Dispatches scheduled certificate publication and synced PBFT period processing.
 
 use super::*;
+use crate::consensus_state_actions::observe_cert_stage;
+use rustaxa_types::validator_signals::consensus::CertStageInFlight;
 
 /// Limits repeat requests for the same anchor while normal PBFT actions continue.
 #[derive(Default)]
@@ -112,6 +114,15 @@ impl ConsensusApplicationRuntime {
                             .context("PRODUCTION_CERTIFICATE_SCOPE_REQUIRED")?;
                         session.discard()?;
                         drop(action_scope.take());
+                        observe_cert_stage(
+                            4,
+                            "certificate_selected",
+                            live.period,
+                            live.round,
+                            live.step,
+                            certified.block_hash,
+                        );
+                        let publication = CertStageInFlight::start(1, live.period);
                         let result = evm.publish_scheduled_certificate(ScheduledCertificate {
                             period: live.period,
                             round: live.round,
@@ -119,6 +130,7 @@ impl ConsensusApplicationRuntime {
                             votes: &certified.votes,
                             owner_generation,
                         });
+                        drop(publication);
                         let published = match result {
                             Ok(value) => value,
                             Err(error) if error.is::<ScheduledCertificateRejected>() => {
@@ -129,6 +141,14 @@ impl ConsensusApplicationRuntime {
                             Err(error) => return Err(error),
                         };
                         if published {
+                            observe_cert_stage(
+                                5,
+                                "published",
+                                live.period,
+                                live.round,
+                                live.step,
+                                certified.block_hash,
+                            );
                             self.observe_production_publication(
                                 generation,
                                 live.period,

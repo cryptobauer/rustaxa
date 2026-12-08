@@ -9,7 +9,7 @@ use rustaxa_types::{FinalChainCallOutcome, FinalChainCallRequest};
 use serde_json::Value;
 
 use super::account::parameters::{block_argument, block_number, json_string};
-use super::{Dispatcher, Error, ParameterType};
+use super::{Dispatcher, Error, Method, ParameterType};
 use parameters::transaction_request;
 
 impl Dispatcher {
@@ -76,16 +76,20 @@ impl Dispatcher {
         application: ProductionApplication,
         observe: impl Fn([u8; 32]) + Send + Sync + 'static,
     ) {
-        self.register_method(
-            "eth_sendRawTransaction",
-            &[ParameterType::String],
-            move |args| {
-                let hash = submission::submit_raw_transaction(
-                    &application,
-                    args[0].as_str().unwrap(),
-                    &observe,
-                )?;
-                Ok(Value::String(hash))
+        self.methods.insert(
+            crate::rpc_http::signals::SUBMIT,
+            Method {
+                parameters: &[ParameterType::String],
+                optional_parameters: false,
+                handler: Box::new(move |args, decision| {
+                    let hash = submission::submit_raw_transaction(
+                        &application,
+                        args[0].as_str().unwrap(),
+                        &observe,
+                        decision,
+                    )?;
+                    Ok(Value::String(hash))
+                }),
             },
         );
     }

@@ -10,12 +10,14 @@ use crate::rewards_stats::{
 };
 use rustaxa_storage::ConcreteTransitionBuilder;
 use rustaxa_types::codec::rlp::{dag::DagBlockRlp, pbft::SignedPbftBlockRlp};
+use rustaxa_types::validator_signals::consensus::{PreparationOutcome, PreparationSample};
 use rustaxa_types::{DagBlock, PbftBlockMetadata};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use tiny_keccak::{Hasher, Keccak};
 
 mod certificate;
 mod prepare;
+mod proposal_revalidation;
 
 pub(super) use certificate::{qualify_certificate_from_chain, retained_certificate_context};
 
@@ -76,6 +78,24 @@ pub struct CheckedProposalExecution {
     issuer: Arc<()>,
     execution: ValidatedPbftExecution,
     sources: Box<ProposalExecutionSources>,
+    sample: Option<PreparationSample>,
+    sample_completed: AtomicBool,
+}
+
+impl CheckedProposalExecution {
+    pub(crate) fn observe_revalidation(&self, outcome: PreparationOutcome) {
+        if let Some(sample) = &self.sample
+            && !self.sample_completed.swap(true, Ordering::Relaxed)
+        {
+            sample.finish_proposal(outcome);
+        }
+    }
+}
+
+impl Drop for CheckedProposalExecution {
+    fn drop(&mut self) {
+        self.observe_revalidation(PreparationOutcome::Ready);
+    }
 }
 
 struct ProposalExecutionSources {
@@ -89,96 +109,24 @@ pub enum ProposalExecutionCheck {
     Unavailable(PbftExecutionUnavailable),
 }
 
-impl ApplicationScopeSource {
-    pub(crate) fn check_proposal_vote(
-        &self,
-        proof: &CheckedProposalExecution,
-        scope: &ApplicationOperationScope<'_>,
-        block_rlp: &[u8],
-        period: u64,
-        admission: bool,
-        services: &crate::consensus_application_runtime::ConsensusRuntimeServices<'_>,
-    ) -> Result<bool> {
-        let request = proof.execution.request();
-        let facts = request.context().facts();
-        ensure!(
-            Arc::ptr_eq(&self.identity, &proof.issuer)
-                && self.schedule == facts.schedule
-                && facts.period.as_u64() == period
-                && request.snapshot().block_rlp() == block_rlp,
-            "PRODUCTION_PROPOSAL_VOTE_BINDING_MISMATCH"
-        );
-        let expected_generation = match scope {
-            ApplicationOperationScope::Read(action)
-                if !admission && std::ptr::eq(action.source, self) && action.guard.is_current() =>
-            {
-                Some(facts.owner_generation)
-            }
-            ApplicationOperationScope::Mutation(source, _)
-                if admission && std::ptr::eq(*source, self) =>
-            {
-                facts.owner_generation.checked_add(1)
-            }
-            _ => return Ok(false),
-        };
-        if scope.generation() == expected_generation {
-            return Ok(true);
-        }
-
-        // A write can advance the storage generation without changing execution inputs.
-        // Compare the exact inputs under the current scope before signing or admitting.
-        let observation = match scope {
-            ApplicationOperationScope::Read(action) => {
-                self.concrete_state.observation(&action.guard)?
-            }
-            ApplicationOperationScope::Mutation(_, action) => {
-                self.concrete_state.observation_in_mutation(action)?
-            }
-            ApplicationOperationScope::Historical => unreachable!(),
-        };
-        if observation != proof.sources.observation
-            || read_committed_identity(&self.storage)? != facts.prior
-            || !matches!(
-                services.dag.snapshot_pbft_execution_inputs(block_rlp, limits())?,
-                PbftInputCapture::Ready(inputs) if inputs == proof.sources.inputs
-            )
-        {
-            return Ok(false);
-        }
-        let metadata = PbftBlockMetadata::try_from(SignedPbftBlockRlp::new(block_rlp))?;
-        let hashes: Vec<H256> = Rlp::new(block_rlp).at(6)?.as_list()?;
-        let selected = services
-            .pbft
-            .select_reward_vote_payloads(metadata.period, hashes)?;
-        if !selected.accepted
-            || !selected
-                .selected_records
-                .iter()
-                .map(|record| &record.vote_rlp)
-                .eq(request.snapshot().reward_votes())
-        {
-            return Ok(false);
-        }
-        Ok(matches!(
-            services.final_chain.capture_native_predecessor(
-                facts.period,
-                NativePredecessorLimits { max_retained_source_bytes: NATIVE_SOURCE_LIMIT },
-            )?,
-            NativePredecessorCapture::Ready(native)
-                if native.source_digest() == facts.native_prior_digest
-        ))
-    }
-}
-
 /// Checked input evidence. It grants no voting or publication authority.
 pub struct VerifiedCertificateEvidence {
     pub(super) request: PbftExecutionRequest,
+    pub(super) pbft_gas_limit: u64,
     pub(super) encoded: Vec<u8>,
     pub(super) issuer: Arc<()>,
     pub(super) scheduler_selected: bool,
     pub(super) synced: Option<ScheduledSyncedCertificate>,
 }
 impl VerifiedCertificateEvidence {
+    pub fn request(&self) -> &PbftExecutionRequest {
+        &self.request
+    }
+
+    pub fn pbft_gas_limit(&self) -> u64 {
+        self.pbft_gas_limit
+    }
+
     pub fn request_digest(&self) -> [u8; 32] {
         self.request.digest()
     }
@@ -281,6 +229,10 @@ impl<'a> ApplicationTransitionContext<'a> {
             ..
         } = self;
         verified_certificate_context.map(|encoded| VerifiedCertificateEvidence {
+            pbft_gas_limit: application
+                .core
+                .pbft
+                .pbft_gas_limit_for_period(request.snapshot().link().period),
             request,
             encoded,
             issuer: Arc::clone(&application.source.identity),

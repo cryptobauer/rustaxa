@@ -12,6 +12,9 @@ use std::{
     time::Instant,
 };
 
+mod dispatch;
+pub use dispatch::{PacketDispatch, packet_class};
+
 use crate::{events::PacketSource, packet::PacketType};
 
 const LANES: [u32; 2] = [5, 6];

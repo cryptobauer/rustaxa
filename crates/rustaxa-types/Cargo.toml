@@ -16,5 +16,8 @@ secp256k1 = { workspace = true, features = ["global-context", "recovery"] }
 num-bigint.workspace = true
 tiny-keccak.workspace = true
 
+[target.'cfg(target_os = "linux")'.dependencies]
+libc.workspace = true
+
 [dev-dependencies]
 proptest = "1.12"

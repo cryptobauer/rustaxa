@@ -96,6 +96,15 @@ pub(super) fn run_batch(
     let planned_release = paced_start + READ_PAUSE;
     let release = if slow { planned_release } else { read_gate };
 
+    // The smoke test checks one packet per offer even on a slow debug build.
+    // The release measurement keeps every offer on its independent clock.
+    let (gossip_seen, wait_for_gossip) = if work.sweep.is_some() && work.groups.len() == 1 {
+        let (send, receive) = mpsc::channel();
+        (Some(send), Some(receive))
+    } else {
+        (None, None)
+    };
+
     let (sync_reads, sink_reads, offers) = thread::scope(|scope| -> Result<_> {
         let readers = sync
             .iter_mut()
@@ -130,7 +139,10 @@ pub(super) fn run_batch(
         let sinks = sinks
             .iter_mut()
             .map(|sink| {
-                scope.spawn(move || Ok::<_, anyhow::Error>((sink.id, read_healthy(sink, batch)?)))
+                let seen = gossip_seen.clone();
+                scope.spawn(move || {
+                    Ok::<_, anyhow::Error>((sink.id, read_healthy(sink, batch, seen.as_ref())?))
+                })
             })
             .collect::<Vec<_>>();
         let producer = scope.spawn(move || -> Result<_> {
@@ -143,6 +155,7 @@ pub(super) fn run_batch(
                 post_release_lead,
                 paced_start,
                 planned_release,
+                wait_for_gossip.as_ref(),
             )
         });
         let offers = producer.join().expect("Producer thread")?;
@@ -278,6 +291,7 @@ fn offer_batch(
     post_release_lead: Option<Duration>,
     start: Instant,
     release: Instant,
+    wait_for_gossip: Option<&mpsc::Receiver<()>>,
 ) -> Result<BatchOffers> {
     let mut offers = BatchOffers {
         transactions: Vec::new(),
@@ -292,6 +306,15 @@ fn offer_batch(
         source.send_transactions(&batch.transactions[0].packet)?;
     }
     for (index, vote) in batch.votes.iter().enumerate() {
+        if index != 0
+            && let Some(receipts) = wait_for_gossip
+        {
+            for _ in 0..SINKS {
+                receipts
+                    .recv_timeout(WAIT)
+                    .context("Waiting for prior smoke gossip receipt")?;
+            }
+        }
         let plan = if let Some(lead) = post_release_lead.filter(|_| index > 0) {
             release + lead + POST_RELEASE_INTERVAL * u32::try_from(index - 1)?
         } else {
@@ -320,7 +343,11 @@ struct HealthyRead {
     receipt: Instant,
 }
 
-fn read_healthy(sink: &mut Endpoint, group: &Batch) -> Result<Vec<HealthyRead>> {
+fn read_healthy(
+    sink: &mut Endpoint,
+    group: &Batch,
+    gossip_seen: Option<&mpsc::Sender<()>>,
+) -> Result<Vec<HealthyRead>> {
     let mut votes = 0;
     let mut gossip = 0;
     let count = group.votes.len() + group.transactions.len();
@@ -343,8 +370,18 @@ fn read_healthy(sink: &mut Endpoint, group: &Batch) -> Result<Vec<HealthyRead>> 
                 .context("Unexpected gossip receipt")?;
             ensure!(
                 bytes.as_ref() == expected.packet,
-                "Gossip bytes or order differ"
+                "Gossip bytes or order differ for member {gossip}: expected {} bytes, received {} bytes, decoded members {:?}",
+                expected.packet.len(),
+                bytes.len(),
+                Rlp::new(&bytes)
+                    .at(0)
+                    .and_then(|members| members.item_count()),
             );
+            if gossip + 1 < group.transactions.len()
+                && let Some(seen) = gossip_seen
+            {
+                seen.send(()).context("Smoke producer stopped")?;
+            }
             gossip += 1;
             gossip - 1
         };

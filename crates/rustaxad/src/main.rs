@@ -96,6 +96,9 @@ fn run_node(
     signals: &process::StopSignals,
     version: &serde_json::Value,
 ) -> Result<ExitCode> {
+    rustaxa_types::validator_signals::configure_from_environment(
+        !startup.host_settings().network.prometheus.is_empty(),
+    );
     let reload = startup.take_logging_reload()?;
     let mut log = logging::Logging::start(&startup.host_settings().logging, reload)?;
     let result = run_logged_node(&mut startup, signals, version, &log);

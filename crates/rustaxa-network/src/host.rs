@@ -134,6 +134,7 @@ pub struct SocketHost {
     pending: Vec<Pending>,
     active: HashMap<NodeId, Active>,
     idle_sync_writers: Vec<deferred_writer::WriterWorker>,
+    deferred_writer_usage: deferred_writer::WriterUsage,
     lifecycle: VecDeque<HostEvent>,
     wake: SyncSender<()>,
     wakeups: Receiver<()>,
@@ -224,6 +225,7 @@ impl SocketHost {
         allow_proposals: bool,
         can_dispatch: impl Fn(&PacketSource) -> bool,
     ) -> Result<Option<HostEvent>> {
+        self.refresh_deferred_write_age();
         if self.lifecycle.is_empty() {
             self.reap_sessions();
             self.accept_connections()?;
@@ -526,10 +528,9 @@ impl Drop for SocketHost {
             }
         }
         self.idle_sync_writers.clear();
-        #[cfg(feature = "packet_pipeline_bench")]
-        if self.is_benchmark() {
-            self.packets.clear();
-        }
+        self.deferred_writer_usage = Default::default();
+        self.observe_deferred_writes();
+        self.packets.clear();
         if let Some(collector) = &self.packet_collector {
             for priority in 0..3 {
                 collector.set_depth(priority, 0);

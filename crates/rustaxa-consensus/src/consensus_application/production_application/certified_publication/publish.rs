@@ -1,6 +1,8 @@
 //! Rechecks certified inputs and publishes paired state through the production owner.
 
 use super::*;
+use rustaxa_storage::application_control::PublicationSignals;
+use rustaxa_types::validator_signals::rpc::PublicationPhase;
 
 impl BoundConsensusApplication {
     /// Consumes actual checked computation, rechecks its sources, and retires
@@ -30,10 +32,14 @@ impl BoundConsensusApplication {
     ) -> Result<ConcreteStateIdentity> {
         #[cfg(not(feature = "production_integration_test"))]
         ensure!(stop == 0, "PRODUCTION_TEST_STOP_UNAVAILABLE");
-        let action = self.source.read()?;
+        let mut signals = PublicationSignals::new();
+        let action = self.source.read_class(GateClass::Publication)?;
+        let facts = evidence.request.context().facts();
+        let period = facts.period.as_u64();
+        signals.bind(action.guard.mark_publication(period), period);
+        signals.start(PublicationPhase::Preparation);
         action.validate(self)?;
         authority.validate(self)?;
-        let facts = evidence.request.context().facts();
         let observation = self.source.concrete_state.observation(&action.guard)?;
         ensure!(
             Arc::ptr_eq(&evidence.issuer, &self.source.identity)
@@ -294,7 +300,7 @@ impl BoundConsensusApplication {
         let (identity, continuation, reset_generation) = self
             .source
             .concrete_state
-            .publish_certified_state_retaining_scope(action.guard, prepared, stop)?;
+            .publish_certified_state_retaining_scope(action.guard, prepared, stop, &mut signals)?;
         live_cache.install(&plan, &continuation)?;
         let committed = self.core.pbft.verified_votes().commit_reward_vote_cursor(
             crate::pbft_vote_runtime::RewardVoteCursorCommitRequest {
@@ -338,6 +344,7 @@ impl BoundConsensusApplication {
                 .active
                 .store(true, std::sync::atomic::Ordering::Release);
         }
+        signals.complete();
         Ok(identity)
     }
 

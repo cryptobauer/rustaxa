@@ -64,3 +64,64 @@ fn dashboard_reports_missing_historical_headers_as_unavailable() -> Result<()> {
     assert!(data["net_change_wei"].is_null());
     Ok(())
 }
+
+#[test]
+fn finalized_reads_report_reservation_conflict_then_recover_the_same_block() -> Result<()> {
+    use rustaxa_types::validator_signals::rpc::{GATE_WAIT, RECEIPT_READ};
+    let fixture = fixture()?;
+    let application = &fixture.application;
+    let head = application.query_final_chain_last_block_number()?;
+    let committed = application.query_final_chain_block_by_number(head)?;
+    assert!(committed.found);
+    let unavailable = [
+        GateClass::FinalizedHead,
+        GateClass::HistoricalBlock,
+        GateClass::Receipt,
+    ]
+    .map(|class| class as usize * 3 + 1);
+    let before = unavailable.map(|index| GATE_WAIT.count(index));
+    let receipt_errors = RECEIPT_READ.get(1);
+
+    let hold = fixture
+        .owner
+        .try_read_class(Duration::ZERO, GateClass::Publication)?;
+    let errors = [
+        application
+            .query_final_chain_last_block_number()
+            .unwrap_err(),
+        application
+            .query_final_chain_block_by_number(head)
+            .unwrap_err(),
+        application
+            .query_transaction_receipt_by_hash([0x73; 32])
+            .unwrap_err(),
+    ];
+    for error in errors {
+        assert_eq!(
+            error.downcast_ref::<rustaxa_storage::StorageCoordinationError>(),
+            Some(&rustaxa_storage::StorageCoordinationError::ReadUnavailable)
+        );
+    }
+    for (index, before) in unavailable.into_iter().zip(before) {
+        assert!(GATE_WAIT.count(index) > before);
+    }
+    assert!(RECEIPT_READ.get(1) > receipt_errors);
+
+    drop(hold);
+    assert_eq!(application.query_final_chain_last_block_number()?, head);
+    assert_eq!(
+        application.query_final_chain_block_by_number(head)?,
+        committed
+    );
+    assert!(
+        !application
+            .query_final_chain_block_by_number(head + 1)?
+            .found
+    );
+    assert!(
+        !application
+            .query_transaction_receipt_by_hash([0x73; 32])?
+            .found
+    );
+    Ok(())
+}

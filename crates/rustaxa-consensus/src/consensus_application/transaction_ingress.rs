@@ -10,6 +10,11 @@ use production_application::ApplicationScopeSource;
 use rustaxa_storage::application_control::{ApplicationAccountProofs, ApplicationMutationScope};
 use rustaxa_types::FinalChainBlockNumber;
 use rustaxa_types::concrete_state::ConcreteAccountRecord;
+use rustaxa_types::validator_signals::{
+    Event,
+    network::{PeerTransactionOutcome as MemberOutcome, transaction_batch},
+    record,
+};
 
 mod verification_cache;
 pub(super) use verification_cache::TransactionVerificationCache;
@@ -89,6 +94,7 @@ impl<'a> TransactionPacketAccounts<'a> {
             .as_ref()
             .is_some_and(|account| account.block == block && account.sender == sender)
         {
+            transaction_batch::state_lookup();
             let record = self
                 .source
                 .packet_account_record(block, sender, &mut self.proofs)?;
@@ -125,7 +131,14 @@ impl ConsensusIngressService {
         let _operation = self.composition.mutation()?;
         let envelope = LegacyTransactionEnvelope::decode_owned(transaction_rlp)
             .context("PUBLIC_TRANSACTION_DECODE_FAILED")?;
-        self.admit_packet_member_at_head(envelope, &mut None, None)
+        let (report, _) = self.admit_packet_member_at_head(envelope, &mut None, None)?;
+        if report.transaction_observed && report.transaction_hash.0[0] < 16 {
+            record(|| {
+                Event::new("dag", "transaction_admitted")
+                    .digest("transaction", report.transaction_hash.0)
+            });
+        }
+        Ok(report)
     }
 
     #[cfg(test)]
@@ -135,6 +148,7 @@ impl ConsensusIngressService {
         packet_head: &mut Option<u64>,
     ) -> Result<PublicTransactionSubmissionReport> {
         self.submit_packet_member(transaction_rlp, packet_head, None)
+            .map(|(report, _)| report)
     }
 
     /// Captures the first valid member's head and rejects later members if finalization advances.
@@ -143,7 +157,7 @@ impl ConsensusIngressService {
         transaction_rlp: impl AsRef<[u8]>,
         packet_head: &mut Option<u64>,
         accounts: Option<&mut TransactionPacketAccounts<'_>>,
-    ) -> Result<PublicTransactionSubmissionReport> {
+    ) -> Result<(PublicTransactionSubmissionReport, MemberOutcome)> {
         let _operation = self.composition.mutation()?;
         #[cfg(feature = "packet_pipeline_bench")]
         let start = start_stage();
@@ -153,7 +167,19 @@ impl ConsensusIngressService {
             .context("PUBLIC_TRANSACTION_DECODE_FAILED");
         #[cfg(feature = "packet_pipeline_bench")]
         finish_stage(TxStage::Decode, start);
-        self.admit_packet_member_at_head(envelope?, packet_head, accounts)
+        let envelope = envelope?;
+        if let Some(sender) = envelope.sender {
+            transaction_batch::sender(sender.0);
+        }
+        let (report, outcome) =
+            self.admit_packet_member_at_head(envelope, packet_head, accounts)?;
+        if report.transaction_observed && report.transaction_hash.0[0] < 16 {
+            record(|| {
+                Event::new("dag", "transaction_peer_observed")
+                    .digest("transaction", report.transaction_hash.0)
+            });
+        }
+        Ok((report, outcome))
     }
 
     fn admit_packet_member_at_head(
@@ -161,7 +187,7 @@ impl ConsensusIngressService {
         envelope: LegacyTransactionEnvelope,
         packet_head: &mut Option<u64>,
         accounts: Option<&mut TransactionPacketAccounts<'_>>,
-    ) -> Result<PublicTransactionSubmissionReport> {
+    ) -> Result<(PublicTransactionSubmissionReport, MemberOutcome)> {
         let (sender, observed) = self.transaction_context(&envelope)?;
         let head = *packet_head.get_or_insert(observed.as_u64());
         let rules = self.transaction_policy.rules_at_head(head);
@@ -200,6 +226,7 @@ impl ConsensusIngressService {
             .context("PUBLIC_TRANSACTION_DECODE_FAILED")?;
         self.dag_transaction
             .submit_decoded_public_transaction(envelope, rules, final_chain_facts)
+            .map(|(report, _)| report)
     }
 
     /// Rejects a changed head before account lookup or queue mutation.
@@ -213,6 +240,7 @@ impl ConsensusIngressService {
             .context("PUBLIC_TRANSACTION_DECODE_FAILED")?;
         let (sender, observed) = self.transaction_context(&envelope)?;
         self.admit_at_observed_head(envelope, rules, sender, observed, None)
+            .map(|(report, _)| report)
     }
 
     /// Rejects an envelope without a recovered sender before reading the finalized head.
@@ -238,7 +266,7 @@ impl ConsensusIngressService {
         sender: [u8; 20],
         observed_block: FinalChainBlockNumber,
         accounts: Option<&mut TransactionPacketAccounts<'_>>,
-    ) -> Result<PublicTransactionSubmissionReport> {
+    ) -> Result<(PublicTransactionSubmissionReport, MemberOutcome)> {
         ensure!(
             observed_block.as_u64() == rules.last_block_number,
             "PUBLIC_TRANSACTION_ACCOUNT_FACTS_HEAD_MISMATCH"

@@ -5,7 +5,7 @@ use super::*;
 use std::marker::PhantomData;
 use std::rc::Rc;
 use std::sync::{Arc, Weak};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum ApplicationPhase {
@@ -29,6 +29,7 @@ pub struct ApplicationReadScope<'a> {
     coordinator: &'a StorageCoordinator,
     issuer: Arc<()>,
     guard: Option<Guard<'a>>,
+    signal: Option<GateHold<'a>>,
     generation: u64,
 }
 
@@ -38,6 +39,7 @@ pub struct OwnedEffectScope<'a> {
     coordinator: &'a StorageCoordinator,
     issuer: Arc<()>,
     guard: Option<Guard<'a>>,
+    signal: Option<GateHold<'a>>,
     generation: u64,
     write_attempted: bool,
 }
@@ -70,23 +72,48 @@ impl StorageCoordinator {
         &self,
         key: &ApplicationOwnerKey,
         wait: Duration,
+        class: GateClass,
     ) -> Result<ApplicationReadScope<'_>, StorageCoordinationError> {
-        if !Arc::ptr_eq(&self.identity, &key.coordinator) {
-            return Err(StorageCoordinationError::ForeignApplicationOwner);
-        }
-        let guard = self
-            .state
-            .try_lock_for(wait)
-            .ok_or(StorageCoordinationError::ReadUnavailable)?;
-        self.reserve_application_read(key, guard)
+        self.observed_read(class, || {
+            if !Arc::ptr_eq(&self.identity, &key.coordinator) {
+                return Err(StorageCoordinationError::ForeignApplicationOwner);
+            }
+            let guard = self
+                .state
+                .try_lock_for(wait)
+                .ok_or(StorageCoordinationError::ReadUnavailable)?;
+            self.reserve_application_read(key, guard)
+        })
     }
 
     pub(crate) fn reserve_runtime_read(
         &self,
         key: &ApplicationOwnerKey,
     ) -> Result<ApplicationReadScope<'_>, StorageCoordinationError> {
-        self.ensure_not_waiting()?;
-        self.reserve_application_read(key, self.state.lock())
+        self.observed_read(GateClass::Other, || {
+            self.ensure_not_waiting()?;
+            self.reserve_application_read(key, self.state.lock())
+        })
+    }
+
+    fn observed_read<'a>(
+        &'a self,
+        class: GateClass,
+        reserve: impl FnOnce() -> Result<ApplicationReadScope<'a>, StorageCoordinationError>,
+    ) -> Result<ApplicationReadScope<'a>, StorageCoordinationError> {
+        let attempt = self.gate_signals.attempt(class);
+        match reserve() {
+            Ok(mut scope) => {
+                scope.signal = attempt.and_then(|attempt| attempt.acquired(Instant::now(), true));
+                Ok(scope)
+            }
+            Err(error) => {
+                if let Some(attempt) = attempt {
+                    attempt.failed(error);
+                }
+                Err(error)
+            }
+        }
     }
 
     fn reserve_application_read<'a>(
@@ -115,6 +142,7 @@ impl StorageCoordinator {
             coordinator: self,
             issuer: Arc::clone(&key.issuer),
             guard: Some(guard),
+            signal: None,
             generation,
         })
     }
@@ -160,6 +188,15 @@ impl<'a> ApplicationReadScope<'a> {
         self.generation
     }
 
+    /// Associates this scope with the period that it will try to publish.
+    #[doc(hidden)]
+    pub fn mark_publication(&self, period: u64) -> u64 {
+        self.signal.as_ref().map_or(0, |signal| {
+            signal.set_period(period);
+            signal.id()
+        })
+    }
+
     pub fn is_current(&self) -> bool {
         self.guard.as_ref().is_some_and(|guard| {
             validate(
@@ -200,6 +237,7 @@ impl<'a> ApplicationReadScope<'a> {
             coordinator: self.coordinator,
             issuer: Arc::clone(&self.issuer),
             guard: self.guard.take(),
+            signal: self.signal.take(),
             generation: self.generation,
             write_attempted: false,
         })
@@ -265,6 +303,7 @@ impl<'a> OwnedEffectScope<'a> {
             coordinator: self.coordinator,
             issuer: Arc::clone(&self.issuer),
             guard: self.guard.take(),
+            signal: self.signal.take(),
             generation: self.generation,
         })
     }
@@ -273,11 +312,14 @@ impl<'a> OwnedEffectScope<'a> {
 impl Drop for ApplicationReadScope<'_> {
     fn drop(&mut self) {
         if let Some(guard) = self.guard.take() {
-            let mut state = guard.borrow_mut();
-            assert_eq!(state.application_phase, Some(ApplicationPhase::Read));
-            assert_eq!(state.mutation_depth, 0);
-            state.application_phase = None;
-            state.reserved_read = false;
+            {
+                let mut state = guard.borrow_mut();
+                assert_eq!(state.application_phase, Some(ApplicationPhase::Read));
+                assert_eq!(state.mutation_depth, 0);
+                state.application_phase = None;
+                state.reserved_read = false;
+            }
+            release_gate(guard, self.signal.take());
         }
     }
 }
@@ -285,15 +327,18 @@ impl Drop for ApplicationReadScope<'_> {
 impl Drop for OwnedEffectScope<'_> {
     fn drop(&mut self) {
         if let Some(guard) = self.guard.take() {
-            let mut state = guard.borrow_mut();
-            assert_eq!(state.application_phase, Some(ApplicationPhase::Effects));
-            assert_eq!(state.mutation_depth, 1);
-            if self.write_attempted {
-                state.application_poisoned = true;
+            {
+                let mut state = guard.borrow_mut();
+                assert_eq!(state.application_phase, Some(ApplicationPhase::Effects));
+                assert_eq!(state.mutation_depth, 1);
+                if self.write_attempted {
+                    state.application_poisoned = true;
+                }
+                state.application_phase = None;
+                state.mutation_depth = 0;
+                state.reserved_read = false;
             }
-            state.application_phase = None;
-            state.mutation_depth = 0;
-            state.reserved_read = false;
+            release_gate(guard, self.signal.take());
         }
     }
 }

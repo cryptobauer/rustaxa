@@ -129,7 +129,10 @@ impl MetricsService {
             Some(Arc::clone(&registry)),
             {
                 let registry = Arc::clone(&registry);
-                move |request, _| std::future::ready(scrape(Arc::clone(&registry), &request))
+                move |request, remote| {
+                    let local = remote.ip().to_canonical().is_loopback();
+                    std::future::ready(scrape(Arc::clone(&registry), &request, local))
+                }
             },
         )?;
         let pending_finalization = Arc::new(Mutex::new(None));
@@ -296,7 +299,18 @@ fn read_finalization(
     }))
 }
 
-fn scrape(registry: Arc<Metrics>, request: &Request<Bytes>) -> Response<Full<Bytes>> {
+fn scrape(registry: Arc<Metrics>, request: &Request<Bytes>, local: bool) -> Response<Full<Bytes>> {
+    if request.method() == Method::GET
+        && request.uri().path() == "/diagnostics/validator-signals"
+        && local
+        && let Some(capture) = rustaxa_types::validator_signals::write_capture()
+    {
+        return Response::builder()
+            .header("Cache-Control", "no-store")
+            .header("Content-Type", "text/plain; charset=utf-8")
+            .body(Full::new(Bytes::from(capture)))
+            .expect("static diagnostics response");
+    }
     let started = Instant::now();
     if request.method() != Method::GET || !request.uri().path().starts_with("/metrics") {
         return Response::builder()
@@ -319,7 +333,9 @@ fn scrape(registry: Arc<Metrics>, request: &Request<Bytes>) -> Response<Full<Byt
             .expect("static 404 response");
     }
 
-    let plain = registry.scrape().into_bytes();
+    let mut metrics = registry.scrape();
+    rustaxa_types::validator_signals::write_metrics(&mut metrics);
+    let plain = metrics.into_bytes();
     let accepts_gzip = request
         .headers()
         .get(hyper::header::ACCEPT_ENCODING)

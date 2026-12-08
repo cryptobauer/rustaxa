@@ -67,6 +67,57 @@ enum ProductionExecutionState<'a> {
     Network(&'a ProductionApplication),
 }
 
+use rustaxa_types::validator_signals::consensus::{PreparationOutcome, PreparationSample};
+
+fn preparation_failure(error: &anyhow::Error) -> PreparationOutcome {
+    use rustaxa_consensus::ProductionPreparationUnavailable;
+    match error.downcast_ref::<ProductionPreparationUnavailable>() {
+        Some(reason) => match reason.0.as_str() {
+            "committed state changed" | "native source changed" => {
+                PreparationOutcome::PredecessorChanged
+            }
+            "ordered input source changed" | "certified reward source changed" => {
+                PreparationOutcome::InputsChanged
+            }
+            _ => PreparationOutcome::Unavailable,
+        },
+        None => PreparationOutcome::Failed,
+    }
+}
+
+fn publish_preparation(
+    owner: &ProductionApplication,
+    prepared: Result<Option<crate::PreparedVerifiedProductionTransition>>,
+    mut sample: PreparationSample,
+) -> Result<bool> {
+    sample.complete();
+    let prepared = match prepared {
+        Ok(Some(prepared)) => prepared,
+        Ok(None) => {
+            sample.finish(PreparationOutcome::Unavailable);
+            return Ok(false);
+        }
+        Err(error) => {
+            sample.finish(preparation_failure(&error));
+            return Err(error);
+        }
+    };
+    let result = owner.publish_verified_transition(prepared);
+    let outcome = match &result {
+        Ok(_) => PreparationOutcome::Applied,
+        Err(error) if error.is::<ScheduledCertificateStale>() => {
+            PreparationOutcome::StalePublication
+        }
+        Err(_) => PreparationOutcome::Failed,
+    };
+    sample.finish(outcome);
+    match result {
+        Ok(_) => Ok(true),
+        Err(error) if error.is::<ScheduledCertificateStale>() => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
 impl ConsensusExecutionPort for ProductionExecutionState<'_> {
     fn estimate_owned_dag_transaction_gas(
         &self,
@@ -114,11 +165,13 @@ impl ConsensusExecutionPort for ProductionExecutionState<'_> {
         let Self::Scheduler(owner) = self else {
             bail!("PRODUCTION_EXECUTION_PLAN_UNAVAILABLE: certified preparation before writes");
         };
+        let mut sample = PreparationSample::start();
         let prepared = owner.with_period_timing(|elapsed| {
             owner
                 .inner
                 .application
                 .with_scheduled_certificate_preparation(&selection, |context, concrete, native| {
+                    sample.enter(context.request().snapshot().transactions().len());
                     execute_period(context, concrete, native, elapsed)
                         .map_err(|error| {
                             if error.is::<ProductionTransitionHardError>() {
@@ -129,25 +182,20 @@ impl ConsensusExecutionPort for ProductionExecutionState<'_> {
                         })?
                         .into_verified()
                 })
-        })?;
-        let Some(prepared) = prepared else {
-            return Ok(false);
-        };
-        match owner.publish_verified_transition(prepared) {
-            Ok(_) => Ok(true),
-            Err(error) if error.is::<ScheduledCertificateStale>() => Ok(false),
-            Err(error) => Err(error),
-        }
+        });
+        publish_preparation(owner, prepared, sample)
     }
 
     fn publish_synced_certificate(&self, selection: &ScheduledSyncedCertificate) -> Result<bool> {
         let Self::Scheduler(owner) = self else {
             bail!("PRODUCTION_EXECUTION_PLAN_UNAVAILABLE: synced certificate");
         };
+        let mut sample = PreparationSample::start();
         let prepared = owner.with_period_timing(|elapsed| {
             owner.inner.application.with_synced_certificate_preparation(
                 selection,
                 |context, concrete, native| {
+                    sample.enter(context.request().snapshot().transactions().len());
                     execute_period(context, concrete, native, elapsed)
                         .map_err(|error| {
                             if error.is::<ProductionTransitionHardError>() {
@@ -159,15 +207,8 @@ impl ConsensusExecutionPort for ProductionExecutionState<'_> {
                         .into_verified()
                 },
             )
-        })?;
-        let Some(prepared) = prepared else {
-            return Ok(false);
-        };
-        match owner.publish_verified_transition(prepared) {
-            Ok(_) => Ok(true),
-            Err(error) if error.is::<ScheduledCertificateStale>() => Ok(false),
-            Err(error) => Err(error),
-        }
+        });
+        publish_preparation(owner, prepared, sample)
     }
 
     fn load_pillar_anchor_state(

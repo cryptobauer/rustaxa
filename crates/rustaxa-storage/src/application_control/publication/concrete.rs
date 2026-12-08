@@ -1,6 +1,7 @@
 //! Concrete store preparation, publication, and recovery.
 
 use super::*;
+use rustaxa_types::validator_signals::rpc::PublicationPhase;
 
 /// A storage-only preparation bound to one live owner scope.
 pub struct PreparedCertifiedState {
@@ -82,6 +83,7 @@ impl ApplicationConcreteState {
         scope: ApplicationReadScope<'owner>,
         prepared: PreparedCertifiedState,
         stop: u8,
+        signals: &mut PublicationSignals,
     ) -> Result<(
         ConcreteStateIdentity,
         ApplicationReadScope<'owner>,
@@ -136,9 +138,13 @@ impl ApplicationConcreteState {
             &raw,
         )?;
         let mut effects = scope.begin_owned_effects()?;
+        signals.complete();
         let result = (|| {
+            signals.start(PublicationPhase::PrimaryIntent);
             effects.commit_batch(&self.owner.storage, intent_batch, true)?;
+            signals.complete();
             ensure!(stop != 1, "CERTIFIED_TEST_AFTER_INTENT");
+            signals.start(PublicationPhase::ConcreteDurability);
             let mut owned = lifecycle
                 .take()
                 .ok_or_else(|| anyhow::anyhow!("APPLICATION_CONCRETE_REOPEN_REQUIRED"))?;
@@ -150,9 +156,13 @@ impl ApplicationConcreteState {
                     && committed.provenance_rlp == prepared.intent.provenance,
                 "CERTIFIED_CONCRETE_COMMIT_MISMATCH"
             );
+            signals.complete();
             ensure!(stop != 3, "CERTIFIED_TEST_AFTER_CONCRETE_COMMIT");
+            signals.start(PublicationPhase::Finalization);
             effects.commit_batch(&self.owner.storage, final_batch, true)?;
+            signals.complete();
             ensure!(stop != 4, "CERTIFIED_TEST_AFTER_PRIMARY_COMMIT");
+            signals.start(PublicationPhase::Install);
             Ok((successor, committed.committed))
         })();
         match result {

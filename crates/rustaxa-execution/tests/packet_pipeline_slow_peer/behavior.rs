@@ -1,6 +1,8 @@
 //! Checks ordered writes and retirement on authenticated connections.
 
 use rustaxa_consensus::{ConsensusEffectId, GossipVoteRequest};
+use rustaxa_network::transport::SessionConfig;
+use rustaxa_types::validator_signals::network::{DEFERRED_USAGE, DEFERRED_WRITES, WriterOutcome};
 
 use rustaxa_execution::{
     ProductionApplication, production_owner::socket_host::slow_peer_benchmark::DeferredUsage,
@@ -355,6 +357,66 @@ fn shutdown_interrupts_pending_sync_and_acknowledges_failure() -> Result<()> {
             && !sample.write.succeeded
             && !host.is_running(),
         "Pending socket write did not retire on shutdown"
+    );
+    Ok(())
+}
+
+#[test]
+#[ignore = "Waits for the production socket write deadline."]
+fn sync_write_timeout_acknowledges_failure_and_releases_usage() -> Result<()> {
+    let BehaviorFixture {
+        root: _root,
+        app,
+        host,
+        status,
+        ..
+    } = setup()?;
+    let mut peer = Endpoint::connect(&host, 2, TarcapVersion::V5, &status)?;
+    wait_for_peers(&host, 1)?;
+    let trace = host.trace_benchmark_writes()?;
+    let failed = DEFERRED_WRITES.get(WriterOutcome::Failed as usize);
+    let stopped = DEFERRED_WRITES.get(WriterOutcome::SlowEnded as usize);
+    peer.request_sync()?;
+    let pending = peer.sync_read_start()?;
+    ensure!(
+        host.benchmark_pending_socket_writes()?.0 == 1,
+        "The sync writer has no reserved job"
+    );
+
+    let timeout = SessionConfig::default().packet_timeout;
+    let deadline = pending + timeout + Duration::from_secs(5);
+    let sample = loop {
+        let mut samples = trace.take();
+        if let Some(sample) = samples.pop() {
+            ensure!(samples.is_empty(), "Unexpected sync completion count");
+            break sample;
+        }
+        ensure!(Instant::now() < deadline, "Missing sync write timeout");
+        thread::sleep(Duration::from_millis(10));
+    };
+    ensure!(
+        sample.write.start.packet == PacketType::PbftSyncPacket
+            && sample.write.deferred
+            && !sample.write.succeeded
+            && sample.write.start.started <= pending
+            && sample.write.completed - sample.write.start.started
+                >= timeout.saturating_sub(Duration::from_millis(20))
+            && sample.write.completed <= sample.acknowledged,
+        "The unread response did not fail at the socket deadline"
+    );
+    ensure!(
+        DEFERRED_WRITES.get(WriterOutcome::Failed as usize) == failed + 1
+            && DEFERRED_WRITES.get(WriterOutcome::SlowEnded as usize) == stopped + 1
+            && DEFERRED_USAGE.get(0) == Some(0)
+            && DEFERRED_USAGE.get(1) == Some(0)
+            && host.benchmark_pending_socket_writes()? == (0, 0),
+        "Timeout signals do not reconcile with socket job release"
+    );
+    host.stop_and_join();
+    ensure!(
+        trace.shutdown_usage() == Some(DeferredUsage::default())
+            && app.benchmark_effect_counts()? == (0, 0),
+        "Timed-out effects or reservations remain after shutdown"
     );
     Ok(())
 }

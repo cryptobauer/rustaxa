@@ -1,6 +1,9 @@
 use super::*;
-use crate::application_control::{ApplicationConcreteState, PBFT_CERTIFIED_INTENT_KEY};
+use crate::application_control::{
+    ApplicationConcreteState, PBFT_CERTIFIED_INTENT_KEY, PublicationSignals,
+};
 use crate::{Column, Config, Storage};
+use rustaxa_types::validator_signals::rpc::{PUBLICATION_PHASE, PublicationPhase};
 use std::time::Duration;
 
 fn slot(index: u64) -> ConcreteStorageSlot {
@@ -19,7 +22,9 @@ fn publish(
     catalog: &[ConcreteStorageSlot],
     stop: u8,
 ) -> anyhow::Result<ConcreteStateIdentity> {
+    let mut signals = PublicationSignals::new();
     let read = owner.try_read(Duration::ZERO)?;
+    signals.start(PublicationPhase::Preparation);
     let prior = state.observation(&read)?;
     let period = prior.committed.period.checked_next().unwrap();
     let (_, marker) = marker(&prior, 0x91);
@@ -43,9 +48,11 @@ fn publish(
         storage.prepare_certified_primary(&primary)?,
         vec![3],
     )?;
-    Ok(state
-        .publish_certified_state_retaining_scope(read, prepared, stop)?
-        .0)
+    let (identity, continuation, _) =
+        state.publish_certified_state_retaining_scope(read, prepared, stop, &mut signals)?;
+    signals.complete();
+    drop(continuation);
+    Ok(identity)
 }
 
 #[test]
@@ -74,6 +81,17 @@ fn reopens_each_interruption_and_recovers_legacy_and_current_intents() {
             _ => unreachable!(),
         };
         assert_eq!(err.to_string(), point);
+        let completed = [1, 2, 2, 3, 4][usize::from(stop)];
+        for phase in 0..5 {
+            assert_eq!(
+                PUBLICATION_PHASE.count(phase * 2),
+                u64::from(phase < completed)
+            );
+            assert_eq!(
+                PUBLICATION_PHASE.count(phase * 2 + 1),
+                u64::from(stop == 2 && phase == PublicationPhase::ConcreteDurability as usize),
+            );
+        }
         // Terminate with both stores open. Recovery runs in the parent process.
         std::process::exit(61);
     }

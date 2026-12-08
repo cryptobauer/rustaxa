@@ -31,6 +31,7 @@ use tokio::task::JoinSet;
 
 use crate::metrics::Metrics;
 use crate::metrics::delivery::Request as RequestMetric;
+use crate::rpc_http::signals as rpc_signals;
 
 const REQUEST_LIMIT: usize = 1024 * 1024;
 type Reply = Response<Full<Bytes>>;
@@ -210,14 +211,24 @@ async fn serve<F, ReplyFuture>(
                     if connection_limit.is_some_and(|limit| connections.len() >= limit) {
                         continue;
                     }
+                    let rpc_connection = (matches!(owner, Some(Service::Rpc)) && rpc_signals::enabled())
+                        .then(|| rpc_signals::Connection::new(Instant::now()));
                     let handler = Arc::clone(&handler);
                     let metrics = metrics.clone();
                     connections.spawn(async move {
+                        let rpc_connection = rpc_connection.map(|mut connection| {
+                            connection.start();
+                            Mutex::new(connection)
+                        });
                         let (sent, sent_signal) = oneshot::channel();
                         let completion = Mutex::new(None);
                         let delivery = metrics.as_deref().map(Metrics::delivery);
                         let service = service_fn(|request: Request<Incoming>| async {
                             let (mut parts, body) = request.into_parts();
+                            let rpc_body = rpc_connection.as_ref().map(|connection| {
+                                connection.lock().expect("HTTP connection observation")
+                                    .headers(&parts.headers, parts.method == hyper::Method::POST)
+                            });
                             let request = delivery.zip(endpoint)
                                 .map(|(delivery, endpoint)| delivery.start_request(endpoint));
                             let log = owner.filter(|owner| owner.request_logs_enabled())
@@ -226,15 +237,22 @@ async fn serve<F, ReplyFuture>(
                                 parts.extensions.insert(ObserveRequest);
                             }
                             let request_limit = connection_limit.map_or(REQUEST_LIMIT, |_| 0);
-                            let mut response = match Limited::new(body, request_limit).collect().await {
+                            let body = Limited::new(body, request_limit).collect().await;
+                            if let Some(observation) = rpc_body {
+                                parts.extensions.insert(observation.complete(body.is_ok()));
+                            }
+                            let mut response = match body {
                                 Ok(body) => handler(Request::from_parts(parts, body.to_bytes()), remote).await,
                                 Err(_) => Response::builder().status(413)
                                     .header(hyper::header::CONNECTION, "close")
                                     .body(Full::default()).expect("static error response"),
                             };
                             let close = response.extensions_mut().remove::<CloseAfterResponseSent>();
+                            let rpc_reply = response.extensions_mut().remove::<rpc_signals::Reply>()
+                                .map(rpc_signals::PendingReply::new);
                             *completion.lock().expect("HTTP response completion") =
-                                (close.is_some() || log.is_some() || request.is_some()).then(|| Completion {
+                                (close.is_some() || log.is_some() || request.is_some() || rpc_reply.is_some()).then(|| Completion {
+                                    rpc_reply,
                                     close,
                                     log,
                                     request,
@@ -273,6 +291,7 @@ async fn serve<F, ReplyFuture>(
 }
 
 struct Completion<'a> {
+    rpc_reply: Option<rpc_signals::PendingReply>,
     close: Option<CloseAfterResponseSent>,
     log: Option<RequestLog>,
     request: Option<RequestMetric<'a>>,
@@ -286,6 +305,20 @@ struct ResponseSocket<'a, 'metric> {
     completion: &'a Mutex<Option<Completion<'metric>>>,
     sent: Option<oneshot::Sender<()>>,
     wrote_bytes: bool,
+}
+
+impl ResponseSocket<'_, '_> {
+    fn record_write_error(&self) {
+        let reply = self
+            .completion
+            .lock()
+            .expect("HTTP response completion")
+            .as_mut()
+            .and_then(|completion| completion.rpc_reply.take());
+        if let Some(reply) = reply {
+            reply.finish(false);
+        }
+    }
 }
 
 impl hyper::rt::Read for ResponseSocket<'_, '_> {
@@ -307,12 +340,17 @@ impl hyper::rt::Write for ResponseSocket<'_, '_> {
         let result = Pin::new(&mut self.io).poll_write(cx, buf);
         if matches!(result, Poll::Ready(Ok(count)) if count != 0) {
             self.wrote_bytes = true;
+        } else if matches!(result, Poll::Ready(Err(_))) {
+            self.record_write_error();
         }
         result
     }
 
     fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
         let result = Pin::new(&mut self.io).poll_flush(cx);
+        if matches!(result, Poll::Ready(Err(_))) {
+            self.record_write_error();
+        }
         if matches!(result, Poll::Ready(Ok(()))) && std::mem::take(&mut self.wrote_bytes) {
             let completion = self
                 .completion
@@ -320,6 +358,7 @@ impl hyper::rt::Write for ResponseSocket<'_, '_> {
                 .expect("HTTP response completion")
                 .take();
             if let Some(Completion {
+                rpc_reply,
                 close,
                 log,
                 request,
@@ -327,6 +366,9 @@ impl hyper::rt::Write for ResponseSocket<'_, '_> {
                 protocol,
             }) = completion
             {
+                if let Some(reply) = rpc_reply {
+                    reply.finish(true);
+                }
                 if let Some(request) = request {
                     request.complete(protocol.outcome(status), protocol.rpc_items);
                 }

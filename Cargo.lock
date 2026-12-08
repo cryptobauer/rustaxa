@@ -4089,6 +4089,7 @@ dependencies = [
  "anyhow",
  "ethereum-types",
  "k256 0.14.0",
+ "libc",
  "num-bigint 0.5.1",
  "proptest",
  "rlp 0.6.1",

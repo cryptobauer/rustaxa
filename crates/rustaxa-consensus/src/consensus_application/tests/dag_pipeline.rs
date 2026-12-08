@@ -210,6 +210,10 @@ fn dag_packet_rechecks_dependencies_and_preserves_peer_and_storage_effects() -> 
         requests: RefCell::default(),
     };
     let baseline = dag_persistence_counters_from_storage(&root.storage)?;
+    use rustaxa_types::validator_signals::consensus::DAG_ADMISSION;
+    let missing_before = DAG_ADMISSION.get(2);
+    let fresh_before = DAG_ADMISSION.get(0);
+    let duplicate_before = DAG_ADMISSION.get(1);
 
     let mut parent = DagBlock {
         pivot: genesis,
@@ -247,8 +251,18 @@ fn dag_packet_rechecks_dependencies_and_preserves_peer_and_storage_effects() -> 
     ];
 
     let first_peer = peer(7, 1);
+    let missing_parent =
+        network.ingest_dag_block_packet(first_peer.clone(), &child_packet, &execution)?;
+    assert_eq!(
+        missing_parent
+            .admission
+            .as_ref()
+            .unwrap()
+            .missing_dag_references,
+        vec![parent_hash]
+    );
     assert_rejected(
-        network.ingest_dag_block_packet(first_peer.clone(), &child_packet, &execution)?,
+        missing_parent,
         NETWORK_INGRESS_STATUS_DAG_BLOCK_SYNC_REQUESTED,
         NETWORK_DAG_REJECTION_ACTION_REQUEST_PENDING_DAG,
         DAG_VERIFY_REJECT_MISSING_TIP,
@@ -273,6 +287,7 @@ fn dag_packet_rechecks_dependencies_and_preserves_peer_and_storage_effects() -> 
         baseline
     );
 
+    assert!(DAG_ADMISSION.get(2) >= missing_before + 2);
     let parent_peer = peer(8, 3);
     assert_accepted(
         network.ingest_dag_block_packet(
@@ -307,6 +322,7 @@ fn dag_packet_rechecks_dependencies_and_preserves_peer_and_storage_effects() -> 
         },
     );
     assert_peer_marks(&network, retry_peer, &child_peers_marks)?;
+    assert!(DAG_ADMISSION.get(0) >= fresh_before + 2);
     let counters = dag_persistence_counters_from_storage(&root.storage)?;
     assert_eq!(counters.dag_blocks, baseline.dag_blocks + 2);
 
@@ -319,6 +335,7 @@ fn dag_packet_rechecks_dependencies_and_preserves_peer_and_storage_effects() -> 
         &child_rlp,
         true,
     );
+    assert!(DAG_ADMISSION.get(1) > duplicate_before);
     assert_peer_marks(
         &network,
         repeat_peer,

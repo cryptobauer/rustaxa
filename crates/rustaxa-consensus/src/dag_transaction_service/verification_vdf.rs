@@ -19,6 +19,14 @@ impl DagTransactionService {
         &self,
         request: DagVerifyBlockVdfRequest,
     ) -> Result<DagVerifyBlockSessionStep> {
+        self.verify_block_vdf_observed(request, |_| {})
+    }
+
+    pub(crate) fn verify_block_vdf_observed(
+        &self,
+        request: DagVerifyBlockVdfRequest,
+        observe_cache: impl FnOnce(bool),
+    ) -> Result<DagVerifyBlockSessionStep> {
         let snapshot = self
             .dag
             .lock()?
@@ -53,10 +61,11 @@ impl DagTransactionService {
                 max_vote_count: snapshot.max_vote_count,
                 vrf_public_key: snapshot.vrf_public_key,
             };
-            if self
-                .vdf_proofs
-                .contains(snapshot.fingerprint, &request.block_rlp, &inputs)
-            {
+            let reused =
+                self.vdf_proofs
+                    .contains(snapshot.fingerprint, &request.block_rlp, &inputs);
+            if reused {
+                observe_cache(true);
                 #[cfg(test)]
                 benchmark_dag_proof::record_hit();
                 (DAG_VERIFY_VDF_STATUS_VALID, None)
@@ -76,6 +85,7 @@ impl DagTransactionService {
                 let result = benchmark_dag_proof::measure_proof(verify);
                 #[cfg(not(test))]
                 let result = verify();
+                observe_cache(false);
                 let status = result.map_or(DAG_VERIFY_VDF_STATUS_INVALID, |proof| proof.vdf_status);
                 (
                     status,
