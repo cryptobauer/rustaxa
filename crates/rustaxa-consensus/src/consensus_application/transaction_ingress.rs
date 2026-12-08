@@ -135,6 +135,7 @@ impl ConsensusIngressService {
         if report.transaction_observed && report.transaction_hash.0[0] < 16 {
             record(|| {
                 Event::new("dag", "transaction_admitted")
+                    .sampled()
                     .digest("transaction", report.transaction_hash.0)
             });
         }
@@ -176,6 +177,7 @@ impl ConsensusIngressService {
         if report.transaction_observed && report.transaction_hash.0[0] < 16 {
             record(|| {
                 Event::new("dag", "transaction_peer_observed")
+                    .sampled()
                     .digest("transaction", report.transaction_hash.0)
             });
         }

@@ -1,6 +1,6 @@
 //! Transfers one exact session's writer for each deferred sync packet.
 
-use std::{net::Shutdown, sync::mpsc::TryRecvError, time::Instant};
+use std::{io, sync::mpsc::TryRecvError, time::Instant};
 
 use rustaxa_types::validator_signals::{
     Event, metrics_enabled,
@@ -95,23 +95,39 @@ impl WriteJob {
             cancellation,
         } = self;
         let started = Instant::now();
-        let cancelled = cancellation
-            .lock()
-            .expect("Connection shutdown lock")
-            .stopped;
         let (outcome, write_result) = writer.send_packet_with_status(kind, &payload);
         let completed = Instant::now();
+        let cancelled_at = if outcome == PacketWriteOutcome::Failed {
+            cancellation
+                .lock()
+                .expect("Connection shutdown lock")
+                .stopped_at
+        } else {
+            None
+        };
         DEFERRED_WRITE_TIME.observe(
             writer_row(class, WriterPhase::WorkerWait),
             started - reserved,
         );
-        if !cancelled && outcome != PacketWriteOutcome::Rejected {
+        if cancelled_at.is_none_or(|at| at > started) && outcome != PacketWriteOutcome::Rejected {
             DEFERRED_WRITE_TIME
                 .observe(writer_row(class, WriterPhase::Writing), completed - started);
         }
+        let timed_out = write_result.as_ref().err().is_some_and(|error| {
+            error.downcast_ref::<io::Error>().is_some_and(|error| {
+                matches!(
+                    error.kind(),
+                    io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock
+                )
+            })
+        });
         let terminal = match outcome {
             PacketWriteOutcome::Written => WriterOutcome::Written,
-            PacketWriteOutcome::Failed if cancelled => WriterOutcome::Cancelled,
+            PacketWriteOutcome::Failed
+                if !timed_out && cancelled_at.is_some_and(|at| at <= completed) =>
+            {
+                WriterOutcome::Cancelled
+            }
             PacketWriteOutcome::Failed => WriterOutcome::Failed,
             PacketWriteOutcome::Rejected => WriterOutcome::Rejected,
             #[cfg(feature = "packet_pipeline_bench")]
@@ -191,11 +207,10 @@ pub struct DeferredWriteCompletion {
 
 impl SocketIo {
     pub(super) fn interrupt(&self) {
-        let mut cancellation = self.cancellation.lock().expect("Connection shutdown lock");
-        cancellation.stopped = true;
-        if let Some(socket) = &cancellation.socket {
-            let _ = socket.shutdown(Shutdown::Both);
-        }
+        self.cancellation
+            .lock()
+            .expect("Connection shutdown lock")
+            .stop();
     }
 }
 
@@ -429,96 +444,4 @@ fn check_capacity(jobs: usize, bytes: usize, length: usize, charge: usize) -> Re
 }
 
 #[cfg(test)]
-mod tests {
-    use crate::transport::{Message, SessionConfig, node_id};
-
-    use super::*;
-
-    #[test]
-    fn refuses_jobs_and_payloads_above_limits() {
-        assert!(check_capacity(MAX_DEFERRED_SYNC_WRITES, 0, 1, 1).is_err());
-        assert!(check_capacity(0, 0, PACKET_LIMIT, PACKET_LIMIT).is_err());
-        assert!(check_capacity(1, MAX_DEFERRED_BYTES - 1, 1, 2).is_err());
-        assert!(check_capacity(1, MAX_DEFERRED_BYTES - 1, 1, 1).is_ok());
-    }
-
-    #[test]
-    fn reuses_worker_after_the_physical_result_is_taken() {
-        let mut host = SocketHost::bind(HostConfig {
-            listen: "127.0.0.1:0".parse().unwrap(),
-            secret: [1; 32],
-            max_peers: 1,
-        })
-        .unwrap();
-        let address = host.address();
-        let dial = thread::spawn(move || {
-            let socket = TcpStream::connect(address).unwrap();
-            socket
-                .set_read_timeout(Some(Duration::from_secs(5)))
-                .unwrap();
-            let local = node_id(&SecretKey::from_byte_array(&[1; 32]).unwrap());
-            let remote = SecretKey::from_byte_array(&[2; 32]).unwrap();
-            Session::connect(socket, remote, local, &SessionConfig::default()).unwrap()
-        });
-        let deadline = Instant::now() + Duration::from_secs(5);
-        let peer = loop {
-            assert!(Instant::now() < deadline, "socket handshake timed out");
-            if let Some(HostEvent::Open(peer, _)) = host.poll().unwrap() {
-                break peer;
-            }
-        };
-        let (_, mut reader, _writer) = dial.join().unwrap().into_parts();
-        let kind = PacketType::PbftSyncPacket;
-
-        host.defer_sync_write(&peer, kind, vec![0xc0]).unwrap();
-        assert_eq!(host.deferred_sync_usage(), (1, 1));
-        assert!(host.idle_sync_writers.is_empty());
-        let slow_before = DEFERRED_WRITES.get(WriterOutcome::Slow as usize);
-        let recovered_before = DEFERRED_WRITES.get(WriterOutcome::Recovered as usize);
-        let active = host.active.get_mut(&peer.node).unwrap();
-        #[cfg(not(feature = "packet_pipeline_bench"))]
-        let ActiveIo::Socket(socket) = &mut active.io;
-        #[cfg(feature = "packet_pipeline_bench")]
-        let socket = match &mut active.io {
-            ActiveIo::Socket(socket) => socket,
-            ActiveIo::Benchmark(_) => panic!("expected socket"),
-        };
-        socket.deferred.as_mut().unwrap().reservation.started -= SLOW_WRITE;
-        host.observe_deferred_writes();
-        assert!(DEFERRED_WRITES.get(WriterOutcome::Slow as usize) > slow_before);
-        assert!(host.defer_sync_write(&peer, kind, vec![0xc0]).is_err());
-        assert_eq!(
-            host.take_deferred_sync_write(&peer, true)
-                .unwrap()
-                .unwrap()
-                .outcome,
-            PacketWriteOutcome::Written
-        );
-        assert!(matches!(
-            reader.receive().unwrap().0,
-            Message::Packet { packet_type, payload } if packet_type == kind && payload.as_ref() == [0xc0]
-        ));
-        assert_eq!(host.deferred_sync_usage(), (0, 0));
-        assert!(DEFERRED_WRITES.get(WriterOutcome::Recovered as usize) > recovered_before);
-        let thread_id = |host: &SocketHost| {
-            assert_eq!(host.idle_sync_writers.len(), 1);
-            host.idle_sync_writers[0]
-                .thread
-                .as_ref()
-                .unwrap()
-                .thread()
-                .id()
-        };
-        let first = thread_id(&host);
-
-        host.defer_sync_write(&peer, kind, vec![0xff]).unwrap();
-        let rejected = host.take_deferred_sync_write(&peer, true).unwrap().unwrap();
-        assert!(rejected.result.is_err());
-        assert_eq!(rejected.outcome, PacketWriteOutcome::Rejected);
-        assert!(host.is_live(&peer));
-        assert_eq!(thread_id(&host), first);
-        assert_eq!(host.deferred_sync_usage(), (0, 0));
-        drop(host);
-        assert!(reader.receive().is_err());
-    }
-}
+mod tests;

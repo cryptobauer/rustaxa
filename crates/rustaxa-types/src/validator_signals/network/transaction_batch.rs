@@ -61,6 +61,7 @@ impl Drop for BatchProbe {
         if let Some(work) = BATCH.replace(self.previous.take()) {
             record(|| {
                 let event = Event::new("network", "peer_transaction_batch")
+                    .sampled()
                     .number("packet_id", self.id)
                     .number("elapsed_ns", elapsed_ns(self.start))
                     .number("distinct_senders", work.senders.len() as u64)

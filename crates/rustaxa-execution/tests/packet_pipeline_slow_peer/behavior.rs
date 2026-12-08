@@ -320,6 +320,7 @@ fn shutdown_interrupts_pending_sync_and_acknowledges_failure() -> Result<()> {
     } = setup()?;
     let (mut slow, mut source, mut healthy) = relay_peers(&host, &status)?;
     let trace = host.trace_benchmark_writes()?;
+    let cancelled = DEFERRED_WRITES.get(WriterOutcome::Cancelled as usize);
     slow.request_sync()?;
     let pending = slow.sync_read_start()?;
     let vote = Fixture::validator_vote(0, 1)?;
@@ -333,6 +334,10 @@ fn shutdown_interrupts_pending_sync_and_acknowledges_failure() -> Result<()> {
         "No retained sync and vote effects"
     );
     host.stop_and_join();
+    ensure!(
+        DEFERRED_WRITES.get(WriterOutcome::Cancelled as usize) > cancelled,
+        "The interrupted active sync write did not record cancellation"
+    );
     ensure!(
         trace.shutdown_usage() == Some(DeferredUsage::default()),
         "Deferred reservations remain"

@@ -128,7 +128,7 @@ impl BodyRead {
         if std::mem::take(&mut self.reading) && !success {
             PRE_DISPATCH_END.increment(1);
             if let Some(trace) = self.context.trace {
-                trace.stage("body_read_failed", Instant::now(), |event| event);
+                trace.stage("body_read_failed", Instant::now(), Event::incomplete);
             }
         }
         self.context
@@ -140,7 +140,7 @@ impl Drop for BodyRead {
         if self.reading {
             PRE_DISPATCH_END.increment(2);
             if let Some(trace) = self.context.trace {
-                trace.stage("body_read_cancelled", Instant::now(), |event| event);
+                trace.stage("body_read_cancelled", Instant::now(), Event::incomplete);
             }
         }
     }
@@ -257,7 +257,7 @@ impl Drop for Dispatch {
             SUBMIT_UNFINISHED.decrease(0, self.undecided);
             if let Some(trace) = self.trace {
                 trace.stage("dispatch_ended", Instant::now(), |event| {
-                    event.number("undecided_items", self.undecided)
+                    event.incomplete().number("undecided_items", self.undecided)
                 });
             }
         }
@@ -281,9 +281,14 @@ impl Reply {
         REPLY_OUTCOMES.increment(self.class as usize * names.len() + outcome);
         if let Some(trace) = self.trace {
             trace.stage("reply", Instant::now(), |event| {
-                event
+                let event = event
                     .label("class", self.class.name())
-                    .label("outcome", names[outcome])
+                    .label("outcome", names[outcome]);
+                if outcome == 0 {
+                    event
+                } else {
+                    event.incomplete()
+                }
             });
         }
     }

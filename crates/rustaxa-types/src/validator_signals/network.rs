@@ -259,6 +259,26 @@ pub static DEFERRED_EFFECT_CANCELLATIONS: Counter<2> = Counter::new(
     [["sync"], ["relay"]],
 );
 
+labels!(RelayClass {
+    Vote => "vote",
+    TransactionGossip => "transaction_gossip",
+    DagGossip => "dag_gossip",
+});
+
+labels!(RelayPhase { Wait => "wait_for_writer", Writing => "writing" });
+
+const RELAY_ROWS: usize = RelayClass::COUNT * RelayPhase::COUNT;
+pub static DEFERRED_RELAY_TIME: Histogram<RELAY_ROWS, 2> = Histogram::new(
+    "rustaxa_peer_deferred_relay_seconds",
+    "Sampled time from relay retention to writer start and spent in local socket writes.",
+    ["class", "phase"],
+    pair(RelayClass::LABELS, RelayPhase::LABELS),
+);
+
+pub const fn relay_row(class: RelayClass, phase: RelayPhase) -> usize {
+    class as usize * RelayPhase::COUNT + phase as usize
+}
+
 pub static DEFERRED_USAGE: Gauge<4> = Gauge::new(
     "rustaxa_peer_deferred_write_usage",
     "Current or peak usage of deferred sync packet write reservations.",
@@ -298,6 +318,7 @@ pub static FAMILIES: &[&dyn Export] = &[
     &DEFERRED_WRITE_TIME,
     &DEFERRED_RESPONSE_FALLBACKS,
     &DEFERRED_RELAY_FALLBACKS,
+    &DEFERRED_RELAY_TIME,
     &DEFERRED_EFFECT_CANCELLATIONS,
     &DEFERRED_USAGE,
     &DEFERRED_OLDEST,
@@ -313,5 +334,8 @@ pub const fn sample_packet(packet_id: u64) -> bool {
 
 mod owner;
 pub use owner::{OwnerTiming, with_packet_dispatch};
+
+mod relay;
+pub use relay::RelayTiming;
 
 pub mod transaction_batch;

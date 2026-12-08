@@ -4,6 +4,7 @@ use anyhow::{Result, ensure};
 use std::{
     net::{Shutdown, TcpStream},
     sync::{Arc, Mutex, Weak},
+    time::Instant,
 };
 
 #[cfg(feature = "packet_pipeline_bench")]
@@ -11,8 +12,17 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 #[derive(Default)]
 pub(super) struct PendingSocket {
-    pub(super) stopped: bool,
+    pub(super) stopped_at: Option<Instant>,
     pub(super) socket: Option<TcpStream>,
+}
+
+impl PendingSocket {
+    pub(super) fn stop(&mut self) {
+        self.stopped_at.get_or_insert_with(Instant::now);
+        if let Some(socket) = &self.socket {
+            let _ = socket.shutdown(Shutdown::Both);
+        }
+    }
 }
 
 /// Cloneable stop signal for every socket owned by one host.
@@ -40,11 +50,7 @@ impl SocketShutdown {
             .drain(..)
             .filter_map(|socket| socket.upgrade())
         {
-            let mut pending = socket.lock().expect("connection shutdown lock");
-            pending.stopped = true;
-            if let Some(socket) = &pending.socket {
-                let _ = socket.shutdown(Shutdown::Both);
-            }
+            socket.lock().expect("connection shutdown lock").stop();
         }
     }
 

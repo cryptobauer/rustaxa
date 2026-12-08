@@ -116,6 +116,7 @@ pub fn verify_dag_vdf_sortition(
             input.sortition_params,
             input.sender_eligible_vote_count,
             input.vdf_sortition_max_vote_count,
+            None,
         );
     }
 
@@ -157,6 +158,10 @@ pub fn verify_dag_vdf_sortition(
     })
 }
 
+#[allow(
+    clippy::too_many_arguments,
+    reason = "Pass the full sortition inputs to the observed verifier."
+)]
 fn verify_embedded_sortition(
     payload: &sortition::LegacyVdfSortition,
     public_key: &[u8; 32],
@@ -165,8 +170,9 @@ fn verify_embedded_sortition(
     params: crate::sortition::SortitionParams,
     votes: u64,
     max_votes: u64,
+    observer: Option<sortition::SortitionVerificationObserver<'_>>,
 ) -> Result<DagVdfSortitionVerification> {
-    let result = sortition::verify_decoded_legacy_vdf_sortition(
+    let result = sortition::verify_decoded_legacy_vdf_sortition_observed(
         params.into(),
         public_key,
         payload,
@@ -174,6 +180,7 @@ fn verify_embedded_sortition(
         vdf_input,
         votes,
         max_votes,
+        observer,
     )?;
     Ok(DagVdfSortitionVerification {
         vdf_status: if result.ok {
@@ -244,11 +251,16 @@ pub fn verify_dag_vdf_sortition_from_block(
         input.sortition_params,
         input.sender_eligible_vote_count,
         input.vdf_sortition_max_vote_count,
+        None,
     )
 }
 
 /// Builds the sortition messages from a decoded block and verifies its embedded proof.
 /// The caller has already checked the block level against the verification request.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "Pass the full DAG proof inputs to the sortition verifier."
+)]
 pub(crate) fn verify_decoded_block_sortition(
     block: &DagBlock,
     payload: &sortition::LegacyVdfSortition,
@@ -257,11 +269,12 @@ pub(crate) fn verify_decoded_block_sortition(
     params: crate::sortition::SortitionParams,
     votes: u64,
     max_votes: u64,
+    observer: Option<sortition::SortitionVerificationObserver<'_>>,
 ) -> Result<DagVdfSortitionVerification> {
     let vrf_input = construct_dag_vrf_input(block.level, proposal_period_hash);
     let vdf_input = construct_dag_vdf_message(block.pivot, &block.transactions);
     verify_embedded_sortition(
-        payload, public_key, &vrf_input, &vdf_input, params, votes, max_votes,
+        payload, public_key, &vrf_input, &vdf_input, params, votes, max_votes, observer,
     )
 }
 

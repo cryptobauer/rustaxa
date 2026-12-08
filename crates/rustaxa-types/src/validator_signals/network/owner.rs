@@ -49,6 +49,25 @@ pub struct OwnerTiming {
 }
 
 impl OwnerTiming {
+    /// Records a dispatch precheck that failed before the admission guard.
+    pub fn dispatch_query_failed() {
+        if let Some(dispatch) = DISPATCH.get() {
+            let elapsed = dispatch.at.elapsed();
+            PACKET_OWNER_TIME.observe(owner_row(dispatch.class, OwnerPhase::Wait), elapsed);
+            record(|| {
+                Event::new("network", "packet_application_owner")
+                    .sampled()
+                    .label("class", dispatch.class.label())
+                    .label("outcome", "dispatch_query_failed")
+                    .number("packet_id", dispatch.id)
+                    .number(
+                        "dispatch_to_query_failure_ns",
+                        u64::try_from(elapsed.as_nanos()).unwrap_or(u64::MAX),
+                    )
+            });
+        }
+    }
+
     /// Starts a span before the application guard is acquired.
     pub fn start() -> Option<Self> {
         Some(Self {
@@ -78,6 +97,7 @@ impl Drop for OwnerTiming {
         record(|| {
             let nanos = |duration: Duration| u64::try_from(duration.as_nanos()).unwrap_or(u64::MAX);
             let event = Event::new("network", "packet_application_owner")
+                .sampled()
                 .label("class", self.dispatch.class.label())
                 .number("packet_id", self.dispatch.id)
                 .number("before_acquire_ns", nanos(self.started - self.dispatch.at))

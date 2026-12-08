@@ -443,7 +443,9 @@ impl BoundConsensusApplication {
         sync_generation: u64,
         _slashing_submitters: Vec<SlashingSubmitterIdentity>,
     ) -> Result<PbftSyncIngressStep> {
+        let mut timing = OwnerTiming::start();
         let _action = self.source.mutation()?;
+        OwnerTiming::acquired(&mut timing);
         let correlation = self.core.pbft.network_service().admit_pbft_sync_source(
             crate::network_api::NetworkPbftSyncSourceRequest {
                 peer_id: source_peer_id,

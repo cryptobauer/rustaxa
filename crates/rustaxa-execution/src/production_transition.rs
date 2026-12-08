@@ -31,11 +31,13 @@ mod prepared;
 mod projection_signals;
 #[cfg(test)]
 mod tests;
+mod transaction_outcomes;
 
 pub(crate) use prepared::execute;
 pub use prepared::{PreparedProductionTransition, PreparedVerifiedProductionTransition};
 use prepared::{project_native_invocation, transaction_result_fields};
 use projection_signals::ProjectionWork;
+pub(crate) use transaction_outcomes::record_recovered_outcomes;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum TransactionEffects {

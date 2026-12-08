@@ -4,6 +4,8 @@ use rustaxa_consensus::network::service::*;
 
 use super::*;
 
+use rustaxa_types::validator_signals::network::RelayTiming;
+
 impl Worker {
     pub(super) fn gossip_transactions(&mut self) -> Result<()> {
         for lane in [5, 6] {
@@ -237,17 +239,34 @@ impl Worker {
         effects: Vec<NetworkEffect>,
         targets: &BTreeMap<NodeId, PeerRef>,
     ) -> Result<u64> {
+        self.execute_and_acknowledge(effects.into_iter().map(|effect| (effect, None)), targets)
+    }
+
+    pub(super) fn execute_retained_relay(
+        &mut self,
+        effect: NetworkEffect,
+        timing: Option<RelayTiming>,
+        targets: &BTreeMap<NodeId, PeerRef>,
+    ) -> Result<u64> {
+        self.execute_and_acknowledge(std::iter::once((effect, timing)), targets)
+    }
+
+    fn execute_and_acknowledge(
+        &mut self,
+        effects: impl IntoIterator<Item = (NetworkEffect, Option<RelayTiming>)>,
+        targets: &BTreeMap<NodeId, PeerRef>,
+    ) -> Result<u64> {
         #[cfg(feature = "packet_pipeline_bench")]
         let mut writes = Vec::new();
         let results = effects
             .into_iter()
-            .map(|effect| {
+            .map(|(effect, relay)| {
                 #[cfg(feature = "packet_pipeline_bench")]
                 let write_started = self
                     .slow_peer_trace
                     .as_ref()
                     .and_then(|trace| trace.start(&effect));
-                let result = self.execute_effect(&effect, targets);
+                let result = self.execute_effect(&effect, targets, relay);
                 #[cfg(feature = "packet_pipeline_bench")]
                 if let Some(started) = write_started {
                     writes.push(started.complete(result.is_ok()));
@@ -281,6 +300,7 @@ impl Worker {
         &mut self,
         effect: &NetworkEffect,
         targets: &BTreeMap<NodeId, PeerRef>,
+        relay: Option<RelayTiming>,
     ) -> Result<()> {
         let node = NodeId::new(effect.peer_id);
         let peer = targets
@@ -340,11 +360,12 @@ impl Worker {
                 ) {
                     return self.send_dag_sync_effect(peer, kind, effect);
                 }
-                self.send_packet_observed(
+                self.send_packet_with_relay_timing(
                     effect.source_payload_id,
                     peer,
                     kind,
                     &effect.payload_bytes,
+                    relay,
                 )
             }
             NETWORK_EFFECT_KIND_REQUEST_SYNC

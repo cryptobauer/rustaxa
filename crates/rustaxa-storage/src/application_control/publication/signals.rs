@@ -28,6 +28,7 @@ pub struct PublicationSignals {
     current: Option<Phase>,
     phases: [Option<PhaseResult>; 5],
     enabled: bool,
+    durable: bool,
 }
 
 impl PublicationSignals {
@@ -38,6 +39,7 @@ impl PublicationSignals {
             current: None,
             phases: Default::default(),
             enabled: metrics_enabled() || capture_enabled(),
+            durable: false,
         }
     }
 
@@ -56,6 +58,14 @@ impl PublicationSignals {
                 cpu_started: capture_enabled().then(thread_cpu_ns).flatten(),
             });
         }
+    }
+
+    pub(super) fn mark_durable(&mut self) {
+        self.durable = true;
+    }
+
+    pub fn is_durable(&self) -> bool {
+        self.durable
     }
 
     pub fn complete(&mut self) {

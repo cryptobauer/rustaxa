@@ -29,10 +29,10 @@ impl BoundConsensusApplication {
         marker: Vec<u8>,
         results: Vec<FinalChainEvmTransactionResult>,
         stop: u8,
+        signals: &mut PublicationSignals,
     ) -> Result<ConcreteStateIdentity> {
         #[cfg(not(feature = "production_integration_test"))]
         ensure!(stop == 0, "PRODUCTION_TEST_STOP_UNAVAILABLE");
-        let mut signals = PublicationSignals::new();
         let action = self.source.read_class(GateClass::Publication)?;
         let facts = evidence.request.context().facts();
         let period = facts.period.as_u64();
@@ -300,7 +300,7 @@ impl BoundConsensusApplication {
         let (identity, continuation, reset_generation) = self
             .source
             .concrete_state
-            .publish_certified_state_retaining_scope(action.guard, prepared, stop, &mut signals)?;
+            .publish_certified_state_retaining_scope(action.guard, prepared, stop, signals)?;
         live_cache.install(&plan, &continuation)?;
         let committed = self.core.pbft.verified_votes().commit_reward_vote_cursor(
             crate::pbft_vote_runtime::RewardVoteCursorCommitRequest {

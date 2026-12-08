@@ -437,6 +437,7 @@ fn next_candidate(
             use rustaxa_types::validator_signals::{Event, record};
             record(|| {
                 Event::new("dag", "transaction_eligible")
+                    .sampled()
                     .number("period", session.proposal_period)
                     .digest("transaction", candidate.entry.hash.0)
             });

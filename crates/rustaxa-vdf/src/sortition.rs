@@ -17,6 +17,12 @@ use crate::vrf::{
 use anyhow::{Context, Result, ensure};
 use rlp::{Rlp, RlpStream};
 
+mod verification;
+pub use verification::{
+    SortitionVerificationObserver, SortitionVerificationStage, verify_decoded_legacy_vdf_sortition,
+    verify_decoded_legacy_vdf_sortition_observed,
+};
+
 /// Legacy VDF/VRF sortition verification succeeded.
 pub const LEGACY_SORTITION_STATUS_VALID: u8 = 0;
 /// Caller-provided inputs violate the legacy sortition contract.
@@ -226,66 +232,6 @@ pub fn verify_legacy_vdf_sortition(
         vote_count,
         total_vote_count,
     )
-}
-
-/// Verifies the VRF proof, difficulty, and VDF proof of a decoded payload.
-/// Returns invalid proofs as status data and invalid runtime parameters as errors.
-pub fn verify_decoded_legacy_vdf_sortition(
-    params: LegacySortitionParams,
-    public_key: &[u8; VRF_PUBLIC_KEY_BYTES],
-    sortition: &LegacyVdfSortition,
-    vrf_input: &[u8],
-    vdf_input: &[u8],
-    vote_count: u64,
-    total_vote_count: u64,
-) -> Result<LegacyVdfSortitionVerification> {
-    let normalized_votes = normalized_vote_count(vote_count, total_vote_count)?;
-    let Some(vrf_output) = verify_output(public_key, &sortition.vrf_proof, vrf_input)? else {
-        return Ok(verification_failure(
-            LEGACY_SORTITION_STATUS_INVALID_VRF_PROOF,
-            0,
-            0,
-            sortition.difficulty,
-            [0_u8; VRF_OUTPUT_BYTES],
-        ));
-    };
-    let vrf_threshold = threshold_from_output(&vrf_output, normalized_votes);
-    let expected_difficulty = calculate_legacy_difficulty(params, vrf_threshold)?;
-    if sortition.difficulty != expected_difficulty {
-        return Ok(verification_failure(
-            LEGACY_SORTITION_STATUS_DIFFICULTY_MISMATCH,
-            vrf_threshold,
-            expected_difficulty,
-            sortition.difficulty,
-            vrf_output,
-        ));
-    }
-
-    if !verify_sortition_vdf(
-        sortition.difficulty,
-        params.vdf_lambda_bound,
-        vdf_input,
-        LEGACY_ASCII_HEX_MODULUS,
-        &sortition.vdf_proof,
-        &sortition.vdf_output,
-    ) {
-        return Ok(verification_failure(
-            LEGACY_SORTITION_STATUS_INVALID_VDF_PROOF,
-            vrf_threshold,
-            expected_difficulty,
-            sortition.difficulty,
-            vrf_output,
-        ));
-    }
-
-    Ok(LegacyVdfSortitionVerification {
-        ok: true,
-        status: LEGACY_SORTITION_STATUS_VALID,
-        vrf_output,
-        vrf_threshold,
-        expected_difficulty,
-        actual_difficulty: sortition.difficulty,
-    })
 }
 
 /// Proves a legacy VDF/VRF sortition payload using the Rust primitives.

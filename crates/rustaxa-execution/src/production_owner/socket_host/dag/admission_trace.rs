@@ -3,7 +3,7 @@
 use super::*;
 
 use ethereum_types::H256;
-use rustaxa_consensus::{DagIngressDecision, DagIngressStage};
+use rustaxa_consensus::{DagIngressCryptoStage, DagIngressDecision, DagIngressStage};
 use rustaxa_network::telemetry::{PacketCapture, PacketObjectReference};
 
 pub(super) struct DagAdmissionTrace<'a> {
@@ -56,6 +56,27 @@ impl DagIngressTrace for DagAdmissionTrace<'_> {
         for hash in transactions {
             self.observe_transaction(*hash);
         }
+    }
+
+    fn observe_crypto(
+        &mut self,
+        stage: DagIngressCryptoStage,
+        started: Instant,
+        elapsed: Duration,
+        passed: bool,
+    ) {
+        let label = match stage {
+            DagIngressCryptoStage::SignatureRecovery => "dag_signature_recovery",
+            DagIngressCryptoStage::VrfVerification => "dag_vrf_proof_verification",
+            DagIngressCryptoStage::VdfVerification => "dag_vdf_proof_verification",
+        };
+        self.capture.timed_stage(
+            "dag_admission",
+            label,
+            if passed { "passed" } else { "rejected" },
+            started..started + elapsed,
+            self.admission,
+        );
     }
 
     fn observe_proof_cache(&mut self, cache_hit: bool) {

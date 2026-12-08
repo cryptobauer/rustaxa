@@ -4,7 +4,7 @@ use rustaxa_consensus::network::service::*;
 use rustaxa_network::{host::MAX_DEFERRED_SYNC_WRITES, transport::PACKET_LIMIT};
 use rustaxa_types::validator_signals::network::{
     DEFERRED_EFFECT_CANCELLATIONS, DEFERRED_RELAY_FALLBACKS, DEFERRED_RESPONSE_FALLBACKS,
-    RelayFallback, ResponseFallback,
+    RelayClass, RelayFallback, RelayTiming, ResponseFallback,
 };
 
 use super::{effects::to_effect_result, *};
@@ -295,7 +295,12 @@ pub(super) struct Relays {
 
 struct PeerRelays {
     peer: PeerRef,
-    sends: VecDeque<NetworkEffect>,
+    sends: VecDeque<RetainedRelay>,
+}
+
+struct RetainedRelay {
+    effect: NetworkEffect,
+    timing: Option<RelayTiming>,
 }
 
 struct RelaySource {
@@ -350,7 +355,11 @@ impl Relays {
                 sends: VecDeque::new(),
             })
             .sends
-            .push_back(effect);
+            .push_back(RetainedRelay {
+                timing: relay_class(effect.packet_kind)
+                    .and_then(|class| RelayTiming::retain(class, effect.effect_id)),
+                effect,
+            });
         self.count += 1;
         self.bytes += bytes;
         None
@@ -383,6 +392,18 @@ impl Relays {
         } else {
             None
         }
+    }
+}
+
+fn relay_class(packet_kind: u32) -> Option<RelayClass> {
+    match PacketType::try_from(u8::try_from(packet_kind).ok()?).ok()? {
+        PacketType::VotePacket
+        | PacketType::VotesBundlePacket
+        | PacketType::PillarVotePacket
+        | PacketType::PillarVotesBundlePacket => Some(RelayClass::Vote),
+        PacketType::TransactionPacket => Some(RelayClass::TransactionGossip),
+        PacketType::DagBlockPacket => Some(RelayClass::DagGossip),
+        _ => None,
     }
 }
 
@@ -434,7 +455,7 @@ impl Worker {
         };
         let mut first_error = None;
         let targets = self.source_targets(&queued.peer);
-        for effect in queued.sends {
+        for RetainedRelay { effect, timing } in queued.sends {
             let key = (effect.transport_lane, effect.source_payload_id);
             let bytes = effect.payload_bytes.capacity();
             let result = if stopping {
@@ -444,7 +465,7 @@ impl Worker {
                     Err(anyhow::anyhow!("Network host stopped")),
                 )])
             } else {
-                self.execute_effect_batch(vec![effect], &targets)
+                self.execute_retained_relay(effect, timing, &targets)
             };
             if let Err(error) = result {
                 first_error.get_or_insert(error);

@@ -23,6 +23,34 @@ use rustaxa_vdf::{
 };
 use std::cell::{Cell, RefCell};
 
+#[derive(Default)]
+struct CryptoTrace {
+    checks: Vec<(DagIngressCryptoStage, bool)>,
+    proof_cache_hits: Vec<bool>,
+}
+
+impl DagIngressTrace for CryptoTrace {
+    fn start(&mut self, _: DagIngressStage) -> Option<usize> {
+        None
+    }
+
+    fn finish(&mut self, _: usize, _: DagIngressDecision) {}
+
+    fn observe_crypto(
+        &mut self,
+        stage: DagIngressCryptoStage,
+        _: std::time::Instant,
+        _: std::time::Duration,
+        passed: bool,
+    ) {
+        self.checks.push((stage, passed));
+    }
+
+    fn observe_proof_cache(&mut self, hit: bool) {
+        self.proof_cache_hits.push(hit);
+    }
+}
+
 const TRANSACTION_WEIGHT: u64 = 21_000;
 const VOTES: u64 = 100;
 const LANE: u32 = 6;
@@ -251,8 +279,23 @@ fn dag_packet_rechecks_dependencies_and_preserves_peer_and_storage_effects() -> 
     ];
 
     let first_peer = peer(7, 1);
-    let missing_parent =
-        network.ingest_dag_block_packet(first_peer.clone(), &child_packet, &execution)?;
+    let mut cold = CryptoTrace::default();
+    let missing_parent = network.ingest_dag_block_packet_observed(
+        first_peer.clone(),
+        &child_packet,
+        &execution,
+        &mut Some(&mut cold),
+    )?;
+    use DagIngressCryptoStage::{SignatureRecovery, VdfVerification, VrfVerification};
+    assert_eq!(
+        cold.checks,
+        [
+            (SignatureRecovery, true),
+            (VrfVerification, true),
+            (VdfVerification, true)
+        ]
+    );
+    assert_eq!(cold.proof_cache_hits, [false]);
     assert_eq!(
         missing_parent
             .admission
@@ -272,12 +315,20 @@ fn dag_packet_rechecks_dependencies_and_preserves_peer_and_storage_effects() -> 
         pending_dag_request: true,
         ..peer(7, 2)
     };
+    let mut reused = CryptoTrace::default();
     assert_rejected(
-        network.ingest_dag_block_packet(waiting_peer.clone(), &child_packet, &execution)?,
+        network.ingest_dag_block_packet_observed(
+            waiting_peer.clone(),
+            &child_packet,
+            &execution,
+            &mut Some(&mut reused),
+        )?,
         NETWORK_INGRESS_STATUS_DAG_BLOCK_IGNORED,
         NETWORK_DAG_REJECTION_ACTION_IGNORE,
         DAG_VERIFY_REJECT_MISSING_TIP,
     );
+    assert_eq!(reused.checks, [(SignatureRecovery, true)]);
+    assert_eq!(reused.proof_cache_hits, [true]);
     assert_peer_marks(&network, waiting_peer, &[])?;
     assert_eq!(execution.requests.borrow().len(), 2);
     assert_eq!(root.storage.dag().by_hash_rlp_optional(child_hash)?, None);

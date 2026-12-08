@@ -3,7 +3,7 @@
 use rustaxa_consensus::ConsensusLiveStatus;
 use rustaxa_types::validator_signals;
 use std::sync::Mutex;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 const SUMMARY_INTERVAL: Duration = Duration::from_secs(60);
 
@@ -34,7 +34,7 @@ impl Progress {
     }
 
     pub(super) fn record_finalization(&self, period: u64, hash: [u8; 32]) -> bool {
-        let observed = {
+        let (observed, wall) = {
             let mut state = self.state.lock().expect("progress lock");
             if period <= state.finalized_period {
                 return false;
@@ -42,9 +42,10 @@ impl Progress {
             state.finalized_period = period;
             let observed = Instant::now();
             state.last_advance = Some(observed);
-            observed
+            let wall = validator_signals::capture_enabled().then(SystemTime::now);
+            (observed, wall)
         };
-        validator_signals::record_finalization(period, hash, observed);
+        validator_signals::record_finalization(period, hash, observed, wall);
         tracing::debug!(target: "rustaxa::consensus", event = "block_finalized",
             finalized_period = period, block_hash = %hex::encode(hash), "Finalized block");
         true

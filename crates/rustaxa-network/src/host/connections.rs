@@ -52,7 +52,7 @@ impl SocketHost {
             HandshakeSource::Outbound { peer, .. } => (Some(*peer), None),
         };
         let cancel = Arc::new(Mutex::new(PendingSocket {
-            stopped: false,
+            stopped_at: None,
             socket,
         }));
         self.shutdown.register(&cancel).inspect_err(|_| {
@@ -199,7 +199,7 @@ fn run_handshake(
                 })?;
             let setup: Result<()> = (|| {
                 let mut pending = pending_io.lock().expect("handshake cancellation lock");
-                ensure!(!pending.stopped, "host stopped during TCP dial");
+                ensure!(pending.stopped_at.is_none(), "host stopped during TCP dial");
                 pending.socket = Some(socket.try_clone()?);
                 Ok(())
             })();
@@ -226,7 +226,7 @@ fn record_failure(
     let pending = pending_io.lock().expect("handshake cancellation lock");
     metrics.record(
         direction,
-        if pending.stopped {
+        if pending.stopped_at.is_some() {
             Outcome::Cancelled
         } else {
             outcome

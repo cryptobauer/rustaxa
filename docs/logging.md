@@ -132,10 +132,10 @@ failures, including transients that finish before the warning threshold.
 
 For a short private diagnostic run, set `RUSTAXA_VALIDATOR_SIGNAL_CAPTURE=1`
 before starting the validator. Retrieve `GET /diagnostics/validator-signals`
-through loopback in the validator’s network namespace. The metrics listener
-must accept loopback connections. The response
-contains up to 1,536 recent diagnostic records and 512 durable-head records. Save it while the
-process is running.
+through loopback in the validator's network namespace. The metrics listener
+must accept loopback connections. The response contains up to 1,536 recent
+diagnostic records and 512 durable-head records. Save it while the process
+is running.
 
 The first line gives the process ID and wall-clock origin in Unix nanoseconds.
 Each record has a monotonic offset from that origin, a component and a stage.
@@ -143,11 +143,16 @@ Use the recorded start and end offsets for intervals that started before the
 record was emitted. Compare offsets within the same process. Record clock
 uncertainty before comparing events across hosts.
 
-The header reports emitted, retained, overwritten and dropped records. The
-durable-head history has its own capacity and preserves records across
-contention for the general capture.
-A gap in a capture with loss is inconclusive. A durable-head record carries
-the period, block digest and offset of the runtime's durable observation.
+The header reports emitted, retained, overwritten and dropped records.
+The `sampled` total counts emitted records selected by an internal sampling
+rule. The `incomplete` total counts emitted records for operations that
+ended before their final observation, such as an HTTP request whose
+response did not flush. Both totals include records that were later
+overwritten. The durable-head history has its own capacity and preserves
+records across contention for the general capture. A gap in a capture with
+loss is inconclusive. A durable-head record carries
+the period, block digest, monotonic offset and local Unix time of the runtime's
+durable observation.
 Use canonical block data to determine how many unique workload transactions
 that period finalized. The first observed event after restart follows the
 restored head. Obtain a new snapshot soon after the event of interest.
@@ -155,8 +160,21 @@ restored head. Obtain a new snapshot soon after the event of interest.
 For an HTTP RPC correlation run, send a unique `X-Rustaxa-Run-Id` header
 with each attempt. Use a nonzero decimal unsigned 64-bit integer without
 leading zeros. Join the recorded ID to the client write, reply read and
-deadline. Within a batch, the capture also identifies the submission item. Tagged
-application gate records include the local request ID. Untagged gate holds
+deadline. Within a batch, the capture also identifies the submission item.
+Tagged application gate records include the local request ID. Untagged gate holds
 are captured for publication and for holds of at least one millisecond.
 A local flush does not establish client receipt. A request that did not
 reach parsed headers cannot carry a server-side correlation ID.
+
+A sampled DAG admission can report `signature_recovery`,
+`vrf_verification`, and `vdf_verification` separately. Each record carries
+the DAG block digest, elapsed nanoseconds and the result of that check.
+The `ingress_sortition` record shows the combined proof cache result. On a
+cache hit the validator skips both proof checks. A rejected VRF leaves no
+VDF check to record.
+
+The `execution/finalized_user_outcomes` record gives the user transaction
+totals for each captured durable period, including empty periods. The
+`execution/finalized_user_outcome` record gives the period, position,
+transaction digest and bounded outcome for up to 64 sampled users in a
+period. Canonical receipt status remains available for the whole period.

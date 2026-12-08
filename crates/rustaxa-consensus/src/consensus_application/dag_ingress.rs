@@ -1,5 +1,6 @@
 //! Resolves, verifies, and publishes an ingress DAG block and its transactions.
 
+mod crypto_trace;
 mod gas;
 mod payloads;
 mod publication;
@@ -11,6 +12,7 @@ use std::time::Instant;
 use rustaxa_types::validator_signals::{Event, capture_enabled, record};
 
 use crate::dag_transaction_service::DecodedDagTransaction;
+use crypto_trace::observe_crypto;
 
 use super::*;
 
@@ -175,26 +177,30 @@ impl ConsensusIngressService {
             };
             let mut author = None;
             if !step.complete {
-                let started = sample.then(Instant::now);
-                (step, author) = observe_dag_ingress(
+                (step, author) = observe_dag_ingress_with_trace(
                     trace,
                     DagIngressStage::ProposerAuthorization,
-                    || {
+                    |trace| {
+                        let observed = sample || trace.is_some();
+                        let mut observer = |started, elapsed, passed| {
+                            observe_crypto(
+                                trace,
+                                sample,
+                                block_hash,
+                                DagIngressCryptoStage::SignatureRecovery,
+                                started,
+                                elapsed,
+                                passed,
+                            );
+                        };
                         self.dag_transaction
-                            .verify_block_authorization_and_sender(&self.final_chain)
+                            .verify_block_authorization_and_sender_observed(
+                                &self.final_chain,
+                                observed.then_some(&mut observer as _),
+                            )
                     },
                     |(step, _)| verifier_decision(step),
                 )?;
-                if let Some(started) = started
-                    && author.is_some()
-                {
-                    record(|| {
-                        Event::new("dag", "ingress_authorization")
-                            .digest("dag_block", block_hash.0)
-                            .number("signature_recoveries", 1)
-                            .number("elapsed_ns", started.elapsed().as_nanos() as u64)
-                    });
-                }
             }
             if !step.complete {
                 step = observe_dag_ingress_with_trace(
@@ -207,8 +213,24 @@ impl ConsensusIngressService {
                         if !period_hash.found {
                             bail!("DAG_BLOCK_INGRESS_PROPOSAL_PERIOD_HASH_MISSING");
                         }
+                        use rustaxa_vdf::sortition::SortitionVerificationStage;
                         let started = sample.then(Instant::now);
-                        self.dag_transaction.verify_block_vdf_observed(
+                        let observed = sample || trace.is_some();
+                        let mut observer = |stage, started, elapsed, passed| {
+                            let stage = match stage {
+                                SortitionVerificationStage::Vrf => {
+                                    DagIngressCryptoStage::VrfVerification
+                                }
+                                SortitionVerificationStage::Vdf => {
+                                    DagIngressCryptoStage::VdfVerification
+                                }
+                            };
+                            observe_crypto(
+                                trace, sample, block_hash, stage, started, elapsed, passed,
+                            );
+                        };
+                        let mut cache_hit = None;
+                        let result = self.dag_transaction.verify_block_vdf_observed(
                             DagVerifyBlockVdfRequest {
                                 cursor_id: step.cursor_id,
                                 block_rlp: request.block_rlp.clone(),
@@ -216,25 +238,25 @@ impl ConsensusIngressService {
                                 proposal_period_hash: period_hash.hash,
                             },
                             |reused| {
-                                if let Some(trace) = trace.as_mut() {
-                                    trace.observe_proof_cache(reused);
-                                }
-                                if let Some(started) = started {
-                                    record(|| {
-                                        Event::new("dag", "ingress_sortition")
-                                            .digest("dag_block", block_hash.0)
-                                            .label(
-                                                "proof_cache",
-                                                if reused { "hit" } else { "miss" },
-                                            )
-                                            .number(
-                                                "elapsed_ns",
-                                                started.elapsed().as_nanos() as u64,
-                                            )
-                                    });
-                                }
+                                cache_hit = Some((reused, started.map(|start| start.elapsed())))
                             },
-                        )
+                            observed.then_some(&mut observer as _),
+                        );
+                        if let Some((reused, elapsed)) = cache_hit {
+                            if let Some(trace) = trace.as_mut() {
+                                trace.observe_proof_cache(reused);
+                            }
+                            if let Some(elapsed) = elapsed {
+                                record(|| {
+                                    Event::new("dag", "ingress_sortition")
+                                        .sampled()
+                                        .digest("dag_block", block_hash.0)
+                                        .label("proof_cache", if reused { "hit" } else { "miss" })
+                                        .number("elapsed_ns", elapsed.as_nanos() as u64)
+                                });
+                            }
+                        }
+                        result
                     },
                     verifier_decision,
                 )?;

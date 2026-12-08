@@ -19,13 +19,14 @@ impl DagTransactionService {
         &self,
         request: DagVerifyBlockVdfRequest,
     ) -> Result<DagVerifyBlockSessionStep> {
-        self.verify_block_vdf_observed(request, |_| {})
+        self.verify_block_vdf_observed(request, |_| {}, None)
     }
 
     pub(crate) fn verify_block_vdf_observed(
         &self,
         request: DagVerifyBlockVdfRequest,
         observe_cache: impl FnOnce(bool),
+        observe_verification: Option<rustaxa_vdf::sortition::SortitionVerificationObserver<'_>>,
     ) -> Result<DagVerifyBlockSessionStep> {
         let snapshot = self
             .dag
@@ -79,6 +80,7 @@ impl DagTransactionService {
                         inputs.sortition_params,
                         inputs.vote_count,
                         inputs.max_vote_count,
+                        observe_verification,
                     )
                 };
                 #[cfg(test)]

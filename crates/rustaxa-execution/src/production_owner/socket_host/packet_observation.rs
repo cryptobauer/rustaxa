@@ -6,6 +6,8 @@ use rustaxa_network::telemetry::{
 };
 use rustaxa_network::transport::PacketWriteOutcome;
 
+use rustaxa_types::validator_signals::network::RelayTiming;
+
 use super::*;
 
 #[derive(Default)]
@@ -131,9 +133,26 @@ impl Worker {
         kind: PacketType,
         payload: &[u8],
     ) -> Result<()> {
+        self.send_packet_with_relay_timing(source_id, peer, kind, payload, None)
+    }
+
+    pub(super) fn send_packet_with_relay_timing(
+        &mut self,
+        source_id: u64,
+        peer: &PeerRef,
+        kind: PacketType,
+        payload: &[u8],
+        relay: Option<RelayTiming>,
+    ) -> Result<()> {
         self.finish_sync_to_peer(peer)?;
-        self.packet_observation
-            .send(&mut self.socket, source_id, peer, kind, payload)
+        self.packet_observation.send_with_relay_timing(
+            &mut self.socket,
+            source_id,
+            peer,
+            kind,
+            payload,
+            relay,
+        )
     }
 }
 
@@ -181,10 +200,23 @@ impl DispatchObservation {
         kind: PacketType,
         payload: &[u8],
     ) -> Result<()> {
-        let Some(stage) = self.start_send(source_id, peer, kind) else {
-            return socket.send(peer, kind, payload);
+        self.send_with_relay_timing(socket, source_id, peer, kind, payload, None)
+    }
+
+    fn send_with_relay_timing(
+        &mut self,
+        socket: &mut SocketHost,
+        source_id: u64,
+        peer: &PeerRef,
+        kind: PacketType,
+        payload: &[u8],
+        relay: Option<RelayTiming>,
+    ) -> Result<()> {
+        let stage = self.start_send(source_id, peer, kind);
+        let (outcome, result) = socket.send_observed_with_status(peer, kind, payload, relay);
+        let Some(stage) = stage else {
+            return result;
         };
-        let (outcome, result) = socket.send_with_status(peer, kind, payload);
         let decision = match outcome {
             Some(PacketWriteOutcome::Written) => "socket_write_succeeded",
             Some(PacketWriteOutcome::Failed) => "socket_write_failed",

@@ -12,6 +12,7 @@ mod queue;
 mod shutdown;
 #[cfg(test)]
 mod tests;
+mod writes;
 
 use std::{
     collections::{HashMap, VecDeque},
@@ -349,55 +350,6 @@ impl SocketHost {
     /// Stops packet dispatch for a live session while its disconnect effect is pending.
     pub fn mark_malicious(&self, peer: &PeerRef) {
         let _ = self.registry.mark_malicious(peer);
-    }
-
-    /// Writes the complete packet through the ordered writer of the exact session.
-    ///
-    /// A missing, replaced, or failed socket returns an error. The writer
-    /// closes on I/O failure so an incomplete frame cannot be resumed.
-    pub fn send(&mut self, peer: &PeerRef, kind: PacketType, payload: &[u8]) -> Result<()> {
-        self.send_with_status(peer, kind, payload).1
-    }
-
-    /// Returns the local writer outcome and send result. An expired session has no writer outcome.
-    pub fn send_with_status(
-        &mut self,
-        peer: &PeerRef,
-        kind: PacketType,
-        payload: &[u8],
-    ) -> (Option<PacketWriteOutcome>, Result<()>) {
-        if !self.is_live(peer) {
-            return (
-                None,
-                Err(anyhow::anyhow!("network send target session expired")),
-            );
-        }
-        let session = self.active.get_mut(&peer.node).expect("live session");
-        #[cfg(not(feature = "packet_pipeline_bench"))]
-        let ActiveIo::Socket(socket) = &mut session.io;
-        #[cfg(feature = "packet_pipeline_bench")]
-        let socket = match &mut session.io {
-            ActiveIo::Socket(socket) => socket,
-            ActiveIo::Benchmark(benchmark) => {
-                let HostIo::Benchmark(writer) = &mut self.io else {
-                    unreachable!("benchmark session on a socket host");
-                };
-                return benchmark.send(writer, kind, payload);
-            }
-        };
-        let Some(writer) = &mut socket.writer else {
-            return (
-                Some(PacketWriteOutcome::Rejected),
-                Err(std::io::Error::from(std::io::ErrorKind::WouldBlock).into()),
-            );
-        };
-        let (outcome, result) = writer.send_packet_with_status(kind, payload);
-        if outcome == PacketWriteOutcome::Written
-            && let Some(collector) = &self.packet_collector
-        {
-            collector.outbound(session.lane, kind);
-        }
-        (Some(outcome), result.map(|_| ()))
     }
 
     /// Sends a disconnect to the exact connection and cancels its reader.

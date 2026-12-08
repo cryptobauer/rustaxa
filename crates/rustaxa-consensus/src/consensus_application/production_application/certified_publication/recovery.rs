@@ -10,11 +10,11 @@ impl BoundConsensusApplication {
         storage: &Arc<Storage>,
         owner: &ApplicationOwner,
         concrete: &mut ConcreteStateLifecycle,
-    ) -> Result<()> {
+    ) -> Result<Option<u64>> {
         ensure!(owner.is_for(storage), "PRODUCTION_RECOVERY_FOREIGN_OWNER");
         let read = owner.try_read(READ_WAIT)?;
         let Some(intent) = storage.pending_certified_intent()? else {
-            return Ok(());
+            return Ok(None);
         };
         let binding = Rlp::new(intent.binding());
         ensure!(
@@ -201,6 +201,7 @@ impl BoundConsensusApplication {
             checked == cert.val_at::<Vec<u8>>(9)?,
             "PRODUCTION_RECOVERY_CERTIFICATE_NATIVE_FACTS"
         );
-        owner.recover_certified_state(read, concrete, intent)
+        let advanced = owner.recover_certified_state(read, concrete, intent)?;
+        Ok(advanced.then_some(link.period))
     }
 }

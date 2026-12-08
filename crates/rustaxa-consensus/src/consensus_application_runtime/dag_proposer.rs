@@ -321,6 +321,7 @@ impl ConsensusApplicationRuntime {
                     if transaction.hash.0[0] < 16 {
                         record(|| {
                             Event::new("dag", "transaction_included")
+                                .sampled()
                                 .number("period", step.proposal_period)
                                 .digest("dag_block", signed.block_hash.0)
                                 .digest("transaction", transaction.hash.0)

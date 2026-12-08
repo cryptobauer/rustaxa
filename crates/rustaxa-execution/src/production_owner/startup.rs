@@ -215,12 +215,19 @@ impl ProductionApplication {
         let storage = Arc::new(storage);
         let owner = Arc::new(storage.claim_application_owner()?);
         let publication_started = Instant::now();
-        BoundConsensusApplication::recover_existing_publication(
+        let recovered = BoundConsensusApplication::recover_existing_publication(
             &config.selected,
             &storage,
             &owner,
             &mut lifecycle,
         )?;
+        if let Some(period) = recovered
+            && let Err(error) =
+                crate::production_transition::record_recovered_outcomes(&storage, period)
+        {
+            tracing::warn!(target: "rustaxa::execution", event = "recovered_outcomes_unavailable",
+                period, %error, "Cannot score recovered user transaction outcomes");
+        }
         lifecycle.initialize_latest_views()?;
         lifecycle.initialize_dpos_config(&bootstrap.final_chain.genesis_dpos_config_rlp()?)?;
         let restored_period = lifecycle.prior_reader().identity().period.as_u64();

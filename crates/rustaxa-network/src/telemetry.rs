@@ -494,6 +494,18 @@ impl PacketCapture {
         start: Instant,
         parent: Option<usize>,
     ) -> Option<usize> {
+        self.timed_stage(from, to, decision, start..Instant::now(), parent)
+    }
+
+    /// Adds a completed span with caller-measured start and end times.
+    pub fn timed_stage(
+        &mut self,
+        from: &'static str,
+        to: &'static str,
+        decision: &'static str,
+        time: std::ops::Range<Instant>,
+        parent: Option<usize>,
+    ) -> Option<usize> {
         let trace = self.trace.as_mut().expect("active capture");
         if trace.stages.len() == STAGE_LIMIT {
             if trace.complete {
@@ -511,8 +523,8 @@ impl PacketCapture {
             from,
             to,
             decision,
-            start_us: micros(start),
-            end_us: micros(Instant::now()),
+            start_us: micros(time.start),
+            end_us: micros(time.end),
             parent,
             outbound: None,
         });

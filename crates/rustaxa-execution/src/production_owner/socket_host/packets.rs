@@ -3,7 +3,7 @@
 use super::*;
 use rustaxa_network::telemetry::{PacketObjectReference, PacketOutcome, packet_class};
 use rustaxa_storage::StorageCoordinationError;
-use rustaxa_types::validator_signals::network::{sample_packet, with_packet_dispatch};
+use rustaxa_types::validator_signals::network::{OwnerTiming, sample_packet, with_packet_dispatch};
 
 impl Worker {
     pub(super) fn open(&mut self, peer: PeerRef, info: SessionInfo) -> Result<()> {
@@ -104,6 +104,7 @@ impl Worker {
             match self.query.pbft_sync_status(self.now_ms()) {
                 Ok(status) => !status.deep_syncing,
                 Err(error) => {
+                    OwnerTiming::dispatch_query_failed();
                     self.finish_packet_observation(&source, PacketOutcome::DispatchQueryError);
                     return Err(error);
                 }

@@ -2,6 +2,7 @@
 
 mod capture;
 pub mod consensus;
+pub mod execution;
 pub mod network;
 pub mod rpc;
 
@@ -365,6 +366,7 @@ pub fn write_metrics(text: &mut String) {
             .iter()
             .chain(network::FAMILIES)
             .chain(rpc::FAMILIES)
+            .chain(execution::FAMILIES)
         {
             family.write(text);
         }
@@ -405,6 +407,7 @@ mod tests {
             .iter()
             .chain(network::FAMILIES)
             .chain(rpc::FAMILIES)
+            .chain(execution::FAMILIES)
             .map(|family| family.series_limit())
             .sum();
         assert!(bound <= 1800, "performance series upper bound is {bound}");

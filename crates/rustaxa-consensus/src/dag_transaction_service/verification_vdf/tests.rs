@@ -9,8 +9,9 @@ use crate::dag_transaction_service::tests::{PROPOSER_VRF_SECRET, service_config}
 use rlp::RlpStream;
 use rustaxa_storage::Config;
 use rustaxa_vdf::prover::CancellationToken;
-use rustaxa_vdf::sortition::prove_legacy_vdf_sortition;
+use rustaxa_vdf::sortition::{SortitionVerificationStage, prove_legacy_vdf_sortition};
 use rustaxa_vdf::vrf::public_key_from_secret;
+use std::cell::RefCell;
 
 #[test]
 fn proof_hit_advances_current_cursor_and_invalid_proofs_run_each_time() -> Result<()> {
@@ -47,6 +48,7 @@ fn proof_hit_advances_current_cursor_and_invalid_proofs_run_each_time() -> Resul
     let bytes = block.out().to_vec();
     let root = DagTransactionService::restore(storage.clone(), config.clone())?;
 
+    let crypto_checks = RefCell::new(Vec::new());
     let verify = |root: &DagTransactionService, cursor_id, period_hash, eligibility_status| {
         root.lock_dag()?.verify_block_session = Some(DagVerifyBlockSession {
             cursor_id,
@@ -67,12 +69,16 @@ fn proof_hit_advances_current_cursor_and_invalid_proofs_run_each_time() -> Resul
             eligibility_status,
             error_code: String::new(),
         });
-        root.verify_block_vdf(DagVerifyBlockVdfRequest {
-            cursor_id,
-            block_rlp: bytes.clone(),
-            block_level: 1,
-            proposal_period_hash: period_hash,
-        })
+        root.verify_block_vdf_observed(
+            DagVerifyBlockVdfRequest {
+                cursor_id,
+                block_rlp: bytes.clone(),
+                block_level: 1,
+                proposal_period_hash: period_hash,
+            },
+            |_| {},
+            Some(&mut |stage, _, _, passed| crypto_checks.borrow_mut().push((stage, passed))),
+        )
     };
 
     benchmark_dag_proof::start();
@@ -108,6 +114,15 @@ fn proof_hit_advances_current_cursor_and_invalid_proofs_run_each_time() -> Resul
     let sample = benchmark_dag_proof::finish();
     assert_eq!(sample.cache_hits, 2);
     assert_eq!(sample.proof_calls, 3);
+    assert_eq!(
+        crypto_checks.take(),
+        [
+            (SortitionVerificationStage::Vrf, true),
+            (SortitionVerificationStage::Vdf, true),
+            (SortitionVerificationStage::Vrf, false),
+            (SortitionVerificationStage::Vrf, false),
+        ]
+    );
 
     drop(root);
     let restored = DagTransactionService::restore(storage.clone(), config.clone())?;

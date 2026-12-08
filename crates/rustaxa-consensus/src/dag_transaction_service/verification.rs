@@ -1,6 +1,9 @@
 //! Binds the authorization, transaction lookup and gas reports to the verifier cursor.
 
 use super::*;
+use std::time::{Duration, Instant};
+
+type SignatureObserver<'a> = &'a mut dyn FnMut(Instant, Duration, bool);
 
 /// Ordered transaction views prepared for retained C++ materialization.
 #[derive(Clone, Debug)]
@@ -187,7 +190,15 @@ impl DagTransactionService {
         &self,
         final_chain: &FinalChain,
     ) -> Result<(DagVerifyBlockSessionStep, Option<H160>)> {
-        self.verify_block_authorization_with_hook(final_chain, || {})
+        self.verify_block_authorization_and_sender_observed(final_chain, None)
+    }
+
+    pub(crate) fn verify_block_authorization_and_sender_observed(
+        &self,
+        final_chain: &FinalChain,
+        observe_signature: Option<SignatureObserver<'_>>,
+    ) -> Result<(DagVerifyBlockSessionStep, Option<H160>)> {
+        self.verify_block_authorization_with_hook(final_chain, || {}, observe_signature)
     }
 
     #[cfg(test)]
@@ -196,7 +207,7 @@ impl DagTransactionService {
         final_chain: &FinalChain,
         between_query_and_apply: impl FnOnce(),
     ) -> Result<DagVerifyBlockSessionStep> {
-        self.verify_block_authorization_with_hook(final_chain, between_query_and_apply)
+        self.verify_block_authorization_with_hook(final_chain, between_query_and_apply, None)
             .map(|(step, _)| step)
     }
 
@@ -204,8 +215,9 @@ impl DagTransactionService {
         &self,
         final_chain: &FinalChain,
         between_query_and_apply: impl FnOnce(),
+        observe_signature: Option<SignatureObserver<'_>>,
     ) -> Result<(DagVerifyBlockSessionStep, Option<H160>)> {
-        let request = match self.prepare_verify_block_authorization()? {
+        let request = match self.prepare_verify_block_authorization(observe_signature)? {
             DagVerifyBlockAuthorizationRequestOrStep::Request(request) => request,
             DagVerifyBlockAuthorizationRequestOrStep::Step(step) => return Ok((step, None)),
         };
@@ -229,6 +241,7 @@ impl DagTransactionService {
     /// decode or recovery failure removes only the unchanged owning cursor.
     fn prepare_verify_block_authorization(
         &self,
+        observe_signature: Option<SignatureObserver<'_>>,
     ) -> Result<DagVerifyBlockAuthorizationRequestOrStep> {
         let snapshot = {
             let mut dag = self.dag.lock()?;
@@ -244,9 +257,12 @@ impl DagTransactionService {
         )
         .context("DAG_VERIFY_SESSION_AUTHORIZATION_BLOCK_DECODE")
         .and_then(|block| {
-            block
-                .recover_sender()
-                .context("DAG_VERIFY_SESSION_AUTHORIZATION_SENDER_RECOVERY")
+            let started = observe_signature.is_some().then(Instant::now);
+            let recovery = block.recover_sender();
+            if let Some((observe, started)) = observe_signature.zip(started) {
+                observe(started, started.elapsed(), recovery.is_some());
+            }
+            recovery.context("DAG_VERIFY_SESSION_AUTHORIZATION_SENDER_RECOVERY")
         }) {
             Ok(sender) => H160::from(sender.0),
             Err(error) => {

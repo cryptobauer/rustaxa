@@ -160,6 +160,7 @@ impl ApplicationConcreteState {
             ensure!(stop != 3, "CERTIFIED_TEST_AFTER_CONCRETE_COMMIT");
             signals.start(PublicationPhase::Finalization);
             effects.commit_batch(&self.owner.storage, final_batch, true)?;
+            signals.mark_durable();
             signals.complete();
             ensure!(stop != 4, "CERTIFIED_TEST_AFTER_PRIMARY_COMMIT");
             signals.start(PublicationPhase::Install);
@@ -224,12 +225,13 @@ impl CertifiedPublicationIntent {
 impl ApplicationOwner {
     /// Resolves an exact durable intent before clients exist. The application
     /// must independently qualify its certificate, configuration and schedule.
+    /// Returns whether recovery advances the durable primary head.
     pub fn recover_certified_state(
         &self,
         read: ApplicationReadScope<'_>,
         lifecycle: &mut ConcreteStateLifecycle,
         intent: CertifiedPublicationIntent,
-    ) -> Result<()> {
+    ) -> Result<bool> {
         ensure!(
             read.matches_owner(&self.key) && read.is_current(),
             "CERTIFIED_RECOVERY_OWNER_SCOPE"
@@ -268,6 +270,6 @@ impl ApplicationOwner {
         if result.is_ok() {
             drop(effects.finish()?);
         }
-        result
+        result.map(|()| is_next)
     }
 }

@@ -177,6 +177,10 @@ fn dashboard_keeps_a_pbft_vote_target_without_a_matching_block() {
 
 #[test]
 fn dashboard_omits_references_for_malformed_pbft_sync() {
+    use rustaxa_types::validator_signals::network::{
+        OwnerPhase, PACKET_OWNER_TIME, PacketClass, owner_row, sample_packet,
+    };
+
     let directory = tempfile::tempdir().unwrap();
     let application =
         ProductionApplication::open_startup(fixture_startup(directory.path())).unwrap();
@@ -190,6 +194,18 @@ fn dashboard_omits_references_for_malformed_pbft_sync() {
     assert!(
         host.with_worker(|worker| Ok(worker.sync_peer().is_some()))
             .unwrap()
+    );
+
+    // Only the initial status and period update are queued before these packets.
+    let sampled_id = (3..).find(|&id| sample_packet(id)).unwrap();
+    for _ in 3..sampled_id {
+        advertise(&client, &mut remote, &remote_peer, false, 20);
+    }
+    let wait = owner_row(PacketClass::PbftSync, OwnerPhase::Wait);
+    let active = owner_row(PacketClass::PbftSync, OwnerPhase::Active);
+    let before = (
+        PACKET_OWNER_TIME.count(wait),
+        PACKET_OWNER_TIME.count(active),
     );
 
     remote
@@ -214,6 +230,9 @@ fn dashboard_omits_references_for_malformed_pbft_sync() {
             .iter()
             .any(|stage| stage.to == "native_handler")
     );
+    assert_eq!(trace.source.packet_id, sampled_id);
+    assert!(PACKET_OWNER_TIME.count(wait) > before.0);
+    assert!(PACKET_OWNER_TIME.count(active) > before.1);
     assert!(trace.references.is_empty());
     assert_eq!(trace.references_omitted, 0);
 }

@@ -20,6 +20,8 @@ struct History {
     events: VecDeque<(u64, Event)>,
     limit: usize,
     emitted: u64,
+    sampled: u64,
+    incomplete: u64,
 }
 
 impl History {
@@ -28,6 +30,8 @@ impl History {
             events: VecDeque::with_capacity(limit),
             limit,
             emitted: 0,
+            sampled: 0,
+            incomplete: 0,
         }
     }
 
@@ -35,6 +39,8 @@ impl History {
         if self.events.len() == self.limit {
             self.events.pop_front();
         }
+        self.sampled += u64::from(event.sampled);
+        self.incomplete += u64::from(event.incomplete);
         self.events.push_back((offset, event));
         self.emitted += 1;
     }
@@ -52,6 +58,8 @@ pub struct Event {
     component: &'static str,
     stage: &'static str,
     fields: Vec<(&'static str, Value)>,
+    sampled: bool,
+    incomplete: bool,
 }
 
 impl Event {
@@ -60,7 +68,21 @@ impl Event {
             component,
             stage,
             fields: Vec::new(),
+            sampled: false,
+            incomplete: false,
         }
+    }
+
+    /// Marks a record selected by an internal sampling rule.
+    pub fn sampled(mut self) -> Self {
+        self.sampled = true;
+        self
+    }
+
+    /// Marks an operation that ended before its last observation boundary.
+    pub fn incomplete(mut self) -> Self {
+        self.incomplete = true;
+        self
     }
 
     pub fn number(mut self, key: &'static str, value: u64) -> Self {
@@ -117,13 +139,25 @@ pub fn record(event: impl FnOnce() -> Event) {
 }
 
 /// Retains durable observations in a separate history after the progress lock is released.
-pub fn record_finalization(period: u64, hash: [u8; 32], observed: Instant) {
+pub fn record_finalization(
+    period: u64,
+    hash: [u8; 32],
+    observed: Instant,
+    wall: Option<SystemTime>,
+) {
     let Some(capture) = CAPTURE.get() else { return };
     let offset = monotonic_ns(observed);
     let event = Event::new("finalization", "durable_head_advanced")
         .number("period", period)
         .digest("block", hash)
         .number("observed_ns", offset);
+    let wall = wall
+        .and_then(|wall| wall.duration_since(UNIX_EPOCH).ok())
+        .and_then(|elapsed| u64::try_from(elapsed.as_nanos()).ok());
+    let event = match wall {
+        Some(wall) => event.number("observed_unix_ns", wall),
+        None => event,
+    };
     capture
         .finalizations
         .lock()
@@ -133,9 +167,14 @@ pub fn record_finalization(period: u64, hash: [u8; 32], observed: Instant) {
 
 pub fn write_capture() -> Option<String> {
     let capture = CAPTURE.get()?;
-    let (mut events, mut emitted) = {
+    let (mut events, mut emitted, sampled, incomplete) = {
         let history = capture.events.lock().ok()?;
-        (Vec::from(history.events.clone()), history.emitted)
+        (
+            Vec::from(history.events.clone()),
+            history.emitted,
+            history.sampled,
+            history.incomplete,
+        )
     };
     {
         let history = capture.finalizations.lock().ok()?;
@@ -146,7 +185,7 @@ pub fn write_capture() -> Option<String> {
     let mut text = String::new();
     writeln!(
         text,
-        "pid={} origin_unix_ns={} emitted={} retained={} overwritten={} dropped={}",
+        "pid={} origin_unix_ns={} emitted={} retained={} overwritten={} dropped={} sampled={sampled} incomplete={incomplete}",
         std::process::id(),
         capture.unix_ns,
         emitted,
@@ -162,6 +201,12 @@ pub fn write_capture() -> Option<String> {
             event.component, event.stage
         )
         .ok()?;
+        if event.sampled {
+            text.push_str(" sampled=1");
+        }
+        if event.incomplete {
+            text.push_str(" incomplete=1");
+        }
         for (key, value) in event.fields {
             write!(text, " {key}=").ok()?;
             match value {
@@ -186,10 +231,12 @@ mod tests {
     #[test]
     fn history_keeps_latest_records_and_counts_overwrites() {
         let mut history = History::new(2);
-        for sequence in 0..=2 {
-            history.push(sequence, Event::new("test", "sample"));
-        }
+        history.push(0, Event::new("test", "sample").sampled());
+        history.push(1, Event::new("test", "incomplete").incomplete());
+        history.push(2, Event::new("test", "ordinary"));
         assert_eq!(history.emitted, 3);
+        assert_eq!(history.sampled, 1);
+        assert_eq!(history.incomplete, 1);
         assert_eq!(history.events.len(), 2);
         assert_eq!(history.events.front().unwrap().0, 1);
         assert_eq!(history.events.back().unwrap().0, 2);

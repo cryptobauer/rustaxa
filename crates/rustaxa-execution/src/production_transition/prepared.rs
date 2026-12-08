@@ -17,6 +17,7 @@ use rustaxa_consensus::native_session::{
 };
 use rustaxa_consensus::rewards_stats::RewardTransactionFact;
 use rustaxa_evm::{contracts::*, journal::ExecutionJournal};
+use rustaxa_storage::application_control::PublicationSignals;
 use rustaxa_storage::{
     ConcreteObserverAccountChange, ConcreteTransitionBuilder, PreparedConcreteTransition,
 };
@@ -27,6 +28,7 @@ use rustaxa_types::validator_signals::{Event, capture_enabled, metrics_enabled, 
 use crate::period_kernel::{PeriodState, settlement_delta};
 use crate::result_codec::gas_used;
 
+use super::transaction_outcomes::FinalizedOutcomes;
 use super::{ProjectionWork, TransactionEffects, TransactionPhase, run_transaction_phase};
 
 mod lifecycle_receipt;
@@ -103,9 +105,14 @@ impl PreparedVerifiedProductionTransition {
             transition,
             evidence,
         } = self;
+        let period = transition.next_identity().period.as_u64();
+        let mut outcomes = FinalizedOutcomes::start();
         let mut cumulative = 0_u64;
         let mut results = Vec::with_capacity(transition.transactions.len());
         for (transaction, result) in transition.transactions {
+            if let Some(outcomes) = &mut outcomes {
+                outcomes.observe(&transaction, &result);
+            }
             cumulative = cumulative
                 .checked_add(gas_used(&result))
                 .ok_or_else(|| anyhow::anyhow!("PRODUCTION_GAS_SUM_OVERFLOW"))?;
@@ -128,6 +135,7 @@ impl PreparedVerifiedProductionTransition {
             .transpose()?;
         let workload = (metrics_enabled() || capture_enabled())
             .then(|| (evidence.request().clone(), evidence.pbft_gas_limit()));
+        let mut signals = PublicationSignals::new();
         let publication = application.publish_verified_transition(
             authority,
             evidence,
@@ -140,7 +148,13 @@ impl PreparedVerifiedProductionTransition {
             transition.marker,
             results,
             stop,
+            &mut signals,
         );
+        let durable = signals.is_durable();
+        drop(signals);
+        if let Some(outcomes) = outcomes {
+            outcomes.publish(period, durable);
+        }
         if publication.is_ok()
             && let Some((request, gas_limit)) = workload
         {

@@ -2,6 +2,8 @@
 
 mod candidate;
 mod database_images;
+#[cfg(test)]
+mod execution_outcomes;
 mod imported;
 mod transaction_packet;
 

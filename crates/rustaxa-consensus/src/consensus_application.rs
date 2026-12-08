@@ -303,6 +303,15 @@ pub enum DagIngressDecision {
     HandlerError,
 }
 
+/// A cryptographic check reached during DAG ingress.
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum DagIngressCryptoStage {
+    SignatureRecovery,
+    VrfVerification,
+    VdfVerification,
+}
+
 /// Records DAG ingress stages on the capture for the current packet.
 #[doc(hidden)]
 pub trait DagIngressTrace {
@@ -314,6 +323,14 @@ pub trait DagIngressTrace {
     fn observe_publication_account_requests(&mut self, _members: usize, _concrete: usize) {}
     fn observe_native_transaction_decode(&mut self, _cache_hit: bool) {}
     fn observe_proof_cache(&mut self, _cache_hit: bool) {}
+    fn observe_crypto(
+        &mut self,
+        _stage: DagIngressCryptoStage,
+        _started: std::time::Instant,
+        _elapsed: std::time::Duration,
+        _passed: bool,
+    ) {
+    }
 }
 
 pub(crate) fn observe_dag_ingress<T>(

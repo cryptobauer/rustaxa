@@ -175,3 +175,37 @@ The performance schema has a tested maximum of 1,800 series per process,
 including histogram buckets, sums and counts. Duration histograms use the
 standard eight finite duration bounds. Value histograms for member counts
 use bounds of 1, 2, 4, 8, 16, 32, 128 and 1,024.
+
+For an overview during a stall, show these series for the same validator.
+
+| Panel | PromQL |
+| --- | --- |
+| Durable head | `rustaxa_finalized_period` |
+| Quorum evidence age | `time() - rustaxa_collector_last_success_timestamp_seconds{collector="pbft_quorum"}` |
+| Recent certification stages | `time() - rustaxa_pbft_cert_stage_last_completed_timestamp_seconds`. Show the period and round beside each stage. Several stages can complete in the same second. |
+| Pending public RPC | `rustaxa_api_requests_in_flight{service="rpc"}` |
+| Held application gate | `rustaxa_application_gate_active` beside `rustaxa_application_publication_phase_active` |
+
+### Finalized user transaction outcomes
+
+`rustaxa_finalized_user_transaction_outcomes_total{outcome}` counts top-level
+user transactions after their period reaches durable publication. The
+labels distinguish success, revert, out-of-gas and other typed engine
+failures. System transactions are excluded. `unknown` includes failed
+receipts whose typed reason is unavailable during recovery. An ordinary
+reopen does not count the old chain again.
+
+Check `rustaxa_finalized_user_transaction_outcomes_period` for the latest
+scored period. This gauge can advance for an empty period. Sum the outcome
+counts over the observation window and compare with canonical user
+transaction counts at the same durable boundaries.
+
+### Retained relay timing
+
+`rustaxa_peer_deferred_relay_seconds{class,phase}` samples retained votes,
+transaction gossip and DAG gossip. `wait_for_writer` ends when the socket
+write starts. `writing` measures the local socket write. The
+`rustaxa_peer_deferred_effect_cancellations_total{class}` counter covers
+deferred effects cancelled before submission to a writer. Check completed
+and cancelled writes separately when testing a disconnect. Use a receiving
+peer to verify delivery.
