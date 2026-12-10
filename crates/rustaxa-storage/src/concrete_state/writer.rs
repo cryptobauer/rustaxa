@@ -12,7 +12,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use rlp::{Rlp, RlpStream};
-use rocksdb::{ColumnFamilyDescriptor, DB, Direction, IteratorMode, Options, WriteBatch};
+#[cfg(test)]
+use rocksdb::IteratorMode;
+use rocksdb::{ColumnFamilyDescriptor, DB, Options, WriteBatch};
 use rustaxa_types::FinalChainBlockNumber;
 use rustaxa_types::concrete_state::{
     ConcreteAccountRecord, ConcreteRead, ConcreteReadError, ConcreteStateIdentity,
@@ -390,18 +392,19 @@ fn select_version(
         .cf_handle(column)
         .ok_or_else(|| corrupt(format!("value column family {column:?} is missing")))?;
     let target = versioned_key(prefix, period);
-    let mut iterator = db.iterator_cf(&handle, IteratorMode::From(&target, Direction::Reverse));
-    let Some(entry) = iterator.next() else {
+    let mut iterator = db.raw_iterator_cf(&handle);
+    iterator.seek_for_prev(target);
+    let Some((key, value)) = iterator.item() else {
+        iterator.status().map_err(|error| {
+            diagnostic_io(
+                error,
+                "history_seek_next_prior_prepared",
+                column,
+                "versioned_value",
+            )
+        })?;
         return Ok(None);
     };
-    let (key, value) = entry.map_err(|e| {
-        diagnostic_io(
-            e,
-            "history_seek_next_prior_prepared",
-            column,
-            "versioned_value",
-        )
-    })?;
     if key.len() != 40 || key[..32] != prefix {
         return Ok(None);
     }
