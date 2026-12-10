@@ -257,3 +257,5 @@ mod application;
 
 #[cfg(feature = "production_integration_test")]
 mod publication_recovery;
+
+mod projection_replay;

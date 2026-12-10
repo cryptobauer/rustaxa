@@ -206,6 +206,35 @@ pub struct ConcreteExecutionProbeView<'a> {
     pub(super) prepared: Option<&'a PreparedConcreteState>,
 }
 
+impl ConcreteExecutionProbeView<'_> {
+    /// Projects rows in input order and reports reused branch checks.
+    pub fn project_accounts<T>(
+        &self,
+        addresses: impl IntoIterator<Item = [u8; 20]>,
+        project: impl Fn([u8; 20], ConcreteRead<ConcreteAccountRecord>) -> T,
+    ) -> Result<(Vec<T>, u64), ConcreteReadError> {
+        let branches = ProjectionBranches::default();
+        let rows = addresses
+            .into_iter()
+            .map(|address| {
+                let read = match self.prepared {
+                    Some(prepared) => {
+                        self.writer.validate_prepared(prepared)?;
+                        self.writer.verified_account_with_branches(
+                            Some(prepared),
+                            address,
+                            Some(&branches),
+                        )
+                    }
+                    None => ConcreteStateRead::account(self.writer, address),
+                }?;
+                Ok(project(address, read))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok((rows, branches.hits()))
+    }
+}
+
 impl ConcreteExecutionProbe {
     /// Opens existing state read-only with exact current and historical checks.
     /// Missing/corrupt root dependencies and a period overflow fail closed.

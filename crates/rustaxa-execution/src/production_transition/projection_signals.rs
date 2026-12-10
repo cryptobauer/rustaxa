@@ -7,6 +7,7 @@ pub(super) struct ProjectionWork {
     cpu_ns: Option<u64>,
     account_lookups: u64,
     storage_lookups: u64,
+    reused_proofs: u64,
 }
 
 pub(super) struct Timer {
@@ -21,6 +22,7 @@ impl ProjectionWork {
             cpu_ns: Some(0),
             account_lookups: 0,
             storage_lookups: 0,
+            reused_proofs: 0,
         })
     }
 
@@ -40,6 +42,10 @@ impl ProjectionWork {
         self.storage_lookups += storage_lookups as u64;
     }
 
+    pub(super) fn reuse(&mut self, hits: u64) {
+        self.reused_proofs += hits;
+    }
+
     pub(super) fn record(self, period: u64, projection_hash: [u8; 32]) {
         record(|| {
             let event = Event::new("publication", "execution_projection")
@@ -51,8 +57,7 @@ impl ProjectionWork {
                 )
                 .number("account_row_lookups", self.account_lookups)
                 .number("storage_row_lookups", self.storage_lookups)
-                // The prepared view verifies paths without an account proof cache.
-                .number("reused_proofs", 0);
+                .number("reused_proofs", self.reused_proofs);
             match self.cpu_ns {
                 Some(cpu) => event.number("thread_cpu_ns", cpu),
                 None => event,

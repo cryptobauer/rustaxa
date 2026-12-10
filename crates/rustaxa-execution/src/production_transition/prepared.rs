@@ -95,6 +95,52 @@ pub struct PreparedVerifiedProductionTransition {
     evidence: rustaxa_consensus::VerifiedCertificateEvidence,
 }
 impl PreparedVerifiedProductionTransition {
+    #[cfg(all(test, feature = "production_integration_test"))]
+    pub(crate) fn assert_projection_matches(&self, scalar: &Self, count: usize) {
+        let actual = &self.transition;
+        let expected = &scalar.transition;
+        let receipts = |prepared: &Self| {
+            let mut cumulative = 0;
+            prepared
+                .results()
+                .map(|(tx, result)| {
+                    cumulative += gas_used(result);
+                    let output = publication_result(tx, result, cumulative);
+                    assert_eq!(output.status, 1);
+                    output.receipt_rlp
+                })
+                .collect::<Vec<_>>()
+        };
+
+        assert_eq!(actual.projection.transaction_effects.len(), count);
+        assert!(
+            actual
+                .projection
+                .transaction_effects
+                .windows(2)
+                .all(|pair| { pair[0].intermediate_state != pair[1].intermediate_state })
+        );
+        assert!(
+            actual
+                .projection
+                .transaction_effects
+                .iter()
+                .all(|effect| !effect.accounts.is_empty())
+        );
+        assert_eq!(
+            actual.projection.post_rewards_state.root,
+            self.next_identity().state_root
+        );
+        assert_eq!(actual.native_replay.rewards, expected.native_replay.rewards);
+        assert!(!actual.native_replay.rewards.boundaries.is_empty());
+        assert_eq!(
+            encode_concrete_state_projection(&actual.projection),
+            encode_concrete_state_projection(&expected.projection)
+        );
+        assert_eq!(receipts(self), receipts(scalar));
+        assert_eq!(actual.marker, expected.marker);
+    }
+
     pub(crate) fn publish(
         self,
         application: &rustaxa_consensus::BoundConsensusApplication,

@@ -5,6 +5,7 @@ mod database_images;
 #[cfg(test)]
 mod execution_outcomes;
 mod imported;
+mod projection;
 mod transaction_packet;
 
 use candidate::{PublicationCandidate, admit_certificate, candidate, prepare_scheduled};

@@ -362,8 +362,17 @@ impl ConcreteStateWriter {
         prepared: Option<&PreparedConcreteState>,
         address: [u8; 20],
     ) -> Result<ConcreteRead<ConcreteAccountRecord>, ConcreteReadError> {
+        self.verified_account_with_branches(prepared, address, None)
+    }
+
+    pub(super) fn verified_account_with_branches(
+        &self,
+        prepared: Option<&PreparedConcreteState>,
+        address: [u8; 20],
+        branches: Option<&ProjectionBranches>,
+    ) -> Result<ConcreteRead<ConcreteAccountRecord>, ConcreteReadError> {
         let identity = prepared.map_or(self.prior, |state| state.next);
-        self.verify_account_rows(prepared, None, identity, address)
+        self.account_rows(prepared, None, identity, address, branches)
     }
 
     pub(super) fn verify_account_rows(
@@ -372,6 +381,17 @@ impl ConcreteStateWriter {
         phase_rows: Option<&BTreeMap<RowKey, Vec<u8>>>,
         identity: ConcreteStateIdentity,
         address: [u8; 20],
+    ) -> Result<ConcreteRead<ConcreteAccountRecord>, ConcreteReadError> {
+        self.account_rows(prepared, phase_rows, identity, address, None)
+    }
+
+    fn account_rows(
+        &self,
+        prepared: Option<&PreparedConcreteState>,
+        phase_rows: Option<&BTreeMap<RowKey, Vec<u8>>>,
+        identity: ConcreteStateIdentity,
+        address: [u8; 20],
+        branches: Option<&ProjectionBranches>,
     ) -> Result<ConcreteRead<ConcreteAccountRecord>, ConcreteReadError> {
         let path = account_version_prefix(address);
         let store = PreparedTrieStore {
@@ -383,7 +403,7 @@ impl ConcreteStateWriter {
             value_column: "3",
             address: None,
         };
-        store.account(path)
+        store.account(path, branches)
     }
 
     pub(super) fn get(
@@ -478,16 +498,20 @@ impl PreparedTrieStore<'_> {
     fn account(
         &self,
         path: [u8; 32],
+        branches: Option<&ProjectionBranches>,
     ) -> Result<ConcreteRead<ConcreteAccountRecord>, ConcreteReadError> {
-        let proof = verify_path(
-            self,
-            self.identity.state_root,
-            path,
-            "2",
-            "3",
-            |path| path,
-            TrieSchema::Account,
-        )?;
+        let proof = match branches {
+            Some(branches) => branches.verify(self, path),
+            None => verify_path(
+                self,
+                self.identity.state_root,
+                path,
+                "2",
+                "3",
+                |path| path,
+                TrieSchema::Account,
+            ),
+        }?;
         account_from_proof(proof, || self.value_for_prefix(path))
     }
 }

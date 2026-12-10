@@ -29,6 +29,8 @@ use std::collections::BTreeSet;
 
 mod prepared;
 mod projection_signals;
+#[cfg(all(test, feature = "production_integration_test"))]
+pub(crate) mod projection_test;
 #[cfg(test)]
 mod tests;
 mod transaction_outcomes;
@@ -143,10 +145,25 @@ impl ProductionState<'_> {
             .collect()
     }
     fn read_accounts<T>(
-        &self,
+        &mut self,
         project: impl Fn(ConcreteObserverAccountChange) -> T,
     ) -> Result<Vec<T>> {
         let view = self.view()?;
+        let use_cache = self.transaction_effects == TransactionEffects::Collect;
+        #[cfg(all(test, feature = "production_integration_test"))]
+        let use_cache = use_cache && !projection_test::scalar();
+        if use_cache {
+            let (rows, reused) = view
+                .project_accounts(self.touched.iter().copied(), |address, account| {
+                    project(ConcreteObserverAccountChange { address, account })
+                })?;
+            #[cfg(all(test, feature = "production_integration_test"))]
+            projection_test::record_reuse(reused);
+            if let Some(work) = &mut self.projection_work {
+                work.reuse(reused);
+            }
+            return Ok(rows);
+        }
         self.touched
             .iter()
             .map(|address| {

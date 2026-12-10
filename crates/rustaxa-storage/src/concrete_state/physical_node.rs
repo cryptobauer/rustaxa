@@ -12,6 +12,9 @@
     clippy::cast_sign_loss
 )]
 
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+
 use rlp::{Rlp, RlpStream};
 use rustaxa_types::FinalChainBlockNumber;
 use rustaxa_types::concrete_state::{ConcreteReadError, ConcreteStateIdentity};
@@ -105,6 +108,7 @@ pub(super) fn verify_account_path<S: PhysicalTrieStore>(
         value_prefix: |path| path,
         schema: TrieSchema::Account,
         account_cache: Some(cache),
+        projection_branches: None,
     };
     let result = match cache.hash_reference(&context.target) {
         Some(reference) => {
@@ -115,7 +119,7 @@ pub(super) fn verify_account_path<S: PhysicalTrieStore>(
                     &reference.prefix[..reference.length],
                     reference.child_depth,
                 )
-                .and_then(VerifiedNode::into_proof)
+                .and_then(proof_outcome)
         }
         None => context.verify(store.identity().state_root),
     };
@@ -141,8 +145,113 @@ pub(crate) fn verify_path<S: PhysicalTrieStore>(
         value_prefix,
         schema,
         account_cache: None,
+        projection_branches: None,
     }
     .verify(root)
+}
+
+/// Reuses authenticated direct branches during a single account projection.
+#[derive(Default)]
+pub(super) struct ProjectionBranches {
+    nodes: RefCell<HashMap<[u8; 32], ProjectionBranch>>,
+    hits: Cell<u64>,
+}
+
+struct ProjectionBranch {
+    raw: Vec<u8>,
+    position: BranchPosition,
+    children: [Option<[u8; 32]>; 16],
+}
+
+impl ProjectionBranches {
+    pub(super) fn verify<S: PhysicalTrieStore>(
+        &self,
+        store: &S,
+        path: [u8; 32],
+    ) -> Result<PathProof, ConcreteReadError> {
+        Context {
+            store,
+            target: bytes_to_nibbles(path),
+            node_column: "2",
+            value_column: "3",
+            value_prefix: |path| path,
+            schema: TrieSchema::Account,
+            account_cache: None,
+            projection_branches: Some(self),
+        }
+        .verify(store.identity().state_root)
+    }
+
+    pub(super) fn hits(&self) -> u64 {
+        self.hits.get()
+    }
+
+    fn selected(
+        &self,
+        hash: [u8; 32],
+        raw: &[u8],
+        prefix: &[u8],
+        depth: usize,
+        target: &[u8; 64],
+    ) -> Option<Option<[u8; 32]>> {
+        let nodes = self.nodes.borrow();
+        let branch = nodes.get(&hash)?;
+        if branch.raw != raw
+            || branch.position.prefix[..branch.position.length] != *prefix
+            || branch.position.depth != depth
+        {
+            return None;
+        }
+        self.hits.set(self.hits.get().saturating_add(1));
+        Some(branch.children[usize::from(target[prefix.len()])])
+    }
+
+    fn remember(&self, hash: [u8; 32], raw: Vec<u8>, prefix: &[u8], depth: usize) {
+        const MAX_BRANCHES: usize = 128;
+        const MAX_RAW_BYTES: usize = 1024;
+
+        let mut nodes = self.nodes.borrow_mut();
+        if nodes.len() >= MAX_BRANCHES || raw.capacity() > MAX_RAW_BYTES {
+            return;
+        }
+        let rlp = Rlp::new(&raw);
+        if !rlp.is_list() || rlp.item_count() != Ok(16) {
+            return;
+        }
+        let mut children = [None; 16];
+        for (child, slot) in rlp.iter().zip(&mut children) {
+            // Embedded children have physical version dependencies.
+            if !child.is_data() {
+                return;
+            }
+            let Ok(reference) = child.data() else {
+                return;
+            };
+            if !reference.is_empty() {
+                let Ok(hash) = reference.try_into() else {
+                    return;
+                };
+                *slot = Some(hash);
+            }
+        }
+        if nodes.try_reserve(1).is_err() {
+            return;
+        }
+        let mut position = BranchPosition {
+            prefix: [0; 64],
+            length: prefix.len(),
+            depth,
+        };
+        position.prefix[..prefix.len()].copy_from_slice(prefix);
+        nodes.insert(
+            hash,
+            ProjectionBranch {
+                raw,
+                position,
+                children,
+            },
+        );
+    }
 }
 
 /// Traverses and authenticates every live leaf under one storage root.
@@ -163,6 +272,7 @@ struct Context<'a, S, F> {
     value_prefix: F,
     schema: TrieSchema,
     account_cache: Option<&'a AccountProofCache>,
+    projection_branches: Option<&'a ProjectionBranches>,
 }
 
 struct VerifiedNode {
@@ -170,11 +280,8 @@ struct VerifiedNode {
     proof: Option<PathProof>,
 }
 
-impl VerifiedNode {
-    fn into_proof(self) -> Result<PathProof, ConcreteReadError> {
-        self.proof
-            .ok_or_else(|| corrupt("physical trie path produced no proof outcome"))
-    }
+fn proof_outcome(proof: Option<PathProof>) -> Result<PathProof, ConcreteReadError> {
+    proof.ok_or_else(|| corrupt("physical trie path produced no proof outcome"))
 }
 
 impl<S: PhysicalTrieStore, F: Fn([u8; 32]) -> [u8; 32] + Copy> Context<'_, S, F> {
@@ -191,15 +298,40 @@ impl<S: PhysicalTrieStore, F: Fn([u8; 32]) -> [u8; 32] + Copy> Context<'_, S, F>
         if root == super::codec::empty_trie_root() {
             return Ok(PathProof::NonMember);
         }
+        self.verify_hashed(root, &[], 0, "physical trie root hash mismatch")
+            .and_then(proof_outcome)
+    }
+
+    fn verify_hashed(
+        &self,
+        hash: [u8; 32],
+        prefix: &[u8],
+        depth: usize,
+        mismatch: &str,
+    ) -> Result<Option<PathProof>, ConcreteReadError> {
         let raw = self
             .store
-            .node(self.node_column, root)?
+            .node(self.node_column, hash)?
             .ok_or_else(|| ConcreteReadError::HistoryUnavailable(self.store.identity()))?;
-        let verified = self.node(&raw, &[], true, 0)?;
-        if self.hash(&verified.canonical) != root {
-            return Err(corrupt("physical trie root hash mismatch"));
+        if let Some(cache) = self.projection_branches
+            && let Some(child) = cache.selected(hash, &raw, prefix, depth, &self.target)
+        {
+            let Some(child) = child else {
+                return Ok(Some(PathProof::NonMember));
+            };
+            let mut child_prefix = [0; 64];
+            child_prefix[..prefix.len()].copy_from_slice(prefix);
+            child_prefix[prefix.len()] = self.target[prefix.len()];
+            return self.verify_child(child, &child_prefix[..prefix.len() + 1], depth + 2);
         }
-        verified.into_proof()
+        let verified = self.node(&raw, prefix, true, depth)?;
+        if self.hash(&verified.canonical) != hash {
+            return Err(corrupt(mismatch));
+        }
+        if let Some(cache) = self.projection_branches {
+            cache.remember(hash, raw, prefix, depth);
+        }
+        Ok(verified.proof)
     }
 
     fn copy(&self, raw: &[u8]) -> Result<Vec<u8>, ConcreteReadError> {
@@ -271,10 +403,10 @@ impl<S: PhysicalTrieStore, F: Fn([u8; 32]) -> [u8; 32] + Copy> Context<'_, S, F>
                 proof: None,
             });
         }
-        let verified = self.verify_child(hash, prefix, depth + 1)?;
+        let proof = self.verify_child(hash, prefix, depth + 1)?;
         Ok(VerifiedNode {
             canonical: self.copy(raw)?,
-            proof: verified.proof,
+            proof,
         })
     }
 
@@ -283,16 +415,8 @@ impl<S: PhysicalTrieStore, F: Fn([u8; 32]) -> [u8; 32] + Copy> Context<'_, S, F>
         hash: [u8; 32],
         prefix: &[u8],
         depth: usize,
-    ) -> Result<VerifiedNode, ConcreteReadError> {
-        let child = self
-            .store
-            .node(self.node_column, hash)?
-            .ok_or_else(|| ConcreteReadError::HistoryUnavailable(self.store.identity()))?;
-        let verified = self.node(&child, prefix, true, depth)?;
-        if self.hash(&verified.canonical) != hash {
-            return Err(corrupt("physical trie child hash mismatch"));
-        }
-        Ok(verified)
+    ) -> Result<Option<PathProof>, ConcreteReadError> {
+        self.verify_hashed(hash, prefix, depth, "physical trie child hash mismatch")
     }
 
     fn branch(
