@@ -111,6 +111,59 @@ pub(super) fn prepare_native_code(
     Ok(())
 }
 
+pub(super) struct SnapshotSignedInput<'a>(&'a rustaxa_types::LegacyTransactionEnvelope);
+
+pub(super) fn snapshot_signed_inputs(
+    snapshot: &rustaxa_consensus::pbft_execution_validation::PbftExecutionSnapshot,
+) -> impl Iterator<Item = PeriodInput<'_>> {
+    snapshot
+        .transactions()
+        .iter()
+        .map(|envelope| PeriodInput::CheckedSigned(SnapshotSignedInput(envelope)))
+}
+
+pub(super) enum PeriodInput<'a> {
+    CheckedSigned(SnapshotSignedInput<'a>),
+    Raw(&'a [u8], LegacyInputKind),
+}
+
+impl<'a> From<(&'a [u8], LegacyInputKind)> for PeriodInput<'a> {
+    fn from((bytes, kind): (&'a [u8], LegacyInputKind)) -> Self {
+        Self::Raw(bytes, kind)
+    }
+}
+
+fn checked_signed_transaction(
+    position: rustaxa_types::FinalChainTransactionPosition,
+    envelope: &rustaxa_types::LegacyTransactionEnvelope,
+) -> Result<ExecutionTransaction> {
+    anyhow::ensure!(envelope.signature_valid, "EVM_INPUT_SIGNATURE_INVALID");
+    let sender = envelope
+        .sender
+        .ok_or_else(|| anyhow::anyhow!("EVM_INPUT_SENDER_UNAVAILABLE"))?;
+    let nonce_bytes = envelope.nonce.to_big_endian();
+    let first = nonce_bytes.iter().position(|b| *b != 0).unwrap_or(32);
+    Ok(ExecutionTransaction {
+        position,
+        hash: envelope.hash.0,
+        sender: sender.0,
+        receiver: envelope.receiver.map(|address| address.0),
+        nonce: FinalChainNonce::from_bytes(&nonce_bytes[first..])?,
+        gas_price: ExecutionGasPrice::new(BigUint::from_bytes_be(
+            &envelope.gas_price.to_big_endian(),
+        )),
+        gas_limit: envelope.gas.into(),
+        value: ExecutionValue::new(BigUint::from_bytes_be(&envelope.value.to_big_endian())),
+        input: envelope.data.clone(),
+        canonical_rlp: Some(envelope.rlp.clone()),
+        kind: if envelope.receiver.is_none() {
+            ExecutionTransactionKind::Create
+        } else {
+            ExecutionTransactionKind::Call
+        },
+    })
+}
+
 #[allow(
     clippy::too_many_arguments,
     reason = "Period execution coordinates separate state, transaction, and observer inputs."
@@ -122,7 +175,7 @@ pub(super) fn execute_transaction_stream<'a>(
     profile: ExecutionProfile,
     cornus: bool,
     credit_fees: bool,
-    transactions: impl IntoIterator<Item = (&'a [u8], LegacyInputKind)>,
+    transactions: impl IntoIterator<Item = impl Into<PeriodInput<'a>>>,
     hashes: &impl BlockHashRead,
     all_natives: &impl NativeAddressClassifier,
     consensus_natives: &impl NativeAddressClassifier,
@@ -130,12 +183,23 @@ pub(super) fn execute_transaction_stream<'a>(
 ) -> Result<PeriodKernelOutcome> {
     let mut sequence = PeriodConsensusSequence::new(block.period);
     let mut completed = Vec::new();
-    for (index, (bytes, kind)) in transactions.into_iter().enumerate() {
+    for (index, input) in transactions.into_iter().map(Into::into).enumerate() {
         let position = u32::try_from(index)
             .map_err(|_| anyhow::anyhow!("PBFT_PROBE_POSITION_OVERFLOW"))?
             .into();
+        let (bytes, kind) = match input {
+            PeriodInput::CheckedSigned(SnapshotSignedInput(envelope)) => {
+                (envelope.rlp.as_slice(), LegacyInputKind::Signed)
+            }
+            PeriodInput::Raw(bytes, kind) => (bytes, kind),
+        };
         let is_system = matches!(kind, LegacyInputKind::System);
-        let transaction = decode_legacy_input(position, bytes, kind)?;
+        let transaction = match input {
+            PeriodInput::CheckedSigned(SnapshotSignedInput(envelope)) => {
+                checked_signed_transaction(position, envelope)?
+            }
+            PeriodInput::Raw(..) => decode_legacy_input(position, bytes, kind)?,
+        };
         observer.transaction_started(&transaction);
         let mut journal = ExecutionJournal::new_with_correction_stage(
             concrete.view()?,
@@ -357,5 +421,34 @@ pub(super) fn settlement_delta(writes: JournalWritePlan) -> ConcreteObserverPhas
                 code: write.code,
             })
             .collect(),
+    }
+}
+
+#[cfg(test)]
+mod checked_input_tests {
+    use super::*;
+    use rustaxa_types::transaction::{LegacyTransactionInput, LegacyTransactionSigner};
+
+    #[test]
+    fn checked_snapshot_fields_match_signed_decoder() -> Result<()> {
+        for receiver in [None, Some(ethereum_types::H160([0x64; 20]))] {
+            let bytes =
+                LegacyTransactionSigner::new(&[0x56; 32])?.sign(&LegacyTransactionInput {
+                    nonce: 19u64.into(),
+                    value: ethereum_types::U256::MAX,
+                    gas_price: 8u64.into(),
+                    gas: 59000,
+                    receiver,
+                    data: vec![0, 7, 0x80],
+                    chain_id: 841,
+                })?;
+            let envelope = rustaxa_types::LegacyTransactionEnvelope::decode(&bytes)?;
+            let position = 23u32.into();
+            assert_eq!(
+                checked_signed_transaction(position, &envelope)?,
+                decode_legacy_input(position, &bytes, LegacyInputKind::Signed)?,
+            );
+        }
+        Ok(())
     }
 }

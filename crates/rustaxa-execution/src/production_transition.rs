@@ -329,16 +329,11 @@ fn run_transaction_phase<'store>(
         profile,
         facts.cornus,
         context.credit_fees(),
-        request
-            .snapshot()
-            .transactions()
-            .iter()
-            .map(|t| (t.rlp.as_slice(), LegacyInputKind::Signed))
-            .chain(
-                system_transactions
-                    .iter()
-                    .map(|t| (t.as_slice(), LegacyInputKind::System)),
-            ),
+        snapshot_signed_inputs(request.snapshot()).chain(
+            system_transactions
+                .iter()
+                .map(|t| PeriodInput::Raw(t.as_slice(), LegacyInputKind::System)),
+        ),
         &Hashes(|number| context.block_hash(number)),
         &Natives(
             |period, address| context.is_native(period, address),
