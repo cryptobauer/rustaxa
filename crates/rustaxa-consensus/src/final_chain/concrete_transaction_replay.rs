@@ -3,6 +3,9 @@
 use super::*;
 use crate::concrete_state_projection::FinalChainConcreteTransactionEffect;
 
+#[cfg(test)]
+mod replay_reuse_tests;
+
 impl FinalChain {
     /// Applies and checks each effect against the current sequential state.
     ///
@@ -53,8 +56,12 @@ impl FinalChain {
             )
         };
 
+        let extended = !self.pre_magnolia_fee_reward_period(block_number);
+        let mut validated_snapshot = None;
         let mut lifecycle_fold = None;
         for (transaction, effect) in transactions.iter().zip(transaction_effects) {
+            #[cfg(test)]
+            replay_reuse_tests::change_before_snapshot(effect.index, &mut dpos_snapshot);
             let dpos_before_effect = dpos_snapshot.clone();
             let mut semantic_changes = BTreeMap::new();
             let mut replay_boundary = None;
@@ -63,8 +70,19 @@ impl FinalChain {
                     && encode_concrete_evm_transaction(transaction) == effect.transaction_rlp,
                 "FINAL_CHAIN_CONCRETE_TRANSACTION_EFFECT_IDENTITY_MISMATCH"
             );
-            if let (Some(replay), Some(context)) = (native_replay.as_mut(), native_context) {
-                let extended = !self.pre_magnolia_fee_reward_period(block_number);
+            let empty_native_effect = effect.invocations.is_empty()
+                && effect.storage.is_empty()
+                && native_context.is_some()
+                && native_replay
+                    .as_ref()
+                    .is_some_and(|replay| replay.projection_snapshot() == &dpos_before_effect);
+            let reuse_boundary =
+                empty_native_effect && validated_snapshot.as_ref() == Some(&dpos_before_effect);
+            #[cfg(test)]
+            let reuse_boundary = replay_reuse_tests::record_boundary(effect.index, reuse_boundary);
+            if !reuse_boundary
+                && let (Some(replay), Some(context)) = (native_replay.as_mut(), native_context)
+            {
                 let boundary =
                     canonical_concrete_precompile_storage(replay.projection_snapshot(), extended)?;
                 let mut previous = None;
@@ -217,12 +235,22 @@ impl FinalChain {
                         anyhow::anyhow!("FINAL_CHAIN_NATIVE_LIFECYCLE_TRANSACTION_MISSING")
                     })?;
                 let transient_rows = validate_native_context_transaction_storage(delta, effect)?;
+                // Lifecycle validation binds the empty raw row list to this effect.
+                // With identical snapshots under the same period rules, the
+                // canonical rows and all transition checks repeat the prior success.
+                let unchanged = empty_native_effect && dpos_snapshot == dpos_before_effect;
+                if reuse_boundary && unchanged {
+                    #[cfg(test)]
+                    replay_reuse_tests::record_completion(effect.index);
+                    continue;
+                }
+                #[cfg(test)]
+                replay_reuse_tests::record_full_transition(effect.index);
                 let mut reset_covered = BTreeSet::new();
                 let empty_provenance = BTreeMap::new();
                 let mut reset_provenance = &empty_provenance;
-                let extended = !self.pre_magnolia_fee_reward_period(block_number);
                 let start = canonical_concrete_precompile_storage(&dpos_before_effect, extended)?;
-                if replay_boundary.as_ref() == Some(&start) {
+                if reuse_boundary || replay_boundary.as_ref() == Some(&start) {
                     reset_provenance = &delta.erased;
                     for (key, (sequence, after)) in &semantic_changes {
                         if reset_covers_semantic_change(delta, *key, *sequence, after.as_ref()) {
@@ -233,7 +261,7 @@ impl FinalChain {
                 validate_concrete_precompile_storage_transition_with_deferred_counters(
                     &dpos_before_effect,
                     &dpos_snapshot,
-                    !self.pre_magnolia_fee_reward_period(block_number),
+                    extended,
                     &effect.storage,
                     "TRANSACTION",
                     Some(&transient_rows),
@@ -244,15 +272,20 @@ impl FinalChain {
                         reset_provenance,
                     )),
                 )?;
+                // Only a completed empty transition can establish reuse. Clear
+                // the prior success after any change or native evidence.
+                validated_snapshot = unchanged.then_some(dpos_before_effect);
             } else {
                 validate_concrete_precompile_storage_transition(
                     &dpos_before_effect,
                     &dpos_snapshot,
-                    !self.pre_magnolia_fee_reward_period(block_number),
+                    extended,
                     &effect.storage,
                     "TRANSACTION",
                 )?;
             }
+            #[cfg(test)]
+            replay_reuse_tests::record_completion(effect.index);
         }
         Ok((accounts, dpos_snapshot))
     }
