@@ -16,6 +16,11 @@ impl PreparedConcreteTransition {
         self.prepared.next_identity()
     }
 
+    /// Returns the derived transaction checkpoint if preparation used the block overlay.
+    pub fn overlay_transaction_checkpoint(&self) -> Option<ConcreteStateIdentity> {
+        self.overlay_transaction_checkpoint
+    }
+
     /// Returns the exact account changes from the final ordered phase.
     pub fn changed_accounts(&self) -> &[ConcreteObserverAccountChange] {
         &self.accounts
@@ -23,6 +28,30 @@ impl PreparedConcreteTransition {
 }
 
 impl ConcreteTransitionBuilder<'_> {
+    #[cfg(feature = "production_integration_test")]
+    #[doc(hidden)]
+    pub fn integration_has_prepared_phase(&self) -> bool {
+        self.writer.latest().is_ok()
+    }
+
+    #[cfg(feature = "production_integration_test")]
+    #[doc(hidden)]
+    pub fn integration_remove_prepared_account_version(&mut self, address: [u8; 20]) -> Vec<u8> {
+        self.writer
+            .remove_prepared_account_version_for_test(address)
+    }
+
+    #[cfg(feature = "production_integration_test")]
+    #[doc(hidden)]
+    pub fn integration_replace_prepared_account_version(
+        &mut self,
+        address: [u8; 20],
+        replace: impl FnOnce(&[u8]) -> Vec<u8>,
+    ) -> Vec<u8> {
+        self.writer
+            .replace_prepared_account_version_for_test(address, replace)
+    }
+
     /// Retains proof calculations within each phase. Account reads still check
     /// the current physical nodes and versions.
     pub fn enable_phase_proof_reuse(&mut self) {
@@ -62,6 +91,28 @@ impl ConcreteTransitionBuilder<'_> {
         }
     }
 
+    /// Materializes the block overlay at its first concrete checkpoint. The
+    /// caller supplies a deletion only for an account live in the predecessor
+    /// or at an earlier settled phase in the overlay.
+    pub fn apply_initial_overlay(
+        &mut self,
+        delta: ConcreteBlockOverlayDelta,
+    ) -> Result<(), ConcreteReadError> {
+        match self
+            .ensure_usable()
+            .and_then(|()| self.writer.apply_initial_overlay(delta))
+        {
+            Ok(checkpoint) => {
+                self.overlay_transaction_checkpoint = Some(checkpoint);
+                Ok(())
+            }
+            Err(error) => {
+                self.failed = true;
+                Err(error)
+            }
+        }
+    }
+
     /// Seals successful phases with their exact canonical execution marker.
     pub fn seal(self, marker_rlp: &[u8]) -> Result<PreparedConcreteTransition, ConcreteReadError> {
         self.ensure_usable()?;
@@ -80,6 +131,7 @@ impl ConcreteTransitionBuilder<'_> {
             prepared,
             provenance: self.provenance,
             marker_rlp: marker_rlp.to_vec(),
+            overlay_transaction_checkpoint: self.overlay_transaction_checkpoint,
             accounts,
         })
     }
@@ -119,6 +171,7 @@ impl ConcreteStateLifecycle {
             writer: self.writer.begin_isolated_transition()?,
             provenance: self.provenance.clone(),
             next_period,
+            overlay_transaction_checkpoint: None,
             failed: false,
         })
     }

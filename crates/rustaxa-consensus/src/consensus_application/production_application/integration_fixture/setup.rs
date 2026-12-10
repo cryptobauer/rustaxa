@@ -8,6 +8,21 @@ use k256::ecdsa::signature::hazmat::PrehashSigner;
 pub fn prepare_disposable_native_fixture(
     selected: &rustaxa_config::SelectedProductionConfig,
 ) -> Result<String> {
+    prepare_disposable_fixture(selected, None)
+}
+
+/// Installs fixture bridge code at the preset bridge account in a new disposable store.
+pub fn prepare_disposable_bridge_fixture(
+    selected: &rustaxa_config::SelectedProductionConfig,
+    code: Vec<u8>,
+) -> Result<String> {
+    prepare_disposable_fixture(selected, Some(code))
+}
+
+fn prepare_disposable_fixture(
+    selected: &rustaxa_config::SelectedProductionConfig,
+    bridge_code: Option<Vec<u8>>,
+) -> Result<String> {
     let mut preparation =
         crate::production_bootstrap::application_bootstrap_from_selected(selected)?;
     let path = preparation.storage_path.clone();
@@ -23,8 +38,38 @@ pub fn prepare_disposable_native_fixture(
     // This temporary descriptor is never supplied to the production factory.
     preparation.final_chain.state_api_committed_root = H256::zero();
     let native = preparation.bootstrap()?;
-    let (batch, catalog) = native.final_chain.concrete_genesis_inputs_for_test()?;
+    let (mut batch, catalog) = native.final_chain.concrete_genesis_inputs_for_test()?;
     drop(native);
+    if let Some(code) = bridge_code {
+        use rustaxa_storage::{ConcreteAccountMutation, ConcreteCodeInsertion};
+
+        let bridge = selected.bootstrap().final_chain_bridge_contract_address;
+        let record = batch
+            .accounts
+            .iter_mut()
+            .find_map(|mutation| match mutation {
+                ConcreteAccountMutation::Upsert { address, record } if *address == bridge => {
+                    Some(record)
+                }
+                _ => None,
+            })
+            .context("disposable bridge fixture requires a funded bridge account")?;
+        let hash = rustaxa_types::keccak256(&code).0;
+        let code_size = u64::try_from(code.len())?;
+        let predecessor = rlp::Rlp::new(&record.physical_rlp);
+        let mut raw = RlpStream::new_list(5);
+        for field in 0..3 {
+            raw.append_raw(predecessor.at(field)?.as_raw(), 1);
+        }
+        raw.append(&hash.as_slice()).append(&code_size);
+        record.physical_rlp = raw.out().to_vec();
+        record.account.code_hash = Some(hash);
+        record.account.code_size = code_size;
+        batch.code.push(ConcreteCodeInsertion {
+            code_hash: hash,
+            code,
+        });
+    }
     let mut bootstrap = crate::production_bootstrap::application_bootstrap_from_selected(selected)?;
     let chain: [u8; 32] = concrete_chain_config_identity(bootstrap.storage_genesis_hash);
     let concrete = ConcreteStateLifecycle::create_fresh_exclusive(

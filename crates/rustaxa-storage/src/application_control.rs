@@ -4,7 +4,8 @@ mod concrete;
 pub use concrete::{ApplicationAccountProofs, ApplicationConcreteState};
 mod publication;
 pub use publication::{
-    CertifiedPrimaryPlan, CertifiedPublicationIntent, PreparedCertifiedState, PublicationSignals,
+    CertifiedPrimaryPlan, CertifiedPublicationBinding, CertifiedPublicationIntent,
+    PreparedCertifiedState, PublicationSignals,
 };
 
 use crate::coordination::{ApplicationOwnerKey, StorageMutationGuard};

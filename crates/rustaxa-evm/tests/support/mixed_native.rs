@@ -250,6 +250,7 @@ impl<'a> MixedNativeExecutionPort<'a> {
                     })
                     .collect();
                 FinalChainLifecycleReceipt {
+                    logical_state: None,
                     transaction_position: tx.position.as_u32(),
                     transaction_hash: tx.hash,
                     token: receipt.token_value(),

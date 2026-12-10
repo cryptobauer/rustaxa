@@ -1,6 +1,6 @@
 use super::*;
 use crate::production_owner::fixture_tests::fixture;
-use crate::production_transition::projection_test;
+use crate::production_transition::{projection_test, with_test_execution};
 use rustaxa_types::transaction::{LegacyTransactionInput, LegacyTransactionSigner};
 
 #[test]
@@ -48,10 +48,13 @@ fn certified_projection_preserves_scalar_bytes() -> Result<()> {
     let candidate =
         candidate::candidate_with_transactions(&application, &selected, vrf, transactions)?;
     retain(&application, &candidate.block)?;
-    let (scalar, scalar_reuse) =
-        projection_test::prepare(true, || prepare_scheduled(&application, &candidate.block));
-    let (cached, cached_reuse) =
-        projection_test::prepare(false, || prepare_scheduled(&application, &candidate.block));
+    let prepare = |scalar| {
+        projection_test::prepare(scalar, || {
+            with_test_execution("v1", || prepare_scheduled(&application, &candidate.block))
+        })
+    };
+    let (scalar, scalar_reuse) = prepare(true);
+    let (cached, cached_reuse) = prepare(false);
     assert_eq!(scalar_reuse, 0);
     assert!(cached_reuse > 0, "fixture must reuse a direct branch check");
     let scalar = scalar?;

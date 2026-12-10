@@ -78,26 +78,48 @@ fn external_evm_rewards_report_builds_non_mutating_commit_plan() {
         FINAL_CHAIN_EXECUTION_ACTION_DISTRIBUTE_EXTERNAL_EVM_REWARDS
     );
 
-    let plan = final_chain_execution_session_plan_external_evm_commit(
-        &mut session,
+    let report = FinalChainEvmRewardsReport {
+        request_id: step.evm_request.request_id,
+        state_api_epoch: step.evm_request.state_api_epoch,
+        period: 7.into(),
+        status: FINAL_CHAIN_EVM_REWARDS_REPORT_STATUS_SUCCESS,
+        prior_state: step.evm_request.prior_state,
+        post_transaction_state_root: [0x10; 32],
+        post_rewards_state_root: [0x22; 32],
+        concrete_marker_rlp: step.evm_request.concrete_marker_rlp.clone(),
+        concrete_plan_hash: step.evm_request.concrete_plan_hash,
+        transactions_hash: step.evm_request.transactions_hash,
+        rewards_hash: step.evm_request.rewards_hash,
+        concrete_projection_hash: concrete_state_bytes_digest(&concrete_projection_rlp),
+        concrete_projection_rlp,
+        concrete_provenance_rlp: Vec::new(),
+        total_reward: vec![0x33],
+    };
+    let mut malformed_projection = RlpStream::new_list(13);
+    malformed_projection.append(&2_u8);
+    for _ in 1..13 {
+        malformed_projection.append_empty_data();
+    }
+    let malformed_projection = malformed_projection.out().to_vec();
+    let mut rejected_session = session.clone();
+    let rejected = final_chain_execution_session_plan_external_evm_commit(
+        &mut rejected_session,
         FinalChainEvmRewardsReport {
-            request_id: step.evm_request.request_id,
-            state_api_epoch: step.evm_request.state_api_epoch,
-            period: 7.into(),
-            status: FINAL_CHAIN_EVM_REWARDS_REPORT_STATUS_SUCCESS,
-            prior_state: step.evm_request.prior_state,
-            post_transaction_state_root: [0x10; 32],
-            post_rewards_state_root: [0x22; 32],
-            concrete_marker_rlp: step.evm_request.concrete_marker_rlp.clone(),
-            concrete_plan_hash: step.evm_request.concrete_plan_hash,
-            transactions_hash: step.evm_request.transactions_hash,
-            rewards_hash: step.evm_request.rewards_hash,
-            concrete_projection_hash: concrete_state_bytes_digest(&concrete_projection_rlp),
-            concrete_projection_rlp,
-            concrete_provenance_rlp: Vec::new(),
-            total_reward: vec![0x33],
+            concrete_projection_hash: concrete_state_bytes_digest(&malformed_projection),
+            concrete_projection_rlp: malformed_projection,
+            ..report.clone()
         },
     );
+    assert_eq!(
+        rejected.error_code,
+        "FINAL_CHAIN_EVM_CONCRETE_RESULT_MISMATCH: FINAL_CHAIN_CONCRETE_RESULT_PROJECTION_INVALID: unsupported concrete projection version 2"
+    );
+    assert_eq!(
+        rejected_session.status,
+        FINAL_CHAIN_EXECUTION_STATUS_REJECTED
+    );
+    assert!(rejected_session.external_evm_commit_plan.is_none());
+    let plan = final_chain_execution_session_plan_external_evm_commit(&mut session, report);
 
     assert!(plan.error_code.is_empty());
     assert_eq!(plan.period, 7.into());

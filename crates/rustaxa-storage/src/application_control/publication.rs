@@ -308,13 +308,19 @@ impl ApplicationOwner {
     }
 }
 
+/// Application evidence stored with a certified publication intent.
+pub enum CertifiedPublicationBinding {
+    TrieRoots(Vec<u8>),
+    LogicalEffects(Vec<u8>),
+}
+
 /// Durable work written only after the application checks the full transition.
 /// The record binds exact primary rows to the prior and next concrete provenance.
-/// Version 1 includes both catalogs. Version 2 uses the catalog hashes already
-/// present in the provenance. The lifecycle validates each hash at open or commit.
+/// Version 1 includes both catalogs. Versions 2 and 3 use the catalog hashes
+/// already present in the provenance. Version 3 requires logical effects.
 /// The application supplies the independent certificate and execution authority.
 pub struct CertifiedPublicationIntent {
-    binding: Vec<u8>,
+    binding: CertifiedPublicationBinding,
     prior: FinalChainConcreteStateProvenance,
     marker: Vec<u8>,
     provenance: Vec<u8>,
@@ -361,7 +367,14 @@ impl CertifiedPublicationIntent {
     }
 
     pub fn binding(&self) -> &[u8] {
-        &self.binding
+        match &self.binding {
+            CertifiedPublicationBinding::TrieRoots(raw)
+            | CertifiedPublicationBinding::LogicalEffects(raw) => raw,
+        }
+    }
+
+    pub fn has_logical_effects(&self) -> bool {
+        matches!(self.binding, CertifiedPublicationBinding::LogicalEffects(_))
     }
     /// Returns the database and chain bound to the prior concrete provenance.
     pub fn prior_database_identity(&self) -> FinalChainConcreteIdentity {
@@ -379,6 +392,19 @@ impl CertifiedPublicationIntent {
     pub fn plan_hash(&self) -> Result<[u8; 32]> {
         Ok(decode_concrete_execution_marker(&self.marker)?.plan_hash)
     }
+    /// Returns the approved projection digest from the next concrete provenance.
+    pub fn projection_hash(&self) -> Result<[u8; 32]> {
+        Ok(decode_concrete_state_provenance(&self.provenance)?.projection_hash)
+    }
+
+    /// Returns the digests of the exact prior and next concrete provenance.
+    pub fn provenance_digests(&self) -> ([u8; 32], [u8; 32]) {
+        (
+            concrete_state_bytes_digest(&encode_concrete_state_provenance(&self.prior)),
+            concrete_state_bytes_digest(&self.provenance),
+        )
+    }
+
     pub fn next_identity(&self) -> Result<ConcreteStateIdentity> {
         let p = decode_concrete_state_provenance(&self.provenance)?;
         Ok(ConcreteStateIdentity {
@@ -390,8 +416,13 @@ impl CertifiedPublicationIntent {
     pub fn encode(&self) -> Vec<u8> {
         let legacy = self.legacy_catalogs.as_ref();
         let mut out = RlpStream::new_list(if legacy.is_some() { 8 } else { 6 });
-        out.append(&if legacy.is_some() { 1_u8 } else { 2_u8 })
-            .append(&self.binding)
+        let version = match (legacy, self.has_logical_effects()) {
+            (Some(_), _) => 1_u8,
+            (None, false) => 2_u8,
+            (None, true) => 3_u8,
+        };
+        out.append(&version)
+            .append(&self.binding())
             .append(&encode_concrete_state_provenance(&self.prior));
         if let Some((prior, _)) = legacy {
             out.append(prior);
@@ -404,7 +435,7 @@ impl CertifiedPublicationIntent {
         out.out().to_vec()
     }
 
-    /// Accepts canonical v1 and v2 records of at most 32 MiB. Checks the
+    /// Accepts canonical v1, v2 and v3 records of at most 32 MiB. Checks the
     /// concrete transition lineage and every primary operation before recovery.
     pub fn decode(bytes: &[u8]) -> Result<Self> {
         ensure!(bytes.len() <= MAX_BYTES, "CERTIFIED_INTENT_BYTES");
@@ -412,7 +443,7 @@ impl CertifiedPublicationIntent {
         let version: u8 = raw.val_at(0)?;
         let (marker_index, primary_index) = match (version, raw.item_count()?) {
             (1, 8) => (4, 7),
-            (2, 6) => (3, 5),
+            (2 | 3, 6) => (3, 5),
             _ => anyhow::bail!("CERTIFIED_INTENT_VERSION"),
         };
         let prior_raw: Vec<u8> = raw.val_at(2)?;
@@ -455,8 +486,13 @@ impl CertifiedPublicationIntent {
                 && next.rewards_hash == m.rewards_hash,
             "CERTIFIED_INTENT_LINEAGE"
         );
+        let binding = raw.val_at(1)?;
         let intent = Self {
-            binding: raw.val_at(1)?,
+            binding: if version == 3 {
+                CertifiedPublicationBinding::LogicalEffects(binding)
+            } else {
+                CertifiedPublicationBinding::TrieRoots(binding)
+            },
             prior: p,
             marker,
             provenance,

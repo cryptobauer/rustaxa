@@ -367,7 +367,10 @@ impl<'a> ApplicationTransitionContext<'a> {
                 },
             )
     }
-    pub fn execution_marker(&self) -> Result<Vec<u8>> {
+    pub fn execution_marker(
+        &self,
+        version: crate::concrete_state_projection::FinalChainConcreteProjectionVersion,
+    ) -> Result<Vec<u8>> {
         use rustaxa_types::codec::rlp::concrete_lifecycle::encode_concrete_execution_marker;
         use rustaxa_types::concrete_lifecycle::{
             FinalChainConcreteExecutionMarker, FinalChainConcreteState,
@@ -381,7 +384,7 @@ impl<'a> ApplicationTransitionContext<'a> {
                     .generation
                     .checked_add(1)
                     .context("PRODUCTION_GENERATION_OVERFLOW")?,
-                plan_hash: self.request.digest(),
+                plan_hash: version.plan_hash(self.request.digest()),
                 period: self.request.context().facts().period.as_u64(),
                 prior_state: FinalChainConcreteState {
                     period: prior.period.as_u64(),

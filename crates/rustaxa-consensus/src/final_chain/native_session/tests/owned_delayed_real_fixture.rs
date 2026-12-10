@@ -290,6 +290,7 @@ impl FinalChainExecutionLeaf for EmptyLeaf {
             );
         }
         let projection = FinalChainConcreteStateProjection {
+            version: Default::default(),
             identity: marker.identity,
             generation: marker.generation,
             plan_hash: marker.plan_hash,

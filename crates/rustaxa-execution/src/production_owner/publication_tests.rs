@@ -52,8 +52,9 @@ fn corrupt_recovery_record(
             let intent = rlp::Rlp::new(&original);
             let binding: Vec<u8> = intent.val_at(1)?;
             let binding = rlp::Rlp::new(&binding);
-            let mut changed = rlp::RlpStream::new_list(8);
-            for index in 0..8 {
+            let binding_fields = binding.item_count()?;
+            let mut changed = rlp::RlpStream::new_list(binding_fields);
+            for index in 0..binding_fields {
                 if index == 7 {
                     changed.append(&vec![0x91_u8; 32]);
                 } else {
@@ -438,3 +439,5 @@ pub fn run_publication_fixture_checks(
         final_images.1.columns.len()
     ))
 }
+
+mod block_state_overlay;

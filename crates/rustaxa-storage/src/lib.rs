@@ -20,11 +20,11 @@ pub(crate) const SINGLE_VALUE_KEY: [u8; 4] = 0i32.to_le_bytes();
 
 pub use concrete_state::{
     BorrowedConcreteExecutionProbe, CertifiedConcreteCommit, ConcreteAccountMutation,
-    ConcreteCheckpointReaders, ConcreteCodeInsertion, ConcreteCommitApproval,
-    ConcreteExecutionProbe, ConcreteExecutionProbeView, ConcreteLifecycleObservation,
-    ConcreteObserverAccountChange, ConcreteObserverPhaseDelta, ConcreteObserverPhaseOutput,
-    ConcreteStateLifecycle, ConcreteStateMutationBatch, ConcreteStateReader,
-    ConcreteStateReaderSource, ConcreteStateWriter, ConcreteStorageInventory,
+    ConcreteBlockOverlayDelta, ConcreteCheckpointReaders, ConcreteCodeInsertion,
+    ConcreteCommitApproval, ConcreteExecutionProbe, ConcreteExecutionProbeView,
+    ConcreteLifecycleObservation, ConcreteObserverAccountChange, ConcreteObserverPhaseDelta,
+    ConcreteObserverPhaseOutput, ConcreteStateLifecycle, ConcreteStateMutationBatch,
+    ConcreteStateReader, ConcreteStateReaderSource, ConcreteStateWriter, ConcreteStorageInventory,
     ConcreteStorageInventoryEntry, ConcreteStorageInventoryError, ConcreteStorageInventoryLimits,
     ConcreteStorageInventoryResource, ConcreteStorageMutation, ConcreteStoragePath,
     ConcreteStoreState, ConcreteTransitionBuilder, PreparedConcreteState,

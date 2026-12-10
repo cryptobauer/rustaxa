@@ -1,4 +1,39 @@
 use super::*;
+use rustaxa_types::concrete_state::execution::ConcreteExecutionRead;
+
+#[test]
+fn sealed_overlay_retains_the_transaction_checkpoint_before_rewards() {
+    let path = TestPath::new();
+    let lifecycle = ConcreteStateLifecycle::create_fresh_exclusive(
+        &path.0,
+        [0xea; 32],
+        ConcreteStateMutationBatch::default(),
+        Vec::new(),
+    )
+    .unwrap();
+    let before = lifecycle.observation().unwrap();
+    let (_, marker_rlp) = marker(&before, 0xeb);
+    let mut builder = lifecycle.begin_transition(1.into()).unwrap();
+    builder
+        .apply_initial_overlay(ConcreteBlockOverlayDelta::default())
+        .unwrap();
+    let checkpoint = builder.current_view().unwrap().identity();
+    builder
+        .apply_phase(ConcreteObserverPhaseDelta {
+            accounts: vec![ConcreteAccountMutation::Upsert {
+                address: address(1),
+                record: account(0, 1),
+            }],
+            ..Default::default()
+        })
+        .unwrap();
+    let prepared = builder.seal(&marker_rlp).unwrap();
+    assert_eq!(prepared.overlay_transaction_checkpoint(), Some(checkpoint));
+    assert_ne!(prepared.next_identity(), checkpoint);
+    assert_eq!(lifecycle.observation().unwrap(), before);
+    let legacy = transition_test_seal(&lifecycle, &marker_rlp);
+    assert_eq!(legacy.overlay_transaction_checkpoint(), None);
+}
 
 #[test]
 fn detached_transition_failed_phase_and_bad_marker_leave_clean_source_for_retry() {

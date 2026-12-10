@@ -89,6 +89,51 @@ fn concrete_invocation_ordering_binds_effect_and_global_sequence() {
 }
 
 #[test]
+fn v1_decodes_transaction_payload_fields_before_account_rows() {
+    let encoded = encode_concrete_state_projection(&ordering_projection());
+    let projection = Rlp::new(&encoded);
+    let effects = projection.at(7).unwrap();
+    let first = effects.at(0).unwrap();
+    let with_malformed_fields = |payload_field| {
+        let mut out = RlpStream::new_list(13);
+        for field in projection.iter().take(7) {
+            out.append_raw(field.as_raw(), 1);
+        }
+        out.begin_list(effects.item_count().unwrap()).begin_list(7);
+        for (index, field) in first.iter().enumerate() {
+            if Some(index) == payload_field {
+                out.begin_list(0);
+            } else if index == 4 {
+                out.begin_list(1).begin_list(0);
+            } else {
+                out.append_raw(field.as_raw(), 1);
+            }
+        }
+        for effect in effects.iter().skip(1) {
+            out.append_raw(effect.as_raw(), 1);
+        }
+        for field in projection.iter().skip(8) {
+            out.append_raw(field.as_raw(), 1);
+        }
+        out.out()
+    };
+
+    let account_error = decode_concrete_state_projection(&with_malformed_fields(None)).unwrap_err();
+    assert_eq!(
+        account_error.to_string(),
+        "concrete account projection must contain two fields"
+    );
+    for field in [1, 2] {
+        let error =
+            decode_concrete_state_projection(&with_malformed_fields(Some(field))).unwrap_err();
+        assert_eq!(
+            error.downcast_ref::<rlp::DecoderError>(),
+            Some(&rlp::DecoderError::RlpExpectedToBeData)
+        );
+    }
+}
+
+#[test]
 fn concrete_pair_rejects_unrelated_committed_descriptor() {
     let identity = FinalChainConcreteIdentity {
         policy_version: FINAL_CHAIN_CONCRETE_PROJECTION_VERSION,
@@ -145,4 +190,90 @@ fn concrete_pair_rejects_unrelated_committed_descriptor() {
     )
     .unwrap_err();
     assert!(error.to_string().contains("committed state mismatch"));
+}
+
+#[test]
+fn logical_projection_binds_predecessor_and_final_roots() {
+    let mut projection = ordering_projection();
+    let request_digest = [11; 32];
+    projection.plan_hash = projection.version.plan_hash(request_digest);
+    assert_eq!(projection.plan_hash, request_digest);
+    let legacy = encode_concrete_state_projection(&projection);
+    assert_eq!(Rlp::new(&legacy).val_at::<u64>(0).unwrap(), 1);
+    assert_eq!(
+        concrete_projection_digest(projection.version, &legacy),
+        concrete_state_bytes_digest(&legacy)
+    );
+
+    projection.version = FinalChainConcreteProjectionVersion::LogicalEffects;
+    projection.plan_hash = projection.version.plan_hash(request_digest);
+    assert_ne!(projection.plan_hash, request_digest);
+    for effect in &mut projection.transaction_effects {
+        effect.intermediate_state.root = projection.prior_state.root;
+    }
+    let mut physical = RlpStream::new_list(5);
+    physical
+        .append(&1_u8)
+        .append(&2_u8)
+        .append(&[3_u8; 32].as_slice())
+        .append_empty_data()
+        .append(&0_u8);
+    let physical = physical.out().to_vec();
+    let logical = encode_logical_transaction_account(&physical).unwrap();
+    projection.transaction_effects[0].accounts = vec![FinalChainConcreteAccountProjection {
+        address: [1; 20],
+        raw_account_rlp: logical.clone(),
+    }];
+    projection.accounts = vec![FinalChainConcreteAccountProjection {
+        address: [1; 20],
+        raw_account_rlp: physical.clone(),
+    }];
+
+    let encoded = encode_concrete_state_projection(&projection);
+    assert_eq!(Rlp::new(&encoded).val_at::<u64>(0).unwrap(), 2);
+    assert_eq!(
+        decode_concrete_state_projection(&encoded).unwrap(),
+        projection
+    );
+    let hash = concrete_projection_digest(projection.version, &encoded);
+    assert_ne!(hash, concrete_state_bytes_digest(&encoded));
+
+    let mut provenance = FinalChainConcreteStateProvenance {
+        identity: projection.identity,
+        generation: projection.generation,
+        plan_hash: projection.plan_hash,
+        committed_state: projection.post_rewards_state,
+        transactions_hash: [9; 32],
+        rewards_hash: [10; 32],
+        projection_hash: hash,
+        catalog_hash: projection.catalog_hash,
+    };
+    let validate = |provenance: &FinalChainConcreteStateProvenance, transaction_root| {
+        validate_concrete_state_pair(
+            &encoded,
+            &encode_concrete_state_provenance(provenance),
+            projection.plan_hash,
+            2,
+            projection.prior_state.root,
+            transaction_root,
+            projection.post_rewards_state.root,
+            provenance.transactions_hash,
+            provenance.rewards_hash,
+        )
+    };
+    assert!(validate(&provenance, projection.post_transaction_state.root).is_ok());
+    assert!(validate(&provenance, projection.prior_state.root).is_err());
+    provenance.projection_hash = concrete_state_bytes_digest(&encoded);
+    assert!(validate(&provenance, projection.post_transaction_state.root).is_err());
+
+    projection.transaction_effects[0].accounts[0].raw_account_rlp = physical;
+    assert!(
+        decode_concrete_state_projection(&encode_concrete_state_projection(&projection)).is_err()
+    );
+    projection.transaction_effects[0].accounts[0].raw_account_rlp = logical;
+    projection.transaction_effects[0].intermediate_state.root =
+        projection.post_transaction_state.root;
+    assert!(
+        decode_concrete_state_projection(&encode_concrete_state_projection(&projection)).is_err()
+    );
 }

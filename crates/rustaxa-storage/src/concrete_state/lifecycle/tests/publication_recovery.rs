@@ -1,6 +1,7 @@
 use super::*;
 use crate::application_control::{
-    ApplicationConcreteState, PBFT_CERTIFIED_INTENT_KEY, PublicationSignals,
+    ApplicationConcreteState, CertifiedPublicationBinding, PBFT_CERTIFIED_INTENT_KEY,
+    PublicationSignals,
 };
 use crate::{Column, Config, Storage};
 use rustaxa_types::validator_signals::rpc::{PUBLICATION_PHASE, PublicationPhase};
@@ -46,7 +47,7 @@ fn publish(
         [9; 32],
         encode_concrete_storage_catalog(catalog.iter().copied()),
         storage.prepare_certified_primary(&primary)?,
-        vec![3],
+        CertifiedPublicationBinding::TrieRoots(vec![3]),
     )?;
     let (identity, continuation, _) =
         state.publish_certified_state_retaining_scope(read, prepared, stop, &mut signals)?;
@@ -159,6 +160,16 @@ fn reopens_each_interruption_and_recovers_legacy_and_current_intents() {
         let intent = primary.pending_certified_intent().unwrap();
         assert_eq!(intent.is_some(), stop != 4);
         if let Some(intent) = intent {
+            let raw = primary
+                .get_raw(Column::Status, PBFT_CERTIFIED_INTENT_KEY)
+                .unwrap()
+                .unwrap();
+            assert_eq!(intent.encode(), raw);
+            assert_eq!(
+                rlp::Rlp::new(&raw).val_at::<u8>(0).unwrap(),
+                if legacy { 1 } else { 2 }
+            );
+            assert!(!intent.has_logical_effects());
             let prior = intent.prior_committed();
             let reader = intent
                 .recovery_reader_source(&lifecycle)

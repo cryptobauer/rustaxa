@@ -62,8 +62,16 @@ fn missing_native_storage_slot_projects_as_empty() -> Result<()> {
         },
         Vec::new(),
     )?;
+    let builder = lifecycle.begin_transition(1.into())?;
+    let logical_identity = builder.current_view()?.identity();
     let mut state = ProductionState {
-        builder: lifecycle.begin_transition(1.into())?,
+        dirty: BTreeSet::new(),
+        overlay: None,
+        version: FinalChainConcreteProjectionVersion::TrieRoots,
+        logical_identity,
+        concrete_checkpoints: 0,
+        reverts: 0,
+        builder,
         touched: BTreeSet::new(),
         catalog: BTreeSet::new(),
         effects: Vec::new(),

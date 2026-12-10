@@ -1,9 +1,10 @@
 use super::*;
-use crate::concrete_state_projection::FinalChainConcreteInvocation;
+use crate::concrete_state_projection::{FinalChainConcreteInvocation, concrete_state_bytes_digest};
 use crate::native_session::{FinalChainNativeInvocationId, FinalChainNativeValue};
 
 fn test_receipt(tx: u32, events: Vec<FinalChainLifecycleEvent>) -> FinalChainLifecycleReceipt {
     FinalChainLifecycleReceipt {
+        logical_state: None,
         transaction_position: tx,
         transaction_hash: [tx as u8; 32],
         token: u64::from(tx) + 1,

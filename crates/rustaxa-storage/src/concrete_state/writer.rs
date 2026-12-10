@@ -142,6 +142,14 @@ pub struct ConcreteObserverPhaseDelta {
     pub code: Vec<ConcreteCodeInsertion>,
 }
 
+/// Stages the final live trie and retained rows from accounts deleted in the block.
+#[derive(Default)]
+pub struct ConcreteBlockOverlayDelta {
+    pub phase: ConcreteObserverPhaseDelta,
+    pub reset_storage: BTreeSet<[u8; 20]>,
+    pub retired_storage: Vec<ConcreteStorageMutation>,
+}
+
 /// Validated, deterministic compatible rows for one unpublished generation.
 /// Fields and construction stay private so callers cannot forge a root/write
 /// pairing or retarget rows to another writer/database generation.

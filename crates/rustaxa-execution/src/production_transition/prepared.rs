@@ -32,7 +32,9 @@ use super::transaction_outcomes::FinalizedOutcomes;
 use super::{ProjectionWork, TransactionEffects, TransactionPhase, run_transaction_phase};
 
 mod lifecycle_receipt;
+#[cfg(all(test, feature = "production_integration_test"))]
 pub(super) use lifecycle_receipt::lifecycle_receipt;
+use lifecycle_receipt::lifecycle_receipt_with_state;
 
 /// Unpublished output from a real application owner. Drop discards all effects.
 pub struct PreparedProductionTransition {
@@ -305,17 +307,31 @@ pub(super) fn finish_period(
     let settled = journal.settle_transaction()?;
     drop(journal);
     concrete.apply_phase(settlement_delta(settled.writes))?;
+    let period = facts.period.as_u64();
+    if concrete.uses_logical_effects() {
+        ensure!(
+            concrete.concrete_checkpoints == 2,
+            "CERTIFIED_BLOCK_OVERLAY_UNEXPECTED_CHECKPOINT"
+        );
+    }
+    if concrete.uses_logical_effects() {
+        tracing::info!(target: "rustaxa::consensus", event = "block_state_work",
+            period, projection_version = ?concrete.version, transactions = transactions.len(),
+            concrete_checkpoints = concrete.concrete_checkpoints, reverts = concrete.reverts);
+    }
     let projection_timer = concrete.projection_work.as_ref().map(ProjectionWork::start);
     let accounts = concrete.read_accounts(std::convert::identity)?;
     let post_rewards = concrete.identity()?;
     let effects = std::mem::take(&mut concrete.effects);
+    let version = concrete.version;
     let projection = FinalChainConcreteStateProjection {
+        version,
         identity: observation.identity,
         generation: observation
             .generation
             .checked_add(1)
             .ok_or_else(|| anyhow::anyhow!("PRODUCTION_GENERATION_OVERFLOW"))?,
-        plan_hash: request.digest(),
+        plan_hash: version.plan_hash(request.digest()),
         prior_state: FinalChainConcreteState {
             period: observation.committed.period.as_u64(),
             root: observation.committed.state_root,
@@ -350,19 +366,29 @@ pub(super) fn finish_period(
                 concrete.catalog.iter().copied(),
             ),
     };
-    let projection_hash =
-        rustaxa_types::codec::rlp::concrete_lifecycle::concrete_state_bytes_digest(
-            &rustaxa_consensus::concrete_state_projection::encode_concrete_state_projection(
-                &projection,
-            ),
-        );
+    let projection_hash = concrete_projection_digest(
+        projection.version,
+        &rustaxa_consensus::concrete_state_projection::encode_concrete_state_projection(
+            &projection,
+        ),
+    );
     if let Some((mut work, timer)) = concrete.projection_work.take().zip(projection_timer) {
         work.finish(timer, accounts.len(), projection.storage.len());
         work.record(facts.period.as_u64(), projection_hash);
     }
     let receipts = transactions
         .iter()
-        .map(lifecycle_receipt)
+        .map(|output| {
+            lifecycle_receipt_with_state(
+                output,
+                concrete
+                    .uses_logical_effects()
+                    .then(|| FinalChainConcreteState {
+                        period: concrete.logical_identity.period.as_u64(),
+                        root: concrete.logical_identity.state_root,
+                    }),
+            )
+        })
         .collect::<Result<Vec<_>>>()?;
     let lifecycle = FinalChainLifecycleAuthority {
         request_id: request.digest(),
@@ -377,7 +403,7 @@ pub(super) fn finish_period(
         rewards,
         lifecycle: lifecycle.receipts.clone(),
     };
-    let marker = context.execution_marker()?;
+    let marker = context.execution_marker(version)?;
     let concrete = concrete.builder.seal(&marker)?;
     let request_digest = request.digest();
     let verified_certificate = context.into_verified_certificate();

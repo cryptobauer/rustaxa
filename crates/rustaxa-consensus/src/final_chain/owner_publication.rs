@@ -5,8 +5,7 @@ use super::reward_scheduler::{
 };
 use super::*;
 use crate::concrete_state_projection::{
-    FinalChainConcreteStateProvenance, concrete_state_bytes_digest,
-    encode_concrete_state_provenance,
+    FinalChainConcreteStateProvenance, concrete_projection_digest, encode_concrete_state_provenance,
 };
 use crate::final_chain_execution::*;
 use crate::native_session::FinalChainFinishedNativeTransition;
@@ -52,10 +51,11 @@ impl FinalChainFinishedNativeTransition {
         self.context.validate(owner)?;
         let facts = request.context().facts();
         let marker = decode_concrete_execution_marker(marker_raw)?;
+        let plan_hash = projection.version.plan_hash(request.digest());
         ensure!(
-            marker.plan_hash == request.digest()
+            marker.plan_hash == plan_hash
                 && marker.period == facts.period.as_u64()
-                && projection.plan_hash == request.digest()
+                && projection.plan_hash == plan_hash
                 && projection.identity == marker.identity
                 && projection.generation == marker.generation
                 && projection.prior_state == marker.prior_state
@@ -139,7 +139,7 @@ impl FinalChainFinishedNativeTransition {
                 == *projection,
             "PRODUCTION_PUBLICATION_PROJECTION_CANONICAL"
         );
-        let projection_hash = concrete_state_bytes_digest(&projection_raw);
+        let projection_hash = concrete_projection_digest(projection.version, &projection_raw);
         let (context, authority) = native_replay;
         let transaction_ids = transactions
             .iter()

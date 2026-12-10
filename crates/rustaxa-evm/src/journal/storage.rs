@@ -127,7 +127,10 @@ fn committed_ordinary_value<R: ConcreteExecutionRead>(
     storage_root: Option<[u8; 32]>,
     staged_storage: Option<fn(&R, JournalAddress) -> bool>,
 ) -> Result<BigUint, JournalError> {
-    if storage_root.is_none() && !staged_storage.is_some_and(|check| check(reader, address)) {
+    if storage_root.is_none()
+        && !reader.has_staged_ordinary_storage(address)
+        && !staged_storage.is_some_and(|check| check(reader, address))
+    {
         return Ok(BigUint::default());
     }
     Ok(read_storage_integer(reader.ordinary_storage(address, key)?))

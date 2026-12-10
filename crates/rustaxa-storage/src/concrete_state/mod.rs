@@ -37,10 +37,10 @@ pub use reader::{
     ConcreteStorageInventoryLimits, ConcreteStorageInventoryResource, ConcreteStoragePath,
 };
 pub use writer::{
-    BorrowedConcreteExecutionProbe, ConcreteAccountMutation, ConcreteCodeInsertion,
-    ConcreteExecutionProbe, ConcreteExecutionProbeView, ConcreteObserverPhaseDelta,
-    ConcreteStateMutationBatch, ConcreteStateWriter, ConcreteStorageMutation,
-    PreparedConcreteState, PreparedConcreteView,
+    BorrowedConcreteExecutionProbe, ConcreteAccountMutation, ConcreteBlockOverlayDelta,
+    ConcreteCodeInsertion, ConcreteExecutionProbe, ConcreteExecutionProbeView,
+    ConcreteObserverPhaseDelta, ConcreteStateMutationBatch, ConcreteStateWriter,
+    ConcreteStorageMutation, PreparedConcreteState, PreparedConcreteView,
 };
 
 pub(crate) use writer::PriorAccountProofs;

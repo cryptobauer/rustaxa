@@ -62,6 +62,41 @@ pub trait ConcreteExecutionRead {
         self.storage(address, key)
     }
 
+    /// Returns verified trie membership and the retained physical slot value.
+    /// An orphaned row can survive destruction of the account's storage trie.
+    /// The trie proves nonmembership for that row, and the physical value
+    /// remains available to historical execution rules.
+    fn overlay_predecessor_storage(
+        &self,
+        address: [u8; 20],
+        key: ConcreteStorageKey,
+    ) -> Result<(bool, ConcreteRead<Vec<u8>>), ConcreteReadError> {
+        let value = self.ordinary_storage(address, key)?;
+        Ok((matches!(value, ConcreteRead::Present(_)), value))
+    }
+
+    /// Reports whether native reads require authenticated storage membership.
+    fn requires_native_storage_membership(&self) -> bool {
+        false
+    }
+
+    /// Checks whether the authenticated ordinary trie retains any slots after
+    /// removing the supplied keys. The reader must stay at the predecessor.
+    fn ordinary_storage_remaining(
+        &self,
+        _address: [u8; 20],
+        _deleted: &[ConcreteStorageKey],
+    ) -> Result<bool, ConcreteReadError> {
+        Err(ConcreteReadError::Corrupt(
+            "ordinary storage deletion requires a predecessor trie".into(),
+        ))
+    }
+
+    /// Reports staged ordinary slots before the storage root is materialized.
+    fn has_staged_ordinary_storage(&self, _address: [u8; 20]) -> bool {
+        false
+    }
+
     /// Reads immutable staged or committed code by hash. Bytes must match the
     /// hash; consumers also validate reachable account code size and must reject
     /// unavailable referenced code rather than substituting an empty program.

@@ -58,6 +58,7 @@ fn transient_raw_row_requires_initial_absence_put_and_final_delete() {
         projection_hash: [0; 32],
         lifecycle: vec![
             crate::native_projection_context::FinalChainLifecycleReceipt {
+                logical_state: None,
                 transaction_position: 0,
                 transaction_hash: [0; 32],
                 token: 1,
@@ -145,6 +146,7 @@ fn reset_baseline_rejects_old_catalog_rows() {
         invocations: Vec::new(),
         rewards: Default::default(),
         lifecycle: vec![FinalChainLifecycleReceipt {
+            logical_state: None,
             transaction_position: 0,
             transaction_hash: [0; 32],
             token: 1,

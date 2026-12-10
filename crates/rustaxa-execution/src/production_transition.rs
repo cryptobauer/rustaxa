@@ -15,8 +15,8 @@ use rustaxa_evm::{
     profile::{ExecutionProfile, InstructionPhase},
 };
 use rustaxa_storage::{
-    ConcreteAccountMutation, ConcreteExecutionProbeView, ConcreteObserverAccountChange,
-    ConcreteObserverPhaseDelta, ConcreteTransitionBuilder,
+    ConcreteAccountMutation, ConcreteObserverAccountChange, ConcreteObserverPhaseDelta,
+    ConcreteTransitionBuilder,
 };
 use rustaxa_types::concrete_lifecycle::ConcreteStorageSlot;
 use rustaxa_types::concrete_state::ConcreteStorageKey;
@@ -27,18 +27,26 @@ use rustaxa_types::{
 };
 use std::collections::BTreeSet;
 
+mod block_overlay;
+mod block_view;
 mod prepared;
 mod projection_signals;
 #[cfg(all(test, feature = "production_integration_test"))]
 pub(crate) mod projection_test;
+#[cfg(all(test, feature = "production_integration_test"))]
+mod reference_execution;
 #[cfg(test)]
 mod tests;
 mod transaction_outcomes;
 
+use block_overlay::BlockOverlay;
+use block_view::ProductionView;
 pub(crate) use prepared::execute;
 pub use prepared::{PreparedProductionTransition, PreparedVerifiedProductionTransition};
 use prepared::{project_native_invocation, transaction_result_fields};
 use projection_signals::ProjectionWork;
+#[cfg(all(test, feature = "production_integration_test"))]
+pub(crate) use reference_execution::with_test_execution;
 pub(crate) use transaction_outcomes::record_recovered_outcomes;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -50,6 +58,12 @@ enum TransactionEffects {
 struct ProductionState<'a> {
     builder: ConcreteTransitionBuilder<'a>,
     touched: BTreeSet<[u8; 20]>,
+    dirty: BTreeSet<[u8; 20]>,
+    overlay: Option<BlockOverlay>,
+    version: FinalChainConcreteProjectionVersion,
+    logical_identity: ConcreteStateIdentity,
+    concrete_checkpoints: usize,
+    reverts: usize,
     catalog: BTreeSet<ConcreteStorageSlot>,
     effects: Vec<FinalChainConcreteTransactionEffect>,
     transaction_effects: TransactionEffects,
@@ -57,23 +71,29 @@ struct ProductionState<'a> {
 }
 impl PeriodState for ProductionState<'_> {
     type View<'a>
-        = ConcreteExecutionProbeView<'a>
+        = ProductionView<'a>
     where
         Self: 'a;
     fn view(&self) -> Result<Self::View<'_>> {
-        Ok(self.builder.current_view()?)
+        let prior = self.builder.current_view()?;
+        Ok(match &self.overlay {
+            Some(overlay) => ProductionView::Overlay(overlay.view(prior, self.logical_identity)),
+            None => ProductionView::Concrete(prior),
+        })
     }
     fn apply_phase(&mut self, delta: ConcreteObserverPhaseDelta) -> Result<()> {
-        self.touched.extend(
-            delta
-                .accounts
-                .iter()
-                .map(|mutation| match mutation {
-                    ConcreteAccountMutation::Upsert { address, .. }
-                    | ConcreteAccountMutation::Delete { address } => *address,
-                })
-                .chain(delta.storage.iter().map(|mutation| mutation.address)),
-        );
+        let addresses = delta
+            .accounts
+            .iter()
+            .map(|mutation| match mutation {
+                ConcreteAccountMutation::Upsert { address, .. }
+                | ConcreteAccountMutation::Delete { address } => *address,
+            })
+            .chain(delta.storage.iter().map(|slot| slot.address));
+        if self.uses_logical_effects() {
+            self.dirty.extend(addresses.clone());
+        }
+        self.touched.extend(addresses);
         self.catalog.extend(
             delta
                 .storage
@@ -84,7 +104,12 @@ impl PeriodState for ProductionState<'_> {
                     key: s.key.0,
                 }),
         );
-        self.builder.apply_phase(delta)?;
+        if let Some(overlay) = &mut self.overlay {
+            overlay.apply(delta, self.builder.current_view()?)?;
+        } else {
+            self.builder.apply_phase(delta)?;
+            self.concrete_checkpoints += 1;
+        }
         Ok(())
     }
     fn records_lifecycle(&self) -> bool {
@@ -96,21 +121,52 @@ impl PeriodState for ProductionState<'_> {
         }
         let timer = self.projection_work.as_ref().map(ProjectionWork::start);
         let result = transaction_result_fields(&output.transaction, &output.result);
+        let intermediate = if self.uses_logical_effects() {
+            self.logical_identity
+        } else {
+            output.state
+        };
+        let transaction_rlp = projection_transaction(&output.transaction)?;
+        let execution_result_rlp = encode_concrete_execution_result(&result);
+        #[cfg(all(test, feature = "production_integration_test"))]
+        projection_test::edit_intermediate_version(
+            output.transaction.hash,
+            self.overlay.is_some(),
+            &mut self.builder,
+        );
+        let project = |change: ConcreteObserverAccountChange| FinalChainConcreteAccountProjection {
+            address: change.address,
+            raw_account_rlp: match change.account {
+                ConcreteRead::Present(row) => row.physical_rlp,
+                ConcreteRead::Absent | ConcreteRead::Tombstone => Vec::new(),
+            },
+        };
+        let accounts = if self.uses_logical_effects() {
+            let dirty = std::mem::take(&mut self.dirty);
+            let view = self.view()?;
+            dirty
+                .into_iter()
+                .map(|address| {
+                    let mut row = project(ConcreteObserverAccountChange {
+                        address,
+                        account: view.account(address)?,
+                    });
+                    row.raw_account_rlp = encode_logical_transaction_account(&row.raw_account_rlp)?;
+                    Ok(row)
+                })
+                .collect::<Result<Vec<_>>>()?
+        } else {
+            self.read_accounts(project)?
+        };
         let effect = FinalChainConcreteTransactionEffect {
             index: self.effects.len() as u64,
-            transaction_rlp: projection_transaction(&output.transaction)?,
-            execution_result_rlp: encode_concrete_execution_result(&result),
+            transaction_rlp,
+            execution_result_rlp,
             intermediate_state: FinalChainConcreteState {
-                period: output.state.period.as_u64(),
-                root: output.state.state_root,
+                period: intermediate.period.as_u64(),
+                root: intermediate.state_root,
             },
-            accounts: self.read_accounts(|change| FinalChainConcreteAccountProjection {
-                address: change.address,
-                raw_account_rlp: match change.account {
-                    ConcreteRead::Present(row) => row.physical_rlp,
-                    ConcreteRead::Absent | ConcreteRead::Tombstone => Vec::new(),
-                },
-            })?,
+            accounts,
             storage: self.projection_storage(output.raw_slots.iter())?,
             invocations: output
                 .native
@@ -121,11 +177,23 @@ impl PeriodState for ProductionState<'_> {
         if let Some((work, timer)) = self.projection_work.as_mut().zip(timer) {
             work.finish(timer, effect.accounts.len(), effect.storage.len());
         }
+        if self.uses_logical_effects()
+            && matches!(&output.result, TransactionExecutionResult::Executed(executed)
+                if matches!(executed.status, CodeExecutionStatus::Failure(CodeExecutionError::Revert)))
+        {
+            self.reverts += 1;
+        }
+        #[cfg(all(test, feature = "production_integration_test"))]
+        projection_test::save_intermediate_effect(&effect);
         self.effects.push(effect);
         Ok(())
     }
 }
 impl ProductionState<'_> {
+    fn uses_logical_effects(&self) -> bool {
+        self.version == FinalChainConcreteProjectionVersion::LogicalEffects
+    }
+
     fn projection_storage<'a>(
         &self,
         slots: impl Iterator<Item = &'a ConcreteStorageSlot>,
@@ -148,7 +216,7 @@ impl ProductionState<'_> {
         &mut self,
         project: impl Fn(ConcreteObserverAccountChange) -> T,
     ) -> Result<Vec<T>> {
-        let view = self.view()?;
+        let view = self.builder.current_view()?;
         let use_cache = self.transaction_effects == TransactionEffects::Collect;
         #[cfg(all(test, feature = "production_integration_test"))]
         let use_cache = use_cache && !projection_test::scalar();
@@ -291,21 +359,41 @@ fn run_transaction_phase<'store>(
     session: FinalChainPreparedNativeSession,
     transaction_effects: TransactionEffects,
 ) -> Result<TransactionPhase<'store>> {
+    let version = match transaction_effects {
+        TransactionEffects::Collect => {
+            #[cfg(all(test, feature = "production_integration_test"))]
+            let reference = reference_execution::current();
+            #[cfg(not(all(test, feature = "production_integration_test")))]
+            let reference = FinalChainConcreteProjectionVersion::LogicalEffects;
+            reference
+        }
+        TransactionEffects::Omit => FinalChainConcreteProjectionVersion::TrieRoots,
+    };
     let system_transactions = bridge_system_transactions(context)?;
     let observation = context.concrete_observation();
     let catalog = rustaxa_types::codec::rlp::concrete_lifecycle::decode_concrete_storage_catalog(
         &observation.catalog_rlp,
     )?;
+    let request = context.request();
+    let facts = request.context().facts();
     let mut concrete = ProductionState {
         builder: concrete,
+        dirty: BTreeSet::new(),
+        version,
+        overlay: (version == FinalChainConcreteProjectionVersion::LogicalEffects)
+            .then(BlockOverlay::default),
+        logical_identity: ConcreteStateIdentity {
+            period: facts.period,
+            state_root: observation.committed.state_root,
+        },
+        concrete_checkpoints: 0,
+        reverts: 0,
         touched: BTreeSet::new(),
         catalog: catalog.into_iter().collect(),
         effects: Vec::new(),
         transaction_effects,
         projection_work: ProjectionWork::for_capture(),
     };
-    let request = context.request();
-    let facts = request.context().facts();
     let profile = historical_profile(facts.instruction_phase)
         .with_correction_stage(request.context().correction_stage());
     ensure!(
@@ -361,6 +449,20 @@ fn run_transaction_phase<'store>(
             .into());
         }
     };
+    if let Some(mut overlay) = concrete.overlay.take() {
+        let stats = overlay.counters();
+        ensure!(
+            concrete.concrete_checkpoints == 0,
+            "CERTIFIED_BLOCK_OVERLAY_UNEXPECTED_CHECKPOINT"
+        );
+        let delta = overlay.take_delta();
+        let dirty_accounts = delta.phase.accounts.len();
+        let slot_writes = delta.phase.storage.len();
+        concrete.builder.apply_initial_overlay(delta)?;
+        concrete.concrete_checkpoints += 1;
+        tracing::info!(target: "rustaxa::consensus", event = "block_overlay_work",
+            period = facts.period.as_u64(), dirty_accounts, slot_writes, counters = ?stats);
+    }
     let post_transactions = concrete.identity()?;
     native.validate_context()?;
     Ok(TransactionPhase {

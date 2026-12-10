@@ -312,6 +312,33 @@ impl ConcreteStateWriter {
         }
     }
 
+    pub(super) fn prior_storage_remaining(
+        &self,
+        address: [u8; 20],
+        deleted: &[ConcreteStorageKey],
+    ) -> Result<bool, ConcreteReadError> {
+        let ConcreteRead::Present(record) = self.verified_account(None, address)? else {
+            return Ok(false);
+        };
+        let Some(root) = record.account.storage_root else {
+            return Ok(false);
+        };
+        let store = PreparedTrieStore {
+            phase_rows: None,
+            writer: self,
+            prepared: None,
+            identity: self.prior,
+            node_column: "4",
+            value_column: "5",
+            address: Some(address),
+        };
+        let mut trie = IncrementalTrie::new(&store, "4", TrieSchema::Storage, root);
+        for key in deleted {
+            trie.delete(storage_trie_path(*key))?;
+        }
+        Ok(trie.commit()?.root != empty_trie_root())
+    }
+
     pub(in crate::concrete_state) fn verify_prior_storage_path(
         &self,
         address: [u8; 20],

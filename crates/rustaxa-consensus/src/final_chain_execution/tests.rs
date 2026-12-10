@@ -113,6 +113,7 @@ fn concrete_projection_for_report(
     let marker = decode_concrete_execution_marker(&request.concrete_marker_rlp).unwrap();
     let storage = Vec::new();
     encode_concrete_state_projection(&FinalChainConcreteStateProjection {
+        version: Default::default(),
         identity: marker.identity,
         generation: marker.generation,
         plan_hash: marker.plan_hash,

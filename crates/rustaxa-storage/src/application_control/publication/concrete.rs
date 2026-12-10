@@ -11,6 +11,17 @@ pub struct PreparedCertifiedState {
     intent: CertifiedPublicationIntent,
 }
 
+impl PreparedCertifiedState {
+    /// Checks that storage prepared the marker and provenance approved by the application.
+    pub fn verify_concrete_evidence(&self, marker: &[u8], provenance: &[u8]) -> Result<()> {
+        ensure!(
+            self.intent.marker == marker && self.intent.provenance == provenance,
+            "CERTIFIED_STATE_APPROVED_EVIDENCE_MISMATCH"
+        );
+        Ok(())
+    }
+}
+
 impl ApplicationConcreteState {
     /// Validates both store plans without creating a durable marker.
     #[allow(
@@ -24,7 +35,7 @@ impl ApplicationConcreteState {
         projection_hash: [u8; 32],
         catalog: Vec<u8>,
         primary: CertifiedPrimaryPlan,
-        binding: Vec<u8>,
+        binding: CertifiedPublicationBinding,
     ) -> Result<PreparedCertifiedState> {
         ensure!(
             scope.matches_owner(&self.owner.key) && scope.is_current(),
@@ -57,7 +68,10 @@ impl ApplicationConcreteState {
             legacy_catalogs: None,
             primary,
         };
-        ensure!(intent.binding.len() <= MAX_BYTES, "CERTIFIED_INTENT_BYTES");
+        ensure!(
+            intent.binding().len() <= MAX_BYTES,
+            "CERTIFIED_INTENT_BYTES"
+        );
         let encoded = intent.encode();
         CertifiedPublicationIntent::decode(&encoded)?;
         drop(intent.primary.batch(&self.owner.storage)?);

@@ -1,13 +1,13 @@
 //! Invocation-time ordinary account evidence for opt-in concrete execution.
 //!
-//! The canonical projection retains its legacy encoding. This Rust-only sidecar
-//! supplies the frame facts and signed balances that encoding cannot represent.
+//! This sidecar supplies frame facts and signed balances outside the projection codec.
 //! It is bound to the exact application request and projection bytes, whose
 //! lineage must already have passed ordinary concrete pair validation. These
 //! are executor facts, not intermediate trie proofs or publication authority.
 
 use crate::concrete_state_projection::{
-    FinalChainConcreteStateProjection, concrete_state_bytes_digest,
+    FinalChainConcreteProjectionVersion, FinalChainConcreteState,
+    FinalChainConcreteStateProjection, concrete_projection_digest,
     encode_concrete_state_projection,
 };
 use crate::native_session::{
@@ -140,6 +140,8 @@ pub enum FinalChainLifecycleEvent {
 /// Claimed events for one transaction and executor instance.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct FinalChainLifecycleReceipt {
+    /// V2 logical state used by the journal view after transaction settlement.
+    pub logical_state: Option<FinalChainConcreteState>,
     pub transaction_position: u32,
     pub transaction_hash: [u8; 32],
     pub token: u64,
@@ -167,7 +169,7 @@ pub struct FinalChainLifecycleAuthority {
 pub struct FinalChainNativeProjectionContext {
     /// Request that constructed the staged native session.
     pub request_id: [u8; 32],
-    /// Digest of the exact canonical thirteen-field projection bytes.
+    /// Digest of the exact canonical projection bytes.
     pub projection_hash: [u8; 32],
     /// Exactly one entry per consensus invocation in global sequence order.
     pub invocations: Vec<FinalChainNativeInvocationContext>,
@@ -213,7 +215,7 @@ pub(crate) fn validate_lifecycle_authority(
 }
 
 impl FinalChainNativeProjectionContext {
-    /// Validates binding and every frame fact represented by the legacy codec.
+    /// Validates projection binding and frame facts.
     ///
     /// The caller first validates projection lineage, then calls this method
     /// before semantic replay or persisting a commit intent. This does not validate kernel
@@ -229,8 +231,32 @@ impl FinalChainNativeProjectionContext {
         );
         ensure!(
             self.projection_hash
-                == concrete_state_bytes_digest(&encode_concrete_state_projection(projection)),
+                == concrete_projection_digest(
+                    projection.version,
+                    &encode_concrete_state_projection(projection),
+                ),
             "FINAL_CHAIN_NATIVE_CONTEXT_PROJECTION_MISMATCH"
+        );
+        let logical_states_match = match projection.version {
+            FinalChainConcreteProjectionVersion::TrieRoots => self
+                .lifecycle
+                .iter()
+                .all(|receipt| receipt.logical_state.is_none()),
+            FinalChainConcreteProjectionVersion::LogicalEffects => {
+                self.lifecycle.len() == projection.transaction_effects.len()
+                    && self
+                        .lifecycle
+                        .iter()
+                        .zip(&projection.transaction_effects)
+                        .all(|(receipt, effect)| {
+                            u64::from(receipt.transaction_position) == effect.index
+                                && receipt.logical_state == Some(effect.intermediate_state)
+                        })
+            }
+        };
+        ensure!(
+            logical_states_match,
+            "FINAL_CHAIN_NATIVE_CONTEXT_LOGICAL_STATE_MISMATCH"
         );
         ensure!(
             self.invocations.len() == projection.invocations.len(),

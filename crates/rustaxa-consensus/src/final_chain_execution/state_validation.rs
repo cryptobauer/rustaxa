@@ -152,7 +152,7 @@ pub(super) fn validate_concrete_execution_results(
     concrete_projection_rlp: &[u8],
     reported_results: &[FinalChainEvmTransactionResult],
 ) -> Result<(), anyhow::Error> {
-    let projection = decode_concrete_state_projection(concrete_projection_rlp)
+    let projection = decode_trie_roots_projection(concrete_projection_rlp)
         .context("FINAL_CHAIN_CONCRETE_RESULT_PROJECTION_INVALID")?;
     ensure!(
         projection.transaction_effects.len() == reported_results.len(),

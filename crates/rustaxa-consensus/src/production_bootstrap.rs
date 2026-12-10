@@ -1,7 +1,8 @@
 //! The existing fixed native bootstrap conversion, shared with the historical bridge.
 #[cfg(feature = "production_integration_test")]
 pub use crate::consensus_application::production_application::integration_fixture::{
-    prepare_disposable_native_fixture, signed_fixture_bridge_creation, signed_fixture_transaction,
+    prepare_disposable_bridge_fixture, prepare_disposable_native_fixture,
+    signed_fixture_bridge_creation, signed_fixture_transaction,
 };
 use crate::gas_pricer::GasPricerConfig as DomainGasPricerConfig;
 use crate::pbft_service::PbftServiceConfig as DomainPbftServiceConfig;

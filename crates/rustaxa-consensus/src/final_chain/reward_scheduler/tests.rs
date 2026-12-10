@@ -39,6 +39,7 @@ fn reset_cleanup_context() -> crate::native_projection_context::FinalChainNative
         E::TransactionEnd { observations: 1 },
     ];
     let receipt = FinalChainLifecycleReceipt {
+        logical_state: None,
         transaction_position: 0,
         transaction_hash: [8; 32],
         token: 7,

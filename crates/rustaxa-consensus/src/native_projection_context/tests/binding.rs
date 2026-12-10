@@ -201,3 +201,42 @@ fn delegated_native_frames_bind_the_code_address_and_inherited_context() {
         assert!(context.validate_binding([5; 32], &projection).is_err());
     }
 }
+
+#[test]
+fn logical_lifecycle_identity_matches_each_effect() {
+    use crate::concrete_state_projection::FinalChainConcreteTransactionEffect;
+
+    let (mut context, mut projection) = fixture();
+    projection.version = FinalChainConcreteProjectionVersion::LogicalEffects;
+    let state = FinalChainConcreteState {
+        period: 1,
+        root: [3; 32],
+    };
+    projection
+        .transaction_effects
+        .push(FinalChainConcreteTransactionEffect {
+            intermediate_state: state,
+            ..Default::default()
+        });
+    context.projection_hash = concrete_projection_digest(
+        projection.version,
+        &encode_concrete_state_projection(&projection),
+    );
+    assert!(
+        context
+            .validate_binding(context.request_id, &projection)
+            .is_err()
+    );
+    context.lifecycle[0].logical_state = Some(state);
+    context
+        .validate_binding(context.request_id, &projection)
+        .unwrap();
+    context.lifecycle[0].logical_state.as_mut().unwrap().root = [4; 32];
+    let error = context
+        .validate_binding(context.request_id, &projection)
+        .unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "FINAL_CHAIN_NATIVE_CONTEXT_LOGICAL_STATE_MISMATCH"
+    );
+}

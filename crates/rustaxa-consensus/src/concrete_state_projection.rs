@@ -9,6 +9,7 @@
 
 mod decoding;
 pub use decoding::decode_concrete_state_projection;
+pub(crate) use decoding::decode_trie_roots_projection;
 
 use anyhow::ensure;
 use rlp::{Rlp, RlpStream};
@@ -39,13 +40,11 @@ pub const FINAL_CHAIN_CONCRETE_INVOCATION_OWN_FRAME_REVERTED: u8 = 1;
 /// An enclosing frame reverted, while legacy precompile writes survived.
 pub const FINAL_CHAIN_CONCRETE_INVOCATION_PARENT_FRAME_REVERTED: u8 = 2;
 
-/// One exact account value at the projection's post-rewards root.
+/// One account value in a transaction effect or at the post-rewards root.
 ///
-/// Rows are strictly address-ordered. An empty raw account RLP is a deletion
-/// tombstone; a non-empty payload uses the canonical five-field concrete
-/// main-trie account shape before it may update the native snapshot. This is
-/// the physical account RLP returned by StateAPI, not the separate FinalChain
-/// snapshot account encoding.
+/// Rows are strictly address-ordered. Empty bytes encode account deletion.
+/// Non-empty values use the five-field physical account shape. A V2
+/// transaction effect leaves its storage root field empty.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FinalChainConcreteAccountProjection {
     pub address: [u8; 20],
@@ -81,7 +80,7 @@ pub struct FinalChainConcreteInvocation {
     pub disposition: u8,
 }
 
-/// Per-transaction concrete effects at an independently prepared intermediate root.
+/// Per-transaction concrete effects in execution order.
 ///
 /// Effects are contiguous from index zero. Account and storage rows are sorted,
 /// invocation order is strict, and the concatenated invocation lists must equal
@@ -91,15 +90,46 @@ pub struct FinalChainConcreteTransactionEffect {
     pub index: u64,
     pub transaction_rlp: Vec<u8>,
     pub execution_result_rlp: Vec<u8>,
+    /// V1 commits to an intermediate trie root. V2 uses the next period and
+    /// predecessor root as a logical state identity.
     pub intermediate_state: FinalChainConcreteState,
     pub accounts: Vec<FinalChainConcreteAccountProjection>,
     pub storage: Vec<FinalChainConcreteStorageProjection>,
     pub invocations: Vec<FinalChainConcreteInvocation>,
 }
 
+/// Evidence used for each transaction in a concrete projection.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[repr(u64)]
+pub enum FinalChainConcreteProjectionVersion {
+    #[default]
+    TrieRoots = FINAL_CHAIN_CONCRETE_PROJECTION_VERSION,
+    LogicalEffects = 2,
+}
+
+impl FinalChainConcreteProjectionVersion {
+    /// Binds the concrete marker and provenance to the request and evidence version.
+    pub fn plan_hash(self, request_digest: [u8; 32]) -> [u8; 32] {
+        match self {
+            Self::TrieRoots => request_digest,
+            Self::LogicalEffects => {
+                use tiny_keccak::{Hasher, Keccak};
+
+                let mut digest = Keccak::v256();
+                digest.update(b"rustaxa-final-chain-concrete-plan-v2");
+                digest.update(&request_digest);
+                let mut hash = [0; 32];
+                digest.finalize(&mut hash);
+                hash
+            }
+        }
+    }
+}
+
 /// Root-bound concrete result spanning transactions and rewards.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FinalChainConcreteStateProjection {
+    pub version: FinalChainConcreteProjectionVersion,
     pub identity: FinalChainConcreteIdentity,
     pub generation: u64,
     pub plan_hash: [u8; 32],
@@ -112,6 +142,44 @@ pub struct FinalChainConcreteStateProjection {
     pub invocations: Vec<FinalChainConcreteInvocation>,
     pub rewards_input: Vec<u8>,
     pub catalog_hash: [u8; 32],
+}
+
+/// Hashes canonical projection bytes using the domain for their evidence version.
+pub fn concrete_projection_digest(
+    version: FinalChainConcreteProjectionVersion,
+    bytes: &[u8],
+) -> [u8; 32] {
+    match version {
+        FinalChainConcreteProjectionVersion::TrieRoots => concrete_state_bytes_digest(bytes),
+        FinalChainConcreteProjectionVersion::LogicalEffects => {
+            use tiny_keccak::{Hasher, Keccak};
+
+            let mut digest = Keccak::v256();
+            digest.update(b"rustaxa-final-chain-concrete-projection-v2");
+            digest.update(bytes);
+            let mut hash = [0; 32];
+            digest.finalize(&mut hash);
+            hash
+        }
+    }
+}
+
+/// Encodes a transaction account without a storage trie commitment.
+pub fn encode_logical_transaction_account(physical_rlp: &[u8]) -> anyhow::Result<Vec<u8>> {
+    if physical_rlp.is_empty() {
+        return Ok(Vec::new());
+    }
+    rustaxa_storage::decode_physical_account(physical_rlp)?;
+    let account = Rlp::new(physical_rlp);
+    let mut stream = RlpStream::new_list(5);
+    for index in 0..5 {
+        if index == 2 {
+            stream.append_empty_data();
+        } else {
+            stream.append_raw(account.at(index)?.as_raw(), 1);
+        }
+    }
+    Ok(stream.out().to_vec())
 }
 
 /// Validates a projection/provenance pair against expected execution facts.
@@ -184,7 +252,8 @@ pub fn validate_concrete_state_pair(
         "concrete pair rewards hash mismatch"
     );
     ensure!(
-        provenance.projection_hash == concrete_state_bytes_digest(projection_rlp),
+        provenance.projection_hash
+            == concrete_projection_digest(projection.version, projection_rlp),
         "concrete pair projection hash mismatch"
     );
     ensure!(
@@ -198,7 +267,7 @@ pub fn validate_concrete_state_pair(
 /// from StateAPI; this encoder exists for fake-port and differential fixtures.
 pub fn encode_concrete_state_projection(projection: &FinalChainConcreteStateProjection) -> Vec<u8> {
     let mut stream = RlpStream::new_list(13);
-    stream.append(&FINAL_CHAIN_CONCRETE_PROJECTION_VERSION);
+    stream.append(&(projection.version as u64));
     append_identity(&mut stream, projection.identity);
     stream.append(&projection.generation);
     stream.append(&projection.plan_hash.as_slice());

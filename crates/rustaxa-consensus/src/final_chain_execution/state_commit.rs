@@ -232,7 +232,7 @@ pub fn final_chain_execution_session_prepare_external_evm_state_commit_with_dela
     let state_api_epoch = evm_request.state_api_epoch;
     let marker = decode_concrete_execution_marker(&evm_request.concrete_marker_rlp)
         .context("FINAL_CHAIN_CONCRETE_MARKER_INVALID")?;
-    let projection = decode_concrete_state_projection(&publication_plan.concrete_projection_rlp)
+    let projection = decode_trie_roots_projection(&publication_plan.concrete_projection_rlp)
         .context("FINAL_CHAIN_CONCRETE_PROJECTION_INVALID")?;
     ensure!(
         publication_plan.concrete_projection_hash

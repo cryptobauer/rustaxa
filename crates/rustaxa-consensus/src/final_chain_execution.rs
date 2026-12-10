@@ -3,7 +3,7 @@
 use crate::concrete_state_projection::{
     FinalChainConcreteExecutionMarker, FinalChainConcreteState, FinalChainConcreteStateProvenance,
     concrete_state_bytes_digest, decode_concrete_execution_marker,
-    decode_concrete_state_projection, decode_concrete_state_provenance,
+    decode_concrete_state_provenance, decode_trie_roots_projection,
     encode_concrete_execution_marker, encode_concrete_rewards_input,
     encode_concrete_state_provenance,
 };

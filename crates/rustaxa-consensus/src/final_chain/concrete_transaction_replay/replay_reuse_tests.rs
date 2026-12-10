@@ -192,6 +192,7 @@ impl Fixture {
         effect.index = u64::from(index);
         effect.transaction_rlp = encode_concrete_evm_transaction(&transaction);
         self.context.lifecycle.push(FinalChainLifecycleReceipt {
+            logical_state: None,
             transaction_position: index,
             transaction_hash: transaction.hash,
             token: 1,

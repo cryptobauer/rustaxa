@@ -61,6 +61,7 @@ impl ConcreteStateWriter {
             account_changes,
             storage_changes,
             code_changes,
+            None,
         )
     }
 
@@ -72,6 +73,25 @@ impl ConcreteStateWriter {
         next_period: FinalChainBlockNumber,
         base: Option<&mut PreparedConcreteState>,
         delta: ConcreteObserverPhaseDelta,
+    ) -> Result<PreparedConcreteState, ConcreteReadError> {
+        self.prepare_observer_phase_inner(next_period, base, delta, None)
+    }
+
+    pub(super) fn prepare_initial_overlay(
+        &self,
+        next_period: FinalChainBlockNumber,
+        mut delta: ConcreteBlockOverlayDelta,
+    ) -> Result<PreparedConcreteState, ConcreteReadError> {
+        let phase = std::mem::take(&mut delta.phase);
+        self.prepare_observer_phase_inner(next_period, None, phase, Some(delta))
+    }
+
+    fn prepare_observer_phase_inner(
+        &self,
+        next_period: FinalChainBlockNumber,
+        base: Option<&mut PreparedConcreteState>,
+        delta: ConcreteObserverPhaseDelta,
+        overlay: Option<ConcreteBlockOverlayDelta>,
     ) -> Result<PreparedConcreteState, ConcreteReadError> {
         self.validate_preparation_base(next_period, base.as_deref(), false)?;
         let mut account_changes = BTreeMap::new();
@@ -98,6 +118,7 @@ impl ConcreteStateWriter {
             account_changes,
             storage_changes,
             code_changes,
+            overlay,
         )
     }
 
@@ -153,6 +174,7 @@ impl ConcreteStateWriter {
         mut account_changes: BTreeMap<[u8; 20], ConcreteAccountMutation>,
         storage_changes: OrderedStorageChanges,
         code_changes: BTreeMap<[u8; 32], Vec<u8>>,
+        overlay: Option<ConcreteBlockOverlayDelta>,
     ) -> Result<PreparedConcreteState, ConcreteReadError> {
         let base = base_state.as_deref();
         let sequence = self
@@ -186,12 +208,44 @@ impl ConcreteStateWriter {
 
         let base_identity = base.map_or(self.prior, |prepared| prepared.next);
         let mut rows = BTreeMap::new();
+        if let Some(overlay) = &overlay {
+            for address in &overlay.reset_storage {
+                if !account_changes.contains_key(address) {
+                    return Err(corrupt("storage reset has no account mutation"));
+                }
+            }
+            for slot in &overlay.retired_storage {
+                if !overlay.reset_storage.contains(&slot.address) {
+                    return Err(corrupt("retired storage has no account reset"));
+                }
+                validate_storage_value(&slot.value)?;
+                self.verify_prior_storage_path(slot.address, slot.key)?;
+                let key =
+                    versioned_key(storage_version_prefix(slot.address, slot.key), next_period);
+                merge_prepared_row(
+                    base,
+                    &mut rows,
+                    "5",
+                    key.to_vec(),
+                    slot.value.clone().unwrap_or_default(),
+                )?;
+            }
+        }
+        let storage_was_reset = |address: &[u8; 20]| {
+            overlay
+                .as_ref()
+                .is_some_and(|overlay| overlay.reset_storage.contains(address))
+        };
         for (address, slots) in storage_changes {
             let prior_record = prior_accounts.remove(&address);
-            let prior_storage_root = prior_record
-                .as_ref()
-                .and_then(|record| record.account.storage_root)
-                .unwrap_or_else(empty_trie_root);
+            let prior_storage_root = if storage_was_reset(&address) {
+                empty_trie_root()
+            } else {
+                prior_record
+                    .as_ref()
+                    .and_then(|record| record.account.storage_root)
+                    .unwrap_or_else(empty_trie_root)
+            };
             let explicit = account_changes.get(&address);
             let base_record = match explicit {
                 Some(ConcreteAccountMutation::Upsert { record, .. }) => {
@@ -276,9 +330,13 @@ impl ConcreteStateWriter {
                 continue;
             }
             if let ConcreteAccountMutation::Upsert { record, .. } = mutation {
-                let prior_root = prior_accounts
-                    .remove(address)
-                    .and_then(|prior| prior.account.storage_root);
+                let prior_root = if storage_was_reset(address) {
+                    None
+                } else {
+                    prior_accounts
+                        .remove(address)
+                        .and_then(|prior| prior.account.storage_root)
+                };
                 *record = replace_storage_root(record, prior_root)?;
             }
         }
@@ -308,7 +366,10 @@ impl ConcreteStateWriter {
                     main.put(path, record.physical_rlp.clone())?;
                     Some(record.physical_rlp)
                 }
-                ConcreteAccountMutation::Delete { .. } => main.delete(path)?.then(Vec::new),
+                ConcreteAccountMutation::Delete { .. } => {
+                    let removed = main.delete(path)?;
+                    (removed || overlay.is_some()).then(Vec::new)
+                }
             };
             if let Some(value) = value {
                 changed_account_addresses.push(address);
@@ -346,6 +407,9 @@ impl ConcreteStateWriter {
 
         // Keep the prior phase intact until every new row and proof passes validation.
         let mut storage_owners = storage_touched;
+        if let Some(overlay) = overlay {
+            storage_owners.extend(overlay.retired_storage.into_iter().map(|slot| slot.address));
+        }
         if let Some(base) = base_state {
             base.rows.extend(rows);
             rows = std::mem::take(&mut base.rows);

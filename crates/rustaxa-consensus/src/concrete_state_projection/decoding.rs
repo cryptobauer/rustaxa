@@ -8,16 +8,29 @@ use super::*;
 pub fn decode_concrete_state_projection(
     bytes: &[u8],
 ) -> anyhow::Result<FinalChainConcreteStateProjection> {
+    decode_projection(bytes, true)
+}
+
+pub(crate) fn decode_trie_roots_projection(
+    bytes: &[u8],
+) -> anyhow::Result<FinalChainConcreteStateProjection> {
+    decode_projection(bytes, false)
+}
+
+fn decode_projection(
+    bytes: &[u8],
+    allow_logical_effects: bool,
+) -> anyhow::Result<FinalChainConcreteStateProjection> {
     let rlp = Rlp::new(bytes);
     ensure!(
         rlp.item_count()? == 13,
         "concrete projection must contain thirteen fields"
     );
-    let version: u64 = rlp.val_at(0)?;
-    ensure!(
-        version == FINAL_CHAIN_CONCRETE_PROJECTION_VERSION,
-        "unsupported concrete projection version {version}"
-    );
+    let version = match rlp.val_at::<u64>(0)? {
+        FINAL_CHAIN_CONCRETE_PROJECTION_VERSION => FinalChainConcreteProjectionVersion::TrieRoots,
+        2 if allow_logical_effects => FinalChainConcreteProjectionVersion::LogicalEffects,
+        version => anyhow::bail!("unsupported concrete projection version {version}"),
+    };
     let identity = decode_identity(&rlp.at(1)?)?;
     let generation = rlp.val_at(2)?;
     let plan_hash = fixed::<32>(&rlp.at(3)?, "projection plan hash")?;
@@ -52,12 +65,28 @@ pub fn decode_concrete_state_projection(
             intermediate_state.period == post_transaction_state.period,
             "concrete transaction effect period mismatch"
         );
+        let transaction_rlp = effect.val_at(1)?;
+        let execution_result_rlp = effect.val_at(2)?;
+        let accounts = decode_accounts(&effect.at(4)?)?;
+        if version == FinalChainConcreteProjectionVersion::LogicalEffects {
+            ensure!(
+                intermediate_state.root == prior_state.root,
+                "logical transaction effect predecessor root mismatch"
+            );
+            for account in &accounts {
+                ensure!(
+                    encode_logical_transaction_account(&account.raw_account_rlp)?
+                        == account.raw_account_rlp,
+                    "logical transaction account contains a storage root"
+                );
+            }
+        }
         let transaction_effect = FinalChainConcreteTransactionEffect {
             index,
-            transaction_rlp: effect.val_at(1)?,
-            execution_result_rlp: effect.val_at(2)?,
+            transaction_rlp,
+            execution_result_rlp,
             intermediate_state,
-            accounts: decode_accounts(&effect.at(4)?)?,
+            accounts,
             storage: decode_storage(&effect.at(5)?)?,
             invocations: decode_invocations(&effect.at(6)?)?,
         };
@@ -100,6 +129,7 @@ pub fn decode_concrete_state_projection(
     );
 
     let projection = FinalChainConcreteStateProjection {
+        version,
         identity,
         generation,
         plan_hash,

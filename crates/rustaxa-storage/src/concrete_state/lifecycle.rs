@@ -30,8 +30,9 @@ use super::codec::{corrupt, decode_descriptor};
 use super::diagnostics::{diagnostic_error, diagnostic_io, io_error};
 use super::reader::ConcreteStoragePath;
 use super::writer::{
-    ConcreteObserverPhaseDelta, ConcreteStateMutationBatch, ConcreteStateWriter,
-    PreparedConcreteState, PreparedConcreteView, REQUIRED_COLUMNS, RowKey, encode_descriptor,
+    ConcreteBlockOverlayDelta, ConcreteObserverPhaseDelta, ConcreteStateMutationBatch,
+    ConcreteStateWriter, PreparedConcreteState, PreparedConcreteView, REQUIRED_COLUMNS, RowKey,
+    encode_descriptor,
 };
 
 pub(super) const PROVENANCE_KEY: &[u8] = b"rustaxa_concrete_state_provenance_v1";
@@ -202,6 +203,7 @@ pub struct ConcreteTransitionBuilder<'owner> {
     writer: super::writer::ConcreteTransitionWriter,
     provenance: FinalChainConcreteStateProvenance,
     next_period: FinalChainBlockNumber,
+    overlay_transaction_checkpoint: Option<ConcreteStateIdentity>,
     failed: bool,
 }
 
@@ -224,6 +226,7 @@ pub struct PreparedConcreteTransition {
     prepared: super::writer::SealedConcreteTransition,
     provenance: FinalChainConcreteStateProvenance,
     marker_rlp: Vec<u8>,
+    overlay_transaction_checkpoint: Option<ConcreteStateIdentity>,
     accounts: Vec<ConcreteObserverAccountChange>,
 }
 

@@ -9,7 +9,8 @@ use tiny_keccak::{Hasher, Keccak};
 mod setup;
 
 pub use setup::{
-    prepare_disposable_native_fixture, signed_fixture_bridge_creation, signed_fixture_transaction,
+    prepare_disposable_bridge_fixture, prepare_disposable_native_fixture,
+    signed_fixture_bridge_creation, signed_fixture_transaction,
 };
 
 impl BoundConsensusApplication {

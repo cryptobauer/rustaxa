@@ -1,7 +1,8 @@
 //! Rechecks certified inputs and publishes paired state through the production owner.
 
 use super::*;
-use rustaxa_storage::application_control::PublicationSignals;
+use crate::concrete_state_projection::FinalChainConcreteProjectionVersion;
+use rustaxa_storage::application_control::{CertifiedPublicationBinding, PublicationSignals};
 use rustaxa_types::validator_signals::rpc::PublicationPhase;
 
 impl BoundConsensusApplication {
@@ -36,6 +37,7 @@ impl BoundConsensusApplication {
         let action = self.source.read_class(GateClass::Publication)?;
         let facts = evidence.request.context().facts();
         let period = facts.period.as_u64();
+        let logical = projection.version == FinalChainConcreteProjectionVersion::LogicalEffects;
         signals.bind(action.guard.mark_publication(period), period);
         signals.start(PublicationPhase::Preparation);
         action.validate(self)?;
@@ -54,6 +56,14 @@ impl BoundConsensusApplication {
                 && concrete.next_identity().period == facts.period
                 && concrete.next_identity().state_root == projection.post_rewards_state.root,
             "PRODUCTION_PUBLICATION_STALE_OR_FOREIGN_SOURCE"
+        );
+        ensure!(
+            concrete.overlay_transaction_checkpoint()
+                == logical.then_some(ConcreteStateIdentity {
+                    period: facts.period,
+                    state_root: projection.post_transaction_state.root,
+                }),
+            "PRODUCTION_PUBLICATION_TRANSACTION_CHECKPOINT_MISMATCH"
         );
         // Scheduled publication rechecks its concrete predecessor, exact inputs,
         // certificate and native source under this reservation.
@@ -91,7 +101,7 @@ impl BoundConsensusApplication {
                     .generation
                     .checked_add(1)
                     .context("PRODUCTION_GENERATION_OVERFLOW")?,
-                plan_hash: evidence.request.digest(),
+                plan_hash: projection.version.plan_hash(evidence.request.digest()),
                 period: facts.period.as_u64(),
                 prior_state: crate::concrete_state_projection::FinalChainConcreteState {
                     period: observation.committed.period.as_u64(),
@@ -173,6 +183,14 @@ impl BoundConsensusApplication {
             .core
             .runtime
             .proposal_period_dag_level_update(anchor_rlp)?;
+        if logical {
+            self.verify_logical_projection_final_accounts(
+                &action,
+                facts.prior,
+                &concrete,
+                &projection,
+            )?;
+        }
         let (plan, mut batch, scheduler) = native.prepare_owner_publication(
             &self.core.final_chain,
             &evidence.request,
@@ -266,9 +284,9 @@ impl BoundConsensusApplication {
                 key: s.key,
             }
         }));
-        let mut binding = RlpStream::new_list(8);
+        let mut binding = RlpStream::new_list(if logical { 9 } else { 8 });
         binding
-            .append(&1_u8)
+            .append(&(projection.version as u64))
             .append(&facts.schedule.genesis().as_slice())
             .append(&self.production_configuration.digest().as_slice())
             .append(&self.source.schedule.digest().as_slice())
@@ -276,14 +294,33 @@ impl BoundConsensusApplication {
             .append(&round)
             .append(&evidence.encoded)
             .append(&evidence.request_digest().as_slice());
+        if logical {
+            LogicalProjectionBinding {
+                projection: plan.concrete_projection_hash,
+                prior_provenance: facts.concrete_provenance_digest,
+                next_provenance: super::transition_preparation::digest(
+                    &plan.concrete_provenance_rlp,
+                ),
+            }
+            .append(&mut binding);
+        }
+        let raw_binding = binding.out().to_vec();
+        let binding = if logical {
+            CertifiedPublicationBinding::LogicalEffects(raw_binding)
+        } else {
+            CertifiedPublicationBinding::TrieRoots(raw_binding)
+        };
         let prepared = self.source.concrete_state.prepare_certified_state(
             &action.guard,
             concrete,
             plan.concrete_projection_hash,
             catalog,
             primary,
-            binding.out().to_vec(),
+            binding,
         )?;
+        if logical {
+            prepared.verify_concrete_evidence(&marker, &plan.concrete_provenance_rlp)?;
+        }
         action.validate(self)?;
         let permit = self
             .publication_predecessor()?
@@ -346,6 +383,37 @@ impl BoundConsensusApplication {
         }
         signals.complete();
         Ok(identity)
+    }
+
+    fn verify_logical_projection_final_accounts(
+        &self,
+        action: &BoundApplicationAction<'_>,
+        prior: ConcreteStateIdentity,
+        concrete: &PreparedConcreteTransition,
+        projection: &FinalChainConcreteStateProjection,
+    ) -> Result<()> {
+        self.with_finalized_state_in_action(action, None, |readers, identity| {
+            use rustaxa_types::concrete_state::ConcreteRead;
+            ensure!(
+                identity == prior,
+                "PRODUCTION_LOGICAL_ACCOUNT_PREDECESSOR_MISMATCH"
+            );
+            for evidence in &projection.accounts {
+                let row = match concrete.account_update(evidence.address)? {
+                    Some(row) => row,
+                    None => readers.account_at(prior, evidence.address)?,
+                };
+                let matches = match row {
+                    ConcreteRead::Present(row) => row.physical_rlp == evidence.raw_account_rlp,
+                    ConcreteRead::Absent | ConcreteRead::Tombstone => {
+                        evidence.raw_account_rlp.is_empty()
+                    }
+                };
+                ensure!(matches, "PRODUCTION_LOGICAL_ACCOUNT_FINAL_MISMATCH");
+            }
+            Ok(())
+        })?
+        .context("PRODUCTION_LOGICAL_ACCOUNT_CHECKPOINT_UNAVAILABLE")
     }
 
     fn prepare_owner_finalized_nonces(

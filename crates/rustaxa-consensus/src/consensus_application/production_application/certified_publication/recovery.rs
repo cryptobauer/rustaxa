@@ -1,6 +1,7 @@
 //! Qualifies persisted certificate evidence before recovery publishes a paired state.
 
 use super::*;
+use crate::concrete_state_projection::FinalChainConcreteProjectionVersion;
 
 impl BoundConsensusApplication {
     /// Qualifies durable recovery before the factory exposes any application client.
@@ -17,10 +18,39 @@ impl BoundConsensusApplication {
             return Ok(None);
         };
         let binding = Rlp::new(intent.binding());
+        let field_count = binding.item_count()?;
         ensure!(
-            binding.item_count()? == 8 && binding.val_at::<u8>(0)? == 1,
+            matches!(field_count, 8 | 9),
             "PRODUCTION_RECOVERY_BINDING_VERSION"
         );
+        let version: u8 = binding.val_at(0)?;
+        let logical_projection = match (version, field_count, intent.has_logical_effects()) {
+            (1, 8, false) => None,
+            (2, 9, true) => {
+                let raw = binding.at(8)?;
+                ensure!(
+                    raw.item_count()? == 3,
+                    "PRODUCTION_RECOVERY_BINDING_VERSION"
+                );
+                let projection = intent.projection_hash()?;
+                ensure!(
+                    raw.val_at::<Vec<u8>>(0)? == projection,
+                    "PRODUCTION_RECOVERY_PROJECTION_HASH_MISMATCH"
+                );
+                let (prior_provenance, next_provenance) = intent.provenance_digests();
+                ensure!(
+                    raw.val_at::<Vec<u8>>(1)? == prior_provenance
+                        && raw.val_at::<Vec<u8>>(2)? == next_provenance,
+                    "PRODUCTION_RECOVERY_PROVENANCE_HASH_MISMATCH"
+                );
+                Some(LogicalProjectionBinding {
+                    projection,
+                    prior_provenance,
+                    next_provenance,
+                })
+            }
+            _ => bail!("PRODUCTION_RECOVERY_BINDING_VERSION"),
+        };
         let bootstrap = crate::production_bootstrap::application_bootstrap_from_selected(selected)?;
         exact_status(
             storage,
@@ -146,13 +176,22 @@ impl BoundConsensusApplication {
             "PRODUCTION_RECOVERY_CERTIFICATE_LIMIT"
         );
         let request_digest: Vec<u8> = binding.val_at(7)?;
+        let request_hash: [u8; 32] = request_digest
+            .as_slice()
+            .try_into()
+            .map_err(|_| anyhow::anyhow!("PRODUCTION_RECOVERY_REQUEST_PLAN_MISMATCH"))?;
+        let projection_version = if logical_projection.is_some() {
+            FinalChainConcreteProjectionVersion::LogicalEffects
+        } else {
+            FinalChainConcreteProjectionVersion::TrieRoots
+        };
         ensure!(
-            request_digest.as_slice() == intent.plan_hash()?,
+            projection_version.plan_hash(request_hash) == intent.plan_hash()?,
             "PRODUCTION_RECOVERY_REQUEST_PLAN_MISMATCH"
         );
-        let mut canonical = RlpStream::new_list(8);
+        let mut canonical = RlpStream::new_list(field_count);
         canonical
-            .append(&1_u8)
+            .append(&version)
             .append(&bootstrap.storage_genesis_hash.as_bytes())
             .append(&production.digest().as_slice())
             .append(&schedule.digest().as_slice())
@@ -160,6 +199,9 @@ impl BoundConsensusApplication {
             .append(&round)
             .append(&encoded)
             .append(&request_digest);
+        if let Some(logical_projection) = logical_projection {
+            logical_projection.append(&mut canonical);
+        }
         ensure!(
             canonical.out().as_ref() == intent.binding(),
             "PRODUCTION_RECOVERY_BINDING_NONCANONICAL"

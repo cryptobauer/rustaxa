@@ -7,8 +7,16 @@ use rustaxa_consensus::native_projection_context::{
 
 use crate::period_kernel::PeriodTransactionOutput;
 
+#[cfg(all(test, feature = "production_integration_test"))]
 pub(in crate::production_transition) fn lifecycle_receipt(
     output: &PeriodTransactionOutput,
+) -> Result<FinalChainLifecycleReceipt> {
+    lifecycle_receipt_with_state(output, None)
+}
+
+pub(super) fn lifecycle_receipt_with_state(
+    output: &PeriodTransactionOutput,
+    logical_state: Option<rustaxa_consensus::concrete_state_projection::FinalChainConcreteState>,
 ) -> Result<FinalChainLifecycleReceipt> {
     use FinalChainLifecycleEvent as Domain;
     use rustaxa_evm::journal::JournalLifecycleEvent as Event;
@@ -64,6 +72,7 @@ pub(in crate::production_transition) fn lifecycle_receipt(
         })
         .collect();
     Ok(FinalChainLifecycleReceipt {
+        logical_state,
         transaction_position: output.transaction.position.as_u32(),
         transaction_hash: output.transaction.hash,
         token: receipt.token_value(),

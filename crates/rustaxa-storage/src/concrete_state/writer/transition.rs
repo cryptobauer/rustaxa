@@ -42,6 +42,34 @@ impl SealedConcreteTransition {
 }
 
 impl ConcreteTransitionWriter {
+    #[cfg(feature = "production_integration_test")]
+    pub(in crate::concrete_state) fn remove_prepared_account_version_for_test(
+        &mut self,
+        address: [u8; 20],
+    ) -> Vec<u8> {
+        let key = RowKey {
+            column: "3",
+            key: versioned_key(account_version_prefix(address), self.next_period).to_vec(),
+        };
+        self.prepared.as_mut().unwrap().rows.remove(&key).unwrap()
+    }
+
+    #[cfg(feature = "production_integration_test")]
+    pub(in crate::concrete_state) fn replace_prepared_account_version_for_test(
+        &mut self,
+        address: [u8; 20],
+        replace: impl FnOnce(&[u8]) -> Vec<u8>,
+    ) -> Vec<u8> {
+        let key = RowKey {
+            column: "3",
+            key: versioned_key(account_version_prefix(address), self.next_period).to_vec(),
+        };
+        let row = self.prepared.as_mut().unwrap().rows.get_mut(&key).unwrap();
+        let original = row.clone();
+        *row = replace(&original);
+        original
+    }
+
     pub(in crate::concrete_state) fn enable_phase_proof_reuse(&mut self) {
         self.writer.phase_branches = Some(ProjectionBranches::default());
     }
@@ -85,6 +113,23 @@ impl ConcreteTransitionWriter {
         }
         self.prepared = Some(prepared?);
         self.latest()
+    }
+
+    pub(in crate::concrete_state) fn apply_initial_overlay(
+        &mut self,
+        delta: ConcreteBlockOverlayDelta,
+    ) -> Result<ConcreteStateIdentity, ConcreteReadError> {
+        if self.prepared.is_some() {
+            return Err(corrupt(
+                "block overlay requires the first concrete checkpoint",
+            ));
+        }
+        let prepared = self
+            .writer
+            .prepare_initial_overlay(self.next_period, delta)?;
+        let checkpoint = prepared.next_identity();
+        self.prepared = Some(prepared);
+        Ok(checkpoint)
     }
 
     pub(in crate::concrete_state) fn latest(

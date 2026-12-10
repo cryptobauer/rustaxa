@@ -366,6 +366,39 @@ impl rustaxa_types::concrete_state::execution::ConcreteExecutionRead
             .native_value(self.identity(), self.storage(address, key))
     }
 
+    fn overlay_predecessor_storage(
+        &self,
+        address: [u8; 20],
+        key: ConcreteStorageKey,
+    ) -> Result<(bool, ConcreteRead<Vec<u8>>), ConcreteReadError> {
+        match self.verify_storage_path(address, key)? {
+            ConcreteStoragePath::Member(value) => Ok((true, ConcreteRead::Present(value))),
+            ConcreteStoragePath::NonMember => match self.storage(address, key) {
+                Err(ConcreteReadError::HistoryUnavailable(identity))
+                    if identity == self.identity() =>
+                {
+                    Ok((false, ConcreteRead::Absent))
+                }
+                result => result.map(|value| (false, value)),
+            },
+        }
+    }
+
+    fn requires_native_storage_membership(&self) -> bool {
+        self.imported
+    }
+
+    fn ordinary_storage_remaining(
+        &self,
+        address: [u8; 20],
+        deleted: &[ConcreteStorageKey],
+    ) -> Result<bool, ConcreteReadError> {
+        if self.prepared.is_some() {
+            return Err(corrupt("storage deletion requires the durable predecessor"));
+        }
+        self.writer.prior_storage_remaining(address, deleted)
+    }
+
     fn ordinary_storage(
         &self,
         address: [u8; 20],

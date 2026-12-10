@@ -16,6 +16,22 @@ use rustaxa_types::concrete_lifecycle::ConcreteStorageSlot;
 mod publish;
 mod recovery;
 
+struct LogicalProjectionBinding {
+    projection: [u8; 32],
+    prior_provenance: [u8; 32],
+    next_provenance: [u8; 32],
+}
+
+impl LogicalProjectionBinding {
+    fn append(&self, binding: &mut RlpStream) {
+        binding
+            .begin_list(3)
+            .append(&self.projection.as_slice())
+            .append(&self.prior_provenance.as_slice())
+            .append(&self.next_provenance.as_slice());
+    }
+}
+
 pub(super) const RULE_KEY: &[u8] = b"rustaxa/production-owner-historical-schedule/v1";
 
 /// One construction role retained privately by the actual execution assembly.

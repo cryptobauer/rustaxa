@@ -1,5 +1,6 @@
 //! Verifies native transaction and reward effects against retained state.
 use super::*;
+use crate::concrete_state_projection::FinalChainConcreteProjectionVersion;
 use crate::native_projection_context::FinalChainNativeProjectionContext;
 use crate::native_session::context_replay::ContextRead;
 use rustaxa_storage::ConcreteStateReader;
@@ -48,13 +49,17 @@ impl FinalChainFinishedNativeTransition {
             .iter()
             .map(|write| (write.address, write.key))
             .collect::<BTreeSet<_>>();
-        let storage_accounts = writes
+        let mut storage_accounts = writes
             .iter()
             .map(|(address, _)| *address)
             .collect::<BTreeSet<_>>();
         let mut required = storage_accounts.clone();
         for effect in &projection.transaction_effects {
-            required.extend(effect.accounts.iter().map(|row| row.address));
+            let account_addresses = effect.accounts.iter().map(|row| row.address);
+            required.extend(account_addresses.clone());
+            if projection.version == FinalChainConcreteProjectionVersion::LogicalEffects {
+                storage_accounts.extend(account_addresses);
+            }
         }
         if accounts.get(&DPOS_CONTRACT_ADDRESS) != prior_dpos_account.as_ref() {
             required.insert(DPOS_CONTRACT_ADDRESS);
@@ -244,7 +249,7 @@ impl FinalChainFinishedNativeTransition {
                             .any(|row| row.address == address && !row.raw_account_rlp.is_empty()),
                         "Missing account for native storage mutation"
                     );
-                } else {
+                } else if projection.version == FinalChainConcreteProjectionVersion::TrieRoots {
                     ensure!(
                         before[index].0 == after[index].0,
                         "Unexplained transaction native storage root"

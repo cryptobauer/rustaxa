@@ -5,6 +5,7 @@ use rustaxa_consensus::native_projection_context::{
 };
 use rustaxa_consensus::{FinalChain, FinalChainGenesisAllocation};
 use rustaxa_evm::journal::ExecutionJournal;
+use rustaxa_storage::ConcreteExecutionProbeView;
 use rustaxa_storage::{Column, ConcreteCheckpointReaders, ConcreteExecutionProbe, Config, Storage};
 use rustaxa_types::{FinalChainRewardsConfig, GenesisDposConfig};
 use std::{path::Path, sync::Arc};
@@ -182,6 +183,7 @@ impl ReplayBlock {
                 });
             }
             let projection = FinalChainConcreteStateProjection {
+                version: Default::default(),
                 transaction_effects: vec![effect],
                 invocations: output
                     .native
