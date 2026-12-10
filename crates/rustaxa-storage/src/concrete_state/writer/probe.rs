@@ -149,6 +149,7 @@ impl<'owner> BorrowedConcreteExecutionProbe<'owner> {
                     writer_id: NEXT_WRITER_ID.fetch_add(1, Ordering::Relaxed),
                     sequence: Cell::new(0),
                     persisted_sequence: Cell::new(None),
+                    phase_branches: None,
                 },
                 prepared: None,
                 next_period,

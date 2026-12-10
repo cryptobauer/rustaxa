@@ -42,6 +42,10 @@ impl SealedConcreteTransition {
 }
 
 impl ConcreteTransitionWriter {
+    pub(in crate::concrete_state) fn enable_phase_proof_reuse(&mut self) {
+        self.writer.phase_branches = Some(ProjectionBranches::default());
+    }
+
     pub(in crate::concrete_state) fn verify_source(
         &self,
         owner: &ConcreteStateWriter,
@@ -75,8 +79,11 @@ impl ConcreteTransitionWriter {
     ) -> Result<&PreparedConcreteState, ConcreteReadError> {
         let prepared =
             self.writer
-                .prepare_observer_phase(self.next_period, self.prepared.as_mut(), delta)?;
-        self.prepared = Some(prepared);
+                .prepare_observer_phase(self.next_period, self.prepared.as_mut(), delta);
+        if let Some(cache) = &mut self.writer.phase_branches {
+            *cache = ProjectionBranches::default();
+        }
+        self.prepared = Some(prepared?);
         self.latest()
     }
 
@@ -142,6 +149,7 @@ impl ConcreteStateWriter {
                 writer_id: NEXT_WRITER_ID.fetch_add(1, Ordering::Relaxed),
                 sequence: Cell::new(0),
                 persisted_sequence: Cell::new(None),
+                phase_branches: None,
             },
             prepared: None,
             source_token,

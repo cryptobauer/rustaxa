@@ -99,13 +99,17 @@ fn projection_preserves_order_and_first_dependency_error() {
             .unwrap();
     };
 
-    let warmed = builder();
+    let mut warmed = builder();
+    warmed.enable_phase_proof_reuse();
     let view = warmed.current_view().unwrap();
     assert!(matches!(
         view.project_accounts([first], |_, row| row),
         Ok((_, _))
     ));
+    let warm_account = view.account(first).unwrap();
+    assert!(matches!(warm_account, ConcreteRead::Present(_)));
     remove_version();
+    let account_after_loss = view.account(first);
     let second_read = view.project_accounts([first], |_, row| row);
     restore();
     assert_eq!(
@@ -114,7 +118,32 @@ fn projection_preserves_order_and_first_dependency_error() {
             committed
         )))
     );
+    assert_eq!(account_after_loss.unwrap_err(), second_read.unwrap_err());
     drop(warmed);
+
+    let mut warmed = builder();
+    warmed.enable_phase_proof_reuse();
+    let current = warmed.current_view().unwrap().account(first).unwrap();
+    let ConcreteRead::Present(record) = current else {
+        panic!("expected an authenticated account");
+    };
+    remove_version();
+    let write = warmed
+        .apply_phase(ConcreteObserverPhaseDelta {
+            accounts: vec![ConcreteAccountMutation::Upsert {
+                address: first,
+                record,
+            }],
+            ..Default::default()
+        })
+        .map(|_| ());
+    restore();
+    assert_eq!(
+        write,
+        Err(ConcreteReadError::HistoryUnavailable(view_identity(
+            committed
+        )))
+    );
 
     for (order, change, expected) in [
         (

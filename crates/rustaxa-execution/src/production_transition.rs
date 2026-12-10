@@ -382,13 +382,14 @@ fn run_transaction_phase<'store>(
 /// settlement and seal the next trie root before the owner can authorize a vote.
 pub(crate) fn check_candidate_transactions(
     mut context: ApplicationTransitionContext<'_>,
-    concrete: ConcreteTransitionBuilder<'_>,
+    mut concrete: ConcreteTransitionBuilder<'_>,
     session: FinalChainPreparedNativeSession,
 ) -> Result<rustaxa_consensus::pbft_execution_validation::PbftExecutionValidation> {
     use crate::result_codec::result_digest;
     use rustaxa_consensus::pbft_execution_validation::{
         PbftExecutionHardError, PbftExecutionValidation,
     };
+    concrete.enable_phase_proof_reuse();
     let started = std::time::Instant::now();
     let request_digest = context.request().digest();
     let phase =

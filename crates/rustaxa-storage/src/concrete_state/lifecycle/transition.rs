@@ -23,6 +23,12 @@ impl PreparedConcreteTransition {
 }
 
 impl ConcreteTransitionBuilder<'_> {
+    /// Retains proof calculations within each phase. Account reads still check
+    /// the current physical nodes and versions.
+    pub fn enable_phase_proof_reuse(&mut self) {
+        self.writer.enable_phase_proof_reuse();
+    }
+
     fn ensure_usable(&self) -> Result<(), ConcreteReadError> {
         if self.failed {
             return Err(corrupt("concrete transition preparation failed"));

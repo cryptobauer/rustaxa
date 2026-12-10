@@ -255,6 +255,7 @@ pub struct ConcreteStateWriter {
     writer_id: u64,
     sequence: Cell<u64>,
     persisted_sequence: Cell<Option<u64>>,
+    phase_branches: Option<ProjectionBranches>,
 }
 
 impl ConcreteStateWriter {
@@ -281,6 +282,7 @@ impl ConcreteStateWriter {
             writer_id: NEXT_WRITER_ID.fetch_add(1, Ordering::Relaxed),
             sequence: Cell::new(0),
             persisted_sequence: Cell::new(None),
+            phase_branches: None,
         })
     }
 }

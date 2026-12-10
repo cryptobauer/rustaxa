@@ -222,6 +222,7 @@ impl ConcreteStateWriter {
             writer_id: NEXT_WRITER_ID.fetch_add(1, Ordering::Relaxed),
             sequence: Cell::new(0),
             persisted_sequence: Cell::new(None),
+            phase_branches: None,
         }
     }
 
@@ -362,7 +363,7 @@ impl ConcreteStateWriter {
         prepared: Option<&PreparedConcreteState>,
         address: [u8; 20],
     ) -> Result<ConcreteRead<ConcreteAccountRecord>, ConcreteReadError> {
-        self.verified_account_with_branches(prepared, address, None)
+        self.verified_account_with_branches(prepared, address, self.phase_branches.as_ref())
     }
 
     pub(super) fn verified_account_with_branches(
