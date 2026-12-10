@@ -474,3 +474,85 @@ fn decode_hex(input: &str) -> Vec<u8> {
 fn decode_hex_32(input: &str) -> [u8; 32] {
     decode_hex(input).try_into().unwrap()
 }
+
+#[test]
+fn projection_reuses_checked_leaf_digest_without_hiding_errors() {
+    let (mut store, paths) = branch_with_eight_accounts();
+    let address_path = paths[0];
+    let value = store.inner.values[&address_path].clone();
+    let mut compact = vec![0x20];
+    compact.extend_from_slice(&address_path);
+    let commitment = physical_account_commitment_rlp(&value).unwrap();
+    let mut canonical = RlpStream::new_list(2);
+    canonical.append(&compact).append(&commitment);
+    let digest = keccak256(&canonical.out());
+    let physical = |hint: [u8; 32]| {
+        let mut node = RlpStream::new_list(2);
+        node.append(&compact).append(&hint.as_slice());
+        node.out().to_vec()
+    };
+    store.inner.identity.state_root = digest;
+    store.inner.nodes.insert(digest, physical(digest));
+    let branches = ProjectionBranches::default();
+    assert_eq!(
+        branches.verify(&store, address_path),
+        Ok(PathProof::Member(value))
+    );
+    assert_eq!(branches.leaf_hits(), 1);
+    assert_eq!((store.nodes.get(), store.values.get()), (1, 1));
+
+    store.inner.nodes.insert(digest, physical([0xaa; 32]));
+    assert_eq!(
+        branches.verify(&store, address_path),
+        Err(corrupt("physical leaf hash hint does not match its value"))
+    );
+    store.inner.nodes.insert(digest, physical(digest));
+    let missing = store.inner.values.remove(&address_path).unwrap();
+    assert_eq!(
+        branches.verify(&store, address_path),
+        Err(ConcreteReadError::HistoryUnavailable(store.identity()))
+    );
+    store.inner.values.insert(address_path, missing);
+    store.inner.identity.state_root = [0xff; 32];
+    store.inner.nodes.insert([0xff; 32], physical(digest));
+    assert_eq!(
+        branches.verify(&store, address_path),
+        Err(corrupt("physical trie root hash mismatch"))
+    );
+}
+
+#[test]
+fn projection_reuses_embedded_leaf_digests_in_scalar_error_order() {
+    let uncached = |store: &CountedStore, path| {
+        verify_path(
+            store,
+            store.identity().state_root,
+            path,
+            "2",
+            "3",
+            |path| path,
+            TrieSchema::Account,
+        )
+    };
+    let (mut store, paths) = branch_with_eight_accounts();
+    let branches = ProjectionBranches::default();
+    for target in [paths[0], paths[7]] {
+        assert_eq!(branches.verify(&store, target), uncached(&store, target));
+    }
+    assert_eq!(branches.hits(), 0);
+    assert_eq!(branches.leaf_hits(), 16);
+    store.inner.values.remove(&paths[1]);
+    store.inner.values.insert(paths[6], Vec::new());
+    for target in [paths[0], paths[7]] {
+        let before = store.values.get();
+        let expected = uncached(&store, target);
+        let reads = store.values.get() - before;
+        assert_eq!(
+            expected,
+            Err(ConcreteReadError::HistoryUnavailable(store.identity()))
+        );
+        let before = store.values.get();
+        assert_eq!(branches.verify(&store, target), expected);
+        assert_eq!(store.values.get() - before, reads);
+    }
+}
