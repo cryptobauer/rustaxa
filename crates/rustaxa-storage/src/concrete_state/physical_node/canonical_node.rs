@@ -1,0 +1,231 @@
+use super::super::witness_rlp;
+use super::*;
+
+impl<S: PhysicalTrieStore, F: Fn([u8; 32]) -> [u8; 32] + Copy> Context<'_, S, F> {
+    pub(super) fn branch<'raw>(
+        &self,
+        rlp: &Rlp<'raw>,
+        prefix: &[u8],
+        follows_target: bool,
+        depth: usize,
+    ) -> Result<VerifiedNode<'raw>, ConcreteReadError> {
+        if prefix.len() >= 64 {
+            return Err(corrupt("physical branch extends past a complete key"));
+        }
+        let selected = follows_target.then(|| self.target[prefix.len()]);
+        let cached = self.account_cache.map(|cache| {
+            let mut position = BranchPosition {
+                prefix: [0; 64],
+                length: prefix.len(),
+                depth,
+            };
+            position.prefix[..prefix.len()].copy_from_slice(prefix);
+            (cache, position)
+        });
+        // Cached siblings already passed canonical reconstruction in this read view.
+        // The selected child still proves membership or non-membership for this key.
+        if let Some((cache, position)) = &cached
+            && let Some(branch) = cache.branch(position, rlp.as_raw())
+        {
+            if let Some(nibble) = selected {
+                let mut child_prefix = [0; 64];
+                child_prefix[..prefix.len()].copy_from_slice(prefix);
+                child_prefix[prefix.len()] = nibble;
+                let child = self.child(
+                    rlp.at(usize::from(nibble)).map_err(corrupt)?.as_raw(),
+                    &child_prefix[..prefix.len() + 1],
+                    true,
+                    depth + 1,
+                )?;
+                let prior = Rlp::new(&branch.canonical);
+                if prior.at(usize::from(nibble)).map_err(corrupt)?.as_raw()
+                    == child.canonical.as_ref()
+                {
+                    transaction_batch::proof_reused();
+                    return Ok(VerifiedNode {
+                        canonical_hash: None,
+                        canonical: self.copy(&branch.canonical)?.into(),
+                        proof: child.proof,
+                    });
+                }
+                cache.discard_pending();
+            } else {
+                transaction_batch::proof_reused();
+                return Ok(VerifiedNode {
+                    canonical_hash: None,
+                    canonical: self.copy(&branch.canonical)?.into(),
+                    proof: None,
+                });
+            }
+        }
+        let mut children: [Option<VerifiedNode<'_>>; 16] = std::array::from_fn(|_| None);
+        let mut proof = None;
+        for (nibble, slot) in (0_u8..).zip(&mut children) {
+            let mut child_prefix = [0_u8; 64];
+            child_prefix[..prefix.len()].copy_from_slice(prefix);
+            child_prefix[prefix.len()] = nibble;
+            let child_follows = selected == Some(nibble);
+            let mut child = self.child(
+                rlp.at(usize::from(nibble)).map_err(corrupt)?.as_raw(),
+                &child_prefix[..prefix.len() + 1],
+                child_follows,
+                depth + 1,
+            )?;
+            if child_follows {
+                proof = child.proof.take();
+            }
+            *slot = Some(child);
+        }
+        use witness_rlp::Part;
+        let parts: [Part<'_>; 17] = std::array::from_fn(|i| {
+            if i == 16 {
+                Part::Data(&[])
+            } else {
+                Part::Raw(&children[i].as_ref().unwrap().canonical)
+            }
+        });
+        let canonical = witness_rlp::list(&parts)?;
+        if let Some((cache, position)) = cached {
+            cache.remember_branch(position, rlp.as_raw(), &canonical);
+        }
+        Ok(VerifiedNode {
+            canonical: canonical.into(),
+            canonical_hash: None,
+            proof,
+        })
+    }
+
+    fn canonical_leaf(
+        &self,
+        compact: &[u8],
+        value: &[u8],
+        hint: Option<[u8; 32]>,
+    ) -> Result<(Vec<u8>, Option<[u8; 32]>), ConcreteReadError> {
+        // A cached encoding applies only after reading the selected version again.
+        // Comparing exact inputs keeps a different value on the normal error path.
+        let projection = self.projection_branches;
+        if let Some((cache, hash)) = projection.zip(hint)
+            && let Some(canonical) = cache.canonical_leaf(hash, compact, value)
+        {
+            return Ok((self.copy(&canonical)?, Some(hash)));
+        }
+        use witness_rlp::Part;
+        let commitment = match self.schema {
+            TrieSchema::Account => physical_account_commitment_rlp(value)?,
+            TrieSchema::Storage => witness_rlp::data(value)?,
+        };
+        let canonical = witness_rlp::list(&[Part::Data(compact), Part::Data(&commitment)])?;
+        if let Some(hash) = hint {
+            if self.hash(&canonical) != hash {
+                return Err(corrupt("physical leaf hash hint does not match its value"));
+            }
+            if let Some(cache) = projection {
+                cache.remember_leaf(hash, compact, value, &canonical);
+            }
+        }
+        Ok((canonical, hint))
+    }
+
+    pub(super) fn short<'raw>(
+        &self,
+        rlp: &Rlp<'raw>,
+        prefix: &[u8],
+        follows_target: bool,
+        depth: usize,
+    ) -> Result<VerifiedNode<'raw>, ConcreteReadError> {
+        let count = rlp.item_count().map_err(corrupt)?;
+        let compact = rlp.at(0).map_err(corrupt)?.data().map_err(corrupt)?;
+        let (terminal, part, part_len) = compact_view(compact)?;
+        let length = prefix
+            .len()
+            .checked_add(part_len)
+            .ok_or_else(|| corrupt("physical key width overflow"))?;
+        if length > 64 {
+            return Err(corrupt("physical short-node key exceeds 32 bytes"));
+        }
+        let mut leaf_path = [0_u8; 64];
+        leaf_path[..prefix.len()].copy_from_slice(prefix);
+        leaf_path[prefix.len()..length].copy_from_slice(&part[..part_len]);
+        let matches = self.target[prefix.len()..].starts_with(&part[..part_len]);
+        use witness_rlp::Part;
+        if terminal {
+            if length != 64 {
+                return Err(corrupt("physical leaf key is not 32 bytes"));
+            }
+            let value_prefix = (self.value_prefix)(nibbles_to_bytes(&leaf_path)?);
+            let cached = self
+                .account_cache
+                .and_then(|cache| cache.member(value_prefix));
+            let from_store = cached.is_none();
+            let value = match cached {
+                Some(value) => value,
+                None => {
+                    self.store
+                        .value(
+                            self.value_column,
+                            value_prefix,
+                            self.store.identity().period,
+                        )?
+                        .ok_or_else(|| {
+                            ConcreteReadError::HistoryUnavailable(self.store.identity())
+                        })?
+                        .value
+                }
+            };
+            if value.is_empty() {
+                return Err(corrupt("physical trie references a tombstoned value"));
+            }
+            let content = if count == 2 {
+                rlp.at(1).map_err(corrupt)?.data().map_err(corrupt)?
+            } else {
+                &[]
+            };
+            if !content.is_empty() && content.len() != 32 && content.len() > 8 {
+                return Err(corrupt("physical leaf has invalid inline value width"));
+            }
+            if !content.is_empty() && content.len() <= 8 && content != value {
+                return Err(corrupt("physical inline leaf and versioned value differ"));
+            }
+            let hint: Option<[u8; 32]> = content.try_into().ok();
+            let (canonical, canonical_hash) = self.canonical_leaf(compact, &value, hint)?;
+            // The enclosing proof authenticates these bytes up to the pinned root.
+            // A sibling behind an unopened hash reference never reaches this point.
+            if from_store && let Some(cache) = self.account_cache {
+                cache.stage_member(value_prefix, &value);
+            }
+            let exact_target = follows_target && matches && leaf_path == self.target;
+            return Ok(VerifiedNode {
+                canonical: canonical.into(),
+                canonical_hash,
+                proof: if follows_target {
+                    Some(if exact_target {
+                        PathProof::Member(value)
+                    } else {
+                        PathProof::NonMember
+                    })
+                } else {
+                    None
+                },
+            });
+        }
+        if count != 2 {
+            return Err(corrupt("physical extension node has no child"));
+        }
+        let child = self.child(
+            rlp.at(1).map_err(corrupt)?.as_raw(),
+            &leaf_path[..length],
+            follows_target && matches,
+            depth + 1,
+        )?;
+        Ok(VerifiedNode {
+            canonical_hash: None,
+            canonical: witness_rlp::list(&[Part::Data(compact), Part::Raw(&child.canonical)])?
+                .into(),
+            proof: if follows_target && !matches {
+                Some(PathProof::NonMember)
+            } else {
+                child.proof
+            },
+        })
+    }
+}
