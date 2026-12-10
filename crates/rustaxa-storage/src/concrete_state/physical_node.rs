@@ -157,6 +157,13 @@ pub(super) struct ProjectionBranches {
     hits: Cell<u64>,
     #[cfg(test)]
     leaf_hits: Cell<u64>,
+    leaves: RefCell<HashMap<[u8; 32], ProjectionLeaf>>,
+}
+
+struct ProjectionLeaf {
+    bytes: Vec<u8>,
+    compact_len: usize,
+    value_end: usize,
 }
 
 struct ProjectionBranch {
@@ -191,6 +198,54 @@ impl ProjectionBranches {
 
     pub(super) fn hits(&self) -> u64 {
         self.hits.get()
+    }
+
+    fn canonical_leaf(
+        &self,
+        hint: [u8; 32],
+        compact: &[u8],
+        value: &[u8],
+    ) -> Option<std::cell::Ref<'_, [u8]>> {
+        std::cell::Ref::filter_map(self.leaves.borrow(), |leaves| {
+            let leaf = leaves.get(&hint)?;
+            (leaf.bytes[..leaf.compact_len] == *compact
+                && leaf.bytes[leaf.compact_len..leaf.value_end] == *value)
+                .then_some(&leaf.bytes[leaf.value_end..])
+        })
+        .ok()
+    }
+
+    fn remember_leaf(&self, hint: [u8; 32], compact: &[u8], value: &[u8], canonical: &[u8]) {
+        const MAX_LEAVES: usize = 512;
+        const MAX_LEAF_BYTES: usize = 256;
+
+        let mut leaves = self.leaves.borrow_mut();
+        if leaves.len() >= MAX_LEAVES
+            || value.len() > MAX_LEAF_BYTES
+            || canonical.len() > MAX_LEAF_BYTES
+            || leaves.try_reserve(1).is_err()
+        {
+            return;
+        }
+        let std::collections::hash_map::Entry::Vacant(entry) = leaves.entry(hint) else {
+            return;
+        };
+        let value_end = compact.len() + value.len();
+        let mut bytes = Vec::new();
+        if bytes
+            .try_reserve_exact(value_end + canonical.len())
+            .is_err()
+        {
+            return;
+        }
+        bytes.extend_from_slice(compact);
+        bytes.extend_from_slice(value);
+        bytes.extend_from_slice(canonical);
+        entry.insert(ProjectionLeaf {
+            bytes,
+            compact_len: compact.len(),
+            value_end,
+        });
     }
 
     fn selected(
@@ -537,6 +592,38 @@ impl<S: PhysicalTrieStore, F: Fn([u8; 32]) -> [u8; 32] + Copy> Context<'_, S, F>
             proof,
         })
     }
+
+    fn canonical_leaf(
+        &self,
+        compact: &[u8],
+        value: &[u8],
+        hint: Option<[u8; 32]>,
+    ) -> Result<(Vec<u8>, Option<[u8; 32]>), ConcreteReadError> {
+        // A cached encoding applies only after reading the selected version again.
+        // Comparing exact inputs keeps a different value on the normal error path.
+        let projection = self.projection_branches;
+        if let Some((cache, hash)) = projection.zip(hint)
+            && let Some(canonical) = cache.canonical_leaf(hash, compact, value)
+        {
+            return Ok((self.copy(&canonical)?, Some(hash)));
+        }
+        use super::witness_rlp::Part;
+        let commitment = match self.schema {
+            TrieSchema::Account => physical_account_commitment_rlp(value)?,
+            TrieSchema::Storage => super::witness_rlp::data(value)?,
+        };
+        let canonical = super::witness_rlp::list(&[Part::Data(compact), Part::Data(&commitment)])?;
+        if let Some(hash) = hint {
+            if self.hash(&canonical) != hash {
+                return Err(corrupt("physical leaf hash hint does not match its value"));
+            }
+            if let Some(cache) = projection {
+                cache.remember_leaf(hash, compact, value, &canonical);
+            }
+        }
+        Ok((canonical, hint))
+    }
+
     fn short(
         &self,
         rlp: &Rlp<'_>,
@@ -597,21 +684,8 @@ impl<S: PhysicalTrieStore, F: Fn([u8; 32]) -> [u8; 32] + Copy> Context<'_, S, F>
             if !content.is_empty() && content.len() <= 8 && content != value {
                 return Err(corrupt("physical inline leaf and versioned value differ"));
             }
-            let commitment = match self.schema {
-                TrieSchema::Account => physical_account_commitment_rlp(&value)?,
-                TrieSchema::Storage => super::witness_rlp::data(&value)?,
-            };
-            let canonical =
-                super::witness_rlp::list(&[Part::Data(compact), Part::Data(&commitment)])?;
-            let canonical_hash = if content.len() == 32 {
-                let hash = self.hash(&canonical);
-                if hash.as_slice() != content {
-                    return Err(corrupt("physical leaf hash hint does not match its value"));
-                }
-                Some(hash)
-            } else {
-                None
-            };
+            let hint: Option<[u8; 32]> = content.try_into().ok();
+            let (canonical, canonical_hash) = self.canonical_leaf(compact, &value, hint)?;
             // The enclosing proof authenticates these bytes up to the pinned root.
             // A sibling behind an unopened hash reference never reaches this point.
             if from_store && let Some(cache) = self.account_cache {

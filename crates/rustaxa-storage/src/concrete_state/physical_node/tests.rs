@@ -541,6 +541,19 @@ fn projection_reuses_embedded_leaf_digests_in_scalar_error_order() {
     }
     assert_eq!(branches.hits(), 0);
     assert_eq!(branches.leaf_hits(), 16);
+    assert_eq!(branches.leaves.borrow().len(), paths.len());
+
+    // Keep the original physical hint and change only the version row.
+    let original = store.inner.values[&paths[1]].clone();
+    let different = store.inner.values[&paths[2]].clone();
+    assert_ne!(original, different);
+    store.inner.values.insert(paths[1], different);
+    let expected = Err(corrupt("physical leaf hash hint does not match its value"));
+    for target in [paths[0], paths[7]] {
+        assert_eq!(uncached(&store, target), expected);
+        assert_eq!(branches.verify(&store, target), expected);
+    }
+    store.inner.values.insert(paths[1], original);
     store.inner.values.remove(&paths[1]);
     store.inner.values.insert(paths[6], Vec::new());
     for target in [paths[0], paths[7]] {
@@ -555,4 +568,47 @@ fn projection_reuses_embedded_leaf_digests_in_scalar_error_order() {
         assert_eq!(branches.verify(&store, target), expected);
         assert_eq!(store.values.get() - before, reads);
     }
+}
+
+#[test]
+fn projection_reads_current_physical_row_when_commitment_is_unchanged() {
+    let (mut store, paths) = branch_with_eight_accounts();
+    let path = paths[1];
+    let branches = ProjectionBranches::default();
+    assert!(matches!(
+        branches.verify(&store, path),
+        Ok(PathProof::Member(_))
+    ));
+
+    let old = store.inner.values[&path].clone();
+    let record = Rlp::new(&old);
+    let mut replacement = RlpStream::new_list(5);
+    replacement
+        .append(&record.val_at::<u64>(0).unwrap())
+        .append(&record.val_at::<u64>(1).unwrap())
+        .append(&super::super::codec::empty_trie_root().as_slice())
+        .append_empty_data()
+        .append(&0_u64);
+    let replacement = replacement.out().to_vec();
+    assert_ne!(old, replacement);
+    assert_eq!(
+        physical_account_commitment_rlp(&old).unwrap(),
+        physical_account_commitment_rlp(&replacement).unwrap()
+    );
+
+    store.inner.values.insert(path, replacement.clone());
+    let expected = Ok(PathProof::Member(replacement));
+    assert_eq!(branches.verify(&store, path), expected);
+    assert_eq!(
+        verify_path(
+            &store,
+            store.identity().state_root,
+            path,
+            "2",
+            "3",
+            |path| path,
+            TrieSchema::Account,
+        ),
+        expected
+    );
 }
