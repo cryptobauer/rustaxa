@@ -2,7 +2,7 @@
 
 import re
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from threading import Lock
 from typing import Any
@@ -14,7 +14,8 @@ from .transfer_measurements import (
     sample_receipt,
 )
 
-MAX_SCANNED_BLOCKS = 64
+MAX_SCANNED_BLOCKS = 256
+BLOCK_SCAN_BATCH_SIZE = 64
 PENDING_SAMPLE_LIMIT = 4
 BLOCK_HASH = re.compile(r"0x[0-9a-fA-F]{64}")
 BLOCK_QUANTITY = re.compile(r"0x(?:0|[1-9a-fA-F][0-9a-fA-F]{0,15})")
@@ -400,14 +401,29 @@ def read_blocks(
     return blocks
 
 
-def check_receipts(
-    rpc: Rpc,
+def scan_blocks(
+    rpc: Rpc, previous: FinalizedBlock, head: FinalizedBlock, deadline: float
+) -> Iterator[FinalizedBlock]:
+    parent = previous
+    for first in range(previous.height + 1, head.height + 1, BLOCK_SCAN_BATCH_SIZE):
+        end = min(first + BLOCK_SCAN_BATCH_SIZE, head.height + 1)
+        heights = range(first, min(end, head.height))
+        blocks = read_blocks(rpc, heights, deadline) if heights else []
+        if end > head.height:
+            blocks.append(head)
+        for block in blocks:
+            if block.height != parent.height + 1 or block.parent != parent.hash:
+                raise WorkloadError(
+                    "Finalized RPC blocks do not form a continuous chain."
+                )
+            yield block
+            parent = block
+
+
+def receipt_claims(
     receipt_samples: Sequence[Mapping[str, Any]],
     head: FinalizedBlock,
-    known_blocks: Sequence[FinalizedBlock],
-    deadline: float,
-) -> None:
-    blocks = {block.height: block for block in known_blocks}
+) -> list[tuple[int, str, str]]:
     claims = []
     for sample in receipt_samples:
         number = sample.get("blockNumber")
@@ -428,6 +444,16 @@ def check_receipts(
         if height > head.height:
             raise WorkloadError("A sampled receipt is ahead of the finalized RPC head.")
         claims.append((height, block_hash.lower(), tx_hash.lower()))
+    return claims
+
+
+def check_receipts(
+    rpc: Rpc,
+    claims: Sequence[tuple[int, str, str]],
+    known_blocks: Sequence[FinalizedBlock],
+    deadline: float,
+) -> None:
+    blocks = {block.height: block for block in known_blocks}
     missing = sorted({height for height, _, _ in claims if height not in blocks})
     if missing:
         blocks.update(
@@ -459,7 +485,6 @@ class ChainSampler:
         start = time.monotonic()
         previous = self._head
         head: FinalizedBlock | None = None
-        blocks: list[FinalizedBlock] = []
         scanned: list[dict[str, Any]] = []
         issues: list[str] = []
         errors: list[str] = []
@@ -474,8 +499,9 @@ class ChainSampler:
             advance = head.height - previous.height if previous is not None else 0
             if advance < 0:
                 raise WorkloadError("The finalized RPC height decreased.")
+            blocks: Iterator[FinalizedBlock] = iter(())
             if previous is None:
-                blocks = [head]
+                blocks = iter((head,))
             elif advance == 0:
                 if head != previous:
                     raise WorkloadError(
@@ -484,25 +510,27 @@ class ChainSampler:
             elif advance > MAX_SCANNED_BLOCKS:
                 issues.append("The finalized block scan limit was exceeded.")
             else:
-                heights = range(previous.height + 1, head.height)
-                if heights:
-                    blocks = read_blocks(rpc, heights, deadline)
-                blocks.append(head)
-                parent = previous
-                for block in blocks:
-                    if block.height != parent.height + 1 or block.parent != parent.hash:
-                        raise WorkloadError(
-                            "Finalized RPC blocks do not form a continuous chain."
-                        )
-                    parent = block
+                blocks = scan_blocks(rpc, previous, head, deadline)
+            if len(receipt_samples) > RECEIPT_SAMPLE_LIMIT:
+                issues.append("The finalized receipt sample limit was exceeded.")
+            samples = receipt_samples[:RECEIPT_SAMPLE_LIMIT]
+            claims = receipt_claims(samples, head)
+            receipt_heights = {height for height, _, _ in claims}
+            receipt_blocks = [head]
+            if previous is not None:
+                receipt_blocks.append(previous)
+            scans = []
+            matched_pending = finalized_pending.copy()
             for block in blocks:
+                if block.height in receipt_heights:
+                    receipt_blocks.append(block)
                 matched = pending.intersection(block.transactions)
-                if finalized_pending & matched:
+                if matched_pending & matched:
                     raise WorkloadError(
                         "A pending transaction hash occurs in multiple finalized RPC blocks."
                     )
-                finalized_pending.update(matched)
-                scanned.append(
+                matched_pending.update(matched)
+                scans.append(
                     {
                         "height": block.height,
                         "hash": block.hash,
@@ -510,15 +538,11 @@ class ChainSampler:
                         "workload_pending_count": len(matched),
                     }
                 )
-            if len(receipt_samples) > RECEIPT_SAMPLE_LIMIT:
-                issues.append("The finalized receipt sample limit was exceeded.")
-            samples = receipt_samples[:RECEIPT_SAMPLE_LIMIT]
-            if samples:
-                known_blocks = blocks + [head]
-                if previous is not None:
-                    known_blocks.append(previous)
-                check_receipts(rpc, samples, head, known_blocks, deadline)
-                receipts_checked = len(samples)
+            if claims:
+                check_receipts(rpc, claims, receipt_blocks, deadline)
+                receipts_checked = len(claims)
+            scanned = scans
+            finalized_pending = matched_pending
         except WorkloadError as error:
             errors.append(str(error))
             issues.extend(errors)

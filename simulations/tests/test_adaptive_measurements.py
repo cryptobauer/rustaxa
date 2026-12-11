@@ -224,6 +224,59 @@ def test_chain_progress_and_pending_evidence() -> None:
     assert sampler.sample(rpc, set(), float("inf"))["finalized_pending"] == 0
 
 
+def test_chain_checks_more_than_one_batch_after_a_long_measurement() -> None:
+    fetched: set[int] = set()
+
+    class BoundedBlockRpc(BlockRpc):
+        def batch(
+            self, method: str, arguments: Sequence[Sequence[object]], deadline: float
+        ) -> list[Any]:
+            assert len(arguments) <= 64
+            heights = {int(str(height), 16) for height, _ in arguments}
+            assert not fetched & heights
+            fetched.update(heights)
+            return super().batch(method, arguments, deadline)
+
+    rpc = BoundedBlockRpc()
+    sampler = ChainSampler()
+    pending = hash_at(1000)
+    finalized = hash_at(1001)
+    rpc.add_block(0)
+    sampler.sample(rpc, set(), float("inf"))
+    for height in range(1, 121):
+        transactions = {63: [pending], 74: [finalized]}.get(height, [])
+        rpc.add_block(height, transactions)
+
+    report = sampler.sample(
+        rpc,
+        {pending},
+        float("inf"),
+        receipt_samples=[receipt(finalized, 74) | {"blockNumber": "0x4A"}],
+    )
+    assert report["issues"] == report["errors"] == []
+    assert report["height_advance"] == 120
+    assert report["finalized_pending"] == report["receipt_samples_checked"] == 1
+    assert [block["height"] for block in report["sampled_blocks"]] == list(
+        range(1, 121)
+    )
+
+
+def test_chain_does_not_report_unverified_pending_matches_after_scan_error() -> None:
+    rpc = BlockRpc()
+    sampler = ChainSampler()
+    tx_hash = hash_at(1000)
+    rpc.add_block(0)
+    sampler.sample(rpc, set(), float("inf"))
+    for height in range(1, 67):
+        rpc.add_block(height, [tx_hash] if height == 1 else [])
+    rpc.blocks[65]["parentHash"] = hash_at(0)
+
+    report = sampler.sample(rpc, {tx_hash}, float("inf"))
+    assert report["errors"] == ["Finalized RPC blocks do not form a continuous chain."]
+    assert report["sampled_blocks"] == []
+    assert report["finalized_pending"] == 0
+
+
 @pytest.mark.parametrize(
     "problem", ["head_hash", "parent_hash", "missing", "duplicate"]
 )

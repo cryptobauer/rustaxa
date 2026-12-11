@@ -506,3 +506,50 @@ fn dag_packet_rechecks_dependencies_and_preserves_peer_and_storage_effects() -> 
     std::fs::remove_dir_all(path)?;
     Ok(())
 }
+
+#[test]
+fn dag_ingress_reports_malformed_vdf_before_malformed_attachment() -> Result<()> {
+    use crate::consensus_application::DagBlockIngressRequest;
+
+    let path = temp_path("dag-malformed-vdf-before-attachment");
+    let key = SigningKey::from_slice(&[0x77; 32])?;
+    let input = execution_configuration_bootstrap(path.clone());
+    let mut block = DagBlock {
+        pivot: input.consensus.dag_transaction.dag.genesis_hash,
+        level: 1,
+        timestamp: 43,
+        vdf: vec![0xc0],
+        tips: Vec::new(),
+        transactions: Vec::new(),
+        signature: [0; 65],
+        gas_estimation: 0,
+    };
+    let root = input.bootstrap()?;
+    let ingest = |block: &DagBlock| {
+        root.ingress.ingest_dag_block_packet(
+            DagBlockIngressRequest {
+                block_rlp: signed_block(&key, block),
+                transaction_rlps: vec![vec![0xc0]],
+                proposed: false,
+            },
+            &UnusedExecution,
+        )
+    };
+    assert_eq!(
+        ingest(&block).unwrap_err().to_string(),
+        "decode DAG VDF payload for manager facts"
+    );
+
+    block.vdf = encode_legacy_vdf_sortition(&LegacyVdfSortition {
+        vrf_proof: [0; 80],
+        vdf_proof: Vec::new(),
+        vdf_output: Vec::new(),
+        difficulty: 0,
+    });
+    let error = rustaxa_types::LegacyTransactionEnvelope::decode(&[0xc0]).unwrap_err();
+    assert_eq!(ingest(&block).unwrap_err().to_string(), error.to_string());
+
+    drop(root);
+    std::fs::remove_dir_all(path)?;
+    Ok(())
+}

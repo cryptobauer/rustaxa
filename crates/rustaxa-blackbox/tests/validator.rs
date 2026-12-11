@@ -33,3 +33,9 @@ release_test!(operator_restart, operator::restart);
 release_test!(operator_services, operator::services);
 release_test!(operator_logging, operator::logging);
 release_test!(operator_wallets, operator::wallets);
+
+#[cfg(feature = "mixed-release")]
+release_test!(
+    mixed_release_publication,
+    cluster::mixed_release::publication
+);

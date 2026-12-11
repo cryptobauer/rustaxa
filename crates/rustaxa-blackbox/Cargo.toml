@@ -5,6 +5,9 @@ edition.workspace = true
 rust-version.workspace = true
 publish = false
 
+[features]
+mixed-release = []
+
 [lints]
 workspace = true
 

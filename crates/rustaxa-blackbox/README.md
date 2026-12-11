@@ -39,3 +39,17 @@ Each case uses a private network, a private home, and its own directory. The har
 | `operator_services` | Optional listeners, RPC modules, network overrides, and rejection of unsupported Light mode. |
 | `operator_logging` | Structured readiness and HTTP logs, live reload, failed reload, and restart. |
 | `operator_wallets` | Wallet ordering, overrides, secret removal from process arguments, and refusal of invalid or duplicate identities. |
+
+For a release pair that supports reopening completed stores in either direction,
+run the mixed-release test separately. Set `RUSTAXAD` to the candidate and
+`RUSTAXAD_OLD` to the previous stock executable.
+
+```sh
+RUSTAXAD_OLD=/path/to/previous/rustaxad cargo test --locked -p rustaxa-blackbox \
+  --features mixed-release --test validator -- mixed_release_publication --exact --ignored
+```
+
+Two previous-release and three candidate validators must agree on finalized
+payments authored by both releases. A candidate node then reopens its completed
+store with the previous binary, reads the same history, and participates in
+finalizing another payment with the recovered account nonce.

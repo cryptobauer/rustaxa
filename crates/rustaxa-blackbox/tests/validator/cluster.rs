@@ -12,6 +12,10 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 use tiny_keccak::{Hasher, Keccak};
 
+#[cfg(feature = "mixed-release")]
+#[path = "mixed_release.rs"]
+pub mod mixed_release;
+
 const HTTP: [u16; 5] = [7782, 7778, 7779, 7780, 7781];
 const WS: [u16; 5] = [8777, 8778, 8779, 8780, 8781];
 
@@ -46,13 +50,17 @@ impl Node {
 }
 
 struct Cluster<'a> {
-    run: &'a Run,
+    releases: [&'a Run; 5],
     nodes: Vec<Node>,
     nonces: HashMap<usize, u64>,
 }
 
 impl<'a> Cluster<'a> {
     fn start(run: &'a Run) -> Result<Self> {
+        Self::start_with_releases(run, [run; 5])
+    }
+
+    fn start_with_releases(run: &Run, releases: [&'a Run; 5]) -> Result<Self> {
         let fixture = Path::new(FIXTURES).join("validator_cluster");
         let mut nodes = Vec::new();
         for i in 1..=5 {
@@ -116,10 +124,10 @@ impl<'a> Cluster<'a> {
         genesis["dpos"]["initial_validators"] = validators.into();
         for (i, node) in nodes.iter_mut().enumerate() {
             write_json(&node.dir.join("genesis.json"), &genesis)?;
-            node.start(run, HTTP[i], "start")?;
+            node.start(releases[i], HTTP[i], "start")?;
         }
         let result = Self {
-            run,
+            releases,
             nodes,
             nonces: HashMap::new(),
         };
@@ -145,7 +153,7 @@ impl<'a> Cluster<'a> {
             .take()
             .context("missing validator process")?
             .stop(graceful)?;
-        node.start(self.run, HTTP[index], "restart")?;
+        node.start(self.releases[index], HTTP[index], "restart")?;
         self.connected()
     }
 
