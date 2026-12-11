@@ -322,6 +322,29 @@ fn service_owns_manager_scalar_and_storage_tasks() {
 }
 
 #[test]
+fn restarted_filter_waits_before_transition_to_certify() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let storage = Arc::new(Storage::new(Config::new(dir.path().into()))?);
+    let service = PbftService::restore(storage.clone(), config(2))?;
+    let final_chain = final_chain_with_pillar_voters_and_delay(storage.clone(), &[[1; 20]], 1);
+    service.complete_bootstrap();
+    let dag = dag_service(storage);
+
+    service.transition_to_filter()?;
+    let filter = service.manager_snapshot();
+    assert!(filter.next_step_time_ms > 0);
+    assert_eq!(filter.next_step_time_ms, 2 * filter.current_round_lambda_ms);
+    crate::consensus_application_runtime::ConsensusApplicationRuntime::check_filter_deadline_for_test(
+        crate::consensus_application_runtime::ConsensusRuntimeServices {
+            pbft: &service,
+            dag: &dag,
+            final_chain: &final_chain,
+        },
+        filter.next_step_time_ms,
+    )
+}
+
+#[test]
 fn certify_poll_and_finish_deadline_follow_the_cacti_round_policy() -> Result<()> {
     // The reference manager uses the current round lambda before and after Cacti.
     // Cacti adds a propagation floor selected by round.

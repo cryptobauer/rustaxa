@@ -20,13 +20,14 @@ fn period_advance_resets_round_epoch_for_lambda_sleep_plan() {
     assert_eq!(plan.sleep_ms, 500);
 }
 
-struct CertifyClock<'a> {
+struct StateClock<'a> {
     service: &'a PbftService,
     now_ms: AtomicU64,
     deadline_ms: u64,
+    stop_state: PbftManagerRuntimeStateCode,
 }
 
-impl ConsensusProcessPort for CertifyClock<'_> {
+impl ConsensusProcessPort for StateClock<'_> {
     fn now_millis(&self) -> u64 {
         self.now_ms.load(Ordering::Relaxed)
     }
@@ -36,7 +37,7 @@ impl ConsensusProcessPort for CertifyClock<'_> {
     }
 
     fn stop_requested(&self, _: u64) -> bool {
-        self.service.manager_snapshot().state == PbftManagerRuntimeStateCode::Finish
+        self.service.manager_snapshot().state == self.stop_state
     }
 
     fn wait(&self, request: &ConsensusWaitRequest) -> Result<ConsensusWaitReport> {
@@ -48,7 +49,7 @@ impl ConsensusProcessPort for CertifyClock<'_> {
         }
         ensure!(
             request.delay_ms > 0 && self.now_millis() <= self.deadline_ms,
-            "certify did not advance by the deadline"
+            "PBFT state did not advance by the deadline"
         );
         self.now_ms.fetch_add(request.delay_ms, Ordering::Relaxed);
         Ok(ConsensusWaitReport {
@@ -58,12 +59,12 @@ impl ConsensusProcessPort for CertifyClock<'_> {
     }
 }
 
-impl ConsensusExecutionPort for CertifyClock<'_> {
+impl ConsensusExecutionPort for StateClock<'_> {
     fn load_pillar_anchor_state(
         &self,
         _: &PillarAnchorStateRequest,
     ) -> Result<PillarAnchorStateReport> {
-        bail!("unexpected pillar lookup during certification")
+        bail!("unexpected pillar lookup during the timing test")
     }
 }
 
@@ -72,12 +73,36 @@ impl ConsensusApplicationRuntime {
         services: ConsensusRuntimeServices<'_>,
         deadline_ms: u64,
     ) -> Result<()> {
+        Self::check_state_deadline_for_test(
+            services,
+            deadline_ms,
+            PbftManagerRuntimeStateCode::Finish,
+        )
+    }
+
+    pub(crate) fn check_filter_deadline_for_test(
+        services: ConsensusRuntimeServices<'_>,
+        deadline_ms: u64,
+    ) -> Result<()> {
+        Self::check_state_deadline_for_test(
+            services,
+            deadline_ms,
+            PbftManagerRuntimeStateCode::Certify,
+        )
+    }
+
+    fn check_state_deadline_for_test(
+        services: ConsensusRuntimeServices<'_>,
+        deadline_ms: u64,
+        stop_state: PbftManagerRuntimeStateCode,
+    ) -> Result<()> {
         let runtime = Self::new(vec![identity()], 100)?;
         let pbft = services.pbft;
-        let clock = CertifyClock {
+        let clock = StateClock {
             service: pbft,
             now_ms: AtomicU64::new(0),
             deadline_ms,
+            stop_state,
         };
         runtime.run(
             services,
@@ -94,7 +119,11 @@ impl ConsensusApplicationRuntime {
                 stale: false,
             },
         )?;
-        assert_eq!(clock.now_millis(), deadline_ms);
+        assert_eq!(
+            clock.now_millis(),
+            deadline_ms,
+            "state advanced before its scheduled time"
+        );
         assert_eq!(pbft.manager_snapshot().next_step_time_ms, deadline_ms);
         Ok(())
     }

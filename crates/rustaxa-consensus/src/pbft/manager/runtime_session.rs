@@ -97,6 +97,8 @@ fn append_state_script(
             actions.push_back(PbftManagerRuntimeAction::SleepUntilNextStep);
         }
         PbftManagerRuntimeStateCode::Filter => {
+            // A restarted tick can see Filter before its transition tick slept.
+            actions.push_back(PbftManagerRuntimeAction::SleepUntilNextStep);
             actions.push_back(PbftManagerRuntimeAction::RunFilter);
             actions.push_back(PbftManagerRuntimeAction::TransitionToCertify);
             actions.push_back(PbftManagerRuntimeAction::SleepUntilNextStep);

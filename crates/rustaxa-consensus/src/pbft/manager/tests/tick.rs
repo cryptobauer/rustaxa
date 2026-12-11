@@ -130,6 +130,27 @@ fn value_proposal_tick_orders_prestate_state_transition_and_sleep() {
 }
 
 #[test]
+fn restarted_filter_waits_before_selecting_its_soft_vote() {
+    let mut tick = fact(PbftManagerRuntimeStateCode::Filter);
+    tick.step = 2;
+    let actions = drain_actions(create_pbft_manager_runtime_session(tick));
+
+    assert_eq!(
+        actions,
+        [
+            PbftManagerRuntimeAction::ProcessSyncedPbftBlocks,
+            PbftManagerRuntimeAction::MaybeBroadcastVotes,
+            PbftManagerRuntimeAction::TryPushCertVotesBlock,
+            PbftManagerRuntimeAction::TryAdvanceRound,
+            PbftManagerRuntimeAction::SleepUntilNextStep,
+            PbftManagerRuntimeAction::RunFilter,
+            PbftManagerRuntimeAction::TransitionToCertify,
+            PbftManagerRuntimeAction::SleepUntilNextStep,
+        ]
+    );
+}
+
+#[test]
 fn sleep_until_next_step_returns_wait_before_deadline() {
     let plan = plan_pbft_manager_sleep_until_next_step(PbftManagerSleepFact {
         next_step_time_ms: 1_500,
@@ -185,6 +206,7 @@ fn network_syncing_skips_broadcast_and_cert_push_but_keeps_round_check() {
         vec![
             PbftManagerRuntimeAction::ProcessSyncedPbftBlocks,
             PbftManagerRuntimeAction::TryAdvanceRound,
+            PbftManagerRuntimeAction::SleepUntilNextStep,
             PbftManagerRuntimeAction::RunFilter,
             PbftManagerRuntimeAction::TransitionToCertify,
             PbftManagerRuntimeAction::SleepUntilNextStep,

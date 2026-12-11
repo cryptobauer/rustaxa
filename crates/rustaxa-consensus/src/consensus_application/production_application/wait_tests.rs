@@ -14,11 +14,19 @@ fn fixture() -> Result<Fixture> {
 }
 
 fn restore_fixture(remove_policy: bool) -> Result<Fixture> {
+    restore_configured_fixture(remove_policy, |_| {})
+}
+
+fn restore_configured_fixture(
+    remove_policy: bool,
+    configure: impl Fn(&mut ConsensusApplicationBootstrap),
+) -> Result<Fixture> {
     let path = crate::test_paths::new_path("bound-wait");
     std::fs::create_dir(&path)?;
     let chain: [u8; 32] = concrete_chain_config_identity(H256::repeat_byte(1));
     let mut preparation =
         super::super::tests::execution_configuration_bootstrap(path.join("native-inputs"));
+    configure(&mut preparation);
     preparation.final_chain.state_api_committed_root = H256::zero();
     let preparation = preparation.bootstrap()?;
     let (batch, catalog) = preparation.final_chain.concrete_genesis_inputs_for_test()?;
@@ -32,6 +40,7 @@ fn restore_fixture(remove_policy: bool) -> Result<Fixture> {
     let observed = concrete.observation()?;
     let configuration = || {
         let mut config = super::super::tests::execution_configuration_bootstrap(path.clone());
+        configure(&mut config);
         config.final_chain.state_api_committed_root = H256(observed.committed.state_root);
         config
     };
@@ -556,3 +565,4 @@ fn persisted_vote_egress_survives_unrelated_writes_and_relay_followups() -> Resu
 }
 
 mod dashboard;
+mod filter;
