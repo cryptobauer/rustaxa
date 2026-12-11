@@ -1,7 +1,12 @@
 //! Canonical PeriodData decoding and assembly for PBFT finalization.
 
 use super::*;
+use crate::pbft_execution_validation::PbftExecutionRequest;
 use rustaxa_types::keccak256 as keccak;
+use std::borrow::Cow;
+
+#[cfg(test)]
+mod tests;
 
 pub(super) fn decode_finalization(
     request: &PbftApplicationFinalizationRequest,
@@ -114,6 +119,55 @@ pub(crate) fn final_chain_execution_request_from_period_data(
     blocks_per_year: u32,
     block_gas_limit: FinalChainGas,
 ) -> Result<crate::FinalChainExecutionRequest> {
+    decode_final_chain_execution_request(
+        period_data_rlp,
+        previous_cert_vote_rlps,
+        previous_cert_vote_weights,
+        blocks_per_year,
+        block_gas_limit,
+        None,
+    )
+}
+
+/// Decodes PeriodData after the owner binds the transition to this execution request.
+pub(crate) fn final_chain_execution_request_for_publication(
+    period_data_rlp: &[u8],
+    request: &PbftExecutionRequest,
+    previous_cert_vote_weights: &[u64],
+    blocks_per_year: u32,
+) -> Result<crate::FinalChainExecutionRequest> {
+    decode_final_chain_execution_request(
+        period_data_rlp,
+        request.snapshot().reward_votes(),
+        previous_cert_vote_weights,
+        blocks_per_year,
+        request.context().facts().gas_limit.into(),
+        Some(request),
+    )
+}
+
+fn decode_period_transaction<'a>(
+    transaction_rlp: &[u8],
+    position: usize,
+    checked_request: Option<&'a PbftExecutionRequest>,
+) -> Result<Cow<'a, LegacyTransactionEnvelope>> {
+    match checked_request
+        .and_then(|request| request.snapshot().transactions().get(position))
+        .filter(|envelope| envelope.rlp.as_slice() == transaction_rlp)
+    {
+        Some(envelope) => Ok(Cow::Borrowed(envelope)),
+        None => LegacyTransactionEnvelope::decode(transaction_rlp).map(Cow::Owned),
+    }
+}
+
+fn decode_final_chain_execution_request(
+    period_data_rlp: &[u8],
+    previous_cert_vote_rlps: &[Vec<u8>],
+    previous_cert_vote_weights: &[u64],
+    blocks_per_year: u32,
+    block_gas_limit: FinalChainGas,
+    checked_request: Option<&PbftExecutionRequest>,
+) -> Result<crate::FinalChainExecutionRequest> {
     let period_data = Rlp::new(period_data_rlp);
     ensure!(
         matches!(period_data.item_count()?, 4 | 5),
@@ -124,8 +178,11 @@ pub(crate) fn final_chain_execution_request_from_period_data(
     let transactions = period_data
         .at(3)?
         .iter()
-        .map(|transaction| {
-            let envelope = LegacyTransactionEnvelope::decode(transaction.as_raw())?;
+        .enumerate()
+        .map(|(position, transaction)| {
+            let envelope =
+                decode_period_transaction(transaction.as_raw(), position, checked_request)?
+                    .into_owned();
             Ok(FinalizationTransaction {
                 hash: envelope.hash.into(),
                 sender: envelope

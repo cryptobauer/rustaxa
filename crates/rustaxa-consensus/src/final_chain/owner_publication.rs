@@ -75,12 +75,11 @@ impl FinalChainFinishedNativeTransition {
             })
             .collect::<Result<Vec<_>>>()?;
         let execution =
-            crate::pbft_application_finalization::final_chain_execution_request_from_period_data(
+            crate::pbft_application_finalization::final_chain_execution_request_for_publication(
                 period_data,
-                request.snapshot().reward_votes(),
+                request,
                 &reward_weights,
                 blocks_per_year,
-                facts.gas_limit.into(),
             )?;
         ensure!(
             execution.transactions.len() + system_transactions.len() == results.len(),

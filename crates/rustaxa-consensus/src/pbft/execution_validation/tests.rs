@@ -41,37 +41,6 @@ fn signed_transfer(signer: u8, nonce: u64, chain_id: u64, value: u64) -> LegacyT
     LegacyTransactionEnvelope::decode(&signed.out()).unwrap()
 }
 
-fn signed_dag(transactions: &[H256], level: u64) -> DagSyncBlockRlp {
-    let key = SigningKey::from_slice(&[1; 32]).unwrap();
-    let mut block = DagBlock {
-        pivot: H256::zero(),
-        level,
-        timestamp: 90,
-        vdf: vec![],
-        tips: vec![],
-        transactions: transactions.to_vec(),
-        signature: [0; 65],
-        gas_estimation: 200_000,
-    };
-    let (signature, recovery) = key.sign_prehash(block.signing_hash().as_bytes()).unwrap();
-    block.signature[..64].copy_from_slice(&signature.to_bytes());
-    block.signature[64] = recovery.to_byte();
-    let mut raw = RlpStream::new_list(8);
-    raw.append(&block.pivot)
-        .append(&level)
-        .append(&block.timestamp)
-        .append(&block.vdf)
-        .append_list(&block.tips)
-        .append_list(&block.transactions)
-        .append(&block.signature.as_slice())
-        .append(&block.gas_estimation);
-    let block_rlp = raw.out().to_vec();
-    DagSyncBlockRlp {
-        hash: H256(hash(&block_rlp)),
-        block_rlp,
-    }
-}
-
 #[test]
 fn execution_schedule_boundary_and_enrollment_are_explicit() {
     let schedule = context().facts.schedule;

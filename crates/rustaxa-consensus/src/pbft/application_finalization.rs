@@ -41,7 +41,7 @@ use period_data::{decode_finalization, previous_cert_vote_rlps};
 
 pub(crate) use period_data::{
     CertifiedPillarVotes, build_certified_application_finalization_request, certified_pillar_votes,
-    final_chain_execution_request_from_period_data,
+    final_chain_execution_request_for_publication, final_chain_execution_request_from_period_data,
 };
 pub(crate) use pillar::{
     OwnerPillarAnchor, pillar_anchor_state_period, prepare_owner_pillar_anchor,
