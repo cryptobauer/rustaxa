@@ -72,7 +72,7 @@ scheduler wait for the session. [Deferred sync responses](../crates/rustaxa-exec
 
 ## One finalized period
 
-1. The consensus worker processes peer votes. When it selects a PBFT certificate for publication, it passes the certificate and candidate to the production execution owner. [Certificate handling](../crates/rustaxa-consensus/src/consensus_application_runtime/runner/certificates.rs)
+1. The consensus worker processes peer votes. It can reuse a local proposal execution proof for a matching soft vote and a soft vote proof for a matching cert vote. It checks the block, period and round, then revalidates the proof before signing and before admitting the vote. [Vote checks](../crates/rustaxa-consensus/src/consensus_application_runtime/state_votes.rs) When it selects a PBFT certificate for publication, it passes the certificate and candidate to the production execution owner. [Certificate handling](../crates/rustaxa-consensus/src/consensus_application_runtime/runner/certificates.rs)
 2. For a certified period, the execution owner reads from the pinned predecessor and a block-local overlay. Later transactions see earlier settled writes. The owner materializes the transaction checkpoint, applies rewards, and publishes the verified transition with v2 logical transaction evidence. Proposal verification still uses the intermediate identities required by its result digest. [Publication](../crates/rustaxa-execution/src/production_owner.rs) · [Release qualification](evm_cutover_validation.md)
 3. The validator forwards commit observations to its services. Public RPC clients can query the finalized height or retrieve a transaction receipt. [Service wiring](../crates/rustaxad/src/services.rs) · [RPC methods](RPC.md)
 

@@ -85,6 +85,14 @@ pub struct CheckedProposalExecution {
 }
 
 impl CheckedProposalExecution {
+    pub(crate) fn period(&self) -> u64 {
+        self.execution.request().context().facts().period.as_u64()
+    }
+
+    pub(crate) fn matches_candidate(&self, period: u64, block_rlp: &[u8]) -> bool {
+        self.period() == period && self.execution.request().snapshot().block_rlp() == block_rlp
+    }
+
     pub(crate) fn observe_revalidation(&self, outcome: PreparationOutcome) {
         if let Some(sample) = &self.sample
             && !self.sample_completed.swap(true, Ordering::Relaxed)
@@ -101,7 +109,7 @@ impl Drop for CheckedProposalExecution {
 }
 
 struct ProposalExecutionSources {
-    inputs: PbftCandidateInputs,
+    inputs: Arc<PbftCandidateInputs>,
     observation: ConcreteLifecycleObservation,
 }
 
@@ -113,6 +121,7 @@ pub enum ProposalExecutionCheck {
 
 /// Checked input evidence. It grants no voting or publication authority.
 pub struct VerifiedCertificateEvidence {
+    inputs: Arc<PbftCandidateInputs>,
     pub(super) request: PbftExecutionRequest,
     pub(super) pbft_gas_limit: u64,
     pub(super) encoded: Vec<u8>,
@@ -121,6 +130,50 @@ pub struct VerifiedCertificateEvidence {
     pub(super) synced: Option<ScheduledSyncedCertificate>,
 }
 impl VerifiedCertificateEvidence {
+    pub(super) fn publication_snapshot(
+        &self,
+        inputs: PbftCandidateInputs,
+        rewards: Vec<Vec<u8>>,
+    ) -> Result<Arc<PbftExecutionSnapshot>> {
+        let original = self.request.snapshot();
+        // The same captured bytes and request context produced the checked snapshot.
+        // Rebuild changed inputs to preserve validation errors and equivalent encodings.
+        if inputs == *self.inputs && rewards == original.reward_votes() {
+            return Ok(Arc::clone(original));
+        }
+        let snapshot = inputs.into_snapshot(self.request.context(), rewards, limits())?;
+        ensure!(
+            snapshot.digest() == original.digest()
+                && snapshot.block_rlp() == original.block_rlp()
+                && snapshot.dag_blocks() == original.dag_blocks()
+                && snapshot.transactions() == original.transactions()
+                && snapshot.finalized_exclusions() == original.finalized_exclusions()
+                && snapshot.reward_votes() == original.reward_votes(),
+            "PRODUCTION_PUBLICATION_ORDERED_INPUT_CHANGED"
+        );
+        Ok(Arc::new(snapshot))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn check_recapture_for_test(
+        request: PbftExecutionRequest,
+        captured: PbftCandidateInputs,
+        fresh: PbftCandidateInputs,
+        rewards: Vec<Vec<u8>>,
+    ) -> Result<bool> {
+        let evidence = Self {
+            request,
+            inputs: Arc::new(captured),
+            pbft_gas_limit: 0,
+            encoded: Vec::new(),
+            issuer: Arc::new(()),
+            scheduler_selected: false,
+            synced: None,
+        };
+        let checked = evidence.publication_snapshot(fresh, rewards)?;
+        Ok(Arc::ptr_eq(&checked, evidence.request.snapshot()))
+    }
+
     pub fn request(&self) -> &PbftExecutionRequest {
         &self.request
     }
@@ -210,7 +263,7 @@ impl TransitionPolicy {
 pub struct ApplicationTransitionContext<'a> {
     application: &'a BoundConsensusApplication,
     request: PbftExecutionRequest,
-    proposal_inputs: Option<PbftCandidateInputs>,
+    inputs: Arc<PbftCandidateInputs>,
     observation: ConcreteLifecycleObservation,
     reward_votes: Vec<RewardCertVoteFact>,
     blocks_per_year: u32,
@@ -226,12 +279,14 @@ impl<'a> ApplicationTransitionContext<'a> {
         let Self {
             application,
             request,
+            inputs,
             verified_certificate_context,
             scheduler_selected,
             synced,
             ..
         } = self;
         verified_certificate_context.map(|encoded| VerifiedCertificateEvidence {
+            inputs,
             pbft_gas_limit: application
                 .core
                 .pbft

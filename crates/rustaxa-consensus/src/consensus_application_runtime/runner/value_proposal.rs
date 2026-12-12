@@ -15,6 +15,7 @@ impl ConsensusApplicationRuntime {
         services: &ConsensusRuntimeServices<'_>,
         process: &P,
         ports: &FinalizationPorts<'_, S, T, E, O>,
+        vote_execution: &mut state_votes::VoteExecution,
     ) -> Result<RuntimeActionFlow>
     where
         P: ConsensusProcessPort,
@@ -187,9 +188,10 @@ impl ConsensusApplicationRuntime {
                         admission.transaction.persistence_error_code
                     );
                     if admission.validation.accepted
-                        && let Some(proof) = &checked
+                        && let Some(proof) = checked
                     {
                         proof.observe_revalidation(PreparationOutcome::Applied);
+                        vote_execution.save(PbftVoteType::Propose, task.round, proof);
                     }
                     if let Some(effect) = admission.slashing_transaction_effect.as_ref() {
                         self.composition

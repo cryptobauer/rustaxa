@@ -17,8 +17,7 @@ impl ApplicationScopeSource {
         ensure!(
             Arc::ptr_eq(&self.identity, &proof.issuer)
                 && self.schedule == facts.schedule
-                && facts.period.as_u64() == period
-                && request.snapshot().block_rlp() == block_rlp,
+                && proof.matches_candidate(period, block_rlp),
             "PRODUCTION_PROPOSAL_VOTE_BINDING_MISMATCH"
         );
         let expected_generation = match scope {
@@ -67,7 +66,7 @@ impl ApplicationScopeSource {
         }
         if !matches!(
             services.dag.snapshot_pbft_execution_inputs(block_rlp, limits())?,
-            PbftInputCapture::Ready(inputs) if inputs == proof.sources.inputs
+            PbftInputCapture::Ready(inputs) if inputs == *proof.sources.inputs
         ) {
             proof.observe_revalidation(PreparationOutcome::InputsChanged);
             return Ok(false);

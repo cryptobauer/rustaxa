@@ -1,6 +1,9 @@
 //! Prepares, signs, and publishes bound state votes.
 
 mod egress;
+mod execution;
+
+pub(super) use execution::VoteExecution;
 
 use super::*;
 use crate::consensus_state_actions::{compose_observed_bound_state_vote, observe_cert_stage};
@@ -70,6 +73,7 @@ impl ConsensusApplicationRuntime {
         signer: &S,
         transport: &T,
         execution: &E,
+        vote_execution: &mut VoteExecution,
     ) -> Result<Option<(bool, bool)>> {
         let pbft = services.pbft;
         let (initial, batch) = {
@@ -135,6 +139,7 @@ impl ConsensusApplicationRuntime {
                 signer,
                 transport,
                 execution,
+                vote_execution,
             )?
             else {
                 return Ok(None);
@@ -163,6 +168,7 @@ impl ConsensusApplicationRuntime {
         signer: &S,
         transport: &T,
         execution: &E,
+        vote_execution: &mut VoteExecution,
     ) -> Result<Option<u64>> {
         let ApplicationComposition::Production(source) = &self.composition else {
             bail!("PRODUCTION_BOUND_VOTE_OWNER_REQUIRED");
@@ -232,9 +238,17 @@ impl ConsensusApplicationRuntime {
                 link.block_hash == task.block_hash && link.period == task.period,
                 "PRODUCTION_BOUND_VOTE_TASK_MISMATCH"
             );
-            match execution
-                .check_proposal_transactions(&task.proposed_block_rlp, action_generation)?
-            {
+            let checked = vote_execution.check(
+                task.vote_type,
+                task.period,
+                task.round,
+                &task.proposed_block_rlp,
+                || {
+                    execution
+                        .check_proposal_transactions(&task.proposed_block_rlp, action_generation)
+                },
+            )?;
+            match checked {
                 None => {
                     deferred();
                     return Ok(None);
@@ -377,7 +391,7 @@ impl ConsensusApplicationRuntime {
         if signed.is_empty() && (conflicted || task.commit == ConsensusStateVoteCommit::None) {
             return Ok(Some(action_generation));
         }
-        let egress = {
+        let (egress, applied) = {
             let operation = self.composition.mutation()?;
             if pbft.manager_snapshot() != *manager || !current(&operation, true)? {
                 if let Some(proof) = &proof {
@@ -426,9 +440,8 @@ impl ConsensusApplicationRuntime {
                     Some(source),
                 ));
             }
-            if !egress.is_empty()
-                && let Some(proof) = &proof
-            {
+            let applied = !egress.is_empty();
+            if applied && let Some(proof) = &proof {
                 proof.observe_revalidation(PreparationOutcome::Applied);
             }
             if cert_admitted {
@@ -442,8 +455,11 @@ impl ConsensusApplicationRuntime {
                     task.block_hash,
                 );
             }
-            operation.bind_admitted_vote_egress(egress)?
+            (operation.bind_admitted_vote_egress(egress)?, applied)
         };
+        if applied && let Some(proof) = proof {
+            vote_execution.save(task.vote_type, task.round, proof);
+        }
         drop(in_flight);
         let sent = self.send_proposal_egress(egress, pbft, transport, false)?;
         let current_generation = match sent {

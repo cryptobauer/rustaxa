@@ -79,21 +79,7 @@ impl BoundConsensusApplication {
         }
         let inputs = capture(self, evidence.request.snapshot().block_rlp(), synced)?;
         let reward = reward_votes(self, evidence.request.snapshot().block_rlp())?;
-        let snapshot = inputs.into_snapshot(
-            evidence.request.context(),
-            reward.0,
-            super::transition_preparation::limits(),
-        )?;
-        let original = evidence.request.snapshot();
-        ensure!(
-            snapshot.digest() == original.digest()
-                && snapshot.block_rlp() == original.block_rlp()
-                && snapshot.dag_blocks() == original.dag_blocks()
-                && snapshot.transactions() == original.transactions()
-                && snapshot.finalized_exclusions() == original.finalized_exclusions()
-                && snapshot.reward_votes() == original.reward_votes(),
-            "PRODUCTION_PUBLICATION_ORDERED_INPUT_CHANGED"
-        );
+        let snapshot = evidence.publication_snapshot(inputs, reward.0)?;
         let expected_marker =
             rustaxa_types::concrete_lifecycle::FinalChainConcreteExecutionMarker {
                 identity: observation.identity,

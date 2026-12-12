@@ -2,12 +2,14 @@
 
 mod accept;
 mod log;
+mod rpc_limits;
 #[cfg(test)]
 mod tests;
 
 pub(crate) use accept::AcceptStatus;
 use log::RequestLog;
 pub(crate) use log::{ProtocolResult, Service, Worker};
+use rpc_limits::RpcLimits;
 
 use bytes::Bytes;
 use http_body_util::{BodyExt, Full, Limited};
@@ -116,7 +118,12 @@ impl Listener {
         )?;
         socket.set_reuse_address(true)?;
         socket.bind(&address.into())?;
-        socket.listen(128)?;
+        // Let short RPC bursts wait in the kernel when all connection slots are in use.
+        let backlog = match service {
+            Some(Service::Rpc) => 1024,
+            _ => 128,
+        };
+        socket.listen(backlog)?;
         let listener: std::net::TcpListener = socket.into();
         listener.set_nonblocking(true)?;
         let address = listener.local_addr()?;
@@ -135,6 +142,8 @@ impl Listener {
             .spawn(move || {
                 let _worker =
                     service.map(|service| Worker::new(service.http_worker(), metrics.clone()));
+                let rpc = matches!(service, Some(Service::Rpc))
+                    .then(|| Arc::new(RpcLimits::new(workers.max(1))));
                 runtime.block_on(serve(
                     listener,
                     stopped,
@@ -142,6 +151,7 @@ impl Listener {
                     service,
                     metrics,
                     connection_limit,
+                    rpc,
                 ));
             })?;
         Ok(Self {
@@ -180,6 +190,7 @@ async fn serve<F, ReplyFuture>(
     owner: Option<Service>,
     metrics: Option<Arc<Metrics>>,
     connection_limit: Option<usize>,
+    rpc: Option<Arc<RpcLimits>>,
 ) where
     F: Fn(Request<Bytes>, SocketAddr) -> ReplyFuture + Send + Sync + 'static,
     ReplyFuture: Future<Output = Reply> + Send + 'static,
@@ -203,7 +214,7 @@ async fn serve<F, ReplyFuture>(
                     owner.worker_exited("http", "connection");
                 }
             },
-            accepted = listener.accept() => {
+            accepted = listener.accept(), if rpc.as_ref().is_none_or(|rpc| connections.len() < rpc.connections) => {
                 if let Some(accepts) = &mut accepts {
                     accepts.observe(&accepted, Instant::now);
                 }
@@ -214,6 +225,7 @@ async fn serve<F, ReplyFuture>(
                     let rpc_connection = (matches!(owner, Some(Service::Rpc)) && rpc_signals::enabled())
                         .then(|| rpc_signals::Connection::new(Instant::now()));
                     let handler = Arc::clone(&handler);
+                    let rpc = rpc.clone();
                     let metrics = metrics.clone();
                     connections.spawn(async move {
                         let rpc_connection = rpc_connection.map(|mut connection| {
@@ -223,6 +235,8 @@ async fn serve<F, ReplyFuture>(
                         let (sent, sent_signal) = oneshot::channel();
                         let completion = Mutex::new(None);
                         let delivery = metrics.as_deref().map(Metrics::delivery);
+                        let (reply_slot, reply_ready) = rpc.as_ref().map(|_| oneshot::channel()).unzip();
+                        let reply_slot = Mutex::new(reply_slot);
                         let service = service_fn(|request: Request<Incoming>| async {
                             let (mut parts, body) = request.into_parts();
                             let rpc_body = rpc_connection.as_ref().map(|connection| {
@@ -236,14 +250,38 @@ async fn serve<F, ReplyFuture>(
                             if log.is_some() || request.is_some() {
                                 parts.extensions.insert(ObserveRequest);
                             }
-                            let request_limit = connection_limit.map_or(REQUEST_LIMIT, |_| 0);
-                            let body = Limited::new(body, request_limit).collect().await;
+                            let body = if let Some(rpc) = &rpc {
+                                let expects_continue = parts.headers.get(hyper::header::EXPECT)
+                                    .is_some_and(|value| value.as_bytes().eq_ignore_ascii_case(b"100-continue"));
+                                rpc.read(body, expects_continue).await
+                            } else {
+                                let limit = connection_limit.map_or(REQUEST_LIMIT, |_| 0);
+                                Limited::new(body, limit).collect().await
+                                    .map(|body| (body.to_bytes(), None))
+                                    .map_err(|_| StatusCode::PAYLOAD_TOO_LARGE)
+                            };
                             if let Some(observation) = rpc_body {
                                 parts.extensions.insert(observation.complete(body.is_ok()));
                             }
                             let mut response = match body {
-                                Ok(body) => handler(Request::from_parts(parts, body.to_bytes()), remote).await,
-                                Err(_) => Response::builder().status(413)
+                                Ok((body, _body_slot)) => {
+                                    let input = Request::from_parts(parts, body);
+                                    if let Some(rpc) = &rpc {
+                                        let reply = rpc.reply_slot().await;
+                                        let response = {
+                                            let _permit = rpc.dispatch.acquire().await.expect("open RPC semaphore");
+                                            // The handler runs synchronous dispatch before returning its future.
+                                            tokio::task::block_in_place(|| handler(input, remote)).await
+                                        };
+                                        if let Some(ready) = reply_slot.lock().expect("HTTP reply slot").take() {
+                                            let _ = ready.send(reply);
+                                        }
+                                        response
+                                    } else {
+                                        handler(input, remote).await
+                                    }
+                                }
+                                Err(status) => Response::builder().status(status)
                                     .header(hyper::header::CONNECTION, "close")
                                     .body(Full::default()).expect("static error response"),
                             };
@@ -272,7 +310,20 @@ async fn serve<F, ReplyFuture>(
                             .auto_date_header(false)
                             .timer(TokioTimer::new())
                             .header_read_timeout(Duration::from_secs(30));
+                        if rpc.is_some() {
+                            builder.keep_alive(false)
+                                .max_header_size(rpc_limits::HTTP_READ_BUFFER)
+                                .max_buf_size(rpc_limits::HTTP_READ_BUFFER);
+                        }
                         tokio::select! {
+                            // Hold the reply slot until this one-response connection closes.
+                            // Start the deadline after dispatch, so it cannot cancel a submission.
+                            _ = async {
+                                if let (Some(rpc), Some(reply_ready)) = (&rpc, reply_ready) {
+                                    let _reply = reply_ready.await;
+                                    tokio::time::sleep(rpc.io_timeout).await;
+                                }
+                            }, if rpc.is_some() => (),
                             _ = builder.serve_connection(io, service) => (),
                             _ = tokio::time::sleep(Duration::from_secs(10)), if connection_limit.is_some() => (),
                             _ = sent_signal => (),

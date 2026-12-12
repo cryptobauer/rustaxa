@@ -384,12 +384,37 @@ pub fn run_publication_fixture_checks(
         let generation = bound.with_transition_preparation(&second.block, |context, _, _| {
             Ok(context.request().context().facts().owner_generation)
         })?;
-        let Some(rustaxa_consensus::ProposalExecutionCheck::Checked(proof)) =
-            ProductionExecutionState::Scheduler(&application)
-                .check_proposal_transactions(&second.block, generation)?
-        else {
-            bail!("PUBLICATION_TEST_PROPOSAL_EXECUTION_NOT_CHECKED");
+        let execute = || -> Result<_> {
+            let Some(rustaxa_consensus::ProposalExecutionCheck::Checked(proof)) =
+                ProductionExecutionState::Scheduler(&application)
+                    .check_proposal_transactions(&second.block, generation)?
+            else {
+                bail!("PUBLICATION_TEST_PROPOSAL_EXECUTION_NOT_CHECKED");
+            };
+            Ok(proof)
         };
+        use rustaxa_consensus::verified_votes::PbftVoteType::{Cert, Next, Propose, Soft};
+        for (previous, vote, period, round, bytes) in [
+            (Propose, Cert, 2, 1, second.block.as_slice()),
+            (Propose, Soft, 2, 1, block.as_slice()),
+            (Propose, Soft, 2, 2, second.block.as_slice()),
+            (Soft, Next, 2, 1, second.block.as_slice()),
+            (Soft, Cert, 3, 1, second.block.as_slice()),
+            (Soft, Cert, 2, 2, second.block.as_slice()),
+            (Soft, Cert, 2, 1, block.as_slice()),
+        ] {
+            let (proof, calls) =
+                execute()?.integration_reuse_vote(previous, 1, vote, period, round, bytes)?;
+            assert!(proof.is_none());
+            assert_eq!(calls, 2);
+        }
+        let (proposal, calls) =
+            execute()?.integration_reuse_vote(Propose, 1, Soft, 2, 1, &second.block)?;
+        assert_eq!(calls, 1);
+        let proposal = proposal.context("matching soft vote must reuse proposal execution")?;
+        let (proof, calls) = proposal.integration_reuse_vote(Soft, 1, Cert, 2, 1, &second.block)?;
+        assert_eq!(calls, 1);
+        let proof = proof.context("matching cert must reuse the soft vote execution")?;
         let prepared = prepare_scheduled(&application, &second.block)?;
         let unrelated = rustaxa_consensus::production_bootstrap::signed_fixture_transaction(
             &selected, secret, 6,

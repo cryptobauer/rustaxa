@@ -70,6 +70,7 @@ impl ConsensusApplicationRuntime {
             self.recover_owned_pillar_anchor(generation, pbft, final_chain, evm)?;
         }
         process.startup_complete();
+        let mut vote_execution = state_votes::VoteExecution::default();
         let mut announced_pillar = None;
         let mut rejected_certificate = None;
         let mut pillar_vote_retry = certificates::PillarVoteRetry::default();
@@ -157,6 +158,7 @@ impl ConsensusApplicationRuntime {
             };
             let mut session_generation = tick_scope.generation();
             drop(tick_scope);
+            vote_execution.retain_round(snapshot.period, snapshot.round);
             loop {
                 let action_now_ms = {
                     let _callback = self.composition.callback()?;
@@ -310,9 +312,14 @@ impl ConsensusApplicationRuntime {
                     }
 
                     PbftManagerRuntimeAction::RunValueProposal => {
-                        match self
-                            .run_value_proposal(generation, &session, &services, process, &ports)?
-                        {
+                        match self.run_value_proposal(
+                            generation,
+                            &session,
+                            &services,
+                            process,
+                            &ports,
+                            &mut vote_execution,
+                        )? {
                             RuntimeActionFlow::Report(result) => result,
                             RuntimeActionFlow::Restart => continue 'ticks,
                             RuntimeActionFlow::Exit(exit) => return Ok(exit),
@@ -335,6 +342,7 @@ impl ConsensusApplicationRuntime {
                                 final_chain,
                             },
                             &ports,
+                            &mut vote_execution,
                         )?
                         else {
                             session.discard()?;

@@ -9,6 +9,21 @@ curl -sS http://127.0.0.1:7777 -H 'Content-Type: application/json' \
 
 The base response lists `eth`, `net`, and `taraxa`. A node with optional diagnostic methods enabled also lists `debug` or `test`. An unknown method returns JSON-RPC error `-32601`.
 
+## HTTP request limits
+
+The listener accepts up to 3,072 live connections. Additional connections wait
+in the kernel listen queue. The HTTP parser returns HTTP 431 if the request head exceeds its 32 KiB buffer.
+The maximum request body is 1 MiB. The listener
+permits up to 32 larger or chunked uploads at once. A request with a declared
+body length of 4 KiB or less can proceed without a large upload slot.
+
+The listener gives a request 30 seconds to acquire upload capacity and send
+its body. It returns HTTP 408 if that deadline expires and HTTP 413 for a body
+over the size limit. Synchronous dispatch uses the configured RPC worker
+count. At most 64 calls can hold reply slots, including calls that wait for a
+worker. Each connection closes after its reply or 30 seconds after dispatch
+completes if the reply has not flushed to the socket. [HTTP listener](../crates/rustaxa-public-api/src/http.rs)
+
 ## Ethereum and network queries
 
 | Task | Methods and behavior |
