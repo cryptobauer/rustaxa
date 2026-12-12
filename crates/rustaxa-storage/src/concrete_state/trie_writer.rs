@@ -14,7 +14,7 @@
 use rlp::{Rlp, RlpStream};
 use rustaxa_types::concrete_state::ConcreteReadError;
 
-use super::codec::{account_commitment_rlp, corrupt, decode_physical_account, keccak256};
+use super::codec::{corrupt, keccak256};
 use super::physical_node::TrieSchema;
 
 pub(crate) trait TrieWriteStore {

@@ -2,6 +2,36 @@
 
 use super::*;
 
+struct Decoded {
+    node: Node,
+    canonical: Vec<u8>,
+    checked_hint: Option<[u8; 32]>,
+}
+
+impl Decoded {
+    fn hash(&self) -> [u8; 32] {
+        self.checked_hint
+            .unwrap_or_else(|| keccak256(&self.canonical))
+    }
+    fn append_child(self, parent: &mut RlpStream) -> Node {
+        match self.node {
+            Node::Empty => {
+                parent.append_empty_data();
+            }
+            Node::Hash(hash) => {
+                parent.append(&hash.as_slice());
+            }
+            _ if self.canonical.len() >= 32 => {
+                parent.append(&self.hash().as_slice());
+            }
+            _ => {
+                parent.append_raw(&self.canonical, 1);
+            }
+        }
+        self.node
+    }
+}
+
 pub(super) fn resolve_hash<S: TrieWriteStore>(
     store: &S,
     node_column: &str,
@@ -15,16 +45,13 @@ pub(super) fn resolve_hash<S: TrieWriteStore>(
     if !exact_rlp(&raw)?.is_list() {
         return Err(corrupt("content-addressed trie node row must be a list"));
     }
-    let node = decode_node(store, schema, &raw, prefix)?;
-    let authenticated = encode_node(schema, &node, true, &mut Vec::new())?
-        .hash
-        .ok_or_else(|| corrupt("loaded trie node did not produce a hash"))?;
-    if authenticated != hash {
+    let decoded = decode_node(store, schema, &raw, prefix)?;
+    if decoded.hash() != hash {
         return Err(corrupt(
             "loaded trie node bytes do not match their hash key",
         ));
     }
-    Ok(node)
+    Ok(decoded.node)
 }
 
 fn decode_node<S: TrieWriteStore>(
@@ -32,32 +59,48 @@ fn decode_node<S: TrieWriteStore>(
     schema: TrieSchema,
     raw: &[u8],
     prefix: &[u8],
-) -> Result<Node, ConcreteReadError> {
+) -> Result<Decoded, ConcreteReadError> {
     let rlp = exact_rlp(raw)?;
     if !rlp.is_list() {
         let data = rlp.data().map_err(corrupt)?;
         if data.is_empty() {
-            return Ok(Node::Empty);
+            return Ok(Decoded {
+                checked_hint: None,
+                node: Node::Empty,
+                canonical: Vec::new(),
+            });
         }
         let hash = data
             .try_into()
             .map_err(|_| corrupt("trie reference must be empty or 32 bytes"))?;
-        return Ok(Node::Hash(hash));
+        return Ok(Decoded {
+            checked_hint: None,
+            node: Node::Hash(hash),
+            canonical: Vec::new(),
+        });
     }
     match rlp.item_count().map_err(corrupt)? {
         16 => {
             let mut children = empty_children();
+            let mut canonical = RlpStream::new_list(17);
+            let mut child_prefix = prefix.to_vec();
+            child_prefix.push(0);
             for (nibble, child) in (0_u8..).zip(&mut children) {
-                let mut child_prefix = prefix.to_vec();
-                child_prefix.push(nibble);
+                child_prefix[prefix.len()] = nibble;
                 *child = decode_node(
                     store,
                     schema,
                     rlp.at(usize::from(nibble)).map_err(corrupt)?.as_raw(),
                     &child_prefix,
-                )?;
+                )?
+                .append_child(&mut canonical);
             }
-            Ok(Node::Branch(Box::new(children)))
+            canonical.append_empty_data();
+            Ok(Decoded {
+                checked_hint: None,
+                node: Node::Branch(Box::new(children)),
+                canonical: canonical.out().to_vec(),
+            })
         }
         1 | 2 => {
             let compact = rlp.at(0).map_err(corrupt)?.data().map_err(corrupt)?;
@@ -86,19 +129,16 @@ fn decode_node<S: TrieWriteStore>(
                 if !content.is_empty() && content.len() <= 8 && content != value {
                     return Err(corrupt("physical inline leaf and version value differ"));
                 }
-                let commitment = match schema {
-                    TrieSchema::Account => {
-                        account_commitment_rlp(&decode_physical_account(&value)?)?
-                    }
-                    TrieSchema::Storage => rlp::encode(&value.as_slice()).to_vec(),
-                };
-                let mut canonical = RlpStream::new_list(2);
-                canonical.append(&compact);
-                canonical.append(&commitment.as_slice());
-                if content.len() == 32 && keccak256(&canonical.out()).as_slice() != content {
+                let canonical = schema.canonical_leaf(compact, &value)?;
+                let checked_hint = (content.len() == 32).then(|| keccak256(&canonical));
+                if checked_hint.is_some_and(|hash| hash.as_slice() != content) {
                     return Err(corrupt("physical leaf hash hint differs from its value"));
                 }
-                Ok(Node::Leaf { part, value })
+                Ok(Decoded {
+                    checked_hint,
+                    node: Node::Leaf { part, value },
+                    canonical,
+                })
             } else {
                 if rlp.item_count().map_err(corrupt)? != 2 || part.is_empty() {
                     return Err(corrupt("invalid physical extension"));
@@ -110,9 +150,16 @@ fn decode_node<S: TrieWriteStore>(
                     rlp.at(1).map_err(corrupt)?.as_raw(),
                     &child_prefix,
                 )?;
-                Ok(Node::Extension {
-                    part,
-                    child: Box::new(child),
+                let mut canonical = RlpStream::new_list(2);
+                canonical.append(&compact);
+                let child = child.append_child(&mut canonical);
+                Ok(Decoded {
+                    checked_hint: None,
+                    node: Node::Extension {
+                        part,
+                        child: Box::new(child),
+                    },
+                    canonical: canonical.out().to_vec(),
                 })
             }
         }
@@ -142,14 +189,7 @@ pub(super) fn encode_node(
         }
         Node::Leaf { part, value } => {
             let compact = encode_compact(part, true);
-            let commitment = match schema {
-                TrieSchema::Account => account_commitment_rlp(&decode_physical_account(value)?)?,
-                TrieSchema::Storage => rlp::encode(&value.as_slice()).to_vec(),
-            };
-            let mut canonical = RlpStream::new_list(2);
-            canonical.append(&compact.as_slice());
-            canonical.append(&commitment.as_slice());
-            let canonical = canonical.out().to_vec();
+            let canonical = schema.canonical_leaf(&compact, value)?;
             let hash = (is_root || canonical.len() >= 32).then(|| keccak256(&canonical));
             let mut physical = RlpStream::new_list(if hash.is_some() || value.len() <= 8 {
                 2
