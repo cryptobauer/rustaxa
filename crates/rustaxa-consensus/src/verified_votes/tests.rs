@@ -38,5 +38,6 @@ fn vote(
 }
 
 mod admission;
+mod benchmark;
 mod queries;
 mod thresholds;

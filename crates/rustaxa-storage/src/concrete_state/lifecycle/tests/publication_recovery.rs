@@ -1,3 +1,5 @@
+mod read_benchmark;
+
 use super::*;
 use crate::application_control::{
     ApplicationConcreteState, CertifiedPublicationBinding, PBFT_CERTIFIED_INTENT_KEY,
@@ -23,6 +25,17 @@ fn publish(
     catalog: &[ConcreteStorageSlot],
     stop: u8,
 ) -> anyhow::Result<ConcreteStateIdentity> {
+    publish_delta(state, storage, owner, catalog, stop, Default::default())
+}
+
+fn publish_delta(
+    state: &ApplicationConcreteState,
+    storage: &Storage,
+    owner: &crate::application_control::ApplicationOwner,
+    catalog: &[ConcreteStorageSlot],
+    stop: u8,
+    delta: ConcreteObserverPhaseDelta,
+) -> anyhow::Result<ConcreteStateIdentity> {
     let mut signals = PublicationSignals::new();
     let read = owner.try_read(Duration::ZERO)?;
     signals.start(PublicationPhase::Preparation);
@@ -31,7 +44,7 @@ fn publish(
     let (_, marker) = marker(&prior, 0x91);
     let transition =
         state.with_preparation(&read, &prior, period, prior.committed, |mut builder, _| {
-            builder.apply_phase(ConcreteObserverPhaseDelta::default())?;
+            builder.apply_phase(delta)?;
             Ok(builder.seal(&marker)?)
         })?;
     let mut primary = storage.create_write_batch();

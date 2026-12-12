@@ -285,3 +285,6 @@ fn insert_and_expiry_update_known_transaction_cache() {
     assert!(!queue.contains(hash));
     assert!(!queue.is_transaction_known(hash));
 }
+
+#[cfg(target_os = "linux")]
+mod benchmark;

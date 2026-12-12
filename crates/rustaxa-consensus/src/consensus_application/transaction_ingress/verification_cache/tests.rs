@@ -351,3 +351,6 @@ fn colliding_members_fill_the_set_and_keep_the_latest_hit() -> Result<()> {
     }
     Ok(())
 }
+
+#[cfg(target_os = "linux")]
+mod benchmark;

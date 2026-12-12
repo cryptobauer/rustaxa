@@ -1,3 +1,5 @@
+mod rpc_benchmark;
+
 use super::*;
 use crate::metrics::delivery::Endpoint;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -390,6 +392,7 @@ fn rpc_accepts_the_body_limit_and_rejects_the_first_excess_byte() {
     for (length, status) in [
         (REQUEST_LIMIT, "200 OK"),
         (REQUEST_LIMIT + 1, "413 Payload Too Large"),
+        (1, "200 OK"),
     ] {
         let mut client = connect(listener.address());
         let header =
