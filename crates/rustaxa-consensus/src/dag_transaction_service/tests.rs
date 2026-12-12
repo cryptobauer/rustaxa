@@ -431,3 +431,47 @@ fn period_data_with_transaction_rlps(transactions: &[Vec<u8>]) -> Vec<u8> {
     period_data.append_raw(&[0xC0], 1);
     period_data.out().to_vec()
 }
+
+#[test]
+fn transaction_gossip_snapshot_stops_in_nonce_order_at_both_limits() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let storage = Arc::new(Storage::new(Config::new(dir.path().to_owned()))?);
+    let mut config = service_config();
+    config.transaction.queue_max_size = 100_000;
+    let root = DagTransactionService::restore(storage, config)?;
+    {
+        let mut state = root.lock_transaction()?;
+        for id in (0_u64..5_501).rev() {
+            state.queue.insert(
+                TransactionQueueEntry {
+                    hash: H256::from_low_u64_be(id + 1),
+                    sender: [(id / 100 + 1) as u8; 20].into(),
+                    nonce: (id % 100).into(),
+                    gas_price: (id + 1).into(),
+                    gas: 21_000,
+                    data_size: 8,
+                    rlp: id.to_be_bytes().to_vec(),
+                    last_block_number: 0,
+                },
+                true,
+            )?;
+        }
+    }
+    for (limit, count) in [(0, 0), (101, 101), (u64::MAX, 5_500)] {
+        let groups = root.transaction_gossip_snapshot(limit)?;
+        assert_eq!(groups.len(), usize::div_ceil(count, 100));
+        let mut id = 0_u64;
+        for group in groups {
+            assert_eq!(group.sender.as_bytes(), &[(id / 100 + 1) as u8; 20]);
+            assert!(!group.transactions.is_empty());
+            for entry in group.transactions {
+                assert_eq!(entry.hash, H256::from_low_u64_be(id + 1));
+                assert_eq!(entry.transaction_rlp, id.to_be_bytes());
+                id += 1;
+            }
+        }
+        assert_eq!(id as usize, count);
+    }
+    assert_eq!(root.lock_transaction()?.queue.size(), 5_501);
+    Ok(())
+}

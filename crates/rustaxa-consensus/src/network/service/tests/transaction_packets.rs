@@ -100,3 +100,81 @@ fn transaction_gossip_preserves_unknown_member_order_for_each_peer() {
         assert_eq!(mark.object_hash, [id; 32]);
     }
 }
+
+#[test]
+fn transaction_gossip_validates_ids_and_uses_the_last_probe_for_a_repeated_hash() {
+    let mut api = ConsensusNetworkApi::new();
+    let prepare = |api: &mut ConsensusNetworkApi| {
+        api.prepare_egress(
+            NetworkEgressPrepareRequest {
+                family: NETWORK_EGRESS_FAMILY_TRANSACTION_GOSSIP,
+                transport_lane: 6,
+                source_payload_id: 99,
+                source_peer_id: peer(0),
+                rebroadcast: false,
+                object_hash: [0; 32],
+                payload_bytes: Vec::new(),
+                related_payload_bytes: Vec::new(),
+            },
+            vec![TransactionGossipAccount {
+                sender: [3; 20].into(),
+                transactions: [1, 2, 1]
+                    .into_iter()
+                    .map(|id| crate::TransactionGossipEntry {
+                        hash: H256::from([id; 32]),
+                        transaction_rlp: vec![id],
+                    })
+                    .collect(),
+            }],
+            Vec::new(),
+            77,
+        )
+        .unwrap()
+        .token
+    };
+    let snapshot = |id, known_probe_ids| NetworkEgressPeerSnapshot {
+        peer_id: peer(id),
+        known_probe_ids,
+        ..Default::default()
+    };
+    for (ids, message) in [
+        (vec![1, 1], "NETWORK_EGRESS_DUPLICATE_PROBE"),
+        (vec![3], "NETWORK_EGRESS_UNKNOWN_PROBE"),
+    ] {
+        let token = prepare(&mut api);
+        let error = api
+            .plan_egress(NetworkEgressPlanRequest {
+                token,
+                peers: vec![snapshot(1, vec![]), snapshot(2, ids)],
+            })
+            .unwrap_err();
+        assert_eq!(error.to_string(), message);
+        assert!(api.drain_work(6, 10).effects.is_empty());
+        let stale = api
+            .plan_egress(NetworkEgressPlanRequest {
+                token,
+                peers: vec![],
+            })
+            .unwrap_err();
+        assert_eq!(stale.to_string(), "NETWORK_EGRESS_STALE_TOKEN");
+    }
+    let token = prepare(&mut api);
+    api.plan_egress(NetworkEgressPlanRequest {
+        token,
+        peers: vec![
+            snapshot(1, vec![1, 0]),
+            snapshot(2, vec![2]),
+            snapshot(3, vec![2, 1]),
+        ],
+    })
+    .unwrap();
+    let sends = api.drain_work(6, 10).effects;
+    assert_eq!(sends.len(), 2);
+    for (id, expected) in [(1, vec![vec![1], vec![1]]), (2, vec![vec![2]])] {
+        let send = sends.iter().find(|send| send.peer_id == peer(id)).unwrap();
+        assert_eq!(
+            decode_transaction_packet(&send.payload_bytes).unwrap().0,
+            expected
+        );
+    }
+}

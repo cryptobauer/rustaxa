@@ -257,20 +257,18 @@ impl DagTransactionService {
         let transaction = self.transaction.lock()?;
         let mut remaining = max_count.min(5_500) as usize;
         let mut result = Vec::new();
-        for group in transaction.queue_transaction_groups() {
+        for group in transaction.queue.transaction_groups() {
             if remaining == 0 {
                 break;
             }
-            let Some(first) = group.first() else { continue };
+            let mut group = group.take(remaining).peekable();
+            let Some(first) = group.peek() else { continue };
             let sender = first.sender;
-            let transactions = group
-                .into_iter()
-                .take(remaining)
-                .map(|entry| TransactionGossipEntry {
-                    hash: entry.hash,
-                    transaction_rlp: entry.rlp,
-                })
-                .collect::<Vec<_>>();
+            let mut transactions = Vec::with_capacity(group.size_hint().1.unwrap_or(0));
+            transactions.extend(group.map(|entry| TransactionGossipEntry {
+                hash: entry.hash,
+                transaction_rlp: entry.rlp.clone(),
+            }));
             remaining -= transactions.len();
             result.push(TransactionGossipAccount {
                 sender,

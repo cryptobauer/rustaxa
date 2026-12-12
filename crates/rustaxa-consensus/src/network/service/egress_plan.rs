@@ -249,24 +249,28 @@ impl ConsensusNetworkApi {
                 }
             }
             PendingNetworkEgressPayload::TransactionGossip { accounts } => {
-                let probes = pending
+                // Preparation numbers probes in account order. For repeated
+                // hashes only the last probe controls peer knowledge.
+                let last = pending
                     .probes
                     .iter()
                     .map(|probe| (probe.object_hash, probe.probe_id))
                     .collect::<HashMap<_, _>>();
+                let unique = last.len() == pending.probes.len();
                 let peers = request
                     .peers
                     .into_iter()
                     .filter(|peer| !peer.syncing && peer.peer_id != pending.source_peer_id)
                     .map(|peer| {
-                        let known_ids = peer.known_probe_ids.into_iter().collect::<HashSet<_>>();
-                        (
-                            peer.peer_id,
-                            probes
-                                .iter()
-                                .filter_map(|(hash, id)| known_ids.contains(id).then_some(*hash))
-                                .collect(),
-                        )
+                        let known = peer
+                            .known_probe_ids
+                            .into_iter()
+                            .filter_map(|id| {
+                                let hash = pending.probes[id as usize].object_hash;
+                                (unique || last.get(&hash) == Some(&id)).then_some(hash)
+                            })
+                            .collect();
+                        (peer.peer_id, known)
                     })
                     .collect();
                 self.enqueue_transaction_gossip(

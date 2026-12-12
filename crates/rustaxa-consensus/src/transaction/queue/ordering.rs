@@ -67,15 +67,21 @@ impl TransactionQueue {
 
     /// Returns proposer transactions grouped per sender and ordered by nonce within each sender.
     pub fn all_transaction_groups(&self) -> Vec<Vec<TransactionQueueEntry>> {
+        self.transaction_groups()
+            .map(|group| group.cloned().collect())
+            .collect()
+    }
+
+    pub(crate) fn transaction_groups(
+        &self,
+    ) -> impl Iterator<Item = impl Iterator<Item = &TransactionQueueEntry>> {
         self.account_nonce_transactions
             .values()
             .map(|transactions| {
                 transactions
                     .values()
-                    .filter_map(|hash| self.transaction(*hash))
-                    .collect()
+                    .filter_map(|hash| self.entries.get(hash).map(|stored| &stored.entry))
             })
-            .collect()
     }
 
     /// Returns the minimum gas price needed for inclusion under a gas limit.
