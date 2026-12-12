@@ -1,5 +1,6 @@
 //! Exact logical primary writes for one certified, paired publication.
 use super::*;
+use crate::rlp_size::{data, list};
 use crate::{CertifiedConcreteCommit, ConcreteStateLifecycle, PreparedConcreteTransition};
 use crate::{Column, StorageWriteBatch, StoredFinalizedRewardVoteCursor};
 use anyhow::{Result, ensure};
@@ -78,6 +79,16 @@ impl WriteBatchIteratorCf for Collect {
     fn merge_cf(&mut self, _: u32, _: &[u8], _: &[u8]) {
         self.failed = true;
     }
+}
+
+fn encoded_row_size(name: &str, key: &[u8], prior: Option<&[u8]>, next: Option<&[u8]>) -> usize {
+    let optional_size = |value: Option<&[u8]>| list(value.map_or(0, data));
+    list(
+        data(name.as_bytes())
+            .saturating_add(data(key))
+            .saturating_add(optional_size(prior))
+            .saturating_add(optional_size(next)),
+    )
 }
 
 fn append_optional(out: &mut RlpStream, value: &Option<Vec<u8>>) {
@@ -225,20 +236,22 @@ impl Storage {
             !collector.failed && collector.count == batch.len(),
             "CERTIFIED_PRIMARY_UNSUPPORTED_OPERATION"
         );
-        let mut encoded_bound = 16_usize;
+        let mut payload = 0_usize;
         let mut rows = Vec::new();
         for ((name, key), (column, next)) in collector.rows {
             let prior = crate::db::DbReader::get(self, column, &key)?;
-            encoded_bound = encoded_bound
-                .checked_add(
-                    128 + name.len()
-                        + key.len()
-                        + prior.as_ref().map_or(0, |p| p.as_ref().len())
-                        + next.as_ref().map_or(0, Vec::len),
-                )
+            // Charge both nested option lists before retaining the pinned predecessor.
+            let row_size = encoded_row_size(
+                &name,
+                &key,
+                prior.as_ref().map(|p| p.as_ref()),
+                next.as_deref(),
+            );
+            payload = payload
+                .checked_add(row_size)
                 .ok_or_else(|| anyhow::anyhow!("CERTIFIED_PRIMARY_SIZE_OVERFLOW"))?;
             ensure!(
-                encoded_bound <= MAX_BYTES,
+                list(payload) <= MAX_BYTES,
                 "CERTIFIED_PRIMARY_PRIOR_VALUE_LIMIT"
             );
             rows.push(Row {

@@ -191,3 +191,89 @@ fn decoded_numeric_primary_keys_require_eight_bytes() {
         .begin_list(0);
     assert!(CertifiedPrimaryPlan::decode(&encoded.out()).is_err());
 }
+
+#[test]
+fn primary_plan_charges_exact_encoded_size_before_copying_prior() {
+    let storage = store();
+    let key = b"edge";
+    let column = Column::DefaultColumn;
+    let mut deletion = storage.create_write_batch();
+    storage
+        .batch_delete_raw(&mut deletion, column, key)
+        .unwrap();
+    storage
+        .batch_delete_raw(&mut deletion, column, b"before")
+        .unwrap();
+    let plan = CertifiedPrimaryPlan {
+        rows: vec![
+            Row {
+                column,
+                key: b"before".to_vec(),
+                prior: Some(vec![0x01]),
+                next: None,
+            },
+            Row {
+                column,
+                key: key.to_vec(),
+                prior: Some(vec![0x42; MAX_BYTES / 2]),
+                next: None,
+            },
+        ],
+        reward_reset: None,
+    };
+    // Both lengths use the same RLP prefix widths at this boundary.
+    let length = MAX_BYTES - (plan.encode().len() - MAX_BYTES / 2);
+    drop(plan);
+    for extra in [0, 1] {
+        let mut batch = storage.create_write_batch();
+        storage
+            .batch_put_raw(&mut batch, column, b"before", &[0x01])
+            .unwrap();
+        storage
+            .batch_put_raw(&mut batch, column, key, &vec![0x42; length + extra])
+            .unwrap();
+        storage.commit_write_batch_with_sync(batch, true).unwrap();
+        let result = storage.prepare_certified_primary(&deletion);
+        if extra == 0 {
+            assert_eq!(result.unwrap().encode().len(), MAX_BYTES);
+        } else {
+            assert_eq!(
+                result.err().unwrap().to_string(),
+                "CERTIFIED_PRIMARY_PRIOR_VALUE_LIMIT"
+            );
+        }
+        assert_eq!(
+            storage.get_raw(column, key).unwrap().unwrap().len(),
+            length + extra
+        );
+    }
+}
+
+#[test]
+fn primary_size_matches_canonical_rows_at_prefix_boundaries() {
+    let column = Column::DefaultColumn;
+    let mut rows = Vec::new();
+    let mut payload = 0;
+    for size in [0, 1, 2, 54, 55, 56, 255, 256, 65535, 65536] {
+        for (prior, next) in [
+            (None, Some(vec![0x7f; size])),
+            (Some(vec![0x80; size]), None),
+            (Some(vec![0; size]), Some(vec![0xff; size])),
+        ] {
+            let key = vec![0x41; size];
+            payload += encoded_row_size(column.name(), &key, prior.as_deref(), next.as_deref());
+            rows.push(Row {
+                column,
+                key,
+                prior,
+                next,
+            });
+            let plan = CertifiedPrimaryPlan {
+                rows,
+                reward_reset: None,
+            };
+            assert_eq!(list(payload), plan.encode().len());
+            rows = plan.rows;
+        }
+    }
+}

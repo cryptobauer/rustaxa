@@ -14,6 +14,7 @@ mod metadata;
 mod pbft;
 mod period;
 mod pillar;
+mod rlp_size;
 mod transaction;
 
 pub(crate) const SINGLE_VALUE_KEY: [u8; 4] = 0i32.to_le_bytes();
