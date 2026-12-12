@@ -18,8 +18,8 @@ Before retiring a plan, transfer accepted decisions to their owning document, pr
 
 ## Historical references
 
-- Use `origin/archive/pre-reset-main` to trace the Rust rewrite before the history reset on `main`.
-- Use `origin/archive/upstream-main` to check how the Taraxa team's C++ validator handled a specific case.
+- Use `origin/archive/pre-reset-main` to trace the Rust rewrite before the history reset on `main`. If the reference is missing, run `git fetch origin refs/heads/archive/pre-reset-main:refs/remotes/origin/archive/pre-reset-main`.
+- Use `origin/archive/upstream-main` to check how the Taraxa team's C++ validator handled a specific case. If the reference is missing, run `git fetch origin refs/heads/archive/upstream-main:refs/remotes/origin/archive/upstream-main`.
 
 Use archived implementations as evidence for the applicable version. Check the active contract before copying historical behavior.
 
