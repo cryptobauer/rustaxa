@@ -285,3 +285,26 @@ fn insert_and_expiry_update_known_transaction_cache() {
     assert!(!queue.contains(hash));
     assert!(!queue.is_transaction_known(hash));
 }
+
+#[cfg(target_os = "linux")]
+mod benchmark;
+
+#[test]
+fn ordering_rechecks_prices_and_sender_ties_at_every_nonce() {
+    let mut queue = TransactionQueue::new(100);
+    for (sender, prices) in [(1, [5, 0, 9]), (2, [7, 5, 2]), (3, [5, 5, 1])] {
+        for (nonce, price) in prices.into_iter().enumerate() {
+            let id = sender * 10 + nonce as u8;
+            queue
+                .insert(entry(sender, nonce as u64, price, id), true)
+                .unwrap();
+        }
+    }
+    let expected = [20, 10, 21, 30, 31, 22, 32, 11, 12].map(|id| H256::from([id; 32]));
+    for count in 0..=10 {
+        let plan = queue.ordered_hashes_plan(count);
+        let size = if count == 0 { 9 } else { count.min(9) as usize };
+        assert_eq!(plan.hashes, expected[..size]);
+        assert_eq!(plan.complete, count >= 9);
+    }
+}

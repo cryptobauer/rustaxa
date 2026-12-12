@@ -178,3 +178,41 @@ fn frontier_derivation_removes_pivot_and_preserves_leaf_order() {
     assert_eq!(frontier.pivot, h(20));
     assert_eq!(frontier.tips, vec![h(30), h(10), h(30), h(2)]);
 }
+
+#[test]
+fn order_preserves_reachability_through_omitted_or_unordered_levels() {
+    let mut graph = DagGraph::new(h(1));
+    for (vertex, pivot, tips) in [
+        (2, 1, vec![]),
+        (3, 1, vec![]),
+        (4, 2, vec![]),
+        (5, 3, vec![h(4)]),
+        (6, 4, vec![]),
+        (7, 5, vec![h(6)]),
+        (8, 0, vec![]),
+    ] {
+        assert!(graph.add_vertex_edges(h(vertex), h(pivot), &tips));
+    }
+    for anchor in (1..=8).map(h) {
+        for mask in 0..512 {
+            let blocks = set((1..=9).filter(|i| mask & (1 << (i - 1)) != 0).map(h));
+            let expected = set(blocks
+                .iter()
+                .copied()
+                .filter(|v| graph.reachable(*v, anchor))
+                .chain([anchor]));
+            let flat = BTreeMap::from([(1, blocks.clone())]);
+            let order = graph.compute_order(anchor, &flat).unwrap();
+            assert_eq!(set(order.iter().copied()), expected);
+            assert_eq!(order.len(), expected.len());
+            for reverse in [false, true] {
+                let mut levels = BTreeMap::new();
+                for &v in &blocks {
+                    let n = v.to_low_u64_be();
+                    levels.insert(if reverse { 10 - n } else { n }, set([v]));
+                }
+                assert_eq!(graph.compute_order(anchor, &levels).unwrap(), order);
+            }
+        }
+    }
+}

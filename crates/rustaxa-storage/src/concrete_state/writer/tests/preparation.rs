@@ -539,3 +539,28 @@ fn account_nonmembership_checks_the_selected_history_row() {
         if message.contains("non-membership conflicts"))
     );
 }
+
+#[test]
+fn root_replacement_checks_preserved_fields_and_expands_short_roots() {
+    let mut record = decode_physical_account(&hex::decode("c780820001808080").unwrap()).unwrap();
+    assert_eq!(replace_storage_root(&record, None).unwrap(), record);
+    record.account.code_size = 1;
+    assert_eq!(
+        replace_storage_root(&record, None),
+        Err(corrupt(
+            "account fields do not match preserved physical RLP"
+        ))
+    );
+    let short = decode_physical_account(&hex::decode("c58080078080").unwrap()).unwrap();
+    let root = short.account.storage_root;
+    let expanded = replace_storage_root(&short, root).unwrap();
+    assert_eq!(expanded.account, short.account);
+    assert_eq!(
+        Rlp::new(&expanded.physical_rlp)
+            .at(2)
+            .unwrap()
+            .data()
+            .unwrap(),
+        root.unwrap()
+    );
+}

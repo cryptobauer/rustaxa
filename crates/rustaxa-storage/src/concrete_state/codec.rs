@@ -15,7 +15,10 @@ pub(crate) fn decode_descriptor(bytes: &[u8]) -> Result<ConcreteStateIdentity, C
         return Err(corrupt("descriptor must be a two-field RLP list"));
     }
     let period = rlp.val_at::<u64>(0).map_err(corrupt)?;
-    let root = exact_hash(field_data(&rlp, 1, "descriptor root")?, "descriptor root")?;
+    let root = exact_hash(
+        field_data(rlp.at(1).map_err(corrupt)?, "descriptor root")?,
+        "descriptor root",
+    )?;
     Ok(ConcreteStateIdentity {
         period: FinalChainBlockNumber::new(period),
         state_root: root,
@@ -62,16 +65,30 @@ struct PhysicalAccount<'a> {
 impl<'a> PhysicalAccount<'a> {
     fn decode(bytes: &'a [u8]) -> Result<Self, ConcreteReadError> {
         let rlp = exact_rlp(bytes, "account")?;
-        if !exact_field_count(&rlp, 5) {
-            return Err(corrupt("account must be a five-field RLP list"));
+        // Check the whole list before decoding fields to preserve error priority.
+        let shape = || corrupt("account must be a five-field RLP list");
+        if !rlp.is_list() {
+            return Err(shape());
+        }
+        let mut payload = rlp.data().map_err(corrupt)?;
+        let mut fields = [&[][..]; 5];
+        for field in &mut fields {
+            let size = Rlp::new(payload)
+                .payload_info()
+                .map_err(|_| shape())?
+                .total();
+            (*field, payload) = payload.split_at(size);
+        }
+        if !payload.is_empty() {
+            return Err(shape());
         }
         Ok(Self {
             bytes,
-            nonce: field_data(&rlp, 0, "nonce")?,
-            balance: field_data(&rlp, 1, "balance")?,
-            storage_root: optional_hash_data(&rlp, 2, "storage root")?,
-            code_hash: optional_hash_data(&rlp, 3, "code hash")?,
-            code_size: rlp.val_at::<u64>(4).map_err(corrupt)?,
+            nonce: field_data(Rlp::new(fields[0]), "nonce")?,
+            balance: field_data(Rlp::new(fields[1]), "balance")?,
+            storage_root: optional_hash_data(Rlp::new(fields[2]), "storage root")?,
+            code_hash: optional_hash_data(Rlp::new(fields[3]), "code hash")?,
+            code_size: Rlp::new(fields[4]).as_val::<u64>().map_err(corrupt)?,
         })
     }
 
@@ -185,8 +202,7 @@ fn exact_field_count(rlp: &Rlp<'_>, count: usize) -> bool {
         .is_ok_and(|(last, offset)| offset + last.as_raw().len() == rlp.as_raw().len())
 }
 
-fn field_data<'a>(rlp: &Rlp<'a>, index: usize, label: &str) -> Result<&'a [u8], ConcreteReadError> {
-    let field = rlp.at(index).map_err(corrupt)?;
+fn field_data<'a>(field: Rlp<'a>, label: &str) -> Result<&'a [u8], ConcreteReadError> {
     if !field.is_data() {
         return Err(corrupt(format!("{label} must be an RLP byte string")));
     }
@@ -199,12 +215,8 @@ fn field_data<'a>(rlp: &Rlp<'a>, index: usize, label: &str) -> Result<&'a [u8], 
     Ok(data)
 }
 
-fn optional_hash_data<'a>(
-    rlp: &Rlp<'a>,
-    index: usize,
-    label: &str,
-) -> Result<&'a [u8], ConcreteReadError> {
-    let bytes = field_data(rlp, index, label)?;
+fn optional_hash_data<'a>(field: Rlp<'a>, label: &str) -> Result<&'a [u8], ConcreteReadError> {
+    let bytes = field_data(field, label)?;
     if bytes.len() > 32 {
         return Err(corrupt(format!("{label} exceeds 32 bytes")));
     }
@@ -298,5 +310,27 @@ mod tests {
             );
             assert_eq!(decode_physical_account(&physical), Err(corrupt(error)));
         }
+    }
+
+    #[test]
+    fn physical_account_checks_list_shape_before_field_values() {
+        for raw in [
+            "c6810180808081",
+            "c6810180808080ff",
+            "858080808080",
+            "c781018080808080",
+        ] {
+            let bytes = hex::decode(raw).unwrap();
+            let error = if raw == "c6810180808080ff" {
+                "account has trailing bytes"
+            } else {
+                "account must be a five-field RLP list"
+            };
+            assert_eq!(decode_physical_account(&bytes), Err(corrupt(error)));
+        }
+        assert_eq!(
+            decode_physical_account(&hex::decode("c6810180808080").unwrap()),
+            Err(corrupt("nonce is not a canonical RLP byte string"))
+        );
     }
 }

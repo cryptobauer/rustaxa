@@ -6,6 +6,7 @@ The bootnode provides peer discovery and can be built separately.
 
 - [Build the executables](#release-executables) · [Development checks](#development-checks) · [Python checks](#python-checks)
 - [Dashboard browser tests](#dashboard-browser-tests) · [Dependency audit](#dependency-audit)
+- [Validator stage benchmarks](#validator-stage-benchmarks)
 - [Packet pipeline benchmark](#socket-free-packet-pipeline-benchmark) · [Slow-peer benchmark](#authenticated-slow-peer-benchmark)
 
 ## Ubuntu 24.04
@@ -131,6 +132,56 @@ just audit-dependencies
 ```
 
 The report checks the locked dependency graph for RustSec advisories and approved sources. It returns Cargo Deny's exit status. To save the JSON report, run `just audit-dependencies 2> dependency-audit.jsonl`. Review the report separately from `just check`.
+
+## Validator stage benchmarks
+
+Use a Linux release build on an idle host. Each ignored test prints
+`STAGE operation case units wall_ns cpu_ns`. Divide each total by the unit
+count. CPU time covers the calling thread or the sum of the arena workers.
+The test process also runs setup and correctness checks outside these timers.
+Run each filter separately and verify that one test passed.
+
+```sh
+for case in stage_transaction_verification transaction_pool_release stage_dag_references stage_vote_quorum
+do
+    cargo test --locked --release -p rustaxa-consensus --lib "$case" -- --ignored --nocapture
+done
+for case in guarded_reads_release stage_state_roots
+do
+    cargo test --locked --release -p rustaxa-storage --features production_integration_test,synthetic-fixtures --lib "$case" -- --ignored --nocapture
+done
+cargo test --locked --release -p rustaxa-network --lib stage_packet_arena -- --ignored --nocapture
+cargo test --locked --release -p rustaxa-public-api --lib rpc_dispatch_release -- --ignored --nocapture
+```
+
+Use a private directory for proposal, execution and publication tests.
+Create the seed once. Copy it only after the seed process exits. Use a
+fresh copy for each run, including the contract test.
+
+```sh
+root=$(mktemp -d)
+run_stage() {
+    RUSTAXA_STAGE_ROOT="$root/$1" cargo test --locked --release -p rustaxa-execution \
+        --features production_integration_test --lib "::stages::stage_$2" -- --ignored --nocapture
+}
+mkdir "$root/seed"
+run_stage seed seed
+for count in 64 100 1000 4500 10000
+do
+    cp -a "$root/seed" "$root/$count"
+    RUSTAXA_STAGE_COUNT="$count" run_stage "$count" proposal
+done
+cp -a "$root/seed" "$root/contract"
+run_stage contract contract
+```
+
+The transfer fixture uses one sender and 16 recipients. Set
+`RUSTAXA_STAGE_RECEIVERS` to a value from 1 to 128 to vary address reuse.
+The signed candidate uses a retained DAG block and skips DAG admission.
+The first check follows a store scan. The scheduler samples use warm
+application state. Each receipt lookup group reads 64 receipts after
+reopen. Compare the fixture and commit digests across runs. Keep inclusive
+timers separate when reporting totals.
 
 ## Socket-free packet pipeline benchmark
 
