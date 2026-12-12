@@ -100,6 +100,16 @@ clients to use a legacy transaction with one `gasPrice` and sign for chain ID
 | Fees, ordering and nonces | **Different.** Taraxa uses a single gas price, its own admission limits, and finalized DAG order. Gaps can occur in a sender's nonces. Under Cornus, if a sender cannot cover the gas fee and the transaction nonce is at least the account nonce, execution charges the affordable gas and advances the account nonce to the transaction nonce plus one. [Admission and settlement][envelope] · [Mainnet limits][rust-genesis] |
 | Receipts and commitments | **Different.** Ethereum-style transaction hashes, logs and receipts serve applications. Taraxa orders and publishes execution by finalized period, with its own block context, rewards, receipt construction and state commitment rules. Validate canonical Taraxa results by replay. [Period transition][selection] · [RPC block encoding][block-rpc] · [Retained mainnet replay][mainnet-replay] |
 
+### Legacy sender recovery
+
+The [decoder][tx] treats both an empty RLP string (`0x80`) and an empty list
+(`0xc0`) in the receiver field as contract creation. Sender recovery uses
+the original encoding of the first six fields. Replacing the empty list with
+an empty string before recovery can change the sender. The archived C++
+implementation normalized this field. Check both the transaction hash and
+the recovered sender when comparing historical inputs.
+[Receiver comparison](https://github.com/cryptobauer/rustaxa/blob/e911d417525e5eb6e49ab0732b45a45217bc96fe/doc/rust_types_review.md#protocol-decisions-for-separate-review)
+
 ## JSON-RPC and tooling
 
 The [RPC guide](RPC.md) owns the Rustaxa interface. The upstream C++ method list is

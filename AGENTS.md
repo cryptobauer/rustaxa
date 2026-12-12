@@ -25,7 +25,7 @@ Use archived implementations as evidence for the applicable version. Check the a
 
 ## Changes and validation
 
-Trace the change from the production caller to its owning crate. Check existing types, codecs, storage and startup paths before adding an interface. Use the [crate review checklist](docs/rust_crate_review_inventory.md) for the affected responsibilities.
+Trace the change from the production caller to its owning crate. Check existing types, codecs, storage and startup paths before adding an interface. Use the [crate review checklist](docs/CODE_REVIEW.md) for the affected responsibilities.
 
 - Preserve active consensus rules and canonical bytes until coordinated activation. Replay each historical period with its applicable rules.
 - Maintain interoperability with supported peers. Keep supported stores readable or provide a tested migration. Preserve public results and errors unless an approved change defines how callers transition.
