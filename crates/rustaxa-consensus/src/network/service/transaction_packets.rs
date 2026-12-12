@@ -341,7 +341,7 @@ impl ConsensusNetworkApi {
                         continue;
                     }
                     if full.len() < MAX_TRANSACTIONS_PER_PACKET {
-                        full.push((hash, transaction.transaction_rlp.clone()));
+                        full.push(transaction);
                         if full.len() == MAX_TRANSACTIONS_PER_PACKET {
                             next_start = (index + 1) % accounts.len();
                         }
@@ -359,8 +359,8 @@ impl ConsensusNetworkApi {
             }
             let mut packet = RlpStream::new_list(2);
             packet.begin_list(full.len());
-            for (_, transaction_rlp) in &full {
-                packet.append_raw(transaction_rlp, 1);
+            for transaction in &full {
+                packet.append_raw(&transaction.transaction_rlp, 1);
             }
             packet.begin_list(hashes.len());
             for hash in &hashes {
@@ -383,7 +383,8 @@ impl ConsensusNetworkApi {
                 period: 0,
                 round: 0,
             });
-            for (hash, _) in full {
+            for transaction in full {
+                let hash = transaction.hash.into();
                 self.enqueue_effect(NetworkEffect {
                     effect_id: 0,
                     source_payload_id,

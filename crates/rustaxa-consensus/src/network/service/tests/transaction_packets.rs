@@ -62,3 +62,41 @@ fn transaction_gossip_known_marks_depend_on_successful_send() {
     assert_eq!(api.report_effect_results(vec![failed]).status, 0);
     assert!(api.drain_work(6, 10).effects.is_empty());
 }
+
+#[test]
+fn transaction_gossip_preserves_unknown_member_order_for_each_peer() {
+    let mut api = ConsensusNetworkApi::new();
+    let decision = api.enqueue_transaction_gossip(
+        6,
+        77,
+        vec![(peer(4), vec![[2; 32]]), (peer(5), vec![[1; 32]])],
+        vec![TransactionGossipAccount {
+            sender: [3; 20].into(),
+            transactions: (1..=3)
+                .map(|id| crate::TransactionGossipEntry {
+                    hash: H256::from([id; 32]),
+                    transaction_rlp: vec![id],
+                })
+                .collect(),
+        }],
+    );
+    assert_eq!(decision.queued_effect_count, 6);
+    let sends = api.drain_work(6, 10).effects;
+    assert_eq!(sends.len(), 2);
+    for (send, (recipient, first)) in sends.iter().zip([(4, 1), (5, 2)]) {
+        assert_eq!(send.peer_id, peer(recipient));
+        assert_eq!(send.payload_bytes, [0xc4, 0xc2, first, 3, 0xc0]);
+    }
+    let results = vec![
+        effect_result(&sends[0], NETWORK_EFFECT_RESULT_STATUS_OK),
+        effect_result(&sends[1], NETWORK_EFFECT_RESULT_STATUS_FAILED),
+    ];
+    assert_eq!(api.report_effect_results(results).status, 0);
+    let marks = api.drain_work(6, 10).effects;
+    assert_eq!(marks.len(), 2);
+    for (mark, id) in marks.iter().zip([1, 3]) {
+        assert_eq!(mark.kind, NETWORK_EFFECT_KIND_MARK_PEER_KNOWN);
+        assert_eq!(mark.peer_id, peer(4));
+        assert_eq!(mark.object_hash, [id; 32]);
+    }
+}
