@@ -179,3 +179,37 @@ fn rpc_accepts_a_burst_while_the_worker_waits_for_publication() {
     assert!(reply.ends_with("\r\n\r\nSent"));
     assert_eq!(pending.unwrap().len(), 512);
 }
+
+#[test]
+fn blocked_rpc_dispatch_keeps_http_responsive_and_limits_concurrency() {
+    let (started, calls) = std::sync::mpsc::channel();
+    let (release, resume) = std::sync::mpsc::channel();
+    let resume = Mutex::new(resume);
+    let listener = Listener::bind_service(
+        "127.0.0.1:0".parse().unwrap(),
+        1,
+        Service::Rpc,
+        None,
+        move |request, _| {
+            started.send(request.body().clone()).unwrap();
+            if request.body().is_empty() {
+                let _ = resume.lock().unwrap().recv_timeout(TIMEOUT * 2);
+            }
+            std::future::ready(Response::new(Full::default()))
+        },
+    )
+    .unwrap();
+    let mut first = connect(listener.address());
+    first
+        .get_mut()
+        .write_all(b"POST / HTTP/1.1\r\nHost: localhost\r\nContent-Length: 0\r\n\r\n")
+        .unwrap();
+    assert!(calls.recv_timeout(TIMEOUT).unwrap().is_empty());
+
+    let mut next = connect(listener.address());
+    wait_for_body(&mut next);
+    next.get_mut().write_all(b"x").unwrap();
+    assert!(calls.recv_timeout(Duration::from_millis(100)).is_err());
+    release.send(()).unwrap();
+    assert_eq!(calls.recv_timeout(TIMEOUT).unwrap(), "x");
+}

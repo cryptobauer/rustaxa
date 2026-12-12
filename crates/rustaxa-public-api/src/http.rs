@@ -26,7 +26,7 @@ use std::task::{Context, Poll};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 use tokio::net::TcpListener;
-use tokio::sync::oneshot;
+use tokio::sync::{Semaphore, oneshot};
 use tokio::task::JoinSet;
 
 use crate::metrics::Metrics;
@@ -141,6 +141,8 @@ impl Listener {
             .spawn(move || {
                 let _worker =
                     service.map(|service| Worker::new(service.http_worker(), metrics.clone()));
+                let dispatch = matches!(service, Some(Service::Rpc))
+                    .then(|| Arc::new(Semaphore::new(workers.max(1))));
                 runtime.block_on(serve(
                     listener,
                     stopped,
@@ -148,6 +150,7 @@ impl Listener {
                     service,
                     metrics,
                     connection_limit,
+                    dispatch,
                 ));
             })?;
         Ok(Self {
@@ -186,6 +189,7 @@ async fn serve<F, ReplyFuture>(
     owner: Option<Service>,
     metrics: Option<Arc<Metrics>>,
     connection_limit: Option<usize>,
+    dispatch: Option<Arc<Semaphore>>,
 ) where
     F: Fn(Request<Bytes>, SocketAddr) -> ReplyFuture + Send + Sync + 'static,
     ReplyFuture: Future<Output = Reply> + Send + 'static,
@@ -220,6 +224,7 @@ async fn serve<F, ReplyFuture>(
                     let rpc_connection = (matches!(owner, Some(Service::Rpc)) && rpc_signals::enabled())
                         .then(|| rpc_signals::Connection::new(Instant::now()));
                     let handler = Arc::clone(&handler);
+                    let dispatch = dispatch.clone();
                     let metrics = metrics.clone();
                     connections.spawn(async move {
                         let rpc_connection = rpc_connection.map(|mut connection| {
@@ -248,7 +253,17 @@ async fn serve<F, ReplyFuture>(
                                 parts.extensions.insert(observation.complete(body.is_ok()));
                             }
                             let mut response = match body {
-                                Ok(body) => handler(Request::from_parts(parts, body.to_bytes()), remote).await,
+                                Ok(body) => {
+                                    let input = Request::from_parts(parts, body.to_bytes());
+                                    if let Some(dispatch) = &dispatch {
+                                        // RPC dispatch runs before the handler returns its future.
+                                        // Keep socket I/O live while limiting synchronous calls to the worker count.
+                                        let _permit = dispatch.acquire().await.expect("open RPC semaphore");
+                                        tokio::task::block_in_place(|| handler(input, remote)).await
+                                    } else {
+                                        handler(input, remote).await
+                                    }
+                                }
                                 Err(_) => Response::builder().status(413)
                                     .header(hyper::header::CONNECTION, "close")
                                     .body(Full::default()).expect("static error response"),
