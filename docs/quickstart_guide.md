@@ -56,24 +56,11 @@ Open `http://127.0.0.1:8080/` from the validator host.
 
 ## Restart
 
-Stop the validator and run the same startup command from the same directory. The daemon checks the store identity against genesis. Keep the matching wallet, genesis, and both databases together. Local Light mode is unsupported. Qualify previously pruned stores before switching. The validator can communicate with remote Light peers. [Release qualification](evm_cutover_validation.md)
+Stop the validator and run the same startup command from the same directory.
+The daemon checks the store identity against genesis. Keep the matching
+wallet, genesis and both databases together.
 
-## Replay an older private chain
-
-Use the original genesis to replay an older private chain. During sync, the
-validator checks the first delayed pre-Cornus commitment against local
-execution and verifies the block's certificate. Later blocks use the rule
-recorded in finalized local history. Fresh chains use the state-root rule
-when proposing blocks.
-
-To resume a pre-Cornus replay, a pruned database must retain the first
-delayed commitment or enough records to verify its latest finalized
-commitment. If both proofs are missing, restore a backup or sync a fresh
-database.
-
-## Upgrade peers in stages
-
-During a rolling upgrade, the validator uses the older DAG repair interval
-for peers that do not advertise period-based repair. A busy chain can take
-longer to finalize transfers until the active validators finish the upgrade.
-Check usable peers and finalized height during the rollout.
+The validator can communicate with remote lite nodes. Local Light mode is
+unsupported. Qualify previously pruned stores before switching.
+See [private chain replay](evm_cutover_validation.md#replay-an-older-private-chain)
+and [staged upgrades](evm_cutover_validation.md#upgrade-peers-in-stages).

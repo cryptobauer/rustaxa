@@ -1,23 +1,24 @@
-# Rust crate review inventory
+# Review a Rust crate
 
-Use the workspace manifest to check which crates to review. The table links to the findings and open questions at the end of the first review. Recheck a decision when its caller, contract, or cost changes. [Workspace manifest](../Cargo.toml)
+Use the [workspace manifest](../Cargo.toml) to identify the affected crates.
+Trace each change from its production caller. Use these paths as starting points.
 
-| Crate | Path to trace | First review |
-| --- | --- | --- |
-| rustaxa-types | Follow a signed transaction through its codec to the hash used by a caller. Check canonical bytes and malformed inputs. | [Reviewed, three protocol decisions open](https://github.com/cryptobauer/rustaxa/blob/e911d417525e5eb6e49ab0732b45a45217bc96fe/doc/rust_types_review.md#protocol-decisions-for-separate-review) |
-| rustaxa-vdf | Follow DAG sortition proof generation and verification. Check proof bytes, weight or difficulty, and cancellation where supported. | [Reviewed, compatibility decisions recorded](https://github.com/cryptobauer/rustaxa/blob/e911d417525e5eb6e49ab0732b45a45217bc96fe/doc/rust_vdf_review.md#compatibility-decisions) |
-| rustaxa-config | Follow a setting from node arguments and operator files to the selected configuration used at startup. Check precedence and errors. | [Reviewed, PBFT timing resolved in consensus](https://github.com/cryptobauer/rustaxa/blob/e911d417525e5eb6e49ab0732b45a45217bc96fe/doc/rust_config_review.md#consensus-follow-up) |
-| rustaxa-pbft-voting | Follow a signed vote into validation. Check its decision, weight, and instruction to record a replay marker. | [Reviewed, compatibility decisions recorded](https://github.com/cryptobauer/rustaxa/blob/e911d417525e5eb6e49ab0732b45a45217bc96fe/doc/rust_pbft_voting_review.md#protocol-decisions-for-separate-review) |
-| rustaxa-storage | Follow a FinalChain publication through its batch write and reopen. Check stored bytes, atomicity, and historical reads. | [21 findings addressed](https://github.com/cryptobauer/rustaxa/blob/e911d417525e5eb6e49ab0732b45a45217bc96fe/doc/rust_storage_review.md#implementation-record) |
-| rustaxa-evm | Follow a reverting call through the driver and journal. Check gas, return data, and which state changes survive. | [Reviewed, trace follow-up](https://github.com/cryptobauer/rustaxa/blob/e911d417525e5eb6e49ab0732b45a45217bc96fe/doc/rust_evm_review.md#follow-up) |
-| rustaxa-consensus | Follow an incoming vote through admission to a scheduler effect. Review the remaining subsystems in module groups, including DAG, PBFT, FinalChain, transactions, network, and recovery. | [Reviewed, including C09 and the P07–P08 compatibility decisions](https://github.com/cryptobauer/rustaxa/blob/e911d417525e5eb6e49ab0732b45a45217bc96fe/doc/rust_consensus_review.md) |
-| rustaxa-execution | Follow a certified period through execution and publication. Check receipt order, resulting state, and the next read. | [Reviewed, E10 resolved with Go-compatible revert bytes](https://github.com/cryptobauer/rustaxa/blob/e911d417525e5eb6e49ab0732b45a45217bc96fe/doc/rust_execution_review.md#x06-stateapi-publication-and-recovery) |
-| rustaxa-arena | Follow a value through a network handoff queue. Check slot ownership, capacity exhaustion, and when a slot can be reused. | [Reviewed](https://github.com/cryptobauer/rustaxa/blob/e911d417525e5eb6e49ab0732b45a45217bc96fe/doc/rust_arena_review.md) |
-| rustaxa-network | Follow a peer packet from transport decoding to delivery. Check framing, queue limits, disconnects, and peer cleanup. | [Reviewed](https://github.com/cryptobauer/rustaxa/blob/e911d417525e5eb6e49ab0732b45a45217bc96fe/doc/rust_network_review.md) |
-| rustaxa-bootnode | Follow a configured seed into peer discovery. Check identity persistence across restart and reuse of network discovery code. | [Reviewed](https://github.com/cryptobauer/rustaxa/blob/e911d417525e5eb6e49ab0732b45a45217bc96fe/doc/rust_bootnode_review.md) |
-| rustaxa-public-api | Follow a JSON-RPC call over HTTP and WebSocket. Check response and error parity, subscriptions, and connection cleanup. | [Reviewed](https://github.com/cryptobauer/rustaxa/blob/e911d417525e5eb6e49ab0732b45a45217bc96fe/doc/rust_public_api_review.md) |
-| rustaxad | Follow validator startup from command-line arguments to running services and shutdown. Check partial startup failures and resource cleanup. | [Reviewed](https://github.com/cryptobauer/rustaxa/blob/e911d417525e5eb6e49ab0732b45a45217bc96fe/doc/rustaxad_review.md) |
-| rustaxa-blackbox | Start the release validator with isolated operator files and stores. Check the CLI, public RPC, and restart behavior. | Added after the first review. [Release tests](../crates/rustaxa-blackbox/README.md) |
+| Crate | Path to trace |
+| --- | --- |
+| rustaxa-types | Follow a signed transaction through its codec to the hash used by a caller. Check canonical bytes and malformed inputs. |
+| rustaxa-vdf | Follow DAG sortition proof generation and verification. Check proof bytes, weight or difficulty, and cancellation where supported. |
+| rustaxa-config | Follow a setting from node arguments and operator files to the selected configuration used at startup. Check precedence and errors. |
+| rustaxa-pbft-voting | Follow a signed vote into validation. Check its decision, weight, and instruction to record a replay marker. |
+| rustaxa-storage | Follow a FinalChain publication through its batch write and reopen. Check stored bytes, atomicity, and historical reads. |
+| rustaxa-evm | Follow a reverting call through the driver and journal. Check gas, return data, and which state changes survive. |
+| rustaxa-consensus | Follow an incoming vote through admission to a scheduler effect. Review the remaining subsystems in module groups, including DAG, PBFT, FinalChain, transactions, network, and recovery. |
+| rustaxa-execution | Follow a certified period through execution and publication. Check receipt order, resulting state, and the next read. |
+| rustaxa-arena | Follow a value through a network handoff queue. Check slot ownership, capacity exhaustion, and when a slot can be reused. |
+| rustaxa-network | Follow a peer packet from transport decoding to delivery. Check framing, queue limits, disconnects, and peer cleanup. |
+| rustaxa-bootnode | Follow a configured seed into peer discovery. Check identity persistence across restart and reuse of network discovery code. |
+| rustaxa-public-api | Follow a JSON-RPC call over HTTP and WebSocket. Check response and error parity, subscriptions, and connection cleanup. |
+| rustaxad | Follow validator startup from command-line arguments to running services and shutdown. Check partial startup failures and resource cleanup. |
+| rustaxa-blackbox | Start the release validator with isolated operator files and stores. Check the CLI, public RPC, and restart behavior. |
 
 ## Review checklist
 
@@ -44,3 +45,26 @@ Apply these questions to each module group. Record a finding only when a source 
 3. Give each finding a stable ID. Record its location, evidence, impact, proposed action, and acceptance check. Rank findings by effect on callers, frequency, and confidence. For a suspected performance issue, identify the workload and metric. Use comparable before-and-after measurements for a speed or memory claim.
 4. Record the decision for each finding as fix, retain, or defer, with the reason. Link the change and check results for a fix, or the open question and next action for a deferral. Link a cross-crate finding from each affected group and identify one implementation owner.
 5. Before marking a crate reviewed, compare the coverage entries with its tracked paths and inspect changes since the review revision. Run the checks for the affected crate and its callers. Record review completion and fix delivery separately.
+
+## Dependency changes
+
+Run the [dependency audit](building.md#dependency-audit) and trace each
+affected version to its caller. Distinguish release dependencies from
+build tools, tests and benchmarks. Check features, native libraries, pinned
+Git revisions and local patches. Record the revision and resolved versions
+with the audit results.
+
+For a replacement, compare the same inputs through both implementations.
+Check the observable contract, including malformed input, errors and resource
+limits. Use independent vectors for protocol bytes. Examples include
+[Falcon signatures](EVM_COMPATIBILITY.md#falcon-signatures),
+[WebSocket limits](RPC.md#websocket-subscriptions) and
+[storage upgrades](evm_cutover_validation.md#storage-engine-upgrades).
+
+## Earlier decisions
+
+The [first review records](https://github.com/cryptobauer/rustaxa/tree/e911d417525e5eb6e49ab0732b45a45217bc96fe/doc)
+preserve the original findings. Check subsequent changes before using their
+status. For signature recovery, empty receivers and compact pillar signatures,
+see [T09–T11](https://github.com/cryptobauer/rustaxa/blob/e911d417525e5eb6e49ab0732b45a45217bc96fe/doc/rust_types_review.md#protocol-decisions-for-separate-review).
+For frame tracing and revert errors, see [E09–E10](https://github.com/cryptobauer/rustaxa/blob/e911d417525e5eb6e49ab0732b45a45217bc96fe/doc/rust_evm_review.md#follow-up).

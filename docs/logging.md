@@ -135,7 +135,8 @@ before starting the validator. Retrieve `GET /diagnostics/validator-signals`
 through loopback in the validator's network namespace. The metrics listener
 must accept loopback connections. The response contains up to 1,536 recent
 diagnostic records and 512 durable-head records. Save it while the process
-is running.
+is running. Use the [performance metrics](validator_metrics.md#performance-signals)
+to compare the capture with aggregate counts and timings.
 
 The first line gives the process ID and wall-clock origin in Unix nanoseconds.
 Each record has a monotonic offset from that origin, a component and a stage.

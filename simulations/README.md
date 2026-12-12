@@ -220,9 +220,13 @@ runs remove their disposable state and retain evidence.
 python3 simulations/check-simulation --profile integration --build
 ```
 
-Use `--profile demo` for the small network. Record Docker engine and Compose
-provider versions and test the same revision on native Linux amd64 and
-arm64. For released images use `--validator-image` and `--tools-image` without
+Use `--profile demo` for the small network. Record the engine and Compose
+provider versions. For each supported engine and platform, run both profiles
+on the same revision. Check Docker and rootless Podman on native Linux amd64
+and arm64. Record the selected image digests, restart results and workload
+reports for each combination. Mark untested combinations as unverified.
+
+For released images use `--validator-image` and `--tools-image` without
 `--build`. Select a validator and tools image built from this Compose
 Dockerfile and the same source. The validator image includes the startup
 check at `/opt/compose_node.py`.

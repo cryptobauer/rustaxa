@@ -18,7 +18,7 @@ target/release/rustaxad --version
 | Observe a running validator | [Logging](docs/logging.md) · [Validator metrics](docs/validator_metrics.md) · [Deployment monitoring](docs/deployment/monitoring.md) |
 | Check contract and transaction behavior | [EVM compatibility](docs/EVM_COMPATIBILITY.md) |
 | Understand finalization and validator rewards | PBFT paper ([PDF](https://github.com/Taraxa-project/taraxa-node/blob/a0e85fe31eb03573cd92c165a5f81035cec9907e/doc/pbft/pbft.pdf), [LaTeX](https://github.com/Taraxa-project/taraxa-node/blob/a0e85fe31eb03573cd92c165a5f81035cec9907e/doc/pbft/latex/pbft.tex)) · [Reward distribution](docs/rewards_distribution.md) |
-| Review a crate or submit changes | [Review inventory](docs/rust_crate_review_inventory.md) · [Repository guidelines](AGENTS.md) |
+| Review a crate or submit changes | [Crate review guide](docs/rust_crate_review_inventory.md) · [Repository guidelines](AGENTS.md) |
 | Qualify execution or recovery changes | [Release checks](docs/evm_cutover_validation.md) · [Validator black-box tests](crates/rustaxa-blackbox/README.md) |
 | Test the dashboard or parsers | [Dashboard browser tests](docs/building.md#dashboard-browser-tests) · [Parser fuzzing](tests/fuzz/README.md) |
 
