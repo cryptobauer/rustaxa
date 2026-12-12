@@ -284,7 +284,8 @@ impl ApplicationConcreteState {
         let lifecycle = guard
             .as_ref()
             .ok_or_else(|| anyhow::anyhow!("APPLICATION_CONCRETE_REOPEN_REQUIRED"))?;
-        let observation = lifecycle.observation()?;
+        // The guard keeps all lifecycle buffers immutable through both checks.
+        let observation = lifecycle.borrow_observation()?;
         ensure!(
             observation.pending_marker_rlp.is_empty() && observation.committed == expected,
             "APPLICATION_CONCRETE_COMMITTED_IDENTITY_CHANGED"
@@ -296,7 +297,7 @@ impl ApplicationConcreteState {
         );
         let records = read(lifecycle)?;
         ensure!(
-            lifecycle.observation()? == observation && reader.identity() == expected,
+            lifecycle.borrow_observation()? == observation && reader.identity() == expected,
             "APPLICATION_CONCRETE_CHANGED_DURING_READ"
         );
         Ok(records)

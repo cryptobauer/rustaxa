@@ -67,6 +67,27 @@ pub struct ConcreteLifecycleObservation {
     pub pending_marker_rlp: Vec<u8>,
 }
 
+#[derive(Eq)]
+struct CatalogBytes<'a>(&'a [u8]);
+
+impl PartialEq for CatalogBytes<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        // Account reads compare two views of the same immutable catalog.
+        std::ptr::eq(self.0, other.0) || self.0 == other.0
+    }
+}
+
+#[derive(Eq, PartialEq)]
+pub(crate) struct BorrowedLifecycleObservation<'a> {
+    imported_anchor: Option<ConcreteStateIdentity>,
+    identity: FinalChainConcreteIdentity,
+    pub(crate) committed: ConcreteStateIdentity,
+    generation: u64,
+    provenance_rlp: &'a [u8],
+    catalog_rlp: CatalogBytes<'a>,
+    pub(crate) pending_marker_rlp: &'a [u8],
+}
+
 /// One physical put emitted by a successful concrete commit.
 #[cfg(feature = "synthetic-fixtures")]
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -309,15 +330,30 @@ impl ConcreteStateLifecycle {
     /// A prior marker write error makes durability ambiguous, so a poisoned
     /// handle refuses observations until the caller drops and reopens it.
     pub fn observation(&self) -> Result<ConcreteLifecycleObservation, ConcreteReadError> {
-        self.ensure_usable()?;
+        let view = self.borrow_observation()?;
         Ok(ConcreteLifecycleObservation {
+            imported_anchor: view.imported_anchor,
+            identity: view.identity,
+            committed: view.committed,
+            generation: view.generation,
+            provenance_rlp: view.provenance_rlp.to_vec(),
+            catalog_rlp: view.catalog_rlp.0.to_vec(),
+            pending_marker_rlp: view.pending_marker_rlp.to_vec(),
+        })
+    }
+
+    pub(crate) fn borrow_observation(
+        &self,
+    ) -> Result<BorrowedLifecycleObservation<'_>, ConcreteReadError> {
+        self.ensure_usable()?;
+        Ok(BorrowedLifecycleObservation {
             imported_anchor: self.imported_anchor,
             identity: self.provenance.identity,
             committed: concrete_identity(self.provenance.committed_state),
             generation: self.provenance.generation,
-            provenance_rlp: self.provenance_rlp.clone(),
-            catalog_rlp: self.catalog_rlp.clone(),
-            pending_marker_rlp: self.pending_rlp.clone(),
+            provenance_rlp: &self.provenance_rlp,
+            catalog_rlp: CatalogBytes(&self.catalog_rlp),
+            pending_marker_rlp: &self.pending_rlp,
         })
     }
 

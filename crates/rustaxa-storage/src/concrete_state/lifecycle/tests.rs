@@ -259,3 +259,48 @@ mod application;
 mod publication_recovery;
 
 mod projection_replay;
+
+#[test]
+fn borrowed_observation_shares_the_catalog_and_preserves_the_owned_snapshot() {
+    let path = TestPath::new();
+    let mut lifecycle = ConcreteStateLifecycle::create_fresh_exclusive(
+        &path.0,
+        [4; 32],
+        Default::default(),
+        vec![ConcreteStorageSlot {
+            address: [3; 20],
+            key: [5; 32],
+        }],
+    )
+    .unwrap();
+    let snapshot = lifecycle.observation().unwrap();
+    let view = lifecycle.borrow_observation().unwrap();
+    assert!(std::ptr::eq(
+        view.catalog_rlp.0,
+        lifecycle.catalog_rlp.as_slice()
+    ));
+    assert!(std::ptr::eq(
+        view.provenance_rlp,
+        lifecycle.provenance_rlp.as_slice()
+    ));
+    assert_eq!(view.catalog_rlp.0, snapshot.catalog_rlp);
+    assert_eq!(view.provenance_rlp, snapshot.provenance_rlp);
+    assert_eq!(view.committed, snapshot.committed);
+    assert!(view.pending_marker_rlp.is_empty());
+    lifecycle.pending_rlp.push(1);
+    assert_eq!(
+        lifecycle.borrow_observation().unwrap().pending_marker_rlp,
+        &[1]
+    );
+    assert!(snapshot.pending_marker_rlp.is_empty());
+}
+
+#[test]
+fn catalog_equality_checks_length_and_contents() {
+    let bytes = [1, 2, 3];
+    let copy = bytes.to_vec();
+    let catalog = CatalogBytes(&bytes);
+    assert!(catalog == CatalogBytes(&copy));
+    assert!(catalog != CatalogBytes(&bytes[..2]));
+    assert!(catalog != CatalogBytes(&[1, 2, 4]));
+}
