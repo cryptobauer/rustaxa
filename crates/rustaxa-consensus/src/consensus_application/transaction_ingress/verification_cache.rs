@@ -4,7 +4,8 @@ use std::sync::Mutex;
 use anyhow::Result;
 use rustaxa_types::{LegacyTransactionEnvelope, validator_signals::network::transaction_batch};
 
-const SET_COUNT: usize = 1_024;
+const WAYS: usize = 4;
+const SET_COUNT: usize = 2_048 / WAYS;
 const MAX_ENTRY_BUFFER_BYTES: usize = 4_096;
 
 /// Counts member lookups and retained allocations for one application.
@@ -39,20 +40,26 @@ struct CacheState {
 
 #[derive(Default)]
 struct CacheSet {
-    recent: Option<Box<LegacyTransactionEnvelope>>,
-    older: Option<Box<LegacyTransactionEnvelope>>,
+    entries: [Option<Box<LegacyTransactionEnvelope>>; WAYS],
 }
 
 impl CacheSet {
     fn find(&mut self, bytes: &[u8]) -> Option<&LegacyTransactionEnvelope> {
-        if self.recent.as_ref().is_some_and(|entry| entry.rlp == bytes) {
-            return self.recent.as_deref();
-        }
-        if self.older.as_ref().is_some_and(|entry| entry.rlp == bytes) {
-            std::mem::swap(&mut self.recent, &mut self.older);
-            return self.recent.as_deref();
-        }
-        None
+        let position = self
+            .entries
+            .iter()
+            .position(|slot| slot.as_ref().is_some_and(|entry| entry.rlp == bytes))?;
+        self.entries[..=position].rotate_right(1);
+        self.entries[0].as_deref()
+    }
+
+    fn insertion_index(&self, hash: usize) -> usize {
+        // Keep the most recent entry. Spread eviction across the older
+        // entries so a scan just over capacity does not evict every subsequent hit.
+        self.entries
+            .iter()
+            .position(Option::is_none)
+            .unwrap_or(WAYS - 1 - ((hash / SET_COUNT) % (WAYS - 1)))
     }
 }
 
@@ -87,9 +94,9 @@ impl TransactionVerificationCache {
         }
         let state = self.state.lock().unwrap_or_else(|error| error.into_inner());
         let set = &state.sets[self.set_index(bytes)];
-        set.recent
+        set.entries
             .iter()
-            .chain(&set.older)
+            .flatten()
             .find(|entry| entry.rlp == bytes)
             .map(|entry| (**entry).clone())
     }
@@ -105,7 +112,8 @@ impl TransactionVerificationCache {
             return LegacyTransactionEnvelope::decode(bytes);
         }
 
-        let index = self.set_index(bytes);
+        let hash = self.hash.hash_one(bytes) as usize;
+        let index = hash % SET_COUNT;
         {
             let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
             if let Some(envelope) = state.sets[index].find(bytes).cloned() {
@@ -128,12 +136,12 @@ impl TransactionVerificationCache {
             && envelope.sender.is_some()
             && envelope.rlp.len() + envelope.data.len() <= MAX_ENTRY_BUFFER_BYTES
         {
-            self.remember(index, &envelope);
+            self.remember(hash, &envelope);
         }
         Ok(envelope)
     }
 
-    fn remember(&self, index: usize, envelope: &LegacyTransactionEnvelope) {
+    fn remember(&self, hash: usize, envelope: &LegacyTransactionEnvelope) {
         let retained = Box::new(envelope.clone());
         if retained.rlp.capacity() + retained.data.capacity() > MAX_ENTRY_BUFFER_BYTES {
             return;
@@ -142,12 +150,14 @@ impl TransactionVerificationCache {
         let retained_bytes = envelope_bytes(&retained);
 
         let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
-        let set = &mut state.sets[index];
+        let set = &mut state.sets[hash % SET_COUNT];
         // Another caller can fill this slot while decoding runs outside the lock.
         if set.find(&retained.rlp).is_some() {
             return;
         }
-        let evicted = std::mem::replace(&mut set.older, set.recent.replace(retained));
+        let position = set.insertion_index(hash);
+        set.entries[..=position].rotate_right(1);
+        let evicted = set.entries[0].replace(retained);
         #[cfg(any(feature = "packet_pipeline_bench", test))]
         {
             state.stats.retained_bytes += retained_bytes;

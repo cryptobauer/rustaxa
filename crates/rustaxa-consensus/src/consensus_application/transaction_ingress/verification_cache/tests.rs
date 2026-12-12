@@ -258,12 +258,13 @@ fn cache_evicts_over_capacity_and_counts_retained_allocations() -> Result<()> {
     let signer = LegacyTransactionSigner::new(&[0x33; 32])?;
     let cache = TransactionVerificationCache::default();
     let mut evicted = None;
-    for nonce in 0..=2 * SET_COUNT as u64 {
+    for nonce in 0..=(WAYS * SET_COUNT) as u64 {
         let bytes = signer.sign(&transaction_input(nonce))?;
         if evicted.is_none() {
-            let index = cache.hash.hash_one(bytes.as_slice()) as usize % SET_COUNT;
+            let hash = cache.hash.hash_one(bytes.as_slice()) as usize;
             let state = cache.state.lock().unwrap();
-            evicted = state.sets[index].older.as_deref().cloned();
+            let set = &state.sets[hash % SET_COUNT];
+            evicted = set.entries[set.insertion_index(hash)].as_deref().cloned();
         }
         let envelope = cache.decode(&bytes)?;
         assert_eq!(envelope.nonce, nonce.into());
@@ -271,13 +272,13 @@ fn cache_evicts_over_capacity_and_counts_retained_allocations() -> Result<()> {
     }
     let stats = cache.stats();
     assert_eq!(stats.hits, 0);
-    assert_eq!(stats.misses, 2 * SET_COUNT as u64 + 1);
+    assert_eq!(stats.misses, (WAYS * SET_COUNT) as u64 + 1);
     assert!(stats.evictions > 0);
     assert_eq!(
         stats.retained_entries as u64 + stats.evictions,
         stats.misses
     );
-    assert!(stats.retained_entries <= 2 * SET_COUNT);
+    assert!(stats.retained_entries <= WAYS * SET_COUNT);
     assert!(
         stats.retained_bytes
             <= stats.retained_entries
@@ -287,7 +288,7 @@ fn cache_evicts_over_capacity_and_counts_retained_allocations() -> Result<()> {
     let actual_bytes: usize = state
         .sets
         .iter()
-        .flat_map(|set| [&set.recent, &set.older])
+        .flat_map(|set| &set.entries)
         .filter_map(Option::as_deref)
         .map(envelope_bytes)
         .sum();
@@ -316,5 +317,37 @@ fn oversized_combined_buffers_and_oversized_input_both_use_the_decoder() -> Resu
     assert_eq!(cache.stats().misses, 4);
     assert_eq!(cache.stats().retained_entries, 0);
     assert_eq!(cache.stats().retained_bytes, 0);
+    Ok(())
+}
+
+#[test]
+fn colliding_members_fill_the_set_and_keep_the_latest_hit() -> Result<()> {
+    let signer = LegacyTransactionSigner::new(&[0x33; 32])?;
+    let members = (0..=WAYS)
+        .map(|nonce| {
+            LegacyTransactionEnvelope::decode(&signer.sign(&transaction_input(nonce as u64))?)
+        })
+        .collect::<Result<Vec<_>>>()?;
+    for choice in 0..WAYS - 1 {
+        let cache = TransactionVerificationCache::default();
+        for member in &members[..WAYS] {
+            cache.remember(0, member);
+        }
+        assert_eq!(cache.stats().retained_entries, WAYS);
+        assert_eq!(cache.stats().evictions, 0);
+        cache.remember(0, &members[0]);
+        cache.remember(choice * SET_COUNT, &members[WAYS]);
+        assert_eq!(cache.stats().evictions, 1);
+        let state = cache.state.lock().unwrap();
+        let entries = &state.sets[0].entries;
+        assert_eq!(entries[0].as_deref(), Some(&members[WAYS]));
+        assert_eq!(entries[1].as_deref(), Some(&members[0]));
+        assert!(
+            !entries
+                .iter()
+                .flatten()
+                .any(|entry| **entry == members[choice + 1])
+        );
+    }
     Ok(())
 }
