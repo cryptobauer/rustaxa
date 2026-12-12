@@ -116,7 +116,13 @@ impl Listener {
         )?;
         socket.set_reuse_address(true)?;
         socket.bind(&address.into())?;
-        socket.listen(128)?;
+        // Synchronous RPC calls can stall the Tokio workers that drive accept readiness
+        // during publication. Allow a burst of one-shot connections to wait in the kernel.
+        let backlog = match service {
+            Some(Service::Rpc) => 1024,
+            _ => 128,
+        };
+        socket.listen(backlog)?;
         let listener: std::net::TcpListener = socket.into();
         listener.set_nonblocking(true)?;
         let address = listener.local_addr()?;

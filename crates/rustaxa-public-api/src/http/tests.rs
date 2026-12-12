@@ -137,3 +137,45 @@ fn assert_request_metrics(
         assert!(scrape.lines().any(|line| line == expected), "{expected}");
     }
 }
+
+#[test]
+#[ignore = "requires a TCP listen queue of at least 512 entries and 2048 file descriptors"]
+fn rpc_accepts_a_burst_while_the_worker_waits_for_publication() {
+    use std::sync::mpsc;
+
+    let (started, waiting) = mpsc::channel();
+    let (release, resume) = mpsc::channel();
+    let resume = Mutex::new(resume);
+    let listener = Listener::bind_service(
+        "127.0.0.1:0".parse().unwrap(),
+        1,
+        Service::Rpc,
+        None,
+        move |_, _| {
+            started.send(()).unwrap();
+            resume.lock().unwrap().recv_timeout(TIMEOUT).unwrap();
+            std::future::ready(
+                Response::builder()
+                    .header(hyper::header::CONNECTION, "close")
+                    .body(Full::new(Bytes::from_static(b"Sent")))
+                    .unwrap(),
+            )
+        },
+    )
+    .unwrap();
+    let address = listener.address();
+    let mut client = connect(address);
+    client
+        .get_mut()
+        .write_all(b"POST / HTTP/1.1\r\nHost: localhost\r\nContent-Length: 0\r\n\r\n")
+        .unwrap();
+    waiting.recv_timeout(TIMEOUT).unwrap();
+    let pending = (0..512)
+        .map(|_| TcpStream::connect_timeout(&address, Duration::from_millis(200)))
+        .collect::<io::Result<Vec<_>>>();
+    release.send(()).unwrap();
+    let mut reply = String::new();
+    client.read_to_string(&mut reply).unwrap();
+    assert!(reply.ends_with("\r\n\r\nSent"));
+    assert_eq!(pending.unwrap().len(), 512);
+}
