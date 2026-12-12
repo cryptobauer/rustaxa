@@ -43,7 +43,9 @@ Select checks by impact. Combine rows when several apply.
 | Performance | Compare the same workload, hardware and topology. Report finalized throughput and resource use where applicable. |
 | Release | Follow the applicable [release qualification](docs/evm_cutover_validation.md) cases. Record revision, commands and results for long runs. |
 
-The [pre-commit hook](docs/building.md#development-checks) runs `just check`. Count that run for the same inputs. Run additional checks the hook does not cover.
+The [pre-commit hook](docs/building.md#development-checks) runs `just check` on the working tree. Count that run only for the same inputs. Run additional checks the hook does not cover.
+
+The same engineering standards, compatibility requirements and validation criteria apply whether work is performed by one agent or multiple agents.
 
 ## Rust Design Rules
 
@@ -54,9 +56,19 @@ The [pre-commit hook](docs/building.md#development-checks) runs `just check`. Co
 
 ## Commit and PR Guidelines
 
+### Commit scope and verification
+
+- Give each commit one purpose. When a task spans independent changes, decide how to split and order them before implementation.
+- Separate unrelated refactoring, formatting, dependency updates and documentation from behavior changes and from each other. Include tests and contract documentation that explain or verify the change in the same commit.
+- Keep commits small enough to review and revert independently. Split by responsibility where practical. Keep changes together when they must land together, even across crates.
+- Put prerequisites first. Each revision must build, support testing and preserve behavior outside its stated purpose so `git bisect` can isolate regressions.
+- Before each commit, inspect `git diff --cached` and exclude unrelated changes. Verify the staged revision with the applicable checks above. If other working tree changes could affect the result, run those checks on an isolated copy of the staged revision.
+
+### Commit messages, branches and pull requests
+
 - Use Conventional Commits with the form `<type>[(<scope>)][!]: <subject>`. Scope is optional. Reserve `!` for breaking changes. Mark each breaking change with `!` or a `BREAKING CHANGE:` footer.
 - Allowed types for commits, branches and PRs are `feat`, `fix`, `refactor`, `test`, `docs`, `chore`, `build`, `perf`, `style`, and `ci`. Follow narrower host restrictions where applicable.
-- Keep commit subjects imperative, lowercase-first, and without a trailing period.
+- State the purpose in an imperative, lowercase-first subject without a trailing period. Use the body to explain non-obvious motivation, constraints and trade-offs.
 - Name branches `<type>/<short-description>` with lowercase, hyphen-separated words.
 - Use `<type>: <short-description>` for PR titles, with an imperative verb, sentence case, and no final period.
 - Link related issues when possible and ensure required CI/review gates pass before merge.
