@@ -2,12 +2,9 @@
 
 use super::*;
 
-/// Rust-owned PBFT proposal-construction cursor.
-///
-/// The session chooses proposer candidates and initial anchor immediately from
-/// supplied facts. For non-null anchors it asks C++ for ordered DAG block gas
-/// facts. If gas clipping selects a closer anchor, Rust requests that order and
-/// only returns a build command after it can compute the final order hash.
+/// A non-null anchor requires an ordered list of DAG blocks and gas estimates. If gas
+/// clipping changes the anchor, the session requests the new order before it computes the
+/// order hash.
 #[derive(Debug, Clone, Eq, PartialEq)]
 pub struct PbftManagerProposalSession {
     /// Initial proposal facts.
@@ -180,7 +177,7 @@ fn pbft_manager_proposal_clip(
     included
 }
 
-/// Creates a Rust-owned PBFT proposal-construction session.
+/// Creates a PBFT proposal-construction session.
 #[must_use]
 pub fn create_pbft_manager_proposal_session(
     fact: PbftManagerProposalInitialFact,
@@ -204,7 +201,7 @@ pub fn create_pbft_manager_proposal_session(
     }
 }
 
-/// Returns the next action for a Rust-owned proposal-construction session.
+/// Returns the next action for a proposal-construction session.
 #[must_use]
 pub fn next_pbft_manager_proposal_session(
     session: &mut PbftManagerProposalSession,

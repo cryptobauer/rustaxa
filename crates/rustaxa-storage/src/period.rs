@@ -1,3 +1,5 @@
+//! Encoded period data, receipt lists and the index from PBFT block hash to period.
+
 use anyhow::Result;
 use ethereum_types::H256;
 use std::sync::Arc;
@@ -16,7 +18,6 @@ impl<D: DbReader> PeriodRepository<D> {
     }
 
     /// Returns serialized period payload bytes, or empty bytes when missing.
-    /// C++ mapping: `DbStorage::getPeriodDataRaw(PbftPeriod) const`.
     pub fn data_raw(&self, period: u64) -> Result<Vec<u8>> {
         Ok(self
             .db
@@ -26,7 +27,6 @@ impl<D: DbReader> PeriodRepository<D> {
     }
 
     /// Resolves finalized period number for a PBFT block hash.
-    /// C++ mapping: `DbStorage::getPeriodFromPbftHash(taraxa::blk_hash_t const&)`.
     pub fn by_pbft_hash(&self, pbft_hash: H256) -> Result<Option<u64>> {
         match self.db.get(Column::PbftBlockPeriod, pbft_hash.as_bytes())? {
             Some(value) => {
@@ -50,7 +50,6 @@ impl<D: DbReader> PeriodRepository<D> {
 
     /// Returns serialized final-chain receipts for a period, or empty bytes
     /// when no receipts are stored.
-    /// C++ mapping: `DbStorage::getBlockReceipts(PbftPeriod) const`.
     pub fn receipt(&self, period: u64) -> Result<Vec<u8>> {
         Ok(self
             .db
@@ -62,28 +61,12 @@ impl<D: DbReader> PeriodRepository<D> {
 
 impl<D: DbReader + DbWriter> PeriodRepository<D> {
     /// Stores serialized period payload keyed by period number.
-    /// C++ mapping: `DbStorage::savePeriodData(const PeriodData&, Batch&)`.
     pub fn write(&self, period: u64, period_data_rlp: &[u8]) -> Result<()> {
         self.db
             .put(Column::PeriodData, &period.to_le_bytes(), period_data_rlp)
     }
 
-    /// Appends serialized period payload bytes to a caller-owned storage batch.
-    ///
-    /// Inputs:
-    /// - `batch`: Rust storage write batch that owns the eventual atomic commit.
-    /// - `period`: finalized PBFT period used as the period-data key.
-    /// - `period_data_rlp`: legacy-compatible serialized `PeriodData` payload.
-    ///
-    /// Outputs:
-    /// - Appends a put in `period_data`.
-    ///
-    /// Invariants and edge behavior:
-    /// - Existing period payloads for the same period are overwritten, matching
-    ///   legacy RocksDB put semantics.
-    /// - The payload is intentionally opaque here; consensus period-data
-    ///   compatibility owns the encoded object shape until it is fully
-    ///   Rust-owned.
+    /// Stages the supplied period RLP unchanged under the little-endian period key.
     pub fn write_in_batch(
         &self,
         batch: &mut D::Batch,
@@ -99,7 +82,6 @@ impl<D: DbReader + DbWriter> PeriodRepository<D> {
     }
 
     /// Stores finalized PBFT hash-to-period index entry.
-    /// C++ mapping: `DbStorage::addPbftBlockPeriodToBatch(PbftPeriod, taraxa::blk_hash_t const&, Batch&)`.
     pub fn write_pbft_period(&self, pbft_block_hash: H256, period: u64) -> Result<()> {
         self.db.put(
             Column::PbftBlockPeriod,
@@ -108,19 +90,7 @@ impl<D: DbReader + DbWriter> PeriodRepository<D> {
         )
     }
 
-    /// Appends a finalized PBFT hash-to-period index entry to a caller-owned batch.
-    ///
-    /// Inputs:
-    /// - `batch`: Rust storage write batch that owns the eventual atomic commit.
-    /// - `pbft_block_hash`: canonical PBFT block hash used as the index key.
-    /// - `period`: finalized PBFT period encoded as little-endian `uint64_t`.
-    ///
-    /// Outputs:
-    /// - Appends a put in `pbft_block_period`.
-    ///
-    /// Invariants and edge behavior:
-    /// - Existing entries for the same hash are overwritten, matching legacy
-    ///   RocksDB put semantics.
+    /// Stages the little-endian period number under the finalized PBFT block hash.
     pub fn write_pbft_period_in_batch(
         &self,
         batch: &mut D::Batch,

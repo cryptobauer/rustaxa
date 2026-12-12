@@ -44,7 +44,6 @@ pub(super) fn report(
     );
     println!();
 
-    // Check consistency
     let mut issues = Vec::new();
     let mut ok_items = Vec::new();
 

@@ -100,7 +100,7 @@ pub struct HostLogging {
     pub profiles: Vec<HostLogProfile>,
 }
 
-/// App initializes active plugins in name order after bootstrap.
+/// Selected plugin names and options. The host controls service startup order.
 pub struct HostPlugins {
     pub active: Vec<String>,
     pub test_rpc: bool,

@@ -1,4 +1,5 @@
-//! Binds read-only consensus queries to the production application owner.
+//! Read consensus data under the production application owner.
+//! Separate queries can observe different published periods.
 
 use super::*;
 use crate::consensus_query_api::dashboard::{BalanceSide, balance_details};
@@ -23,8 +24,8 @@ impl BoundConsensusApplication {
         let committed = read_committed_identity(&self.core.storage)?;
         let published = committed.period.as_u64();
         let DetailRequest::Balance { period, address } = request else {
-            // Finalized rows at or below the captured head are immutable. Release
-            // the publication scope before reading and projecting those rows.
+            //  Use the captured head as the upper bound for published rows.
+            //  Balance reads also need a concrete state checkpoint under this guard.
             drop(action);
             return self.query.dashboard_detail(request, published);
         };

@@ -2,30 +2,24 @@
 
 use super::*;
 
-/// Native result of one planned, durably committed PBFT lifecycle transition.
-///
-/// `status` and `snapshot` describe the authoritative native commit. The
-/// Boolean fields are external executor effects that C++ may apply only when
-/// `status` is `Applied`; rejected outcomes clear every effect and preserve the
-/// pre-transition snapshot. Planning, own-vote cleanup, storage commit, and
-/// runtime publication occur under the manager serialization domain. Storage
-/// failures return an error before runtime publication.
+/// Apply the requested effects only for `Applied`. A rejected transition preserves the
+/// previous snapshot and clears the effects.
 pub struct PbftManagerLifecycleTransitionOutcome {
     /// Durable commit status; rejected outcomes publish no runtime mutation.
     pub status: PbftManagerTransitionStorageStatus,
     /// Authoritative manager snapshot after acceptance or before rejection.
     pub snapshot: PbftManagerRuntimeSnapshot,
-    /// Drop the matching live C++ cert-voted block sidecar.
+    /// Discard the matching cached cert-voted block.
     pub remove_cert_voted_sidecar: bool,
-    /// Clear live C++ broadcasted-vote sidecars.
+    /// Clear the broadcast vote cache.
     pub clear_broadcasted_vote_sidecars: bool,
     /// Reset the external current-round timer.
     pub reset_current_round_timer: bool,
     /// Reset the external second-finish polling timer.
     pub reset_second_finish_timer: bool,
-    /// Emit temporary certify-step compatibility diagnostics.
+    /// Emit diagnostics for the certify step.
     pub print_cert_step_info: bool,
-    /// Emit temporary second-finish compatibility diagnostics.
+    /// Emit diagnostics for the second finish step.
     pub print_second_finish_step_info: bool,
     /// Run the delayed executed-block external follow-up.
     pub reset_executed_block_follow_up: bool,
@@ -33,12 +27,8 @@ pub struct PbftManagerLifecycleTransitionOutcome {
     pub error_code: String,
 }
 
-/// Native lifecycle command completed by the application-owned PBFT service.
-///
-/// Each variant names one deterministic cursor transition. The enum is a
-/// native application contract rather than a manager-session or CXX carrier;
-/// callers select the command through the corresponding task-oriented
-/// [`PbftService`] method and cannot supply transition facts directly.
+/// Each command selects a transition. The service derives the transition inputs from the
+/// current state.
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
 pub enum PbftLifecycleAction {
     /// Reset period/round consensus state to a selected higher round.
@@ -95,11 +85,7 @@ pub struct PbftLifecycleActionOutcome {
     pub error_code: String,
 }
 
-/// Native result of deriving a higher PBFT round from verified votes.
-///
-/// `NoAdvance` is ordinary protocol no-progress. `AdvanceTo` preserves the
-/// exact native 2t+1 marker provenance so tests and future runtime policy can
-/// inspect the decision without materializing votes or consulting a host.
+/// An advance includes the threshold marker that justified the higher round.
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
 pub enum PbftRoundAdvanceActionOutcome {
     /// No qualifying verified-vote 2t+1 marker exists.
@@ -125,11 +111,8 @@ pub struct PbftManagerRuntimeStorageApplyOutcome {
 }
 
 impl PbftService {
-    /// Durably clears the delayed executed-block status and then publishes it.
-    ///
-    /// Storage rejection is returned as a rejected typed outcome because the
-    /// retained C++ follow-up treats it as an executor result. The previous
-    /// snapshot is preserved and no runtime state is published on failure.
+    /// Persists the executed-block reset before publishing it. A failed write preserves the
+    /// previous snapshot.
     pub fn apply_executed_block_reset(&self) -> PbftManagerRuntimeStorageApplyOutcome {
         let mut manager = self.manager_state();
         if apply_executed_block_reset_storage(manager.storage.as_ref()).is_err() {
@@ -243,14 +226,8 @@ impl PbftService {
         })
     }
 
-    /// Plans, persists, and publishes one PBFT lifecycle transition.
-    ///
-    /// Invalid transition facts return a rejected outcome without storage or
-    /// runtime mutation. Ready transitions lock the own-vote family when
-    /// required, commit all manager/status/vote writes, then publish the native
-    /// cursor and reset provenance. Operational storage errors propagate before
-    /// publication. Returned effect flags are the only remaining C++ executor
-    /// work and are populated only after a successful native commit.
+    /// Commits manager status and vote changes together before publishing the new cursor. A
+    /// rejected plan changes neither storage nor the cursor.
     pub fn execute_lifecycle_transition(
         &self,
         request: PbftManagerLifecycleTransitionRequest,
@@ -279,10 +256,8 @@ impl PbftService {
         kind: crate::pbft::manager::PbftManagerTransitionKind,
         target_round: Option<u64>,
     ) -> Result<PbftLifecycleActionOutcome> {
-        // Verified-vote state is locked before manager state, matching the
-        // sibling lock order used by period cleanup and finalization. Holding
-        // both guards makes network-step derivation, durable commit, and cursor
-        // publication one coherent native application operation.
+        // Hold both locks so the observed network step stays valid through commit and
+        // cursor publication.
         let verified_votes = self.verified_votes().lock()?;
         let mut manager = self.manager_state();
         let snapshot = manager.state.snapshot();

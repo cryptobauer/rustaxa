@@ -1,9 +1,5 @@
-//! Rust-owned PBFT threshold planning.
-//!
-//! This module owns the deterministic `2t+1` threshold calculation and the
-//! live cache used by VoteManager in Rust rewrite mode. It does not read
-//! FinalChain directly; callers supply total eligible DPoS vote counts only
-//! when Rust reports that a cache miss needs that external fact.
+//! Calculates and caches `2t+1` thresholds. A cache miss can require the caller to supply
+//! the total eligible vote count from FinalChain.
 
 use std::collections::BTreeMap;
 
@@ -28,7 +24,6 @@ pub enum PbftTwoTPlusOneThresholdStatus {
 }
 
 impl PbftTwoTPlusOneThresholdStatus {
-    /// Stable numeric status used by CXX bridge payloads.
     #[must_use]
     pub const fn as_u8(self) -> u8 {
         match self {
@@ -49,7 +44,7 @@ pub struct PbftTwoTPlusOneThresholdFact {
     pub pbft_period: u64,
     /// Vote type whose sortition family controls the threshold.
     pub vote_type: PbftVoteType,
-    /// Current PBFT chain size. Only this period is cacheable, matching legacy behavior.
+    /// Only requests for the current chain size refresh the cache.
     pub current_pbft_chain_size: u64,
     /// PBFT committee size used by soft/cert/next votes.
     pub committee_size: u64,
@@ -61,16 +56,16 @@ pub struct PbftTwoTPlusOneThresholdFact {
     pub total_dpos_votes_count: u64,
     /// True when FinalChain reported state behind the requested period.
     pub future_dpos_state: bool,
-    /// True when a non-future lookup or bridge invariant failed.
+    /// A lookup failed for a reason other than a future period, or the supplied facts are
+    /// inconsistent.
     pub unknown_error: bool,
 }
 
-/// Rust threshold plan consumed by application-root PBFT tasks.
+/// Threshold plan consumed by application-root PBFT tasks.
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
 pub struct PbftTwoTPlusOneThresholdPlan {
     /// Planning status.
     pub status: PbftTwoTPlusOneThresholdStatus,
-    /// Stable error code for bridge/log consumers.
     pub error_code: &'static str,
     /// Whether `threshold` is authoritative for this request.
     pub has_threshold: bool,
@@ -82,7 +77,7 @@ pub struct PbftTwoTPlusOneThresholdPlan {
     pub needs_total_dpos_votes: bool,
     /// Whether the threshold came from Rust's live cache.
     pub cache_hit: bool,
-    /// Whether this planning pass inserted or refreshed the Rust cache.
+    /// Whether this planning pass inserted or refreshed the cache.
     pub cached: bool,
 }
 
@@ -122,10 +117,8 @@ impl PbftTwoTPlusOneThresholdPlan {
     }
 }
 
-/// Rust-owned cache and calculator for PBFT `2t+1` thresholds.
-///
-/// The cache mirrors legacy VoteManager behavior: it stores one current-period
-/// threshold per vote type and does not cache historical or future periods.
+/// Stores one threshold per vote kind. A matching period can still use an existing entry
+/// after the chain advances.
 #[derive(Debug, Clone, Default)]
 pub struct PbftTwoTPlusOneThresholdRuntime {
     current_thresholds: BTreeMap<PbftVoteType, (u64, u64, u64)>,
@@ -138,14 +131,8 @@ impl PbftTwoTPlusOneThresholdRuntime {
         Self::default()
     }
 
-    /// Plans or computes the threshold for `fact`.
-    ///
-    /// Edge behavior:
-    /// - Cache hits return immediately without requiring a DPoS total fact.
-    /// - Cache misses return `NeedsDposTotal` unless the caller supplied the
-    ///   total eligible DPoS vote count.
-    /// - Only requests for `current_pbft_chain_size` refresh the cache.
-    /// - Invalid vote types propagate as errors from the sortition threshold rule.
+    /// Invalid vote kinds and lookup failures take precedence over a cache hit.
+    /// On a miss, supply the total eligible vote count and repeat the request.
     pub fn plan_threshold(
         &mut self,
         fact: PbftTwoTPlusOneThresholdFact,

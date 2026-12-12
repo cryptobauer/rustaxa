@@ -1,3 +1,5 @@
+//! Timing and allocation measurements for each packet benchmark trial.
+
 use std::{
     collections::BTreeMap,
     fs,

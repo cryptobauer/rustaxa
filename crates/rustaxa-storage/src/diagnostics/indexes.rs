@@ -25,7 +25,6 @@ pub(super) fn report(
         println!("    Level {lvl}: {} block(s)", blocks.len());
     }
 
-    // Check for gaps in recent levels
     println!();
     print_section("8. DAG LEVEL GAP ANALYSIS (last 100 levels)");
     let gap_start = if last_dag_level > 99 {
@@ -52,7 +51,6 @@ pub(super) fn report(
 
     println!();
     print_section("9. ANCHOR BLOCK ANALYSIS");
-    // Analyze the last finalized anchor
     if !last_anchor.is_zero() {
         println!("  Last finalized anchor:");
         analyze_dag_block(storage, last_anchor, "    ")?;
@@ -60,7 +58,6 @@ pub(super) fn report(
         println!("  Last finalized anchor: null (empty PBFT block)");
     }
 
-    // Analyze target anchors from proposed blocks for the next period
     for anchor in target_anchors {
         println!("  Target anchor (proposed for period {}):", last_period + 1);
         analyze_dag_block(storage, *anchor, "    ")?;
@@ -69,12 +66,9 @@ pub(super) fn report(
     println!();
     print_section("10. PROPOSAL PERIOD LEVEL MAP (around target period)");
     let target_period = last_period + 1;
-    // Find the DAG level that maps to target_period
-    // We'll scan a range of the proposal_period_levels_map
     println!("  Target period: {target_period}");
     println!("  Checking proposal levels near target...");
 
-    // Use the last_dag_level as a reference and scan backward
     let scan_start = if last_dag_level > 200 {
         last_dag_level - 200
     } else {

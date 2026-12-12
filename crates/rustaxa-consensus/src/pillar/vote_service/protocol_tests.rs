@@ -1,4 +1,4 @@
-//! Shared PBFT test setup and behavior checks.
+//! Signed pillar vote and storage fixtures for admission and finalization tests.
 
 mod bundle;
 mod finalization;

@@ -82,16 +82,10 @@ pub fn proof_to_hash(proof: &[u8]) -> Result<[u8; VRF_OUTPUT_BYTES]> {
     draft03::proof_to_hash(proof_array(proof)?).context("VRF proof-to-hash conversion failed")
 }
 
-/// Computes the legacy little-endian VRF threshold. Counts of zero or one
-/// use the first 16 bits of the output.
-///
-/// Inputs:
-/// - `output`: verified or compatibility-derived VRF output bytes.
-/// - `vote_count`: normalized vote count as accepted by C++
-///   `VrfSortitionBase::thresholdFromOutput`.
-///
-/// Output:
-/// - minimum 16-bit threshold over the minstd-derived sequence.
+/// Start with the first two output bytes in little-endian order. Each
+/// additional normalized vote multiplies the previous candidate by 48271
+/// with 16-bit wrapping. Return the minimum including the initial value,
+/// even when the vote count is zero.
 pub fn threshold_from_output(output: &[u8; VRF_OUTPUT_BYTES], vote_count: u16) -> u16 {
     const MINSTD_RAND_MULTIPLIER: u16 = 48271;
 

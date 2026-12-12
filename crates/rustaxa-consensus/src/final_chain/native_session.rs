@@ -1,20 +1,14 @@
-//! Ordered, unpublished execution of selected FinalChain native mutations.
+//! Stage native DPoS and slashing operations against a selected state.
 //!
-//! This module exposes consensus-owned staged sessions for DPoS reads and the
-//! selected `setCommission`, `delegate`, V1/V2 `undelegate`, and V1/V2
-//! confirmation, cancellation, reward claims and validator metadata mutations.
-//! Partial redelegation authenticates complete zero-reward snapshots; its
-//! selector uses funding/depth/value admission before fixed-word Go ABI unpack.
-//! The exact active Phalaenopsis escrow selector reuses a pure native kernel;
-//! its value transfer remains owned by the ordinary frame.
-//! Metadata updates use selector-first admission, a pinned Go ABI codec and
-//! consistent owner/info/membership rows; sparse/orphan metadata remains a gap.
-//! Sessions reuse existing decoders,
-//! gas policy and business kernels. Pending execution advances from the
-//! finalized parent; historical simulation starts from an exact finalized
-//! snapshot behind a wrapper that cannot finish rewards or publish. Transaction fees, CALL value
-//! transfer, nonces, frame rollback, receipts, and publication remain outside
-//! this boundary.
+//! Pending execution starts from the finalized parent. Historical simulation
+//! uses a finalized snapshot and cannot finish rewards or publish changes.
+//! The custody modules check the stored records required for each operation.
+//! Redelegation support depends on the reward and membership records, including
+//! the order of delegators. Check the operation-specific conditions before
+//! extending a supported case.
+//!
+//! The surrounding execution code handles transaction fees, call value,
+//! nonces, frame rollback, receipts and publication.
 
 use super::*;
 use rustaxa_types::concrete_state::{ConcreteRead, ConcreteReadError, ConcreteStorageKey};
@@ -184,8 +178,7 @@ pub struct FinalChainNativeSession<'a> {
     #[cfg(feature = "synthetic-fixtures")]
     synthetic_origins: Vec<SyntheticNativeOrigin>,
     request_id: Option<[u8; 32]>,
-    /// Immutable process-local cleanup timer issued by this FinalChain. It is
-    /// present only for execution bound to a live StateAPI epoch.
+    /// Cleanup timer captured for a session bound to a live execution epoch.
     reward_scheduler_basis: Option<reward_scheduler::FinalChainRewardSchedulerBasis>,
     pending_period: FinalChainBlockNumber,
     period_start_total_vote_count: u64,

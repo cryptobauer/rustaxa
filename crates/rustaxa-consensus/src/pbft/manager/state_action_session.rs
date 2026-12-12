@@ -2,12 +2,8 @@
 
 use super::*;
 
-/// Rust-owned cursor for ordered PBFT manager state-action effects.
-///
-/// The session wraps `PbftManagerStateActionEffectPlan` and exposes one effect
-/// at a time. The application runtime must report each effect before Rust
-/// advances, preserving state-action ordering while exact physical operations
-/// use their named host leaf ports.
+/// Only one effect can be pending. The caller must report its result before the next effect
+/// can run.
 #[derive(Debug, Clone, Eq, PartialEq)]
 pub struct PbftManagerStateActionEffectSession {
     /// Planned effects and state flags.
@@ -17,14 +13,7 @@ pub struct PbftManagerStateActionEffectSession {
     pub(super) pending: Option<PbftManagerStateActionEffect>,
 }
 
-/// Plans one PBFT manager state action as ordered effects.
-///
-/// This function is side-effect-free. It preserves the same deterministic
-/// decision table as `plan_pbft_manager_state_action`, then converts non-noop
-/// primary and secondary intents into ordered effects for a shared C++ executor
-/// loop. C++ remains responsible for resolving live block/vote sidecars,
-/// generating and placing votes, persisting compatibility state, and gossiping
-/// generated votes.
+/// Emits the primary effect before the secondary effect and omits no-op intents.
 pub fn plan_pbft_manager_state_action_effects(
     fact: PbftManagerStateActionFact,
 ) -> PbftManagerStateActionEffectPlan {
@@ -122,10 +111,7 @@ fn state_action_session_step(
     }
 }
 
-/// Creates a Rust-owned state-action effect session from compact C++ facts.
-///
-/// The session owns the ordered effect cursor. Rejected fact bundles produce a
-/// terminal session whose first `next` call returns `RejectedFact`.
+/// Starts a cursor over the ordered effects of one manager state action.
 pub fn create_pbft_manager_state_action_effect_session(
     fact: PbftManagerStateActionFact,
 ) -> PbftManagerStateActionEffectSession {
@@ -143,13 +129,8 @@ pub fn create_pbft_manager_state_action_effect_session(
     }
 }
 
-/// Returns the next state-action effect requested by Rust.
-///
-/// Edge behavior:
-/// - A no-op plan completes immediately.
-/// - Calling `next` while an effect is pending returns the same pending effect
-///   until C++ reports it.
-/// - Rejected or executor-failed sessions return terminal steps.
+/// Repeated calls return the same pending effect until the caller reports its result. A
+/// no-op plan completes immediately.
 pub fn next_pbft_manager_state_action_effect_session(
     session: &mut PbftManagerStateActionEffectSession,
 ) -> PbftManagerStateActionSessionStep {
@@ -193,11 +174,8 @@ pub fn next_pbft_manager_state_action_effect_session(
     )
 }
 
-/// Reports one C++-executed state-action effect and advances the Rust cursor.
-///
-/// Rust validates that the report matches the pending cursor and intent before
-/// accepting it. Executor rejection is terminal; successful reports advance to
-/// the next effect or complete the session.
+/// The report must match the pending cursor and intent. An executor rejection ends the
+/// session.
 pub fn report_pbft_manager_state_action_effect_session(
     session: &mut PbftManagerStateActionEffectSession,
     report: PbftManagerStateActionEffectReport,

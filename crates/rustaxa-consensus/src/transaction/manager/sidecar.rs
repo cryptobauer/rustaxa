@@ -2,7 +2,7 @@
 
 use super::*;
 
-/// One ordered sidecar payload lookup result for C++ transaction materialization.
+/// One lookup result in request order.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TransactionManagerSidecarLookup {
     /// Original caller-provided request position.
@@ -28,15 +28,8 @@ pub struct TransactionManagerSidecarRecoveryEntry {
     pub trx_rlp: Vec<u8>,
 }
 
-/// Rust-owned live transaction sidecar state for TransactionManager.
-///
-/// Execution boundary:
-/// - owns the authoritative Rust-mode transaction count loaded from/persisted to storage
-/// - owns canonical RLP payload retention for live non-finalized and recently-finalized hashes
-/// - supports hash membership and known-admission checks used by C++ plumbing
-/// - provides ordered payload lookups without exposing internal map ordering
-/// - applies finalized transitions and stale eviction deterministically
-/// - accepts non-finalized recovery payloads while skipping stale finalized rows
+/// Retains pending and recently finalized payloads and the transaction
+/// count from storage. Recovery skips pending rows with finalized locations.
 #[derive(Clone, Debug, Default)]
 pub struct TransactionManagerSidecar {
     transaction_count: u64,
@@ -77,12 +70,12 @@ impl TransactionManagerSidecar {
         }
     }
 
-    /// Returns the authoritative Rust-mode transaction count.
+    /// Returns the transaction count, including transactions outside the cache.
     pub fn transaction_count(&self) -> u64 {
         self.transaction_count
     }
 
-    /// Returns a cached opaque C++ gas-estimation result for `hash` and `proposal_period`.
+    /// Looks up an estimate for the same hash and proposal period.
     pub fn gas_estimation_cache_get(
         &self,
         hash: H256,
@@ -95,7 +88,7 @@ impl TransactionManagerSidecar {
             })
     }
 
-    /// Stores one opaque C++ gas-estimation result under `hash` and `proposal_period`.
+    /// Stores the estimate under the transaction hash and proposal period.
     pub fn gas_estimation_cache_insert(
         &mut self,
         hash: H256,
@@ -118,12 +111,12 @@ impl TransactionManagerSidecar {
         self.gas_estimation_cache.len()
     }
 
-    /// Replaces the authoritative Rust-mode transaction count after a committed storage write.
+    /// Update the count after the storage commit succeeds.
     pub fn set_transaction_count(&mut self, transaction_count: u64) {
         self.transaction_count = transaction_count;
     }
 
-    /// Returns true when a transaction should be treated as known by Rust-mode admission.
+    /// Checks whether admission should treat this transaction as known.
     ///
     /// The queue still owns wall-clock known-cache expiry and supplies `queue_known`;
     /// Rust folds that fact together with manager sidecar membership so DAG/recently

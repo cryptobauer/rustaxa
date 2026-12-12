@@ -16,13 +16,8 @@ impl PbftService {
         manager.pbft_sync_queue_drain_session = create_pbft_sync_queue_drain_session();
     }
 
-    /// Returns the next external queue-drain executor step after bootstrap.
-    ///
-    /// `None` denotes incomplete bootstrap. Queue size and period come from
-    /// manager-owned queue and chain state; cursor advancement and requested
-    /// stale cleanup occur under the same manager lock. The infallible native
-    /// cleanup step is acknowledged internally and is never exposed as a
-    /// fallible C++ executor action.
+    /// Returns `None` until bootstrap completes. The manager removes stale entries under
+    /// the same lock that protects the queue cursor.
     pub fn pbft_sync_queue_drain_next(&self) -> Option<PbftSyncQueueDrainStep> {
         if !self.readiness.is_ready() {
             return None;

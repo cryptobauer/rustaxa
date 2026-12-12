@@ -1,3 +1,5 @@
+//! Builds signed votes and encoded contract inputs for proof tests.
+
 use super::*;
 use k256::ecdsa::SigningKey;
 use k256::ecdsa::signature::hazmat::PrehashSigner;

@@ -1,11 +1,7 @@
-//! Native application ownership for the DAG, sortition, and transaction services.
+//! Coordinates DAG, sortition and transaction state over one storage handle.
 //!
-//! This module is the single supported Rust production composition for the DAG
-//! cluster. It restores all sibling services from one storage owner before
-//! publication and defines native access to the canonical
-//! DAG-then-sortition-then-transaction lock domains. Bridge code may temporarily borrow the typed guards exposed here
-//! while FFI-shaped task methods move into native owners; no guard may cross CXX
-//! or an external executor boundary.
+//! Acquire the required locks in that order. Release guards before external
+//! calls and validate the session again before applying the results.
 
 use crate::dag::service::{
     DagAddBlockPreparedTransaction, DagAddBlockSession, DagAddBlockStoredPlan,
@@ -70,10 +66,7 @@ pub struct DagTransactionServiceConfig {
 
 /// Native application root for DAG, sortition, and transaction consensus state.
 ///
-/// Every sibling receives the same `Arc<Storage>`. The root owns construction,
-/// restoration, lifetime, and cross-domain lock domains. Its lock accessors are
-/// a Rust-only application-composition boundary and never expose raw mutexes or
-/// guards through CXX.
+/// Restore all three services before publishing the root.
 ///
 /// ```compile_fail
 /// use rustaxa_consensus::pbft_execution_inputs::PbftCandidateInputs;
@@ -182,9 +175,8 @@ impl DagTransactionService {
 
     /// Locks the transaction sibling for one short-lived native task.
     ///
-    /// Coupled tasks must use [`Self::lock_dag_and_transaction`] or explicitly
-    /// acquire DAG and sortition first. The guard must not cross an external
-    /// executor, callback, thread handoff, asynchronous boundary, or CXX return.
+    /// When an operation also needs DAG or sortition state, lock it first.
+    /// Release the guard before callbacks, waits or thread handoffs.
     #[doc(hidden)]
     pub fn lock_transaction(&self) -> Result<TransactionServiceGuard<'_>> {
         self.transaction.lock()
@@ -192,9 +184,8 @@ impl DagTransactionService {
 
     /// Locks the DAG sibling for one short-lived native task.
     ///
-    /// This is the first lock in every coupled operation. The guard must not
-    /// cross an external executor, callback, sleep, thread handoff, asynchronous
-    /// boundary, or CXX return.
+    /// Acquire this lock first. Release it before callbacks, waits or thread
+    /// handoffs.
     #[doc(hidden)]
     pub(crate) fn lock_dag(&self) -> Result<DagServiceGuard<'_>> {
         self.dag.lock()

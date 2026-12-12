@@ -16,8 +16,8 @@ pub(super) fn fee_rewards_from_distribution_stats(
     Ok(rewards)
 }
 
-/// Matches StateAPI reward distribution by dropping fee rewards for validators
-/// that disappeared during the delayed consensus-eligibility window.
+/// Drops fee rewards for validators removed during the eligibility delay,
+/// as required by the historical StateAPI reward rules.
 pub(super) fn retain_existing_validator_fee_rewards(
     rewards: &mut BTreeMap<[u8; 20], DposTokenAmount>,
     snapshot: &DposSnapshot,

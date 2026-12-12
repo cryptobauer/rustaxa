@@ -3,16 +3,8 @@
 use super::*;
 
 impl PbftVerifiedVotesService {
-    /// Restores the service from durable storage in one constructor path.
-    ///
-    /// Inputs:
-    /// - `storage`: shared durable handle for verified-vote columns.
-    ///
-    /// Outputs:
-    /// - A cloneable service with restored runtime state and retained storage.
-    ///
-    /// Error behavior:
-    /// - Storage and durability validation failures are returned as `anyhow::Error`.
+    /// Restores the shared runtime and retains its storage handle. Invalid durable rows
+    /// prevent construction.
     pub fn restore(storage: Arc<Storage>) -> Result<Self> {
         let runtime = PbftVoteAdmissionRuntime::restore_from_storage(storage.as_ref())?;
         Ok(Self {
@@ -45,12 +37,7 @@ impl PbftVerifiedVotesService {
             .map_err(|_| anyhow!("PBFT_VERIFIED_VOTES_SERVICE_LOCK_POISONED"))
     }
 
-    /// Borrows the durable storage retained by this service.
-    ///
-    /// The handle is the same instance used during restoration and remains
-    /// valid for the service lifetime. It is temporarily exposed so adjacent
-    /// atomic admission, cleanup, and finalization workflows can commit before
-    /// publishing guarded memory changes.
+    /// Use the same storage handle as recovery to commit changes before updating the index.
     pub(crate) fn storage(&self) -> &Storage {
         self.storage.as_ref()
     }

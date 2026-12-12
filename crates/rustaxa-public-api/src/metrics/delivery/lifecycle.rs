@@ -1,3 +1,6 @@
+//! Track listener availability and request lifetimes. Dropping a request
+//! before completion records an unfinished request and releases its in-flight count.
+
 use std::sync::atomic::{AtomicU8, AtomicU64, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 

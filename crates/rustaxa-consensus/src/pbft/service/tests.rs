@@ -1,4 +1,4 @@
-//! Shared PBFT test setup and behavior checks.
+//! Fixtures for PBFT admission, voting, sync and finalization service tests.
 
 mod execution_guard;
 mod slashing;

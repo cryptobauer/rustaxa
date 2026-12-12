@@ -1,3 +1,6 @@
+//! Reports chain and DAG consistency from the primary store. The recovery
+//! diagnostics inspect stored inputs without running validator startup.
+
 use anyhow::{Context, Result};
 use ethereum_types::H256;
 use rlp::Rlp;
@@ -93,12 +96,10 @@ fn analyze_dag_block(storage: &Storage, hash: H256, indent: &str) -> Result<()> 
             println!("{indent}Tips: {} tips", block.tips.len());
             println!("{indent}Transactions: {}", block.transactions.len());
             println!("{indent}Timestamp: {}", format_timestamp(block.timestamp));
-            // Check pivot exists
             if !block.pivot.is_zero() {
                 let pivot_exists = storage.dag().exists(block.pivot)?;
                 println!("{indent}Pivot exists: {pivot_exists}");
             }
-            // Check proposal period for this level (using Seek semantics like C++)
             match storage.dag().proposal_period_at_level(block.level)? {
                 Some(pp) => println!(
                     "{indent}Proposal period for level {} (Seek): {pp}",
@@ -116,8 +117,7 @@ fn analyze_dag_block(storage: &Storage, hash: H256, indent: &str) -> Result<()> 
 }
 
 fn read_last_block_number(storage: &Storage) -> Result<u64> {
-    // DBMetaKeys::LAST_NUMBER = 1, stored in final_chain_meta
-    // C++ enum class is sizeof(int) = 4 bytes
+    // The legacy `LAST_NUMBER` metadata key is a four-byte discriminant.
     let key_4 = 1i32.to_le_bytes();
     if let Some(bytes) = storage.get_raw(Column::FinalChainMeta, &key_4)? {
         if bytes.len() >= 8 {
@@ -130,7 +130,6 @@ fn read_last_block_number(storage: &Storage) -> Result<u64> {
             return Ok(u32::from_le_bytes(buf) as u64);
         }
     }
-    // Fallback: try iterating for any key
     eprintln!("  [debug] final_chain_meta: key [1,0,0,0] not found, iterating column...");
     for res in storage.iter(Column::FinalChainMeta) {
         let (key, value) = res?;
@@ -196,7 +195,6 @@ fn read_period_summary(storage: &Storage, p: u64) -> Result<Option<PeriodSummary
     let (prev_hash, pivot_dag, period, timestamp) = decode_pbft_block_fields(pbft_rlp.as_raw())?;
     let dag_blocks_rlp = period_rlp.at(DAG_BLOCKS_POS)?;
     let dag_count = dag_block_count(&dag_blocks_rlp)?;
-    // Transactions at position 3
     let txn_count = if period_rlp.item_count().unwrap_or(0) > 3 {
         let txns_rlp = period_rlp.at(3)?;
         if txns_rlp.is_list() {
@@ -229,12 +227,10 @@ fn dag_block_count(bundle: &Rlp<'_>) -> Result<usize> {
 }
 
 fn format_timestamp(ts: u64) -> String {
-    // Convert epoch seconds to a readable date
     let days = ts / 86400;
     let h = (ts % 86400) / 3600;
     let m = (ts % 3600) / 60;
     let s = ts % 60;
-    // Days since 1970-01-01
     let (year, month, day) = days_to_date(days);
     format!("{year}-{month:02}-{day:02} {h:02}:{m:02}:{s:02} UTC")
 }
@@ -258,11 +254,9 @@ fn print_section(title: &str) {
     println!("--- {title} ---");
 }
 
-/// Find the last mapping level that maps to the given period.
-/// The proposal_period_levels_map stores: (anchor_level + kMaxLevelsPerPeriod) → period
-/// We scan backward through the map to find the entry for our target period.
+/// Returns the highest matching level in the recent scan. If that scan
+/// finds no positive match, searches stored map boundaries and defaults to zero.
 fn find_last_mapping_level(storage: &Storage, target_period: u64) -> Result<u64> {
-    // Scan recent levels from the DAG level index
     let last_level = storage.dag().last_level()?;
     let scan_start = last_level.saturating_sub(500);
     let mut best_level = 0u64;
@@ -276,7 +270,6 @@ fn find_last_mapping_level(storage: &Storage, target_period: u64) -> Result<u64>
     if best_level > 0 {
         return Ok(best_level);
     }
-    // Fallback: iterate the whole column
     for res in storage.iter(Column::ProposalPeriodLevelsMap) {
         let (key, value) = res?;
         if key.len() == 8 && value.len() == 8 {

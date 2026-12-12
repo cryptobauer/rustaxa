@@ -1,9 +1,7 @@
 //! Frame-level CREATE addressing and child settlement primitives.
 //!
-//! These helpers preserve the chain's arbitrary-width creator nonce outside
-//! REVM's bounded account type. They also centralize child gas, return-data and
-//! code-deposit rules used by the later iterative frame driver. This module does
-//! not execute bytecode or route production execution.
+//! The frame driver uses these helpers to preserve creator nonces wider than
+//! the REVM account nonce and to settle child gas, return data and code deposits.
 
 use revm::primitives::keccak256;
 use rlp::RlpStream;

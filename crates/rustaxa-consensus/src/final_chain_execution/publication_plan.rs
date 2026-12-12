@@ -19,10 +19,8 @@ pub struct FinalChainExternalEvmTransactionPublication {
 
 /// Rewards-stat cache mutation to publish with an external-EVM block.
 ///
-/// The external executor still distributes rewards through the C++ `StateAPI`,
-/// but rewards-stat planning already runs through the Rust rewards runtime.
-/// These fields carry only the storage cache mutation that must be committed
-/// atomically with FinalChain block visibility.
+/// Publish this change in the same batch as the block so that a restart
+/// loads the reward statistics for the visible head.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FinalChainExternalEvmRewardsStatsUpdate {
     pub current_period: FinalChainBlockNumber,
@@ -33,11 +31,8 @@ pub struct FinalChainExternalEvmRewardsStatsUpdate {
 
 /// Optional proposal-period DAG-level boundary to publish with an external-EVM block.
 ///
-/// C++ still owns temporary DAG anchor object materialization, but the derived
-/// `(anchor level + max_levels_per_period) -> finalized period` storage row
-/// belongs with the Rust FinalChain publication batch. `has_update` preserves
-/// compatibility for publication plans and pending markers that do not carry an
-/// anchor-derived mapping.
+/// The mapping assigns the finalized period to the anchor level plus
+/// `max_levels_per_period`. Plans without an anchor mapping clear `has_update`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct FinalChainProposalPeriodDagLevelUpdate {
     pub has_update: bool,
@@ -70,8 +65,7 @@ pub struct FinalChainExternalEvmPublicationPlan {
     pub executed_transactions: u64,
     pub proposal_period_dag_level_update: FinalChainProposalPeriodDagLevelUpdate,
     pub rewards_stats_update: FinalChainExternalEvmRewardsStatsUpdate,
-    /// Rust-derived consensus projection validated against the native prefix
-    /// of the concrete StateAPI receipt transcript.
+    /// DPoS snapshot checked against the native part of the execution transcript.
     pub dpos_snapshot_rlp: Vec<u8>,
     /// Full native account snapshot, or empty bytes when the concrete trie supplies accounts.
     pub account_snapshot_rlp: Vec<u8>,
@@ -94,14 +88,10 @@ impl FinalChainExternalEvmPublicationPlan {
 
 /// Result of applying an external-EVM publication plan to FinalChain storage.
 ///
-/// The report is returned only by the explicit publication API. It does not
-/// execute EVM or interact with `StateAPI`; it records whether the Rust-owned
-/// FinalChain batch applied, was already present, or was rejected before any
-/// storage mutation. Applied/already-applied reports carry the absolute
-/// execution counters persisted by Rust storage after the publication. Snapshot
-/// status fields intentionally distinguish persisted snapshots from facts that
-/// remain unavailable at the accepted external-EVM boundary; callers must not
-/// treat unavailable account snapshots as current account state.
+/// Live publication and recovery report whether the batch was applied,
+/// already present or rejected. Check `recovery_discard_required` before
+/// retrying recovery. An unavailable account snapshot says nothing about
+/// whether a particular account exists.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FinalChainExternalEvmPublicationReport {
     pub request_id: [u8; 32],
@@ -114,9 +104,7 @@ pub struct FinalChainExternalEvmPublicationReport {
     pub account_snapshot_status: u8,
     pub status: u8,
     pub error_code: String,
-    /// Startup recovery requires the executor to discard exactly the staged
-    /// StateAPI marker described by the following fields before retrying the
-    /// same Rust recovery operation. False for every other report.
+    /// Recovery must discard the exact staged marker below before retrying.
     pub recovery_discard_required: bool,
     pub recovery_request_id: [u8; 32],
     pub recovery_period: FinalChainBlockNumber,
@@ -150,8 +138,7 @@ pub struct FinalChainExternalEvmPublicationAuditReport {
 /// This materializes header bytes, receipt bytes, transaction index facts,
 /// system-transaction hash rows, a deterministic publication plan id, and
 /// absolute execution counters. Successful planning advances the session to
-/// external EVM lifecycle validation, but still does not publish storage or
-/// touch `StateAPI`.
+/// lifecycle validation without changing either store.
 pub fn final_chain_execution_session_plan_external_evm_publication(
     final_chain: &FinalChain,
     session: &mut FinalChainExecutionSession,
@@ -204,8 +191,6 @@ pub fn final_chain_execution_session_plan_external_evm_publication(
 
 /// Attaches the optional proposal-period DAG-level mapping to the session plan.
 ///
-/// The C++ boundary supplies this fact from its temporary DAG anchor sidecar,
-/// but Rust owns the publication plan identity and the eventual storage batch.
 /// This must run before the external EVM state-commit request is derived so
 /// lifecycle validation and storage publication cover the mapping row.
 pub fn final_chain_execution_session_attach_external_evm_proposal_period_dag_level(

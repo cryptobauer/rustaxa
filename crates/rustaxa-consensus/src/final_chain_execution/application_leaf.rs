@@ -19,10 +19,9 @@ pub struct FinalChainApplicationExecutionReport {
 
 /// Concrete EVM and `state_db` leaves used by native FinalChain execution.
 ///
-/// Implementations must not plan consensus work or publish FinalChain storage.
-/// Calls are ordered by [`execute_final_chain_application_task`]; failures
-/// after staged EVM execution are fail-closed because the current StateAPI has
-/// no safe in-process discard primitive.
+/// [`execute_final_chain_application_task`] controls the call order and owns
+/// publication. After a staging failure it can request a discard and reopen.
+/// An adapter that cannot confirm the discard must report an error.
 pub trait FinalChainExecutionLeaf {
     /// Loads the concrete committed descriptor without opening or mutating a
     /// staged transition. The report must echo the request identity.

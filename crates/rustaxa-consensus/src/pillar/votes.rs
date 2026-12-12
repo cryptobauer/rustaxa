@@ -1,12 +1,5 @@
-//! Deterministic pillar-vote aggregation for Rust rewrite work.
-//!
-//! This module mirrors the pure in-memory state owned by C++
-//! `pillar_chain::PillarVotes`: period initialization, per-period voter
-//! uniqueness, per-block vote-weight accumulation, threshold subset selection,
-//! and stale-period cleanup. It also exposes stateless pillar-vote inspection
-//! for native pillar admission before DPoS lookup. Application-root services
-//! compose eligibility, storage fallback, networking, persistence, and
-//! finalization around this deterministic in-memory owner.
+//! Recovers pillar vote identities, enforces one vote per voter and period, and selects
+//! votes by weight for each pillar block.
 
 mod relevance;
 pub use relevance::plan_pillar_vote_relevance;
@@ -22,19 +15,7 @@ use rustaxa_types::PillarVote;
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, btree_map::Entry};
 
-/// Inspection output for one PillarVote RLP payload.
-///
-/// Inputs:
-/// - `vote_rlp`: raw pillar-vote RLP bytes.
-/// - Outputs include the deterministic decoded vote metadata and whether the
-///   recoverable ECDSA signature is valid for the unsigned vote hash.
-///
-/// Invariants:
-/// - `vote_hash` is always computed as `sha3(encodeSolidity(true))`.
-/// - `period`, `block_hash`, and `vote_hash` always reflect decoded vote
-///   fields and canonical recomputation.
-/// - `signature_valid == false` means recovery against
-///   `sha3(encodeSolidity(false))` failed; caller can still use decoded fields.
+/// The vote hash includes the signature. Voter recovery uses the hash of the unsigned vote.
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
 pub struct PillarVoteInspection {
     /// Decoded vote period.
@@ -49,16 +30,8 @@ pub struct PillarVoteInspection {
     pub signature_valid: bool,
 }
 
-/// Inspects and verifies one PillarVote RLP payload.
-///
-/// This helper is the Rust-side replacement for callers that currently need:
-/// - RLP decoding
-/// - deterministic vote hash reconstruction
-/// - signature recovery from the recoverable signature layout used by C++.
-///
-/// Returns:
-/// - `Ok(PillarVoteInspection)` for well-formed RLP.
-/// - `Err(anyhow::Error)` when RLP decoding fails.
+/// Malformed RLP returns an error. A failed signature recovery sets `signature_valid` to
+/// false.
 pub fn inspect_pillar_vote_from_rlp(vote_rlp: &[u8]) -> Result<PillarVoteInspection> {
     let vote = PillarVote::decode_rlp(vote_rlp)
         .context("could not decode PillarVote RLP for inspection")?;
@@ -82,12 +55,8 @@ pub(super) fn inspect_pillar_vote(vote: &PillarVote) -> PillarVoteInspection {
     }
 }
 
-/// Hash-and-voter identity for a pillar vote before validator weight is known.
-///
-/// This type lets manager validation query the Rust-owned uniqueness index
-/// after Rust signature recovery but before C++ has looked up the validator's
-/// DPoS vote count. It intentionally omits signature bytes and weight so it
-/// cannot be confused with a verified aggregation input.
+/// The recovered identity permits a duplicate check before querying the validator's
+/// eligible vote count.
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
 pub struct PillarVoteIdentity {
     /// Vote period.
@@ -98,11 +67,7 @@ pub struct PillarVoteIdentity {
     pub voter: H160,
 }
 
-/// Plain input used to evaluate whether one pillar vote is relevant for local
-/// acceptance and sidecar indexing.
-///
-/// Inputs are intentionally plain scalars and domain hashes so C++ can keep its
-/// live vote sidecar ownership while delegating the relevance gate to Rust.
+/// The current anchor and schedule determine which vote periods can be relevant.
 #[derive(Debug, Clone, Eq, PartialEq)]
 pub struct PillarVoteRelevanceFact {
     pub vote_period: u64,
@@ -145,7 +110,6 @@ pub struct PillarVoteRelevancePlan {
 }
 
 impl PillarVoteRelevancePlan {
-    /// Returns the stable bridge status code for this relevance decision.
     pub fn status_code(self) -> u8 {
         self.status.as_u8()
     }
@@ -164,22 +128,7 @@ struct PeriodPillarVotes {
     threshold: u64,
 }
 
-/// Verified pillar vote metadata accepted by the Rust aggregation domain.
-///
-/// Inputs:
-/// - `vote`: typed pillar vote payload, including period, block hash, and
-///   signature bytes.
-/// - `vote_hash`: canonical signed vote hash. C++ computes this as
-///   `sha3(vote.encodeSolidity(true))`; callers may pass it explicitly so a
-///   future bridge can preserve the C++ sidecar identity without recomputing.
-/// - `voter`: signer address already recovered and validated by the caller.
-/// - `weight`: validator vote count used for weighted threshold aggregation.
-///
-/// Invariants:
-/// - `vote_hash` identifies the signed vote and must be stable for the lifetime
-///   of the entry.
-/// - `weight` is non-zero. Zero vote counts are rejected before aggregation,
-///   matching the manager-level C++ behavior.
+/// The caller must verify the signer, signed vote hash and weight before aggregation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VerifiedPillarVote {
     pub vote: PillarVote,
@@ -195,12 +144,7 @@ impl VerifiedPillarVote {
         Self::from_parts(vote, vote_hash, voter, weight)
     }
 
-    /// Builds a verified vote fact from caller-supplied identity fields.
-    ///
-    /// This constructor is intended for bridge and parity-test callers that
-    /// already have the C++ vote hash sidecar. It checks only domain-level
-    /// invariants that are local to `PillarVotes`; cryptographic validation
-    /// stays outside this module.
+    /// Trusts the caller's vote identity. The constructor does not verify the signature.
     pub fn from_parts(vote: PillarVote, vote_hash: H256, voter: H160, weight: u64) -> Result<Self> {
         ensure!(
             weight > 0,
@@ -225,17 +169,8 @@ impl VerifiedPillarVote {
     }
 }
 
-/// Result of inserting one verified pillar vote.
-///
-/// Outputs:
-/// - `accepted` is false only when the same voter already contributed a
-///   different vote hash in the period.
-/// - `duplicate` is true when the exact vote hash was already present; duplicate
-///   inserts do not increase accumulated weight.
-/// - `conflicting_vote_hash` identifies the existing vote for non-unique voter
-///   attempts.
-/// - `block_weight` is the full accumulated weight for the vote's block after
-///   the operation, or the existing block weight for rejected conflicts.
+/// An exact duplicate adds no weight. A different hash from the same voter in this period
+/// returns the conflicting hash.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PillarVoteInsertOutcome {
     pub accepted: bool,
@@ -257,13 +192,8 @@ pub struct PillarVotesLookup {
     pub votes: Vec<VerifiedPillarVote>,
 }
 
-/// Rust-owned pillar-vote registry.
-///
-/// The registry stores deterministic metadata only. It does not own C++ live
-/// vote pointers, perform signature recovery, read storage, or call FinalChain.
-/// Ordering is intentionally stable: maps are keyed by hashes/addresses and
-/// above-threshold ties are broken by vote hash, unlike C++'s unordered-map
-/// dependent equal-weight behavior.
+/// The registry uses vote hashes to break ties between equally weighted votes during
+/// threshold selection.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct PillarVotes {
     periods: BTreeMap<u64, PeriodPillarVotes>,
@@ -327,10 +257,7 @@ impl PillarVotes {
         self.periods.contains_key(&period)
     }
 
-    /// Initializes period state with its consensus threshold.
-    ///
-    /// The first call wins, matching C++ `std::map::insert` behavior. Existing
-    /// period state and threshold are not overwritten.
+    /// The first threshold for a period remains in force until cleanup.
     pub fn initialize_period_data(&mut self, period: u64, threshold: u64) -> bool {
         match self.periods.entry(period) {
             Entry::Vacant(entry) => {
@@ -483,11 +410,7 @@ impl PillarVotes {
         self.periods.get(&period).map(|period| period.threshold)
     }
 
-    /// Returns all stored verified pillar votes in deterministic order.
-    ///
-    /// Entries are ordered by period, pillar block hash, and vote hash. This is
-    /// intended for C++ shim sidecar pruning and diagnostic snapshots; it does
-    /// not expose storage, networking, or signature validation behavior.
+    /// Orders the snapshot by period, pillar block hash and vote hash.
     pub fn snapshot_votes(&self) -> Vec<VerifiedPillarVote> {
         self.periods
             .values()

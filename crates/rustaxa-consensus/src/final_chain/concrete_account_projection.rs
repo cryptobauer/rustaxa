@@ -73,10 +73,9 @@ pub(super) fn apply_concrete_account_projection(
     Ok(())
 }
 
-/// Validates the StateAPI execution result for a Rust-supported top-level
-/// envelope against the full native executor's receipt. Return bytes are tied
-/// to the sole direct precompile invocation when present; nested invocations
-/// are forbidden for a transaction whose receiver is itself a native leaf.
+/// Checks the projected result against the native receipt. For a direct
+/// precompile call, the return bytes must match the single invocation.
+/// Nested invocations are invalid for a native receiver.
 pub(super) fn validate_concrete_native_execution_result(
     effect: &crate::concrete_state_projection::FinalChainConcreteTransactionEffect,
     receipt: &NativeReceipt,
@@ -140,9 +139,8 @@ pub(super) fn validate_concrete_native_execution_result(
     Ok(())
 }
 
-/// Requires every nonce/balance mutation claimed by StateAPI for a native
-/// envelope to equal Rust's independently executed result. Code and storage
-/// roots remain concrete-leaf facts and are applied only after this check.
+/// Checks nonce and balance changes against independent native execution
+/// before applying the code and storage roots from the concrete projection.
 pub(super) fn validate_concrete_native_account_effect(
     before: &HashMap<[u8; 20], Account>,
     expected: &HashMap<[u8; 20], Account>,

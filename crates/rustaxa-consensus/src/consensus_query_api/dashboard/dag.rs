@@ -1,3 +1,6 @@
+//! Prefer the standalone DAG block. Reconstruct it from period data only
+//! when the location falls at or below the captured published head.
+
 use super::*;
 use rustaxa_types::recover_address;
 

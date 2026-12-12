@@ -1,4 +1,6 @@
-//! Bounded priority queues for packets received by authenticated session readers.
+//! Separate packet storage limits by message family so data packets cannot
+//! use control slots. The scheduler rotates among priority lanes in bounded
+//! bursts and can skip a blocked source within a lane.
 
 use std::{
     collections::VecDeque,

@@ -33,10 +33,8 @@ pub struct GenesisValidator {
     pub total_stake: Vec<u8>,
     /// Per-delegator genesis stakes for this validator.
     ///
-    /// Each tuple carries `(delegator_address, stake)` where stake is an
-    /// unsigned big-endian integer byte string. The Rust DPoS snapshot uses this
-    /// ledger to validate undelegation and redelegation ownership without
-    /// routing contract semantics back through C++.
+    /// Each pair identifies the delegator and the unsigned big-endian stake
+    /// used to check ownership during undelegation and redelegation.
     pub delegations: Vec<([u8; 20], Vec<u8>)>,
     /// Genesis-seeded user-visible validator metadata.
     pub metadata: GenesisValidatorMetadata,
@@ -229,8 +227,7 @@ pub struct FinalChainRewardsConfig {
     pub aspen_part_one_period: FinalChainBlockNumber,
     /// First period where the legacy pre-Aspen `claimAllRewards(uint32)` ABI is disabled.
     ///
-    /// A value of `u64::MAX` keeps the compatibility ABI enabled for local
-    /// rewrite tests that do not configure the hardfork boundary.
+    /// Use `u64::MAX` when the configuration omits the activation period.
     pub fix_claim_all_block_num: FinalChainBlockNumber,
     /// First period where a one-time redelegation hardfork stake correction is applied.
     ///
@@ -238,8 +235,8 @@ pub struct FinalChainRewardsConfig {
     pub fix_redelegate_block_num: FinalChainBlockNumber,
     /// First period where Aspen part-two dynamic-yield rewards are active.
     ///
-    /// Period zero activates the rule at genesis. `u64::MAX` disables it for
-    /// rewrite tests and local configurations without a hardfork boundary.
+    /// Period zero activates the rule at genesis. Use `u64::MAX` when the
+    /// configuration omits the activation period.
     pub aspen_part_two_period: FinalChainBlockNumber,
     /// Ordered redelegation stake corrections applied when
     /// `fix_redelegate_block_num` is reached.
@@ -316,10 +313,7 @@ impl Default for FinalChainRewardsConfig {
     }
 }
 
-/// Validator stake entry returned from the Rust DPoS read model.
-///
-/// The stake bytes keep the unsigned big-endian shape used by C++ `u256`
-/// conversions at the bridge boundary.
+/// Validator stake at the queried block.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct DposValidatorStake {
     /// Validator account address bytes in canonical address order.
@@ -328,10 +322,7 @@ pub struct DposValidatorStake {
     pub stake: Vec<u8>,
 }
 
-/// Eligible validator vote-count entry returned from the Rust DPoS read model.
-///
-/// Entries represent validators with nonzero eligible vote count at the queried
-/// block. Addresses are sorted by the Rust caller before crossing the bridge.
+/// Eligible vote count for one validator at the queried block.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct DposValidatorVoteCount {
     /// Validator account address bytes in canonical address order.

@@ -68,25 +68,11 @@ impl PbftManagerGuard<'_> {
         }
     }
 
-    /// Starts or resumes finalization and advances to the first external action.
-    ///
-    /// The task clears any stale executor, preserves only a storage-proven
-    /// reward-reset generation for resume, derives the native cursor, prepares
-    /// sortition under manager-before-sortition lock order, atomically applies
-    /// fresh primary storage, reports that action, and drains consecutive
-    /// manager-owned actions. Resume derives its durable tail from native
-    /// storage and never reapplies primary writes. It prepends a concrete
-    /// sortition change only when the retained preview matches its exact durable
-    /// row, then prepends reward-cursor publication only when both the accepted
-    /// plan and current storage reset generation authenticate that recovery
-    /// action. No-change sortition previews remain non-replayable.
-    ///
-    /// The returned drain contains the first DAG, transaction, vote, FinalChain,
-    /// pillar, period-advance, or network action for the C++ leaf executor.
-    /// Rejected/complete sessions and all errors clear retained executor state;
-    /// active external boundaries retain the plan and cursor. Unknown mode,
-    /// storage failures, malformed preparation, and invalid retained invariants
-    /// fail closed without publishing sortition state.
+    /// Starts a fresh commit or recovers from stored rows. A fresh commit applies the
+    /// primary batch before the manager processes subsequent actions. Recovery skips the
+    /// primary batch and replays a sortition change only if the saved preview matches its
+    /// stored row. Reward cursor recovery also requires the stored reset generation to
+    /// match.
     pub(crate) fn start_finalization_executor<V: PbftRewardVoteResetStagePort>(
         &mut self,
         dag_transaction_service: &crate::dag_transaction_service::DagTransactionService,
@@ -126,11 +112,8 @@ impl PbftManagerGuard<'_> {
         self.finish_finalization_executor(result)
     }
 
-    /// Drains native manager actions after one subsystem or leaf action.
-    ///
-    /// Active steps enter the owned drain; terminal steps are projected without
-    /// further mutation. Cleanup remains the caller's responsibility through
-    /// [`Self::finish_finalization_executor`].
+    /// Continues manager actions after a successful report. The caller must still invoke
+    /// [`Self::finish_finalization_executor`] to clean up terminal state.
     pub(crate) fn continue_finalization_executor_from_step(
         &mut self,
         step: crate::pbft::finalization::PbftFinalizationRuntimeStep,
@@ -213,12 +196,8 @@ impl PbftManagerGuard<'_> {
         Ok(next_pbft_finalization_runtime_action(session))
     }
 
-    /// Validates one typed external-leaf success against the retained plan.
-    ///
-    /// The echoed cursor must identify the current native action. The supplied
-    /// builder receives that typed action and immutable storage intent, returns
-    /// the narrow observed facts, and is never invoked for stale cursors or
-    /// terminal sessions. Validation reports through the native runtime cursor.
+    /// Calls the report builder only when the cursor identifies the pending action of an
+    /// active session.
     pub(crate) fn advance_finalization_live_mutation(
         &mut self,
         cursor: u32,
@@ -250,12 +229,8 @@ impl PbftManagerGuard<'_> {
         self.report_finalization_live_mutation(report)
     }
 
-    /// Records failure of the current external finalization leaf.
-    ///
-    /// Cursor mismatch fails closed without accepting the external status.
-    /// Otherwise the current typed action is reported failed with the supplied
-    /// stable status and error. The returned terminal step is cleaned up by the
-    /// enclosing application-service operation.
+    /// Checks the cursor before reporting a failed action. The caller cleans up the
+    /// terminal session.
     pub(crate) fn fail_finalization_external_effect(
         &mut self,
         cursor: u32,

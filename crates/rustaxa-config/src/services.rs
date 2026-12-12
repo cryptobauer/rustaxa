@@ -1,4 +1,4 @@
-//! Select built-in plugins and their public options for App initialization.
+//! Select plugins and RPC options before the validator starts its services.
 
 use crate::arguments::{assign, single_value};
 use crate::genesis::forks::Cacti;
@@ -110,8 +110,8 @@ impl ServicesArgs {
         Ok(true)
     }
 
-    /// Compute Light retention from the selected Cacti timing. App applies these
-    /// options after the production owner has captured its bootstrap settings.
+    /// The history minimum uses the configured Cacti block duration.
+    /// The validator rejects explicit local Light selection before this step.
     pub(super) fn select(
         self,
         cacti: &Cacti,

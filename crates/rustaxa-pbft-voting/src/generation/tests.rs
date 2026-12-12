@@ -1,3 +1,5 @@
+//! Checks staged and direct signing against canonical vote bytes and reference weights.
+
 use super::*;
 use crate::test_keys::{NODE_SECRET, VRF_SECRET};
 use crate::validation::{

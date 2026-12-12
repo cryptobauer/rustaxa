@@ -1,4 +1,8 @@
-//! Closed existing-chain assembly. This module grants no corrected execution authority.
+//! Bind consensus operations to the production application and its stores.
+//!
+//! Preparation borrows predecessor state for an unpublished transition.
+//! Certified publication requires separate authority from the execution owner.
+//! Restore checks the stored chain before exposing live services.
 #[cfg(feature = "production_integration_test")]
 pub(crate) mod integration_fixture;
 #[cfg(feature = "packet_pipeline_bench")]
@@ -167,7 +171,8 @@ impl ApplicationScopeSource {
     }
 }
 
-/// The core has no service getter and cannot issue a production client.
+/// Live consensus services bound to a storage owner and its current generation.
+/// Publication also requires the authority issued when the owner was restored.
 pub struct BoundConsensusApplication {
     core: ConsensusApplication,
     source: Arc<ApplicationScopeSource>,
@@ -413,7 +418,7 @@ impl ApplicationScopeSource {
     }
 }
 
-/// Immutable admission values from the selected network. They are not network approval.
+/// Local transaction gas and price limits from the selected configuration.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ProductionAdmissionPolicy {
     transaction_max_gas: rustaxa_types::FinalChainGas,
@@ -435,7 +440,7 @@ impl ProductionAdmissionPolicy {
     }
 }
 
-/// Complete production constructor identity. Historical execution bytes stay unchanged.
+/// Canonical execution configuration and admission limits with their combined digest.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ProductionConfiguration {
     canonical: Vec<u8>,

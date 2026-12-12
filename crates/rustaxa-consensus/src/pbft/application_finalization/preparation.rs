@@ -35,7 +35,7 @@ pub(crate) fn prepare_certified_dynamic_lambda(
     Ok(dynamic)
 }
 
-/// Pure plan for a fully checked owner transition, before any finalization write.
+/// Plans the writes and can reserve a pillar preparation token before the batch commits.
 pub(crate) fn plan_owner_finalization(
     pbft: &PbftService,
     request: PbftApplicationFinalizationRequest,
@@ -98,7 +98,7 @@ pub(crate) fn plan_owner_finalization(
     Ok((plan, pillar))
 }
 
-/// Prepares and drives one canonical PeriodData finalization to EVM or terminal state.
+/// Starts or resumes finalization and returns the next required action or terminal result.
 pub fn prepare_pbft_application_finalization(
     pbft: &PbftService,
     dag: &DagTransactionService,
@@ -243,6 +243,8 @@ pub fn prepare_pbft_application_finalization(
     })
 }
 
+/// Builds period data from the proposal and starts finalization. Keep the returned request
+/// for subsequent reports about this certificate.
 pub fn prepare_certified_pbft_application_finalization(
     pbft: &PbftService,
     dag: &DagTransactionService,

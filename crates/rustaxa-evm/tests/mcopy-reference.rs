@@ -2,7 +2,6 @@
 
 use rustaxa_evm::profile::{ExecutionProfile, InstructionPhase};
 
-/// Pins the cumulative phase API while preserving the legacy boolean creator.
 #[test]
 fn explicit_phase_api_is_cumulative_and_compatible() {
     let californicum = ExecutionProfile::for_phase(InstructionPhase::Californicum);

@@ -2,10 +2,8 @@
 
 use super::*;
 
-/// Appends one explicit PBFT finalization persistence stage to a Rust-owned batch.
-///
-/// This is an internal stage dispatcher for `apply_pbft_finalization_storage_writes`;
-/// external callers must use the apply API so batch ownership stays in this module.
+/// Appends one stage without committing the batch. The caller commits only after all stages
+/// succeed.
 pub(super) fn append_pbft_finalization_storage_write(
     storage: &Storage,
     batch: &mut StorageWriteBatch,
@@ -42,7 +40,7 @@ pub(super) fn append_pbft_finalization_storage_write(
     }
 }
 
-/// Applies one or more PBFT finalization persistence stages in a Rust-owned batch.
+/// Applies one or more PBFT finalization persistence stages in a batch.
 pub fn apply_pbft_finalization_storage_writes(
     storage: &Storage,
     write_set: &PbftFinalizationStorageWriteIntent,
@@ -100,19 +98,8 @@ pub fn apply_pbft_finalization_storage_writes(
     Ok(result)
 }
 
-/// Applies reward-vote reset persistence in one Rust-owned storage batch.
-///
-/// Inputs:
-/// - `storage`: native Rust storage handle.
-/// - `request`: certified-vote identity and canonical bundle RLP.
-/// - `sync`: commit sync flag passed to `rustaxa-storage`.
-///
-/// Behavior:
-/// - builds the narrow finalization write intent and reward-vote reset payload
-///   internally so compatibility callers do not expose generic stage DTOs.
-/// - validates the bundle shape and idempotency through the same Rust helper as
-///   PBFT finalization.
-/// - commits bundle replacement and extra-vote removals atomically.
+/// Validates the certificate bundle and commits its replacement and the removal of extra
+/// reward votes in one batch.
 pub fn apply_pbft_reward_votes_reset_storage(
     storage: &Storage,
     request: PbftRewardVotesResetStorageRequest,
@@ -171,7 +158,7 @@ pub(crate) fn apply_pbft_reward_votes_reset_storage_locked(
     Ok(result)
 }
 
-/// Appends primary finalized-period writes to a Rust-owned batch.
+/// Appends primary finalized-period writes to a batch.
 #[cfg(test)]
 pub fn append_pbft_finalized_period_storage_writes(
     storage: &Storage,
@@ -186,7 +173,7 @@ pub fn append_pbft_finalized_period_storage_writes(
     )
 }
 
-/// Appends dynamic-lambda persistence writes to a Rust-owned batch.
+/// Appends dynamic-lambda persistence writes to a batch.
 #[cfg(test)]
 pub fn append_pbft_finalization_dynamic_lambda_storage_writes(
     storage: &Storage,
@@ -204,7 +191,7 @@ pub fn append_pbft_finalization_dynamic_lambda_storage_writes(
     )
 }
 
-/// Appends executed-status persistence writes to a Rust-owned batch.
+/// Appends executed-status persistence writes to a batch.
 #[cfg(test)]
 pub fn append_pbft_finalization_executed_status_storage_write(
     storage: &Storage,

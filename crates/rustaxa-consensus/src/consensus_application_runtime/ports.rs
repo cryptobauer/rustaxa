@@ -21,7 +21,7 @@ pub trait ConsensusSigningPort {
     fn prove_vrf(&self, request: &ConsensusVrfRequest) -> Result<ConsensusVrfReport>;
 }
 
-/// Named physical transport leaves over canonical payload bytes.
+/// Peer transport operations on canonical payloads.
 pub trait ConsensusTransportPort {
     fn gossip_vote(&self, request: &GossipVoteRequest) -> Result<ConsensusTransportReport>;
     fn gossip_vote_bundle(
@@ -54,12 +54,12 @@ pub trait ConsensusTransportPort {
     }
 }
 
-/// Public event/WebSocket publication leaf.
+/// Deliver consensus events to the host.
 pub trait ConsensusObserverPort {
     fn observe(&self, request: &ConsensusObservationRequest) -> Result<ConsensusObservationReport>;
 }
 
-/// Concrete external-EVM leaves; sequencing and publication remain native.
+/// Local PBFT block and cert votes selected for publication in one owner generation.
 pub struct ScheduledCertificate<'a> {
     pub period: u64,
     pub round: u64,
@@ -78,7 +78,7 @@ pub struct ScheduledSyncedCertificate {
     pub(crate) owner_generation: u64,
 }
 
-/// A reached hard error in execution of the scheduled certified candidate.
+/// Execution rejected the selected local candidate before publication.
 #[derive(Debug)]
 pub struct ScheduledCertificateRejected(pub String);
 
@@ -102,7 +102,10 @@ impl std::fmt::Display for SyncedCertificateRejected {
 
 impl std::error::Error for SyncedCertificateRejected {}
 
-/// Concrete execution leaves. Production publication remains owner-bound.
+/// Execute candidates and publish certified periods for the runtime.
+///
+/// Implementations must distinguish an unavailable execution check from
+/// a successful one. Candidate validation alone cannot publish state.
 pub trait ConsensusExecutionPort {
     /// Checks a signed proposal within the owner generation that produced it.
     fn check_proposal_transactions(
@@ -113,16 +116,19 @@ pub trait ConsensusExecutionPort {
         bail!("PRODUCTION_PROPOSAL_EXECUTION_UNAVAILABLE")
     }
 
+    /// Return true after publication. A stale or unavailable selection returns
+    /// false. A deterministic execution rejection uses [`ScheduledCertificateRejected`].
     fn publish_scheduled_certificate(&self, _selection: ScheduledCertificate<'_>) -> Result<bool> {
         bail!("PRODUCTION_EXECUTION_PLAN_UNAVAILABLE: certified preparation before writes")
     }
 
+    /// Publish the selected sync queue head. Return false for stale or unavailable
+    /// work. The runner checks the queue head again before it acts on a rejection.
     fn publish_synced_certificate(&self, _selection: &ScheduledSyncedCertificate) -> Result<bool> {
         bail!("PRODUCTION_EXECUTION_PLAN_UNAVAILABLE: synced certificate")
     }
 
-    /// No transaction report can authorize certificate-dependent rewards or
-    /// primary storage. A real full transition and owner reservation are needed.
+    /// Validate the complete certified transition, including rewards.
     fn validate_certified_pbft_transition(
         &self,
         _admission: &crate::pbft_execution_guard::PbftExecutionAdmission,
@@ -135,8 +141,7 @@ pub trait ConsensusExecutionPort {
         )
     }
 
-    /// Executes the exact candidate privately before non-null vote authority.
-    /// An owner without the qualified Rust probe cannot approve a candidate.
+    /// Check the candidate before a non-null vote. The default reports unavailable.
     fn validate_pbft_execution(
         &self,
         request: &crate::pbft_execution_validation::PbftExecutionRequest,
@@ -176,10 +181,7 @@ pub trait ConsensusExecutionPort {
         bail!("CONSENSUS_FINAL_CHAIN_REWARDS_PORT_UNAVAILABLE")
     }
 
-    /// Applies the rewards boundary with an opaque application-owned native plan.
-    /// Legacy implementations retain the existing request-only operation. A
-    /// staged native adapter borrows the plan to finish its unpublished session;
-    /// the application retains all runtime and storage publication authority.
+    /// The default forwards the request without using the staged rewards plan.
     fn distribute_final_chain_rewards_with_native_plan(
         &self,
         request: &crate::FinalChainEvmRewardsRequest,
@@ -188,10 +190,7 @@ pub trait ConsensusExecutionPort {
         self.distribute_final_chain_rewards(request)
     }
 
-    /// Supplies the optional Rust invocation context after rewards preparation.
-    /// The exact request/projection binding is validated before durable intent.
-    /// Staged-native implementations must fail if context is unavailable; legacy
-    /// leaves preserve their existing projection path by returning `None`.
+    /// Return projection inputs for staged execution when available.
     fn final_chain_native_projection_context(
         &self,
         _request_id: [u8; 32],
@@ -232,13 +231,13 @@ pub trait ConsensusExecutionPort {
         bail!("CONSENSUS_FINAL_CHAIN_STATE_DISCARD_PORT_UNAVAILABLE")
     }
 
-    /// Loads the exact finalized state needed for restart pillar construction.
+    /// Read the bridge root and epoch at the requested finalized period.
     fn load_pillar_anchor_state(
         &self,
         request: &PillarAnchorStateRequest,
     ) -> Result<PillarAnchorStateReport>;
 
-    /// Estimates a batch issued by the production packing cursor. None means stale work.
+    /// Estimate gas for packing or verification. Stale packing work returns `None`.
     fn estimate_owned_dag_transaction_gas(
         &self,
         _request: OwnedDagGasRequest<'_>,

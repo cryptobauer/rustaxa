@@ -1,3 +1,5 @@
+//! PBFT restart records, signed votes, proposed blocks and reward vote selection.
+
 use anyhow::Result;
 use ethereum_types::H256;
 use std::sync::Arc;
@@ -97,13 +99,11 @@ impl<D: DbReader> PbftRepository<D> {
     }
 
     /// Returns true when a PBFT block hash has a finalized period index entry.
-    /// C++ mapping: `DbStorage::pbftBlockInDb(blk_hash_t const&)`.
     pub fn exists(&self, pbft_hash: H256) -> Result<bool> {
         self.db.exist(Column::PbftBlockPeriod, pbft_hash.as_bytes())
     }
 
     /// Reads a PBFT manager numeric field and validates fixed-width encoding.
-    /// C++ mapping: `DbStorage::getPbftMgrField(PbftMgrField)`.
     pub fn manager_field(&self, field: u8) -> Result<Option<u32>> {
         let Some(value) = self.db.get(Column::PbftMgrRoundStep, &[field])? else {
             return Ok(None);
@@ -127,7 +127,6 @@ impl<D: DbReader> PbftRepository<D> {
     }
 
     /// Reads a PBFT manager status flag.
-    /// C++ mapping: `DbStorage::getPbftMgrStatus(PbftMgrStatus)`.
     pub fn manager_status(&self, field: u8) -> Result<Option<bool>> {
         let Some(value) = self.db.get(Column::PbftMgrStatus, &[field])? else {
             return Ok(None);
@@ -141,7 +140,6 @@ impl<D: DbReader> PbftRepository<D> {
     }
 
     /// Returns serialized cert-voted block-with-round payload for the latest round.
-    /// C++ mapping: `DbStorage::getCertVotedBlockInRound() const`.
     pub fn cert_voted_block_in_round_rlp(&self) -> Result<Option<Vec<u8>>> {
         Ok(self
             .db
@@ -151,7 +149,6 @@ impl<D: DbReader> PbftRepository<D> {
     }
 
     /// Returns all cached proposed PBFT blocks as raw RLP payloads.
-    /// C++ mapping: `DbStorage::getProposedPbftBlocks()`.
     pub fn proposed_rlp(&self) -> Result<Vec<Vec<u8>>> {
         let mut result = Vec::new();
         for item in self.db.iter(Column::ProposedPbftBlocks) {
@@ -162,7 +159,6 @@ impl<D: DbReader> PbftRepository<D> {
     }
 
     /// Returns serialized PBFT head bytes associated with a head hash.
-    /// C++ mapping: `DbStorage::getPbftHead(blk_hash_t const&)`.
     pub fn head(&self, pbft_hash: H256) -> Result<Option<Vec<u8>>> {
         Ok(self
             .db
@@ -172,7 +168,6 @@ impl<D: DbReader> PbftRepository<D> {
     }
 
     /// Returns all locally stored verified votes for the latest round.
-    /// C++ mapping: `DbStorage::getOwnVerifiedVotes()`.
     pub fn own_verified_votes_rlp(&self) -> Result<Vec<Vec<u8>>> {
         let mut result = Vec::new();
         for item in self.db.iter(Column::LatestRoundOwnVotes) {
@@ -228,7 +223,6 @@ impl<D: DbReader> PbftRepository<D> {
     }
 
     /// Returns flattened votes from all stored 2t+1 vote bundles.
-    /// C++ mapping: `DbStorage::getAllTwoTPlusOneVotes()`.
     pub fn all_two_t_plus_one_votes_rlp(&self) -> Result<Vec<Vec<u8>>> {
         let mut result = Vec::new();
         for vote_type in TwoTPlusOneVotedBlockType::ALL.iter() {
@@ -253,10 +247,8 @@ impl<D: DbReader> PbftRepository<D> {
 
     /// Returns non-empty latest-round `2t+1` slots without discarding category.
     ///
-    /// Results follow stable category order. Keeping the key attached lets
-    /// consensus restoration validate each bundle's vote type and reconstruct
-    /// the authoritative voted-block mapping rather than merely flattening
-    /// votes into compatibility sidecars.
+    /// Stable category order and the stored keys let restart validation check
+    /// the vote type of each bundle before rebuilding the voted-block mapping.
     pub fn two_t_plus_one_votes_bundles(&self) -> Result<Vec<StoredTwoTPlusOneVotesBundle>> {
         let mut result = Vec::new();
         for vote_type in TwoTPlusOneVotedBlockType::ALL {
@@ -276,7 +268,6 @@ impl<D: DbReader> PbftRepository<D> {
     }
 
     /// Returns all stored extra reward votes for the latest finalized block.
-    /// C++ mapping: `DbStorage::getRewardVotes()`.
     pub fn reward_votes_rlp(&self) -> Result<Vec<Vec<u8>>> {
         let mut result = Vec::new();
         for item in self.db.iter(Column::ExtraRewardVotes) {
@@ -346,25 +337,12 @@ impl<D: DbReader> PbftRepository<D> {
 
 impl<D: DbReader + DbWriter> PbftRepository<D> {
     /// Stores one extra reward vote payload.
-    /// C++ mapping: `DbStorage::saveExtraRewardVote(const std::shared_ptr<PbftVote>&)`.
     pub fn write_extra_reward_vote(&self, vote_hash: H256, vote_rlp: &[u8]) -> Result<()> {
         self.db
             .put(Column::ExtraRewardVotes, vote_hash.as_bytes(), vote_rlp)
     }
 
-    /// Appends one extra reward vote payload to a caller-owned storage batch.
-    ///
-    /// Inputs:
-    /// - `batch`: Rust storage write batch that owns the eventual atomic commit.
-    /// - `vote_hash`: canonical PBFT vote hash used as the extra reward-vote key.
-    /// - `vote_rlp`: weighted PBFT vote bytes, matching `PbftVote::rlp(true, true)`.
-    ///
-    /// Outputs:
-    /// - Appends a put in `extra_reward_votes`.
-    ///
-    /// Invariants and edge behavior:
-    /// - Existing keys are overwritten, matching RocksDB put semantics used by
-    ///   the legacy C++ path.
+    /// Stages the weighted vote RLP under its canonical vote hash.
     pub fn write_extra_reward_vote_in_batch(
         &self,
         batch: &mut D::Batch,
@@ -380,7 +358,6 @@ impl<D: DbReader + DbWriter> PbftRepository<D> {
     }
 
     /// Stores the latest cert-voted block together with the round number.
-    /// C++ mapping: `DbStorage::saveCertVotedBlockInRound(PbftRound, const std::shared_ptr<PbftBlock>&)`.
     pub fn write_cert_voted_block_in_round(&self, round: u64, block_rlp: &[u8]) -> Result<()> {
         let mut stream = rlp::RlpStream::new_list(2);
         stream.append(&round);
@@ -392,24 +369,8 @@ impl<D: DbReader + DbWriter> PbftRepository<D> {
         )
     }
 
-    /// Appends the latest cert-voted block and its round to a caller-owned
-    /// storage batch.
-    ///
-    /// Inputs:
-    /// - `batch`: Rust storage write batch that owns the eventual atomic
-    ///   commit.
-    /// - `round`: PBFT round associated with the cert-voted block.
-    /// - `block_rlp`: Canonical PBFT block bytes matching
-    ///   `PbftBlock::rlp(true)`.
-    ///
-    /// Outputs:
-    /// - Appends a put in `cert_voted_block_in_round` at the legacy
-    ///   single-value key.
-    ///
-    /// Invariants and edge behavior:
-    /// - The stored value is the legacy two-item RLP list `[round, block]`.
-    /// - `block_rlp` is embedded as raw RLP bytes and is not decoded or
-    ///   normalized by storage.
+    /// Replaces the single cert-voted block record on commit. The RLP list
+    /// `[round, block]` embeds the supplied block RLP unchanged.
     pub fn write_cert_voted_block_in_round_in_batch(
         &self,
         batch: &mut D::Batch,
@@ -428,65 +389,30 @@ impl<D: DbReader + DbWriter> PbftRepository<D> {
     }
 
     /// Stores a proposed PBFT block payload by its hash.
-    /// C++ mapping: `DbStorage::saveProposedPbftBlock(const std::shared_ptr<PbftBlock>&)`.
     pub fn write_proposed(&self, block_hash: H256, block_rlp: &[u8]) -> Result<()> {
         self.db
             .put(Column::ProposedPbftBlocks, block_hash.as_bytes(), block_rlp)
     }
 
-    /// Appends removal of the cached cert-voted block to a caller-owned batch.
-    ///
-    /// Inputs:
-    /// - `batch`: Rust storage write batch that owns the eventual atomic commit.
-    ///
-    /// Outputs:
-    /// - Appends a delete in `cert_voted_block_in_round` at the legacy
-    ///   single-value key.
-    ///
-    /// Invariants and edge behavior:
-    /// - Missing keys are RocksDB delete no-ops, matching legacy storage
-    ///   behavior.
+    /// Stages removal of the single cert-voted block record.
     pub fn remove_cert_voted_block_in_round_in_batch(&self, batch: &mut D::Batch) -> Result<()> {
         self.db
             .batch_delete(batch, Column::CertVotedBlockInRound, &SINGLE_VALUE_KEY)
     }
 
     /// Removes one proposed PBFT block by hash.
-    /// C++ mapping: `DbStorage::removeProposedPbftBlock(const blk_hash_t&, Batch&)`.
     pub fn remove_proposed(&self, block_hash: H256) -> Result<()> {
         self.db
             .delete(Column::ProposedPbftBlocks, block_hash.as_bytes())
     }
 
-    /// Appends removal of one proposed PBFT block to a caller-owned storage batch.
-    ///
-    /// Inputs:
-    /// - `batch`: Rust storage write batch that owns the eventual atomic commit.
-    /// - `block_hash`: canonical proposed PBFT block hash used as the cache key.
-    ///
-    /// Outputs:
-    /// - Appends a delete in `proposed_pbft_blocks`.
-    ///
-    /// Invariants and edge behavior:
-    /// - Missing keys are RocksDB delete no-ops, matching legacy storage
-    ///   behavior.
+    /// Stages removal of the proposed block from the cache.
     pub fn remove_proposed_in_batch(&self, batch: &mut D::Batch, block_hash: H256) -> Result<()> {
         self.db
             .batch_delete(batch, Column::ProposedPbftBlocks, block_hash.as_bytes())
     }
 
-    /// Appends removal of one cached own verified vote to a caller-owned storage batch.
-    ///
-    /// Inputs:
-    /// - `batch`: Rust storage write batch that owns the eventual atomic commit.
-    /// - `vote_hash`: canonical PBFT vote hash used as the latest own-vote key.
-    ///
-    /// Outputs:
-    /// - Appends a delete in `latest_round_own_votes`.
-    ///
-    /// Invariants and edge behavior:
-    /// - Missing keys are treated as RocksDB delete no-ops, matching legacy
-    ///   storage behavior.
+    /// Stages removal of a local vote from the latest round.
     pub fn remove_own_verified_vote_in_batch(
         &self,
         batch: &mut D::Batch,
@@ -496,18 +422,7 @@ impl<D: DbReader + DbWriter> PbftRepository<D> {
             .batch_delete(batch, Column::LatestRoundOwnVotes, vote_hash.as_bytes())
     }
 
-    /// Appends removal of one cached extra reward vote to a caller-owned storage batch.
-    ///
-    /// Inputs:
-    /// - `batch`: Rust storage write batch that owns the eventual atomic commit.
-    /// - `vote_hash`: canonical PBFT vote hash used as the extra reward-vote key.
-    ///
-    /// Outputs:
-    /// - Appends a delete in `extra_reward_votes`.
-    ///
-    /// Invariants and edge behavior:
-    /// - Missing keys are treated as RocksDB delete no-ops, matching legacy
-    ///   storage behavior.
+    /// Stages removal of an extra reward vote by hash.
     pub fn remove_extra_reward_vote_in_batch(
         &self,
         batch: &mut D::Batch,

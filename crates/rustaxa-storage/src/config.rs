@@ -1,3 +1,5 @@
+//! RocksDB defaults and the column names and comparators required by existing stores.
+
 use anyhow::Result;
 use std::cmp::Ordering;
 use std::path::PathBuf;
@@ -20,17 +22,16 @@ pub struct Config {
 }
 
 impl Config {
-    /// Creates a new storage configuration with the specified information.
+    /// Enables creation of a missing database and missing column families.
     pub fn new(base_path: PathBuf) -> Self {
         Config {
-            // TODO: make configurable via toml.
             db_path: base_path.join("db"),
             state_path: base_path.join("state"),
             create_if_missing: true,
             create_missing_column_families: true,
             compression: rocksdb::DBCompressionType::Lz4,
-            max_total_wal_size: 1024 * 1024 * 1024, // 1GB
-            db_write_buffer_size: 2 * 1024 * 1024 * 1024, // 2GB
+            max_total_wal_size: 1024 * 1024 * 1024, // 1 GiB
+            db_write_buffer_size: 2 * 1024 * 1024 * 1024, // 2 GiB
             max_open_files: 256,
             column_families: Column::all().to_vec(),
         }
@@ -253,9 +254,8 @@ impl Column {
         rocksdb::ColumnFamilyDescriptor::new(self.name(), opts)
     }
 
-    /// Returns a comparator for uint64-based keys, matching C++ UintComparator<u64> behavior.
-    /// C++ implementation uses `memcpy` to interpret bytes, which results in Little Endian
-    /// interpretation on x64/ARM64. To match this sort order, we must decode as LE.
+    /// The persisted `taraxa.UintComparator` order treats eight-byte keys as
+    /// little-endian integers. Changing that order would invalidate existing indexes.
     fn compare_uint64_keys(a: &[u8], b: &[u8]) -> Ordering {
         // Place malformed keys before numeric keys so a damaged database
         // still has a total order when RocksDB invokes this callback.

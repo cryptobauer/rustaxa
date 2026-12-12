@@ -2,19 +2,8 @@
 
 use super::*;
 
-/// Plain pillar-vote fact used by PBFT pillar-vote bundle validation.
-///
-/// Purpose:
-/// - Carries one C++-decoded pillar vote plus external facts that Rust does not
-///   own yet, such as signature/eligibility prevalidation and DPoS vote weight.
-///
-/// Invariants:
-/// - `vote_hash`, `period`, and `block_hash` must identify the same live C++
-///   `PillarVote` object that will be inserted if the bundle is accepted.
-/// - `weight` is the C++/FinalChain-derived eligible vote count for `voter`.
-/// - `prevalidated` must be true only after C++ has accepted non-ported checks
-///   such as signature recovery and DPoS weight lookup. Local-state conflicts
-///   are enforced by this planner and by the Rust-backed insertion index.
+/// The caller supplies a recovered voter and eligible vote count for the same signed vote.
+/// Set `prevalidated` only after checking that vote.
 #[derive(Debug, Clone, Eq, PartialEq)]
 pub struct PillarVoteFact {
     pub vote_hash: H256,
@@ -25,10 +14,7 @@ pub struct PillarVoteFact {
     pub prevalidated: bool,
 }
 
-/// Stable status for a PBFT pillar-vote bundle planning pass.
-///
-/// These values are mapped to integer bridge codes and should remain stable for
-/// C++ logging/tests.
+/// Reports the first failure when a pillar vote bundle cannot be accepted.
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
 pub enum PillarVoteBundleValidationStatus {
     Valid,
@@ -43,7 +29,6 @@ pub enum PillarVoteBundleValidationStatus {
 }
 
 impl PillarVoteBundleValidationStatus {
-    /// Returns the stable CXX bridge code for this status.
     pub fn as_u8(self) -> u8 {
         match self {
             Self::Valid => 0,
@@ -59,19 +44,8 @@ impl PillarVoteBundleValidationStatus {
     }
 }
 
-/// Deterministic decision returned for one PBFT pillar-vote bundle.
-///
-/// Outputs:
-/// - `status` communicates the first deterministic rejection reason, or `Valid`.
-/// - `accepted_vote_hashes` keeps backward-compatible accepted hashes in
-///   deterministic all-vote lookup order.
-/// - `accepted_votes` contains unique accepted vote hashes and weights in
-///   deterministic all-vote lookup order when the bundle reaches threshold. C++
-///   can use these as insertion facts without re-querying DPoS.
-/// - `block_weight` is the unique accepted weight for the expected pillar block.
-/// - `selected_weight` is the minimal above-threshold prefix weight.
-/// - `first_bad_vote_hash` identifies the offending vote when a per-vote
-///   validation status fails; otherwise it is zero.
+/// A valid bundle includes the accepted hashes and their weights in deterministic lookup
+/// order.
 #[derive(Debug, Clone, Eq, PartialEq)]
 pub struct PillarVoteBundlePlan {
     pub status: PillarVoteBundleValidationStatus,
@@ -82,22 +56,14 @@ pub struct PillarVoteBundlePlan {
     pub first_bad_vote_hash: H256,
 }
 
-/// Deterministic vote-selection entry returned from bundle planning.
-///
-/// Invariants:
-/// - `vote_hash` is the canonical hash for one deterministic accepted vote.
-/// - `weight` is the non-zero weight supplied by C++/DPoS prevalidation facts.
+/// Identifies the accepted vote and its nonzero eligible vote count.
 #[derive(Debug, Clone, Eq, PartialEq)]
 pub struct PillarVoteBundleAcceptedVote {
     pub vote_hash: H256,
     pub weight: u64,
 }
 
-/// Planner for deterministic PBFT pillar-vote bundle acceptance.
-///
-/// The planner is side-effect free. It does not decode RLP, recover signatures,
-/// query FinalChain, or mutate C++ vote indexes. Those dependencies are supplied
-/// as plain facts by the C++ shim-owned caller.
+/// Evaluates the supplied identities and weights without changing the vote index.
 #[derive(Debug, Clone, Eq, PartialEq)]
 pub struct PillarVoteBundlePlanner {
     expected_period: u64,
@@ -115,15 +81,8 @@ impl PillarVoteBundlePlanner {
         }
     }
 
-    /// Evaluates a batch of plain vote facts.
-    ///
-    /// Validation behavior:
-    /// - Context mismatches reject the whole bundle with the offending hash.
-    /// - `prevalidated == false` rejects the whole bundle; C++ owns the concrete
-    ///   non-ported validation reason.
-    /// - Duplicate vote hashes are idempotent and do not recount weight.
-    /// - Same-period same-voter different-hash conflicts reject the bundle.
-    /// - Threshold accounting uses unique accepted votes only.
+    /// Counts duplicate hashes once. A mismatched context, failed prevalidation or
+    /// conflicting vote from the same voter rejects the bundle.
     pub fn plan(&self, facts: &[PillarVoteFact]) -> PillarVoteBundlePlan {
         if facts.is_empty() {
             return self.empty_plan(PillarVoteBundleValidationStatus::EmptyBundle, H256::zero());

@@ -1,7 +1,10 @@
+//! Checks a physical native storage value against its authenticated trie path.
+
 use super::*;
 
 impl ConcreteStoragePath {
-    /// Resolves a retained native row against the live trie at the same identity.
+    /// A proof of absence can resolve missing history only for the requested
+    /// identity. A membership proof requires the exact physical value.
     pub fn native_value(
         self,
         identity: ConcreteStateIdentity,

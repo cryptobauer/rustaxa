@@ -4,10 +4,7 @@ use super::*;
 
 /// Request for system transactions needed before external EVM execution.
 ///
-/// Rust emits this request when arbitrary EVM work is present. The temporary
-/// bridge owner answers by collecting bridge-contract state facts, asking Rust
-/// to plan canonical system transaction RLPs, and reporting those exact RLPs
-/// back through the session.
+/// External mode requests bridge contract observations even for empty periods.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FinalChainSystemTransactionRequest {
     pub request_id: [u8; 32],
@@ -29,9 +26,7 @@ pub struct FinalChainSystemTransactionReport {
 
 /// Bridge-contract state facts needed to plan external-EVM system transactions.
 ///
-/// C++ still owns `StateAPI` reads and the `shouldFinalizeEpoch()` dry run.
-/// Rust owns the deterministic gate and C++-compatible unsigned
-/// `finalizeEpoch()` system transaction RLP construction from those facts.
+/// The caller supplies the result of the `shouldFinalizeEpoch()` dry run.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FinalChainSystemTransactionPlanFact {
     pub request_id: [u8; 32],
@@ -47,10 +42,7 @@ pub struct FinalChainSystemTransactionPlanFact {
 
 /// Rust-planned system transaction RLPs for an external-EVM session.
 ///
-/// The returned bytes are ready to report through
-/// [`final_chain_execution_session_report_system_transactions`] and to
-/// materialize temporarily as C++ `SystemTransaction` objects for `StateAPI`
-/// execution. Rust does not read bridge state or execute EVM here.
+/// Pass the bytes unchanged to [`final_chain_execution_session_report_system_transactions`].
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FinalChainSystemTransactionPlan {
     pub request_id: [u8; 32],
@@ -60,11 +52,9 @@ pub struct FinalChainSystemTransactionPlan {
 
 /// Plans bridge-contract system transaction RLPs for external-EVM execution.
 ///
-/// The planner consumes only typed facts supplied by the C++ `StateAPI`
-/// boundary. It emits no transaction unless the period is a pillar block, the
-/// configured bridge contract exists with code, and the C++ dry-run result says
-/// the epoch should finalize. The happy path emits one unsigned legacy system
-/// transaction that calls `finalizeEpoch()` on the bridge contract.
+/// Only a pillar block period can include the unsigned `finalizeEpoch()` call.
+/// The bridge contract must have code and the dry run must request finalization.
+/// A report that assigns code to an absent contract is an error.
 pub fn plan_external_evm_system_transactions(
     fact: FinalChainSystemTransactionPlanFact,
 ) -> Result<FinalChainSystemTransactionPlan, anyhow::Error> {
@@ -201,8 +191,8 @@ pub(super) fn final_chain_execution_session_report_system_transactions_with_coun
 
 /// Exact bridge-contract facts requested by the native FinalChain task.
 ///
-/// The concrete executor fills only StateAPI-owned observations. Rust retains
-/// system-transaction policy and canonical transaction encoding.
+/// The executor supplies the contract observations. The session selects
+/// and encodes any system transaction.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FinalChainSystemTransactionFactsRequest {
     pub request_id: [u8; 32],
@@ -213,8 +203,7 @@ pub struct FinalChainSystemTransactionFactsRequest {
 }
 
 /// Validates leaf response identity before planning and binds owner-selected policy.
-/// StateAPI observations are preserved; a mismatched request or period fails before
-/// any system transaction can be selected or executed.
+/// A request or period mismatch stops planning.
 pub(super) fn bind_system_transaction_facts(
     request: &FinalChainSystemTransactionFactsRequest,
     mut facts: FinalChainSystemTransactionPlanFact,

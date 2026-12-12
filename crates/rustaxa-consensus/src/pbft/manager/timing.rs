@@ -2,23 +2,7 @@
 
 use super::*;
 
-/// Deterministic facts required to plan the PBFT manager sleep-before-next-step wait.
-///
-/// Inputs:
-/// - `next_step_time_ms`: Rust-owned next-step deadline measured from the
-///   current round start.
-/// - `round_elapsed_ms`: C++-observed elapsed wall-clock time for the current
-///   round. C++ still owns the clock and condition-variable wait while the app
-///   host remains in C++.
-/// - `step`: Current PBFT step, echoed into the plan so the compatibility shell
-///   can log the Rust-planned wait without choosing consensus behavior.
-///
-/// Invariants and edge behavior:
-/// - This planner is side-effect free and does not sleep.
-/// - If the deadline has already passed, the plan tells the executor not to
-///   sleep.
-/// - Negative elapsed time is preserved for legacy wall-clock behavior: it
-///   lengthens the computed wait instead of being clamped.
+/// The deadline and elapsed time are relative to the start of the same round.
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
 pub struct PbftManagerSleepFact {
     /// Next-step deadline in milliseconds from the current round start.
@@ -29,19 +13,12 @@ pub struct PbftManagerSleepFact {
     pub step: u64,
 }
 
-/// Rust-owned PBFT manager sleep-before-next-step plan for the C++ executor.
-///
-/// Outputs:
-/// - `accepted` is false only when the supplied facts cannot be represented as
-///   a C++ wait duration.
-/// - `should_sleep` tells C++ whether to execute the condition-variable wait.
-/// - `sleep_ms` is the wait duration when `should_sleep` is true.
-/// - `step` echoes the input step for compatibility logging.
+/// Use `sleep_ms` only for an accepted plan with `should_sleep` set.
 #[derive(Debug, Clone, Eq, PartialEq)]
 pub struct PbftManagerSleepPlan {
     /// Whether the fact bundle was accepted.
     pub accepted: bool,
-    /// Whether C++ should wait before re-entering the PBFT manager loop.
+    /// Whether to wait before starting the next tick.
     pub should_sleep: bool,
     /// Wait duration in milliseconds when `should_sleep` is true.
     pub sleep_ms: u64,
@@ -51,18 +28,8 @@ pub struct PbftManagerSleepPlan {
     pub error_code: String,
 }
 
-/// Plans the PBFT manager wait before entering the next PBFT step.
-///
-/// Purpose:
-/// - Moves the deterministic timer decision out of the PBFT manager shim while
-///   leaving OS sleep and wakeup mechanics in C++ until the app host migrates.
-///
-/// Inputs:
-/// - `fact`: deadline and elapsed-time facts for the current PBFT round.
-///
-/// Outputs:
-/// - A side-effect-free sleep plan. C++ must execute the returned wait
-///   mechanically and must not recompute the deadline comparison.
+/// A passed deadline needs no wait. Negative elapsed time increases the wait. The
+/// subtraction saturates at the signed integer limits.
 pub fn plan_pbft_manager_sleep_until_next_step(fact: PbftManagerSleepFact) -> PbftManagerSleepPlan {
     let remaining_ms = fact.next_step_time_ms.saturating_sub(fact.round_elapsed_ms);
     if remaining_ms <= 0 {
@@ -93,20 +60,8 @@ pub fn plan_pbft_manager_sleep_until_next_step(fact: PbftManagerSleepFact) -> Pb
     }
 }
 
-/// Plans the PBFT manager wait from a Rust-owned runtime snapshot.
-///
-/// Purpose:
-/// - Lets bridge callers keep timer authority with the Rust runtime: C++ only
-///   supplies the elapsed wall-clock fact and executes the returned wait.
-///
-/// Inputs:
-/// - `snapshot`: current Rust-owned PBFT manager runtime cursor and deadline.
-/// - `round_elapsed_ms`: C++-observed elapsed milliseconds for the current
-///   round.
-///
-/// Outputs:
-/// - A side-effect-free sleep plan. Rejected snapshots or unrepresentable
-///   deadlines return `accepted = false` with a stable error code.
+/// Rejects a snapshot that is not ready or whose deadline exceeds the signed millisecond
+/// range.
 pub fn plan_pbft_manager_runtime_sleep_until_next_step(
     snapshot: &PbftManagerRuntimeSnapshot,
     round_elapsed_ms: i64,

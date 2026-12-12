@@ -1,9 +1,8 @@
-//! Native blocking lifecycle and host-leaf boundary for PBFT consensus.
+//! Schedule PBFT and DAG work and check reports from the host.
 //!
-//! This module owns restart generations, effect identities, daemon scheduling,
-//! and validation of host reports. Host ports expose only OS process mechanics,
-//! key custody, physical transport, and concrete external-EVM execution. They
-//! never receive a manager action or mutable consensus object.
+//! The runtime identifies each effect by generation and sequence. Host ports
+//! supply timing, signing, transport, execution and event delivery. Production
+//! publication goes through the execution owner.
 
 mod callbacks;
 mod dag_proposer;
@@ -336,7 +335,7 @@ impl ConsensusApplicationRuntime {
         )
     }
 
-    /// Constructs the complete runtime including key-custody-free DAG schedulers.
+    /// Use zero for the bridge address and maximum levels per period.
     pub fn new_with_proposers(
         signing_identities: Vec<SigningIdentity>,
         polling_interval_ms: u64,
@@ -353,7 +352,9 @@ impl ConsensusApplicationRuntime {
         )
     }
 
-    /// Constructs the production runtime with exact FinalChain execution policy.
+    /// Require a positive polling interval and wallet indices starting at zero
+    /// without gaps. Each proposer must match the address and VRF key at the
+    /// same index in the signing identities.
     pub fn new_with_proposers_and_execution(
         signing_identities: Vec<SigningIdentity>,
         polling_interval_ms: u64,
@@ -400,8 +401,7 @@ impl ConsensusApplicationRuntime {
         })
     }
 
-    /// Issues an identity for an operation-shaped leaf executed outside the
-    /// blocking daemon loop.
+    /// Identify a request outside the blocking consensus loop.
     ///
     /// Generation zero is reserved for these calls and is never issued by a
     /// daemon run. The independent monotonic sequence prevents a concurrent RPC
@@ -503,13 +503,8 @@ impl ConsensusApplicationRuntime {
         Ok(())
     }
 
-    /// Runs the native daemon on the calling thread until stop or failure.
-    ///
-    /// The loop consumes the existing native manager tick session. Timing,
-    /// round advancement, lifecycle transitions, and vote-broadcast selection,
-    /// acknowledgement, and counter publication are native. Remaining state
-    /// action and finalization variants are listed explicitly and fail closed
-    /// until their composed service operations are available.
+    /// Run the historical application on this thread. A production application
+    /// must enter the runner through its bound execution owner.
     pub fn run<P, S, T, E, O>(
         &self,
         services: ConsensusRuntimeServices<'_>,

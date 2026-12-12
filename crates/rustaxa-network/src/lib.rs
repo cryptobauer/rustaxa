@@ -1,8 +1,6 @@
-//! Network ingress for Rustaxa.
-//!
-//! The crate provides packet metadata, peer/session tracking, bounded ingress
-//! queueing, and event types used while the Rust network rewrite is wired into
-//! the existing node.
+//! Signed UDP discovery, authenticated RLPx sessions and tarcap transport.
+//! The socket host schedules owned packets and writes responses. The caller
+//! checks the session before dispatch and handles consensus admission.
 
 #![warn(missing_docs)]
 

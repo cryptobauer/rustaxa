@@ -3,11 +3,7 @@
 use super::*;
 
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
-/// Outcome of planning or building an optimized verified-vote bundle.
-///
-/// Every variant is deterministic protocol state, not an infrastructure
-/// failure. The bridge projects variants to the stable legacy numeric and
-/// error-code pair; lock, storage, and invariant failures remain `Err`.
+/// Describes a bundle decision. Storage, lock and invariant failures propagate as errors.
 pub enum VerifiedVoteOptimizedBundleStatus {
     /// A plan or encoded bundle is available.
     Ready = 0,
@@ -15,7 +11,7 @@ pub enum VerifiedVoteOptimizedBundleStatus {
     NotFound = 1,
     /// The caller requested no vote hashes.
     EmptyRequest = 2,
-    /// Reserved bridge projection for an invalid raw compatibility kind.
+    /// An invalid raw vote kind cannot select a bundle.
     UnsupportedKind = 3,
     /// Requested block coordinates differ from the retained mapping.
     MappingMismatch = 4,
@@ -32,12 +28,10 @@ pub enum VerifiedVoteOptimizedBundleStatus {
 }
 
 impl VerifiedVoteOptimizedBundleStatus {
-    /// Returns the stable CXX numeric projection.
     pub const fn as_u8(self) -> u8 {
         self as u8
     }
 
-    /// Returns the stable CXX diagnostic projection.
     pub const fn legacy_error_code(self) -> &'static str {
         match self {
             Self::Ready => "PBFT_OPTIMIZED_VOTE_BUNDLE_READY",
@@ -218,7 +212,7 @@ pub struct PbftVerifiedVoteProgressBundle {
 /// Native direct persistence request for PBFT vote-progress effects.
 ///
 /// Either field may be absent. When present, both writes commit through the
-/// existing Rust storage transaction while the verified-vote runtime lock
+/// Existing storage transaction while the verified-vote runtime lock
 /// serializes the operation with admission persistence.
 #[derive(Debug, Clone, Eq, PartialEq, Default)]
 pub struct PbftVerifiedVoteProgressPersistenceWrite {

@@ -1,3 +1,5 @@
+//! Collects publication phase timings for reporting after the exclusive scope ends.
+
 use rustaxa_types::validator_signals::rpc::{
     PUBLICATION_ACTIVE, PUBLICATION_PHASE, PublicationPhase, thread_cpu_ns,
 };

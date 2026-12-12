@@ -2,11 +2,7 @@
 
 use super::*;
 
-/// Facts required to plan one `DagManager::addDagBlock` execution.
-///
-/// C++ still sources live graph/reference facts while the add-block executor is migrating. Rust owns the protocol
-/// decision over those facts and returns explicit side-effect flags so the shim executes storage, graph, legacy mirror,
-/// event, and gossip effects in a typed order.
+/// Graph and storage observations for one DAG block.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DagAddBlockEffectInput {
     pub save: bool,
@@ -18,10 +14,7 @@ pub struct DagAddBlockEffectInput {
     pub missing_references: Vec<H256>,
 }
 
-/// Typed side-effect plan for `DagManager::addDagBlock`.
-///
-/// `accepted` mirrors the public C++ return status. When `accepted` is true, C++ executes only the effect flags set by
-/// Rust. Duplicate blocks are accepted with no effects, matching the legacy idempotent save path.
+/// Effects of block admission. A duplicate save succeeds without effects.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DagAddBlockEffectPlan {
     pub accepted: bool,
@@ -36,11 +29,7 @@ pub struct DagAddBlockEffectPlan {
     pub missing_references: Vec<H256>,
 }
 
-/// Inputs for deterministic gas checks in `DagManager::verifyBlock`.
-///
-/// C++ still owns live transaction lookup and EVM-backed transaction gas
-/// estimation. Rust owns the deterministic decision over the resulting counts,
-/// weights, DAG/PBFT gas limits, and tip gas metadata.
+/// Transaction and tip gas estimates for the DAG and PBFT gas checks.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DagVerifyGasInput {
     pub block_gas_estimation: u64,
@@ -50,22 +39,14 @@ pub struct DagVerifyGasInput {
     pub tip_gas_estimations: Vec<DagTipGas>,
 }
 
-/// Decision returned by deterministic gas verification.
-///
-/// `continue_validation == true` means gas checks passed. When false,
-/// `reject_code` is a legacy-compatible
-/// `DagManager::VerifyBlockReturnType` value.
+/// A nonzero rejection code identifies the first gas check that failed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DagVerifyGas {
     pub continue_validation: bool,
     pub reject_code: u32,
 }
 
-/// Inputs for preparing VDF verification in `DagManager::verifyBlock`.
-///
-/// C++ still owns live VRF-key lookup and DPoS vote-count/max-vote reads. Rust
-/// owns the deterministic decision for missing VRF keys and carries the
-/// supplied VDF vote counts to the remaining C++ VDF verifier.
+/// Key availability and eligible vote counts for VDF verification.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DagVerifyVdfPrepareInput {
     pub vrf_key_found: bool,
@@ -73,12 +54,7 @@ pub struct DagVerifyVdfPrepareInput {
     pub vdf_max_vote_count: u64,
 }
 
-/// VDF verification preparation result.
-///
-/// When `continue_validation` is true, C++ must use `vote_count` and
-/// `max_vote_count` for the C++ VDF verifier. When false, `reject_code` is a
-/// legacy-compatible `VerifyBlockReturnType` value and `reason_code` explains
-/// the Rust decision for tests and diagnostics.
+/// Use the returned vote counts only when `continue_validation` is true.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DagVerifyVdfPrepare {
     pub continue_validation: bool,
@@ -88,12 +64,7 @@ pub struct DagVerifyVdfPrepare {
     pub max_vote_count: u64,
 }
 
-/// Inputs for deterministic authorization decisions in
-/// `DagManager::verifyBlock`.
-///
-/// C++ still performs live VDF verification and DPoS state access. Rust owns
-/// the ordering that maps those outcomes to legacy `VerifyBlockReturnType`
-/// values. Missing VRF-key handling belongs to `prepare_dag_verify_vdf`.
+/// VDF and DPoS results after the VRF key check.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DagVerifyAuthorizationInput {
     pub vdf_valid: bool,
@@ -101,10 +72,7 @@ pub struct DagVerifyAuthorizationInput {
     pub dpos_eligible: bool,
 }
 
-/// Decision returned by deterministic DAG block authorization verification.
-///
-/// `reason_code` is not a public C++ API value. It exists so bridge and Rust
-/// tests can distinguish why one legacy reject code was selected.
+/// The reason distinguishes causes that share a rejection code.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DagVerifyAuthorization {
     pub continue_validation: bool,
@@ -112,7 +80,7 @@ pub struct DagVerifyAuthorization {
     pub reason_code: u32,
 }
 
-/// Staged VDF and DPoS fact envelope for `DagManager::verifyBlock`.
+/// Staged VDF and DPoS results for one DAG block.
 ///
 /// Inputs:
 /// - `vrf_key_found`: whether the sender has a VRF key for the proposal period.
@@ -121,11 +89,8 @@ pub struct DagVerifyAuthorization {
 /// - `vdf_status`: one of the `DAG_VERIFY_VDF_STATUS_*` constants.
 /// - `dpos_status`: one of the `DAG_VERIFY_DPOS_STATUS_*` constants.
 ///
-/// This type is deliberately fact-only and supports staged collection. A
-/// `*_NOT_CHECKED` status means that dependency has not produced a fact yet,
-/// not that it succeeded. Application-owned leaf ports perform physical
-/// VRF/VDF or concrete-state lookups, while Rust owns fact correlation and the
-/// deterministic reject ordering.
+/// A `*_NOT_CHECKED` status leaves a check pending. A decision to continue
+/// can therefore require another stage of verification.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DagVerifyVdfDposFacts {
     pub vrf_key_found: bool,
@@ -137,10 +102,8 @@ pub struct DagVerifyVdfDposFacts {
 
 /// DPoS and VRF facts collected for DAG VDF authorization.
 ///
-/// Inputs are collected from FinalChain state for one `(proposal_period,
-/// sender)` pair. The optional `vrf_key` is retained by the Rust DAG cursor
-/// after authorization and consumed only by cursor-bound Rust VDF verification;
-/// it is not returned through CXX.
+/// FinalChain supplies the key and counts for the same proposal period and
+/// sender. The verification session retains the key for the VDF check.
 ///
 /// Output invariants:
 /// - `vrf_key_found` is true exactly when `vrf_key` contains a key.
@@ -176,7 +139,7 @@ pub struct DagVerifyVdfDposDecision {
     pub max_vote_count: u64,
 }
 
-/// Prepares deterministic VDF inputs for `DagManager::verifyBlock`.
+/// Prepares the VDF inputs for DAG block verification.
 ///
 /// Missing VRF key is a consensus reject. On success, this returns the vote
 /// count and max-vote count supplied by the current DPoS data source.
@@ -200,12 +163,9 @@ pub fn prepare_dag_verify_vdf(input: DagVerifyVdfPrepareInput) -> DagVerifyVdfPr
     }
 }
 
-/// Runs deterministic gas checks for `DagManager::verifyBlock`.
-///
-/// This must be called after transaction availability, VDF, and DPOS checks to
-/// preserve legacy `verifyBlock` return ordering. Tip count is derived from the
-/// provided tip metadata so callers cannot accidentally bypass missing-tip or
-/// aggregate-gas checks by passing inconsistent counts.
+/// Run after transaction availability, VDF and DPoS checks to preserve error
+/// order. Supply one entry per tip, including missing tips. The entry count
+/// determines whether the aggregate PBFT gas check runs.
 pub fn validate_dag_verify_gas(input: DagVerifyGasInput) -> DagVerifyGas {
     let reject_code = if input.block_gas_estimation > input.dag_gas_limit {
         Some(DAG_VERIFY_REJECT_BLOCK_TOO_BIG)
@@ -237,11 +197,8 @@ pub fn validate_dag_verify_gas(input: DagVerifyGasInput) -> DagVerifyGas {
     }
 }
 
-/// Plans add-block side effects from explicit graph/storage facts.
-///
-/// This function performs no storage writes, graph mutation, logging, event emission, or network gossip. It centralizes
-/// the add-block branch decisions so the C++ shim becomes an executor for Rust-returned effects while live graph and
-/// network ownership are still outside the current migration boundary.
+/// For a save, check for a duplicate before expiry and missing references.
+/// When `save` is false, request only a graph update.
 pub fn plan_dag_add_block_effects(input: DagAddBlockEffectInput) -> DagAddBlockEffectPlan {
     if input.save && input.block_exists {
         return DagAddBlockEffectPlan {
@@ -302,12 +259,8 @@ pub fn plan_dag_add_block_effects(input: DagAddBlockEffectInput) -> DagAddBlockE
     }
 }
 
-/// Runs deterministic authorization checks for `DagManager::verifyBlock`.
-///
-/// This must be called after transaction availability and before gas checks to
-/// preserve legacy return ordering. Invalid VDF proof maps to
-/// `FailedVdfVerification`; DPoS state unavailability maps to `FutureBlock`;
-/// ineligible validators map to `NotEligible`.
+/// Check authorization after transaction availability and before gas.
+/// An invalid VDF takes precedence over missing DPoS state or ineligibility.
 pub fn validate_dag_verify_authorization(
     input: DagVerifyAuthorizationInput,
 ) -> DagVerifyAuthorization {
@@ -337,11 +290,8 @@ pub fn validate_dag_verify_authorization(
     }
 }
 
-/// Runs the staged deterministic VDF and DPoS authorization decision.
-///
-/// The input contains facts gathered by the current runtime boundary. This
-/// function centralizes consensus reject ordering so shims do not encode that
-/// policy while VDF, FinalChain, and DPoS data access are still migrating.
+/// Check the VRF key before the proof and the proof before eligibility.
+/// Unchecked stages can still produce a decision to continue.
 pub fn decide_dag_verify_vdf_dpos_authorization(
     facts: DagVerifyVdfDposFacts,
 ) -> DagVerifyVdfDposDecision {

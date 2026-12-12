@@ -1,3 +1,5 @@
+//! Runs packet workloads through the production scheduler and records trial results.
+
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::{Arc, atomic::AtomicU64},

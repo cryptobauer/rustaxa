@@ -1,16 +1,5 @@
-//! PBFT vote pipeline runtime session.
-//!
-//! This module owns the staged protocol order for one VoteManager-local PBFT
-//! vote event. It composes the existing side-effect-free vote-progress planner
-//! around the one state mutation that still lives at the boundary: inserting
-//! into the Rust-backed verified-vote index while C++ retains live `PbftVote`
-//! sidecars.
-//!
-//! The session does not validate signatures, read FinalChain, write storage,
-//! submit slashing proofs, or send network messages. Callers supply compact
-//! vote facts and scalar context, execute the requested verified-vote mutation,
-//! then report the mutation outcome back to the session. This keeps the future
-//! pipeline shape explicit while preserving the current C++ executor boundary.
+//! Orders the checks and reports for a single PBFT vote. The caller inserts the vote into
+//! the verified index only when requested and reports that outcome once.
 
 use crate::pbft_vote_progress::{
     PbftVoteProgressContext, PbftVoteProgressFact, PbftVoteProgressPlan, PbftVoteProgressStatus,
@@ -32,7 +21,6 @@ pub enum PbftVotePipelineStatus {
 }
 
 impl PbftVotePipelineStatus {
-    /// Stable numeric status used by bridge payloads.
     #[must_use]
     pub const fn as_u8(self) -> u8 {
         match self {
@@ -64,15 +52,7 @@ pub struct PbftVotePipelineSession {
 }
 
 impl PbftVotePipelineSession {
-    /// Creates a new PBFT vote pipeline session.
-    ///
-    /// Inputs:
-    /// - `fact`: compact vote identity, weight, ingress, and stale-reward facts.
-    /// - `context`: scalar current-period, threshold, sidecar, and slashing settings.
-    ///
-    /// Invariants:
-    /// - The session owns these facts for the whole vote event, so the
-    ///   post-insert report cannot be planned against a different context.
+    /// Retains the same vote and context for both sides of the insertion.
     #[must_use]
     pub fn new(fact: PbftVoteProgressFact, context: PbftVoteProgressContext) -> Self {
         Self {
@@ -100,16 +80,8 @@ impl PbftVotePipelineSession {
         &self.context
     }
 
-    /// Produces the pre-insert plan for this vote event.
-    ///
-    /// Outputs:
-    /// - `AwaitingVerifiedVoteInsert` when the caller must execute exactly one
-    ///   verified-vote insertion mutation and then report the outcome.
-    /// - `Complete` for terminal reject/known plans that need no insertion.
-    ///
-    /// Edge behavior:
-    /// - Calling this method after the session has advanced returns
-    ///   `InvalidStage` without mutating the session further.
+    /// Only `AwaitingVerifiedVoteInsert` requires a mutation. A repeated precheck returns
+    /// `InvalidStage` without advancing the session.
     pub fn precheck(&mut self) -> PbftVotePipelineStep {
         if self.stage != PbftVotePipelineStatus::Ready {
             return invalid_stage_step();
@@ -131,15 +103,8 @@ impl PbftVotePipelineSession {
         }
     }
 
-    /// Reports the verified-vote insertion outcome and returns the terminal plan.
-    ///
-    /// Inputs:
-    /// - `add_vote_outcome`: authoritative mutation report from the Rust-backed
-    ///   verified-vote index.
-    ///
-    /// Edge behavior:
-    /// - Reports are accepted only after `precheck` requested insertion.
-    /// - The session becomes complete after accepting one report.
+    /// Accepts one insertion report after a precheck requested it. Success completes the
+    /// session.
     pub fn report_verified_vote_add(
         &mut self,
         add_vote_outcome: AddVerifiedVoteOutcome,

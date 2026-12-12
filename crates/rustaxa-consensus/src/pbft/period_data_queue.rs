@@ -1,10 +1,5 @@
-//! Period-data sync queue metadata for PBFT rewrite mode.
-//!
-//! This module models the deterministic queue contract used while syncing PBFT
-//! period data from peers. It owns canonical encoded period payloads, fixed peer
-//! identities, compact validation facts, effective processable size, and
-//! pop/cleanup decisions. C++ materializes legacy objects only after pop while
-//! the remaining execution boundary is migrated.
+//! Queues consecutive periods from peers. The next period supplies cert votes for its
+//! predecessor. The last entry needs a separate certificate before it can be processed.
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use ethereum_types::H256;
@@ -35,39 +30,9 @@ pub(crate) use period_payload::{
 pub(crate) use sync_packet::{DecodedPbftSyncPacketPrecheck, decode_pbft_sync_packet_precheck};
 use transaction_payload::{decode_dag_transaction_hashes, decode_period_transactions};
 
-/// Metadata for one queued period-data payload.
-///
-/// Inputs/outputs:
-/// - `period_data_rlp`: canonical period-data RLP bytes for this entry.
-/// - `source_peer_id`: 64-byte canonical peer id that provided this payload.
-/// - `sync_generation`: sync generation that supplied this payload, or zero
-///   if the caller does not track a generation.
-/// - `period`: PBFT period carried by that payload.
-/// - `block_hash`: PBFT block hash carried by that payload.
-/// - `prev_block_hash`: previous PBFT block hash carried by that payload.
-/// - `pivot_hash`: pivot DAG block hash carried by that payload.
-/// - `final_chain_hash`: final-chain hash carried by that payload's PBFT
-///   block.
-/// - `reward_vote_hashes`: reward-vote hashes referenced by that payload's
-///   PBFT block.
-/// - `pillar_vote_rlps`: canonical pillar-vote RLP payloads carried by the
-///   synced period-data payload for Rust sync validation.
-/// - `transaction_rlps`: canonical transaction payloads carried by the synced
-///   period-data payload for finalization materialization.
-/// - `previous_cert_vote_rlps`: canonical PBFT cert-vote payloads carried by
-///   the synced period-data payload for the previous block.
-/// - transaction hash lists: compact sync validation facts carried by the
-///   payload.
-/// - previous-cert-vote flags: compact vote sidecar facts used by sync
-///   admission planning.
-/// - `pillar_votes_present`: compact pillar sidecar presence used by sync
-///   admission planning.
-/// - extra-data flags: compact PBFT block extra-data facts used by sync
-///   admission planning.
-///
-/// Invariants:
-/// - entries are stored in insertion order and accepted only by PBFT sync
-///   period rules.
+/// The entry keeps the original peer, period bytes and decoded identities together.
+/// Generation zero means the caller does not track sync requests. The embedded cert votes
+/// refer to the preceding PBFT block.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PeriodDataQueueEntryRef {
     pub period_data_rlp: Vec<u8>,
@@ -92,19 +57,8 @@ pub struct PeriodDataQueueEntryRef {
     pub extra_data_pillar_block_hash_present: bool,
 }
 
-/// Compact transaction identity retained for synced period-data transactions.
-///
-/// Inputs/outputs:
-/// - `input_index`: original transaction-list index in the period data payload.
-/// - `hash`: canonical transaction hash.
-/// - `transaction_nonce`: declared transaction nonce as a 32-byte big-endian
-///   U256 for CXX compatibility.
-/// - `sender`: recovered transaction sender.
-///
-/// Invariants:
-/// - Identities are ordered exactly like the period-data transaction list.
-/// - Sender recovery and hash validation happen before this fact enters the
-///   queue; malformed payloads must be rejected by the bridge/shim caller.
+/// Retains the transaction's original list position, recovered sender and canonical hash.
+/// The nonce is a 32-byte big-endian integer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PeriodDataQueueTransactionIdentity {
     pub input_index: u64,
@@ -113,13 +67,8 @@ pub struct PeriodDataQueueTransactionIdentity {
     pub sender: [u8; 20],
 }
 
-/// Complete native request for admitting one synced period-data payload.
-///
-/// `entry` carries the durable-domain payload facts, `max_pbft_size` is the
-/// current PBFT-chain size used by admission arithmetic, and
-/// `current_block_cert_vote_rlps` supplies the final-entry certificate source.
-/// The request is consumed exactly once; rejected admission does not mutate
-/// queue state, while arithmetic overflow is returned as an error.
+/// Supply the current chain height for sequence checks. Any separate cert votes belong to
+/// the new entry itself.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PeriodDataQueuePushRequest {
     pub entry: PeriodDataQueueEntryRef,
@@ -127,11 +76,8 @@ pub struct PeriodDataQueuePushRequest {
     pub current_block_cert_vote_rlps: Vec<Vec<u8>>,
 }
 
-/// Coherent read-only view of Rust-owned period-data queue state.
-///
-/// The caller supplies the remaining PBFT-chain compatibility facts. The
-/// snapshot derives all queue fields under the manager serialization lock and
-/// never exposes the queue itself.
+/// The effective size can be zero while the queue still contains an entry that lacks cert
+/// votes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PeriodDataQueueSnapshot {
     pub period: u64,
@@ -141,15 +87,8 @@ pub struct PeriodDataQueueSnapshot {
     pub empty: bool,
 }
 
-/// Result of attempting to enqueue one period-data payload.
-///
-/// Inputs/outputs:
-/// - `accepted`: true when the entry was appended to Rust queue metadata.
-/// - `clear_existing`: true when Rust dropped old entries before adding the
-///   accepted entry because the PBFT chain moved beyond queued state.
-/// - period fields expose the legacy admission calculation for diagnostics and
-///   bridge tests.
-/// - `effective_size`: processable queue size after the operation.
+/// `clear_existing` indicates that chain progress displaced older entries. The effective
+/// size counts processable entries after the push.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PeriodDataQueuePushOutcome {
     pub accepted: bool,
@@ -160,42 +99,9 @@ pub struct PeriodDataQueuePushOutcome {
     pub effective_size: usize,
 }
 
-/// Plan returned after popping queue metadata.
-///
-/// Inputs/outputs:
-/// - `period_data_rlp`: canonical period-data bytes returned for temporary C++
-///   executor materialization after Rust pops the entry.
-/// - `source_peer_id`: 64-byte canonical peer id that supplied this payload.
-/// - `sync_generation`: generation of the source peer's sync request, or zero
-///   if the caller did not supply a generation.
-/// - `cert_vote_rlps`: canonical PBFT cert-vote payloads selected by Rust for
-///   the popped block. They are either the next queued entry's previous-cert
-///   payloads or the current last-block cert-vote payloads.
-/// - `use_last_block_cert_votes`: true when Rust selected the cert votes passed
-///   with the last queued block; false means cert votes came from the next
-///   queued entry.
-/// - `current_period` and `effective_size` describe queue state after pop.
-/// - `entry_period`, `block_hash`, `prev_block_hash`, `pivot_hash`, and
-///   `final_chain_hash` are the compact PBFT block facts for the popped
-///   payload.
-/// - `reward_vote_hashes` are compact reward-vote references from the popped
-///   PBFT block.
-/// - `pillar_vote_rlps` are canonical pillar-vote payload bytes from the
-///   popped period-data payload.
-/// - `transaction_rlps` are canonical transaction payload bytes from the
-///   popped period-data payload.
-/// - `previous_cert_vote_rlps` are canonical cert-vote payload bytes from the
-///   popped period-data payload's previous-cert sidecar.
-/// - transaction hash lists are compact sync validation facts for the popped
-///   payload.
-/// - transaction identities are compact finalized-status facts for the popped
-///   payload's transaction list.
-/// - previous-cert-vote flags are compact vote sidecar facts for the popped
-///   payload.
-/// - `pillar_votes_present` is the compact pillar sidecar presence fact for
-///   the popped payload.
-/// - extra-data flags are compact PBFT block extra-data facts for the popped
-///   payload.
+/// The current certificate comes from the next entry or the separate last-block bundle. The
+/// previous certificate belongs to the popped period data. A zero sync generation indicates
+/// that the caller supplied no generation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PeriodDataQueuePopPlan {
     pub period_data_rlp: Vec<u8>,
@@ -224,16 +130,9 @@ pub struct PeriodDataQueuePopPlan {
     pub effective_size: usize,
 }
 
-/// Rust-owned PBFT period-data queue metadata.
-///
-/// Behavior preserved from C++:
-/// - push accepts `max(period_, max_pbft_size) + 1`
-/// - an empty queue also accepts `max_pbft_size + 2`
-/// - chain progress past queued state clears old queued entries on accepted push
-/// - `size()` reports only entries with available cert votes, not raw length
-/// - popping the last entry resets the tracked period to zero
-/// - stale cleanup removes front entries but does not otherwise mutate period
-///   or last-cert-vote availability
+/// Push accepts the period after the greater of the tracked period and chain height. An
+/// empty queue also accepts the period two above the chain height. The effective size
+/// excludes a last entry without cert votes.
 #[derive(Debug, Default, Clone)]
 pub struct PeriodDataQueue {
     entries: VecDeque<PeriodDataQueueEntryRef>,
@@ -359,10 +258,8 @@ impl PeriodDataQueue {
         })
     }
 
-    /// Pops queue metadata and returns the C++ payload/cert-vote handoff plan.
-    ///
-    /// Error behavior:
-    /// - returns an error when the raw queue is empty.
+    /// Removes the front entry even if it has no cert votes. Check `size()` first to
+    /// process only certified entries. An empty queue is an error.
     pub fn pop(&mut self) -> Result<PeriodDataQueuePopPlan> {
         let Some(entry) = self.entries.pop_front() else {
             return Err(anyhow!("cannot pop from empty period data queue"));

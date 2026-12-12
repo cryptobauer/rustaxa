@@ -1,12 +1,5 @@
-//! Application-owned network operations over private consensus siblings.
-//!
-//! [`ConsensusNetworkApi`] is the only native capability projected to the
-//! external tarcap adapter. It retains the exact PBFT, FinalChain,
-//! DAG/transaction, query, and network-service owners created by one
-//! [`crate::ConsensusApplication`], but exposes no sibling getter or mutable
-//! object graph. Each method is operation-shaped: canonical inputs enter once,
-//! native siblings are consulted without holding the network queue lock, and
-//! only typed decisions, effects, or executor continuations are returned.
+//! Routes peer packets through the services of one consensus application.
+//! Release the network queue lock before calling consensus or execution.
 
 use crate::consensus_application::production_application::{
     ApplicationComposition, ApplicationScopeSource,
@@ -45,12 +38,8 @@ use crate::{
     SlashingSubmitterIdentity, TransactionGossipAccount, TransactionGossipEntry,
 };
 
-/// Clone-free native client bound to one complete application composition.
-///
-/// Construction is crate-private and performed only by
-/// [`crate::ConsensusApplication`]. The held `Arc`s extend existing sibling
-/// lifetimes; they cannot construct an independent topology. No accessor
-/// returns them, so bridge code can invoke only the exact operations below.
+/// Binds transport operations to the same services used by the local
+/// consensus worker.
 pub struct ConsensusNetworkApi {
     composition: ApplicationComposition,
     network: ConsensusNetworkService,

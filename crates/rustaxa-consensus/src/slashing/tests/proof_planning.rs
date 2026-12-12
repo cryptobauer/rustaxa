@@ -1,3 +1,5 @@
+//! Checks the sorted proof hash, contract calldata and Magnolia activation boundary.
+
 use super::*;
 
 #[test]

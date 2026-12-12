@@ -1,32 +1,6 @@
-//! Deterministic PBFT finalization intent planning.
-//!
-//! This module receives plain, C++-computed facts from the execute/finalize
-//! boundary and returns a bridge-safe intent that captures runtime side-effects.
-//! The planner remains side-effect-free. This module also owns the Rust storage
-//! executor for planned finalization write intents: it applies ordered
-//! finalization stages through `rustaxa-storage` batches without routing the
-//! commit through C++ or bridge-owned batch ids.
-//!
-//! Inputs:
-//! - `block_period`, `block_prev_hash`, `chain_last_hash`, `chain_last_period`:
-//!   used only for deterministic candidate acceptance checks.
-//! - `block_in_chain`: if true, the candidate was already written previously.
-//! - `pivot_dag_anchor_hash`: determines anchored vs null-anchor behavior.
-//! - `has_pillar_block` + `pillar_block_finalized`: controls acceptance of
-//!   pillar-linked PBFT blocks in Ficus-era hardfork paths.
-//! - certified-vote and dynamic-lambda facts let Rust prepare a storage-write
-//!   intent that can be executed natively by Rust in the next slice.
-//!
-//! Outputs:
-//! - `finalize_block`: whether the PBFT block should continue through execute/
-//!   finalize side-effects.
-//! - `anchor`: null-anchor vs anchored classification.
-//! - `executed_pbft_block`: intent for setting the manager's executed flag.
-//! - `cleanup`: a bounded cleanup intent used by C++ to schedule deterministic
-//!   in-memory/storage-facing updates in a fixed order.
-//! - `storage_write_intent`: the PBFT persistence command shape. C++ still
-//!   applies the writes in this slice, but Rust owns the decision and facts.
-//! - `status`: explicit decision status code for metrics/logging/telemetry.
+//! Plans finalization of a certified PBFT block, commits the required storage stages and
+//! checks subsequent action reports. Recovery uses durable evidence to determine which
+//! actions can run again.
 use anyhow::{Context, Result};
 use ethereum_types::H256;
 use rlp::{Rlp, RlpStream};

@@ -34,10 +34,8 @@ impl PbftChainService {
         })
     }
 
-    /// Borrows chain state for a cross-domain PBFT operation.
-    ///
-    /// This internal composition accessor supports native finalization and
-    /// leader selection and must not cross CXX.
+    /// Holds the chain read lock for a consistent view during finalization or leader
+    /// selection.
     pub fn read(&self) -> LockResult<RwLockReadGuard<'_, PbftChainState>> {
         self.state.read()
     }
@@ -64,10 +62,7 @@ impl PbftChainService {
             .head()
     }
 
-    /// Returns the current head snapshot without panicking on lock poison.
-    ///
-    /// Native application pipelines use this fallible form so a poisoned
-    /// sibling aborts the operation before any external effects are queued.
+    /// Returns an error if the lock is poisoned.
     pub fn try_head(&self) -> Result<PbftChainHead> {
         Ok(self
             .state
@@ -132,12 +127,8 @@ impl PbftChainService {
             .validate_next_block(period, prev_hash)
     }
 
-    /// Fallibly validates whether a candidate extends the current PBFT head.
-    ///
-    /// The result matches [`Self::validate_block`], but lock poison is returned
-    /// as `PBFT_CHAIN_SERVICE_LOCK_POISONED` so native application pipelines can
-    /// abort without unwinding across an FFI boundary. Validation holds only the
-    /// sibling read lock and performs no mutation.
+    /// Checks whether the block extends the current head. Returns
+    /// `PBFT_CHAIN_SERVICE_LOCK_POISONED` if the read lock is poisoned.
     pub fn try_validate_block(&self, period: u64, prev_hash: H256) -> Result<PbftBlockValidation> {
         Ok(self
             .state

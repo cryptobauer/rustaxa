@@ -23,12 +23,11 @@ pub enum PbftFinalizationResumeStatus {
     NeedsPillarPostProcessingReplay,
     /// Internal contract error or impossible status in transport facts.
     ContractError,
-    /// Unknown status code produced from bridge inputs.
+    /// Unknown status code.
     Unknown,
 }
 
 impl PbftFinalizationResumeStatus {
-    /// Stable bridge code for C++.
     pub const fn as_u8(self) -> u8 {
         match self {
             Self::NotPersisted => 0,
@@ -45,12 +44,8 @@ impl PbftFinalizationResumeStatus {
     }
 }
 
-/// Storage-derived facts used to classify a duplicate PBFT finalization.
-///
-/// The facts intentionally describe durable storage only. They do not claim
-/// whether C++ live side effects such as DAG manager mutation, transaction
-/// sidecars, timers, or period advancement completed, because those do not yet
-/// have a durable Rust-owned cursor.
+/// Durable rows can establish which writes completed. They cannot establish which in-memory
+/// actions ran.
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
 pub struct PbftFinalizationResumeFact {
     /// Whether PBFT block-to-period storage says this block was already persisted.
@@ -81,7 +76,7 @@ pub struct PbftFinalizationResumeFact {
     pub pillar_post_processing_required: bool,
 }
 
-/// Rust classification for an already-persisted PBFT finalization candidate.
+/// Classification for an already-persisted PBFT finalization candidate.
 #[derive(Debug, Clone, Eq, PartialEq)]
 pub struct PbftFinalizationResumePlan {
     /// Stable resume status.
@@ -92,18 +87,11 @@ pub struct PbftFinalizationResumePlan {
     pub complete: bool,
     /// Ordered durable replay actions that are safe to reason about from storage facts.
     pub replay_actions: Vec<PbftFinalizationRuntimeAction>,
-    /// Stable bridge-visible error code for non-complete classifications.
     pub error_code: String,
 }
 
-/// Classifies durable PBFT finalization state for an already-persisted block.
-///
-/// This planner is deliberately separate from normal finalization admission:
-/// `plan_pbft_finalization_intent` still rejects `block_in_chain=true`, while
-/// this function inspects storage-derived facts for duplicate/restart paths.
-/// It only returns actions whose need can be inferred from durable state. The
-/// application runtime coordinates live DAG, transaction, vote, timer, and
-/// period-reset continuation outside this pure classifier.
+/// Classifies a block already present in the chain. Only durable evidence can justify
+/// replay. The caller coordinates changes to live state separately.
 pub fn plan_pbft_finalization_resume(
     fact: PbftFinalizationResumeFact,
 ) -> PbftFinalizationResumePlan {
@@ -229,23 +217,8 @@ pub fn plan_pbft_finalization_resume(
     }
 }
 
-/// Inspects durable storage facts for a duplicate PBFT block and returns a resume execution plan.
-///
-/// Inputs:
-/// - `storage`: Rust storage handle containing finalized PBFT, DAG, transaction, lambda, and PBFT-manager rows.
-/// - `write_set`: expected finalized-period write set for the duplicate block.
-/// - `final_chain_last_block`: externally known durable FinalChain height.
-///
-/// Outputs:
-/// - A `PbftFinalizationResumePlan` that classifies the durable duplicate state and lists only replay actions whose
-///   need can be inferred from storage facts.
-///
-/// Invariants and edge behavior:
-/// - Mutable PBFT-head payloads are not conflict-checked because startup may already have rebuilt the live PBFT chain
-///   from that head.
-/// - Immutable finalized rows are compared byte-for-byte against the expected canonical bytes.
-/// - Storage/backend errors are returned as `Err`; missing or conflicting rows are encoded in the returned plan.
-/// - The function does not mutate storage or live state.
+/// Compares immutable rows byte for byte and excludes the mutable PBFT head. The plan
+/// distinguishes missing and conflicting rows. Storage errors propagate to the caller.
 pub fn inspect_pbft_finalization_resume(
     storage: &Storage,
     write_set: &PbftFinalizationStorageWriteIntent,
@@ -255,14 +228,8 @@ pub fn inspect_pbft_finalization_resume(
     Ok(plan_pbft_finalization_resume(fact))
 }
 
-/// Reads durable storage facts for duplicate-finalization resume classification.
-///
-/// Inputs are the same as `inspect_pbft_finalization_resume`. The output is the raw fact bundle consumed by
-/// `plan_pbft_finalization_resume`, which is retained as a pure classifier seam for tests and future callers that
-/// already sourced storage facts elsewhere.
-///
-/// Missing rows set `missing_primary_facts`; mismatched immutable rows set `conflicting_primary_facts`. Dynamic-lambda
-/// and executed-status facts are considered persisted when the accepted write set did not require those rows.
+/// Collects the rows used by `plan_pbft_finalization_resume`. Optional lambda and execution
+/// status writes count as complete when the plan did not require them.
 pub fn inspect_pbft_finalization_resume_fact(
     storage: &Storage,
     write_set: &PbftFinalizationStorageWriteIntent,

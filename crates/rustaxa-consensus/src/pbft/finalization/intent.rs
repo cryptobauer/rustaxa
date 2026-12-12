@@ -10,12 +10,11 @@ pub enum PbftFinalizationAnchor {
     Null,
     /// PBFT block has a concrete DAG pivot anchor hash.
     Anchored,
-    /// Input encoded an unknown anchor code while coming from bridge payloads.
+    /// The supplied code does not identify an anchor type.
     Unknown,
 }
 
 impl PbftFinalizationAnchor {
-    /// Stable bridge code for C++.
     pub const fn as_u8(self) -> u8 {
         match self {
             Self::Null => 0,
@@ -24,7 +23,6 @@ impl PbftFinalizationAnchor {
         }
     }
 
-    /// Decodes a bridge code from C++.
     pub const fn from_u8(value: u8) -> Self {
         match value {
             0 => Self::Null,
@@ -34,7 +32,7 @@ impl PbftFinalizationAnchor {
     }
 }
 
-/// Finalization status result codes used by both Rust and C++.
+/// Finalization decision codes.
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
 pub enum PbftFinalizationStatus {
     /// The block is accepted for finalization execution.
@@ -60,7 +58,6 @@ pub enum PbftFinalizationStatus {
 }
 
 impl PbftFinalizationStatus {
-    /// Stable bridge code for C++.
     pub const fn as_u8(self) -> u8 {
         match self {
             Self::Accepted => 0,
@@ -76,7 +73,6 @@ impl PbftFinalizationStatus {
         }
     }
 
-    /// Decodes a bridge code from C++.
     pub const fn from_u8(value: u8) -> Self {
         match value {
             0 => Self::Accepted,
@@ -138,12 +134,12 @@ impl PbftFinalizationCleanupIntent {
     }
 }
 
-/// Input facts from C++ execute/finalize path.
+/// Candidate and chain facts for finalization.
 #[derive(Debug, Clone)]
 pub struct PbftFinalizationIntentFact {
     /// PBFT candidate block hash.
     pub block_hash: H256,
-    /// PBFT head storage key used by legacy `addPbftHeadToBatch`.
+    /// Hash key of the stored PBFT head.
     pub pbft_head_hash: H256,
     /// PBFT candidate period.
     pub block_period: u64,
@@ -159,9 +155,9 @@ pub struct PbftFinalizationIntentFact {
     pub pivot_dag_anchor_hash: H256,
     /// Block carries a Pillar block hash and therefore requires pillar-chain finalize.
     pub has_pillar_block: bool,
-    /// Pillar finalization result supplied by C++ for this candidate.
+    /// Required for a candidate that references a pillar block.
     pub pillar_block_finalized: bool,
-    /// C++ precomputed dynamic-lambda path requirement.
+    /// Whether the period requires a dynamic lambda update.
     pub request_dynamic_lambda_update: bool,
     /// Number of certified votes supplied for this non-duplicate finalization.
     pub cert_vote_count: u64,
@@ -179,17 +175,17 @@ pub struct PbftFinalizationIntentFact {
     pub last_saved_period_lambda_found: bool,
     /// Last saved period lambda when present.
     pub last_saved_period_lambda: u32,
-    /// C++-computed Cacti-era blocks-per-year value for `block_lambda`.
+    /// Annual block count derived from `block_lambda` under Cacti.
     pub dynamic_blocks_per_year: u32,
-    /// Rust dynamic-lambda planner post-adjust round counter.
+    /// Adjusted round counter.
     pub rounds_count_dynamic_lambda: u32,
-    /// Rust dynamic-lambda planner post-adjust lambda.
+    /// Adjusted lambda.
     pub dynamic_lambda: u32,
     /// Genesis-configured pre-Cacti blocks-per-year value.
     pub dpos_blocks_per_year: u32,
-    /// Legacy-compatible PBFT head payload for native Rust storage writes.
+    /// Legacy-compatible PBFT head payload for storage writes.
     pub pbft_head_payload: Vec<u8>,
-    /// Canonical period-data RLP payload that native Rust storage will write.
+    /// Canonical period-data RLP payload that storage will write.
     pub period_data_rlp: Vec<u8>,
     /// Ordered finalized DAG block hashes.
     pub ordered_dag_block_hashes: Vec<H256>,
@@ -199,15 +195,14 @@ pub struct PbftFinalizationIntentFact {
     pub process_pillar_block_after_advance: bool,
 }
 
-/// Deterministic finalization runtime intent returned to C++ for one certified PBFT
-/// block path.
+/// Storage and cleanup decisions for a certified PBFT block.
 #[derive(Debug, Clone, Eq, PartialEq)]
 pub struct PbftFinalizationPlan {
-    /// True when this candidate should continue into C++ execute/finalize effects.
+    /// Only an accepted candidate may proceed to finalization.
     pub finalize_block: bool,
     /// Null-anchor or anchored intent.
     pub anchor: PbftFinalizationAnchor,
-    /// `db_->savePbftMgrStatus(PbftMgrStatus::ExecutedBlock, true)` intent.
+    /// Request a durable update of the executed-block flag.
     pub executed_pbft_block: bool,
     /// Cleanup intent flags for the caller.
     pub cleanup: PbftFinalizationCleanupIntent,
@@ -289,13 +284,8 @@ impl PbftFinalizationPlan {
     }
 }
 
-/// Builds a deterministic finalization plan from plain facts.
-///
-/// Ordering and contracts are intentionally side-effect-free:
-/// - `block_in_chain` and stale/prev-hash conflicts reject without state change.
-/// - pillar-linked blocks require explicit success from C++ pillar-domain checks.
-/// - accepted plans mirror legacy non-null anchored cleanup behavior (`sortitionParamsManager`
-///   update only for non-null anchors).
+/// Checks the predecessor and pillar requirements before planning writes. Only a non-null
+/// DAG anchor requires a sortition update.
 pub fn plan_pbft_finalization_intent(fact: PbftFinalizationIntentFact) -> PbftFinalizationPlan {
     let anchor = if fact.pivot_dag_anchor_hash.is_zero() {
         PbftFinalizationAnchor::Null

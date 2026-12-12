@@ -1,14 +1,5 @@
-//! Deterministic PBFT sync-period admission planning.
-//!
-//! This module owns the side-effect-free decision table for synced PBFT period
-//! payloads after C++ has collected the currently available facts from PBFT
-//! chain, FinalChain, vote manager, transaction manager, and pillar validation
-//! surfaces. It does not log, mutate queues, punish peers, or wait for
-//! finalization; callers apply those side effects from the returned plan.
-//!
-//! Compatibility invariant: missing or already-finalized transaction facts are
-//! emitted as warnings only. They intentionally do not reject a synced period
-//! payload until the product behavior is explicitly changed.
+//! Plans admission of synced periods. Missing or previously finalized transactions produce
+//! warnings. The caller handles queue changes, waits and peer reports.
 
 use ethereum_types::H256;
 
@@ -64,12 +55,11 @@ pub enum PbftSyncFinalChainHashStatus {
     Missing,
     /// The block's final-chain hash conflicts with local finalized state.
     Invalid,
-    /// The bridge supplied an unrecognized status code.
+    /// Unknown status code.
     Unknown,
 }
 
 impl PbftSyncFinalChainHashStatus {
-    /// Stable bridge code used by CXX callers.
     pub const fn as_u8(self) -> u8 {
         match self {
             Self::Valid => 0,
@@ -79,7 +69,6 @@ impl PbftSyncFinalChainHashStatus {
         }
     }
 
-    /// Decodes a stable bridge code into a domain status.
     pub const fn from_u8(value: u8) -> Self {
         match value {
             0 => Self::Valid,
@@ -90,7 +79,7 @@ impl PbftSyncFinalChainHashStatus {
     }
 }
 
-/// Generic validation fact status for C++-originated prechecks.
+/// Reports whether a prerequisite has passed validation.
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
 pub enum PbftSyncFactStatus {
     /// The fact was checked and accepted.
@@ -99,14 +88,13 @@ pub enum PbftSyncFactStatus {
     Invalid,
     /// The fact is not required for this block/period.
     NotRequired,
-    /// The fact has not been checked yet in the staged C++ flow.
+    /// The check is pending.
     NotChecked,
-    /// The bridge supplied an unrecognized status code.
+    /// Unknown status code.
     Unknown,
 }
 
 impl PbftSyncFactStatus {
-    /// Stable bridge code used by CXX callers.
     pub const fn as_u8(self) -> u8 {
         match self {
             Self::Valid => 0,
@@ -117,7 +105,6 @@ impl PbftSyncFactStatus {
         }
     }
 
-    /// Decodes a stable bridge code into a domain status.
     pub const fn from_u8(value: u8) -> Self {
         match value {
             0 => Self::Valid,
@@ -157,7 +144,6 @@ pub enum PbftSyncAdmissionRuntimeAction {
 }
 
 impl PbftSyncAdmissionRuntimeAction {
-    /// Stable bridge code used by higher-level Rust consumers.
     pub const fn as_u8(self) -> u8 {
         match self {
             Self::Accept => 0,
@@ -191,7 +177,6 @@ impl From<PbftSyncAdmissionRuntimeAction> for PbftSyncPeriodAdmissionDecision {
 }
 
 impl PbftSyncPeriodAdmissionDecision {
-    /// Stable bridge code used by CXX callers.
     pub const fn as_u8(self) -> u8 {
         match self {
             Self::Accept => 0,
@@ -225,12 +210,11 @@ pub enum PbftSyncPeriodAdmissionStatus {
     PillarDataInvalid,
     /// Required pillar votes failed validation.
     PillarVotesInvalid,
-    /// Bridge facts used unknown status codes or otherwise invalid values.
+    /// Invalid status codes or inconsistent facts.
     InvalidBridgeFacts,
 }
 
 impl PbftSyncPeriodAdmissionStatus {
-    /// Stable bridge code used by CXX callers.
     pub const fn as_u8(self) -> u8 {
         match self {
             Self::Accepted => 0,

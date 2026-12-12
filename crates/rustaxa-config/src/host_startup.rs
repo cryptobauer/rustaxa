@@ -13,7 +13,7 @@ use anyhow::{Context, Result, ensure};
 use std::path::{Path, PathBuf};
 use zeroize::{Zeroize, Zeroizing};
 
-/// Validated snapshot and consumable private input for the existing-store owner.
+/// Selected configuration, concrete state path and VRF keys in wallet order.
 pub struct ProductionStartup {
     pub(crate) selected: Box<SelectedProductionConfig>,
     pub(crate) concrete_path: PathBuf,
@@ -42,7 +42,7 @@ pub struct HostStartup {
 }
 
 impl HostStartup {
-    /// Transfers the file watcher to the logging host exactly once.
+    /// Transfers the logging reload settings once.
     pub fn take_logging_reload(&mut self) -> Result<Box<LoggingReload>> {
         Ok(Box::new(
             self.logging_reload

@@ -42,26 +42,12 @@ impl<D: DbReader + DbWriter> PbftRepository<D> {
     }
 
     /// Persists a PBFT manager numeric field value.
-    /// C++ mapping: `DbStorage::savePbftMgrField(PbftMgrField, uint32_t)`.
     pub fn write_manager_field(&self, field: u8, value: u32) -> Result<()> {
         self.db
             .put(Column::PbftMgrRoundStep, &[field], &value.to_le_bytes())
     }
 
-    /// Appends a PBFT manager numeric field write to a caller-owned batch.
-    ///
-    /// Inputs:
-    /// - `batch`: Rust storage write batch that owns the eventual atomic commit.
-    /// - `field`: C++-compatible `PbftMgrField` discriminant.
-    /// - `value`: absolute field value encoded as little-endian `uint32_t`.
-    ///
-    /// Outputs:
-    /// - Appends a put in `pbft_mgr_round_step`.
-    ///
-    /// Invariants and edge behavior:
-    /// - Missing values are not interpreted here; restart/default behavior is a
-    ///   read-side contract.
-    /// - Existing keys are overwritten, matching legacy RocksDB put semantics.
+    /// Stages the absolute manager field value as a little-endian `u32`.
     pub fn write_manager_field_in_batch(
         &self,
         batch: &mut D::Batch,
@@ -77,25 +63,12 @@ impl<D: DbReader + DbWriter> PbftRepository<D> {
     }
 
     /// Persists a PBFT manager status flag.
-    /// C++ mapping: `DbStorage::savePbftMgrStatus(PbftMgrStatus, bool const&)`.
     pub fn write_manager_status(&self, field: u8, value: bool) -> Result<()> {
         self.db
             .put(Column::PbftMgrStatus, &[field], &[u8::from(value)])
     }
 
-    /// Appends a PBFT manager status flag write to a caller-owned batch.
-    ///
-    /// Inputs:
-    /// - `batch`: Rust storage write batch that owns the eventual atomic commit.
-    /// - `field`: C++-compatible `PbftMgrStatus` discriminant.
-    /// - `value`: status value encoded with Rust/C++ bool compatibility
-    ///   (`0` for false, `1` for true).
-    ///
-    /// Outputs:
-    /// - Appends a put in `pbft_mgr_status`.
-    ///
-    /// Invariants and edge behavior:
-    /// - Existing keys are overwritten, matching legacy RocksDB put semantics.
+    /// Stages a manager flag as one byte, zero for false and one for true.
     pub fn write_manager_status_in_batch(
         &self,
         batch: &mut D::Batch,
@@ -107,27 +80,12 @@ impl<D: DbReader + DbWriter> PbftRepository<D> {
     }
 
     /// Stores serialized PBFT head bytes for a head hash.
-    /// C++ mapping: `DbStorage::savePbftHead(blk_hash_t const&, std::string const&)`.
     pub fn write_head(&self, pbft_hash: H256, head_bytes: &[u8]) -> Result<()> {
         self.db
             .put(Column::PbftHead, pbft_hash.as_bytes(), head_bytes)
     }
 
-    /// Appends serialized PBFT head bytes to a caller-owned storage batch.
-    ///
-    /// Inputs:
-    /// - `batch`: Rust storage write batch that owns the eventual atomic commit.
-    /// - `pbft_hash`: canonical PBFT block hash used as the head key.
-    /// - `head_bytes`: legacy PBFT chain head bytes stored without decoding.
-    ///
-    /// Outputs:
-    /// - Appends a put in `pbft_head`.
-    ///
-    /// Invariants and edge behavior:
-    /// - Existing head bytes for the same hash are overwritten, matching legacy
-    ///   RocksDB put semantics.
-    /// - The payload is intentionally opaque here; PBFT chain compatibility
-    ///   owns the encoded head shape until that object is fully Rust-owned.
+    /// Stages the encoded PBFT head under the block hash without decoding it.
     pub fn write_head_in_batch(
         &self,
         batch: &mut D::Batch,
@@ -139,25 +97,12 @@ impl<D: DbReader + DbWriter> PbftRepository<D> {
     }
 
     /// Stores one locally produced verified vote payload.
-    /// C++ mapping: `DbStorage::saveOwnVerifiedVote(const std::shared_ptr<PbftVote>&)`.
     pub fn write_own_verified_vote(&self, vote_hash: H256, vote_rlp: &[u8]) -> Result<()> {
         self.db
             .put(Column::LatestRoundOwnVotes, vote_hash.as_bytes(), vote_rlp)
     }
 
-    /// Appends one locally produced verified vote payload to a caller-owned storage batch.
-    ///
-    /// Inputs:
-    /// - `batch`: Rust storage write batch that owns the eventual atomic commit.
-    /// - `vote_hash`: canonical PBFT vote hash used as the latest own-vote key.
-    /// - `vote_rlp`: weighted PBFT vote bytes, matching `PbftVote::rlp(true, true)`.
-    ///
-    /// Outputs:
-    /// - Appends a put in `latest_round_own_votes`.
-    ///
-    /// Invariants and edge behavior:
-    /// - Existing keys are overwritten, matching RocksDB put semantics used by
-    ///   the legacy C++ path.
+    /// Stages a locally signed vote under its canonical vote hash.
     pub fn write_own_verified_vote_in_batch(
         &self,
         batch: &mut D::Batch,
@@ -173,7 +118,6 @@ impl<D: DbReader + DbWriter> PbftRepository<D> {
     }
 
     /// Replaces a full 2t+1 vote bundle for the given vote type.
-    /// C++ mapping: `DbStorage::replaceTwoTPlusOneVotes(TwoTPlusOneVotedBlockType, const std::vector<std::shared_ptr<PbftVote>>&)`.
     pub fn replace_two_t_plus_one_votes(
         &self,
         vote_type: u8,
@@ -187,20 +131,8 @@ impl<D: DbReader + DbWriter> PbftRepository<D> {
         )
     }
 
-    /// Appends a full 2t+1 vote bundle replacement to a caller-owned storage batch.
-    ///
-    /// Inputs:
-    /// - `batch`: Rust storage write batch that owns the eventual atomic commit.
-    /// - `vote_type`: C++-compatible `TwoTPlusOneVotedBlockType` discriminant.
-    /// - `votes_bundle_rlp`: RLP list containing weighted PBFT vote payloads.
-    ///
-    /// Outputs:
-    /// - Appends one put for the latest-round 2t+1 vote slot.
-    ///
-    /// Invariants and edge behavior:
-    /// - The vote type must be one of the C++ discriminants `0..=3`.
-    /// - The bundle is keyed only by vote type to preserve legacy
-    ///   "latest-round" semantics.
+    /// Replaces the latest `2t+1` bundle for this vote type on commit. Only
+    /// values in `0..=3` are valid. The key omits the round number.
     pub fn replace_two_t_plus_one_votes_in_batch(
         &self,
         batch: &mut D::Batch,

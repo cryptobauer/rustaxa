@@ -60,12 +60,8 @@ impl PbftVoteAdmissionRuntime {
         Ok(())
     }
 
-    /// Returns all retained weighted PBFT vote payloads in deterministic vote-hash order.
-    ///
-    /// The returned records are suitable for temporary legacy materialization
-    /// and network egress. The runtime only exposes payloads whose
-    /// verified-vote metadata still exists, because cleanup prunes payloads
-    /// against the verified-vote snapshot.
+    /// Returns retained weighted votes in hash order. Cleanup prunes payloads when their
+    /// index entries expire.
     #[must_use]
     pub fn weighted_payloads(&self) -> Vec<PbftVotePayloadRecord> {
         self.payloads
@@ -74,19 +70,8 @@ impl PbftVoteAdmissionRuntime {
             .collect()
     }
 
-    /// Returns retained weighted payloads for one Rust-owned 2t+1 mapping.
-    ///
-    /// Inputs:
-    /// - `period`, `round`, and `kind` select the 2t+1 voted-block mapping.
-    ///
-    /// Outputs:
-    /// - `None` when the mapping is absent.
-    /// - Ordered weighted records for the mapped voted block when present.
-    ///
-    /// Error behavior:
-    /// - Missing retained payloads for mapped vote hashes are hard errors
-    ///   because verified-vote metadata and payload retention must advance
-    ///   together.
+    /// A missing threshold mapping returns `None`. A mapped vote without a retained payload
+    /// is an error.
     pub fn two_t_plus_one_weighted_payloads(
         &self,
         period: u64,
@@ -135,15 +120,7 @@ impl PbftVoteAdmissionRuntime {
         self.replay_cache.insert(vote_hash)
     }
 
-    /// Applies replay-cache marking for one validation result.
-    ///
-    /// Inputs:
-    /// - `validation`: canonical vote validation output carrying Rust's
-    ///   replay-marker intent.
-    ///
-    /// Outputs:
-    /// - Explicit replay decision and mutation facts so bridge callers do not
-    ///   confuse "should mark" with "newly inserted."
+    /// Distinguishes a request to mark a vote from a new replay cache insertion.
     pub fn record_validation_replay(
         &mut self,
         validation: &PbftCanonicalVoteValidation,
@@ -164,11 +141,7 @@ impl PbftVoteAdmissionRuntime {
         }
     }
 
-    /// Plans or computes the PBFT `2t+1` threshold from Rust-owned cache state.
-    ///
-    /// Inputs are explicit scalar facts supplied by the C++ boundary after
-    /// FinalChain/PBFT-chain reads. The runtime owns cache lookup/update policy
-    /// so threshold state is co-located with vote admission state.
+    /// Consults the threshold cache before requesting a total eligible vote count.
     pub fn plan_two_t_plus_one_threshold(
         &mut self,
         fact: PbftTwoTPlusOneThresholdFact,

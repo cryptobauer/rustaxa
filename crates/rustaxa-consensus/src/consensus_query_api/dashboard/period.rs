@@ -1,3 +1,5 @@
+//! Build period details and compare an observed PBFT hash with the stored block.
+
 use super::*;
 use rustaxa_types::pbft::PbftBlockLink;
 use rustaxa_vdf::vrf::VRF_PROOF_BYTES;

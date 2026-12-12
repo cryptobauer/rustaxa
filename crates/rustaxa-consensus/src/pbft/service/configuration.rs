@@ -2,14 +2,8 @@
 
 use super::*;
 
-/// Validated immutable configuration for native PBFT service restoration.
-///
-/// Millisecond values constrained by the legacy manager runtime are already
-/// narrowed to `u32` by the external adapter. Construction derives the current
-/// period and Cacti activation from the restored PBFT-chain head; callers
-/// cannot inject either fact. Ficus activation and pillar interval configure
-/// the immutable pillar request schedule. PBFT sync limits and retained-history
-/// facts configure native response service; the sync level must be nonzero.
+/// Restoration derives the current period and Cacti activation status from the stored head
+/// and the configured activation period. Sync requests require a nonzero period limit.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PbftServiceConfig {
     pub genesis_lambda_ms: u32,

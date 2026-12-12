@@ -318,9 +318,7 @@ impl FinalChain {
     /// Legacy redelegation permits a new destination pair below the minimum,
     /// including a zero-stake pair before Aspen part two. Existing destination
     /// rewards are claimed through `accounts` before its stake changes. The
-    /// account port owns reads and reward balance mutations. The legacy map
-    /// uses this kernel; the port also permits future staged native adapters
-    /// to reuse it without a separate business implementation.
+    /// account port handles both reads and reward balance changes.
     /// Missing validators and arithmetic or reward-graph errors are hard
     /// errors. Callers must discard their staged state and account effects on
     /// error; this helper does not roll back its inputs.

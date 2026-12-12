@@ -1,4 +1,4 @@
-//! Shared PBFT test setup and behavior checks.
+//! Stored anchor and validator count fixtures for pillar chain tests.
 
 mod anchor_publication;
 mod block_planning;

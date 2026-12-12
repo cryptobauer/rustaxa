@@ -33,9 +33,8 @@ struct DagProposerFinalChainFacts {
 impl DagTransactionService {
     /// Opens one proposer cursor from a single DAG-then-transaction observation.
     ///
-    /// CXX supplies only immutable wallet/configuration facts. Queue and
-    /// non-finalized pressure are captured from the native transaction sibling
-    /// while both state domains remain serialized.
+    /// The session captures queue size and non-finalized transaction count
+    /// while it holds both locks.
     pub fn begin_proposer_session(&self, input: DagProposerSessionBeginInput) -> Result<u64> {
         let (mut dag, transaction) = self.lock_dag_and_transaction()?;
         let (transaction_pool_size, non_finalized_transaction_count) =
@@ -49,7 +48,7 @@ impl DagTransactionService {
         )
     }
 
-    /// Returns the current proposer instruction without bridge-owned state transitions.
+    /// Returns the current instruction without advancing the session.
     pub fn next_proposer_session(&self, session_id: u64) -> Result<DagProposerSessionStep> {
         Ok(self.dag.lock()?.proposer_session_next(session_id))
     }

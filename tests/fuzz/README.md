@@ -32,7 +32,7 @@ known input bytes and their generator.
 Run the deterministic seed checks first.
 
 ```sh
-cargo test --locked --manifest-path tests/fuzz/Cargo.toml --test finalized_dag_fixtures
+cargo test --manifest-path tests/fuzz/Cargo.toml --test finalized_dag_fixtures
 ```
 
 The [C++ reference bundle](../../crates/rustaxa-types/src/codec/rlp/fixtures/dag_bundle_cpp/README.md)

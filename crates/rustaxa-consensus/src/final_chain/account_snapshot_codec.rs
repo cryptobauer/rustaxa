@@ -4,11 +4,8 @@ use super::*;
 
 /// Encodes a full FinalChain account snapshot into deterministic RLP.
 ///
-/// The payload is a sorted list of account entries keyed by address. Each entry
-/// stores the account fields currently exposed through the Rust/C++ bridge:
-/// nonce, balance bytes, storage root, code hash, and code size. Empty accounts
-/// are omitted by the caller by absence from the map, matching the in-memory
-/// account model used for historical reads.
+/// Entries are sorted by address. Each entry stores the address, nonce,
+/// balance, storage root, code hash and code size.
 pub(super) fn encode_account_snapshot_rlp(accounts: &HashMap<[u8; 20], Account>) -> Vec<u8> {
     let sorted_accounts = accounts.iter().collect::<BTreeMap<_, _>>();
     let mut stream = rlp::RlpStream::new_list(sorted_accounts.len());

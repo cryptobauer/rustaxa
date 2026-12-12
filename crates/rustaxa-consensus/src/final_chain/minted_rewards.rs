@@ -20,8 +20,7 @@ impl FinalChain {
             total_minted_reward: DposTokenAmount::zero(),
             supply_after: snapshot.aspen_supply_state.clone(),
         };
-        // StateAPI's protocol gate disables both fixed and Aspen dynamic
-        // rewards when the configured legacy yield percentage is zero.
+        // A zero configured yield disables both fixed and Aspen dynamic rewards.
         if self.rewards_config.yield_percentage == 0 {
             return Ok(plan);
         }

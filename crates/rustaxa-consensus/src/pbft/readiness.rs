@@ -1,27 +1,8 @@
-//! Native PBFT service readiness ownership.
-//!
-//! This module owns a tiny readiness gate shared by native PBFT service
-//! siblings. The value is intentionally tiny, cloneable, and atomic so Rust
-//! call sites can coordinate bootstrap transitions without rebuilding it from
-//! bridge-owned mutable state.
+//! Shares startup readiness among the PBFT services.
 
 use std::sync::{Arc, atomic::AtomicBool, atomic::Ordering};
 
-/// Cloneable atomic readiness flag for a native PBFT service owner.
-///
-/// Inputs:
-/// - `initially_ready`: whether the service should start in ready state.
-///
-/// Outputs:
-/// - `is_ready() -> bool`: latest readiness value with acquire ordering.
-/// - `mark_ready()`: publishes ready to `true` with release ordering.
-///
-/// Invariants and edge behavior:
-/// - readiness is monotonic: values can move from `pending` to `ready`,
-///   but never transition from `ready` back to `pending`.
-/// - clones share the same `AtomicBool` via `Arc`, so all handles observe the
-///   same transition.
-/// - no error path is expected: readiness is a pure control flag.
+/// Clones observe the same readiness flag.
 #[derive(Debug, Clone)]
 pub struct PbftServiceReadiness {
     ready: Arc<AtomicBool>,

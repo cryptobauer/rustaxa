@@ -143,11 +143,9 @@ pub(super) fn decode_transaction_packet(
 impl ConsensusNetworkService {
     /// Decodes and admits one canonical transaction packet sequentially.
     ///
-    /// The network owner enforces the legacy packet limits and preserves member
-    /// order. `admit` is the application-root operation that owns transaction
-    /// verification, external account facts, and queue mutation. Accepted new
-    /// transactions queue known/gossip effects; deterministic rejection stops
-    /// the packet and returns typed peer-fault data without a bridge exception.
+    /// Admit members in packet order. The first rejection stops the packet
+    /// and returns reports through the rejected member. Earlier admissions
+    /// remain in effect. Queue transport effects only after all members pass.
     pub fn ingest_transaction_packet<F>(
         &self,
         context: NetworkTransactionPacketContext,

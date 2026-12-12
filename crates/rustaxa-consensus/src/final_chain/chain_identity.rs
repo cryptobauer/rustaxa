@@ -31,12 +31,9 @@ impl FinalChain {
         )?))
     }
 
-    /// Derives the concrete-state chain/config identity from the persisted
-    /// full-genesis configuration hash.
-    ///
-    /// StateAPI and Rust storage persist this value as one paired provenance
-    /// identity. A database created for another full configuration therefore
-    /// cannot be substituted merely because it has the same genesis header.
+    /// Derives the chain identity from the full genesis configuration hash in
+    /// the primary store. Pairing checks this identity against the concrete
+    /// store, since different configurations can share a genesis header.
     pub fn concrete_chain_identity(&self) -> Result<[u8; 32], anyhow::Error> {
         let genesis = self
             .storage
@@ -49,8 +46,7 @@ impl FinalChain {
         Ok(rustaxa_types::concrete_lifecycle::concrete_chain_config_identity(genesis.into()))
     }
 
-    /// Verifies or initializes the durable pairing between native storage and
-    /// the exact concrete StateAPI database observed during preflight.
+    /// Checks or records the pairing of the primary and concrete stores.
     pub(crate) fn verify_or_initialize_concrete_state_pairing(
         &self,
         identity: FinalChainConcreteIdentity,

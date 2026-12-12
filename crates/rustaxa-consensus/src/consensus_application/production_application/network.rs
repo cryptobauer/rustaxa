@@ -1,4 +1,6 @@
-//! Routes network operations through the production application owner.
+//! Coordinate packet admission and effect delivery for the production application.
+//! The socket host drains work by lane and reports transmission results.
+//! Proposal sends additionally require the matching proposal lease.
 
 use super::*;
 use rustaxa_types::validator_signals::network::OwnerTiming;

@@ -226,8 +226,7 @@ impl FinalChain {
 
     /// Reports whether transaction fees still belong to the PBFT beneficiary.
     ///
-    /// The configured boundary is the Magnolia block number passed through the
-    /// bridge. It is exclusive, matching legacy C++ reward planning:
+    /// The Magnolia activation period is the first period with the new fee rule.
     /// `period < magnolia_hf.block_num` credits gas fees to the PBFT block
     /// beneficiary, while Magnolia and later periods route fees through DPoS
     /// commission rewards. A zero boundary means Magnolia behavior is active

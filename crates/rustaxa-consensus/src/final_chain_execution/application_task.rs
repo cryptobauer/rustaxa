@@ -2,12 +2,9 @@
 
 use super::*;
 
-/// Executes one complete FinalChain task behind the application root.
-///
-/// Rust owns session progression, system-transaction and reward planning,
-/// report/receipt/root validation, durable pending-marker ordering, and atomic
-/// FinalChain publication. The leaf owns only concrete EVM and state-db calls.
-/// The function never exposes the private session transcript to C++.
+/// Drive the external execution session. The executor performs EVM and
+/// concrete state operations. This task checks the reports and coordinates
+/// the pending marker and FinalChain batch.
 pub fn execute_final_chain_application_task<E: FinalChainExecutionLeaf>(
     final_chain: &FinalChain,
     request: FinalChainExecutionRequest,

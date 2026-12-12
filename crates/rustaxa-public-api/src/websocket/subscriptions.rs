@@ -38,6 +38,7 @@ pub(super) struct Subscriptions {
 }
 
 impl Subscriptions {
+    /// Return None for requests outside the subscription methods so RPC can dispatch them.
     pub fn handle(&mut self, request: &Value) -> Option<Value> {
         let params = &request["params"];
         let result = match request["method"].as_str()? {

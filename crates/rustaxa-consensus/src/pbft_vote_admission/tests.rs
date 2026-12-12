@@ -1,3 +1,5 @@
+//! Checks that rejected validation cannot start an insertion session.
+
 use super::*;
 use crate::pbft_vote_generation::{PbftVoteGenerationInput, generate_pbft_vote};
 use crate::pbft_vote_validation::{PbftVoteValidationStatus, validate_canonical_pbft_vote};

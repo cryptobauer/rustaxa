@@ -1,3 +1,6 @@
+//! FinalChain records, historical queries, native contract execution and publication.
+//! The execution session coordinates concrete state changes with these records.
+
 use self::dpos_reward_graph::{
     DposRewardGraph, DposRewardGraphError, DposRewardIndex, Node, NodeKey,
     decode_dpos_reward_graph, encode_dpos_reward_graph,
@@ -132,7 +135,7 @@ enum FinalChainCorrectionPolicy {
     Activation(Option<FinalChainBlockNumber>),
 }
 
-/// Rust final-chain domain surface used by the C++ shim.
+/// Finalized chain data and the configuration and caches needed to interpret it.
 pub struct FinalChain {
     imported_state: Option<rustaxa_storage::ConcreteStateReaderSource>,
     correction_policy: FinalChainCorrectionPolicy,
@@ -140,7 +143,7 @@ pub struct FinalChain {
     storage: Arc<Storage>,
     block_gas_limit: rustaxa_types::FinalChainGas,
     genesis_timestamp: u64,
-    /// Canonical concrete StateAPI root committed for period zero.
+    /// Concrete state root for period zero.
     genesis_state_root: ethereum_types::H256,
     /// Whether bootstrap must enforce the configured concrete genesis root.
     enforce_genesis_state_root: bool,
@@ -158,12 +161,7 @@ pub struct FinalChain {
     dpos_phalaenopsis_period: FinalChainBlockNumber,
     dpos_cacti_period: FinalChainBlockNumber,
     dpos_cacti_delegation_locking_period: u64,
-    /// DAG VDF sortition vote-count ceiling after the configured legacy
-    /// total-vote-count compatibility boundary.
-    ///
-    /// New Rust-routed production blocks use this post-Magnolia ceiling. The
-    /// boundary below remains explicit until the block proposer no longer needs
-    /// to validate historical fixtures produced by legacy C++ code.
+    /// DAG VDF sortition vote count limit at and after the configured boundary.
     dag_vdf_sortition_max_vote_count: u64,
     /// Exclusive period boundary below which legacy DAG VDF sortition uses the
     /// snapshot total eligible vote count.

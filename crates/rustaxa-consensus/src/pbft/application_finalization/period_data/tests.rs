@@ -1,3 +1,5 @@
+//! Checks when publication can reuse signed transactions at the same position.
+
 use super::*;
 use crate::pbft_execution_validation::fixtures::{context, limits, signed_block, signed_dag};
 use crate::pbft_execution_validation::{PbftExecutionSnapshot, PbftExecutionTransactionLookup};

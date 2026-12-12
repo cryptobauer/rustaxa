@@ -1,3 +1,5 @@
+//! Builds vote identities for uniqueness, threshold and cleanup tests.
+
 use super::*;
 
 fn h256(v: u64) -> H256 {

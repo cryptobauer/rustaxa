@@ -1,7 +1,5 @@
-//! Native pillar vote, bundle, lookup, and finalization application tasks.
-//!
-//! The service owns every stateful operation and uses generation-bound prepare/apply
-//! stages around borrowed FinalChain queries. This module has no CXX dependency.
+//! Binds pillar vote admission and finalization to the anchor generation so that FinalChain
+//! queries can run outside the pillar lock.
 
 use crate::FinalChain;
 use crate::pillar::chain::{
@@ -100,6 +98,8 @@ const MAX_SINGLE_VOTE_PREPARATIONS: usize = 4_096;
 
 const PILLAR_VOTE_STATUS_UNKNOWN: u8 = 255;
 
+/// Returns an error for malformed encoding. Check `signature_valid` before using the
+/// recovered voter.
 pub fn pillar_vote_inspect(vote_rlp: &[u8]) -> Result<PillarVoteInspection> {
     Ok(inspect_pillar_vote_from_rlp(vote_rlp)?.into())
 }

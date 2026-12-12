@@ -1,3 +1,5 @@
+//! Checks head recovery and retention of the last non-null DAG anchor.
+
 use super::*;
 use rlp::RlpStream;
 use rustaxa_storage::{Config, Storage};

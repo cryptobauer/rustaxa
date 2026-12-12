@@ -3,12 +3,10 @@
 use super::*;
 
 impl FinalChainRewardSchedulerRuntime {
-    /// Grants the one joint-startup recovery privilege to an authenticated
-    /// StateAPI epoch constructed by the same application factory.
+    /// Authorizes joint startup once for the initial execution epoch.
     ///
-    /// Merely constructing FinalChain, observing an epoch, or finding no
-    /// pending publication does not grant this privilege. The sole application
-    /// startup composition must call this after its first validated preflight.
+    /// An observation alone cannot establish a fresh timer. Startup must
+    /// explicitly authorize the epoch after the first validated preflight.
     pub(crate) fn authorize_joint_startup(
         &mut self,
         state_api_epoch: u64,
@@ -72,13 +70,11 @@ impl FinalChainRewardSchedulerRuntime {
         Ok(())
     }
 
-    /// Validates deletion of an uncommitted durable publication marker after
-    /// StateAPI reports the exact prior descriptor and no staged marker.
+    /// Checks whether recovery can clear an uncommitted publication marker.
     ///
-    /// A same-epoch live StateAPI cannot prove what happened to Go's mutable
-    /// cleanup timer and is rejected. Safe deletion requires either the
-    /// explicitly authorized joint-startup timer-zero fact or a previously
-    /// verified discard/reopen that replaced the marker's old epoch.
+    /// The prior descriptor and absence of staged work do not prove that the
+    /// cleanup timer was reset. Require joint startup or a verified discard
+    /// that replaced the old execution epoch.
     pub(crate) fn validate_uncommitted_clear(
         &self,
         marker_state_api_epoch: u64,
@@ -205,12 +201,9 @@ impl FinalChainRewardSchedulerRuntime {
         self.install_applied(binding)
     }
 
-    /// Retains a verified StateAPI discard transition before fallible reopen
-    /// validation.
-    ///
-    /// The actual timer has already reset, so ordinary admission remains closed.
-    /// A later recovery may accept only the exact replacement epoch and must
-    /// validate its descriptor and provenance before applying the transition.
+    /// Records the epoch change before checking the reopened state. Admission
+    /// stays closed until the owner verifies the replacement epoch, committed
+    /// descriptor and provenance.
     pub(crate) fn record_verified_discard(
         &mut self,
         expected_old_epoch: u64,
@@ -246,8 +239,8 @@ impl FinalChainRewardSchedulerRuntime {
         Ok(())
     }
 
-    /// Applies a retained discard only after the replacement StateAPI's exact
-    /// committed head and provenance have been validated by the owner.
+    /// Applies the recorded discard after the owner verifies the reopened head
+    /// and provenance.
     pub(crate) fn complete_verified_reopen(
         &mut self,
         state_api_epoch: u64,

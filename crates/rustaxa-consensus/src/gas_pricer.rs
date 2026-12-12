@@ -1,11 +1,7 @@
-//! Deterministic gas-price oracle used by Rust-backed consensus shims.
+//! Selects the pool bid or a percentile of finalized block minima.
 //!
-//! The oracle mirrors legacy `GasPricer` behavior without owning transaction
-//! objects or storage. Callers provide either live transaction gas-price facts
-//! or finalized-block gas-price facts loaded through a repository-specific
-//! adapter. The module maintains the rolling history used by block gas pricing,
-//! applies the configured minimum price floor, and intentionally ignores
-//! zero-priced blocks exactly as the legacy implementation does.
+//! A block with a zero minimum contributes no sample, even if it contains
+//! other transactions with positive prices. Both modes apply the price floor.
 
 use anyhow::{Context, Result, anyhow, ensure};
 use ethereum_types::U256;
@@ -19,13 +15,10 @@ const TRANSACTION_GAS_PRICE_POS_IN_RLP: usize = 1;
 
 /// Runtime configuration for [`GasPriceOracle`].
 ///
-/// `percentile` is the inclusive legacy percentile in the `0..=100` range.
-/// `minimum_price` is applied as a floor to all public bids. `history_blocks`
-/// bounds the finalized-block history used by block gas pricing.
-/// `is_light_node` controls whether missing finalized transaction payloads stop
-/// storage restoration or are treated as an error by the bridge adapter.
-/// `blocks_gas_pricer` disables block-history updates when the node uses the
-/// transaction-pool price path instead.
+/// The percentile is in `0..=100`. For `n` samples the oracle uses index
+/// `(n - 1) * percentile / 100` in ascending order, rounded down.
+/// A zero history capacity disables sampling. During restoration a missing
+/// period stops a lite node and causes an error for a full node.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct GasPricerConfig {
     pub percentile: u64,
@@ -74,9 +67,6 @@ impl GasPriceOracle {
     }
 
     /// Returns the transaction-pool bid with the minimum-price floor applied.
-    ///
-    /// This path is used when legacy `GasPricer` is constructed without the
-    /// finalized-block gas-pricer mode.
     pub fn bid_from_pool(&self, pool_price: U256) -> U256 {
         pool_price.max(self.config.minimum_price)
     }
@@ -101,10 +91,7 @@ impl GasPriceOracle {
 
     /// Records gas prices from a newly finalized non-empty block.
     ///
-    /// Empty inputs and zero minimum prices leave the oracle unchanged. When
-    /// the oracle is not configured for block-history pricing, the call is a
-    /// deliberate no-op so the same bridge object can preserve the legacy
-    /// `update` API in both modes.
+    /// Pool mode, empty inputs and zero minimum prices leave the oracle unchanged.
     pub fn update_from_gas_prices<I>(&mut self, gas_prices: I)
     where
         I: IntoIterator<Item = U256>,

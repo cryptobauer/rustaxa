@@ -14,8 +14,8 @@ use std::sync::{Arc, RwLock};
 use std::time::Instant;
 
 impl ProductionApplication {
-    /// Opens the selected chain. An unused storage root receives a genesis pair.
-    /// Partial stores follow the existing qualification checks and fail startup.
+    /// Opens the selected chain. If both store paths are absent, initializes the
+    /// genesis pair. If only one exists, startup fails.
     pub fn open<'a>(
         config: ProductionBootstrapConfig,
         keys: impl ExactSizeIterator<Item = &'a [u8]>,
@@ -23,8 +23,8 @@ impl ProductionApplication {
         Self::open_selected(config, keys, true, false)
     }
 
-    /// Opens the selected chain and takes custody of its ordered VRF keys.
-    /// An unused storage root receives a genesis pair.
+    /// Binds VRF keys in wallet order and opens the chain with metrics disabled.
+    /// The same initialization rules apply as for [`Self::open`].
     pub fn open_startup(startup: rustaxa_config::ProductionStartup) -> Result<Self> {
         Self::open_startup_with_metrics(startup, false)
     }

@@ -187,13 +187,9 @@ impl PbftManagerService {
         })
     }
 
-    /// Reports one predecessor status and captures a resulting reward request atomically.
-    ///
-    /// The status transition, queue effects, terminal cleanup, and generation-
-    /// bound reward identity sampling share one manager guard. Therefore no
-    /// replacement session can enter between advancing to `CheckRewardVotes`
-    /// and capturing the immutable period/hash request. The optional identity
-    /// is present only when the returned active step requests reward selection.
+    /// Holds the manager lock while applying the status and capturing any resulting reward
+    /// request. A replacement session cannot change the period or hash between those
+    /// operations.
     pub(crate) fn report_pbft_sync_admission_status_and_capture_reward_request(
         &self,
         cursor: u32,

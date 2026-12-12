@@ -20,7 +20,6 @@ pub(super) fn report(
         println!("  Proposal period for level {target_anchor_level} (Seek): {propose_period:?}");
 
         if let Some(pp) = propose_period {
-            // Check sortition params
             let sp = storage.metadata().params_change_for_period_rlp(pp)?;
             match &sp {
                 Some(data) => println!(
@@ -30,7 +29,6 @@ pub(super) fn report(
                 None => println!("  ⚠ No sortition params change found at/before period {pp}"),
             }
 
-            // Check period block hash (getPeriodBlockHash reads PBFT block for that period)
             let pd_raw = storage.period().data_raw(pp)?;
             if !pd_raw.is_empty() {
                 let period_rlp = Rlp::new(&pd_raw);
@@ -38,13 +36,10 @@ pub(super) fn report(
                 let pbft_block_hash = keccak256(pbft_rlp.as_raw());
                 println!("  Period block hash for period {pp}: {pbft_block_hash:?}");
 
-                // Reconstruct the VRF input: RLP(level) || RLP(period_block_hash)
-                // This is what makeVrfInput(level, period_block_hash) produces
+                // The VRF input concatenates two RLP values without an enclosing list.
                 let mut vrf_input = Vec::new();
-                // RLP encode level (uint64)
                 let level_rlp = rlp::encode(&target_anchor_level);
                 vrf_input.extend_from_slice(&level_rlp);
-                // RLP encode hash (H256 = 32 bytes)
                 let hash_rlp = rlp::encode(&pbft_block_hash);
                 vrf_input.extend_from_slice(&hash_rlp);
                 let vrf_input_hex = hex_encode(&vrf_input);
@@ -56,7 +51,6 @@ pub(super) fn report(
                 println!("  ⚠ Period data MISSING for period {pp}");
             }
 
-            // Also check the PREVIOUS period — maybe the block was created with that
             if pp > 0 {
                 let prev_pp = pp - 1;
                 let prev_raw = storage.period().data_raw(prev_pp)?;
@@ -77,10 +71,8 @@ pub(super) fn report(
                 }
             }
 
-            // CRITICAL CHECK: Seek(target_level + 1) simulates what the map returned
-            // BEFORE the finalization of period {pp} inserted the entry at exactly target_level.
-            // If a map entry was added at key=target_level during finalization, the ORIGINAL
-            // lookup when the block was created would have found the NEXT entry instead.
+            // Seeking one level higher skips any boundary at the target level. This
+            // approximates the earlier lookup only if that boundary was the sole change.
             let seek_next = storage
                 .dag()
                 .proposal_period_at_level(target_anchor_level + 1)?;
@@ -116,19 +108,16 @@ pub(super) fn report(
                 }
             }
 
-            // Check the last few sortition params changes to see if params changed recently
             let recent_sp = storage.metadata().last_sortition_params_changes_rlp(3)?;
             println!();
             println!("  Last {} sortition params changes:", recent_sp.len());
             for (i, sp_rlp) in recent_sp.iter().enumerate() {
                 let rlp = Rlp::new(sp_rlp);
-                // SortitionParamsChange RLP: [period, params_data...]
                 let sp_period: u64 = rlp.val_at(0).unwrap_or(0);
                 println!("    [{i}] period: {sp_period}, {} bytes RLP", sp_rlp.len());
             }
         }
 
-        // Dump VDF bytes from the target anchor block
         if let Some(blk) = all_nonfinalized.get(&target_anchor) {
             println!();
             println!("  Target anchor VDF data: {} bytes", blk.vdf.len());
@@ -140,7 +129,6 @@ pub(super) fn report(
             }
         }
 
-        // Check blocks at adjacent levels to see if they share the same proposal period
         println!();
         println!("  Proposal period lookup for each non-finalized level (Seek semantics):");
         for (lvl, blocks) in blocks_by_level {
@@ -161,10 +149,8 @@ pub(super) fn report(
             );
         }
 
-        // Dump the proposal_period_levels_map entries around the target level
         println!();
         println!("  Proposal period map entries (raw Seek walk around target level):");
-        // Scan entries starting from a level well below the target
         let scan_from = target_anchor_level.saturating_sub(200);
         let mut seen = 0;
         let mut prev_key = 0u64;
@@ -177,7 +163,6 @@ pub(super) fn report(
                 v.copy_from_slice(&value);
                 let map_level = u64::from_le_bytes(k);
                 let map_period = u64::from_le_bytes(v);
-                // Show entries near our target
                 if map_level >= scan_from && map_level <= target_anchor_level + 200 {
                     let gap = if prev_key > 0 {
                         format!(" (gap: {} levels)", map_level - prev_key)

@@ -1,32 +1,13 @@
-//! Deterministic PBFT vote-progress protocol planning.
-//!
-//! This module models the business-logic boundary for the future PBFT
-//! vote-progress pipeline. The planner receives one vote event's compact facts
-//! plus an explicit context and returns a protocol plan. It does not own
-//! long-lived vote state, mutate [`VerifiedVotes`], write storage, send network
-//! messages, or spawn async work. Callers execute returned intents at the
-//! boundary and may feed the resulting reports back into the planner.
-//!
-//! The current planner is intentionally staged because verified-vote insertion
-//! is a real state mutation. A first call with no insert report returns a
-//! `PendingVerifiedVoteInsert` plan carrying only insert-safe intents. After
-//! the executor applies that intent to the Rust-backed verified-vote index, a
-//! second call with the [`AddVerifiedVoteOutcome`] turns the mutation report
-//! into durable reward-vote, slashing, gossip, and PBFT-progress intents.
-//!
-//! [`InsertVerifiedVote`]: PbftVoteProgressIntent::InsertVerifiedVote
-//! [`VerifiedVotes`]: crate::verified_votes::VerifiedVotes
+//! Plans the effects of one vote around insertion into the verified vote index. If
+//! insertion is required, the caller submits its [`AddVerifiedVoteOutcome`] before the
+//! planner selects reward, slashing, gossip and progress effects.
 
 use ethereum_types::{H160, H256};
 
 use crate::verified_votes::{AddVerifiedVoteOutcome, ThresholdDecisionOutcome, VerifiedVote};
 use rustaxa_pbft_voting::PbftVoteType;
 
-/// Stable identity for one PBFT vote.
-///
-/// This is a compact consensus identity, not a network packet identity. Future
-/// ingress stages may derive it from canonical arena bytes without
-/// materializing a C++ `PbftVote`.
+/// Identifies a signed vote independently of the packet that carried it.
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
 pub struct PbftVoteIdentity {
     /// Canonical hash of the vote.
@@ -43,11 +24,7 @@ pub struct PbftVoteIdentity {
     pub voter: H160,
 }
 
-/// Plain fact bundle for one PBFT vote-progress planning pass.
-///
-/// All fields are caller-supplied facts. The planner does not recover
-/// signatures, read FinalChain, calculate DPoS eligibility, or inspect network
-/// packet objects in this slice.
+/// The caller supplies the vote identity and weight after signature and eligibility checks.
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
 pub struct PbftVoteProgressFact {
     /// Vote identity values.
@@ -64,11 +41,7 @@ pub struct PbftVoteProgressFact {
     pub valid_stale_reward_vote: bool,
 }
 
-/// Borrow-free context required by the PBFT vote-progress planner.
-///
-/// This is intentionally limited to scalar facts so it remains easy to supply
-/// from C++ shims, future ring-buffer stages, or unit tests. Long-lived
-/// verified-vote state stays outside the planner.
+/// The caller must use the same context before and after vote insertion.
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
 pub struct PbftVoteProgressContext {
     /// Current local PBFT period.
@@ -113,7 +86,6 @@ pub enum PbftVoteProgressStatus {
 }
 
 impl PbftVoteProgressStatus {
-    /// Stable numeric status for future bridge payloads and tests.
     #[must_use]
     pub const fn as_u8(self) -> u8 {
         match self {
@@ -132,11 +104,7 @@ impl PbftVoteProgressStatus {
     }
 }
 
-/// Domain-specific intent emitted by the PBFT vote-progress planner.
-///
-/// These intents stay typed in Rust so executors receive the identity needed to
-/// apply each effect. Future CXX bridge payloads can flatten them into
-/// `has_*` booleans and plain hash/address fields.
+/// Each intent identifies the vote or block needed for the requested effect.
 #[derive(Debug, Clone, Eq, PartialEq)]
 pub enum PbftVoteProgressIntent {
     /// Mark this vote hash as known to the source peer.
@@ -230,26 +198,8 @@ impl PbftVoteProgressPlan {
     }
 }
 
-/// Builds a deterministic, side-effect-free PBFT vote-progress plan.
-///
-/// Inputs:
-/// - `fact`: compact facts for the vote being processed.
-/// - `context`: scalar state view for the current planning pass.
-/// - `add_vote_report`: optional report from applying a previously returned
-///   verified-vote insertion intent.
-///
-/// Outputs:
-/// - A terminal reject/known plan, a pending verified-vote insertion plan, or a
-///   post-insertion plan with slashing/reward/gossip/progress intents.
-///
-/// Invariants and edge behavior:
-/// - The planner never mutates the verified-vote index itself.
-/// - Zero-weight votes are rejected before an insertion intent is emitted.
-/// - Old votes are rejected unless validation marked them as extra reward
-///   votes.
-/// - Proposal votes can require proposed-block sidecar bytes.
-/// - Insert reports that contain conflicts become slashing plans when slashing
-///   reporting is enabled in the context.
+/// Rejects zero weight and stale votes that do not qualify as extra reward votes. Conflict
+/// reports can request a double-voting proof when reporting is enabled.
 #[must_use]
 pub fn plan_pbft_vote_progress(
     fact: PbftVoteProgressFact,

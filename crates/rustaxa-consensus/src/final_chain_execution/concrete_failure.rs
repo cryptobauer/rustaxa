@@ -150,11 +150,9 @@ pub(super) fn discard_concrete_after_failure<E: FinalChainExecutionLeaf>(
     cause
 }
 
-/// Reopens StateAPI after an ambiguous concrete commit call and classifies the
-/// only two safe outcomes. An exact prior descriptor is discarded/cleared; an
-/// exact planned descriptor is accepted only with byte-identical Rust-authored
-/// provenance and no staged marker. Every other observation leaves the durable
-/// pending-publication marker intact for startup recovery.
+/// Reads committed state again after an ambiguous commit. The exact prior
+/// state permits cleanup. The planned state requires matching provenance and
+/// no staged marker. Other results leave the publication marker for recovery.
 pub(super) fn classify_ambiguous_concrete_commit<E: FinalChainExecutionLeaf>(
     final_chain: &FinalChain,
     leaf: &E,
@@ -244,15 +242,9 @@ pub(super) fn classify_ambiguous_concrete_commit<E: FinalChainExecutionLeaf>(
     )
 }
 
-/// Authorizes cleanup of a StateAPI transition staged before Rust could
-/// persist its publication marker.
-///
-/// All crash points from immediately after physical staging through rewards
-/// planning are externally equivalent: StateAPI still reports the exact prior
-/// committed descriptor plus one next-generation marker, while native
-/// FinalChain has no pending publication. Such state is safe only to discard;
-/// a foreign identity, generation, prior descriptor, or non-consecutive period
-/// is never treated as retryable work.
+/// Checks whether a staged transition without a pending FinalChain publication
+/// can be discarded. The marker must identify the same store, the exact prior
+/// state, the next generation and the next period.
 pub(super) fn orphaned_concrete_discard_request(
     expected_prior: FinalChainExternalEvmCommittedStateDescriptor,
     provenance: &FinalChainConcreteStateProvenance,

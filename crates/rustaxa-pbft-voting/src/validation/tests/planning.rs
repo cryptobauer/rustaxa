@@ -1,3 +1,5 @@
+//! Checks which validation failures can mark the replay cache.
+
 use super::*;
 
 fn vote_fact() -> PbftVoteValidationFact {

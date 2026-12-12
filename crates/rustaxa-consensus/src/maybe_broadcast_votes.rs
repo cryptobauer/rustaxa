@@ -1,11 +1,5 @@
-//! Native selection and acknowledgement for periodic consensus vote gossip.
-//!
-//! This module owns the `MaybeBroadcastVotes` daemon action end to end: cadence
-//! selection, canonical payload lookup/encoding, ordered transport requests,
-//! and exact acknowledgement validation. It exposes no manager action, bridge
-//! carrier, C++ object, or signing secret. Physical tarcap gossip remains a
-//! named host leaf and counters are committed only after every selected request
-//! is acknowledged successfully.
+//! Selects periodic vote broadcasts and prepares the payloads in send order. The manager
+//! commits the counters only after all required acknowledgements match the requests.
 
 use anyhow::{Result, anyhow, ensure};
 use ethereum_types::H256;
@@ -432,14 +426,9 @@ pub fn select_maybe_broadcast_votes(
     select_with_state(service, input)
 }
 
-/// Validates the complete transport acknowledgement set for one selected batch.
-///
-/// Acknowledgements must match request count, order, action identity, ordinal,
-/// and family exactly. A transport rejection is a valid retryable outcome and
-/// returns `None`, authorizing no counter mutation. Stale, missing, duplicate,
-/// or extra reports remain terminal contract errors. Empty selected batches
-/// commit their cadence counters immediately, matching legacy successful
-/// no-payload ticks.
+/// Acknowledgements must match every request in order, including the action, ordinal and
+/// family. A transport rejection returns `None` for retry. A malformed report is an error.
+/// An empty batch needs no acknowledgement.
 pub fn validate_maybe_broadcast_votes_acknowledgements(
     batch: &MaybeBroadcastVotesBatch,
     acknowledgements: &[VoteBroadcastAcknowledgement],

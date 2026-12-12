@@ -128,7 +128,7 @@ fn verify_block_authorization_snapshot_matches(
 }
 
 impl DagServiceState {
-    /// Opens a verification cursor for one [`DagManager::verifyBlock`] call.
+    /// Start a verification cursor for the supplied block and check its stored references.
     pub(crate) fn begin_verify_block_session(
         &mut self,
         input: DagVerifyBlockSessionInput,

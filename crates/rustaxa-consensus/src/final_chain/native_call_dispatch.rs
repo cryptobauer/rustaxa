@@ -264,9 +264,8 @@ impl FinalChain {
 
     /// Performs the account and intrinsic-gas checks needed before a read-only call.
     ///
-    /// Validation failures are represented as call outcomes because C++ RPC
-    /// expects EVM-style errors in `ExecutionResult`, while lock/overflow
-    /// failures remain Rust errors.
+    /// A failed gas or balance check produces a call outcome. Errors while
+    /// reading state or computing the required funds propagate to the caller.
     pub(super) fn validate_call_funds_and_gas(
         &self,
         request: &FinalChainCallRequest,

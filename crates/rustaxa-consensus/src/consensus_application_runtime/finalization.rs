@@ -175,12 +175,9 @@ impl ConsensusApplicationRuntime {
         })
     }
 
-    /// Composes one pillar anchor from native FinalChain state and the exact
-    /// bridge-contract facts supplied by the concrete EVM leaf.
-    ///
-    /// Header/state-root and DPoS snapshots never cross CXX. The host observes
-    /// only `period` and returns bridge root/epoch; missing native rows, corrupt
-    /// RLP, or report identity mismatches fail before protocol state advances.
+    /// Check the execution report identity before using its bridge data.
+    /// On success, read the header at `period` and validator vote counts at
+    /// `pillar_block_period` from FinalChain. These periods can differ.
     pub(super) fn load_pillar_anchor_state<E: ConsensusExecutionPort>(
         &self,
         effect_id: ConsensusEffectId,

@@ -2,7 +2,7 @@
 
 use super::*;
 
-/// CXX-free facts for one validated transaction admission attempt.
+/// Inputs for one validated transaction admission attempt.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct TransactionServiceValidatedAdmissionFact {
     /// Canonical transaction identity.
@@ -43,7 +43,7 @@ pub struct TransactionServiceAdmissionReport {
     pub finalized_period: Option<u64>,
     /// Hash inserted into the queue, when insertion published one.
     pub inserted_hash: Option<H256>,
-    /// Whether the retained shell should emit its transaction-added event.
+    /// Whether the caller should emit a transaction-added event.
     pub emit_transaction_added: bool,
 }
 

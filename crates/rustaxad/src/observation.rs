@@ -6,6 +6,7 @@ use rustaxa_consensus::{
 };
 use rustaxa_types::{PillarBlockData, transaction::LegacyTransactionEnvelope};
 
+/// Call the host only after the event payload passes the checks for its kind.
 pub struct Observer<F>(pub F);
 
 impl<F: Fn(&ConsensusObservationRequest, Option<&DagBlockView>)> ConsensusObserverPort

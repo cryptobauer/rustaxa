@@ -116,16 +116,9 @@ impl VerifiedVotes {
         step_votes.insert_voted_value(vote)
     }
 
-    /// Atomically inserts one verified vote into unique-voter tracking and
-    /// voted-value aggregation.
-    ///
-    /// The odd-step `Next` dual-vote special case is preserved exactly as in
-    /// `insert_unique_voter`. When uniqueness fails, this returns
-    /// `conflicting_vote_hash` for slashing decisions and leaves voted-value
-    /// aggregation unchanged.
-    ///
-    /// If voted-value insertion errors (for example, weight overflow), unique
-    /// voter state keeps its pre-call contents.
+    /// Checks uniqueness and inserts the vote atomically. A conflict returns the existing
+    /// hash without increasing weight. On overflow, the voter record also remains
+    /// unchanged.
     pub fn insert_vote_atomic(&mut self, vote: VerifiedVote) -> Result<AtomicVoteInsertOutcome> {
         let step = self.ensure_step_mut(vote.period, vote.round, vote.step);
         let slot = VoterSlot::select(step.unique_voters.get(&vote.voter), &vote);
@@ -153,14 +146,8 @@ impl VerifiedVotes {
         })
     }
 
-    /// Adds one verified vote and, when requested, applies deterministic
-    /// threshold effects for that vote.
-    ///
-    /// This is the smallest full primitive for deterministic VoteManager
-    /// transitions: uniqueness and voted-value insertion happen atomically, and
-    /// callers may request threshold processing in the same call. A zero
-    /// threshold rejects a new vote without changing the index. Existing
-    /// votes and conflicts keep their normal results.
+    /// Checks duplicates and conflicts before the threshold. A zero threshold rejects a new
+    /// vote without changing the index.
     pub fn add_verified_vote(
         &mut self,
         vote: VerifiedVote,

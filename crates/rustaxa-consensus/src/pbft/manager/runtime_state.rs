@@ -24,7 +24,7 @@ impl PbftManagerRuntime {
         }
     }
 
-    /// Returns the current Rust-owned scalar snapshot.
+    /// Returns the current scalar snapshot.
     pub fn snapshot(&self) -> PbftManagerRuntimeSnapshot {
         self.snapshot.clone()
     }
@@ -129,33 +129,14 @@ impl PbftManagerRuntime {
         )
     }
 
-    /// Returns whether Rust owns a validated candidate payload for an anchor.
-    ///
-    /// Inputs:
-    /// - `anchor_hash`: PBFT pivot DAG block hash used as the materialized DAG-order cache key.
-    ///
-    /// Outputs:
-    /// - `true` when native preparation published the complete canonical block
-    ///   and non-finalized-transaction payload for the anchor.
-    ///
-    /// Invariants and edge behavior:
-    /// - Rust owns both cache identity and payload bytes. External consumers may
-    ///   clone the payload but cannot report or mutate cache membership.
-    /// - The zero hash is treated like any other key, though candidate planning
-    ///   bypasses DAG preparation for null anchors.
+    /// A cache hit requires the validated DAG blocks and non-finalized transactions for
+    /// this anchor.
     pub fn has_cached_anchor_dag_order(&self, anchor_hash: H256) -> bool {
         self.cached_candidate_dag_payloads
             .contains_key(&anchor_hash)
     }
 
-    /// Returns the number of native candidate DAG payloads.
-    ///
-    /// Outputs:
-    /// - Count of validated anchor payloads retained by the manager runtime.
-    ///
-    /// Invariants and edge behavior:
-    /// - Payloads are process-local and intentionally not durable. Finalization
-    ///   validation uses this count to prove period-scoped cleanup completed.
+    /// Finalization uses the number of cached anchor payloads to verify cleanup.
     pub fn cached_anchor_dag_order_count(&self) -> u64 {
         self.cached_candidate_dag_payloads.len() as u64
     }
@@ -178,7 +159,7 @@ impl PbftManagerRuntime {
         self.snapshot.clone()
     }
 
-    /// Clones one cached candidate payload for an external leaf consumer.
+    /// Clones the cached payload so the caller can release the lock before use.
     pub fn cached_candidate_dag_payload(
         &self,
         anchor_hash: H256,
@@ -188,15 +169,7 @@ impl PbftManagerRuntime {
             .cloned()
     }
 
-    /// Clears all Rust-owned candidate DAG payloads.
-    ///
-    /// Outputs:
-    /// - Returns the current runtime snapshot for bridge consistency. Scalar PBFT manager fields
-    ///   are unchanged.
-    ///
-    /// Invariants and edge behavior:
-    /// - The existing native `ClearAnchorDagCache` finalization action invokes
-    ///   this operation; no external cache-clear report is required.
+    /// Clears candidate payloads without changing the manager cursor.
     pub fn clear_cached_anchor_dag_order(&mut self) -> PbftManagerRuntimeSnapshot {
         self.cached_candidate_dag_payloads.clear();
         self.snapshot.status = PbftManagerStartupRestoreStatus::Ready;
@@ -204,11 +177,8 @@ impl PbftManagerRuntime {
         self.snapshot.clone()
     }
 
-    /// Advances the Rust-owned scalar cursor after transition storage commits.
-    ///
-    /// The caller must only invoke this after the corresponding Rust storage
-    /// batch has been committed. Rejected plans are ignored so storage failure
-    /// cannot move the in-memory Rust cursor ahead of durable state.
+    /// Publish an accepted transition only after its storage batch commits. Rejected plans
+    /// leave the cursor unchanged.
     pub fn apply_committed_transition(&mut self, plan: &PbftManagerTransitionPlan) {
         if plan.status != PbftManagerTransitionStatus::Ready {
             return;

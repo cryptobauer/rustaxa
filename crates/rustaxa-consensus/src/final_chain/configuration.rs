@@ -3,9 +3,9 @@
 use super::*;
 
 impl FinalChain {
-    /// Selects the pinned public Go batched transaction lifecycle in a fixture.
-    /// Concrete StateAPI execution remains the default. This is a construction
-    /// input, retained separately from durable state and the cleanup timer.
+    /// Makes fixture cleanup read the parent jail list to reproduce the Go
+    /// batching rules. The default uses the current snapshot. This option does
+    /// not persist across restarts.
     #[cfg(feature = "synthetic-fixtures")]
     pub fn configure_synthetic_batched_lifecycle(&mut self) {
         self.synthetic_batched_lifecycle = true;

@@ -1,3 +1,6 @@
+//! PBFT chain links and proposer metadata. Use the link for continuity
+//! checks and the metadata decoder when the author is required.
+
 use ethereum_types::{H160, H256};
 
 /// Minimal deterministic PBFT block linkage data used by consensus state machines.
@@ -10,7 +13,7 @@ pub struct PbftBlockLink {
     pub block_hash: H256,
     /// Previous PBFT block hash encoded in the signed block.
     pub prev_block_hash: H256,
-    /// Pivot DAG block hash encoded in the signed block.
+    /// DAG anchor hash encoded in the signed PBFT block.
     pub pivot_dag_block_hash: H256,
     /// PBFT period encoded in the signed block.
     pub period: u64,

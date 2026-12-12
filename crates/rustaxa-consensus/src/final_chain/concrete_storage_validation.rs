@@ -2,9 +2,8 @@
 
 use super::*;
 
-/// Compares canonical storage candidates while treating an absent trie row as
-/// equivalent to a zero value. StateAPI omits zero-valued storage rows, whereas
-/// the native snapshot intentionally retains zero candidates for validation.
+/// An absent row matches an empty byte value in the native snapshot.
+/// Otherwise the two sets of possible encodings must have a common value.
 pub(super) fn concrete_storage_values_equivalent(
     left: Option<&Vec<Vec<u8>>>,
     right: Option<&Vec<Vec<u8>>>,

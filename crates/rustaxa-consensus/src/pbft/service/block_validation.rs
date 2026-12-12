@@ -2,13 +2,8 @@
 
 use super::*;
 
-/// Complete native input for ordinary PBFT block validation composition.
-///
-/// `fact` carries immutable candidate shape. The remaining fields provide the
-/// concrete inputs for the PBFT-chain, FinalChain, reward-vote, pillar, and DAG
-/// siblings. Every dependency status and deterministic DAG branch condition is
-/// normalized and recomputed on each call. Ordered reward hashes preserve PBFT
-/// block order.
+/// Preserve the order of reward hashes from the PBFT block. The service recomputes
+/// dependency checks for each call.
 #[derive(Debug, Clone, Eq, PartialEq)]
 pub struct PbftBlockValidationCandidate {
     /// Candidate shape; dependency statuses are ignored and recomputed.
@@ -28,21 +23,9 @@ pub struct PbftBlockValidationCandidate {
 }
 
 impl PbftService {
-    /// Drives ordinary PBFT block validation through every native dependency.
-    ///
-    /// `candidate` supplies immutable candidate shape, a possible DAG executor
-    /// report, and inputs that previously required C++ facade materialization.
-    /// Internally owned statuses are discarded and recomputed so callers cannot
-    /// bypass a native dependency. The task repeatedly
-    /// drives the block-validation planner through PBFT-chain linkage, delayed
-    /// FinalChain hash comparison, reward-vote selection, current pillar
-    /// anchor validation, and inline DAG preparation. It returns terminal
-    /// `Accept`, `Reject`, or `WaitForFinalization` plans.
-    ///
-    /// No manager guard is acquired or retained: each sibling or FinalChain
-    /// call completes before the next stateless planner transition. FinalChain,
-    /// verified-vote, pillar readiness, storage, and lock errors propagate;
-    /// deterministic missing or mismatching facts remain typed planner results.
+    /// Recomputes validation status from chain linkage, the delayed FinalChain hash, reward
+    /// votes, pillar state and DAG data. A missing FinalChain hash can require a retry.
+    /// Infrastructure errors propagate separately from the validation decision.
     pub fn validate_pbft_block_composed(
         &self,
         final_chain: &FinalChain,

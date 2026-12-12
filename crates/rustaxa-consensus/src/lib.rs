@@ -1,6 +1,6 @@
-//! Protocol decisions, consensus services and native FinalChain state.
-//! Application ports carry signing, transport and execution effects to their
-//! owners. Storage-backed services coordinate publication and recovery.
+//! DAG, transaction, PBFT and FinalChain rules.
+//! The runtime schedules effects. Execution coordinates publication across
+//! stores. [`consensus_query_api`] exposes stored records and live snapshots.
 
 pub mod concrete_state_projection;
 pub mod consensus_application;

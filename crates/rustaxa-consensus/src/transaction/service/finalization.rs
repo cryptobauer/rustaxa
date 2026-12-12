@@ -45,10 +45,8 @@ pub fn finalized_status_facts_from_period_data(
 
 /// Decodes canonical finalized transaction facts from one RLP transaction list.
 ///
-/// This supports the retained non-PBFT C++ compatibility method when its
-/// caller owns only a partially populated `PeriodData` object that cannot be
-/// canonically serialized. Each transaction is still decoded and hashed in
-/// Rust; malformed list or transaction RLP fails before state mutation.
+/// Supply the transaction list alone when the full period data is unavailable.
+/// Malformed transaction RLP fails before any state change.
 pub fn finalized_status_facts_from_transaction_list_rlp(
     transaction_list_rlp: &[u8],
 ) -> Result<Vec<TransactionServiceFinalizedStatusFact>> {

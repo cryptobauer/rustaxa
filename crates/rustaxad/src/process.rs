@@ -54,6 +54,7 @@ impl StopSignals {
         }
     }
 
+    /// Poll before and after sleep. A signal during sleep can wait until the timeout.
     #[cfg(target_os = "macos")]
     pub fn wait(&self, timeout: Duration) -> io::Result<Option<&'static str>> {
         let signal = self.pending_stop()?;

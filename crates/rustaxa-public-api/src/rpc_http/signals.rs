@@ -1,3 +1,5 @@
+//! Correlate HTTP submission and receipt measurements with the active request.
+
 use hyper::HeaderMap;
 use rustaxa_types::validator_signals::rpc::*;
 use rustaxa_types::validator_signals::{

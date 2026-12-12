@@ -2,12 +2,8 @@
 
 use super::*;
 
-/// Tri-state fact status for Rust-owned PBFT block validation orchestration.
-///
-/// The native application task records each dependency check with this status.
-/// `Missing` is distinct from `Invalid` for FinalChain lag and DAG order
-/// availability, where the caller may retry instead of treating the block as
-/// malicious.
+/// A missing FinalChain hash or DAG order can require a retry. An invalid result means that
+/// the check ran and failed.
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
 pub enum PbftManagerBlockValidationFactStatus {
     /// The fact has not been supplied yet.
@@ -20,7 +16,7 @@ pub enum PbftManagerBlockValidationFactStatus {
     Missing,
     /// The check is not required for this block/context.
     NotRequired,
-    /// Unknown bridge status.
+    /// Unknown status.
     Unknown,
 }
 
@@ -42,7 +38,6 @@ pub enum PbftCandidateDagPreparationStatus {
 }
 
 impl PbftManagerBlockValidationFactStatus {
-    /// Stable bridge code for a PBFT block-validation fact status.
     pub const fn as_u8(self) -> u8 {
         match self {
             Self::NotChecked => 0,
@@ -54,7 +49,6 @@ impl PbftManagerBlockValidationFactStatus {
         }
     }
 
-    /// Decodes a stable bridge status code.
     pub const fn from_u8(value: u8) -> Self {
         match value {
             0 => Self::NotChecked,
@@ -67,7 +61,7 @@ impl PbftManagerBlockValidationFactStatus {
     }
 }
 
-/// Next live check requested by Rust PBFT block validation planning.
+/// Next live check PBFT block validation planning.
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
 pub enum PbftManagerBlockValidationNextCheck {
     /// No further live check is needed.
@@ -78,11 +72,7 @@ pub enum PbftManagerBlockValidationNextCheck {
     ValidateFinalChainHash,
     /// Check reward-vote availability/validity for the candidate block.
     CheckRewardVotes,
-    /// Retired extra-data executor check, retained to reserve bridge code `3`.
-    ///
-    /// Extra-data presence and pillar-hash consistency are validated directly
-    /// from immutable facts by `plan_pbft_manager_block_validation`; producing
-    /// or reporting this check is a bridge-contract error.
+    /// Reserved check code `3`. The planner checks extra data directly.
     ValidateExtraData,
     /// Compare the embedded pillar block hash against the local pillar block.
     ValidatePillarBlock,
@@ -93,12 +83,11 @@ pub enum PbftManagerBlockValidationNextCheck {
     /// `CheckDagOrder` now includes DAG-order and weight validation. Stale
     /// sessions that still report this check are treated as contract errors.
     CheckDagWeight,
-    /// Unknown bridge status.
+    /// Unknown status.
     Unknown,
 }
 
 impl PbftManagerBlockValidationNextCheck {
-    /// Stable bridge code for the next requested check.
     pub const fn as_u8(self) -> u8 {
         match self {
             Self::None => 255,
@@ -114,10 +103,10 @@ impl PbftManagerBlockValidationNextCheck {
     }
 }
 
-/// PBFT block-validation runtime action selected by Rust.
+/// PBFT block-validation runtime action.
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
 pub enum PbftManagerBlockValidationAction {
-    /// C++ must execute `next_check` and call the planner again with the result.
+    /// Perform `next_check` and report the result to the planner.
     RunCheck,
     /// The block is accepted by all required checks.
     Accept,
@@ -125,12 +114,11 @@ pub enum PbftManagerBlockValidationAction {
     Reject,
     /// The FinalChain/state-root fact is missing and the caller may wait/retry.
     WaitForFinalization,
-    /// Supplied bridge facts violate the validation contract.
+    /// Supplied facts violate the validation contract.
     ContractError,
 }
 
 impl PbftManagerBlockValidationAction {
-    /// Stable bridge code for a PBFT block-validation action.
     pub const fn as_u8(self) -> u8 {
         match self {
             Self::RunCheck => 0,
@@ -142,10 +130,10 @@ impl PbftManagerBlockValidationAction {
     }
 }
 
-/// Final PBFT block-validation status selected by Rust.
+/// Final PBFT block-validation status.
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
 pub enum PbftManagerBlockValidationStatus {
-    /// Validation is still waiting for C++ to run a requested check.
+    /// The requested check has no result yet.
     Pending,
     /// All required checks accepted the PBFT block.
     Accepted,
@@ -167,12 +155,11 @@ pub enum PbftManagerBlockValidationStatus {
     DagOrderInvalid,
     /// DAG block weight rejected the block.
     DagWeightInvalid,
-    /// Supplied bridge facts violate the validation contract.
+    /// Supplied facts violate the validation contract.
     InvalidBridgeFacts,
 }
 
 impl PbftManagerBlockValidationStatus {
-    /// Stable bridge code for a PBFT block-validation status.
     pub const fn as_u8(self) -> u8 {
         match self {
             Self::Pending => 0,
@@ -191,26 +178,8 @@ impl PbftManagerBlockValidationStatus {
     }
 }
 
-/// Compact fact bundle for Rust-owned PBFT block validation orchestration.
-///
-/// Inputs:
-/// - Block identity fields let C++ correlate diagnostics and cached DAG state.
-/// - `*_status` fields are internal planner progress facts owned by the native
-///   application task.
-/// - `extra_data_required`, `extra_data_present`, and
-///   `extra_data_pillar_hash_present` let Rust validate the block's immutable
-///   extra-data shape without requesting a live executor check.
-/// - `pivot_is_null` and `dag_order_required` are normalized from the pivot and
-///   ordinary-validation contract; `pillar_block_required` is immutable policy.
-///
-/// Outputs are produced by `plan_pbft_manager_block_validation`.
-///
-/// Invariants and edge behavior:
-/// - Rust owns the ordering of all validation checks.
-/// - Native PBFT siblings own chain, FinalChain, reward-vote, pillar, DAG, and
-///   extra-data decisions; C++ supplies only immutable candidate facts.
-/// - Missing FinalChain hash facts return `WaitForFinalization`; proposal paths
-///   may treat that as rejection, while sync paths can wait and retry.
+/// Candidate identity and policy stay fixed while validation progresses. A missing
+/// FinalChain hash can require a wait and retry during sync.
 #[derive(Debug, Clone, Eq, PartialEq)]
 pub struct PbftManagerBlockValidationFact {
     /// Candidate PBFT block hash.
@@ -245,16 +214,14 @@ pub struct PbftManagerBlockValidationFact {
     pub dag_weight_status: PbftManagerBlockValidationFactStatus,
 }
 
-/// Side-effect-free PBFT block-validation plan for C++ execution.
+/// Validation decision or next check for a candidate block.
 #[derive(Debug, Clone, Eq, PartialEq)]
 pub struct PbftManagerBlockValidationPlan {
-    /// Runtime action C++ must take.
     pub action: PbftManagerBlockValidationAction,
     /// Current validation status.
     pub status: PbftManagerBlockValidationStatus,
     /// Next live-object check requested when `action == RunCheck`.
     pub next_check: PbftManagerBlockValidationNextCheck,
-    /// Stable diagnostic code for bridge/log consumers.
     pub error_code: &'static str,
 }
 
@@ -267,12 +234,11 @@ pub enum PbftManagerFinalChainHashStatus {
     Missing,
     /// Candidate hash does not match the local FinalChain block hash.
     Invalid,
-    /// Bridge supplied an unsupported status code.
+    /// Unknown status code.
     Unknown,
 }
 
 impl PbftManagerFinalChainHashStatus {
-    /// Stable bridge code for FinalChain hash validation status.
     pub const fn as_u8(self) -> u8 {
         match self {
             Self::Valid => 0,
@@ -282,7 +248,6 @@ impl PbftManagerFinalChainHashStatus {
         }
     }
 
-    /// Decodes a stable bridge status code into a domain status.
     pub const fn from_u8(value: u8) -> Self {
         match value {
             0 => Self::Valid,

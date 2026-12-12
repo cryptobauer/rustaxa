@@ -1,13 +1,9 @@
-//! Process-local lifecycle for the legacy slashing cleanup scheduler.
+//! Tracks the slashing cleanup timer outside the state trie.
 //!
-//! Go keeps `nextCleanUpBlock` in the live slashing `Contract`; it is neither
-//! part of the state trie nor recoverable from a committed root. This module
-//! models that cache separately from consensus state. A staged native session
-//! receives an immutable basis and returns a prepared successor. The successor
-//! becomes live only after the exact external-state generation and FinalChain
-//! publication to which it is bound have committed. Restart and verified
-//! StateAPI discard/reopen reset the cache to zero, matching construction of a
-//! new Go `StateTransition`.
+//! The Go reference contract kept `nextCleanUpBlock` in memory. A committed
+//! root cannot recover it. Each native session proposes the next timer value.
+//! The scheduler installs it only for the matching published transition.
+//! Joint startup and a verified discard followed by reopen reset it to zero.
 
 use super::FinalChainBlockNumber;
 use std::collections::BTreeMap;
@@ -186,9 +182,8 @@ mod recovery;
 impl FinalChainRewardSchedulerRuntime {
     /// Creates the scheduler paired with a newly constructed FinalChain.
     ///
-    /// Timer zero matches a newly constructed Go Contract. The sole application
-    /// factory must explicitly authorize the jointly constructed StateAPI epoch;
-    /// an ordinary observation cannot bind this runtime.
+    /// Only joint startup can bind the initial epoch to a zero timer.
+    /// An ordinary observation cannot establish that the timer was reset.
     pub(crate) fn new(published_head: FinalChainBlockNumber) -> Self {
         Self {
             source_instance_id: next_scheduler_instance(),
@@ -208,7 +203,7 @@ impl FinalChainRewardSchedulerRuntime {
     ///
     /// An unbound runtime can become live only through the explicitly named
     /// joint-startup operation. Ordinary preflight observations never prove
-    /// that FinalChain and StateAPI were freshly constructed together.
+    /// that FinalChain and the executor were constructed together.
     pub(crate) fn observe_live_epoch(&mut self, state_api_epoch: u64) -> anyhow::Result<()> {
         match self.epoch {
             FinalChainRewardSchedulerEpochState::Live(epoch) => {
@@ -227,7 +222,7 @@ impl FinalChainRewardSchedulerRuntime {
         }
     }
 
-    /// Validates the live StateAPI instance and captures one session basis.
+    /// Checks the live execution epoch before capturing the session timer.
     pub(crate) fn basis(
         &mut self,
         state_api_epoch: u64,

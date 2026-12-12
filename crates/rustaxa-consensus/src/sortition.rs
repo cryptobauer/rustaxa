@@ -25,7 +25,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 pub const ONE_PERCENT: u16 = 100;
 /// Fixed-point unit representing `100.00%`.
 pub const HUNDRED_PERCENT: u16 = 100 * ONE_PERCENT;
-/// Minimum allowed VRF threshold upper bound used by the C++ config.
+/// Minimum VRF threshold upper bound for tuning.
 pub const THRESHOLD_UPPER_MIN_VALUE: u16 = 0x50;
 
 const PBFT_BLOCK_POS_IN_PERIOD_DATA: usize = 0;
@@ -47,8 +47,7 @@ pub struct VrfParams {
 
 /// VDF difficulty parameters carried alongside the VRF threshold.
 ///
-/// These values are supplied by genesis configuration and are returned to C++
-/// unchanged by the Rust sortition parameter manager.
+/// Efficiency tuning preserves the VDF parameters from genesis.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct VdfParams {
     /// Minimum VDF difficulty.
@@ -105,11 +104,8 @@ pub struct SortitionConfig {
 }
 
 impl SortitionConfig {
-    /// Builds the complete native sortition configuration from flat bootstrap values.
-    ///
-    /// Inputs preserve the CXX bootstrap scalars exactly; the returned value groups
-    /// VRF, VDF, target-band, and interval facts without normalization. Invalid
-    /// ranges remain visible to the native service's existing validation path.
+    /// Groups runtime settings without normalization. The manager validates
+    /// the ranges when it loads the threshold history.
     #[allow(
         clippy::too_many_arguments,
         reason = "The constructor receives the separate runtime sortition settings."
@@ -192,7 +188,7 @@ impl SortitionParamsChange {
         Self::decode(&rlp).context("decode sortition params change RLP")
     }
 
-    /// Encodes this change using the storage format consumed by C++.
+    /// Encodes the threshold, activation period and interval efficiency in storage order.
     pub fn to_rlp_bytes(self) -> Vec<u8> {
         rlp::encode(&self).to_vec()
     }
@@ -252,16 +248,8 @@ pub struct PeriodEfficiencyCounts {
     pub total_dag_transaction_refs: u64,
 }
 
-/// Stateful runtime manager for sortition parameter updates.
-///
-/// The manager mirrors the C++ `SortitionParamsManager` runtime state that is
-/// needed by C++ callers: cached parameter changes, collected interval
-/// efficiencies, ignored sample counter, and current VRF threshold.
-///
-/// Production Rust-mode constructors attach an `Arc<rustaxa_storage::Storage>`
-/// so startup replay and period lookups use the native Rust storage module
-/// directly. Compatibility/unit-test constructors leave storage detached and
-/// operate only on explicit caller-provided facts.
+/// Tracks the current threshold, recent changes and the current sample window.
+/// Only a manager restored from storage can query historical periods directly.
 #[derive(Clone)]
 pub struct SortitionParamsManager {
     config: SortitionConfig,
@@ -295,12 +283,8 @@ impl SortitionService {
         })
     }
 
-    /// Borrows the native sortition runtime under its serialization mutex.
-    ///
-    /// This temporary guard exists for DAG composition that must acquire locks
-    /// in DAG-then-sortition order and keep the sampled parameters stable
-    /// through cursor revalidation. It must not cross FinalChain, CXX, or other
-    /// external executor calls.
+    /// Keep the sampled parameters stable while checking the DAG session.
+    /// Release the guard before calling FinalChain or any external executor.
     pub fn lock(&self) -> Result<SortitionServiceGuard<'_>> {
         Ok(SortitionServiceGuard(self.manager.lock().map_err(
             |_| anyhow::anyhow!("DAG_TRANSACTION_SERVICE_SORTITION_LOCK_POISONED"),
@@ -308,7 +292,7 @@ impl SortitionService {
     }
 }
 
-/// Temporary native guard for DAG/sortition atomic composition.
+/// Exclusive access to the current sortition parameters and sample window.
 ///
 /// Callers acquire this only after the DAG mutex and before any transaction
 /// mutex. Standalone sortition tasks may acquire it directly.

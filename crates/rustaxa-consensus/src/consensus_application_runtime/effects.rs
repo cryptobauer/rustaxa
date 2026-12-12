@@ -9,9 +9,9 @@ use super::CONSENSUS_OBSERVATION_KIND_FINALIZED_BLOCK;
 /// Stable identity of one host effect within a restartable runtime generation.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct ConsensusEffectId {
-    /// Monotonic native run generation. Zero is never issued.
+    /// Run generation, or zero for an operation outside the blocking loop.
     pub generation: u64,
-    /// Monotonic effect sequence within `generation`. Zero is never issued.
+    /// The runtime issues positive sequence numbers within each generation.
     pub sequence: u64,
 }
 
@@ -113,7 +113,7 @@ pub struct ReportMaliciousPeerRequest {
     pub evidence_rlp: Vec<u8>,
 }
 
-/// Exact canonical DAG-block transport leaf.
+/// Canonical DAG block for gossip.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct GossipDagBlockRequest {
     pub effect_id: ConsensusEffectId,
@@ -128,7 +128,7 @@ pub struct DagGasEstimateInput {
     pub transaction_rlp: Vec<u8>,
 }
 
-/// Exact unlocked DAG proposer gas-estimation leaf.
+/// Transactions to estimate together for one DAG proposal period.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct DagGasEstimateRequest {
     pub effect_id: ConsensusEffectId,
@@ -170,7 +170,7 @@ pub struct OwnedDagGasRequest<'a> {
     pub(crate) request: &'a DagGasEstimateRequest,
 }
 
-/// Settled gas for each signed transaction in the production packing batch.
+/// Gas estimates for a packing or verification request.
 pub struct OwnedDagGasReport {
     pub effect_id: ConsensusEffectId,
     pub estimates: Vec<OwnedDagGasEstimate>,
@@ -181,7 +181,8 @@ pub struct OwnedDagGasEstimate {
     pub gas_used: u64,
 }
 
-/// Public observer fact emitted after native DAG/transaction publication.
+/// Notify the host of a transaction, DAG block, pillar block or finalized block.
+/// A finalized block carries its period and hash with an empty RLP payload.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ConsensusObservationRequest {
     pub effect_id: ConsensusEffectId,
@@ -224,8 +225,8 @@ pub struct EvmFinalizationRequest {
     pub effect_id: ConsensusEffectId,
     pub period_data_rlp: Vec<u8>,
     pub previous_cert_vote_rlps: Vec<Vec<u8>>,
-    /// Optional host-supplied legacy vote weights. Native callers leave this
-    /// empty and use the weight embedded in canonical vote RLP.
+    /// Supply one weight per previous cert vote, or leave the list empty
+    /// to require an embedded weight in each vote.
     pub previous_cert_vote_weights: Vec<u64>,
     pub finalized_dag_hashes: Vec<[u8; 32]>,
     pub blocks_per_year: u32,
@@ -242,10 +243,7 @@ pub struct EvmFinalizationReport {
     pub error_code: String,
 }
 
-/// Exact FinalChain/EVM read needed to reconstruct a due pillar block after restart.
-///
-/// The period is the already-finalized DPoS snapshot selected by native startup
-/// policy. No general state handle or query callback crosses the boundary.
+/// Request bridge data at the header period and voting data at the pillar period.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PillarAnchorStateRequest {
     pub effect_id: ConsensusEffectId,
@@ -263,11 +261,9 @@ pub struct PillarAnchorValidatorVoteCount {
     pub vote_count: u64,
 }
 
-/// Canonical finalized state returned for one startup pillar anchor read.
-///
-/// `block_header_rlp` is retained for boundary diagnostics and parity; native
-/// pillar construction consumes the typed state root, bridge root, and bridge
-/// epoch. Failed reports must leave all payload fields empty or zeroed.
+/// The production executor supplies the bridge root and epoch. After checking
+/// the effect ID and success flag, the runtime fills in the FinalChain header,
+/// state root and vote counts.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PillarAnchorStateReport {
     pub effect_id: ConsensusEffectId,
@@ -276,7 +272,7 @@ pub struct PillarAnchorStateReport {
     pub state_root: [u8; 32],
     pub bridge_root: [u8; 32],
     pub bridge_epoch: [u8; 32],
-    /// Complete nonzero validator vote-count snapshot in canonical host order.
+    /// Eligible validator vote counts in the order supplied by FinalChain.
     pub validator_vote_counts: Vec<PillarAnchorValidatorVoteCount>,
     /// Vote counts for `request.signer_addresses`, in the same order.
     pub signer_vote_counts: Vec<u64>,

@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 type SignatureObserver<'a> = &'a mut dyn FnMut(Instant, Duration, bool);
 
-/// Ordered transaction views prepared for retained C++ materialization.
+/// Transactions to resolve for one verification session.
 #[derive(Clone, Debug)]
 pub struct DagVerifyBlockTransactionPreparation {
     /// Exact native verifier cursor identity.
@@ -16,7 +16,7 @@ pub struct DagVerifyBlockTransactionPreparation {
     pub transactions: Vec<TransactionServiceTransactionView>,
 }
 
-/// Cursor-bound completion facts after retained C++ transaction materialization.
+/// Account nonces for the same verification session and proposal period.
 #[derive(Clone, Debug)]
 pub struct DagVerifyBlockTransactionCompletionReport {
     /// Cursor returned by the matching preparation.
@@ -43,7 +43,7 @@ enum DagVerifyBlockAuthorizationRequestOrStep {
     Step(DagVerifyBlockSessionStep),
 }
 
-/// Proof-bearing facts supplied by the retained C++ verifier adapter.
+/// Block and proposal period inputs for the pending VDF check.
 #[derive(Clone, Debug)]
 pub struct DagVerifyBlockVdfRequest {
     /// Exact verifier cursor identity.
@@ -88,7 +88,7 @@ impl DagTransactionService {
     /// Opens a native DAG verification cursor from canonical block facts.
     ///
     /// Storage-backed prechecks and cursor replacement are completed while the
-    /// DAG owner is locked. No CXX carrier or external executor participates.
+    /// DAG service holds the lock.
     pub fn begin_verify_block_session(&self, input: DagVerifyBlockSessionInput) -> Result<()> {
         self.dag.lock()?.begin_verify_block_session(input)
     }
@@ -100,9 +100,8 @@ impl DagTransactionService {
 
     /// Resolves the active transaction query from native queue, sidecar, and storage state.
     ///
-    /// Locks are acquired DAG then transaction. The cursor does not advance;
-    /// C++ may materialize the returned canonical payloads before reporting
-    /// exact-period account facts.
+    /// Locks DAG state before transaction state. The cursor stays at this
+    /// step while the caller resolves account nonces for the proposal period.
     pub fn prepare_verify_block_transactions(
         &self,
     ) -> Result<DagVerifyBlockTransactionPreparation> {

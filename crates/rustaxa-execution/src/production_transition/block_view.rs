@@ -1,3 +1,6 @@
+//! Routes execution reads to a concrete checkpoint or to the overlay above it.
+//! The selected view determines whether reads include earlier settled writes.
+
 use super::block_overlay::OverlayView;
 use rustaxa_storage::ConcreteExecutionProbeView;
 use rustaxa_types::concrete_state::{

@@ -1,3 +1,5 @@
+//! Checks that local votes and their progress rows commit together.
+
 use super::*;
 use rustaxa_storage::{Column, Config};
 

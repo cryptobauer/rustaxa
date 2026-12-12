@@ -3,12 +3,8 @@
 use super::*;
 
 impl PbftService {
-    /// Validates local proposer sortition identity/keys and resolves DPoS facts.
-    ///
-    /// Request validation happens before any FinalChain read. The method resolves
-    /// DPoS facts in the original bridge order and returns typed status results
-    /// when lookup outcomes are future/invalid. Identity and VRF errors precede
-    /// period conversion; infrastructure lookup failures are returned as errors.
+    /// Checks signing identity and VRF inputs before period conversion and FinalChain
+    /// queries. Lookup failures propagate separately from sortition decisions.
     pub fn generate_and_validate_proposer_sortition(
         &self,
         final_chain: &FinalChain,
@@ -113,15 +109,8 @@ impl PbftService {
         )
     }
 
-    /// Collects one PBFT-period total DPoS-vote fact through FinalChain.
-    ///
-    /// The current FinalChain head is sampled first as a diagnostic value; it is
-    /// not an atomic snapshot with the subsequent period lookup. Ready totals are
-    /// typed data, while future or failed/corrupt lookups are typed unavailable
-    /// facts. Only failure to sample the diagnostic head returns an error.
-    ///
-    /// The sampled head is returned for diagnostics and is not atomically tied to
-    /// the sub-reads for `request.period`.
+    /// The diagnostic head can change before the eligible vote count lookup. A failed head
+    /// read is an error. An unavailable count produces a status.
     pub fn collect_dpos_total_vote_count(
         &self,
         final_chain: &FinalChain,
@@ -144,23 +133,9 @@ impl PbftService {
         })
     }
 
-    /// Collects one ordered wallet-subset aggregate DPoS vote fact through
-    /// FinalChain.
-    ///
-    /// The head is sampled first for diagnostics. Addresses retain caller order
-    /// and duplicates, and counts use legacy wrapping `u64` addition.
-    ///
-    /// Before any FinalChain address lookup, `eligible_wallet_period` must match
-    /// the requested `period`. A mismatch is a deterministic, non-error short
-    /// circuit with typed unavailable status and `eligible_wallet_period_ready =
-    /// false`. When ready, an empty subset returns ready zero without a period
-    /// lookup.
-    ///
-    /// Future or failed/corrupt lookups are typed unavailable facts; head-sampling
-    /// failure is an error.
-    ///
-    /// The sampled head is returned for diagnostics and is not atomically tied to
-    /// the sub-reads for this request's address list.
+    /// Preserves address order and duplicates and adds counts with wrapping arithmetic. A
+    /// wallet period mismatch skips all address queries. An empty matching subset returns
+    /// zero. The diagnostic head and counts are separate reads.
     pub fn collect_dpos_wallet_aggregate_vote_count(
         &self,
         final_chain: &FinalChain,
@@ -198,15 +173,8 @@ impl PbftService {
         })
     }
 
-    /// Collects one-wallet DPoS eligibility through FinalChain.
-    ///
-    /// The head is sampled first for diagnostics, then the exact period/address
-    /// lookup returns a typed vote count. Eligibility is derived from a ready
-    /// nonzero count. Future or failed/corrupt lookups are typed unavailable;
-    /// head-sampling failure is returned as an error.
-    ///
-    /// The sampled head is returned for diagnostics and is not atomically tied to
-    /// the lookup row for `request.address`.
+    /// A ready, nonzero eligible vote count establishes eligibility. The diagnostic head
+    /// and the account are read separately.
     pub fn collect_dpos_wallet_eligibility(
         &self,
         final_chain: &FinalChain,
@@ -231,15 +199,9 @@ impl PbftService {
         })
     }
 
-    /// Collects one batch of ordered one-wallet DPoS eligibility facts.
-    ///
-    /// The diagnostic head is sampled first. Address order and duplicates are
-    /// preserved; each lookup has its own typed outcome, and the first unavailable
-    /// diagnostic becomes the top-level batch error. Empty batches are ready even
-    /// for future periods. Only head-sampling failure returns an error.
-    ///
-    /// The sampled head is returned for diagnostics and is not atomically tied to
-    /// all per-address lookups.
+    /// Returns one result per address, including duplicates, and reports the first
+    /// unavailable result for the batch. An empty batch is ready even for a future period.
+    /// The diagnostic head and the counts are separate reads.
     pub fn collect_dpos_wallet_eligibility_batch(
         &self,
         final_chain: &FinalChain,

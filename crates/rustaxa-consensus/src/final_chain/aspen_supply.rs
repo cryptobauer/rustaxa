@@ -17,9 +17,8 @@ pub(super) enum AspenSupplyState {
 
 /// Aspen part-two yield fraction scaled by `ASPEN_YIELD_PRECISION`.
 ///
-/// This lifecycle value is consensus-private: public and CXX query boundaries
-/// continue to expose the legacy `u64`, while the wrapper prevents supply
-/// amounts and persisted yield from being interchanged inside reward planning.
+/// Public queries expose a `u64`. This type keeps the yield separate from
+/// supply amounts in reward calculations.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 #[repr(transparent)]
 pub(super) struct AspenYield(pub(super) u64);

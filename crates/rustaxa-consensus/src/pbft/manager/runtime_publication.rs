@@ -38,34 +38,15 @@ impl PbftManagerRuntime {
         )
     }
 
-    /// Records the delayed executed-block status reset after persistence.
-    ///
-    /// Reset-consensus plans keep the legacy wait-for-finalization ordering for
-    /// the durable `ExecutedBlock` manager status. The bridge calls this only
-    /// after that Rust storage write succeeds, so later C++ mirror updates are
-    /// sourced from an authoritative Rust runtime snapshot instead of a stale
-    /// pre-reset flag.
+    /// Publish this reset only after finalization and the durable executed-block reset.
     pub fn apply_committed_executed_block_reset(&mut self) {
         self.snapshot.status = PbftManagerStartupRestoreStatus::Ready;
         self.snapshot.executed_pbft_block = false;
         self.snapshot.error_code.clear();
     }
 
-    /// Records the executed-PBFT status selected by an accepted finalization plan.
-    ///
-    /// Inputs:
-    /// - `executed_pbft_status`: final live manager flag from the Rust
-    ///   finalization storage-write intent.
-    ///
-    /// Outputs:
-    /// - Returns the updated Rust-owned runtime snapshot for compatibility
-    ///   mirror hydration.
-    ///
-    /// Invariants and edge behavior:
-    /// - This does not write storage. The finalization runtime must persist the
-    ///   executed-status stage before reporting the `SetExecutedFlag` action.
-    /// - C++ must not derive this flag from sidecar state; the accepted Rust
-    ///   finalization intent is the source of truth.
+    /// Publish the executed flag from the accepted plan only after the corresponding
+    /// storage stage succeeds.
     pub fn apply_committed_finalization_executed_status(
         &mut self,
         executed_pbft_status: bool,
@@ -76,23 +57,8 @@ impl PbftManagerRuntime {
         self.snapshot.clone()
     }
 
-    /// Records a committed next-vote status after Rust storage persistence.
-    ///
-    /// Inputs:
-    /// - `status`: stable PBFT manager status id for the next-voted soft value
-    ///   or next-voted null-block-hash flag.
-    ///
-    /// Outputs:
-    /// - Updates the matching runtime snapshot flag and clears the restore
-    ///   error code.
-    ///
-    /// Invariants and edge behavior:
-    /// - Callers must persist the matching status row before invoking this
-    ///   method, so the long-lived runtime never advances ahead of durable
-    ///   storage.
-    /// - Unsupported status ids are ignored here because
-    ///   `apply_next_voted_status_storage` rejects them before the bridge calls
-    ///   this method.
+    /// Publish a next-vote status only after persistence. The storage operation rejects
+    /// unknown identifiers, which this method ignores.
     pub fn apply_committed_next_voted_status(&mut self, status: u8) {
         match status {
             PBFT_MGR_STATUS_NEXT_VOTED_SOFT_VALUE => {
@@ -107,23 +73,7 @@ impl PbftManagerRuntime {
         self.snapshot.error_code.clear();
     }
 
-    /// Records a committed PBFT manager cursor field after Rust storage persistence.
-    ///
-    /// Inputs:
-    /// - `field`: stable PBFT manager field id for round or step.
-    /// - `value`: durable cursor value that was just written to storage.
-    ///
-    /// Outputs:
-    /// - Updates the matching runtime snapshot field and clears the restore
-    ///   error code.
-    ///
-    /// Invariants and edge behavior:
-    /// - Callers must persist the matching field row before invoking this
-    ///   method, so the long-lived runtime never advances ahead of durable
-    ///   storage.
-    /// - Unsupported fields are ignored here because
-    ///   `apply_pbft_manager_cursor_field_storage` rejects them before the
-    ///   bridge calls this method.
+    /// Publish an absolute round or step only after persistence. Other fields are ignored.
     pub fn apply_committed_cursor_field(&mut self, field: u8, value: u32) {
         match field {
             PBFT_MGR_FIELD_ROUND => self.snapshot.round = u64::from(value),
@@ -134,26 +84,8 @@ impl PbftManagerRuntime {
         self.snapshot.error_code.clear();
     }
 
-    /// Records a committed dynamic-lambda storage stage in the runtime snapshot.
-    ///
-    /// Inputs:
-    /// - `rounds_count_dynamic_lambda` is the durable post-adjust accumulator
-    ///   written by the Rust finalization storage stage.
-    /// - `dynamic_lambda_ms` is the durable post-adjust PBFT manager lambda
-    ///   written by the same stage.
-    ///
-    /// Outputs:
-    /// - Updates the runtime snapshot so later transition facts and public
-    ///   compatibility mirrors source dynamic-lambda state from Rust runtime
-    ///   state rather than C++ mirror fields.
-    ///
-    /// Invariants and edge behavior:
-    /// - Callers must invoke this only after the Rust-owned finalization
-    ///   storage stage has been accepted, so the runtime snapshot never
-    ///   advances ahead of durable dynamic-lambda state.
-    /// - Zero dynamic lambda values are ignored because startup restore rejects
-    ///   missing Cacti dynamic-lambda state and transition lambda calculations
-    ///   require a nonzero round-one lambda.
+    /// Publish the adjusted lambda and accumulator only after the storage stage succeeds. A
+    /// round cannot use a zero lambda.
     pub fn apply_committed_dynamic_lambda(
         &mut self,
         rounds_count_dynamic_lambda: u32,
@@ -172,23 +104,8 @@ impl PbftManagerRuntime {
         self.snapshot.clone()
     }
 
-    /// Records committed broadcast counter state in the runtime snapshot.
-    ///
-    /// Inputs:
-    /// - The four counters are the next values produced by the Rust broadcast
-    ///   planner/report contract or by Rust-planned compatibility reset effects
-    ///   such as force-broadcast and reward-vote counter reset.
-    ///
-    /// Outputs:
-    /// - Updates the runtime snapshot and returns it for C++ compatibility
-    ///   mirror hydration.
-    ///
-    /// Invariants and edge behavior:
-    /// - Counters are live runtime state, not durable PBFT manager storage.
-    /// - Zero counters are rejected because broadcast planning treats zero as
-    ///   malformed input and legacy counters are one-based.
-    /// - Rejected updates leave the previous runtime snapshot unchanged and
-    ///   return an invalid snapshot with a stable error code.
+    /// Broadcast counters are process-local and start at one. A zero value rejects the
+    /// update without changing the current snapshot.
     pub fn apply_committed_broadcast_counters(
         &mut self,
         broadcast_votes_counter: u32,
@@ -215,26 +132,8 @@ impl PbftManagerRuntime {
         self.snapshot.clone()
     }
 
-    /// Records committed cert-voted block metadata in the runtime snapshot.
-    ///
-    /// Inputs:
-    /// - `period` and `round` identify the PBFT manager cursor that produced
-    ///   the cert vote.
-    /// - `block_hash` identifies the live compatibility block sidecar C++ may
-    ///   still materialize for vote placement and proposed-block APIs.
-    ///
-    /// Outputs:
-    /// - Updates the runtime snapshot and returns it for compatibility mirror
-    ///   hydration.
-    ///
-    /// Invariants and edge behavior:
-    /// - The durable cert-voted recovery payload must be written before this
-    ///   method is called for newly produced cert votes.
-    /// - The runtime owns only compact metadata; C++ remains the temporary
-    ///   owner of `PbftBlock` materialization until proposed-block sidecars
-    ///   move to Rust.
-    /// - Zero period or round values are rejected and leave the runtime
-    ///   unchanged.
+    /// Persist the cert-voted block before publishing its identity here. A zero period or
+    /// round leaves the runtime unchanged.
     pub fn apply_committed_cert_voted_block(
         &mut self,
         period: u64,
@@ -256,20 +155,8 @@ impl PbftManagerRuntime {
         self.snapshot.clone()
     }
 
-    /// Records a completed Rust-planned period advance.
-    ///
-    /// Inputs:
-    /// - `new_period`: PBFT period produced by the runtime-owned
-    ///   `plan_advance_period_after_reset` operation.
-    ///
-    /// Outputs:
-    /// - Updates the Rust-owned runtime period after the C++ executor has
-    ///   completed the ordered advance-period effects.
-    ///
-    /// Invariants and edge behavior:
-    /// - `new_period` must be strictly greater than the current runtime period;
-    ///   invalid reports leave the snapshot unchanged and return an invalid
-    ///   snapshot with a stable error code.
+    /// Publish a strictly greater period that matches the committed reset. Success consumes
+    /// the reset.
     pub fn apply_committed_period_advance(
         &mut self,
         new_period: u64,

@@ -137,7 +137,7 @@ pub use sync_payload::{
     collect_non_finalized_sync_payload_from_storage,
 };
 
-/// Immutable block metadata used to update Rust-owned `DagManager` state.
+/// Block metadata for the graph and non-finalized indexes.
 ///
 /// Inputs:
 /// - `hash`: DAG block hash. It must be nonzero.
@@ -159,18 +159,11 @@ pub struct DagManagerBlock {
     pub difficulty: u32,
 }
 
-/// Complete snapshot used to rebuild Rust-owned `DagManager` state from the
-/// C++ side while DB, transaction, event, and network ownership still lives in
-/// C++.
+/// Input for rebuilding the graph at one finalized period.
 ///
-/// Inputs:
-/// - anchors and period mirror the legacy manager state at one point in time.
-/// - `anchor_level`, `max_level`, and `dag_expiry_level` preserve legacy
-///   counters that are still affected by storage and finalization side effects.
-/// - `non_finalized_min_difficulty` is accepted from C++ for exact parity during
-///   transitional rebuilds; subsequent Rust `add_block` calls maintain it.
-/// - `non_finalized_blocks` is the ordered set of currently live blocks that
-///   should be present in the in-memory DAG.
+/// List parents before their children. Edges to missing parents are skipped.
+/// The supplied maximum level and minimum difficulty seed the limits. Each
+/// inserted block can raise the maximum or lower the minimum.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DagManagerSnapshot {
     pub old_anchor: H256,
@@ -185,10 +178,7 @@ pub struct DagManagerSnapshot {
 
 /// Deterministic effects produced by one finalized DAG order transition.
 ///
-/// This type is the Rust domain contract for the stateful part of
-/// `DagManager::setDagBlockOrder`. It contains only hash-level facts; storage,
-/// transaction-manager, cache, event, and network side effects remain at the
-/// runtime/shim boundary.
+/// The service uses these hashes to plan storage and transaction cleanup.
 ///
 /// Fields:
 /// - `previous_period` / `new_period`: period transition applied by the plan.
@@ -217,18 +207,9 @@ pub struct DagManagerFinalizationPlan {
     pub remaining_hashes: Vec<H256>,
 }
 
-/// Rust-owned in-memory state for deterministic `DagManager` behavior.
-///
-/// This type owns the total DAG graph, pivot tree, non-finalized block index,
-/// block levels, frontier, anchors, period, max level, expiry level, and
-/// non-finalized minimum difficulty. The DAG service owns durable updates and
-/// applies the resulting graph changes to this object.
-///
-/// Output guarantees:
-/// - Graph reads, frontier derivation, ghost path, block ordering, counters, and
-///   pivot/tip metadata are derived from one Rust state object.
-/// - Non-finalized block snapshots are returned in deterministic level/hash
-///   order.
+/// The complete DAG and its pivot tree share one index of non-finalized
+/// blocks. The pivot tree selects the pivot. Leaves of the complete DAG
+/// supply the other frontier tips.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DagManagerState {
     total_dag: DagGraph,
@@ -247,7 +228,7 @@ pub struct DagManagerState {
 }
 
 impl DagManagerState {
-    /// Creates a Rust-owned manager state rooted at the genesis DAG block.
+    /// Creates a graph rooted at the genesis DAG block.
     ///
     /// `genesis` must be nonzero. The initial state has period `0`, no
     /// non-finalized blocks, zero expiry level, and a frontier derived from the

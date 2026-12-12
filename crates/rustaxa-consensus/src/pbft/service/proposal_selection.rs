@@ -49,7 +49,6 @@ pub struct PbftLocalProposalSelectionResult {
     pub selected: bool,
     /// Selected input index, or zero when no candidate was selected.
     pub selected_index: u64,
-    /// Stable diagnostic code for logs and bridge consumers.
     pub error_code: &'static str,
 }
 
@@ -113,15 +112,8 @@ impl PbftService {
         }
     }
 
-    /// Selects the leader among already-signed local proposal candidates.
-    ///
-    /// Every candidate is canonically decoded and identity-bound. Proposal
-    /// votes are revalidated against native FinalChain/VRF facts, blocks are
-    /// checked against the native PBFT chain and composed validation graph,
-    /// and the existing native planner owns status derivation and ranking.
-    /// The task neither publishes a proposal nor mutates the proposal cache;
-    /// it returns only the original input index for the retained C++ signing
-    /// and publication boundary.
+    /// Verifies the signed candidates and returns the winning input index. Selection leaves
+    /// publication and cache updates to the caller.
     pub fn select_local_proposal_candidate(
         &self,
         final_chain: &FinalChain,

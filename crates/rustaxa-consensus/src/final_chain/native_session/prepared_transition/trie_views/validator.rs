@@ -1,3 +1,4 @@
+//! Resolve validator details and owner information from the trie for DPoS queries.
 use super::*;
 
 impl View<'_> {

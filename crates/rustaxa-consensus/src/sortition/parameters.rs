@@ -5,10 +5,8 @@ use super::*;
 impl SortitionParamsManager {
     /// Creates a manager from config and typed persisted parameter changes.
     ///
-    /// Callers should pass the latest changes in chronological order. If the
-    /// list is empty, Rust inserts the same period-zero default used by legacy
-    /// C++ startup and exposes it through `params_changes` so the C++ shim can
-    /// persist it with normal storage/batch ownership.
+    /// Supply changes in chronological order. The last change sets the active
+    /// threshold. An empty history starts with the period-zero default.
     pub fn from_changes(
         mut config: SortitionConfig,
         mut params_changes: VecDeque<SortitionParamsChange>,
@@ -36,7 +34,7 @@ impl SortitionParamsManager {
     /// Creates a manager from config and persisted parameter-change RLP values.
     ///
     /// If storage has no history, a period-zero default change is inserted into
-    /// memory and returned to the caller so it can be persisted by the bridge.
+    /// memory and returned to the caller for persistence.
     /// If history is present, the current VRF threshold is restored from the
     /// latest persisted change. Malformed RLP returns an error and does not
     /// synthesize fallback state.
@@ -156,10 +154,7 @@ impl SortitionParamsManager {
             .context("SORTITION_STORAGE_REPLAY_PERIOD_OVERFLOW")
     }
 
-    /// Returns current config-backed sortition parameters.
-    ///
-    /// When `changing_interval == 0`, runtime tuning is disabled and genesis
-    /// parameters are returned unchanged.
+    /// Returns the active parameters, including the last restored threshold.
     pub fn current_params(&self) -> SortitionParams {
         self.config.params
     }
@@ -184,13 +179,9 @@ impl SortitionParamsManager {
         params
     }
 
-    /// Returns sortition parameters for `period` using the attached Rust storage.
-    ///
-    /// This is the production lookup path for Rust-mode consensus. The manager
-    /// reads the latest persisted parameter change at-or-before `period` from
-    /// `rustaxa-storage`, decodes the C++-compatible RLP payload, and applies
-    /// it to the current runtime configuration. Managers created without
-    /// storage return `SORTITION_STORAGE_NOT_ATTACHED`.
+    /// Looks up the latest change at or before `period`. Without a matching
+    /// row, or with tuning disabled, use the active parameters. A manager
+    /// without storage returns `SORTITION_STORAGE_NOT_ATTACHED`.
     pub fn params_for_period_from_storage(&self, period: u64) -> Result<SortitionParams> {
         let storage = self
             .storage
@@ -208,11 +199,9 @@ impl SortitionParamsManager {
 
     /// Records one finalized PBFT block efficiency sample.
     ///
-    /// Blocks without a pivot DAG block pass `None` and do not affect runtime
-    /// counters. For sampled non-empty blocks the method may return a new
-    /// parameter change when `non_empty_pbft_chain_size` reaches the configured
-    /// changing interval. The returned change has already been applied to the
-    /// manager and should be persisted by the bridge.
+    /// Pass `None` for a null DAG anchor. Empty periods leave counters
+    /// unchanged. At a sampling boundary the manager applies any new threshold
+    /// in memory and returns the change for the caller to persist.
     pub fn record_finalized_period(
         &mut self,
         period: u64,
@@ -243,14 +232,10 @@ impl SortitionParamsManager {
         Ok(None)
     }
 
-    /// Records one finalized PBFT block and persists any emitted change through native Rust storage.
-    ///
-    /// This is the Rust-mode compatibility path for legacy callers that still
-    /// expose a C++ `Batch&` in their public API. The manager previews the
-    /// transition, writes the emitted sortition parameter change through the
-    /// attached `rustaxa-storage` handle, then commits the same transition to
-    /// live runtime state. If the live transition diverges from the preview, an
-    /// error is returned and the caller must treat the runtime as rejected.
+    /// Preview the transition and persist any change before updating the
+    /// live state. A write failure leaves the live state unchanged. A mismatch
+    /// between the preview and the applied change returns an error after the
+    /// write and requires recovery.
     pub fn record_finalized_period_and_persist(
         &mut self,
         period: u64,
@@ -317,10 +302,7 @@ impl SortitionParamsManager {
         Ok(())
     }
 
-    /// Returns the arithmetic mean of currently collected DAG efficiencies.
-    ///
-    /// Errors when no efficiencies are available, matching the C++ invariant
-    /// that callers only query this after at least one sampled non-empty block.
+    /// Returns the integer mean of the samples. An empty window is an error.
     pub fn average_dag_efficiency(&self) -> Result<u16> {
         ensure!(
             !self.dag_efficiencies.is_empty(),

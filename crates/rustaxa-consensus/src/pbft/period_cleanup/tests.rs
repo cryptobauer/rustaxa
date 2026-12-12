@@ -1,3 +1,5 @@
+//! Checks that a failed cleanup commit preserves both indexes for retry.
+
 use super::*;
 use crate::{
     PbftService,

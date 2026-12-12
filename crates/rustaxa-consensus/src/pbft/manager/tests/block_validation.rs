@@ -1,4 +1,4 @@
-//! Checks the block validation planner and checks in protocol order.
+//! Check validation order and the session behavior when FinalChain must catch up.
 
 use super::*;
 

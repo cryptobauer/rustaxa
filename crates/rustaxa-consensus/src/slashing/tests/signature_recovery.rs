@@ -1,3 +1,5 @@
+//! Checks how errors in the outer call and nested signatures affect proof classification.
+
 use super::*;
 use k256::ecdsa::signature::hazmat::PrehashSigner;
 

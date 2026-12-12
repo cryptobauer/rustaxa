@@ -6,8 +6,7 @@ const PBFT_BLOCK_POS_IN_PERIOD_DATA: usize = 0;
 
 /// Storage lookup result for a canonical DAG block payload.
 ///
-/// Missing blocks are represented with `found = false` and an empty payload so
-/// C++ compatibility callers can preserve their public optional-return shape.
+/// A missing block has `found = false` and an empty payload.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DagBlockStorageLookup {
     pub found: bool,
@@ -23,9 +22,7 @@ pub struct DagPeriodStorageLookup {
 
 /// Storage lookup result for finalized DAG block period/position rows.
 ///
-/// Missing rows are represented as `found = false` with zero values so C++
-/// compatibility callers can preserve the legacy optional-return shape without
-/// owning the storage lookup.
+/// A missing row has `found = false` and zero values.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DagBlockPeriodStorageLookup {
     pub found: bool,
@@ -56,10 +53,8 @@ pub fn dag_block_exists_in_storage(storage: &Storage, hash: H256) -> Result<bool
         .context("DAG_STORAGE_BLOCK_EXISTS")
 }
 
-/// Loads canonical DAG block RLP from Rust storage.
-///
-/// Missing rows are returned as `found = false` rather than errors so C++
-/// compatibility accessors can preserve their optional lookup shape.
+/// Loads canonical DAG block RLP. A missing row is a successful lookup
+/// with `found = false`.
 pub fn load_dag_block_from_storage(storage: &Storage, hash: H256) -> Result<DagBlockStorageLookup> {
     let block_rlp = storage
         .dag()
@@ -77,11 +72,8 @@ pub fn load_dag_block_from_storage(storage: &Storage, hash: H256) -> Result<DagB
     })
 }
 
-/// Persists one non-finalized DAG block through Rust storage.
-///
-/// The storage module updates persistent DAG block/edge counters atomically with
-/// the payload write. The consensus bridge supplies the canonical block hash,
-/// level, tip count, and RLP after validation succeeds.
+/// Saves a validated block and updates the block and edge counters atomically.
+/// Supply the hash, level and tip count of the encoded block.
 pub fn save_dag_block_to_storage(
     storage: &Storage,
     hash: H256,
@@ -139,19 +131,8 @@ pub fn proposal_period_for_level_from_storage(
 
 /// Resolves a finalized DAG block's persisted PBFT period and position.
 ///
-/// Inputs:
-/// - `storage`: Rust storage handle owned by the calling consensus runtime.
-/// - `hash`: canonical DAG block hash.
-///
-/// Outputs:
-/// - Returns `found = true` with `(period, position)` when the finalized DAG
-///   index contains `hash`, otherwise returns `found = false`.
-///
-/// Invariants and edge behavior:
-/// - This is the Rust-owned equivalent of the read portion of
-///   `DbStorage::getDagBlockPeriod` for consensus shims.
-/// - Corrupt storage or backend failures are propagated as errors rather than
-///   being converted to a missing row.
+/// A missing index entry has `found = false`. Storage and decoding failures
+/// return errors.
 pub fn dag_block_period_from_storage(
     storage: &Storage,
     hash: H256,
@@ -236,8 +217,7 @@ pub fn dag_persistence_counters_from_storage(storage: &Storage) -> Result<DagPer
 /// - hashes the exact signed RLP bytes with legacy Keccak-256 semantics
 /// - decodes pivot/tips/level through the shared typed DAG RLP codec
 /// - decodes the VDF sortition payload only far enough to recover difficulty
-/// - returns an error for malformed block or VDF payload bytes instead of
-///   falling back to C++ parsing
+/// - returns an error for malformed block or VDF bytes
 pub fn dag_manager_block_from_rlp(block_rlp: &[u8]) -> Result<DagManagerBlock> {
     let block = DagBlock::try_from(DagBlockRlp::new(block_rlp))
         .context("decode canonical DAG block RLP for manager facts")?;

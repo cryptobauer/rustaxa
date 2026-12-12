@@ -2,12 +2,8 @@
 
 use super::*;
 
-/// Pre-intent action requested by Rust before finalization storage bytes are built.
-///
-/// Pillar finalization mutates `PeriodData` by attaching the above-threshold
-/// pillar votes that must be included in the canonical period-data RLP. That
-/// makes it a preflight contract: Rust decides whether the C++ pillar executor
-/// must run before the normal finalization intent is created.
+/// Finalization must attach the required pillar votes to period data before it encodes the
+/// storage payload.
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
 pub enum PbftFinalizationPillarPreflightAction {
     /// No pillar finalization side effect is required before intent planning.
@@ -17,7 +13,6 @@ pub enum PbftFinalizationPillarPreflightAction {
 }
 
 impl PbftFinalizationPillarPreflightAction {
-    /// Stable bridge code for C++.
     pub const fn as_u8(self) -> u8 {
         match self {
             Self::None => 0,
@@ -25,7 +20,6 @@ impl PbftFinalizationPillarPreflightAction {
         }
     }
 
-    /// Decodes a stable bridge action code from C++.
     pub const fn from_u8(value: u8) -> Option<Self> {
         match value {
             0 => Some(Self::None),
@@ -35,7 +29,7 @@ impl PbftFinalizationPillarPreflightAction {
     }
 }
 
-/// Status for the Rust-owned pillar preflight contract.
+/// Status for the pillar preflight contract.
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
 pub enum PbftFinalizationPillarPreflightStatus {
     /// Preflight completed or no preflight side effect is required.
@@ -46,7 +40,7 @@ pub enum PbftFinalizationPillarPreflightStatus {
     BlockAlreadyInChain,
     /// A required pillar block hash was not supplied.
     MissingPillarBlockHash,
-    /// A caller reported an action that Rust did not request.
+    /// The report names an unexpected action.
     ActionMismatch,
     /// The requested pillar finalization executor failed.
     ActionFailed,
@@ -56,12 +50,11 @@ pub enum PbftFinalizationPillarPreflightStatus {
     PillarBlockMismatch,
     /// Pillar finalization reported success without any accepted pillar votes.
     EmptyPillarVotes,
-    /// Unknown bridge action or otherwise invalid report.
+    /// Unknown action or invalid report.
     ContractError,
 }
 
 impl PbftFinalizationPillarPreflightStatus {
-    /// Stable bridge code for C++.
     pub const fn as_u8(self) -> u8 {
         match self {
             Self::Accepted => 0,
@@ -97,7 +90,7 @@ pub struct PbftFinalizationPillarPreflightFact {
     pub pillar_block_finalized: bool,
 }
 
-/// Rust preflight plan for pillar finalization before normal finalization intent construction.
+/// Preflight plan for pillar finalization before normal finalization intent construction.
 #[derive(Debug, Clone, Eq, PartialEq)]
 pub struct PbftFinalizationPillarPreflightPlan {
     /// PBFT candidate block hash.
@@ -106,19 +99,18 @@ pub struct PbftFinalizationPillarPreflightPlan {
     pub block_period: u64,
     /// Included pillar block hash expected from the executor report.
     pub pillar_block_hash: H256,
-    /// Side effect requested from the C++ pillar executor.
+    /// Run this action before encoding the period data.
     pub action: PbftFinalizationPillarPreflightAction,
     /// Whether the executor must finalize the pillar block and attach pillar votes to period data.
     pub finalize_pillar_block: bool,
     /// Whether the preflight contract is valid and may continue.
     pub accepted: bool,
-    /// Stable status for bridge callers.
     pub status: PbftFinalizationPillarPreflightStatus,
     /// Stable error code, empty on success.
     pub error_code: String,
 }
 
-/// C++ report for the Rust-owned pillar preflight action.
+/// Result for the pending pillar check.
 #[derive(Debug, Clone, Eq, PartialEq)]
 pub struct PbftFinalizationPillarPreflightReport {
     /// Action the executor believes it ran.
@@ -139,13 +131,8 @@ pub struct PbftFinalizationPillarPreflightReport {
     pub pillar_vote_count: u64,
 }
 
-/// Plans the pillar preflight side effect that must run before finalization intent construction.
-///
-/// The normal finalization intent stores canonical period-data bytes. For PBFT
-/// periods that include a pillar block dependency, those bytes are only final
-/// after the pillar executor returns the above-threshold votes and C++ attaches
-/// them to `PeriodData`. Rust owns that ordering through this preflight plan
-/// while C++ remains the temporary pillar side-effect executor.
+/// Determines whether the caller must finalize the pillar block before it encodes period
+/// data.
 pub fn plan_pbft_finalization_pillar_preflight(
     fact: PbftFinalizationPillarPreflightFact,
 ) -> PbftFinalizationPillarPreflightPlan {
@@ -200,11 +187,7 @@ pub fn plan_pbft_finalization_pillar_preflight(
     }
 }
 
-/// Validates the executor report for a Rust-planned pillar preflight action.
-///
-/// A successful report is required before the caller may construct the
-/// finalization intent from the now-mutated period data. Failed or mismatched
-/// reports keep the finalization cursor from advancing into storage planning.
+/// Rejects mismatched or failed pillar reports before storage planning.
 pub fn report_pbft_finalization_pillar_preflight(
     plan: &PbftFinalizationPillarPreflightPlan,
     report: PbftFinalizationPillarPreflightReport,

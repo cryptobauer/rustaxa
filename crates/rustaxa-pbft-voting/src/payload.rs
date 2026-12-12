@@ -10,12 +10,8 @@ use super::validation::{
     inspect_signed_vote_fields, legacy_pbft_vote_rlp,
 };
 
-/// Rust-built PBFT vote payload for a downstream executor.
-///
-/// `hash` is the canonical signed vote hash used as the legacy storage key and
-/// verified-vote identity. `vote_rlp` is either the unweighted canonical signed
-/// vote payload for slashing or the weighted storage payload when constructed
-/// by [`build_weighted_pbft_vote_payload`].
+/// The storage key identifies the signed vote without its weight. Storage payloads include
+/// the weight. Slashing payloads omit it.
 #[derive(Debug, Clone, Eq, PartialEq)]
 pub struct PbftVotePayloadRecord {
     /// Canonical signed PBFT vote hash.
@@ -24,12 +20,8 @@ pub struct PbftVotePayloadRecord {
     pub vote_rlp: Vec<u8>,
 }
 
-/// Legacy-compatible optimized PBFT vote bundle for network egress.
-///
-/// `bundle_rlp` matches C++ `encodePbftVotesBundleRlp`: common
-/// block/period/round/step metadata plus raw per-vote optimized entries where
-/// each entry is `[vrf_proof, signature]`. It is the inner votes-bundle payload
-/// and is not a tarcap packet wrapper.
+/// The optimized bundle shares the block hash, period, round and step across all
+/// `[vrf_proof, signature]` pairs. The transport adds the packet wrapper.
 #[derive(Debug, Clone, Eq, PartialEq)]
 pub struct PbftOptimizedVoteBundlePayload {
     /// Shared voted PBFT block hash.
@@ -46,22 +38,8 @@ pub struct PbftOptimizedVoteBundlePayload {
     pub bundle_rlp: Vec<u8>,
 }
 
-/// Builds the weighted PBFT vote storage payload from canonical signed bytes.
-///
-/// Inputs:
-/// - `canonical_vote_rlp`: legacy `PbftVote::rlp(true, false)` bytes. Inputs
-///   that already contain a weight are accepted but re-encoded with `weight`.
-/// - `weight`: authoritative Rust-calculated non-zero vote weight.
-///
-/// Outputs:
-/// - `PbftVotePayloadRecord` whose `vote_rlp` matches
-///   `PbftVote::rlp(true, true)` for persistence.
-///
-/// Invariants and edge behavior:
-/// - The vote hash is derived from the canonical signed vote and never includes
-///   the embedded storage weight.
-/// - Malformed RLP, invalid signatures, or zero weight are rejected as errors
-///   because this function is used after admission validation has succeeded.
+/// Validates the signed vote and replaces any embedded weight with the supplied nonzero
+/// weight. The hash still identifies the unweighted vote.
 pub fn build_weighted_pbft_vote_payload(
     canonical_vote_rlp: &[u8],
     weight: u64,
@@ -140,19 +118,7 @@ fn payload_record(
     }
 }
 
-/// Builds the unweighted PBFT vote payload used by slashing calldata.
-///
-/// Inputs:
-/// - `canonical_vote_rlp`: legacy signed PBFT vote bytes. Inputs with embedded
-///   weight are accepted and normalized back to the unweighted signed payload.
-///
-/// Outputs:
-/// - `PbftVotePayloadRecord` whose `vote_rlp` matches
-///   `PbftVote::rlp(true, false)` and whose hash is the signed vote hash.
-///
-/// Edge behavior:
-/// - Malformed RLP or invalid signatures are rejected because slashing proof
-///   planning requires canonical, signed votes.
+/// Verifies the signed vote and removes any storage weight for the slashing contract.
 pub fn build_slashing_pbft_vote_payload(
     canonical_vote_rlp: &[u8],
 ) -> Result<PbftVotePayloadRecord> {
@@ -164,22 +130,8 @@ pub fn build_slashing_pbft_vote_payload(
     Ok(payload_record(&fields, None))
 }
 
-/// Builds a legacy latest-round `2t+1` vote bundle from weighted vote records.
-///
-/// Inputs:
-/// - `records`: weighted PBFT vote payload records in the exact order selected
-///   by the verified-vote executor.
-///
-/// Outputs:
-/// - RLP list where each item is appended as a raw weighted PBFT vote payload,
-///   matching the C++ `RLPStream(votes.size()).appendRaw(vote->rlp(true,true))`
-///   storage shape.
-///
-/// Edge behavior:
-/// - Empty bundles are rejected because legacy persistence expects at least one
-///   vote and derives metadata from the first record.
-/// - Each record must decode as a four-field weighted PBFT vote payload.
-///   The caller supplies records with signatures verified during admission or restore.
+/// Encodes a nonempty list of weighted votes for storage in selection order. Callers must
+/// verify the signatures before they build the bundle.
 pub fn build_weighted_pbft_vote_bundle(records: &[PbftVotePayloadRecord]) -> Result<Vec<u8>> {
     ensure!(
         !records.is_empty(),
@@ -194,27 +146,9 @@ pub fn build_weighted_pbft_vote_bundle(records: &[PbftVotePayloadRecord]) -> Res
     Ok(stream.out().to_vec())
 }
 
-/// Builds a legacy optimized PBFT votes-bundle for network egress.
-///
-/// Inputs:
-/// - `records`: canonical signed or storage-weighted PBFT vote payload records
-///   in the exact order the caller wants to send.
-/// - `block_hash`, `period`, `round`, and `step`: explicit 2t+1 mapping
-///   metadata selected by the verified-vote index.
-///
-/// Outputs:
-/// - Inner `OptimizedPbftVotesBundle` RLP bytes compatible with legacy network
-///   decoding. The tarcap packet wrapper remains a network-layer concern.
-///
-/// Invariants and edge behavior:
-/// - Empty bundles are rejected because legacy optimized bundle decoding
-///   expects shared metadata derived from at least one vote.
-/// - The caller supplies records with previously verified signatures.
-/// - Every record must be a canonical signed payload whose canonical hash
-///   matches the record key. An embedded storage weight is accepted but not
-///   required because network ingress retains unweighted canonical bytes.
-/// - Every decoded payload must match the requested block/period/round/step so
-///   callers cannot accidentally build a mixed-header network bundle.
+/// Builds the inner network bundle in input order. The caller must verify signatures first.
+/// Rejects empty input, mismatched hashes and votes for different blocks, periods, rounds
+/// or steps. Storage weights do not appear in the bundle.
 pub fn build_optimized_pbft_vote_bundle(
     records: &[PbftVotePayloadRecord],
     block_hash: H256,

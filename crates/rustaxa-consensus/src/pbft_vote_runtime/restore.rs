@@ -217,20 +217,11 @@ impl PbftVoteAdmissionRuntime {
         Ok(Some(candidate))
     }
 
-    /// Restores the authoritative vote runtime directly from native Rust storage.
-    ///
-    /// The restore reads own votes, extra reward votes, and each typed latest-round
-    /// `2t+1` slot. Weighted payloads are decoded and signature-checked, overlaps
-    /// are deduplicated by canonical vote hash, and contradictory bytes for one
-    /// hash are rejected. Typed bundles must contain votes with identical
-    /// coordinates and a vote type/block-nullness matching their storage key.
-    ///
-    /// Runtime metadata, payload retention, uniqueness indexes, `2t+1`
-    /// mappings, and the reward cursor are reconstructed before return. A
-    /// legacy database with no dedicated cursor bootstraps it once from the
-    /// validated latest cert bundle under the reward-storage lock. Databases
-    /// with neither record restore a `None` cursor; malformed or contradictory
-    /// durable state fails without exposing a partial runtime.
+    /// Restores local votes, extra reward votes and threshold bundles. Verifies signatures
+    /// and rejects inconsistent bytes for the same vote hash. Bundle members must match
+    /// their storage key and share coordinates. When the reward cursor is absent, recovery
+    /// can initialize it from the validated cert bundle under the reward storage lock.
+    /// Without either record the cursor remains empty.
     pub fn restore_from_storage(storage: &Storage) -> Result<Self> {
         let own_votes = storage
             .pbft()

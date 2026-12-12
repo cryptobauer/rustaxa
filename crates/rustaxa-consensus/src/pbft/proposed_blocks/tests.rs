@@ -1,3 +1,5 @@
+//! Checks that duplicate proposals keep their original bytes and validity.
+
 use super::*;
 use rustaxa_storage::{Config, Storage};
 use std::sync::Arc;

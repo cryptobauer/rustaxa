@@ -30,7 +30,6 @@ pub enum PbftManagerStateActionIntent {
 }
 
 impl PbftManagerStateActionIntent {
-    /// Stable bridge code for the state-action intent.
     pub const fn as_u8(self) -> u8 {
         match self {
             Self::Noop => 0,
@@ -47,7 +46,6 @@ impl PbftManagerStateActionIntent {
         }
     }
 
-    /// Decodes a stable bridge state-action code.
     pub const fn from_u8(value: u8) -> Self {
         match value {
             1 => Self::ProposeNewBlock,
@@ -146,30 +144,16 @@ pub struct PbftManagerStateActionPlan {
     pub secondary_intent: PbftManagerStateActionIntent,
     /// Hash argument for the secondary intent, if applicable.
     pub secondary_hash: [u8; 32],
-    /// Planned value for `go_finish_state_`.
+    /// Enter the finish step after certification.
     pub go_finish_state: bool,
-    /// Planned value for `loop_back_finish_state_`.
+    /// Return to the finish step after the second finish step.
     pub loop_back_finish_state: bool,
     /// Stable error detail for rejected facts.
     pub error_code: String,
 }
 
-/// One ordered PBFT manager state-action effect for the application runtime.
-///
-/// Inputs:
-/// - `intent` names the live action the native runtime must execute.
-/// - `hash` carries the block hash argument for intents that need one.
-/// - `request_proposed_block_sidecar` and the identity fields are set for
-///   effects whose runtime step must resolve a proposed PBFT block before vote
-///   generation or re-proposal.
-///
-/// Invariants:
-/// - Effects are emitted in the order Rust expects them to run.
-/// - The application runtime must not reorder effects or infer extra branch
-///   work outside this list.
-/// - Rust owns proposed-block resolution, vote generation, storage mutation,
-///   and gossip planning; only exact signing/transport operations reach host
-///   leaf ports.
+/// Apply effects in order. If `request_proposed_block_sidecar` is set, resolve the
+/// specified proposal before generating the vote or proposing the block again.
 #[derive(Debug, Clone, Eq, PartialEq)]
 pub struct PbftManagerStateActionEffect {
     /// Effect intent for the application runtime.
@@ -178,9 +162,9 @@ pub struct PbftManagerStateActionEffect {
     pub hash: [u8; 32],
     /// True when the runtime must resolve and admit the proposed block.
     pub request_proposed_block_sidecar: bool,
-    /// Proposed-block sidecar hash requested by Rust.
+    /// Proposed-block sidecar hash.
     pub proposed_block_sidecar_hash: [u8; 32],
-    /// Proposed-block sidecar period requested by Rust.
+    /// Proposed-block sidecar period.
     pub proposed_block_sidecar_period: u64,
 }
 
@@ -197,15 +181,15 @@ pub struct PbftManagerStateActionEffectPlan {
     pub status: PbftManagerStateActionStatus,
     /// Ordered live effects to execute.
     pub effects: Vec<PbftManagerStateActionEffect>,
-    /// Planned value for `go_finish_state_`.
+    /// Enter the finish step after certification.
     pub go_finish_state: bool,
-    /// Planned value for `loop_back_finish_state_`.
+    /// Return to the finish step after the second finish step.
     pub loop_back_finish_state: bool,
     /// Stable error detail for rejected facts.
     pub error_code: String,
 }
 
-/// Status for a Rust-owned PBFT manager state-action effect session.
+/// Status for a PBFT manager state-action effect session.
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
 pub enum PbftManagerStateActionSessionStatus {
     /// The session is active and may yield more effects.
@@ -220,7 +204,7 @@ pub enum PbftManagerStateActionSessionStatus {
     InvalidReport,
     /// The runtime reported a live-check or proposed-block failure.
     EffectFailed,
-    /// A physical leaf or runtime contract failed.
+    /// An external action failed or its report was invalid.
     ContractError,
 }
 
@@ -248,7 +232,7 @@ pub enum PbftManagerStateActionEffectResultCode {
     SkippedNoWork,
     /// A required live block, vote, or sidecar was unavailable.
     SkippedMissingLiveObject,
-    /// A live compatibility check rejected the effect.
+    /// The executor rejected the operation.
     RejectedLiveCheck,
     /// Unknown compact result code.
     Unknown,
@@ -283,17 +267,8 @@ impl PbftManagerStateActionEffectResultCode {
     }
 }
 
-/// Report supplied by the application runtime after a Rust-planned effect.
-///
-/// Inputs:
-/// - `cursor` and `intent` must match the pending effect returned by Rust.
-/// - `result` reports whether the live executor accepted the effect.
-/// - `error_code` carries executor diagnostics for rejected effects.
-///
-/// Invariants:
-/// - Rust validates report ordering before advancing the effect cursor.
-/// - Reports do not carry live objects; native services retain proposed-block
-///   resolution and state mutation authority.
+/// The cursor and intent must match the pending effect. A failed result carries the
+/// executor error.
 #[derive(Debug, Clone, Eq, PartialEq)]
 pub struct PbftManagerStateActionEffectReport {
     /// Cursor returned with the pending effect.
@@ -306,7 +281,7 @@ pub struct PbftManagerStateActionEffectReport {
     pub error_code: String,
 }
 
-/// One step from a Rust-owned PBFT manager state-action effect session.
+/// One step from a PBFT manager state-action effect session.
 #[derive(Debug, Clone, Eq, PartialEq)]
 pub struct PbftManagerStateActionSessionStep {
     /// Session status after the last report.
@@ -317,9 +292,9 @@ pub struct PbftManagerStateActionSessionStep {
     pub has_effect: bool,
     /// Pending effect for native runtime execution.
     pub effect: PbftManagerStateActionEffect,
-    /// Planned value for `go_finish_state_`.
+    /// Enter the finish step after certification.
     pub go_finish_state: bool,
-    /// Planned value for `loop_back_finish_state_`.
+    /// Return to the finish step after the second finish step.
     pub loop_back_finish_state: bool,
     /// True when the session reached a terminal status.
     pub complete: bool,

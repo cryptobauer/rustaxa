@@ -1,4 +1,4 @@
-//! Shared PBFT test setup and behavior checks.
+//! Manager fixtures for restart, tick ordering and finalization tests.
 
 mod finalization_support;
 use finalization_support::{

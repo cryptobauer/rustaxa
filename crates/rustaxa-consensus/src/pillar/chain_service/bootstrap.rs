@@ -2,11 +2,8 @@
 
 use super::*;
 
-/// Durable pillar rows used to reconstruct the C++ manager during startup.
-///
-/// Missing rows are returned as empty canonical-byte vectors. The period-data
-/// row, when needed, is selected from `latest_finalized.period + 1`; malformed
-/// restored state and period overflow are returned as errors.
+/// Missing startup rows yield empty vectors. Vote recovery reads period data one period
+/// after the last finalized pillar block. Overflow and malformed state are errors.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PillarChainStartupBootstrap {
     pub own_vote_rlp: Vec<u8>,
@@ -104,7 +101,7 @@ fn validate_current_latest_relationship(snapshot: &PillarChainStateSnapshot) -> 
 }
 
 impl PillarChainService {
-    /// Restores native pillar state from shared Rust storage in pending state.
+    /// Restores native pillar state from shared storage in pending state.
     pub fn restore(storage: Arc<Storage>) -> Result<Self> {
         let current_data_rlp = load_current_pillar_block_data_storage(storage.as_ref())?;
         let latest_finalized_block_rlp = load_latest_pillar_block_storage(storage.as_ref())?;
@@ -186,11 +183,8 @@ impl PillarChainService {
         })
     }
 
-    /// Plans one current-anchor task against a single ready snapshot.
-    ///
-    /// The native operation enum rejects no tags because FFI tag validation
-    /// belongs in the bridge. The result always carries the sampled anchor and
-    /// generation, including terminal missing/mismatch outcomes.
+    /// Returns the sampled anchor and generation even if the anchor is absent or does not
+    /// match the request.
     pub fn plan_current_anchor_decision(
         &self,
         request: PillarCurrentAnchorDecisionRequest,

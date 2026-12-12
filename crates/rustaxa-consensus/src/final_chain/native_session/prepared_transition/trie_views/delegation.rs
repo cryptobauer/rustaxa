@@ -1,3 +1,4 @@
+//! Read delegation principal and reward indices from trie rows for DPoS queries.
 use super::*;
 
 impl View<'_> {

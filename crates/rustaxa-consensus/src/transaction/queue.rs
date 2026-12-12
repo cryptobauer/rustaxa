@@ -1,11 +1,5 @@
-//! Deterministic transaction-pool metadata for Rust-backed transaction queue shims.
-//!
-//! The queue stores transaction metadata and canonical transaction bytes needed for consensus-facing pool decisions.
-//! C++ supplies validated RLP at insertion time and materializes `Transaction` objects on demand for legacy API callers.
-//! C++ still owns signature/state validation, event dispatch, and final object materialization. Rust owns deterministic
-//! insertion, same-sender nonce replacement, priority ordering, non-proposable expiry planning, queued payload retention,
-//! known-cache expiration, overflow/drop observation, purge planning, gas-price threshold accounting, and the
-//! production bridge routes that source FinalChain account facts for purge.
+//! Stores validated transaction bytes and maintains sender and nonce indexes
+//! for proposal ordering. The known hash cache can outlive a queue entry.
 
 use anyhow::{Result, ensure};
 use ethereum_types::{H160, H256, U256};
@@ -97,7 +91,7 @@ pub struct TransactionQueueOrderedHashesPlan {
     pub hashes: Vec<H256>,
     /// Caller requested cardinality.
     pub requested_count: u64,
-    /// True when all proposer entries were returned.
+    /// True when the requested count covers all proposable entries.
     pub complete: bool,
 }
 
@@ -110,12 +104,8 @@ pub struct TransactionQueuePurgeOutcome {
 
 /// FinalChain account nonce fact consumed by queue purge planning.
 ///
-/// The pure queue planner intentionally accepts explicit account facts so tests and higher-level bridges can validate
-/// deterministic behavior without coupling this domain type to a FinalChain runtime. Production Rust bridges source one
-/// fact for every proposable account from Rust FinalChain before calling the planner. Rust removes proposer transactions
-/// whose nonce is below the supplied finalized account nonce. Missing accounts are explicit no-ops. Inputs are account
-/// addresses and finalized account nonces; output is the deterministic removed-hash list in fact order, preserving
-/// per-account nonce order.
+/// Remove proposable transactions below the supplied account nonce.
+/// A missing account leaves that sender's transactions unchanged.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct TransactionQueueAccountNonceFact {
     /// Account owning proposer transactions.
@@ -133,11 +123,8 @@ struct StoredTransaction {
 }
 
 /// FIFO transaction-known cache used by the Rust-backed queue admission path.
-///
-/// The cache mirrors legacy `ExpirationCache` behavior for transaction hashes: insertions are idempotent, insertion
-/// order drives eviction, and once the configured maximum size is exceeded the oldest `delete_step` hashes are removed.
-/// The cache is local node bookkeeping rather than consensus state. Inputs and outputs are transaction hashes only;
-/// zero hashes are not special-cased so callers can preserve legacy cache semantics at the C++ API boundary.
+/// Local FIFO cache. Repeated inserts preserve the original eviction order.
+/// Overflow removes the oldest `delete_step` hashes.
 #[derive(Clone, Debug)]
 struct KnownTransactionCache {
     cache: HashSet<H256>,
@@ -265,9 +252,6 @@ impl TransactionQueue {
     }
 
     /// Returns canonical transaction bytes and metadata for a queued hash.
-    ///
-    /// The returned entry is cloned because the CXX bridge transfers owned bytes
-    /// to C++ for legacy `Transaction` materialization. Missing hashes return `None`.
     pub fn transaction(&self, hash: H256) -> Option<TransactionQueueEntry> {
         self.entries.get(&hash).map(|stored| stored.entry.clone())
     }

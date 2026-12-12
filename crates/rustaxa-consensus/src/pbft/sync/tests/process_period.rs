@@ -1,3 +1,5 @@
+//! Checks how the queued period determines the next validation step.
+
 use super::*;
 
 fn runtime_fact() -> PbftSyncProcessPeriodDataRuntimeFact {

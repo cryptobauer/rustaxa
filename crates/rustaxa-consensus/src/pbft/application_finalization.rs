@@ -1,9 +1,5 @@
-//! Application-owned PBFT finalization composition.
-//!
-//! This module converts canonical `PeriodData` into the manager executor's
-//! domain plan, drives every Rust-owned sibling action, and exposes only the
-//! retained FinalChain/EVM call. The same operation serves live certified
-//! blocks and already-admitted sync entries.
+//! Coordinates finalization for certified local blocks and admitted sync entries. The next
+//! step can request account data, FinalChain execution, pillar state, signing or gossip.
 
 use crate::FinalChain;
 use crate::consensus_application_startup::{StartupPillarVoteDraft, apply_startup_pillar_vote};
@@ -57,7 +53,8 @@ pub use preparation::{
     prepare_certified_pbft_application_finalization, prepare_pbft_application_finalization,
 };
 
-/// Canonical input shared by synced and live-certified finalization.
+/// Period data contains the preceding block’s cert votes. Supply the current block’s
+/// certificate separately.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PbftApplicationFinalizationRequest {
     pub period_data_rlp: Vec<u8>,
@@ -65,7 +62,7 @@ pub struct PbftApplicationFinalizationRequest {
     pub synchronous: bool,
 }
 
-/// The sole external effect retained by application finalization.
+/// FinalChain execution must use the selected previous certificate and DAG order.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PbftApplicationEvmRequest {
     pub cursor: u32,
@@ -96,15 +93,15 @@ pub struct PbftApplicationEvmReport {
 pub struct PbftApplicationAccountFactsRequest {
     pub cursor: u32,
     pub addresses: Vec<[u8; 20]>,
-    /// Exact dynamic-lambda result retained across the account-facts leaf so
-    /// the subsequent FinalChain dispatch uses the same finalization plan.
+    /// Retain the same annual block rate across the account lookup and FinalChain
+    /// execution.
     pub blocks_per_year: u32,
     /// Exact weighted previous-certificate payloads selected while preparing
     /// this finalization. Decoding PeriodData alone cannot reconstruct them.
     pub previous_cert_vote_rlps: Vec<Vec<u8>>,
 }
 
-/// External-EVM account facts reported for one retained finalization cursor.
+/// Account state for one address in the pending finalization request.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PbftApplicationAccountFact {
     pub address: [u8; 20],
@@ -129,7 +126,7 @@ pub struct PbftApplicationPillarAnchorRequest {
     pub pillar_block_period: u64,
 }
 
-/// Result of the exact pillar anchor-state leaf.
+/// Result of the pillar anchor lookup.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PbftApplicationPillarAnchorReport {
     pub cursor: u32,
@@ -167,12 +164,9 @@ pub struct PbftApplicationFinalizationOutcome {
     pub block_hash: H256,
 }
 
-/// Public pillar event made available only after durable native acknowledgement.
-///
-/// The canonical payload is the legacy-compatible `PillarBlockData` envelope,
-/// not a manager object: it contains the finalized pillar block and exactly the
-/// selected threshold votes. Application runtimes may publish this event on a
-/// best-effort observer leaf without affecting committed consensus state.
+/// After persistence, the observer can publish the finalized pillar block and selected
+/// threshold votes in a `PillarBlockData` envelope. A notification failure cannot undo the
+/// commit.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PbftApplicationPillarObservation {
     pub block_hash: [u8; 32],
@@ -186,7 +180,7 @@ pub struct PreparedPbftApplicationFinalization {
     pub pillar_observation: Option<PbftApplicationPillarObservation>,
 }
 
-/// Operation-shaped boundary returned to the application runner.
+/// The runner must report the requested operation before finalization can continue.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum PbftApplicationFinalizationStep {
     Evm(PbftApplicationEvmRequest),
@@ -356,12 +350,8 @@ pub fn report_pbft_application_finalization_evm(
     )
 }
 
-/// Applies exact external-EVM account rows and resumes the retained transaction
-/// finalization cursor.
-///
-/// Reports must contain every requested address exactly once and in request
-/// order. A failed report terminates the native executor without mutating
-/// transaction queue state.
+/// Resumes transaction finalization with one account row per requested address in request
+/// order. A failed report stops the executor before it changes the transaction queue.
 pub fn report_pbft_application_finalization_account_facts(
     pbft: &PbftService,
     dag: &DagTransactionService,

@@ -1,3 +1,6 @@
+//! FinalChain indexes and snapshots in the primary store. Block publication can
+//! update these records and clear the pending marker in one write batch.
+
 use anyhow::{Result, bail};
 use ethereum_types::{H256, U256};
 #[cfg(test)]
@@ -13,10 +16,8 @@ pub(crate) const EXTERNAL_EVM_PENDING_PUBLICATION_KEY: &[u8] =
 
 /// Final-chain execution counters persisted with finalized block visibility.
 ///
-/// The fields mirror C++ `StatusDbField::ExecutedBlkCount` and
-/// `StatusDbField::ExecutedTrxCount`. Callers pass absolute counter values,
-/// not deltas, so the repository can atomically publish block indexes,
-/// Rust-owned snapshots, and legacy status counters in one database batch.
+/// Callers supply absolute totals. Publication writes both counters in
+/// the same batch as the block indexes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FinalChainExecutionStatus {
     /// Total number of DAG blocks executed by finalized PBFT blocks.
@@ -57,8 +58,8 @@ pub use bloom::{
 ///
 /// Each item writes the legacy finalized transaction location and receipt-by-hash
 /// lookup for one transaction in the finalized block. System entries also carry
-/// their canonical payload for the `system_transaction` column. The repository
-/// commits these rows before `LAST_NUMBER`.
+/// their canonical payload for the `system_transaction` column. The same
+/// batch advances `LAST_NUMBER`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FinalChainTransactionIndexUpdate<'a> {
     /// Canonical transaction hash used by both legacy indexes.
@@ -75,11 +76,7 @@ pub struct FinalChainTransactionIndexUpdate<'a> {
 
 /// Proposal-period DAG-level boundary committed with finalized-block visibility.
 ///
-/// The legacy DAG proposer reads this map with a seek-at-or-after lookup to
-/// resolve which PBFT period owns a DAG level. External-EVM publication passes
-/// the optional anchor-derived boundary here so Rust can publish the mapping
-/// in the same batch as FinalChain block visibility instead of relying on a
-/// separate C++ `DbStorage` write after publication.
+/// A lookup selects the first boundary at or above the requested DAG level.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FinalChainProposalPeriodDagLevelUpdate {
     /// Boundary DAG level stored as the column key.
@@ -135,7 +132,6 @@ impl<D: DbReader> FinalChainRepository<D> {
         b"rustaxa:concrete_state_pairing:v1";
 
     /// Returns raw final-chain metadata payload by metadata key.
-    /// C++ mapping: `DbStorage::lookup(..., Columns::final_chain_meta)`.
     pub fn meta_value(&self, key: u32) -> Result<Option<Vec<u8>>> {
         Ok(self
             .db
@@ -144,7 +140,6 @@ impl<D: DbReader> FinalChainRepository<D> {
     }
 
     /// Returns serialized final-chain block header payload by block number.
-    /// C++ mapping: `DbStorage::lookup(..., Columns::final_chain_blk_by_number)`.
     pub fn block_header_raw(&self, number: u64) -> Result<Option<Vec<u8>>> {
         Ok(self
             .db
@@ -153,7 +148,6 @@ impl<D: DbReader> FinalChainRepository<D> {
     }
 
     /// Returns block hash bytes for a finalized block number.
-    /// C++ mapping: `DbStorage::lookup(..., Columns::final_chain_blk_hash_by_number)`.
     pub fn block_hash_by_number(&self, number: u64) -> Result<Option<Vec<u8>>> {
         Ok(self
             .db
@@ -162,7 +156,6 @@ impl<D: DbReader> FinalChainRepository<D> {
     }
 
     /// Returns block number bytes for a finalized block hash.
-    /// C++ mapping: `DbStorage::lookup(..., Columns::final_chain_blk_number_by_hash)`.
     pub fn block_number_by_hash(&self, hash: H256) -> Result<Option<Vec<u8>>> {
         Ok(self
             .db
@@ -171,7 +164,6 @@ impl<D: DbReader> FinalChainRepository<D> {
     }
 
     /// Returns serialized bloom chunk payload by bloom chunk identifier.
-    /// C++ mapping: `DbStorage::lookup(..., Columns::final_chain_log_blooms_index)`.
     pub fn log_blooms_chunk_raw(&self, chunk_id: H256) -> Result<Option<Vec<u8>>> {
         Ok(self
             .db
@@ -180,7 +172,6 @@ impl<D: DbReader> FinalChainRepository<D> {
     }
 
     /// Returns serialized transaction receipt payload by transaction hash.
-    /// C++ mapping: `DbStorage::lookup(..., Columns::final_chain_receipt_by_trx_hash)`.
     pub fn receipt_by_trx_hash(&self, trx_hash: H256) -> Result<Option<Vec<u8>>> {
         Ok(self
             .db
@@ -188,11 +179,8 @@ impl<D: DbReader> FinalChainRepository<D> {
             .map(|value| value.as_ref().to_vec()))
     }
 
-    /// Returns the Rust-owned DPoS snapshot payload for a finalized block.
-    ///
-    /// The payload is stored in `final_chain_meta` under a Rust-prefixed key so
-    /// the existing C++ `u32` metadata keys stay unchanged. This is intentionally
-    /// a Rust rewrite sidecar until FinalChain persistence is fully typed.
+    /// Returns the DPoS snapshot for a finalized block. The key prefix separates
+    /// snapshot rows from the four-byte metadata keys.
     pub fn dpos_snapshot_raw(&self, number: u64) -> Result<Option<Vec<u8>>> {
         Ok(self
             .db
@@ -200,12 +188,7 @@ impl<D: DbReader> FinalChainRepository<D> {
             .map(|value| value.as_ref().to_vec()))
     }
 
-    /// Returns the Rust-owned account snapshot payload for a finalized block.
-    ///
-    /// The payload is a Rust rewrite sidecar stored in `final_chain_meta` under
-    /// a Rust-prefixed key. It is intentionally separate from legacy C++
-    /// metadata keys so Rust account-state durability can advance without
-    /// changing existing column-family contracts.
+    /// Returns the account snapshot if the block has a separate snapshot row.
     pub fn account_snapshot_raw(&self, number: u64) -> Result<Option<Vec<u8>>> {
         Ok(self
             .db
@@ -396,14 +379,8 @@ impl<D: DbReader + DbWriter> FinalChainRepository<D> {
         )
     }
 
-    /// Persists the raw FinalChain lookup rows used by storage conformance fixtures.
-    ///
-    /// Inputs are already legacy-compatible encoded bytes for the metadata value,
-    /// stored block header, transaction receipt, log-bloom chunk, and
-    /// receipt-by-period row. The method commits every row in one native Rust
-    /// storage batch so conformance setup no longer needs a CXX-visible generic
-    /// batch registry. It is intentionally narrow: production FinalChain
-    /// publication should continue using typed block-publication writers.
+    /// Writes raw lookup rows together for storage tests. Use the typed block
+    /// publication methods for finalized blocks.
     #[allow(
         clippy::too_many_arguments,
         reason = "The conformance lookup rows are written in one batch."

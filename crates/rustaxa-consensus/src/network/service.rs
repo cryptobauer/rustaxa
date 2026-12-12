@@ -1,14 +1,6 @@
-//! Packet routing and effect queue for the application network facade.
-//!
-//! The service accepts operation-specific packet facts and exposes a typed
-//! effect queue for the executor. The host owns peer transport, packet wrapping,
-//! gossip fanout, disconnect execution, and tarcap scheduling.
-//!
-//! Inputs are packet-family facts, peer/source context, canonical object bytes,
-//! and executor result reports. Outputs are stable routing decisions, ordered
-//! network effects, and acknowledgement summaries. Canonical bytes live only in
-//! the packet-family carrier or its queued effects; this API has no generic
-//! shadow-ingress arena.
+//! Decodes peer packets and queues transport effects. The host executes
+//! sends and disconnects, then reports the results. Effects that depend
+//! on a send wait for its acknowledgement.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -306,15 +298,8 @@ pub struct NetworkIngressDecision {
     pub application_effect_id: u64,
 }
 
-/// Cloneable native owner of consensus network routing and sibling queries.
-///
-/// Every clone shares one ordered network-effect queue while retaining handles
-/// to the PBFT verified-vote and pillar siblings restored by the same
-/// [`crate::PbftService`]. Operation methods never hold the network mutex while
-/// querying a sibling: request policy is checked first, sibling payloads are
-/// copied and fully validated next, and only then are packet-ready effects
-/// appended under the network lock. Poisoned locks return errors; local
-/// lookup and payload-invariant failures return typed zero-effect decisions.
+/// Clones share the queue and consensus services. Release the queue lock
+/// before querying consensus state and reacquire it to append effects.
 #[derive(Clone)]
 pub struct ConsensusNetworkService {
     api: Arc<Mutex<ConsensusNetworkApi>>,
@@ -330,12 +315,8 @@ pub struct ConsensusNetworkService {
     node_identity: NetworkNodeIdentity,
 }
 
-/// Rust-owned external network/tarcap API facade.
-///
-/// The facade owns an ordered network effect queue. It is intentionally small: packet-specific decoding and
-/// consensus planning should be added behind this type without exposing
-/// consensus managers, C++ sidecars, storage handles, or shim routes to the
-/// network module.
+/// Shared queue, pending admissions and PBFT sync state. A drained effect
+/// remains outstanding until the host reports its result.
 #[derive(Debug)]
 pub(crate) struct ConsensusNetworkApi {
     ficus_activation_period: u64,

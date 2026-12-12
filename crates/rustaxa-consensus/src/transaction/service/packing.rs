@@ -15,9 +15,8 @@ pub(crate) struct TransactionServiceProposerPackPrepared {
 
 /// Executor-ready transaction candidate returned across the unlocked EVM boundary.
 ///
-/// Construction decodes and cross-checks the canonical queue payload while the
-/// transaction lock is held. Bridge conversion is therefore infallible and a
-/// malformed queue entry cannot strand the paired DAG and packing cursors.
+/// The service checks the payload against queue metadata under the lock.
+/// The estimator can then use the owned request after the lock is released.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TransactionServiceEstimateRequest {
     /// Canonical transaction identity.
@@ -49,7 +48,7 @@ pub(crate) struct TransactionServiceProposerPackFinalized {
     pub selected_transactions: Vec<TransactionPackingSelection>,
 }
 
-/// CXX-free opaque gas-estimation cache insertion.
+/// Gas estimate and result bytes to cache for one proposal period.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TransactionServiceGasEstimationResult {
     /// Canonical transaction identity.

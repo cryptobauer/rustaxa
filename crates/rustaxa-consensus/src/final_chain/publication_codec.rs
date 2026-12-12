@@ -183,9 +183,8 @@ pub(super) fn decode_external_evm_state_commit_intent(
     let post_rewards_state_root =
         decode_fixed_hash(&rlp.at(7)?, "external EVM state commit post-rewards root")?;
     Ok(FinalChainExternalEvmStateCommitIntent {
-        // The process-local StateAPI epoch is deliberately excluded from the
-        // durable publication marker. Recovery binds to the epoch observed
-        // from the live owner instead of trusting serialized runtime identity.
+        // The durable marker omits the process-local epoch. Recovery must use
+        // an epoch observed from the live executor.
         state_api_epoch: 0,
         request_id: decode_fixed_hash(&rlp.at(0)?, "external EVM state commit request id")?,
         plan_id: decode_fixed_hash(&rlp.at(1)?, "external EVM state commit plan id")?,

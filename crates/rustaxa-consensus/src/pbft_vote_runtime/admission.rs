@@ -126,18 +126,9 @@ impl PbftVoteAdmissionRuntime {
         }
     }
 
-    /// Admits and durably publishes one vote as a single runtime transaction.
-    ///
-    /// The runtime checkpoints only the replay insertion/eviction delta, the
-    /// affected index entries, and the previous payload for this hash. It then
-    /// executes normal admission, derives one existing vote-progress batch, and
-    /// invokes `persist` only when durable effects exist. Applied and no-write
-    /// transitions remain published. Rejected or operationally failed
-    /// persistence restores the exact checkpoint and returns a typed rejected
-    /// publication with no downstream effects authorized.
-    ///
-    /// The generic closure keeps failure injection stack-allocated for tests;
-    /// no trait object or full-runtime clone is used.
+    /// Calls `persist` only when the vote requires durable writes. A failed write restores
+    /// the replay cache, affected vote entries and previous payload. Only a published
+    /// transition authorizes subsequent effects.
     pub fn admit_validated_vote_transactional<F>(
         &mut self,
         canonical_vote_rlp: &[u8],
@@ -310,29 +301,10 @@ impl PbftVoteAdmissionRuntime {
         }
     }
 
-    /// Admits one validation-backed canonical PBFT vote into Rust-owned state.
-    ///
-    /// Inputs:
-    /// - `canonical_vote_rlp`: legacy signed vote bytes supplied by the
-    ///   boundary.
-    /// - `validation`: accepted or rejected validation output for the same
-    ///   canonical vote bytes.
-    /// - `flags`: ingress/reward flags used by the vote-progress planner.
-    /// - `context`: scalar PBFT vote-progress context, including optional
-    ///   threshold and slashing enablement.
-    ///
-    /// Outputs:
-    /// - Precheck/execution plans matching the existing session contract.
-    /// - Rust-owned storage and slashing payloads for any requested side
-    ///   effects.
-    ///
-    /// Edge behavior:
-    /// - Rejected validation returns the terminal precheck without mutating
-    ///   verified-vote state or payload sidecars.
-    /// - Duplicate-voter conflicts do not insert the incoming vote, but still
-    ///   return incoming and existing slashing payloads when available.
-    /// - Missing retained payloads for a Rust-selected 2t+1 bundle or conflict
-    ///   are hard errors because that indicates runtime state corruption.
+    /// Supply validation for the same signed bytes. Failed validation leaves the index
+    /// unchanged. A voter conflict can yield both signed votes for slashing without
+    /// inserting the incoming vote. Missing payloads for an indexed conflict or threshold
+    /// bundle indicate inconsistent state.
     pub fn admit_validated_vote(
         &mut self,
         canonical_vote_rlp: &[u8],
@@ -480,11 +452,7 @@ impl PbftVoteAdmissionRuntime {
         })
     }
 
-    /// Returns the vote bucket for a successfully inserted vote.
-    ///
-    /// This helper is used by the temporary C++ sidecar facade to reconstruct
-    /// legacy `VotesWithWeight` objects from Rust metadata while the public C++
-    /// API still returns live `PbftVote` pointers.
+    /// Looks up the aggregate for the inserted vote's target.
     #[must_use]
     pub fn inserted_votes_with_weight(&self, vote: &VerifiedVote) -> Option<VotesWithWeight> {
         self.verified_votes

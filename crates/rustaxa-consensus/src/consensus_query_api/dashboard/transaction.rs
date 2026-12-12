@@ -1,3 +1,5 @@
+//! Page through regular and system transactions and bound the log data shown per receipt.
+
 use super::*;
 use rustaxa_storage::StoredTransactionLocation;
 use rustaxa_types::transaction::LegacyTransactionEnvelope;

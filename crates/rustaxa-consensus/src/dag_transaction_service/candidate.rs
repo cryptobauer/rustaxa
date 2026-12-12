@@ -2,13 +2,8 @@
 
 use super::*;
 
-/// Canonical candidate DAG payload plus its exact PBFT gas-domain weight.
-///
-/// The payload contains blocks in deterministic DAG order. Transactions stay
-/// empty until finalization so the retained execution boundary observes the
-/// same live non-finalized sidecar epoch as legacy `getNonfinalizedTrx`.
-/// `total_gas` is accumulated as `U256`, so a maliciously large order cannot
-/// wrap before PBFT-limit comparison.
+/// DAG blocks in candidate order and their total gas estimate. Use `U256`
+/// to prevent overflow before comparison with the PBFT gas limit.
 pub(crate) struct DagPbftCandidatePayloadPreparation {
     pub payload: DagRuntimeNonFinalizedSyncPayload,
     pub total_gas: U256,
@@ -80,12 +75,10 @@ impl DagTransactionService {
     /// Prepares one PBFT candidate's canonical DAG payload.
     ///
     /// The candidate period must be exactly the live DAG period plus one and
-    /// the requested anchor must differ from the current finalized anchor,
-    /// matching legacy `getDagBlockOrder` availability. Ordered blocks are
-    /// loaded from canonical DAG storage. Transaction RLPs are intentionally
-    /// deferred until finalization to preserve the legacy live-sidecar lookup
-    /// epoch. Order selection is captured under the DAG lock; durable reads,
-    /// decoding, and exact `U256` gas accumulation occur after releasing it.
+    /// the requested anchor must differ from the current finalized anchor.
+    /// Capture the order under the DAG lock, then read and decode blocks
+    /// after release. A missing block makes the candidate unavailable.
+    /// Resolve transactions separately from the live non-finalized state.
     pub(crate) fn prepare_pbft_candidate_payload(
         &self,
         period: u64,
@@ -123,12 +116,8 @@ impl DagTransactionService {
         }))
     }
 
-    /// Resolves one cached PBFT candidate's transactions at finalization time.
-    ///
-    /// Block order is preserved and transaction hashes are de-duplicated by
-    /// first occurrence. Only the live non-finalized sidecar is consulted;
-    /// queue-only, durable-pending, finalized, and missing entries are omitted,
-    /// matching the retained C++ `getNonfinalizedTrx` execution boundary.
+    /// Resolve each hash at its first occurrence in block order. Omit hashes
+    /// absent from the live non-finalized transaction cache.
     pub(crate) fn hydrate_pbft_candidate_transactions(
         &self,
         mut payload: DagRuntimeNonFinalizedSyncPayload,

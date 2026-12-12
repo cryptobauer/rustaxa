@@ -1,3 +1,4 @@
+//! Read undelegations in both storage formats and count the reads for V2 gas accounting.
 use super::*;
 
 impl View<'_> {

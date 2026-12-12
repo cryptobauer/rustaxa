@@ -2,3 +2,4 @@
 /corpus/
 /coverage/
 /fuzz-*.log
+/Cargo.lock

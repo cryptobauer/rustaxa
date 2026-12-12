@@ -84,11 +84,10 @@ pub struct SimulationResult {
 
 /// Simulates ordinary CALL or CREATE without exposing any state-write result.
 ///
-/// `reader` must implement the committed-state contract, not only the prepared
-/// execution-view port. `block` must identify that same period; its other facts,
-/// the historical envelope/profile rules, native registry and block-hash reader
-/// are supplied by the application. Registered native targets fail explicitly
-/// through the ordinary driver until the native simulation adapter is supplied.
+/// The block and committed reader must select the same period. The caller
+/// supplies the historical rules, native registry and block hash reader.
+/// Registered native targets fail here. Use [`simulate_with_native`] to
+/// execute them with a private native session.
 ///
 /// The caller's transaction is unchanged. Its nonce is ignored and replaced in
 /// a private copy by the full-width stored sender nonce plus one, matching Go

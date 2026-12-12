@@ -1,13 +1,9 @@
-//! Bounded top-level bytecode execution through REVM.
+//! REVM transaction execution and settlement.
 //!
-//! This driver composes the reviewed envelope, profile and journal for an
-//! ordinary top-level CALL or CREATE. It executes real REVM legacy bytecode,
-//! drives nested ordinary CALL/CREATE frames iteratively, and settles interpreter
-//! gas/refunds once. The default entry points keep native dispatch unavailable;
-//! explicit opt-in entry points accept a consensus-native port and period-local
-//! sequence. They also route stateless addresses 1–9 and profile-selected BLS,
-//! P-256 and Falcon without using that port or sequence. SELFDESTRUCT uses the
-//! journal-owned historical lifecycle.
+//! The driver runs nested CALL and CREATE frames iteratively and settles gas
+//! and refunds once. Entry points with a native port route consensus calls
+//! through a sequence shared across the period. Stateless precompiles do
+//! not consume sequence numbers.
 //!
 //! CALL-family opcode preparation reads authoritative account metadata while
 //! deferring referenced code bytes. The driver applies the chain's depth and
@@ -49,7 +45,7 @@ pub use entrypoints::{
 pub(crate) use root_frame::{execute_admitted_call, execute_admitted_create};
 pub use stateless_dispatch::is_active_stateless_precompile;
 
-/// Kind of interpreter frame request not yet implemented by this bounded driver.
+/// Frame request that the driver could not route or represent.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PendingFrameKind {
     /// A CALL-family action could not be routed by the configured native boundary.
@@ -76,11 +72,11 @@ pub enum ExecutionDriverError {
     Journal(JournalError),
     /// The host could not load or mutate authoritative state.
     Host(HostError),
-    /// This slice executes ordinary top-level calls only.
+    /// The transaction kind or receiver does not match the selected entry point.
     UnsupportedTransactionKind(ExecutionTransactionKind),
     /// System facts or bytes differ from the application's exact bound plan.
     InvalidSystemTransaction(String),
-    /// A native/precompile target requires the later typed native dispatcher.
+    /// The classifier selected a native target without an available handler.
     NativeCallUnavailable { address: [u8; 20] },
     /// A consensus-native classifier selected an address outside the complete native set.
     NativeClassifierMismatch { address: [u8; 20] },

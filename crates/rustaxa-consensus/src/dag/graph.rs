@@ -2,12 +2,15 @@
 
 use super::*;
 
+/// Edges point from parents to children. Callers must keep the graph acyclic.
+/// Use the pivot tree for branch selection and the complete DAG for ordering.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DagGraph {
     vertices: BTreeMap<H256, BTreeSet<H256>>,
 }
 
 impl DagGraph {
+    /// Start at the supplied root. A zero hash panics.
     pub fn new(genesis: H256) -> Self {
         assert_ne!(genesis, H256::zero(), "DAG genesis hash must not be zero");
 
@@ -30,6 +33,9 @@ impl DagGraph {
         self.vertices.contains_key(&vertex)
     }
 
+    /// Insert the vertex and link parents that already exist. A missing parent
+    /// is skipped. A duplicate edge returns false without undoing other inserts.
+    /// A zero vertex hash panics.
     pub fn add_vertex_edges(&mut self, new_vertex: H256, pivot: H256, tips: &[H256]) -> bool {
         assert_ne!(new_vertex, H256::zero(), "DAG vertex hash must not be zero");
 
@@ -56,6 +62,7 @@ impl DagGraph {
             .collect()
     }
 
+    /// Follow edges toward descendants. A vertex reaches itself only if present.
     pub fn reachable(&self, from: H256, to: H256) -> bool {
         if from == to {
             return self.has_vertex(from);
@@ -84,6 +91,9 @@ impl DagGraph {
         false
     }
 
+    /// Follow the heaviest child from the root, breaking ties by the smallest
+    /// hash. Each vertex contributes one plus its children’s combined weight.
+    /// An unknown root gives an empty path.
     pub fn ghost_path(&self, root: H256) -> Vec<H256> {
         if !self.has_vertex(root) {
             return Vec::new();
@@ -120,6 +130,9 @@ impl DagGraph {
         path
     }
 
+    /// Order the anchor and its non-finalized ancestors by reversing the
+    /// depth-first traversal’s finishing order. Hash iteration and stack order
+    /// affect the PBFT order hash. An unknown anchor returns `None`.
     pub fn compute_order(
         &self,
         anchor: H256,

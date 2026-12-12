@@ -17,10 +17,7 @@ pub(crate) struct DagProposerPackParameters {
     pub shard_period_interval: u64,
 }
 
-/// Native equivalent of the CXX proposer-session construction input.
-///
-/// The bridge converts the public carrier once before retaining these facts in
-/// the native cursor. All fields are immutable for the cursor lifetime.
+/// Immutable inputs for the lifetime of one proposal attempt.
 #[derive(Clone, Debug)]
 pub struct DagProposerSessionBeginInput {
     pub max_non_finalized_transactions: u64,

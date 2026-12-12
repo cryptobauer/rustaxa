@@ -2,28 +2,28 @@
 
 use super::*;
 
-/// Candidate metadata supplied before C++ runs a gas estimate.
+/// Candidate identity and declared gas before estimation.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct TransactionPackCandidate {
-    /// Canonical transaction hash used by C++ to locate the live transaction.
+    /// Canonical transaction hash.
     pub hash: H256,
-    /// Declared transaction gas limit (`Transaction::getGas()`).
+    /// Gas limit declared in the signed transaction.
     pub declared_gas: u64,
 }
 
-/// Decision returned before C++ performs an expensive gas estimate.
+/// Decision before an expensive gas estimate.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct TransactionPackCandidateDecision {
-    /// True when C++ should estimate this candidate and feed the result back to Rust.
+    /// Whether to request an estimate for this candidate.
     pub should_estimate: bool,
 }
 
-/// Gas-estimation fact supplied after C++ runs the live estimate.
+/// Gas estimate for one candidate.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct TransactionPackEstimate {
     /// Canonical transaction hash corresponding to the estimated candidate.
     pub hash: H256,
-    /// Gas used returned by C++ FinalChain/EVM estimation.
+    /// Gas charged to the proposal if selected.
     pub gas_used: u64,
 }
 
@@ -35,30 +35,21 @@ pub struct TransactionPackEstimate {
 pub struct TransactionGasEstimationCacheKey {
     /// Canonical transaction hash being estimated.
     pub hash: H256,
-    /// Proposal period passed to the C++ EVM estimation call.
+    /// Proposal period for the estimate.
     pub proposal_period: u64,
 }
 
-/// One retained C++ gas-estimation result.
-///
-/// Rust stores the gas used beside the opaque C++ `ExecutionResult` RLP so
-/// Rust-owned packing sessions can reuse cached weights without decoding the
-/// C++ execution payload. C++ still owns EVM execution and full result
-/// materialization for public estimation APIs.
+/// Retain gas used separately so packing can reuse the estimate without
+/// decoding the execution result.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TransactionGasEstimationCacheEntry {
-    /// Gas used returned by C++ FinalChain/EVM estimation.
+    /// Gas used by the estimate.
     pub gas_used: u64,
-    /// Opaque C++ `ExecutionResult` RLP payload.
+    /// Opaque execution result.
     pub result_rlp: Vec<u8>,
 }
 
-/// Rust-owned cache for C++ gas-estimation results.
-///
-/// Values retain the opaque C++ `ExecutionResult` RLP plus its gas-used value.
-/// Rust owns cache keying, bounded FIFO eviction, hit/miss decisions, and pack
-/// weight reuse; C++ remains the sole owner of EVM execution and result
-/// materialization.
+/// Bounded FIFO cache keyed by transaction hash and proposal period.
 #[derive(Clone, Debug)]
 pub struct TransactionGasEstimationCache {
     max_size: usize,
@@ -93,7 +84,7 @@ impl TransactionGasEstimationCache {
         Ok(self.entries.get(&key).cloned())
     }
 
-    /// Stores an opaque C++ `ExecutionResult` payload for `key`.
+    /// Stores the gas estimate and a nonempty result payload for `key`.
     ///
     /// Existing keys keep their original FIFO position, matching the legacy
     /// cache insert behavior where duplicate inserts are ignored.
@@ -159,28 +150,24 @@ impl Default for TransactionGasEstimationCache {
     }
 }
 
-/// Decision returned after Rust consumes a C++ gas estimate.
+/// Selection and queue effects of an estimate.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct TransactionPackEstimateOutcome {
-    /// Candidate hash echoed for C++ pointer/cache updates.
+    /// Hash of the estimated candidate.
     pub hash: H256,
-    /// True when C++ should include the live transaction in the proposal output.
+    /// Whether to include this transaction in the proposal.
     pub selected: bool,
-    /// True when C++ should demote the transaction to non-proposable queue state.
+    /// Whether to demote this transaction in the queue.
     pub demote_to_non_proposable: bool,
     /// True when the legacy "remaining space cannot fit even the smallest transaction" rule stops the scan.
     pub stop: bool,
-    /// Gas value to store beside the selected transaction in the C++ return value.
+    /// Gas to record with the selected transaction.
     pub gas_used: u64,
 }
 
-/// Stateful planner for one `TransactionManager::packTrxs` invocation.
-///
-/// Invariants:
-/// - `min_transaction_gas` must be non-zero.
-/// - `total_weight` changes only after a valid gas estimate is accepted.
-/// - fit and stop arithmetic uses wrapping operations to match legacy unsigned C++ behavior.
-/// - the planner never stores live transaction data or mutates queue state.
+/// Track the weight of one packing pass without changing the queue.
+/// The minimum gas must be positive. Fit and stop checks use wrapping
+/// arithmetic to preserve the protocol behavior.
 #[derive(Clone, Debug)]
 pub struct TransactionPackingPlanner {
     weight_limit: u64,
@@ -202,7 +189,7 @@ impl TransactionPackingPlanner {
         })
     }
 
-    /// Returns the maximum number of ordered queue candidates C++ should fetch for this packing pass.
+    /// Maximum number of ordered queue candidates to fetch for this pass.
     pub fn max_candidate_count(&self) -> u64 {
         self.weight_limit / self.min_transaction_gas
     }
@@ -222,7 +209,7 @@ impl TransactionPackingPlanner {
         })
     }
 
-    /// Consumes a C++ gas-estimation result and returns the required live-state action.
+    /// Applies an estimate and returns the selection and queue actions.
     pub fn record_estimate(
         &mut self,
         estimate: TransactionPackEstimate,

@@ -4,7 +4,7 @@ use super::*;
 
 impl PbftService {
     /// Installs an immutable guard from one trusted offline application owner.
-    /// Production startup still needs durable enrollment and route coverage.
+    /// A second installation fails even if the two guards use the same schedule.
     pub fn with_offline_execution_guard(
         mut self,
         guard: Arc<crate::pbft::execution_guard::PbftExecutionGuard>,
@@ -33,7 +33,7 @@ impl PbftService {
         Ok(())
     }
 
-    /// Returns immutable consensus policy to native application siblings.
+    /// The service retains this policy for its lifetime.
     pub(crate) const fn process_synced_policy(&self) -> PbftProcessSyncedPolicy {
         self.process_synced_policy
     }

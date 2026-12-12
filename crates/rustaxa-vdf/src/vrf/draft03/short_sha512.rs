@@ -1,3 +1,5 @@
+//! Single-block SHA-512 for fixed-size secret inputs in VRF proof generation.
+
 use zeroize::Zeroizing;
 
 // SHA-512 constants from FIPS 180-4, sections 4.2.3 and 5.3.5.

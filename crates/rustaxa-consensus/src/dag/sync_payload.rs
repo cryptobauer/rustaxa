@@ -16,8 +16,7 @@ pub struct DagSyncBlockRlp {
 ///
 /// `finalized` is true when the payload came from a finalized transaction
 /// location instead of pending transaction storage. Missing hashes return
-/// `found = false` and an empty payload so the bridge can preserve legacy packet
-/// materialization behavior without deriving storage facts itself.
+/// `found = false` and an empty payload.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DagTransactionStorageLookup {
     pub hash: H256,

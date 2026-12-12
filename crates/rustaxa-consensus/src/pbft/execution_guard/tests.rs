@@ -1,3 +1,5 @@
+//! Checks that a stale request or mismatched candidate cannot authorize a vote.
+
 use super::*;
 use crate::pbft::execution_validation::fixtures::{context, empty_request};
 use std::sync::atomic::{AtomicUsize, Ordering};

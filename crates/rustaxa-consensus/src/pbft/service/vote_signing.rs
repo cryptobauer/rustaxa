@@ -3,15 +3,9 @@
 use super::*;
 
 impl PbftService {
-    /// Generates one canonical weighted PBFT vote after compositional FinalChain reads.
-    ///
-    /// The service validates the vote period conversion (`period - 1`) before any
-    /// state lookup and preserves the legacy C++ error strings for unavailable
-    /// FinalChain rows. This method returns `Result::Err` for malformed
-    /// wallets, malformed proofs, and explicit FinalChain-query failures; zero
-    /// stake/total cases remain returned as typed rejected payloads. Voter stake
-    /// is always read before total stake, and zero voter stake skips the total
-    /// lookup. No PBFT service lock is held while FinalChain is queried.
+    /// Reads eligible vote counts at `period - 1` before signing. A zero voter count skips
+    /// the total count lookup. Zero counts produce a rejection. Unavailable FinalChain rows
+    /// produce an error.
     pub fn generate_signed_vote_with_weight(
         &self,
         final_chain: &FinalChain,
@@ -191,11 +185,8 @@ impl PbftService {
         Ok((signing, outcome))
     }
 
-    /// Admits one generated state vote without publishing its task-level marker.
-    ///
-    /// Committee, quorum, replay, slashing, and live cursor facts remain behind
-    /// this root task. The caller must finish every local signer and transport
-    /// leaf before invoking [`Self::commit_state_vote_task`].
+    /// Admit each generated vote before committing the task. Finish signing and
+    /// transmission for every local wallet before calling [`Self::commit_state_vote_task`].
     pub fn admit_state_vote(
         &self,
         final_chain: &FinalChain,
@@ -265,11 +256,8 @@ impl PbftService {
         )
     }
 
-    /// Publishes the task-level marker after all local wallets completed.
-    ///
-    /// Callers invoke this exactly once after every staged VRF/signing,
-    /// admission, and transport leaf for the task succeeded. A failure before
-    /// this call leaves the task retryable and cannot suppress later wallets.
+    /// Call once after all local votes have been signed, admitted and sent. A failure
+    /// before this call leaves the task available for retry.
     pub fn commit_state_vote_task(
         &self,
         task: &crate::consensus_state_actions::ConsensusStateVoteTask,

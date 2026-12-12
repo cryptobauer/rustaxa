@@ -12,7 +12,7 @@ pub struct DagTipGas {
     pub gas_estimation: u64,
 }
 
-/// C++-materialized DAG tip metadata used by the Rust proposer planner.
+/// Metadata for one candidate tip in frontier order.
 ///
 /// Inputs:
 /// - `hash`: candidate tip hash in frontier order.
@@ -42,12 +42,7 @@ pub struct DagProposerTipSelection {
     pub skipped_missing: u64,
 }
 
-/// Inputs for Rust-owned DAG block construction planning.
-///
-/// The planner owns only deterministic policy: transaction gas summation,
-/// deciding whether frontier tips must be pruned, and selecting tips when
-/// pruning is required. C++ remains the temporary live object boundary for
-/// transaction objects, VDF proof objects, and final `DagBlock` construction.
+/// Gas estimates and limits for deciding whether to prune the frontier.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DagProposerBlockConstructionInput {
     pub frontier_tips: Vec<DagProposerTipCandidate>,
@@ -57,11 +52,7 @@ pub struct DagProposerBlockConstructionInput {
     pub max_tips: u16,
 }
 
-/// Storage-backed inputs for Rust-owned DAG block construction planning.
-///
-/// C++ supplies only frontier-tip hashes, transaction gas estimates, gas limits, and the legacy max-tip limit. Rust
-/// loads tip metadata from `rustaxa-storage` and recovers proposer senders from canonical DAG block RLP before applying
-/// the deterministic block-construction planner.
+/// Construction inputs when the proposer must load tip metadata from storage.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DagProposerStorageBlockConstructionInput {
     pub frontier_tips: Vec<H256>,
@@ -71,11 +62,7 @@ pub struct DagProposerStorageBlockConstructionInput {
     pub max_tips: u16,
 }
 
-/// Storage-backed inputs for the legacy DAG proposer tip-selection API.
-///
-/// C++ supplies only candidate tip hashes and the caller's gas/max-tip bounds.
-/// Rust loads stored tip metadata, recovers proposer senders from canonical DAG
-/// block RLP, and applies the deterministic tip-selection policy.
+/// Candidate hashes and limits for selection from stored blocks.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DagProposerStorageTipSelectionInput {
     pub frontier_tips: Vec<H256>,
@@ -83,11 +70,8 @@ pub struct DagProposerStorageTipSelectionInput {
     pub max_tips: u16,
 }
 
-/// Rust DAG block construction plan consumed by the C++ proposer shim.
-///
-/// `block_gas_estimation` preserves legacy unsigned accumulation behavior with
-/// wrapping addition. `pruned_tips` tells the shim whether the selected-tip list
-/// came from the pruning policy or from the original frontier order.
+/// The block gas estimate uses wrapping addition. When `pruned_tips` is
+/// false, the selected tips preserve the original frontier order.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DagProposerBlockConstructionPlan {
     pub selected_tips: Vec<H256>,
@@ -96,11 +80,7 @@ pub struct DagProposerBlockConstructionPlan {
     pub skipped_missing_tips: u64,
 }
 
-/// Inputs for the Rust-owned DAG proposer block intent.
-///
-/// These are the final protocol fields selected before proposer signing. The bridge may supply the wall-clock timestamp
-/// for production callers, while deterministic tests can pass one explicitly. Rust owns the canonical unsigned block
-/// shape and signing hash over those facts.
+/// Fields fixed before the proposer computes the signing hash.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DagProposerBlockIntentInput {
     pub pivot: H256,
@@ -112,10 +92,7 @@ pub struct DagProposerBlockIntentInput {
     pub block_gas_estimation: u64,
 }
 
-/// Unsigned DAG proposer block intent returned by Rust.
-///
-/// `signing_hash` is the legacy `DagBlock::sha3(false)` hash over the canonical unsigned block fields. C++ signs this
-/// hash temporarily, then returns the recoverable signature to Rust so Rust can produce canonical signed block RLP.
+/// The signing hash covers the canonical unsigned fields in protocol order.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DagProposerUnsignedBlockIntent {
     pub pivot: H256,
@@ -128,20 +105,15 @@ pub struct DagProposerUnsignedBlockIntent {
     pub signing_hash: H256,
 }
 
-/// Inputs for finalizing a signed Rust DAG proposer block intent.
-///
-/// `signature` must be the 65-byte recoverable ECDSA signature over `intent.signing_hash`, using the legacy C++
-/// signature layout. Invalid signature length is reported as an error because it would produce non-canonical block RLP.
+/// The signature must be a 65-byte recoverable ECDSA signature over
+/// `intent.signing_hash`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DagProposerSignedBlockIntentInput {
     pub intent: DagProposerUnsignedBlockIntent,
     pub signature: Vec<u8>,
 }
 
-/// Canonical signed DAG block bytes and hash produced from a Rust block intent.
-///
-/// `block_rlp` is the eight-field canonical C++ DAG block RLP. `block_hash` is the legacy hash over that signed RLP and
-/// is returned so the C++ shim can verify materialization before executing temporary add-block effects.
+/// The block hash covers the complete eight-field signed DAG block RLP.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DagProposerSignedBlockIntent {
     pub block_rlp: Vec<u8>,
@@ -210,13 +182,9 @@ pub fn plan_dag_proposer_tip_selection(
     }
 }
 
-/// Plans deterministic DAG block construction facts for the proposer runtime.
-///
-/// C++ supplies live frontier-tip metadata and transaction gas estimates. Rust
-/// owns the legacy gas summation and tip-pruning decision so the proposer shim
-/// no longer decides these consensus facts around C++ storage/runtime objects.
-/// `dag_gas_limit == 0` is treated as requiring tip pruning instead of
-/// panicking on division by zero; valid chain configs never use zero here.
+/// Sums transaction gas estimates and selects tips. A zero DAG gas limit
+/// forces pruning. The gas sum and remaining PBFT budget use wrapping
+/// arithmetic for compatibility.
 pub fn plan_dag_proposer_block_construction(
     input: DagProposerBlockConstructionInput,
 ) -> DagProposerBlockConstructionPlan {
@@ -262,10 +230,8 @@ pub fn plan_dag_proposer_block_construction(
 
 /// Plans DAG proposer block construction using tip metadata loaded from Rust storage.
 ///
-/// Missing tip rows are represented as missing candidates and skipped by the underlying proposer-tip planner, preserving
-/// the transitional C++ behavior where a null `DagBlock` tip is not selected during pruning. Malformed stored DAG RLP or
-/// an unrecoverable stored tip signature returns an error because those indicate corrupted consensus storage rather than
-/// a normal proposal decision.
+/// Pruning skips missing rows. Malformed blocks and signatures that fail
+/// sender recovery cause an error.
 pub fn plan_dag_proposer_block_construction_from_storage(
     storage: &Storage,
     input: DagProposerStorageBlockConstructionInput,
@@ -285,11 +251,8 @@ pub fn plan_dag_proposer_block_construction_from_storage(
 
 /// Selects DAG proposer tips using metadata loaded from Rust storage.
 ///
-/// This is the Rust-owned implementation of the legacy
-/// `DagBlockProposer::selectDagBlockTips` compatibility surface. Missing tip
-/// rows are skipped, matching the transitional C++ behavior. Malformed stored
-/// DAG RLP or unrecoverable stored tip signatures return errors because they
-/// indicate corrupted consensus storage.
+/// Skip missing rows. Fail if a stored block cannot be decoded or its
+/// sender cannot be recovered.
 pub fn plan_dag_proposer_tip_selection_from_storage(
     storage: &Storage,
     input: DagProposerStorageTipSelectionInput,
@@ -336,10 +299,7 @@ fn dag_proposer_tip_candidates_from_storage(
     Ok(candidates)
 }
 
-/// Plans the final unsigned DAG proposer block intent.
-///
-/// Rust owns the canonical block-field ordering and signing hash. The signature itself remains a temporary C++ signer
-/// boundary because wallet/secret ownership has not moved to Rust in this slice.
+/// Computes the signing hash before the proposer requests a signature.
 pub fn plan_dag_proposer_block_intent(
     input: DagProposerBlockIntentInput,
 ) -> DagProposerUnsignedBlockIntent {
@@ -366,12 +326,9 @@ pub fn plan_dag_proposer_block_intent(
     }
 }
 
-/// Finalizes a Rust DAG proposer block intent after the temporary C++ signer returns a recoverable signature.
-///
-/// The returned RLP is canonical signed DAG block RLP and is suitable for C++ compatibility materialization,
-/// rustaxa-storage persistence, and hash verification. The 65-byte legacy signature must recover a sender for the
-/// stored signing hash; address authorization remains the caller's trusted-identity check. This function does not mutate
-/// DAG storage or graph state; those effects remain explicit add-block execution work until the runtime owns them.
+/// Encodes the signed block and hashes its bytes. The signature must recover
+/// a sender for the supplied signing hash. The caller must check that the
+/// sender is the expected proposer before it adds the block.
 pub fn finalize_dag_proposer_signed_block_intent(
     input: DagProposerSignedBlockIntentInput,
 ) -> Result<DagProposerSignedBlockIntent> {

@@ -20,7 +20,6 @@ pub(super) fn report(
     print_section("13. FORENSIC ANALYSIS — BLOCK PRODUCERS");
     println!();
 
-    // 1. Who produced the stuck DAG block (target anchor)?
     if !target_anchor.is_zero() {
         println!("  a) Target anchor block: {target_anchor:?}");
         if let Some(blk) = all_nonfinalized.get(&target_anchor) {
@@ -41,7 +40,6 @@ pub(super) fn report(
         }
     }
 
-    // Inspect the period that the current level mapping selects.
     let collision_period = storage
         .dag()
         .proposal_period_at_level(target_anchor_level)?;
@@ -85,7 +83,7 @@ pub(super) fn report(
             }
         }
 
-        // 3. Who proposed PBFT block for the ORIGINAL (pre-collision) period?
+        // The next level skips a mapping stored at this exact anchor level.
         let original_period = storage
             .dag()
             .proposal_period_at_level(target_anchor_level + 1)?;
@@ -110,7 +108,6 @@ pub(super) fn report(
         }
     }
 
-    // 4. List all senders of non-finalized blocks at the target level
     if target_anchor_level > 0
         && let Some(blocks) = blocks_by_level.get(&target_anchor_level)
     {

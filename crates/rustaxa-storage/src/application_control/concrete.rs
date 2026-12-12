@@ -1,3 +1,5 @@
+//! Access to the concrete lifecycle under the owning application’s read and mutation scopes.
+
 use super::{ApplicationMutationScope, ApplicationOwner, ApplicationReadScope};
 use crate::concrete_state::PriorAccountProofs;
 use crate::{

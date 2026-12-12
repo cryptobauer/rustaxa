@@ -2,12 +2,7 @@
 
 use super::*;
 
-/// Plans one DAG proposal attempt up to the live transaction-packing boundary.
-///
-/// The planner performs no network work, no transaction materialization, no EVM gas estimation, and no async VDF proof.
-/// It does own the deterministic pre-transaction proposal decisions, including pool/period/finalized-height readiness,
-/// DPoS/VRF eligibility, local VRF probing for VDF difficulty, non-finalized DAG pressure, stale retry accounting, and
-/// the transaction-packing request facts.
+/// Runs both stages of proposal preparation with a test key.
 #[cfg(test)]
 pub(super) fn plan_dag_proposer_attempt(
     input: DagProposerAttemptInput,
@@ -169,8 +164,7 @@ pub fn complete_dag_proposer_attempt_vrf(
 
 /// Plans the DAG proposer attempt up to local VRF/VDF probing.
 ///
-/// Expected unavailable facts are returned as status decisions, not errors. This preserves the proposer loop behavior
-/// while moving proposal-period readiness, pool pressure, and DPoS/VRF eligibility ordering into Rust.
+/// Missing state can defer the attempt without an error.
 pub fn plan_dag_proposer_pre_vdf_attempt(
     input: DagProposerPreVdfAttemptInput,
 ) -> DagProposerPreVdfAttemptPlan {
@@ -220,8 +214,8 @@ pub fn plan_dag_proposer_pre_vdf_attempt(
 
 /// Plans the DAG proposer attempt after local VRF probing and before transaction packing.
 ///
-/// Rust owns non-finalized DAG pressure and stale-difficulty retry decisions. C++ must apply the returned retry state
-/// when `retry_state_updated` is true and may request transaction packing only when `action == CONTINUE`.
+/// Apply the returned retry state when `retry_state_updated` is true.
+/// Request transaction packing only when the action is to continue.
 pub fn plan_dag_proposer_post_vdf_attempt(
     input: DagProposerPostVdfAttemptInput,
 ) -> DagProposerPostVdfAttemptPlan {

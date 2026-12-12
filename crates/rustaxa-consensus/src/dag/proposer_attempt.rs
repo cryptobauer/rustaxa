@@ -2,7 +2,7 @@
 
 use super::*;
 
-/// Rust-owned DAG proposer eligibility decision.
+/// DAG proposer eligibility decision.
 ///
 /// The action/reason pair uses the `DAG_PROPOSER_*` constants. Vote counts are populated when the proposer reaches a
 /// denominator-related decision or can continue to VDF probing.
@@ -14,11 +14,7 @@ pub struct DagProposerEligibilityDecision {
     pub max_vote_count: u64,
 }
 
-/// Input facts for the DAG proposer pre-VDF attempt planner.
-///
-/// This stage owns deterministic proposal gating before local VRF/VDF proof work starts. Infrastructure callers still
-/// collect live pool sizes and FinalChain facts, but Rust decides whether the attempt should proceed to VDF preparation,
-/// sleep, or retry later.
+/// Pool, period and eligibility observations before the VRF request.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DagProposerPreVdfAttemptInput {
     pub transaction_pool_size: u64,
@@ -33,11 +29,8 @@ pub struct DagProposerPreVdfAttemptInput {
     pub authorization_facts: DagDposAuthorizationFacts,
 }
 
-/// Rust-owned DAG proposer pre-VDF attempt decision.
-///
-/// `action == DAG_PROPOSER_ACTION_CONTINUE` means C++ may compute the local VRF probe and VDF difficulty. `vote_count`
-/// and `max_vote_count` are valid only for that continue case. `old_proposal` is a warning fact, not a reject reason,
-/// preserving the legacy behavior that only logs old proposal attempts.
+/// Only a decision to continue supplies the vote counts for the VRF probe.
+/// An old proposal can still proceed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DagProposerPreVdfAttemptPlan {
     pub action: u8,
@@ -50,10 +43,7 @@ pub struct DagProposerPreVdfAttemptPlan {
     pub max_vote_count: u64,
 }
 
-/// Input facts for the DAG proposer post-VDF attempt planner.
-///
-/// This stage owns deterministic proposal gating after local VRF probing has produced a VDF difficulty but before live
-/// transaction materialization. C++ still performs the local cryptographic proof work and later transaction packing.
+/// Proposal pressure and retry state after the VRF probe and before packing.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DagProposerPostVdfAttemptInput {
     pub frontier: DagProposerFrontierFacts,
@@ -72,10 +62,7 @@ pub struct DagProposerPostVdfAttemptInput {
     pub shard_period_interval: u64,
 }
 
-/// Rust-owned DAG proposer post-VDF attempt decision.
-///
-/// Pack limits remain private planner facts consumed by the composed DAG/transaction runtime. Retry state fields are
-/// authoritative when `retry_state_updated` is true and preserve legacy stale-difficulty retry behavior.
+/// Apply the retry fields only when `retry_state_updated` is true.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DagProposerPostVdfAttemptPlan {
     pub action: u8,
@@ -164,11 +151,8 @@ pub struct DagProposerAttemptVrfCompletionInput {
     pub max_retry_count: u64,
 }
 
-/// Rust-owned DAG proposal attempt plan consumed by the C++ proposer shim.
-///
-/// `action == DAG_PROPOSER_ACTION_CONTINUE` means the composed runtime may start transaction packing using the retained
-/// private pack fields. Expected skips/retries are represented by `reason_code`; malformed crypto/sortition inputs are
-/// returned as errors by the split native preparation and VRF-completion APIs.
+/// Only a decision to continue permits packing. The reason code identifies
+/// a skip or retry. Invalid proof or sortition inputs can return errors.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DagProposerAttemptPlan {
     pub action: u8,

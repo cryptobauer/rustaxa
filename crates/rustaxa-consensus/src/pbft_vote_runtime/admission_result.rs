@@ -89,7 +89,6 @@ pub enum PbftVoteAdmissionPersistenceStatus {
 }
 
 impl PbftVoteAdmissionPersistenceStatus {
-    /// Stable bridge code for the publication result.
     pub const fn as_u8(self) -> u8 {
         match self {
             Self::NotRequired => 0,

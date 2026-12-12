@@ -1,12 +1,5 @@
-//! PBFT vote admission runtime for Rust-owned vote state and payloads.
-//!
-//! This module is the stateful companion to the side-effect-free PBFT vote
-//! admission and progress planners. It owns the verified-vote index plus the
-//! canonical/weighted payload sidecar needed by storage and slashing effects.
-//! Bridge composition may enrich validation from FinalChain before entering
-//! this runtime; admission compatibility callers can still supply explicit
-//! validation facts. The runtime owns deterministic mutation ordering, replay
-//! and validator-key caches, and payload bytes derived from admitted votes.
+//! Coordinates vote insertion, replay checks and retention of the signed bytes used for
+//! storage, gossip and double-voting proofs.
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -126,13 +119,8 @@ impl PbftVoteRuntimeCleanupPlan {
     }
 }
 
-/// Rust-owned PBFT vote admission state.
-///
-/// The runtime owns deterministic verified-vote metadata and the byte payloads
-/// needed after admission. It does not own live C++ `PbftVote` objects, storage
-/// handles, network peers, or transaction submission. Its address-keyed VRF
-/// cache preserves validator-key lookup behavior for composed validation while
-/// keeping FinalChain access outside the runtime lock.
+/// Keeps verified vote metadata and signed payloads together for admission, reward
+/// selection and gossip. FinalChain lookups run outside the vote lock.
 #[derive(Debug, Clone)]
 pub struct PbftVoteAdmissionRuntime {
     verified_votes: VerifiedVotes,
@@ -144,26 +132,16 @@ pub struct PbftVoteAdmissionRuntime {
     validation_vrf_keys: BTreeMap<[u8; 20], [u8; 32]>,
 }
 
-/// Native application owner for durable and in-memory PBFT verified-vote state.
-///
-/// The service restores one [`PbftVoteAdmissionRuntime`] before publication,
-/// retains the exact [`Storage`] instance used for that restoration, and shares
-/// both through cloneable Rust handles. Every clone observes one mutex-protected
-/// runtime; callers must not hold its guard across external C++, network,
-/// FinalChain/EVM, signing, or logging work. Storage failures prevent
-/// construction, so a published service is always storage-capable.
+/// Clones share the restored vote runtime and storage handle. Release the runtime lock
+/// before external queries, signing and network operations.
 #[derive(Clone)]
 pub struct PbftVerifiedVotesService {
     storage: Arc<Storage>,
     runtime: Arc<Mutex<PbftVoteAdmissionRuntime>>,
 }
 
-/// Temporary task-neutral runtime guard returned by
-/// `PbftVerifiedVotesService::lock`.
-///
-/// This escape hatch supports adjacent PBFT workflows while their composition
-/// moves native. Dropping the guard releases the single verified-vote lock; it
-/// must not cross an external executor boundary.
+/// Holds the verified vote lock across related operations. Release the guard before calling
+/// external services.
 pub type PbftVerifiedVotesServiceGuard<'a> = MutexGuard<'a, PbftVoteAdmissionRuntime>;
 
 impl Default for PbftVoteAdmissionRuntime {
@@ -179,17 +157,8 @@ impl PbftVoteAdmissionRuntime {
         Self::default()
     }
 
-    /// Creates an empty PBFT vote admission runtime with explicit replay-cache
-    /// bounds.
-    ///
-    /// Inputs:
-    /// - `replay_max_size`: maximum retained validated vote hashes.
-    /// - `replay_delete_step`: number of oldest hashes removed after capacity
-    ///   is crossed.
-    ///
-    /// Outputs:
-    /// - Runtime owning verified-vote state, replay protection, threshold
-    ///   cache, and retained vote payload sidecars.
+    /// When the replay cache exceeds `replay_max_size`, it removes up to
+    /// `replay_delete_step` of the oldest hashes.
     #[must_use]
     pub fn new_with_replay_cache(replay_max_size: usize, replay_delete_step: usize) -> Self {
         Self {
@@ -203,11 +172,7 @@ impl PbftVoteAdmissionRuntime {
         }
     }
 
-    /// Returns the address-keyed VRF key cached by composed vote validation.
-    ///
-    /// The cache intentionally mirrors the legacy `KeyManager` lifetime: a
-    /// successfully resolved key is reused for that validator address until
-    /// the PBFT vote runtime is recreated.
+    /// Looks up a cached VRF key by address. Strict ingress bypasses this cache.
     #[must_use]
     pub fn validation_vrf_key(&self, voter: [u8; 20]) -> Option<[u8; 32]> {
         self.validation_vrf_keys.get(&voter).copied()
@@ -218,13 +183,13 @@ impl PbftVoteAdmissionRuntime {
         self.validation_vrf_keys.insert(voter, key);
     }
 
-    /// Returns immutable access to the Rust verified-vote index.
+    /// Returns immutable access to the verified-vote index.
     #[must_use]
     pub const fn verified_votes(&self) -> &VerifiedVotes {
         &self.verified_votes
     }
 
-    /// Returns mutable access to the Rust verified-vote index.
+    /// Returns mutable access to the verified-vote index.
     pub const fn verified_votes_mut(&mut self) -> &mut VerifiedVotes {
         &mut self.verified_votes
     }

@@ -2,19 +2,8 @@
 
 use super::*;
 
-/// Restores proposed PBFT block facts from native Rust storage.
-///
-/// Inputs:
-/// - `storage`: native Rust storage handle.
-///
-/// Outputs:
-/// - decoded proposed block entries in storage iteration order.
-///
-/// Invariants and edge behavior:
-/// - Each stored RLP is decoded through the Rust PBFT block codec.
-/// - The storage key must match the decoded canonical PBFT block hash.
-/// - Corrupt RLP, iterator failure, or hash mismatch is returned before the
-///   bridge mutates the in-memory proposed-block index.
+/// Decodes stored proposals in iteration order. Each key must match the canonical block
+/// hash before the index can be restored.
 pub fn restore_proposed_blocks_from_storage(
     storage: &Storage,
 ) -> Result<Vec<ProposedBlockStorageEntry>> {
@@ -44,25 +33,8 @@ pub fn restore_proposed_blocks_from_storage(
     Ok(restored)
 }
 
-/// Persists one proposed PBFT block through native Rust storage.
-///
-/// Inputs:
-/// - `storage`: native Rust storage handle.
-/// - `expected_period`: period observed by the live C++ sidecar.
-/// - `expected_hash`: block hash observed by the live C++ sidecar.
-/// - `expected_pivot_hash`: pivot hash observed by the live C++ sidecar.
-/// - `block_rlp`: canonical signed PBFT block bytes to persist.
-///
-/// Outputs:
-/// - Decoded storage entry that should be inserted into the live
-///   `ProposedBlocks` index after the storage write succeeds.
-///
-/// Invariants and edge behavior:
-/// - The RLP must decode as a signed PBFT block link.
-/// - Decoded period/hash/pivot must match the C++ sidecar facts supplied by
-///   the caller; mismatches are rejected before storage mutation.
-/// - Existing proposed-block rows are overwritten, matching the legacy
-///   `DbStorage::saveProposedPbftBlock` put semantics.
+/// Checks the signed block's period, hash and DAG anchor before replacing its row. Insert
+/// the returned entry into the live index only after this write succeeds.
 pub fn save_proposed_block_storage(
     storage: &Storage,
     expected_period: u64,
@@ -107,20 +79,8 @@ pub fn save_proposed_block_storage(
     })
 }
 
-/// Deletes stale proposed PBFT block rows from native Rust storage.
-///
-/// Inputs:
-/// - `storage`: native Rust storage handle.
-/// - `removed`: deterministic stale period/hash groups produced by the
-///   `ProposedBlocks` cleanup planner.
-///
-/// Outputs:
-/// - Commits one Rust-owned delete batch when `removed` is non-empty.
-///
-/// Invariants and edge behavior:
-/// - Empty cleanup candidates are a no-op and do not create a write batch.
-/// - In-memory cleanup remains the caller's responsibility after this function
-///   succeeds, preserving storage-first mutation ordering.
+/// Deletes stale rows in one batch before the caller updates the live index. An empty
+/// removal set needs no batch.
 pub fn cleanup_proposed_blocks_storage(
     storage: &Storage,
     removed: &[ProposedBlockPeriodHashes],

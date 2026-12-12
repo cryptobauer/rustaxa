@@ -14,11 +14,8 @@ pub enum StrictVrfVerification {
     CacheHit,
 }
 
-/// Validates canonical legacy PBFT vote bytes from external state facts.
-///
-/// This function composes byte inspection, VRF proof verification, threshold
-/// selection, weight calculation, and the existing PBFT vote validation planner.
-/// It does not read node state or mutate live vote objects.
+/// Validates signed bytes with the supplied eligibility and VRF facts. The result tells the
+/// caller whether to mark the replay cache.
 pub fn validate_canonical_pbft_vote(
     vote_rlp: &[u8],
     facts: PbftVoteValidationExternalFacts,

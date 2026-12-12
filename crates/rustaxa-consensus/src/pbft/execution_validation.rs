@@ -40,8 +40,7 @@ pub struct PbftExecutionSchedule {
 }
 
 impl PbftExecutionSchedule {
-    /// Binds authenticated network/configuration facts and period B.
-    /// `None` selects historical rules; it cannot replace durable enrollment.
+    /// The activation period is inclusive. A missing activation keeps historical rules.
     pub fn new(
         chain_id: u64,
         genesis: [u8; 32],
@@ -263,7 +262,7 @@ impl std::fmt::Display for MissingInput {
 }
 impl std::error::Error for MissingInput {}
 
-/// Immutable request to an application-owned read-only execution leaf.
+/// Immutable inputs for read-only execution.
 #[derive(Clone, Debug)]
 pub struct PbftExecutionRequest {
     snapshot: Arc<PbftExecutionSnapshot>,
@@ -322,7 +321,7 @@ pub enum PbftExecutionUnavailable {
     LocalLimit,
 }
 
-/// Execution facts supplied by the qualified application leaf.
+/// Execution facts from the application.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PbftExecutionValidation {
     Valid {
@@ -397,6 +396,8 @@ impl ValidatedPbftExecution {
     pub fn results_digest(&self) -> [u8; 32] {
         self.results_digest
     }
+    /// Compares request digests. Callers must check separately that the execution context
+    /// is still current.
     pub fn matches(&self, request: &PbftExecutionRequest) -> bool {
         self.request.digest == request.digest
     }

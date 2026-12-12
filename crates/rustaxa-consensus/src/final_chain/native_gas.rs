@@ -248,11 +248,8 @@ pub(super) fn is_dpos_undelegation_page_read_selector(selector: [u8; 4]) -> bool
     )
 }
 
-/// Returns the temporary Rust gas estimate for native non-DPoS read calls.
-///
-/// Native value transfers use the fixed transfer cost. Contract creation keeps
-/// the existing RPC estimate test covered until broader EVM execution is ported
-/// into Rust.
+/// Uses the fixed creation estimate only for calls with input and no receiver.
+/// All other calls through this helper use the transfer cost.
 pub(super) fn native_call_gas_used(request: &FinalChainCallRequest) -> FinalChainGas {
     if request.receiver.is_none() && !request.input.is_empty() {
         return CONTRACT_CREATION_ESTIMATE_GAS.into();

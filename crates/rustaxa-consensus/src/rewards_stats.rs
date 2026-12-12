@@ -1,16 +1,8 @@
-//! Deterministic rewards-statistics planning for finalized PBFT periods.
+//! Plan reward statistics from finalized period facts and protocol settings.
 //!
-//! This module owns the storage-free calculation previously embedded in the C++
-//! `rewards::BlockStats` and `rewards::Stats` classes. Callers provide already
-//! materialized period facts: PBFT author, finalized transactions with gas
-//! usage, finalized DAG block authors/difficulties, cert-vote weights, DPoS
-//! total vote count, and hardfork/frequency configuration. The planner returns
-//! legacy-compatible `BlockStats` RLP bytes plus explicit cache/clear intents.
-//!
-//! The module intentionally does not distribute rewards or mutate account state.
-//! Callers that own staged final-chain state can decode the legacy distribution
-//! rows into typed reward inputs and apply the side effects in their own atomic
-//! persistence boundary.
+//! The caller supplies gas use, DAG authors and difficulty, cert vote weights
+//! and the eligible vote count. The planner returns `BlockStats` RLP and cache
+//! operations. FinalChain applies the resulting distributions to account state.
 
 mod processing;
 
@@ -67,10 +59,6 @@ pub struct RewardDagBlockFact {
 }
 
 /// Previous-block cert-vote fact used for validator vote-weight rewards.
-///
-/// `period` is carried for bridge parity with the C++ vote sidecar; the planner
-/// uses the caller-supplied DPoS total vote count and does not perform DPoS
-/// queries.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RewardCertVoteFact {
     pub voter: H160,
@@ -79,10 +67,6 @@ pub struct RewardCertVoteFact {
 }
 
 /// Complete rewards-stat input for one finalized PBFT period.
-///
-/// The fact is intentionally plain and side-effect free. It can be built from
-/// C++ sidecars today and from Rust period/final-chain domains later without
-/// changing the reward-stat planner.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FinalizedRewardsPeriodFact {
     pub period: u64,
@@ -132,10 +116,6 @@ pub struct RewardsValidatorDistribution {
 
 /// One finalized period's reward-distribution inputs decoded from legacy
 /// `BlockStats` RLP.
-///
-/// This is a typed view over the compatibility payload already returned to C++
-/// shims. It preserves per-period boundaries because legacy StateAPI reward
-/// distribution runs once per cached block stat at distribution time.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RewardsBlockDistribution {
     pub period: u64,
@@ -166,11 +146,7 @@ pub struct RewardsStatsProcessPlan {
     pub distribution_stats: Vec<RewardsStatsPeriodRlp>,
 }
 
-/// In-memory rewards-stat runtime holding the current rewards interval cache.
-///
-/// The runtime accepts legacy persisted `BlockStats` RLP on construction so
-/// restart recovery can keep using existing storage rows until Rust owns the
-/// full final-chain lifecycle.
+/// Cache one reward interval. Restore the cache from persisted `BlockStats` RLP.
 #[derive(Clone, Debug)]
 pub struct RewardsStatsRuntime {
     config: RewardsStatsConfig,

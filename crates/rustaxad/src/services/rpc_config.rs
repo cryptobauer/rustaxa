@@ -1,4 +1,4 @@
-//! Preserves the public genesis projection of the Rust-enabled host.
+//! Build the public chain metadata returned by RPC.
 
 use anyhow::Result;
 use rustaxa_config::HostStartupSettings;
@@ -9,9 +9,8 @@ use serde_json::{Value, json};
 const FICUS_ACTIVATION_PERIOD: u64 = 10;
 const PILLAR_BLOCKS_INTERVAL: u64 = 10;
 
-/// Builds the metadata for RPC methods from the public host settings.
-/// The Rust-enabled host projects four selected genesis fields onto defaults.
-/// The consensus owner uses its complete validated genesis independently.
+/// Combine selected settings with compatibility defaults. The resulting
+/// JSON omits genesis validators and cannot reconstruct consensus settings.
 pub(super) fn chain_config(
     settings: &HostStartupSettings,
     version: &Value,

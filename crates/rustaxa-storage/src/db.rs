@@ -1,12 +1,5 @@
-/// Storage module for Rustaxa, using RocksDB as the underlying database.
-///
-/// TODO:
-///   - Schema & data migrations (also consider stand alone tool for this)
-///   - Rebuild (also consider stand alone tool for this)
-///   - Revert to period (also consider stand alone tool for this)
-///   - Remove temporary files
-///   - Make configurable via toml
-///
+//! Primary RocksDB access, read snapshots and write batches shared by the repositories.
+
 use anyhow::Result;
 use rocksdb::{
     DBPinnableSlice, DBWithThreadMode, MultiThreaded, Options, SnapshotWithThreadMode, WriteBatch,

@@ -45,12 +45,8 @@ pub fn pbft_manager_proposal_rank_hash(
     Some(lowest_hash)
 }
 
-/// Selects the PBFT leader candidate from C++-collected proposal facts.
-///
-/// C++ supplies live-object and validation status facts; Rust owns the
-/// deterministic rank ordering, duplicate-rank overwrite rule, in-chain/invalid
-/// skipping, and null-anchor fallback. The function does not materialize or
-/// mutate blocks or votes.
+/// Ranks proposal votes, skips invalid or finalized candidates and uses a null anchor only
+/// as a fallback.
 #[must_use]
 pub fn plan_pbft_manager_leader_selection(
     candidates: Vec<PbftManagerLeaderCandidateFact>,
@@ -118,12 +114,8 @@ pub fn plan_pbft_manager_leader_selection(
     )
 }
 
-/// Derives PBFT proposal candidate statuses and selects the leader.
-///
-/// C++ supplies compact live lookup and validation facts for every proposal
-/// vote. Rust derives candidate status in the legacy order, emits mark-valid
-/// commands for accepted but previously unmarked blocks, and then applies the
-/// Rust-owned leader ranking/null-anchor fallback rules.
+/// Derives candidate status before ranking proposals. Returns commands to cache validity
+/// for newly validated blocks.
 #[must_use]
 pub fn plan_pbft_manager_leader_candidates(
     candidates: Vec<PbftManagerLeaderCandidateInputFact>,

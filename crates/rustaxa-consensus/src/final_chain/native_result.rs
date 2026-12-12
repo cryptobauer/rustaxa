@@ -35,9 +35,8 @@ pub(super) struct DposApplyOutcome {
     /// transactions discard these bytes when receipts are published, but
     /// retaining them here keeps read execution testable before that boundary.
     pub(super) code_retval: Vec<u8>,
-    /// Exact legacy DPoS business error for mutation failures. Finalized
-    /// receipts intentionally ignore this diagnostic while future call-style
-    /// execution can expose it without conflating it with return bytes.
+    /// Calls can report a DPoS business error separately from the return bytes.
+    /// Finalized receipts omit this diagnostic.
     pub(super) contract_error: Option<DposContractError>,
 }
 

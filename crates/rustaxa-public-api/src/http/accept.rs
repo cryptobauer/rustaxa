@@ -1,3 +1,6 @@
+//! Count each accept failure. Warn once per sustained failure and report
+//! recovery on the first successful accept after a warning.
+
 use std::io;
 use std::time::{Duration, Instant};
 

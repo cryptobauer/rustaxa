@@ -67,12 +67,8 @@ impl PbftRewardVoteResetStagePort for crate::pbft_vote_runtime::PbftVerifiedVote
     }
 }
 
-/// Native port for applying the finalized transaction set retained by PBFT finalization.
-///
-/// The production implementation is
-/// `crate::dag_transaction_service::DagTransactionService`. The port accepts
-/// only canonical period bytes plus narrow external account-nonce facts; it
-/// returns native mutation facts and never exposes queue/sidecar effects to C++.
+/// Applies the finalized transactions from canonical period data and account nonces. The
+/// manager checks the resulting count against the plan.
 pub trait PbftFinalizedTransactionStatusPort {
     /// Applies storage, sidecar, queue, and account-purge effects for one finalized period.
     fn update_finalized_transactions_from_period_data(
@@ -101,23 +97,17 @@ impl PbftFinalizedTransactionStatusPort for crate::dag_transaction_service::DagT
     }
 }
 
-/// Native outcome after draining PBFT-manager-owned finalization actions.
-///
-/// The manager executes every consecutive action whose state and persistence
-/// it owns, then returns the first external/subsystem action or terminal step.
-/// The booleans report whether the native candidate payload cache was cleared
-/// and whether the scalar snapshot changed. `error_code` carries a stable
-/// operation-level rejection label when the runtime step contains the more
-/// specific validation or storage status.
+/// Reports the first action that requires another service, or the terminal result. Cache
+/// and cursor changes refer to the same manager state.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PbftFinalizationOwnedActionDrain {
     /// Whether the native candidate DAG payload cache was cleared.
     pub cleared_anchor_dag_cache: bool,
     /// Whether native scalar manager state changed during this drain.
     pub has_snapshot: bool,
-    /// Expired DAG hashes that should be removed from C++ compatibility state.
+    /// Expired DAG hashes for cache cleanup.
     pub expired_dag_hashes: Vec<H256>,
-    /// Whether C++ should refresh its DAG counter mirrors from runtime state.
+    /// Whether to refresh DAG counters from the runtime.
     pub refresh_dag_counters: bool,
     /// First action not owned by this drain, or its terminal runtime step.
     pub next_step: crate::pbft::finalization::PbftFinalizationRuntimeStep,
@@ -125,13 +115,8 @@ pub struct PbftFinalizationOwnedActionDrain {
     pub error_code: String,
 }
 
-/// Native start mode for one PBFT finalization executor session.
-///
-/// Fresh mode applies the primary storage transaction before exposing an
-/// external action. Resume mode derives the bounded replay tail from durable
-/// storage without reapplying primary writes. Unknown mode preserves the
-/// fail-closed CXX boundary behavior while keeping numeric FFI decoding out of
-/// the manager task itself.
+/// Fresh finalization commits the primary batch first. Recovery derives the remaining
+/// actions from storage and skips that batch. Unknown modes fail.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum PbftFinalizationExecutorStartMode {
     /// Start a newly accepted plan with its complete primary storage batch.
@@ -151,10 +136,7 @@ pub enum PbftFinalizationExecutorStartMode {
     Unknown,
 }
 
-/// Complete native input for starting or resuming PBFT finalization.
-///
-/// The accepted plan and typed mode are domain values converted once by the
-/// bridge. Impossible fresh/resume field mixtures cannot reach the manager.
+/// The mode separates inputs for a fresh commit from inputs for recovery.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PbftFinalizationExecutorStartRequest {
     /// Accepted finalization intent retained for validation and replay.
@@ -163,23 +145,19 @@ pub struct PbftFinalizationExecutorStartRequest {
     pub mode: PbftFinalizationExecutorStartMode,
 }
 
-/// Native executor boundary returned after starting or resuming finalization.
-///
-/// The step is the first remaining external action or a terminal runtime
-/// outcome. Compatibility cache and snapshot effects are captured while the
-/// manager lock is still held, so the bridge never reacquires native state to
-/// materialize a potentially incoherent result.
+/// Returns the first action that requires the caller, or a terminal result. The snapshot
+/// and cache changes come from the same manager lock acquisition.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PbftFinalizationExecutorBoundary {
     /// First external action or terminal finalization step.
     pub next_step: crate::pbft::finalization::PbftFinalizationRuntimeStep,
     /// Whether native draining cleared the candidate DAG payload cache.
     pub cleared_anchor_dag_cache: bool,
-    /// Whether scalar compatibility state changed during native draining.
+    /// Whether the manager published updated state while processing these actions.
     pub has_snapshot: bool,
     /// Expired DAG hashes from the native DAG finalization action.
     pub expired_dag_hashes: Vec<H256>,
-    /// Whether C++ should refresh its DAG counter mirrors from runtime state.
+    /// Whether to refresh DAG counters from the runtime.
     pub refresh_dag_counters: bool,
     /// Lock-coherent manager snapshot captured before returning the boundary.
     pub snapshot: PbftManagerRuntimeSnapshot,
@@ -240,18 +218,9 @@ pub(super) fn owned_finalization_drain_outcome(
     }
 }
 
-/// Prepares and publishes the sortition portion of one PBFT finalization write set.
-///
-/// The caller must already hold the manager serialization guard. The task
-/// rejects caller-supplied sortition stages, validates the accepted period and
-/// canonical period-data payload against the manager-owned chain head, previews
-/// the change through the supplied native DAG/transaction service, appends the
-/// exact storage stage when needed, and retains the preview for the later live
-/// commit. PBFT and DAG roots may be distinct compatible instances.
-///
-/// Manager, chain, then sortition lock order is preserved. Validation failures
-/// do not append a stage or publish a preparation and retain the stable
-/// `PBFT_FINALIZE_SORTITION_*` error codes used by the CXX boundary.
+/// Hold the manager lock before the chain and sortition locks. The manager verifies the
+/// period and canonical payload, then retains the preview for publication after the batch
+/// commits. A caller-supplied sortition stage is invalid.
 pub fn prepare_pbft_finalization_sortition(
     runtime: &mut PbftManagerRuntimeState,
     dag_transaction_service: &crate::dag_transaction_service::DagTransactionService,

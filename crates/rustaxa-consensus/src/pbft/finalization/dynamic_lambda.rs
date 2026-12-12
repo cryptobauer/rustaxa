@@ -40,11 +40,8 @@ pub struct PbftDynamicLambdaFact {
     pub config: PbftDynamicLambdaConfig,
 }
 
-/// Rust-computed dynamic-lambda result for one PBFT finalization.
-///
-/// The result contains the lambda used by the finalized block, the reward-rate
-/// blocks-per-year input for final-chain rewards, and the post-adjust live
-/// lambda fields that the shim must assign before persisting the lambda stage.
+/// The block lambda determines the reward rate for this period. The adjusted values apply
+/// to subsequent manager operations.
 #[derive(Debug, Clone, Eq, PartialEq)]
 pub struct PbftDynamicLambdaPlan {
     /// Whether dynamic-lambda persistence and live mutation should run.
@@ -65,19 +62,7 @@ pub struct PbftDynamicLambdaPlan {
     pub status: PbftFinalizationStatus,
 }
 
-/// Optional dynamic-lambda storage lookup for PBFT finalization planning.
-///
-/// Inputs:
-/// - Produced by `load_pbft_finalization_last_period_lambda` over native
-///   `rustaxa-storage`.
-///
-/// Outputs:
-/// - `found = true` carries the closest persisted period lambda value.
-/// - `found = false` means no prior period-lambda row exists.
-///
-/// Invariants and edge behavior:
-/// - Decode/storage errors are returned by the loader; this type represents
-///   only successful lookup absence/presence.
+/// A missing period lambda is a successful lookup with `found = false`.
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
 pub struct PbftFinalizationPeriodLambdaLookup {
     /// Whether a closest prior period lambda was found.
@@ -86,11 +71,8 @@ pub struct PbftFinalizationPeriodLambdaLookup {
     pub value: u32,
 }
 
-/// Computes the block lambda and post-finalization dynamic-lambda state.
-///
-/// This is the Rust source of truth for the Cacti dynamic-lambda algorithm. It
-/// does not read storage or mutate live state. Invalid config that would make
-/// interval or reward-rate arithmetic undefined returns `ContractError`.
+/// Computes the period lambda and the subsequent dynamic lambda without modifying storage.
+/// Invalid interval or reward rate parameters return `ContractError`.
 pub fn plan_pbft_dynamic_lambda(fact: PbftDynamicLambdaFact) -> PbftDynamicLambdaPlan {
     if !fact.dynamic_lambda_active {
         return PbftDynamicLambdaPlan {
@@ -167,22 +149,8 @@ pub fn plan_pbft_dynamic_lambda(fact: PbftDynamicLambdaFact) -> PbftDynamicLambd
     }
 }
 
-/// Loads the closest persisted dynamic lambda for PBFT finalization planning.
-///
-/// Inputs:
-/// - `storage`: native `rustaxa-storage` handle.
-/// - `period`: upper-bound period for the lookup; storage searches the closest
-///   persisted lambda at or before this period.
-///
-/// Outputs:
-/// - `found = true` carries the closest persisted period-lambda value.
-/// - `found = false` means no period-lambda row exists at or before `period`.
-///
-/// Invariants and edge behavior:
-/// - This is a read-only helper used while PBFT finalization still materializes
-///   the surrounding plan in the C++ shim.
-/// - Missing values are represented explicitly instead of being defaulted.
-/// - Storage and decode errors are returned to the caller.
+/// Reads the most recent persisted lambda at or before `period`. Returns `found = false`
+/// for a missing value and propagates storage and decoding errors.
 pub fn load_pbft_finalization_last_period_lambda(
     storage: &Storage,
     period: u64,

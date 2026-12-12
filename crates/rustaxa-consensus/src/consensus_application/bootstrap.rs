@@ -2,15 +2,10 @@
 
 use super::*;
 
-/// Consumed native bootstrap for one complete consensus application.
+/// Inputs for restoring consensus from primary storage.
 ///
-/// Bootstrap opens exactly one RocksDB-backed [`Storage`] from `storage_path`,
-/// validates or initializes the requested schema version, initializes the
-/// genesis hash only when absent and then verifies it exactly, constructs
-/// FinalChain, and restores the DAG and PBFT graphs. The value is consumed so
-/// configuration vectors cannot be reused to construct a competing root.
-/// Any error returns no application, although successfully committed bootstrap
-/// metadata remains durable and idempotent for a later retry.
+/// Bootstrap checks the schema and full genesis identity before restoring
+/// the shared services. Metadata writes can survive a later restore error.
 #[derive(Debug)]
 pub struct ConsensusApplicationBootstrap {
     /// Node data directory from which the native storage `db/` is opened.
@@ -30,12 +25,8 @@ pub struct ConsensusApplicationBootstrap {
 impl ConsensusApplicationBootstrap {
     /// Opens storage and constructs one fully restored native application root.
     ///
-    /// Existing nonzero schema majors must equal `schema_major`; same-major
-    /// minor mismatches fail closed because legacy schema migrations are not a
-    /// native bootstrap responsibility. Fresh storage atomically receives both values. Genesis is write-once and
-    /// is compared byte-for-byte after the conditional write. The DAG service's
-    /// distinct genesis-block hash remains part of its own configuration; it is
-    /// intentionally not substituted for the full genesis-configuration identity.
+    /// An initialized store must match both schema versions. The full genesis
+    /// configuration hash is distinct from the genesis DAG block hash.
     pub fn bootstrap(self) -> Result<ConsensusApplication> {
         if self.schema_major == 0 {
             bail!("CONSENSUS_APPLICATION_SCHEMA_MAJOR_ZERO");
@@ -74,8 +65,7 @@ impl ConsensusApplicationBootstrap {
                 )
             }
         };
-        // Both siblings use the same immutable fork policy already carried by
-        // the native bootstrap; no duplicate bridge/config authority is needed.
+        //  Use the same Ficus activation period for FinalChain and PBFT.
         let final_chain = Arc::new(
             FinalChain::new_with_genesis_state_root_and_ficus_activation(
                 storage.clone(),

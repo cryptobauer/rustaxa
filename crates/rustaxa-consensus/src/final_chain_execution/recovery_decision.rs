@@ -249,13 +249,10 @@ pub fn validate_external_evm_recovery_fact(
     decision(FINAL_CHAIN_EVM_RECOVERY_DECISION_READY_TO_PUBLISH, "")
 }
 
-/// Materializes the exact StateAPI discard instruction for a validated
-/// uncommitted recovery fact.
+/// Builds the discard request for a verified uncommitted transition.
 ///
-/// The executor must treat every field as opaque/correlated input, execute the
-/// marker discard once, verify reopen at `prior_state`, and retry recovery with
-/// a fresh provenance/pending-marker snapshot. C++ must not decode or derive
-/// any part of this instruction.
+/// The executor must discard the matching marker once, verify the reopened
+/// state against `prior_state`, then retry recovery with fresh observations.
 pub fn external_evm_recovery_discard_request(
     fact: &FinalChainExternalEvmRecoveryFact,
     decision: &FinalChainExternalEvmRecoveryDecision,

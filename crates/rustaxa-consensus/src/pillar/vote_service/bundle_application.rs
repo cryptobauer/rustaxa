@@ -22,6 +22,8 @@ fn bundle_with_final_chain_rejection(
 }
 
 impl PillarChainService {
+    /// Checks that the prepared generation still identifies the current anchor before
+    /// applying the weighted votes.
     pub fn pbft_service_pillar_apply_weighted_rlp_bundle(
         &self,
         input: PillarVoteWeightedBundleApplyInput,
@@ -30,14 +32,9 @@ impl PillarChainService {
             .pbft_service_pillar_apply_weighted_rlp_bundle(input)
     }
 
-    /// Inspects, weights, and applies one synced pillar-vote bundle in Rust.
-    ///
-    /// Canonical vote bytes are inspected and bound to the current anchor before
-    /// the pillar mutex is released. Total and ordered validator weights are then
-    /// queried at `required_votes_period - 1`; zero/unavailable validator weight
-    /// preserves the first-bad-vote rejection, while an unavailable total marks
-    /// `missing_threshold`. Apply reacquires the mutex and verifies the prepared
-    /// anchor generation before initializing or mutating vote aggregation.
+    /// Binds the vote bundle to the current anchor before releasing the lock for FinalChain
+    /// queries at `required_votes_period - 1`. Application rechecks the generation before
+    /// updating the index. A missing total sets `missing_threshold`.
     pub fn pbft_service_pillar_apply_rlp_bundle_with_final_chain(
         &self,
         final_chain: &FinalChain,

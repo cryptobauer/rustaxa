@@ -95,18 +95,9 @@ impl PbftService {
         }
     }
 
-    /// Validates and persists one canonical PBFT vote through Rust-owned FinalChain
-    /// composition.
-    ///
-    /// Replay-cache marking is performed by the admission transaction so that
-    /// validation failures and persistence rejections keep one deterministic
-    /// replay mark per validation decision.
-    ///
-    /// The supplied canonical payload, validation policy, event flags, and
-    /// progress context are consumed as one operation. The result pairs the
-    /// terminal validation with the transactional admission report. Required
-    /// writes commit before runtime publication; a rejected write restores the
-    /// bounded runtime checkpoint and exposes no executor effects.
+    /// Includes replay marking in the admission transaction. A rejected write restores the
+    /// replay cache, vote index and retained payload before returning an unpublished
+    /// result.
     pub fn admit_and_persist_verified_vote_with_final_chain(
         &self,
         final_chain: &FinalChain,
@@ -127,13 +118,8 @@ impl PbftService {
         )
     }
 
-    /// Validates and persists one vote using slashing account facts resolved at
-    /// the retained external-EVM boundary.
-    ///
-    /// FinalChain remains authoritative for DPoS vote validation. The supplied
-    /// facts carry only wallet order, nonce, and balance for slashing submission;
-    /// malformed vote data, validation failures, and storage errors remain
-    /// terminal without publishing a partial admission transition.
+    /// Uses FinalChain for vote eligibility. The supplied account facts determine only the
+    /// order, balance and nonce of potential slashing submitters.
     pub fn admit_and_persist_verified_vote_with_external_slashing_facts(
         &self,
         final_chain: &FinalChain,

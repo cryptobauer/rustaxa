@@ -1,24 +1,7 @@
 //! Defines the manager effects and their executor boundaries.
 
-/// Stable PBFT manager effect catalog for the Rust-mode C++ executor.
-///
-/// Purpose:
-/// - Names every larger live action boundary that remains around the
-///   Rust-owned PBFT manager runtime.
-/// - Gives follow-up slices a single vocabulary for replacing branch-local
-///   C++ helper calls with Rust-planned ordered effects.
-///
-/// Inputs/outputs:
-/// - Values are emitted or referenced by PBFT manager planners and sessions.
-/// - C++ executors resolve compatibility sidecars, execute the requested live
-///   action, and report the result back before Rust advances.
-///
-/// Invariants and edge behavior:
-/// - Numeric codes are stable for bridge and transcript-test use.
-/// - The enum catalogs executor boundaries only; it does not perform I/O,
-///   mutate storage, send network messages, or materialize C++ objects.
-/// - `Unknown` is reserved for rejected bridge values and must never be emitted
-///   by Rust planners as an executable effect.
+/// Numeric codes identify manager effects in action reports. Planners must never request
+/// `Unknown`.
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
 pub enum PbftManagerEffectKind {
     /// Drain synced period data from the PBFT sync queue.
@@ -27,9 +10,9 @@ pub enum PbftManagerEffectKind {
     BroadcastVotes,
     /// Try to push the current cert-voted PBFT block into the chain.
     TryPushCertVotesBlock,
-    /// Query VoteManager for a higher round candidate.
+    /// Check verified votes for a higher round.
     DetermineNewRound,
-    /// Apply a Rust-planned manager cursor transition.
+    /// Apply a planned manager cursor transition.
     ApplyManagerTransition,
     /// Sleep because the local node has no eligible wallet for the active phase.
     SleepIneligiblePollingInterval,
@@ -37,13 +20,13 @@ pub enum PbftManagerEffectKind {
     SleepUntilNextStep,
     /// Construct a new PBFT proposal candidate.
     ConstructProposal,
-    /// Resolve and validate a proposed PBFT block sidecar.
+    /// Resolve and validate a proposed PBFT block.
     ValidateProposedBlock,
     /// Rank proposal votes and resolve the selected leader block.
     ResolveLeaderBlock,
-    /// Generate a local PBFT vote from Rust-owned vote bytes.
+    /// Generate a local PBFT vote from vote bytes.
     GenerateVote,
-    /// Insert a Rust-accepted vote into live compatibility sidecars.
+    /// Place an accepted vote in the local index.
     PlaceVote,
     /// Gossip a single vote or vote bundle through the network executor.
     GossipVote,
@@ -55,26 +38,25 @@ pub enum PbftManagerEffectKind {
     TransactionFactOrMutation,
     /// Validate, finalize, or post-process pillar chain data.
     PillarFactOrMutation,
-    /// Apply PBFT finalization storage writes through Rust storage.
+    /// Apply PBFT finalization storage writes through storage.
     ApplyFinalizationStorage,
     /// Dispatch FinalChain finalization outside the PBFT manager runtime.
     FinalizeFinalChain,
-    /// Apply dynamic-lambda live state selected by Rust.
+    /// Apply dynamic-lambda live state.
     ApplyDynamicLambda,
-    /// Update live PBFT-chain compatibility state.
+    /// Update the live PBFT head.
     UpdatePbftChain,
-    /// Advance the PBFT period and related compatibility mirrors.
+    /// Advance the PBFT period.
     AdvancePeriod,
     /// Report a malicious or invalid sync peer through the network executor.
     ReportPeer,
-    /// Clear sync/proposed-block/anchor caches or other compatibility sidecars.
+    /// Clear cached sync, proposal or anchor data.
     ClearCompatibilityCache,
-    /// Unknown bridge effect code.
+    /// Unknown effect code.
     Unknown,
 }
 
 impl PbftManagerEffectKind {
-    /// Stable bridge and transcript code for the PBFT manager effect.
     pub const fn as_u8(self) -> u8 {
         match self {
             Self::ProcessSyncedPbftBlocks => 0,
@@ -105,7 +87,6 @@ impl PbftManagerEffectKind {
         }
     }
 
-    /// Decodes a stable bridge or transcript effect code.
     pub const fn from_u8(value: u8) -> Self {
         match value {
             0 => Self::ProcessSyncedPbftBlocks,
@@ -136,8 +117,7 @@ impl PbftManagerEffectKind {
         }
     }
 
-    /// Returns true when the effect is intentionally outside the PBFT manager
-    /// breakthrough boundary and must remain a C++ executor action for now.
+    /// Identifies effects that need transport, FinalChain access or a timer.
     pub const fn is_external_boundary(self) -> bool {
         matches!(
             self,

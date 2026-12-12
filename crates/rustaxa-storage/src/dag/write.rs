@@ -5,7 +5,6 @@ use super::*;
 impl<D: DbReader + DbWriter> DagRepository<D> {
     /// Persists a non-finalized DAG block, updates level index entries, and
     /// increments DAG block and edge counters atomically.
-    /// C++ mapping: `DbStorage::saveDagBlock(const std::shared_ptr<DagBlock>&, Batch*)` (no batch path).
     pub fn write(&self, hash: H256, level: u64, tips_count: u64, block_rlp: &[u8]) -> Result<()> {
         let mut write_batch = self.db.create_batch();
         let _ = self.append_write_to_batch(&mut write_batch, hash, level, tips_count, block_rlp)?;
@@ -61,7 +60,6 @@ impl<D: DbReader + DbWriter> DagRepository<D> {
     }
 
     /// Stores finalized DAG block location (period, position) for a block hash.
-    /// C++ mapping: `DbStorage::addDagBlockPeriodToBatch(blk_hash_t const&, PbftPeriod, uint32_t, Batch&)`.
     pub fn write_period(&self, hash: H256, period: u64, position: u32) -> Result<()> {
         let mut stream = rlp::RlpStream::new_list(2);
         stream.append(&period);
@@ -74,21 +72,7 @@ impl<D: DbReader + DbWriter> DagRepository<D> {
         )
     }
 
-    /// Appends finalized DAG block location bytes to a caller-owned storage batch.
-    ///
-    /// Inputs:
-    /// - `batch`: Rust storage write batch that owns the eventual atomic commit.
-    /// - `hash`: canonical DAG block hash used as the index key.
-    /// - `period`: finalized PBFT period for the DAG block.
-    /// - `position`: DAG block position inside that finalized period.
-    ///
-    /// Outputs:
-    /// - Appends a put in `dag_block_period` with the legacy RLP `[period,
-    ///   position]` payload.
-    ///
-    /// Invariants and edge behavior:
-    /// - Existing entries for the same hash are overwritten, matching legacy
-    ///   RocksDB put semantics.
+    /// Stages the RLP location `[period, position]` under the finalized DAG block hash.
     pub fn write_period_in_batch(
         &self,
         batch: &mut D::Batch,
@@ -108,26 +92,10 @@ impl<D: DbReader + DbWriter> DagRepository<D> {
         )
     }
 
-    /// Appends a non-finalized DAG block write to a caller-owned storage batch.
+    /// Stages a pending block, its level index and absolute block and edge counts.
     ///
-    /// Inputs:
-    /// - `batch`: Rust storage write batch that owns the eventual atomic commit.
-    /// - `hash`: canonical DAG block hash used as the block payload key.
-    /// - `level`: DAG level used to update the level-to-hashes index.
-    /// - `block_rlp`: canonical legacy DAG block RLP payload.
-    /// - `dag_blocks_count`: final DAG block-count sidecar value to persist.
-    /// - `dag_edge_count`: final DAG edge-count sidecar value to persist.
-    ///
-    /// Outputs:
-    /// - Appends a block payload put, a level-index put, and status sidecar
-    ///   puts to the same batch without committing it.
-    ///
-    /// Invariants and edge behavior:
-    /// - Level indexes are merged with currently persisted hashes and the new
-    ///   hash. Callers that stage multiple same-level block writes in one batch
-    ///   should use `update_counters_in_batch` for aggregate index updates.
-    /// - Status fields use explicit final values supplied by the compatibility
-    ///   shim because those in-memory sidecars remain C++ materialized for now.
+    /// The index read sees only persisted hashes. For several blocks at one level,
+    /// use `update_counters_in_batch` to include every hash in the final index.
     pub fn write_in_batch(
         &self,
         batch: &mut D::Batch,
@@ -151,22 +119,9 @@ impl<D: DbReader + DbWriter> DagRepository<D> {
         self.write_status_counts_in_batch(batch, dag_blocks_count, dag_edge_count)
     }
 
-    /// Appends DAG level-index and status sidecar updates to a caller-owned
-    /// storage batch.
-    ///
-    /// Inputs:
-    /// - `updates`: block hash, level, and tips-count facts for all blocks that
-    ///   need counter/index updates in this batch.
-    /// - `dag_blocks_count` and `dag_edge_count`: final sidecar values to store.
-    ///
-    /// Outputs:
-    /// - Appends one level-index put per affected level and one put for each DAG
-    ///   status sidecar field.
-    ///
-    /// Invariants and edge behavior:
-    /// - Updates are grouped by level before encoding so multiple same-level
-    ///   blocks staged in the same batch cannot overwrite each other.
-    /// - Empty update sets append no operations.
+    /// Groups `(hash, level, tip count)` entries by level so that one index write
+    /// includes all hashes at that level. The caller supplies absolute counts.
+    /// An empty slice leaves both indexes and counters unchanged.
     pub fn update_counters_in_batch(
         &self,
         batch: &mut D::Batch,
@@ -217,32 +172,18 @@ impl<D: DbReader + DbWriter> DagRepository<D> {
         Ok(edge_count_delta)
     }
 
-    /// Appends a non-finalized DAG block payload delete to a caller-owned
-    /// storage batch.
-    ///
-    /// Inputs:
-    /// - `batch`: Rust storage write batch that owns the eventual atomic commit.
-    /// - `hash`: canonical DAG block hash key to remove from `dag_blocks`.
-    ///
-    /// Outputs:
-    /// - Appends a delete for the non-finalized DAG block payload.
-    ///
-    /// Invariants and edge behavior:
-    /// - Missing rows are ignored by the underlying storage engine, matching
-    ///   legacy RocksDB delete semantics.
+    /// Stages removal of the pending block payload. The level index is unchanged.
     pub fn remove_in_batch(&self, batch: &mut D::Batch, hash: H256) -> Result<()> {
         self.db
             .batch_delete(batch, Column::DagBlocks, hash.as_bytes())
     }
 
     /// Removes a non-finalized DAG block payload by hash.
-    /// C++ mapping: `DbStorage::removeDagBlock(blk_hash_t const&)`.
     pub fn remove(&self, hash: H256) -> Result<()> {
         self.db.delete(Column::DagBlocks, hash.as_bytes())
     }
 
     /// Writes the proposal-period mapping entry for a DAG level.
-    /// C++ mapping: `DbStorage::saveProposalPeriodDagLevelsMap(uint64_t, PbftPeriod)`.
     pub fn write_proposal_period_at_level(&self, level: u64, period: u64) -> Result<()> {
         self.db.put(
             Column::ProposalPeriodLevelsMap,
@@ -251,20 +192,8 @@ impl<D: DbReader + DbWriter> DagRepository<D> {
         )
     }
 
-    /// Appends a proposal-period mapping entry to a caller-owned storage batch.
-    ///
-    /// Inputs:
-    /// - `batch`: Rust storage write batch that owns the eventual atomic commit.
-    /// - `level`: DAG anchor level used as the sparse lookup key.
-    /// - `period`: PBFT period active from that level boundary.
-    ///
-    /// Outputs:
-    /// - Appends a put in `proposal_period_levels_map`.
-    ///
-    /// Invariants and edge behavior:
-    /// - Key and value are little-endian `uint64_t`, matching the existing
-    ///   compatibility layout used by sparse `get_at_or_after` lookups.
-    /// - Existing entries for the same level are overwritten.
+    /// Stages a proposal period under its upper DAG level boundary. Queries seek
+    /// the first stored level greater than or equal to the requested level.
     pub fn write_proposal_period_at_level_in_batch(
         &self,
         batch: &mut D::Batch,

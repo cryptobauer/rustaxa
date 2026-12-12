@@ -798,3 +798,138 @@ index 03847d0..d081487 100644
 -        aes.encrypt_padded::<NoPadding>(&mut encrypted, B128::len_bytes()).unwrap();
 +        aes.encrypt_padded::<NoPadding>(&mut encrypted, B128::len_bytes())
 +            .unwrap();
+diff --git a/src/algorithm.rs b/src/algorithm.rs
+--- a/src/algorithm.rs
++++ b/src/algorithm.rs
+@@ -51,8 +51,5 @@
+ ///
+ /// # Panics
+-/// * If the `dest` is empty
+-/// * If the `dest` len is greater than or equal to the hash output len * the max counter value. In
+-///   this case, the hash output len is 32 bytes, and the max counter value is 2^32 - 1. So the dest
+-///   cannot have a len greater than 32 * 2^32 - 1.
++/// Panics for an empty destination or a length of at least 32 × (2³² − 1) bytes.
+ fn kdf(secret: B256, s1: &[u8], dest: &mut [u8]) {
+     concat_kdf::derive_key_into::<Sha256>(secret.as_slice(), s1, dest).unwrap();
+@@ -150,17 +147,11 @@
+         let public_key = PublicKey::from_slice(pubkey_bytes)?;
+
+-        // return an error if the encrypted len is currently less than 32
+         let tag_index =
+             encrypted.len().checked_sub(32).ok_or(ECIESErrorImpl::EncryptedDataTooSmall)?;
+
+-        // NOTE: we've already checked that the encrypted data is long enough to contain the
+-        // encrypted data and tag
+         let (data_iv, tag_bytes) = encrypted.split_at_mut(tag_index);
+
+-        // NOTE: this will not panic because we are splitting at length minus 32 bytes, which
+-        // causes tag_bytes to be 32 bytes long
+         let tag = B256::from_slice(tag_bytes);
+
+-        // now we can check if the encrypted data is long enough to contain the IV
+         if data_iv.len() < 16 {
+             return Err(ECIESErrorImpl::EncryptedDataTooSmall.into())
+@@ -168,5 +159,4 @@
+         let (iv, encrypted_data) = data_iv.split_at_mut(16);
+
+-        // NOTE: this will not panic because we are splitting at 16 bytes
+         let iv = B128::from_slice(iv);
+
+@@ -268,6 +258,5 @@
+     pub enc_key: B128,
+
+-    /// The key used for verifying message integrity, specifically with the NIST SP 800-56A Concat
+-    /// KDF.
++    /// Key for the HMAC-SHA256 message tag.
+     pub mac_key: B256,
+ }
+@@ -316,6 +305,5 @@
+     }
+
+-    /// Create a new server with the given static secret key, remote peer id, and ephemeral secret
+-    /// key.
++    /// Create a server from its static key, nonce and ephemeral key.
+     pub fn new_static_server(
+         secret_key: SecretKey,
+@@ -355,5 +343,8 @@
+     }
+
+-    /// Return the contained remote peer ID.
++    /// Return the remote peer ID.
++    ///
++    /// # Panics
++    /// Panics if the server has not learned the remote ID from auth.
+     pub const fn remote_id(&self) -> PeerId {
+         self.remote_id.unwrap()
+@@ -725,5 +716,6 @@
+     }
+
+-    /// Append an authenticated frame header with custom data.
++    /// Append a frame header with 13 bytes of caller-supplied data.
++    /// Complete the handshake first. A size that exceeds 24 bits returns an error.
+     pub fn write_header_with_data(
+         &mut self,
+@@ -800,7 +792,4 @@
+
+     pub fn read_body<'a>(&mut self, data: &'a mut [u8]) -> Result<&'a mut [u8], ECIESError> {
+-        // error if the data is too small to contain the tag
+-        // TODO: create a custom type similar to EncryptedMessage for parsing, checking MACs, and
+-        // decrypting the body
+         let mac_index = data.len().checked_sub(16).ok_or(ECIESErrorImpl::EncryptedDataTooSmall)?;
+         let (body, mac_bytes) = split_at_mut(data, mac_index)?;
+diff --git a/src/codec.rs b/src/codec.rs
+--- a/src/codec.rs
++++ b/src/codec.rs
+@@ -8,5 +8,5 @@
+ use tracing::{instrument, trace};
+
+-/// The max size that the initial handshake packet can be. Currently 2KiB.
++/// Maximum body size declared by the first frame header.
+ const MAX_INITIAL_HANDSHAKE_SIZE: usize = 2048;
+
+@@ -21,23 +21,17 @@
+ #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+ pub enum ECIESState {
+-    /// The first stage of the ECIES handshake, where each side of the connection sends an auth
+-    /// message containing the ephemeral public key, signature of the public key, nonce, and other
+-    /// metadata.
++    /// The responder reads the auth message from the initiator.
+     Auth,
+
+-    /// The second stage of the ECIES handshake, where each side of the connection sends an ack
+-    /// message containing the nonce and other metadata.
++    /// The initiator waits for the acknowledgement after sending auth.
+     Ack,
+
+-    /// This is the same as the [`ECIESState::Header`] stage, but occurs only after the first
+-    /// [`ECIESState::Ack`] message. This is so that the initial handshake message can be properly
+-    /// validated.
++    /// Check the first frame header and enforce the initial body size limit.
+     InitialHeader,
+
+-    /// The third stage of the ECIES handshake, where header is parsed, message integrity checks
+-    /// performed, and message is decrypted.
++    /// Read a subsequent frame header to determine the body length.
+     Header,
+
+-    /// The final stage, where the ECIES message is actually read and returned by the ECIES codec.
++    /// Read the body for the preceding header, then return to the header state.
+     Body,
+ }
+diff --git a/src/stream.rs b/src/stream.rs
+--- a/src/stream.rs
++++ b/src/stream.rs
+@@ -50,5 +50,5 @@
+     }
+
+-    /// Wrapper around `connect_no_timeout` which enforces a timeout.
++    /// Limit the time for the client handshake on an open transport.
+     pub async fn connect_with_timeout(
+         transport: Io,
+@@ -97,5 +97,5 @@
+     }
+
+-    /// Listen on a just connected ECIES client
++    /// Complete the server handshake on an accepted transport.
+     pub async fn incoming(transport: Io, secret_key: SecretKey) -> Result<Self, ECIESError> {
+         let ecies = ECIESCodec::new_server(secret_key)?;

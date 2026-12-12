@@ -1,10 +1,6 @@
-//! DAG-facing VDF sortition payload helpers.
-//!
-//! The types in this module expose a smaller standalone API for Rust callers
-//! and bridge adapters that already have a VRF output and need to encode,
-//! decode, or verify only the VDF portion of a legacy sortition payload. The
-//! module deliberately keeps owned byte vectors at the boundary so adapters do
-//! not borrow Rust internals across calls.
+//! DAG sortition for callers that already verified the VRF proof. These
+//! functions use the supplied VRF output to check difficulty and the VDF.
+//! Use [`crate::sortition::verify_legacy_vdf_sortition`] to check both proofs.
 
 use crate::prover::CancellationToken;
 use crate::sortition::{self, LEGACY_ASCII_HEX_MODULUS, LegacySortitionParams};
@@ -14,14 +10,14 @@ use crate::vrf::{
 };
 use anyhow::{Result, ensure};
 
-/// Result for VDF/VRF sortition verification in DAG-facing flow.
+/// Result of checking the VDF and the submitted difficulty.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct VdfSortitionVerifyResult {
     /// Verification status encoded as valid/invalid constants.
     pub vdf_status: u8,
     /// Difficulty stored in the submitted payload.
     pub difficulty: u16,
-    /// Difficulty derived from vote output and parameters.
+    /// Difficulty derived from the VRF output and sortition parameters.
     pub expected_difficulty: u16,
 }
 
@@ -72,8 +68,7 @@ pub const DAG_VERIFY_VDF_STATUS_VALID: u8 = 0;
 /// Result code when the VDF proof/output fails a threshold or proof check.
 pub const DAG_VERIFY_VDF_STATUS_INVALID: u8 = 1;
 
-/// Legacy wire encoding keeps the ASCII hex modulus bytes as bytes,
-/// not decoded RSA modulus bytes.
+/// The protocol uses the ASCII characters of the modulus as integer bytes.
 pub fn legacy_vdf_modulus_ascii_hex() -> &'static [u8] {
     LEGACY_ASCII_HEX_MODULUS
 }
@@ -104,7 +99,7 @@ impl From<sortition::LegacyVdfSortition> for VdfSortitionPayload {
     }
 }
 
-/// Converts a VRF output into legacy threshold using the same vote normalization.
+/// Use the normalized vote count and a 64-byte VRF output to derive the threshold.
 pub fn threshold_from_vrf_output(vrf_output: &[u8], vote_count: u16) -> Result<u16> {
     let output = vrf_output
         .try_into()
@@ -112,7 +107,8 @@ pub fn threshold_from_vrf_output(vrf_output: &[u8], vote_count: u16) -> Result<u
     Ok(legacy_threshold_from_output(output, vote_count))
 }
 
-/// Normalizes vote counts before threshold conversion.
+/// Normalize votes in thousandths of the maximum. A zero denominator
+/// returns an error. Multiplication wraps at 64 bits before division.
 pub fn normalize_vote_count(sender_eligible_vote_count: u64, max_vote_count: u64) -> Result<u16> {
     normalized_vote_count(sender_eligible_vote_count, max_vote_count)
 }

@@ -13,7 +13,6 @@ pub enum PbftManagerStartupRestoreStatus {
 }
 
 impl PbftManagerStartupRestoreStatus {
-    /// Stable bridge code for the startup restore status.
     pub const fn as_u8(self) -> u8 {
         match self {
             Self::Ready => 0,
@@ -22,29 +21,21 @@ impl PbftManagerStartupRestoreStatus {
     }
 }
 
-/// Persisted and configuration facts used to restore the PBFT manager runtime.
-///
-/// The fact bundle is deliberately scalar-only. Storage and bridge code read
-/// persisted DB values, then Rust decides the normalized PBFT cursor and live
-/// startup flags without materializing PBFT blocks, votes, network handles, or
-/// FinalChain objects.
+/// Persisted fields and configuration for startup normalization.
 #[derive(Debug, Clone, Eq, PartialEq)]
 pub struct PbftManagerStartupRestoreFact {
     /// Current PBFT period at startup.
     pub current_period: u64,
-    /// Persisted manager round, defaulted by storage compatibility to `1` when
-    /// absent.
+    /// A missing round defaults to one.
     pub persisted_round: u64,
-    /// Persisted manager step, defaulted by storage compatibility to `1` when
-    /// absent.
+    /// A missing step defaults to one.
     pub persisted_step: u64,
     /// Whether the Cacti dynamic-lambda rules are active for
     /// `current_period - 1`.
     pub cacti_active_at_chain_size: bool,
     /// Persisted rounds-count dynamic-lambda accumulator.
     pub rounds_count_dynamic_lambda: u32,
-    /// Persisted dynamic lambda manager field, defaulted by storage
-    /// compatibility to `1` when absent.
+    /// A missing dynamic lambda uses one as a sentinel.
     pub persisted_dynamic_lambda_ms: u32,
     /// Genesis PBFT lambda used before Cacti.
     pub genesis_lambda_ms: u32,
@@ -61,24 +52,7 @@ pub struct PbftManagerStartupRestoreFact {
     pub already_next_voted_null: bool,
 }
 
-/// Storage-backed PBFT manager startup configuration.
-///
-/// Purpose:
-/// - Carries only non-storage startup configuration into the native Rust
-///   storage restore path. Persisted manager fields and statuses are read
-///   directly from `rustaxa-storage` by
-///   `create_pbft_manager_runtime_from_storage`.
-///
-/// Inputs:
-/// - `current_period` is the PBFT period observed by the C++ compatibility
-///   shell at startup.
-/// - Cacti and lambda fields are configuration facts that are not stored in
-///   the PBFT manager storage columns.
-///
-/// Invariants and edge behavior:
-/// - Lambda values must be nonzero. Invalid or corrupted persisted storage
-///   facts are rejected with stable error labels from
-///   `restore_pbft_manager_runtime`.
+/// Startup inputs that the manager cannot read from its storage rows.
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
 pub struct PbftManagerStorageStartupFact {
     /// Current PBFT period at startup.
@@ -147,14 +121,9 @@ fn reject_startup_restore(error_code: &str) -> PbftManagerRuntimeSnapshot {
     }
 }
 
-/// Restores the Rust-owned PBFT manager runtime cursor from persisted facts.
-///
-/// The restored snapshot mirrors legacy startup semantics: missing round/step
-/// default to one, steps below four restart in first-finish at step four, even
-/// steps restart in first-finish, and odd steps restart in finish-polling. Cacti
-/// dynamic lambda is restored from the persisted manager field after at least
-/// one Cacti period has finalized; a default `1` value in that case is rejected
-/// as corrupted storage to preserve the legacy safety check.
+/// Round one, step one resumes at proposal. Other steps below four restart at step four.
+/// From step four onward, even steps resume at finish and odd steps at finish polling. When
+/// Cacti is active on a nonempty chain, a stored lambda of one indicates missing state.
 pub fn restore_pbft_manager_runtime(
     fact: PbftManagerStartupRestoreFact,
 ) -> PbftManagerRuntimeSnapshot {
@@ -244,29 +213,8 @@ pub fn restore_pbft_manager_runtime(
     }
 }
 
-/// Creates a PBFT manager runtime from `rustaxa-storage` directly.
-///
-/// Purpose:
-/// - Makes `rustaxa-consensus` the owner of PBFT manager startup storage
-///   reads and normalization. The bridge may temporarily pass the shared
-///   storage handle, but it no longer decides which storage rows form the
-///   runtime snapshot.
-///
-/// Inputs:
-/// - `storage` is the native Rust storage module.
-/// - `fact` contains only live/config facts that are not stored in PBFT manager
-///   columns.
-///
-/// Outputs:
-/// - A Rust-owned PBFT manager runtime seeded from durable storage.
-///
-/// Invariants and edge behavior:
-/// - Missing round/step/lambda fields preserve legacy compatibility defaults.
-/// - If persisted step normalization is required, the normalized step is
-///   written through `rustaxa-storage` before the returned runtime clears the
-///   `persist_normalized_step` flag.
-/// - Invalid startup facts return a stable error label and do not fall back to
-///   C++ storage behavior.
+/// Restores the manager from storage. If the stored step needs normalization, the manager
+/// writes the new step before it clears `persist_normalized_step`.
 pub fn create_pbft_manager_runtime_from_storage(
     storage: &Storage,
     fact: PbftManagerStorageStartupFact,

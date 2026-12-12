@@ -1,10 +1,12 @@
+//! Encode the period-zero DPoS policy and initial validators for concrete state.
+
 use super::ConsensusFinalChainConfig;
 use anyhow::Result;
 use rustaxa_types::codec::rlp::genesis::{GenesisDpos, GenesisValidator, encode_dpos_config};
 use rustaxa_types::final_chain::DposTokenAmount;
 
 impl ConsensusFinalChainConfig {
-    /// Returns the period-zero configuration for Taraxa's StateAPI.
+    /// Reject delegation amounts and timing fields that exceed their encoded widths.
     pub fn genesis_dpos_config_rlp(&self) -> Result<Vec<u8>> {
         let policy = &self.genesis_dpos;
         let rewards = &self.rewards;

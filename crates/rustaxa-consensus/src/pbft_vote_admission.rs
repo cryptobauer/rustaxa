@@ -1,11 +1,5 @@
-//! PBFT vote admission runtime session.
-//!
-//! This module composes the ingress-adjacent vote event fact boundary with the
-//! existing PBFT vote pipeline session. It is the Rust-owned admission
-//! orchestration point for one canonical PBFT vote after the caller has
-//! supplied validation weight or a validation result. It does not read
-//! FinalChain, mutate verified-vote state, write storage, submit slashing
-//! proofs, send network messages, or own live C++ `PbftVote` sidecars.
+//! Combines a signed vote and its validation weight into an admission session. The caller
+//! applies any requested insertion and reports its result.
 
 use crate::pbft_vote_event::{
     PbftVoteEventFact, PbftVoteEventFactFlags, PbftVoteEventFactStatus, build_pbft_vote_event_fact,
@@ -37,7 +31,6 @@ pub enum PbftVoteAdmissionStatus {
 }
 
 impl PbftVoteAdmissionStatus {
-    /// Stable numeric status used by bridge payloads.
     #[must_use]
     pub const fn as_u8(self) -> u8 {
         match self {
@@ -50,7 +43,7 @@ impl PbftVoteAdmissionStatus {
     }
 }
 
-/// Pre-mutation admission output for C++ or future pipeline executors.
+/// Admission result before any vote insertion.
 #[derive(Debug, Clone, Eq, PartialEq)]
 pub struct PbftVoteAdmissionPrecheck {
     /// Admission-stage status after the call.
@@ -60,7 +53,6 @@ pub struct PbftVoteAdmissionPrecheck {
     pub validation: Option<PbftCanonicalVoteValidation>,
     /// Event fact derivation status.
     pub event_status: PbftVoteEventFactStatus,
-    /// Stable event/admission error code for bridge and log consumers.
     pub error_code: &'static str,
     /// Compact progress fact derived from canonical vote bytes or validation.
     pub progress_fact: Option<PbftVoteProgressFact>,
@@ -70,7 +62,7 @@ pub struct PbftVoteAdmissionPrecheck {
     pub complete: bool,
 }
 
-/// Post-mutation admission output for C++ or future pipeline executors.
+/// Admission result after the caller reports the insertion.
 #[derive(Debug, Clone, Eq, PartialEq)]
 pub struct PbftVoteAdmissionExecution {
     /// Admission-stage status after the call.
@@ -91,19 +83,8 @@ pub struct PbftVoteAdmissionSession {
 }
 
 impl PbftVoteAdmissionSession {
-    /// Creates an admission session from canonical vote RLP and an accepted
-    /// validation weight.
-    ///
-    /// Inputs:
-    /// - `canonical_vote_rlp`: legacy `PbftVote::rlp(true, false)` bytes.
-    /// - `weight`: already-calculated non-zero validation weight.
-    /// - `flags`: caller-supplied ingress and validation flags.
-    /// - `context`: scalar state view for the vote-progress pipeline.
-    ///
-    /// Outputs:
-    /// - A session that either owns a ready vote pipeline or a terminal event
-    ///   rejection. Peer-controlled malformed bytes are represented as
-    ///   statuses, not errors.
+    /// Supply a nonzero weight from validation. Malformed peer bytes produce a terminal
+    /// rejection.
     pub fn from_canonical_vote(
         canonical_vote_rlp: &[u8],
         weight: u64,
@@ -114,17 +95,8 @@ impl PbftVoteAdmissionSession {
         Ok(Self::from_event_fact(event_fact, context))
     }
 
-    /// Creates an admission session from a canonical validation result.
-    ///
-    /// Inputs:
-    /// - `validation`: Rust canonical vote validation output.
-    /// - `flags`: caller-supplied ingress and validation flags.
-    /// - `context`: scalar state view for the vote-progress pipeline.
-    ///
-    /// Outputs:
-    /// - A ready session only when validation accepted and returned a non-zero
-    ///   calculated weight. Pending/rejected validation becomes a terminal
-    ///   event rejection.
+    /// Only an accepted validation with a nonzero calculated weight can start the vote
+    /// pipeline.
     #[must_use]
     pub fn from_validation(
         validation: &PbftCanonicalVoteValidation,
@@ -135,10 +107,7 @@ impl PbftVoteAdmissionSession {
         Self::from_event_fact_with_validation(Some(validation.clone()), event_fact, context)
     }
 
-    /// Creates an admission session from an already-derived event fact.
-    ///
-    /// This constructor is useful for tests and for future pipeline stages that
-    /// cache event facts in an enrichment arena before admission.
+    /// Starts admission from a previously inspected vote event.
     #[must_use]
     pub fn from_event_fact(
         event_fact: PbftVoteEventFact,
@@ -147,12 +116,8 @@ impl PbftVoteAdmissionSession {
         Self::from_event_fact_with_validation(None, event_fact, context)
     }
 
-    /// Creates an admission session from an event fact and optional validation
-    /// result.
-    ///
-    /// `validation` is retained only as transition metadata for bridge
-    /// prechecks. The progress pipeline still operates on compact progress
-    /// facts and remains side-effect-free.
+    /// Retains the optional validation result for prechecks. Progress planning uses the
+    /// derived event facts.
     #[must_use]
     pub fn from_event_fact_with_validation(
         validation: Option<PbftCanonicalVoteValidation>,
@@ -200,14 +165,8 @@ impl PbftVoteAdmissionSession {
         self.event_fact.progress_fact.as_ref()
     }
 
-    /// Produces the pre-insert admission plan.
-    ///
-    /// Outputs:
-    /// - `AwaitingVerifiedVoteInsert` when the caller must execute one
-    ///   verified-vote insertion mutation and report the outcome.
-    /// - `Complete` for terminal reject/known plans.
-    /// - `EventRejected` for event or validation rejections that never create
-    ///   a pipeline session.
+    /// Only `AwaitingVerifiedVoteInsert` requires an insertion and a report. Known or
+    /// rejected votes need no mutation.
     pub fn precheck(&mut self) -> PbftVoteAdmissionPrecheck {
         if self.stage == PbftVoteAdmissionStatus::EventRejected {
             self.stage = PbftVoteAdmissionStatus::Complete;
@@ -327,17 +286,8 @@ pub fn create_pbft_vote_admission_session(
     PbftVoteAdmissionSession::from_canonical_vote(canonical_vote_rlp, weight, flags, context)
 }
 
-/// Creates a PBFT vote admission session from a canonical validation result.
-///
-/// Inputs:
-/// - `validation`: authoritative Rust validation output for the canonical vote.
-/// - `flags`: ingress and stale-reward facts supplied by the caller.
-/// - `context`: scalar state view for vote-progress planning.
-///
-/// Outputs:
-/// - A validation-backed admission session that carries the validation result
-///   through precheck and only creates a progress pipeline when validation
-///   accepted with a non-zero calculated weight.
+/// Retains the validation result for prechecks. Pending or rejected validation cannot start
+/// vote insertion.
 #[must_use]
 pub fn create_pbft_vote_admission_session_from_validation(
     validation: &PbftCanonicalVoteValidation,

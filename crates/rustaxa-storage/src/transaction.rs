@@ -1,3 +1,5 @@
+//! Pending transactions, finalized locations and separately stored system transactions.
+
 use anyhow::Result;
 use ethereum_types::H256;
 use std::sync::Arc;
@@ -71,7 +73,6 @@ impl<D: DbReader> TransactionRepository<D> {
 
     /// Returns true when transaction data exists in either pending transaction
     /// storage or the finalized transaction index.
-    /// C++ mapping: `DbStorage::transactionInDb(trx_hash_t const&)`.
     pub fn exists(&self, trx_hash: H256) -> Result<bool> {
         // Check potentially non-finalized transactions first.
         if self.db.exist(Column::Transactions, trx_hash.as_bytes())? {
@@ -83,14 +84,12 @@ impl<D: DbReader> TransactionRepository<D> {
     }
 
     /// Returns true when transaction hash is indexed as finalized.
-    /// C++ mapping: `DbStorage::transactionFinalized(trx_hash_t const&)`.
     pub fn finalized(&self, trx_hash: H256) -> Result<bool> {
         self.db.exist(Column::TrxPeriod, trx_hash.as_bytes())
     }
 
     /// Returns serialized transaction location entry containing period, position,
     /// and optional system-transaction marker.
-    /// C++ mapping: `DbStorage::getTransactionLocation(trx_hash_t const&) const`.
     pub fn location_rlp(&self, trx_hash: H256) -> Result<Option<Vec<u8>>> {
         Ok(self
             .db
@@ -100,7 +99,6 @@ impl<D: DbReader> TransactionRepository<D> {
 
     /// Returns pending transaction payload by hash when it exists in the
     /// non-finalized transaction column.
-    /// C++ mapping: `DbStorage::getTransaction(trx_hash_t const&) const` (pending branch).
     pub fn rlp(&self, trx_hash: H256) -> Result<Option<Vec<u8>>> {
         Ok(self
             .db
@@ -109,7 +107,6 @@ impl<D: DbReader> TransactionRepository<D> {
     }
 
     /// Returns serialized system transaction payload by hash.
-    /// C++ mapping: `DbStorage::getSystemTransaction(const trx_hash_t&) const`.
     pub fn system_rlp(&self, trx_hash: H256) -> Result<Option<Vec<u8>>> {
         Ok(self
             .db
@@ -118,7 +115,6 @@ impl<D: DbReader> TransactionRepository<D> {
     }
 
     /// Extracts one transaction payload from period data by transaction position.
-    /// C++ mapping: `DbStorage::getTransaction(PbftPeriod, uint32_t) const`.
     pub fn by_period_position_rlp(&self, period: u64, position: u32) -> Result<Option<Vec<u8>>> {
         let Some(period_data) = self.db.get(Column::PeriodData, &period.to_le_bytes())? else {
             return Ok(None);
@@ -148,7 +144,6 @@ impl<D: DbReader> TransactionRepository<D> {
     }
 
     /// Counts transactions embedded in period data for a finalized period.
-    /// C++ mapping: `DbStorage::getTransactionCount(PbftPeriod) const`.
     pub fn count(&self, period: u64) -> Result<u64> {
         let Some(period_data) = self.db.get(Column::PeriodData, &period.to_le_bytes())? else {
             return Ok(0);
@@ -160,7 +155,6 @@ impl<D: DbReader> TransactionRepository<D> {
     }
 
     /// Returns all pending transaction payloads currently stored as non-finalized.
-    /// C++ mapping: `DbStorage::getAllNonfinalizedTransactions()`.
     pub fn all_nonfinalized_rlp(&self) -> Result<Vec<Vec<u8>>> {
         let mut result = Vec::new();
         for entry in self.db.iter(Column::Transactions) {
@@ -172,10 +166,8 @@ impl<D: DbReader> TransactionRepository<D> {
 
     /// Returns all non-finalized transactions as persisted hash/RLP pairs.
     ///
-    /// The hash is the exact `transactions` column key and the payload is the
-    /// canonical RLP value stored under it. Invalid key lengths are reported as
-    /// read errors because C++ recovery validates the key against the decoded
-    /// transaction before rebuilding live sidecars.
+    /// A key with an invalid hash length is an error. The caller must verify
+    /// that each payload hashes to the stored key.
     pub fn all_nonfinalized_with_hash(&self) -> Result<Vec<(H256, Vec<u8>)>> {
         let mut result = Vec::new();
         for entry in self.db.iter(Column::Transactions) {
@@ -194,7 +186,6 @@ impl<D: DbReader> TransactionRepository<D> {
     }
 
     /// Returns every finalized transaction hash together with its finalized period.
-    /// C++ mapping: `DbStorage::getAllTransactionPeriod()`.
     pub fn all_with_period(&self) -> Result<Vec<(H256, u64)>> {
         let mut result = Vec::new();
         for entry in self.db.iter(Column::TrxPeriod) {
@@ -214,7 +205,6 @@ impl<D: DbReader> TransactionRepository<D> {
     }
 
     /// Returns serialized list of system transaction hashes for a period.
-    /// C++ mapping: `DbStorage::getPeriodSystemTransactionsHashes(PbftPeriod) const`.
     pub fn period_system_hashes_rlp(&self, period: u64) -> Result<Vec<u8>> {
         Ok(self
             .db
@@ -226,25 +216,12 @@ impl<D: DbReader> TransactionRepository<D> {
 
 impl<D: DbReader + DbWriter> TransactionRepository<D> {
     /// Stores a pending transaction payload by hash.
-    /// C++ mapping: `DbStorage::addTransactionToBatch(Transaction const&, Batch&)`.
     pub fn write(&self, trx_hash: H256, trx_rlp: &[u8]) -> Result<()> {
         self.db
             .put(Column::Transactions, trx_hash.as_bytes(), trx_rlp)
     }
 
-    /// Appends a pending transaction payload write to a caller-owned storage batch.
-    ///
-    /// Inputs:
-    /// - `batch`: Rust storage write batch that owns the eventual atomic commit.
-    /// - `trx_hash`: canonical transaction hash used as the pending transaction key.
-    /// - `trx_rlp`: canonical transaction RLP payload stored without decoding.
-    ///
-    /// Outputs:
-    /// - Appends a put in `transactions`.
-    ///
-    /// Invariants and edge behavior:
-    /// - Existing pending payloads for the same hash are overwritten, matching
-    ///   legacy RocksDB put semantics.
+    /// Stages the pending transaction RLP under its hash without decoding it.
     pub fn write_in_batch(
         &self,
         batch: &mut D::Batch,
@@ -256,23 +233,11 @@ impl<D: DbReader + DbWriter> TransactionRepository<D> {
     }
 
     /// Removes a pending transaction payload by hash.
-    /// C++ mapping: `DbStorage::removeTransactionToBatch(trx_hash_t const&, Batch&)`.
     pub fn remove(&self, trx_hash: H256) -> Result<()> {
         self.db.delete(Column::Transactions, trx_hash.as_bytes())
     }
 
-    /// Appends pending transaction payload removal to a caller-owned storage batch.
-    ///
-    /// Inputs:
-    /// - `batch`: Rust storage write batch that owns the eventual atomic commit.
-    /// - `trx_hash`: canonical transaction hash used as the pending transaction key.
-    ///
-    /// Outputs:
-    /// - Appends a delete in `transactions`.
-    ///
-    /// Invariants and edge behavior:
-    /// - Missing keys are RocksDB delete no-ops, matching legacy storage
-    ///   behavior.
+    /// Stages removal of the pending payload. The finalized location is unchanged.
     pub fn remove_in_batch(&self, batch: &mut D::Batch, trx_hash: H256) -> Result<()> {
         self.db
             .batch_delete(batch, Column::Transactions, trx_hash.as_bytes())
@@ -280,7 +245,6 @@ impl<D: DbReader + DbWriter> TransactionRepository<D> {
 
     /// Stores finalized transaction location metadata (period, position, optional
     /// system marker) for a transaction hash.
-    /// C++ mapping: `DbStorage::addTransactionLocationToBatch(Batch&, trx_hash_t const&, PbftPeriod, uint32_t, bool)`.
     pub fn write_location(
         &self,
         trx_hash: H256,
@@ -301,22 +265,8 @@ impl<D: DbReader + DbWriter> TransactionRepository<D> {
         )
     }
 
-    /// Appends finalized transaction location metadata to a caller-owned batch.
-    ///
-    /// Inputs:
-    /// - `batch`: Rust storage write batch that owns the eventual atomic commit.
-    /// - `trx_hash`: canonical transaction hash used as the location key.
-    /// - `period`: finalized PBFT period containing the transaction.
-    /// - `position`: transaction position inside the finalized period payload.
-    /// - `is_system`: when true, appends the legacy third RLP item that marks a
-    ///   system transaction.
-    ///
-    /// Outputs:
-    /// - Appends a put in `trx_period`.
-    ///
-    /// Invariants and edge behavior:
-    /// - The value is encoded as legacy RLP `[period, position]` or
-    ///   `[period, position, true]`, matching C++ `TransactionLocation`.
+    /// Stages the finalized location as RLP. Regular entries use `[period, position]`.
+    /// Only system entries include a third field set to `true`.
     pub fn write_location_in_batch(
         &self,
         batch: &mut D::Batch,
@@ -340,21 +290,12 @@ impl<D: DbReader + DbWriter> TransactionRepository<D> {
     }
 
     /// Stores a system transaction payload by hash.
-    /// C++ mapping: `DbStorage::addSystemTransactionToBatch(Batch&, SharedTransaction)`.
     pub fn write_system(&self, trx_hash: H256, trx_rlp: &[u8]) -> Result<()> {
         self.db
             .put(Column::SystemTransaction, trx_hash.as_bytes(), trx_rlp)
     }
 
-    /// Appends a system transaction payload write to a caller-owned storage batch.
-    ///
-    /// Inputs:
-    /// - `batch`: Rust storage write batch that owns the eventual atomic commit.
-    /// - `trx_hash`: canonical system transaction hash.
-    /// - `trx_rlp`: canonical system transaction RLP payload stored without decoding.
-    ///
-    /// Outputs:
-    /// - Appends a put in `system_transaction`.
+    /// Stages the system transaction RLP separately from the regular period data.
     pub fn write_system_in_batch(
         &self,
         batch: &mut D::Batch,
@@ -370,7 +311,6 @@ impl<D: DbReader + DbWriter> TransactionRepository<D> {
     }
 
     /// Stores serialized system transaction hash list for a finalized period.
-    /// C++ mapping: `DbStorage::addPeriodSystemTransactions(Batch&, SharedTransactions, PbftPeriod)`.
     pub fn write_period_system_hashes(&self, period: u64, hashes_rlp: &[u8]) -> Result<()> {
         self.db.put(
             Column::PeriodSystemTransactions,
@@ -379,19 +319,7 @@ impl<D: DbReader + DbWriter> TransactionRepository<D> {
         )
     }
 
-    /// Appends serialized system transaction hash list to a caller-owned batch.
-    ///
-    /// Inputs:
-    /// - `batch`: Rust storage write batch that owns the eventual atomic commit.
-    /// - `period`: finalized PBFT period used as the hash-list key.
-    /// - `hashes_rlp`: legacy RLP list of system transaction hashes.
-    ///
-    /// Outputs:
-    /// - Appends a put in `period_system_transactions`.
-    ///
-    /// Invariants and edge behavior:
-    /// - The hash list remains opaque bytes at this boundary because C++ still
-    ///   materializes the system transaction objects.
+    /// Stages the encoded list of system transaction hashes without decoding it.
     pub fn write_period_system_hashes_in_batch(
         &self,
         batch: &mut D::Batch,

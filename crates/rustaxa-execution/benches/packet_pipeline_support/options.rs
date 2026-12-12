@@ -1,3 +1,5 @@
+//! Packet benchmark cases and validation of workload parameters.
+
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail, ensure};

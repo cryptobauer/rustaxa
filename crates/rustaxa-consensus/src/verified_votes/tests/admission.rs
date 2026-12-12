@@ -1,3 +1,5 @@
+//! Checks the odd-step next-vote exception and atomic weight updates.
+
 use super::*;
 
 #[test]

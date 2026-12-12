@@ -49,7 +49,7 @@ where
         Self::connect_with_timeout(transport, secret_key, remote_id, HANDSHAKE_TIMEOUT).await
     }
 
-    /// Wrapper around `connect_no_timeout` which enforces a timeout.
+    /// Limit the time for the client handshake on an open transport.
     pub async fn connect_with_timeout(
         transport: Io,
         secret_key: SecretKey,
@@ -102,7 +102,7 @@ where
         }
     }
 
-    /// Listen on a just connected ECIES client
+    /// Complete the server handshake on an accepted transport.
     pub async fn incoming(transport: Io, secret_key: SecretKey) -> Result<Self, ECIESError> {
         let ecies = ECIESCodec::new_server(secret_key)?;
 

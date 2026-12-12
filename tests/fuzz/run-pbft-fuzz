@@ -80,7 +80,7 @@ run_step() {
 
 cd "$repo_root"
 run_step fixtures env CARGO_TARGET_DIR="$run_dir/fixture-target" \
-    cargo test --locked --manifest-path tests/fuzz/Cargo.toml --test pbft_fixtures || exit $?
+    cargo test --manifest-path tests/fuzz/Cargo.toml --test pbft_fixtures || exit $?
 run_step build cargo +nightly-2026-11-28 fuzz build \
     --fuzz-dir tests/fuzz --target-dir "$run_dir/build-target" pbft_block || exit $?
 

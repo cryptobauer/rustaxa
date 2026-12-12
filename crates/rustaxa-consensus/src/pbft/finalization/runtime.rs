@@ -2,13 +2,8 @@
 
 use super::*;
 
-/// Ordered runtime-side actions for an accepted PBFT finalization path.
-///
-/// These actions are stable bridge codes. They describe the sequence the C++
-/// shim must still execute while ownership is split between Rust-planned
-/// persistence and legacy live objects. The list is intentionally explicit so
-/// each side effect can be migrated to Rust one action at a time without hiding
-/// a legacy fallback.
+/// Actions run in finalization order. The numeric codes identify actions in executor
+/// reports.
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
 pub enum PbftFinalizationRuntimeAction {
     /// Apply primary finalized-period storage writes.
@@ -23,7 +18,7 @@ pub enum PbftFinalizationRuntimeAction {
     UpdatePbftChain,
     /// Clear cached anchor DAG order state.
     ClearAnchorDagCache,
-    /// Apply dynamic-lambda live state from the Rust dynamic-lambda planner.
+    /// Apply dynamic-lambda live state from the dynamic-lambda planner.
     ApplyDynamicLambda,
     /// Dispatch final-chain finalization for the accepted period.
     FinalizeFinalChain,
@@ -33,7 +28,7 @@ pub enum PbftFinalizationRuntimeAction {
     SetExecutedFlag,
     /// Advance the PBFT manager period.
     AdvancePeriod,
-    /// Terminal marker reserved for future fully Rust-owned runtimes.
+    /// Terminal action for the finalization cursor.
     Complete,
     /// Commit the live sortition runtime after primary storage has succeeded.
     CommitSortitionRuntime,
@@ -41,18 +36,14 @@ pub enum PbftFinalizationRuntimeAction {
     ProcessPillarBlock,
 }
 
-/// Ordered runtime plan derived from an already accepted finalization intent.
-///
-/// Inputs are the accepted/rejected finalization intent. Outputs are bridge
-/// action codes in the order the mixed Rust/C++ runtime must execute them. A
-/// rejected intent returns no actions and preserves the rejection status.
+/// A rejected intent produces no actions.
 #[derive(Debug, Clone, Eq, PartialEq)]
 pub struct PbftFinalizationRuntimePlan {
     /// True when the candidate should execute finalization side effects.
     pub finalize_block: bool,
     /// Finalization planner status carried through for telemetry.
     pub status: PbftFinalizationStatus,
-    /// Ordered side-effect actions for the shim executor.
+    /// Execute these actions in order.
     pub actions: Vec<PbftFinalizationRuntimeAction>,
 }
 
@@ -65,18 +56,17 @@ pub enum PbftFinalizationRuntimeStatus {
     Complete,
     /// Runtime was created from a rejected finalization plan.
     RejectedPlan,
-    /// Caller reported an action that does not match the next Rust-planned action.
+    /// The report names a different action from the one at the cursor.
     ActionMismatch,
     /// Caller reported that the planned action failed.
     ActionFailed,
     /// Runtime state is internally inconsistent.
     ContractError,
-    /// Unknown status code decoded from a bridge value.
+    /// Unknown status code.
     Unknown,
 }
 
 impl PbftFinalizationRuntimeStatus {
-    /// Stable bridge code for C++.
     pub const fn as_u8(self) -> u8 {
         match self {
             Self::Active => 0,
@@ -90,10 +80,7 @@ impl PbftFinalizationRuntimeStatus {
     }
 }
 
-/// Stateful Rust-owned PBFT finalization runtime script.
-///
-/// C++ owns live side effects for now, but Rust owns the action cursor and
-/// validates that the shim reports each side effect in the planned order.
+/// The cursor advances only after the executor reports the pending action.
 #[derive(Debug, Clone, Eq, PartialEq)]
 pub struct PbftFinalizationRuntimeState {
     /// Finalization candidate status carried from the intent planner.
@@ -102,37 +89,37 @@ pub struct PbftFinalizationRuntimeState {
     pub runtime_status: PbftFinalizationRuntimeStatus,
     /// Ordered side-effect script.
     pub actions: Vec<PbftFinalizationRuntimeAction>,
-    /// Index of the next action Rust expects C++ to execute.
+    /// Zero-based position of the next action.
     pub next_action_index: u32,
     /// Last successfully reported action, if any.
     pub last_action: Option<PbftFinalizationRuntimeAction>,
     /// Failed or mismatched action, if any.
     pub failed_action: Option<PbftFinalizationRuntimeAction>,
-    /// Stable bridge-visible error code for terminal failures.
+    /// Error code for terminal failures.
     pub error_code: String,
 }
 
-/// Next runtime action requested by Rust.
+/// Next runtime action.
 #[derive(Debug, Clone, Eq, PartialEq)]
 pub struct PbftFinalizationRuntimeStep {
     /// Runtime executor status at the time of the request.
     pub runtime_status: PbftFinalizationRuntimeStatus,
-    /// True when `action` is populated and should be executed by C++.
+    /// Whether the action is ready to run.
     pub has_action: bool,
-    /// Action that C++ should execute next.
+    /// Next required action.
     pub action: Option<PbftFinalizationRuntimeAction>,
     /// Index of `action` in the runtime script.
     pub action_index: u32,
     /// True when the runtime has completed all actions.
     pub complete: bool,
-    /// Stable bridge-visible error code for terminal failures.
+    /// Error code for terminal failures.
     pub error_code: String,
 }
 
-/// Result reported by C++ after executing one runtime action.
+/// Result of one finalization action.
 #[derive(Debug, Clone, Eq, PartialEq)]
 pub struct PbftFinalizationRuntimeActionResult {
-    /// Action C++ believes it just executed.
+    /// Must match the pending action.
     pub action: PbftFinalizationRuntimeAction,
     /// Whether the action completed successfully.
     pub success: bool,
@@ -142,15 +129,11 @@ pub struct PbftFinalizationRuntimeActionResult {
     /// Non-storage actions must report zero on success. Failed actions may use
     /// any non-zero status as diagnostic payload through `error_code`.
     pub status: u8,
-    /// Optional stable error code supplied by the C++ executor.
+    /// Optional error code from the executor.
     pub error_code: String,
 }
 
-/// Builds the ordered runtime action script for a finalization intent.
-///
-/// The function is side-effect-free and deliberately mirrors the current shim
-/// executor order. Rejected plans produce no actions so callers cannot
-/// accidentally perform partial finalization from a failed candidate decision.
+/// Returns the ordered actions for an accepted intent and an empty list for a rejection.
 pub fn plan_pbft_finalization_runtime(plan: &PbftFinalizationPlan) -> PbftFinalizationRuntimePlan {
     if !plan.finalize_block || plan.status != PbftFinalizationStatus::Accepted {
         return PbftFinalizationRuntimePlan {
@@ -253,16 +236,8 @@ pub fn start_pbft_finalization_runtime(
     }
 }
 
-/// Starts a Rust-owned runtime executor from a durable resume plan.
-///
-/// The resume executor shares the normal finalization cursor/report contract,
-/// but its action list is restricted to replay actions derived from durable
-/// storage facts. Complete resume plans return a completed runtime with no
-/// action. Rejected or unsafe resume classifications return `RejectedPlan` so
-/// C++ cannot accidentally execute ambiguous live side effects. Dynamic-lambda,
-/// FinalChain, and executed-status gaps are replayable because their storage
-/// need is fully derived from durable finalized-period facts and each executor
-/// action still reports back through the cursor-checked runtime.
+/// Limits recovery to actions justified by stored rows. A complete plan needs no action. An
+/// unsafe recovery returns `RejectedPlan`.
 pub fn start_pbft_finalization_resume_runtime(
     plan: &PbftFinalizationResumePlan,
 ) -> PbftFinalizationRuntimeState {
@@ -312,11 +287,8 @@ pub fn start_pbft_finalization_resume_runtime(
     }
 }
 
-/// Returns the next Rust-planned PBFT finalization action.
-///
-/// A completed or failed runtime returns no action and carries the terminal
-/// status/error. An active runtime that has consumed every action transitions to
-/// `Complete` at the returned step boundary.
+/// Returns the pending action. Once all actions finish, the next call reports completion. A
+/// failed or completed session has no further action.
 pub fn next_pbft_finalization_runtime_action(
     state: &PbftFinalizationRuntimeState,
 ) -> PbftFinalizationRuntimeStep {
@@ -364,12 +336,7 @@ pub fn next_pbft_finalization_runtime_action(
     }
 }
 
-/// Advances the PBFT finalization runtime after C++ executes one action.
-///
-/// The reported action must exactly match the next Rust-planned action. Failed
-/// actions put the runtime into a terminal `ActionFailed` state; mismatches put
-/// it into `ActionMismatch`. Successful reports advance the cursor and mark the
-/// runtime complete when the final action has been reported.
+/// Checks the reported action against the pending action before advancing the cursor.
 pub fn report_pbft_finalization_runtime_action(
     mut state: PbftFinalizationRuntimeState,
     result: PbftFinalizationRuntimeActionResult,
@@ -435,13 +402,8 @@ pub fn report_pbft_finalization_runtime_action(
     state
 }
 
-/// Returns whether a successful executor report status is acceptable for the
-/// Rust-owned finalization runtime action.
-///
-/// Storage actions report finalized-period apply statuses because Rust owns the
-/// storage batch result contract. Non-storage executor effects report `0` on
-/// success; any non-zero value is treated as a failed action even if the
-/// temporary C++ executor incorrectly marks the report successful.
+/// Storage actions use the apply status. All other actions must report zero even when the
+/// success flag is set.
 pub fn successful_runtime_action_status_is_valid(
     action: PbftFinalizationRuntimeAction,
     status: u8,

@@ -1,3 +1,5 @@
+//! Checks that stale validation reports cannot publish partial validity updates.
+
 use super::*;
 
 #[test]

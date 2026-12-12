@@ -114,11 +114,8 @@ impl FinalChain {
         self.begin_native_session_inner(Some(request_id), pending_period, expected_parent)
     }
 
-    /// Begins a publication-bound native session from one authenticated live
-    /// StateAPI epoch.
-    ///
-    /// Application execution must use this constructor after the joint-startup
-    /// operation has paired FinalChain with its newly constructed StateAPI.
+    /// Begins a session for a live execution epoch after joint startup has
+    /// paired FinalChain with its executor.
     /// The scheduler basis is process-local and authorizes only this exact
     /// request, parent, period, and runtime generation.
     pub fn begin_native_session_bound_at_state_api_epoch(

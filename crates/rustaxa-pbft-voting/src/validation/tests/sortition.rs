@@ -1,3 +1,5 @@
+//! Checks proposer selection and rounding at binomial distribution boundaries.
+
 use super::*;
 
 #[test]

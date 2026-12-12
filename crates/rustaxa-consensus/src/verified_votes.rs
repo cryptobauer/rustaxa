@@ -1,14 +1,6 @@
-//! Verified PBFT vote index for Rust rewrite mode.
-//!
-//! This module models deterministic verified-vote bookkeeping used by consensus:
-//! - uniqueness per `(period, round, step, voter)` with legacy next-vote exception,
-//! - per-value vote aggregation by vote hash and cumulative weight,
-//! - per-round 2t+1 voted-block mapping,
-//! - network `t+1` next-voting step marker,
-//! - period-based cleanup and deterministic snapshots.
-//!
-//! The structure owns only metadata and vote identity fields. Live C++ `PbftVote`
-//! objects remain owned by the shim/caller.
+//! Tracks voter uniqueness, vote weight per value and threshold markers per round. A voter
+//! can support both a null and a non-null next value at an odd finishing step. The
+//! admission runtime retains the signed bytes separately.
 
 use anyhow::{Result, anyhow};
 use ethereum_types::{H160, H256};
@@ -285,7 +277,7 @@ pub struct ThresholdDecisionOutcome {
     pub two_t_plus_one_insert_outcome: Option<TwoTPlusOneInsertOutcome>,
 }
 
-/// Rust-owned verified-votes index.
+/// Verified-votes index.
 #[derive(Debug, Clone, Default)]
 pub struct VerifiedVotes {
     highest_next_quorum_round: BTreeMap<u64, u64>,

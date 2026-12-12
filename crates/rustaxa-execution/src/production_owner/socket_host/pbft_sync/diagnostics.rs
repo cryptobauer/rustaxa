@@ -1,3 +1,6 @@
+//! Tracks catch-up progress, persistent retries and peer stalls across sync batches.
+//! A replacement peer can resolve a retry warning from the previous session.
+
 use super::*;
 use crate::production_owner::socket_host::diagnostics::elapsed_ms;
 

@@ -13,12 +13,11 @@ pub enum PbftSyncRuntimeFinalChainHashStatus {
     Missing,
     /// The block's final-chain hash conflicts with local finalized state.
     Invalid,
-    /// The bridge supplied an unrecognized status code.
+    /// Unknown status code.
     Unknown,
 }
 
 impl PbftSyncRuntimeFinalChainHashStatus {
-    /// Stable bridge code used by CXX callers.
     pub const fn as_u8(self) -> u8 {
         match self {
             Self::Valid => 0,
@@ -29,7 +28,6 @@ impl PbftSyncRuntimeFinalChainHashStatus {
         }
     }
 
-    /// Decodes a stable bridge code into a domain status.
     pub const fn from_u8(value: u8) -> Self {
         match value {
             0 => Self::Valid,
@@ -44,22 +42,21 @@ impl PbftSyncRuntimeFinalChainHashStatus {
 /// High-level side-effect intent for the staged `processPeriodData` runtime.
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
 pub enum PbftSyncProcessRuntimeAction {
-    /// C++ should run the check named by `next_check` and call Rust again with updated facts.
+    /// Run `next_check` and return its result to the planner.
     RunCheck,
-    /// C++ may accept the period data and return it to the PBFT manager caller.
+    /// Return the accepted period data to the manager.
     Accept,
-    /// C++ should drop the candidate without peer punishment.
+    /// Drop the candidate without penalizing its peer.
     Drop,
-    /// C++ should wait for FinalChain and retry the same candidate.
+    /// Wait for FinalChain and retry the same candidate.
     WaitForFinalization,
-    /// C++ should clear the sync queue and report the sender peer.
+    /// Clear the sync queue and report the peer.
     ClearAndReportPeer,
-    /// The local C++/Rust bridge supplied invalid status codes or inconsistent facts.
+    /// Unknown status codes or inconsistent local facts.
     ContractError,
 }
 
 impl PbftSyncProcessRuntimeAction {
-    /// Stable bridge code used by CXX callers.
     pub const fn as_u8(self) -> u8 {
         match self {
             Self::RunCheck => 0,
@@ -72,7 +69,7 @@ impl PbftSyncProcessRuntimeAction {
     }
 }
 
-/// Next C++ live-object check requested by the staged PBFT sync runtime.
+/// Next check required to process the synced period.
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
 pub enum PbftSyncProcessRuntimeNextCheck {
     /// No more live checks are required.
@@ -90,7 +87,6 @@ pub enum PbftSyncProcessRuntimeNextCheck {
 }
 
 impl PbftSyncProcessRuntimeNextCheck {
-    /// Stable bridge code used by CXX callers.
     pub const fn as_u8(self) -> u8 {
         match self {
             Self::None => 0,
@@ -102,7 +98,6 @@ impl PbftSyncProcessRuntimeNextCheck {
         }
     }
 
-    /// Decodes a stable bridge check code.
     pub const fn from_u8(value: u8) -> Self {
         match value {
             0 => Self::None,
@@ -116,12 +111,7 @@ impl PbftSyncProcessRuntimeNextCheck {
     }
 }
 
-/// Complete side-effect-free fact bundle for staged PBFT sync runtime planning.
-///
-/// The runtime fact differs from the low-level admission fact by treating
-/// `NotChecked` as a request for the next C++ live-object operation instead of
-/// as an accepted precondition. C++ still owns the live checks and calls this
-/// planner again with updated facts after each requested operation.
+/// A `NotChecked` status requests another check before the admission decision.
 #[derive(Debug, Clone, Eq, PartialEq)]
 pub struct PbftSyncProcessPeriodDataRuntimeFact {
     /// Candidate block period from synced period-data.
@@ -140,7 +130,7 @@ pub struct PbftSyncProcessPeriodDataRuntimeFact {
     pub reward_votes_status: PbftSyncFactStatus,
     /// Cert-vote validation status for the candidate.
     pub cert_votes_status: PbftSyncFactStatus,
-    /// Transaction validation status after C++ performs live TransactionManager checks.
+    /// Result of the transaction index checks.
     pub transactions_status: PbftSyncFactStatus,
     /// Transaction hashes referenced by finalized DAG blocks in period-data order.
     pub dag_transaction_hashes: Vec<H256>,
@@ -175,11 +165,10 @@ pub struct PbftSyncProcessPeriodDataRuntimeFact {
 /// Staged runtime plan for `processPeriodData` orchestration.
 #[derive(Debug, Clone, Eq, PartialEq)]
 pub struct PbftSyncProcessPeriodDataRuntimePlan {
-    /// High-level runtime action requested from C++.
     pub runtime_action: PbftSyncProcessRuntimeAction,
     /// Detailed status explaining `runtime_action`.
     pub status: PbftSyncPeriodAdmissionStatus,
-    /// Next C++ live-object check to run when `runtime_action` is `RunCheck`.
+    /// Required check for `RunCheck`.
     pub next_check: PbftSyncProcessRuntimeNextCheck,
     /// Whether caller should clear the remaining sync queue.
     pub clear_sync_queue: bool,
@@ -191,7 +180,8 @@ pub struct PbftSyncProcessPeriodDataRuntimePlan {
     pub accept_period_data: bool,
     /// Whether the same popped sync candidate should be retried after waiting.
     pub retry_same_candidate: bool,
-    /// Whether C++ should replace unweighted previous-block cert votes with checked reward votes.
+    /// Whether to replace unweighted cert votes for the preceding block with verified
+    /// reward votes.
     pub replace_previous_block_cert_votes: bool,
     /// Planned finalized-transaction lookups for a requested transaction check.
     pub transaction_query: PbftSyncTransactionQueryPlan,
@@ -272,13 +262,7 @@ fn derive_pillar_data_status(fact: &PbftSyncProcessPeriodDataRuntimeFact) -> Pbf
     }
 }
 
-/// Plans the next side-effect-free PBFT sync runtime action for `processPeriodData`.
-///
-/// C++ calls this planner after collecting the facts it already has. When the
-/// returned action is `RunCheck`, C++ performs only the named live check,
-/// updates the corresponding fact status, and calls the planner again. This
-/// keeps C++ side effects staged while moving the branch-ordering contract into
-/// Rust.
+/// For `RunCheck`, perform the named check and supply its result on the next call.
 pub fn plan_pbft_sync_process_period_data_runtime(
     fact: PbftSyncProcessPeriodDataRuntimeFact,
 ) -> PbftSyncProcessPeriodDataRuntimePlan {

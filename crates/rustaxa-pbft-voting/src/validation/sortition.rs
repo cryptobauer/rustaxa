@@ -23,7 +23,6 @@ pub enum PbftProposerSortitionStatus {
 }
 
 impl PbftProposerSortitionStatus {
-    /// Stable numeric status used by CXX bridge payloads and tests.
     #[must_use]
     pub const fn as_u8(self) -> u8 {
         match self {
@@ -161,16 +160,13 @@ impl PbftProposerSortitionValidatedRequest {
 pub struct PbftProposerSortitionResult {
     /// Decision status for the local proposer-sortition attempt.
     pub status: PbftProposerSortitionStatus,
-    /// Stable error code for bridge/log consumers.
     pub error_code: &'static str,
     /// Whether the local proposer sortition is accepted.
     pub accepted: bool,
 }
 
 impl PbftProposerSortitionResult {
-    /// Builds a typed terminal rejection with its stable bridge error code.
-    ///
-    /// `status` must describe a rejection; callers are responsible for not passing `Pending` or `Valid`.
+    /// Use only for a terminal rejection. The caller must exclude `Pending` and `Valid`.
     pub fn rejected(status: PbftProposerSortitionStatus) -> Self {
         Self {
             status,

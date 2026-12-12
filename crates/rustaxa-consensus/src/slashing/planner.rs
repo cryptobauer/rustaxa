@@ -94,19 +94,13 @@ impl SlashingProofPlanner {
         }
     }
 
-    /// Alias for explicit Rust/bridge semantics naming.
-    ///
-    /// Returns false when the proof hash already exists in the duplicate cache.
+    /// Returns false for a proof already in the submission cache.
     pub fn mark_double_voting_proof_submission(&mut self, proof_hash: H256) -> bool {
         self.mark_submitted(proof_hash)
     }
 
-    /// Classifies a transaction executor report for a planned double-voting proof.
-    ///
-    /// Rust owns the submitted-proof duplicate cache. C++ reports only whether
-    /// the transaction executor accepted insertion for the planned transaction.
-    /// Rejected executor results do not mark the proof submitted, preserving the
-    /// ability to retry.
+    /// Cache the proof only after transaction insertion succeeds. Failed submissions remain
+    /// eligible for retry.
     pub fn report_double_voting_proof_submission(
         &mut self,
         proof_hash: H256,

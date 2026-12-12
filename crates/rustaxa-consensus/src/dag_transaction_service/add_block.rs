@@ -64,7 +64,7 @@ pub struct DagAddBlockPrepareRequest {
     pub save: bool,
     /// Whether the local node proposed the block.
     pub proposed: bool,
-    /// Ordered transaction payloads materialized by the retained C++ boundary.
+    /// Transaction payloads in block order.
     pub transactions: Vec<DagAddBlockTransactionPayload>,
 }
 
@@ -119,7 +119,7 @@ pub struct DagAddBlockCompletion {
 pub struct DagAddBlockCommitReport {
     /// Always true for a completed accepted cursor.
     pub accepted: bool,
-    /// Whether the C++ event adapter should emit verification.
+    /// Whether to emit the verification event.
     pub emit_verified: bool,
     /// Whether the transport adapter should gossip the block.
     pub gossip: bool,

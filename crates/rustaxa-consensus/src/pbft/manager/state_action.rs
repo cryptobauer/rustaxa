@@ -38,12 +38,7 @@ fn reject_state_action_plan(
     }
 }
 
-/// Plans one PBFT manager state action from explicit protocol facts.
-///
-/// The plan is side-effect-free. It deliberately does not validate or
-/// materialize PBFT blocks, generate votes, write storage, sleep, gossip, or
-/// execute FinalChain/EVM logic. Those remain executor responsibilities around
-/// the Rust-owned protocol branch decision.
+/// Selects the actions for the current round state without executing them.
 pub fn plan_pbft_manager_state_action(
     fact: PbftManagerStateActionFact,
 ) -> PbftManagerStateActionPlan {

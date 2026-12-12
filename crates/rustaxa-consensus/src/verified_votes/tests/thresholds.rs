@@ -1,3 +1,5 @@
+//! Checks which vote first establishes each threshold mapping.
+
 use super::*;
 
 #[test]

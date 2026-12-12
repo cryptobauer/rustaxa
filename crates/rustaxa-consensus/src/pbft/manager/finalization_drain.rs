@@ -1,22 +1,10 @@
-//! Drains Rust-owned finalization actions until an external effect is needed.
+//! Drains finalization actions until an external effect is needed.
 
 use super::*;
 
 impl PbftManagerGuard<'_> {
-    /// Drains every consecutive PBFT-manager-owned finalization action.
-    ///
-    /// This task owns PBFT-chain publication, dynamic-lambda persistence and
-    /// live publication, executed-status persistence/live publication, anchor
-    /// cache clearing, validation, and cursor reporting. It stops before DAG,
-    /// transaction, sortition, vote, FinalChain/EVM, pillar, period-advance, or
-    /// network work. Storage commits precede corresponding live-state updates,
-    /// and manager-before-chain lock order is preserved.
-    ///
-    /// Missing plans and storage/chain failures return `Err`. A missing runtime
-    /// session preserves the executor contract by returning an `ActionMismatch`
-    /// step. Deterministic storage or live-state rejections are reported to the
-    /// runtime and returned as a terminal drain outcome with a stable high-level
-    /// error label.
+    /// Runs consecutive manager actions under the lock. Stops when another service must act
+    /// or the session reaches a terminal state.
     pub fn drain_finalization_owned_actions(&mut self) -> Result<PbftFinalizationOwnedActionDrain> {
         use crate::pbft::finalization::{
             PbftFinalizationRuntimeAction, PbftFinalizationRuntimeActionResult,

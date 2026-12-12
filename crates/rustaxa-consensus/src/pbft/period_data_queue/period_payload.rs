@@ -2,13 +2,7 @@
 
 use super::*;
 
-/// Encoded queue-push input accepted from the temporary CXX sync executor.
-///
-/// Rust derives every deterministic block, DAG, transaction, pillar, and
-/// presence fact from `period_data_rlp` before queue mutation. Previous and
-/// current certificate votes remain explicit because the optimized legacy
-/// period-data encoding does not retain vote weights and the current-block
-/// certificate is not part of `PeriodData`.
+/// The queue derives block, DAG and transaction identities from the supplied period bytes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EncodedPeriodDataQueuePushRequest {
     pub period_data_rlp: Vec<u8>,

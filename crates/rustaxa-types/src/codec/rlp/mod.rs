@@ -1,3 +1,6 @@
+//! RLP encodings for blocks, periods and persisted state. Framing checks
+//! validate one level at a time. Field decoders validate nested values.
+
 pub mod concrete_lifecycle;
 pub mod dag;
 pub mod final_chain;

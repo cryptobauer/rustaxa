@@ -1,3 +1,6 @@
+//! Reconstructs canonical trie encodings from physical nodes. Cached siblings can
+//! reduce work, but the requested key still needs a proof in the current view.
+
 use super::super::witness_rlp;
 use super::*;
 

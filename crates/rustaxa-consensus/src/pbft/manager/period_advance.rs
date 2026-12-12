@@ -2,23 +2,22 @@
 
 use super::*;
 
-/// Ordered effects for `PbftManager::advancePeriod`.
+/// Effects to apply in order when advancing the period.
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
 pub enum PbftManagerAdvancePeriodAction {
     /// Apply the delayed executed-block reset after waiting for finalization.
     ApplyExecutedBlockReset,
-    /// Reset current-round timer in the compatibility shell.
+    /// Reset the current round timer.
     ResetCurrentRoundTimer,
     /// Reset reward-vote broadcast counters.
     ResetRewardVoteCounters,
-    /// Reset current-period timer in the compatibility shell.
+    /// Reset the current period timer.
     ResetPeriodTimer,
     /// Update wallet eligibility after reset/wait-for-finalization.
     UpdateWalletEligibility,
 }
 
 impl PbftManagerAdvancePeriodAction {
-    /// Stable bridge code for C++.
     pub const fn as_u8(self) -> u8 {
         match self {
             Self::ApplyExecutedBlockReset => 1,
@@ -29,7 +28,6 @@ impl PbftManagerAdvancePeriodAction {
         }
     }
 
-    /// Decodes a stable bridge code from C++.
     pub const fn from_u8(value: u8) -> Option<Self> {
         match value {
             1 => Some(Self::ApplyExecutedBlockReset),
@@ -51,51 +49,50 @@ pub struct PbftManagerAdvancePeriodFact {
     pub transition_fact: PbftManagerTransitionFact,
 }
 
-/// Rust-owned advance-period effect plan for the transitional C++ executor.
+/// Ordered effects required before publishing the new period.
 #[derive(Debug, Clone, Eq, PartialEq)]
 pub struct PbftManagerAdvancePeriodPlan {
-    /// Whether C++ may execute the ordered effects.
+    /// Only an accepted plan may run.
     pub accepted: bool,
     /// PBFT chain size that was just finalized and should be used for cleanup.
     pub finalized_chain_size: u64,
     /// PBFT period after advancement.
     pub new_period: u64,
-    /// Ordered effect script for the C++ executor.
+    /// Execute these effects in order.
     pub actions: Vec<PbftManagerAdvancePeriodAction>,
     /// Stable error code, empty on success.
     pub error_code: String,
 }
 
-/// Executor report for one Rust-planned PBFT period-advance action.
+/// Result of one period advancement action.
 #[derive(Debug, Clone, Eq, PartialEq)]
 pub struct PbftManagerAdvancePeriodActionReport {
-    /// Zero-based action position reported by the compatibility executor.
+    /// Zero-based action position.
     pub action_index: u64,
-    /// Stable action code that C++ claims to have executed.
+    /// Must match the action at the supplied index.
     pub action: u8,
-    /// Whether the compatibility executor completed the action successfully.
+    /// Whether the action succeeded.
     pub succeeded: bool,
 }
 
 /// Stable validation status for one PBFT period-advance executor report.
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
 pub enum PbftManagerAdvancePeriodActionReportStatus {
-    /// The report matches the accepted Rust plan and may advance the executor cursor.
+    /// The report matches the accepted plan and may advance the executor cursor.
     Accepted,
-    /// The report references a plan Rust already rejected.
+    /// The report references a rejected plan.
     PlanRejected,
-    /// The reported action code is not part of the Rust action enum.
+    /// The reported action code is not part of the action enum.
     UnknownAction,
     /// The reported action index is outside the planned script.
     ActionIndexOutOfRange,
     /// The reported action does not match the planned action at that index.
     ActionMismatch,
-    /// The compatibility executor reported action failure.
+    /// The action failed.
     ExecutorRejected,
 }
 
 impl PbftManagerAdvancePeriodActionReportStatus {
-    /// Stable bridge code for C++.
     pub const fn as_u8(self) -> u8 {
         match self {
             Self::Accepted => 0,
@@ -111,20 +108,14 @@ impl PbftManagerAdvancePeriodActionReportStatus {
 /// Result of validating one PBFT period-advance executor report.
 #[derive(Debug, Clone, Eq, PartialEq)]
 pub struct PbftManagerAdvancePeriodActionReportResult {
-    /// Whether the action report is accepted by the Rust-owned script cursor.
+    /// Whether the action report is accepted by the script cursor.
     pub accepted: bool,
-    /// Stable validation status for C++ logging and tests.
     pub status: PbftManagerAdvancePeriodActionReportStatus,
     /// Stable error code, empty on success.
     pub error_code: String,
 }
 
-/// Plans the ordered effects for advancing the PBFT manager period.
-///
-/// C++ remains the executor for timers, counters, wallet eligibility, and
-/// logging. Rust owns the action order and period arithmetic; after those
-/// external effects are reported, the application service atomically commits
-/// vote/proposed-block cleanup and publishes the manager period.
+/// Orders the effects that precede cleanup and publication of the new period.
 pub fn plan_pbft_manager_advance_period_after_reset(
     pbft_chain_size: u64,
     reset_executed_block_follow_up: bool,
@@ -173,24 +164,8 @@ pub(super) fn rejected_advance_period_plan(error_code: &str) -> PbftManagerAdvan
     }
 }
 
-/// Validates one compatibility-executor report against a Rust period-advance plan.
-///
-/// Inputs:
-/// - `plan`: accepted Rust-owned period-advance script.
-/// - `report`: one C++ executor action result with zero-based script position.
-///
-/// Outputs:
-/// - Accepted only when the plan is accepted, the action index is in range, the
-///   reported action matches the Rust script at that index, and the executor
-///   reports success.
-///
-/// Invariants and edge behavior:
-/// - This helper is side-effect free. It intentionally does not mutate the
-///   manager runtime period; callers must apply the final period commit only
-///   after every planned action report has been accepted.
-/// - Unknown action codes and out-of-order reports are rejected with stable
-///   labels so the C++ shell cannot silently skip or reorder non-EVM
-///   finalization cleanup effects.
+/// Checks the reported action at the supplied zero-based position. The caller must confirm
+/// all actions before publishing the new period.
 pub fn validate_pbft_manager_advance_period_action_report(
     plan: &PbftManagerAdvancePeriodPlan,
     report: PbftManagerAdvancePeriodActionReport,

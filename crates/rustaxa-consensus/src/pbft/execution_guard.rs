@@ -1,5 +1,5 @@
-//! Bounded admission for exact PBFT candidates. Production owner enrollment,
-//! full route coverage and protected finalization consumption remain separate.
+//! Checks candidate execution for an offline owner. Each admission belongs to one guard,
+//! schedule, period and signed block.
 
 use rustaxa_types::keccak256;
 use std::sync::Arc;
@@ -14,8 +14,7 @@ use crate::pbft::execution_validation::{
     PbftExecutionValidation, ValidatedPbftExecution,
 };
 
-/// Trusted owner leaf. Implementations must acquire exact inputs and authenticate
-/// all context facts from one owner epoch. Caller facts alone are insufficient.
+/// Authenticate the request and its inputs against one generation of owner state.
 pub trait PbftExecutionContextSource {
     fn acquire_pbft_execution_request(
         &self,
@@ -27,7 +26,7 @@ pub trait PbftExecutionContextSource {
         ))
     }
 
-    /// Rechecks all context bindings after the detached execution call.
+    /// Return the reason if the request no longer matches the current execution context.
     fn recheck_pbft_execution_context(
         &self,
         _request: &PbftExecutionRequest,
@@ -52,7 +51,7 @@ pub enum PbftExecutionRefusal {
     Unavailable(PbftExecutionUnavailable),
 }
 
-/// No public constructor or public variant can grant historical bypass.
+/// Only the issuing guard can confirm this admission before a vote.
 #[derive(Clone, Debug)]
 pub struct PbftExecutionAdmission {
     issuer: Arc<()>,
@@ -69,7 +68,7 @@ enum AdmissionKind {
 }
 
 impl PbftExecutionAdmission {
-    /// Retains the exact snapshot through the vote and certificate stages.
+    /// Historical admissions have no execution request.
     pub fn request(&self) -> Option<&Arc<PbftExecutionRequest>> {
         match &self.inner {
             AdmissionKind::Historical => None,
@@ -78,8 +77,7 @@ impl PbftExecutionAdmission {
     }
 }
 
-/// Immutable schedule authority for a bounded owner composition.
-/// This type does not enroll an application store or activate a network.
+/// The same owner must supply the execution inputs and validate the request.
 pub trait PbftExecutionOwner: PbftExecutionContextSource + ConsensusExecutionPort {}
 impl<T: PbftExecutionContextSource + ConsensusExecutionPort> PbftExecutionOwner for T {}
 
@@ -109,6 +107,9 @@ impl PbftExecutionGuard {
         self.schedule.requires_validation(period)
     }
 
+    /// Before activation the schedule permits historical admission. From activation
+    /// onward, check the execution context before and after validation. Invalid execution
+    /// and unavailable inputs are refusals. Mismatched requests or reports are errors.
     pub fn require(
         &self,
         period: FinalChainBlockNumber,
@@ -183,8 +184,7 @@ impl PbftExecutionGuard {
         Ok(Ok(admission(AdmissionKind::Validated(validated))))
     }
 
-    /// Use immediately before a guarded effect. This is a context check, not an
-    /// owner reservation across separately mutable state owners.
+    /// Check immediately before voting. A successful check does not reserve owner state.
     pub fn check_vote(
         &self,
         admission: &PbftExecutionAdmission,

@@ -33,9 +33,7 @@ pub enum PillarCurrentAnchorDecisionRequest {
     },
 }
 
-/// Stable result status for a current pillar anchor decision.
-///
-/// Numeric values are part of the CXX bridge contract and must remain stable.
+/// The decision status identifies the current anchor check that failed.
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
 pub enum PillarCurrentAnchorDecisionStatus {
     Selected,
@@ -50,7 +48,6 @@ pub enum PillarCurrentAnchorDecisionStatus {
 }
 
 impl PillarCurrentAnchorDecisionStatus {
-    /// Returns the stable CXX status code.
     pub fn as_u8(self) -> u8 {
         match self {
             Self::Selected => 0,

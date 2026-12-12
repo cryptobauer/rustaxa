@@ -3,7 +3,7 @@
 use super::*;
 
 impl FinalChain {
-    /// Encodes the DPoS `getValidator(address)` return value using C++ ABI parity.
+    /// Encodes the ABI return value of `getValidator(address)`.
     ///
     /// The returned struct contains dynamic string fields, so the ABI payload
     /// starts with an offset word followed by the tuple head and ABI string

@@ -3,7 +3,7 @@
 use super::*;
 
 impl BoundConsensusApplication {
-    /// Executes a local Rust leaf while all actual predecessor sources stay bound.
+    /// Keep the predecessor inputs bound for the duration of the callback.
     /// The callback can prepare state but cannot publish through this capability.
     pub fn with_transition_preparation<R>(
         &self,

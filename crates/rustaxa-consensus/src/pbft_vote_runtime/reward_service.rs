@@ -131,14 +131,9 @@ impl PbftVerifiedVotesService {
         runtime.prepare_reward_votes_reset_stage(request)
     }
 
-    /// Applies and publishes one complete native reward-vote reset.
-    ///
-    /// The service holds its runtime mutex while deriving the canonical bundle,
-    /// applying the Rust-owned storage reset, and publishing the generation-
-    /// bound live cursor. Storage owns authoritative stale-row enumeration and
-    /// its atomic batch. Rejected storage statuses do not publish the cursor;
-    /// lock, storage, or post-commit invariant failures are returned as errors
-    /// and remain restart-safe because durable cursor restoration is native.
+    /// Holds the vote lock while constructing the bundle, committing the reset and
+    /// publishing its generation. A rejected write leaves the cursor unchanged. Recovery
+    /// can read the durable cursor after a publication failure.
     pub fn apply_reward_votes_reset(
         &self,
         request: RewardVoteResetApplyRequest,

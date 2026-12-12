@@ -2,24 +2,8 @@
 
 use super::*;
 
-/// Stateful PBFT block-validation session owned by Rust.
-///
-/// Purpose:
-/// - Wraps `plan_pbft_manager_block_validation` so proposal and sync callers
-///   share one Rust-owned validation cursor instead of mutating bridge facts in
-///   separate C++ loops.
-///
-/// Inputs/outputs:
-/// - Constructed from the initial compact validation fact bundle.
-/// - `next_pbft_manager_block_validation_session` returns the next requested
-///   check or terminal plan.
-/// - `report_pbft_manager_block_validation_session_check` applies the result
-///   of the requested live check and immediately returns the next plan.
-///
-/// Invariants and edge behavior:
-/// - C++ may only report a status for the check Rust most recently requested.
-/// - Reporting `NotChecked` is only accepted as a retry reset for the pending
-///   FinalChain hash check after a wait-for-finalization outcome.
+/// Proposal and sync validation accept reports only for the pending check. A caller can
+/// reset the FinalChain hash check to `NotChecked` after a wait for finalization.
 #[derive(Debug, Clone, Eq, PartialEq)]
 pub struct PbftManagerBlockValidationSession {
     /// Current accumulated validation facts.
@@ -27,15 +11,8 @@ pub struct PbftManagerBlockValidationSession {
     pub(super) pending_check: Option<PbftManagerBlockValidationNextCheck>,
 }
 
-/// Plans the next step of PBFT block validation.
-///
-/// The planner is a side-effect-free state machine: C++ supplies the latest
-/// validation fact bundle, Rust requests the next live check, and C++ reports
-/// that result back into the next call. The accepted/rejected outcome is
-/// therefore Rust-owned even while live PBFT chain, FinalChain, reward-vote,
-/// pillar, and DAG objects remain outside Rust. Extra-data presence and its
-/// pillar-hash shape are immutable inputs rejected directly after reward-vote
-/// validation, before any pillar or DAG executor check is requested.
+/// Selects the next check without changing the candidate. Checks the extra data and pillar
+/// hash after reward validation and before pillar or DAG checks.
 #[must_use]
 pub fn plan_pbft_manager_block_validation(
     fact: PbftManagerBlockValidationFact,
@@ -161,8 +138,7 @@ pub fn plan_pbft_manager_block_validation(
             }
         }
     } else if fact.pillar_block_status == PbftManagerBlockValidationFactStatus::NotChecked {
-        // Normalize not-required checks so the C++ executor does not need to
-        // report unused facts for non-pillar periods.
+        // Skip pillar checks in periods that do not require a pillar block.
     } else if fact.pillar_block_status != PbftManagerBlockValidationFactStatus::NotRequired {
         return pbft_manager_block_validation_contract_error(
             "PBFT_MANAGER_BLOCK_VALIDATION_UNEXPECTED_PILLAR_BLOCK_STATUS",
@@ -229,7 +205,7 @@ pub fn plan_pbft_manager_block_validation(
     pbft_manager_block_validation_accept()
 }
 
-/// Creates a Rust-owned PBFT block-validation session from initial facts.
+/// Creates a PBFT block-validation session from initial facts.
 #[must_use]
 pub fn create_pbft_manager_block_validation_session(
     fact: PbftManagerBlockValidationFact,
@@ -240,7 +216,7 @@ pub fn create_pbft_manager_block_validation_session(
     }
 }
 
-/// Returns the next plan for a Rust-owned PBFT block-validation session.
+/// Returns the next plan for a PBFT block-validation session.
 #[must_use]
 pub fn next_pbft_manager_block_validation_session(
     session: &mut PbftManagerBlockValidationSession,

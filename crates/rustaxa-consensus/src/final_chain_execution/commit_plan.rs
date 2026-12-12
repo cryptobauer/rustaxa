@@ -4,10 +4,8 @@ use super::*;
 
 /// Non-mutating Rust plan for one concrete-EVM FinalChain commit.
 ///
-/// Rust derives header and storage-publication facts from typed EVM and rewards
-/// reports without touching `StateAPI`, `state_db/`, or FinalChain storage. The
-/// exact prior, post-transaction, and post-rewards roots remain attached until
-/// the concrete committed descriptor is validated.
+/// The plan retains the prior, post-transaction and post-rewards roots
+/// until the session validates the committed descriptor.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FinalChainExternalEvmCommitPlan {
     pub request_id: [u8; 32],
@@ -41,9 +39,7 @@ pub struct FinalChainExternalEvmCommitPlan {
 /// plan without mutating FinalChain storage.
 ///
 /// The returned plan contains exact lifecycle roots, header roots, blooms,
-/// receipt payloads, gas, and execution counters for the later Rust-owned
-/// publication batch. The function intentionally does not call `StateAPI`,
-/// write storage, or mark the session complete.
+/// receipt bytes, gas and counters. Planning leaves both stores unchanged.
 pub fn final_chain_execution_session_plan_external_evm_commit(
     session: &mut FinalChainExecutionSession,
     rewards_report: FinalChainEvmRewardsReport,

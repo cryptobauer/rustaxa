@@ -229,11 +229,8 @@ impl TryFrom<&[u8]> for FinalChainTransactionValue {
 
 /// Zero-based position of a transaction in one finalized FinalChain block.
 ///
-/// The domain is exactly `u32`, matching durable transaction-location and
-/// receipt schemas. Construction from wider collection or FFI indices is
-/// checked so no position can be silently truncated. The type intentionally
-/// exposes no arithmetic or dereference operations; callers must name a
-/// checked conversion at boundaries.
+/// Transaction locations and receipts use `u32`. Conversions from wider
+/// indexes reject positions that would be truncated.
 #[repr(transparent)]
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct FinalChainTransactionPosition(u32);
@@ -297,11 +294,8 @@ pub struct FinalChainCallRequest {
     pub input: Vec<u8>,
 }
 
-/// Result of a Rust-backed transient FinalChain call.
-///
-/// EVM-style failures are represented as error strings in the result to match
-/// the C++ `state_api::ExecutionResult` contract. Infrastructure failures still
-/// use `anyhow::Result` at the API boundary.
+/// Transient call result. Execution and account errors appear in separate
+/// fields. The call returns infrastructure failures as errors.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct FinalChainCallOutcome {
     /// Returned call data bytes.

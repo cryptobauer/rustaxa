@@ -1,3 +1,5 @@
+//! Checks that only successful submissions enter the shared duplicate cache.
+
 use super::*;
 
 #[test]

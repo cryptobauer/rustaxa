@@ -1,3 +1,5 @@
+//! Checks pillar storage and the ordering of validator count changes.
+
 use super::*;
 use rustaxa_storage::{Config, Storage};
 use std::path::PathBuf;

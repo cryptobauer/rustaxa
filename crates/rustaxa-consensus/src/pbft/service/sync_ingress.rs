@@ -17,7 +17,6 @@ pub enum PbftSyncIngressAction {
 }
 
 impl PbftSyncIngressAction {
-    /// Returns the stable CXX action code.
     pub const fn as_u8(self) -> u8 {
         self as u8
     }

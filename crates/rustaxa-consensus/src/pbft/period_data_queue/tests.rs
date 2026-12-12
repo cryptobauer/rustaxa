@@ -1,4 +1,4 @@
-//! Shared PBFT test setup and behavior checks.
+//! Signed block and vote fixtures for period queue and sync packet tests.
 
 mod period_payload;
 mod queue;

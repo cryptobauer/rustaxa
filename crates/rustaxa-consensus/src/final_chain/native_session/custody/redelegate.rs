@@ -1,46 +1,15 @@
-//! Authenticated staged retained-validator redelegation for complete, consistent snapshots.
+//! Authenticate the stored delegation and reward records before applying a redelegation.
 //!
-//! Every invocation uses a fresh raw trace. Normal failures authenticate their
-//! cold Go read prefix before returning. Success requires post-fix distinct
-//! validators, active Magnolia/Ficus and positive principal. Existing profiles
-//! require zero reward pools and indices; the finite P2 partial below admits a
-//! positive source pool with an untouched genesis graph. Historical H1 uses the
-//! same finite graph only through an explicit simulation constructor. Before Aspen part two, zero amount requires both caller pairs
-//! to be positive and present; it still advances reward cursors and emits writes.
-//! Partial transfers admit existing or new destination pairs; full
-//! caller-source removal admits an existing positive destination pair, or a new
-//! pair when the caller has one source membership, or source first followed by
-//! one distinct positive retained membership. Source-last admits the measured
-//! bounded current-source node or the exact block-one genesis node topology.
-//! New-pair insertion uses the
-//! intermediate membership after swap removal. It normally requires both
-//! current reward nodes absent; the exact source-current alias below is the
-//! separately bounded additional node topology for full/new transfers. Both
-//! validator stakes remain positive. A source-current full/new variant additionally
-//! requires the shared exact count2/current cursor/head/zero-reward predicate; the
-//! destination current node stays absent. Full/existing with a source current
-//! node requires the companion exact two-pair [source,destination] predicate:
-//! both current nodes count2, heads/cursors current and zero mirrors/pools.
-//! A separate exact count3 predicate admits two validators with one common owner,
-//! two positive delegators and both cursors current. It additionally authenticates
-//! owner pairs and identities, complete caller/owner/validator membership ordering,
-//! and deleted genesis nodes. It does not extend count2 eligibility or claim
-//! physical enumeration of unrelated orphan nodes.
-//! A separate exact count4 route admits the measured repeated owner partial
-//! topology, with the same explicit retained-owner physical proof. It does not
-//! widen count2/count3 eligibility or accept general higher counts.
-//! Only source is restored; destination write_cursor retains its loaded increment.
-//! Other full/existing current-source shapes are unsupported. Head, cursor,
-//! current nodes and complete
-//! membership ordering bind the semantic kernel to physical rows. The kernel
-//! runs on a clone without account access for zero-reward routes. A separate
-//! finite P2 or historical H1 partial profile authenticates a positive source pool and complete
-//! retained-owner genesis graph, then uses lazy current account authority.
-//! Source serialization precedes
-//! destination serialization; only full success advances the session.
-//! Reader/integrity failures abort through the enclosing session. Unsupported
-//! success branches return an explicit scope error. Go block-cache/read-count
-//! parity and historical same-validator success are excluded.
+//! Admission checks gas, call depth and value before decoding the arguments.
+//! Invocation checks the source and destination against the raw storage trace.
+//! A full transfer can remove a membership. In that case, insertion must use
+//! the membership order after removal. Serialize the source before the destination.
+//!
+//! The accepted cases depend on the reward nodes, delegator order and fork rules.
+//! See `current` for an existing source node, `source_last` for the block-one
+//! membership case and `rewarded` for partial transfers with source rewards.
+//! A supported zero-reward case does not imply support for the same transfer
+//! with rewards. Unsupported cases fail before the session accepts the changes.
 
 use super::*;
 
@@ -50,9 +19,8 @@ mod rewarded;
 mod source_last;
 
 impl FinalChainNativeSession<'_> {
-    /// Quotes a recognized redelegation selector before Go-compatible ABI unpack.
-    /// Funding, historical depth and nonpayability precede argument errors. This
-    /// method performs no storage reads; invocation authenticates business facts.
+    /// Quote gas without reading storage. The prepared call records any
+    /// admission or decoding failure for invocation.
     pub(in crate::final_chain::native_session) fn prepare_redelegate(
         &mut self,
         request: &FinalChainNativeRequest,

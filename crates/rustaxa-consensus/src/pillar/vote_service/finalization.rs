@@ -46,26 +46,9 @@ pub struct PillarBlockFinalizationAcknowledgeResult {
 }
 
 impl PillarChainState {
-    /// Prepares one pillar block for PBFT finalization.
-    ///
-    /// Inputs:
-    /// - `request` carries only the requested hash. Current identity, canonical
-    ///   block RLP, and latest-finalized identity come from the runtime
-    ///   snapshot.
-    ///
-    /// Outputs:
-    /// - Returns the deterministic pillar-finalization status plus selected
-    ///   vote payloads when the ready path succeeds.
-    /// - Returns a generation-bound one-time preparation token and the canonical
-    ///   pillar block payload for the PBFT primary storage stage.
-    ///
-    /// Edge behavior:
-    /// - `AlreadyFinalized` is checked before any live-vote lookup, so a
-    ///   cleaned vote state cannot force duplicate finalization into
-    ///   `MissingVotes`.
-    /// - No storage is mutated in this call.
-    /// - C++ still owns network requests, legacy `PillarVote` materialization,
-    ///   event emission, and PBFT `PeriodData` payload assembly.
+    /// Checks for prior finalization before looking up votes because cleanup may already
+    /// have removed them. A ready result contains the selected votes, block bytes and a
+    /// single-use token for the current generation. Preparation does not write storage.
     pub(super) fn pbft_service_pillar_prepare_finalized_block_for_pbft(
         &mut self,
         request: PillarBlockFinalizationRequest,
@@ -179,17 +162,8 @@ impl PillarChainState {
         })
     }
 
-    /// Acknowledges one prepared pillar-block finalization.
-    ///
-    /// Inputs:
-    /// - `request` binds a one-time preparation token to the generation observed
-    ///   during prepare.
-    /// - Snapshot generation and token must match to be eligible for acknowledgement.
-    ///
-    /// Outputs:
-    /// - Mirrors the latest finalized pillar identity into the runtime snapshot.
-    /// - Cleans matching in-memory vote state.
-    /// - Returns whether compatibility event emission should run.
+    /// Requires a matching token and generation. Success updates the finalized anchor,
+    /// cleans up votes and indicates whether to emit an event.
     pub(super) fn pbft_service_pillar_ack_finalize_block_for_pbft(
         &mut self,
         request: PillarBlockFinalizationAcknowledgeRequest,
@@ -285,6 +259,8 @@ impl PillarChainState {
 }
 
 impl PillarChainService {
+    /// When preparation succeeds, include the returned block in the primary batch.
+    /// Acknowledge its token only after that batch commits.
     pub fn pbft_service_pillar_prepare_finalized_block_for_pbft(
         &self,
         request: PillarBlockFinalizationRequest,
@@ -293,6 +269,8 @@ impl PillarChainService {
             .pbft_service_pillar_prepare_finalized_block_for_pbft(request)
     }
 
+    /// Checks the committed block and consumes the preparation token before removing
+    /// votes. A token cannot acknowledge a second finalization.
     pub fn pbft_service_pillar_ack_finalize_block_for_pbft(
         &self,
         request: PillarBlockFinalizationAcknowledgeRequest,

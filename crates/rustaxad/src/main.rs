@@ -1,4 +1,8 @@
-//! Cargo entry point for the Rustaxa validator.
+//! Validator process and service lifecycle.
+//!
+//! Bind wallet keys to the selected identities before opening the application.
+//! Start listeners against the restored application and forward commit events
+//! to the public services. The supervisor coordinates worker shutdown.
 
 mod arguments;
 mod logging;

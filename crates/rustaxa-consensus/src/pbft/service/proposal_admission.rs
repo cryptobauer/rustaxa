@@ -110,11 +110,7 @@ pub(crate) fn proposed_block_validation_candidate(
     })
 }
 
-/// External policy required to admit one proposed PBFT block.
-///
-/// The native PBFT root owns proposal lookup, canonical block decoding,
-/// dependency validation, and valid-cache mutation. C++ supplies only the
-/// period policy that still belongs to the genesis configuration boundary.
+/// Period policy for validating the signed proposal before caching its validity.
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
 pub struct PbftProposedBlockAdmissionRequest {
     /// Proposed-block index period and expected canonical block period.
@@ -143,7 +139,6 @@ pub enum PbftProposedBlockAdmissionStatus {
 }
 
 impl PbftProposedBlockAdmissionStatus {
-    /// Returns the stable bridge representation of this terminal status.
     pub const fn as_u8(self) -> u8 {
         match self {
             Self::Missing => 0,
@@ -154,18 +149,14 @@ impl PbftProposedBlockAdmissionStatus {
     }
 }
 
-/// Terminal native proposed-block admission result.
-///
-/// Accepted results preserve the canonical signed block bytes for the retained
-/// C++ vote/executor materialization boundary. Missing and rejected results
-/// carry no payload. Decode, storage, and lock failures are returned as errors.
+/// Only accepted proposals retain the signed block bytes. Decode, storage and lock failures
+/// propagate separately.
 #[derive(Debug, Clone, Eq, PartialEq)]
 pub struct PbftProposedBlockAdmissionResult {
     /// Terminal admission classification.
     pub status: PbftProposedBlockAdmissionStatus,
     /// Canonical signed block RLP, present only for accepted results.
     pub block_rlp: Vec<u8>,
-    /// Stable diagnostic code for logs and bridge consumers.
     pub error_code: &'static str,
 }
 

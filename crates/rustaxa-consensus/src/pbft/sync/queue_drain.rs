@@ -1,10 +1,6 @@
 //! Plans sync queue effects and checks reports for the active cursor.
 
-/// Rust-owned action for draining the PBFT sync queue.
-///
-/// The planner is side-effect-free. Its native service owner consumes queue
-/// cleanup internally, while C++ executes only remaining `PeriodData`, network,
-/// and PBFT-chain effects.
+/// The service handles stale queue cleanup before returning the next action to the caller.
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
 pub enum PbftSyncQueueDrainAction {
     /// Remove stale queue entries before the drain loop starts.
@@ -17,12 +13,11 @@ pub enum PbftSyncQueueDrainAction {
     UpdateSyncState,
     /// No more drain work should run.
     Stop,
-    /// C++ called the session API out of order or supplied an invalid report.
+    /// Out-of-order call or invalid report.
     ContractError,
 }
 
 impl PbftSyncQueueDrainAction {
-    /// Stable bridge code for queue-drain actions.
     pub const fn as_u8(self) -> u8 {
         match self {
             Self::CleanOldData => 0,
@@ -34,7 +29,6 @@ impl PbftSyncQueueDrainAction {
         }
     }
 
-    /// Decodes a stable bridge action code.
     pub const fn from_u8(value: u8) -> Self {
         match value {
             0 => Self::CleanOldData,
@@ -56,14 +50,13 @@ pub enum PbftSyncQueueDrainStatus {
     Complete,
     /// The accepted-period push failed and the drain loop must stop.
     PushFailed,
-    /// A C++ executor operation failed unexpectedly.
+    /// A queue operation failed unexpectedly.
     ExecutorFailed,
-    /// C++ called the session API out of order or supplied an invalid report.
+    /// Out-of-order call or invalid report.
     InvalidReport,
 }
 
 impl PbftSyncQueueDrainStatus {
-    /// Stable bridge code for queue-drain status.
     pub const fn as_u8(self) -> u8 {
         match self {
             Self::Active => 0,
@@ -75,25 +68,22 @@ impl PbftSyncQueueDrainStatus {
     }
 }
 
-/// One Rust-planned queue-drain step for the C++ executor.
+/// A queue operation or a terminal decision.
 #[derive(Debug, Clone, Eq, PartialEq)]
 pub struct PbftSyncQueueDrainStep {
-    /// Action C++ should execute.
     pub action: PbftSyncQueueDrainAction,
     /// Session status associated with this step.
     pub status: PbftSyncQueueDrainStatus,
     /// Current PBFT period to use when `action == CleanOldData`.
     pub clean_before_period: u64,
-    /// Whether C++ should continue the drain loop after this step is handled.
+    /// Whether to continue after this action.
     pub can_continue: bool,
-    /// Stable diagnostic code for bridge/log consumers.
     pub error_code: &'static str,
 }
 
-/// C++ executor report for one queue-drain action.
+/// Report for the pending queue operation.
 #[derive(Debug, Clone, Eq, PartialEq)]
 pub struct PbftSyncQueueDrainReport {
-    /// Action C++ attempted to execute.
     pub action: PbftSyncQueueDrainAction,
     /// Whether the requested executor operation completed.
     pub success: bool,
@@ -104,11 +94,10 @@ pub struct PbftSyncQueueDrainReport {
 /// Rust validation result for one queue-drain executor report.
 #[derive(Debug, Clone, Eq, PartialEq)]
 pub struct PbftSyncQueueDrainReportResult {
-    /// Report status selected by Rust.
+    /// Report status.
     pub status: PbftSyncQueueDrainStatus,
-    /// Whether C++ may ask Rust for the next queue-drain step.
+    /// Whether the session can return another action.
     pub can_continue: bool,
-    /// Stable diagnostic code for bridge/log consumers.
     pub error_code: &'static str,
 }
 
@@ -122,23 +111,8 @@ enum PbftSyncQueueDrainState {
     Complete,
 }
 
-/// Rust-owned PBFT sync queue-drain session.
-///
-/// Purpose:
-/// - Owns the outer `pushSyncedPbftBlocksIntoChain` loop decisions: cleanup,
-///   pop/process, accepted-period push, sync-state update, retry/continue, and
-///   stop.
-///
-/// Inputs/outputs:
-/// - `next` receives the current compatibility queue size and PBFT period from
-///   C++ and returns one executor action.
-/// - `report` accepts the result of exactly the action Rust last requested.
-///
-/// Invariants and edge behavior:
-/// - C++ may not request a second action before reporting the previous one.
-/// - `PushAccepted` is only planned after a `PopAndProcess` report accepted a
-///   candidate.
-/// - Push failure is a deliberate stop, matching the legacy break behavior.
+/// Report each requested action before asking for another. Only an accepted period can
+/// proceed to `PushAccepted`. A failed push ends the session.
 #[derive(Debug, Clone, Eq, PartialEq)]
 pub struct PbftSyncQueueDrainSession {
     state: PbftSyncQueueDrainState,
@@ -180,16 +154,16 @@ fn queue_drain_report_result(
     }
 }
 
-/// Creates a Rust-owned PBFT sync queue-drain session.
+/// Creates a PBFT sync queue-drain session.
 #[must_use]
 pub fn create_pbft_sync_queue_drain_session() -> PbftSyncQueueDrainSession {
     PbftSyncQueueDrainSession::default()
 }
 
-/// Returns the next Rust-owned PBFT sync queue-drain step.
+/// Returns the next PBFT sync queue-drain step.
 ///
 /// The native service supplies its owned queue size and current period. The
-/// planner uses those facts to decide whether another pop is required or the
+/// Planner uses those facts to decide whether another pop is required or the
 /// drain is complete.
 #[must_use]
 pub fn next_pbft_sync_queue_drain_step(
@@ -270,7 +244,7 @@ pub fn next_pbft_sync_queue_drain_step(
     }
 }
 
-/// Reports one C++ executor result back to the Rust queue-drain session.
+/// Reports the result of the pending queue action.
 #[must_use]
 pub fn report_pbft_sync_queue_drain_step(
     session: &mut PbftSyncQueueDrainSession,

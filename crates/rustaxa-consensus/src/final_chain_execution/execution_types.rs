@@ -4,11 +4,8 @@ use super::*;
 
 /// Complete FinalChain execution request owned by a runtime session.
 ///
-/// The payload preserves the existing bridge facts: signed PBFT block RLP,
-/// finalized transactions, finalized DAG blocks, reward-rate context, and
-/// certificate-vote facts. The runtime classifies the transaction set before
-/// committing so native Rust execution and arbitrary EVM execution remain
-/// separate boundaries.
+/// The execution mode selects the commit path. The transaction list alone
+/// cannot select native execution.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FinalChainExecutionRequest {
     pub pbft_block_rlp: Vec<u8>,
@@ -22,13 +19,9 @@ pub struct FinalChainExecutionRequest {
 
 /// One transaction in the ordered block execution stream.
 ///
-/// When any arbitrary EVM transaction is present, the runtime exposes every
-/// bridge-provided finalized transaction in block order, including native value
-/// transfers and Rust-native contract actions. The executor must return
-/// matching positions and hashes for the full ordered request; mismatches are
-/// treated as report forgery or stale work. System transactions are generated
-/// by Rust from bridge-contract state facts and appended before the external
-/// EVM request is emitted.
+/// System transactions follow all regular transactions. The executor must
+/// return matching positions and hashes for the entire sequence, including
+/// native transfers and native contract calls.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FinalChainEvmTransactionInput {
     pub position: FinalChainTransactionPosition,
@@ -54,7 +47,7 @@ pub struct FinalChainEvmTransactionInput {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FinalChainEvmExecutionRequest {
     pub request_id: [u8; 32],
-    /// Opaque process-local identity of the StateAPI transition instance.
+    /// Process-local identity of the executor instance.
     pub state_api_epoch: u64,
     pub period: FinalChainBlockNumber,
     /// Exact concrete descriptor from which this transition must start.
@@ -62,7 +55,7 @@ pub struct FinalChainEvmExecutionRequest {
     /// It is bound into `request_id`; a plan prepared against another root is
     /// a different operation even when the PBFT block and transactions match.
     pub prior_state: FinalChainExternalEvmCommittedStateDescriptor,
-    /// Exact StateAPI marker that must be durably staged before `BeginBlock`.
+    /// Marker the executor must persist before block execution.
     pub concrete_marker_rlp: Vec<u8>,
     /// Rust-owned plan identity echoed by every later concrete leaf.
     pub concrete_plan_hash: [u8; 32],
@@ -77,9 +70,6 @@ pub struct FinalChainEvmExecutionRequest {
 }
 
 /// One log topic emitted by an external EVM transaction result.
-///
-/// The wrapper keeps CXX bridge payloads plain while preserving the exact
-/// 32-byte topic shape used by the legacy receipt/log bloom path.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FinalChainEvmLogTopic {
     pub topic: [u8; 32],
@@ -87,8 +77,7 @@ pub struct FinalChainEvmLogTopic {
 
 /// One structured log emitted by an external EVM transaction result.
 ///
-/// Structured logs travel with receipt RLP so Rust can validate and eventually
-/// publish receipt/log-bloom state without reparsing legacy C++ objects.
+/// The session uses these logs to check receipts and construct the bloom.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FinalChainEvmLog {
     pub address: [u8; 20],
@@ -114,7 +103,7 @@ pub struct FinalChainEvmTransactionResult {
     pub new_contract_address: Option<[u8; 20]>,
     /// Exact EVM return bytes (`ExecutionResult::CodeRetval`) reported by the
     /// concrete executor. These bytes are not part of the receipt, so they must
-    /// remain explicit to bind the host report to StateAPI's durable projection.
+    /// remain explicit to bind the host report to the durable projection.
     pub output: Vec<u8>,
     pub code_error: String,
     pub consensus_error: String,
@@ -163,9 +152,8 @@ pub struct FinalChainExecutionStep {
 
 /// Result of committing a FinalChain execution session.
 ///
-/// Native commits return the canonical block header RLP and receipt RLPs needed
-/// by the C++ shim to keep its public `FinalizationResult` API stable. Rejected
-/// commits leave storage unchanged and carry an explicit error code.
+/// Successful native commits return the block header and receipts as RLP.
+/// Rejected commits carry an error code.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FinalChainExecutionCommitReport {
     pub status: u8,

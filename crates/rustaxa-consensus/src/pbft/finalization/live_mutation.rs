@@ -9,7 +9,7 @@ pub enum PbftFinalizationLiveMutationStatus {
     Accepted,
     /// The finalization plan is not an accepted executable plan.
     PlanNotAccepted,
-    /// The reported action is not part of the Rust-planned runtime script.
+    /// The pending plan does not include this action.
     ActionNotPlanned,
     /// The reported action is not one of the live mutations validated here.
     ActionNotLiveMutation,
@@ -27,7 +27,7 @@ pub enum PbftFinalizationLiveMutationStatus {
     PbftChainHeadMismatch,
     /// PBFT chain non-null anchor after mutation does not match the finalized anchor.
     PbftChainAnchorMismatch,
-    /// Reward-vote live metadata does not match the Rust-planned reset facts.
+    /// The reported reward votes differ from the reset plan.
     RewardVotesMetadataMismatch,
     /// Stale extra reward votes were not cleared after the reset metadata commit.
     RewardVotesResetProvenanceMismatch,
@@ -43,24 +43,23 @@ pub enum PbftFinalizationLiveMutationStatus {
     PillarProcessedPeriodMismatch,
     /// Pillar post-processing used an invalid FinalChain request period.
     PillarRequestPeriodInvalid,
-    /// Rust-owned anchor DAG-order cache metadata was not empty after cleanup.
+    /// Anchor DAG-order cache metadata was not empty after cleanup.
     AnchorDagCacheNotCleared,
     /// FinalChain dispatch report did not confirm the executor boundary was invoked.
     FinalChainDispatchMissing,
-    /// FinalChain dispatch used a blocks-per-year value different from the Rust intent.
+    /// FinalChain dispatch used a blocks-per-year value different from the intent.
     FinalChainBlocksPerYearMismatch,
     /// FinalChain height observed after dispatch did not reach the finalized period.
     FinalChainLastBlockMismatch,
-    /// Dynamic-lambda live round counter did not match the Rust intent.
+    /// Dynamic-lambda live round counter did not match the intent.
     DynamicLambdaRoundsCountMismatch,
-    /// Dynamic-lambda live value did not match the Rust intent.
+    /// Dynamic-lambda live value did not match the intent.
     DynamicLambdaValueMismatch,
     /// The report carried an unknown action code.
     UnknownAction,
 }
 
 impl PbftFinalizationLiveMutationStatus {
-    /// Stable bridge code for C++.
     pub const fn as_u8(self) -> u8 {
         match self {
             Self::Accepted => 0,
@@ -93,11 +92,8 @@ impl PbftFinalizationLiveMutationStatus {
     }
 }
 
-/// C++ executor report for PBFT finalization live mutations.
-///
-/// Inputs are post-action facts gathered from Rust-backed subsystem shims. Rust
-/// validates that the observed mutation matches the accepted finalization plan
-/// before the PBFT runtime cursor is advanced.
+/// Evidence from a completed action. The manager checks it against the accepted plan before
+/// it advances the cursor.
 #[derive(Debug, Clone, Eq, PartialEq)]
 pub struct PbftFinalizationLiveMutationReport {
     /// Runtime action being reported.
@@ -108,23 +104,23 @@ pub struct PbftFinalizationLiveMutationReport {
     pub pbft_block_hash: H256,
     /// DAG anchor hash used for this finalization.
     pub anchor_hash: H256,
-    /// Number of unique DAG blocks finalized by the Rust-backed DAG runtime.
+    /// Number of unique DAG blocks finalized by the DAG runtime.
     pub dag_finalized_count: u64,
-    /// Number of transactions accepted by the Rust-backed finalized-status update.
+    /// Number of transactions accepted by the finalized-status update.
     pub finalized_transaction_count: u64,
-    /// PBFT chain size after the Rust-backed PBFT-chain mutation.
+    /// PBFT chain size after the PBFT-chain mutation.
     pub pbft_chain_size: u64,
-    /// PBFT chain head hash after the Rust-backed PBFT-chain mutation.
+    /// PBFT chain head hash after the PBFT-chain mutation.
     pub pbft_chain_head_hash: H256,
-    /// PBFT chain last non-null anchor after the Rust-backed PBFT-chain mutation.
+    /// PBFT chain last non-null anchor after the PBFT-chain mutation.
     pub pbft_chain_last_anchor_hash: H256,
-    /// Reward-vote period after the Rust-validated live metadata reset.
+    /// Reward-vote period after the verified live metadata reset.
     pub reward_votes_period: u64,
-    /// Reward-vote round after the Rust-validated live metadata reset.
+    /// Reward-vote round after the verified live metadata reset.
     pub reward_votes_round: u64,
-    /// Reward-vote block hash after the Rust-validated live metadata reset.
+    /// Reward-vote block hash after the verified live metadata reset.
     pub reward_votes_block_hash: H256,
-    /// Whether Rust storage authenticated the relayed reward-reset generation.
+    /// Whether storage authenticated the relayed reward-reset generation.
     pub reward_votes_reset_provenance_valid: bool,
     /// Whether the committed sortition update emitted a persisted parameter change.
     pub sortition_changed: bool,
@@ -150,9 +146,9 @@ pub struct PbftFinalizationLiveMutationReport {
     pub pillar_processed_period: u64,
     /// FinalChain request period used as pillar block input.
     pub pillar_request_period: u64,
-    /// Number of Rust-tracked anchor DAG-order cache entries after cleanup.
+    /// Number of anchor DAG-order cache entries after cleanup.
     pub anchor_dag_cache_count: u64,
-    /// Whether C++ dispatched the accepted period to FinalChain/EVM execution.
+    /// Whether the caller sent the accepted period to FinalChain.
     pub final_chain_dispatched: bool,
     /// Blocks-per-year value passed across the FinalChain/EVM executor boundary.
     pub final_chain_blocks_per_year: u32,
@@ -166,7 +162,6 @@ pub struct PbftFinalizationLiveMutationReport {
 pub struct PbftFinalizationLiveMutationValidation {
     /// Whether the report is accepted and the runtime cursor may advance.
     pub accepted: bool,
-    /// Stable status code for bridge reporting.
     pub status: PbftFinalizationLiveMutationStatus,
     /// Action that was validated.
     pub action: PbftFinalizationRuntimeAction,
@@ -174,12 +169,8 @@ pub struct PbftFinalizationLiveMutationValidation {
     pub error_code: String,
 }
 
-/// Validates a Rust-backed live-mutation report before the PBFT runtime cursor advances.
-///
-/// The report must match an accepted finalization plan and one of the live
-/// mutation actions still executed through subsystem shims. This gives Rust
-/// ownership of the action proof while C++ remains the temporary object
-/// materializer and lock owner.
+/// Checks the reported mutation against the accepted finalization plan before the cursor
+/// advances.
 pub fn validate_pbft_finalization_live_mutation_report(
     plan: &PbftFinalizationPlan,
     report: PbftFinalizationLiveMutationReport,

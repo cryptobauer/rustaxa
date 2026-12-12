@@ -21,7 +21,7 @@ use thiserror::Error;
 /// Process-local counter used to assign each arena a distinct id.
 static ARENA_COUNTER: AtomicUsize = AtomicUsize::new(0);
 
-/// Maximum number of slots a reservation attempt probes before reporting full.
+/// Maximum probes per reservation. The scan can miss a free slot.
 const RESERVER_ATTEMPTS: u8 = 16;
 
 /// Fixed-slot arena.
@@ -76,7 +76,7 @@ impl<T> Arena<T> {
     ///
     /// A reservation is producer-owned and is not visible to consumers until it
     /// is passed to [`Arena::insert`]. Returns [`TryReserveError::AttemptsExceeded`]
-    /// when the bounded forward scan does not find a free slot.
+    /// when no probe succeeds, even if other slots are free.
     pub fn try_reserve(&self) -> Result<SlotReservationGuard<'_>, TryReserveError> {
         for _ in 0..RESERVER_ATTEMPTS {
             let next_free = self.cursor.next.fetch_add(1, Ordering::AcqRel) & self.cursor.bitmask;
@@ -194,8 +194,9 @@ impl<T> Arena<T> {
 
     /// Returns the value identified by `id`, if it is still present.
     ///
-    /// The arena id and slot generation must match, so stale slot ids do not
-    /// resolve to newer values that reused the same slot.
+    /// A read guard holds the slot lock. Concurrent borrows and nonblocking
+    /// removals return [`BorrowError::Busy`]. The generation is checked
+    /// again after locking because another thread can reuse the slot.
     pub fn borrow(&self, id: SlotId) -> Result<SlotReadGuard<'_, T>, BorrowError> {
         let slot = self.occupied_slot(id)?;
         let data = match self.data[id.index].try_lock() {
@@ -334,7 +335,8 @@ impl<T> Deref for SlotReadGuard<'_, T> {
 ///
 /// A reservation is created by [`Arena::try_reserve`] after the slot has moved
 /// from free to reserved. Passing it to [`Arena::insert`] publishes the value
-/// and returns a shareable [`SlotId`].
+/// and returns a shareable [`SlotId`]. Dropping an unused reservation frees
+/// its slot without publishing a value.
 pub struct SlotReservationGuard<'a> {
     /// Slot to free if insertion does not use this reservation.
     slot: Option<&'a SlotMeta>,

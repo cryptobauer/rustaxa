@@ -1,3 +1,5 @@
+//! Shares canonical pillar blocks, write plans and action reports across finalization tests.
+
 use super::*;
 use rustaxa_storage::{Config, Storage};
 use std::path::PathBuf;

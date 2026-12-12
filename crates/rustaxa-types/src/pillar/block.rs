@@ -58,13 +58,8 @@ impl ValidatorVoteCountChange {
     }
 }
 
-/// Deterministic pillar block payload used by pillar-chain and bridge logic.
-///
-/// This type models the byte-stable fields from C++ `PillarBlock` without
-/// owning manager/network/storage behavior. Its compatibility methods preserve
-/// the existing RLP, Solidity payload, and hash contracts: the block hash is
-/// Keccak256 over `encode_solidity()`, and vote-count deltas are emitted in
-/// caller-owned order.
+/// Pillar block fields in caller-supplied order. Both encodings preserve
+/// the order of vote count changes, which affects the block hash.
 #[derive(Debug, Clone, Eq, PartialEq)]
 pub struct PillarBlock {
     /// PBFT period this pillar block summarizes.
@@ -103,9 +98,7 @@ impl PillarBlock {
 
     /// Decodes the canonical six-field `PillarBlock` RLP.
     ///
-    /// Invalid field counts and out-of-range signed deltas are reported as
-    /// errors instead of being coerced, keeping malformed storage/network bytes
-    /// visible to future Rust callers.
+    /// Rejects invalid field counts and out-of-range signed deltas.
     pub fn decode_rlp(bytes: &[u8]) -> Result<Self> {
         let rlp = Rlp::new(bytes);
         if list_item_count(&rlp)? != PILLAR_BLOCK_RLP_FIELDS {
@@ -229,10 +222,7 @@ impl PillarBlock {
         })
     }
 
-    /// Returns the legacy pillar block hash.
-    ///
-    /// C++ computes this lazily as `dev::sha3(encodeSolidity())`; Rust keeps the
-    /// same definition and leaves caching to future call sites that need it.
+    /// Returns Keccak-256 of the Solidity encoding.
     pub fn hash(&self) -> H256 {
         keccak256(&self.encode_solidity())
     }

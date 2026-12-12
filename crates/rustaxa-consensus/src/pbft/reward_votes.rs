@@ -1,12 +1,5 @@
-//! Deterministic PBFT reward-vote selection planning.
-//!
-//! Reward votes are the certified votes from the previous finalized PBFT block
-//! that a proposer references in the next PBFT block. This planner owns the
-//! deterministic lookup decision from compact verified-vote facts: first search
-//! the locally recorded reward round, then search all known rounds in reverse
-//! order for the same reward period and block hash. It does not own
-//! `VerifiedVotes`, parse vote RLP, materialize C++ `PbftVote` sidecars, read
-//! storage, or mutate reward metadata.
+//! Selects cert votes for the preceding PBFT block. Search starts with the local reward
+//! round and then follows the supplied round order.
 
 use std::collections::HashSet;
 
@@ -34,7 +27,6 @@ pub enum PbftRewardVotesStatus {
 }
 
 impl PbftRewardVotesStatus {
-    /// Stable numeric status for CXX bridge payloads and tests.
     #[must_use]
     pub const fn as_u8(self) -> u8 {
         match self {
@@ -49,7 +41,7 @@ impl PbftRewardVotesStatus {
         }
     }
 
-    /// Returns the stable legacy VoteManager diagnostic code.
+    /// Returns the diagnostic code for a failed reward selection.
     #[must_use]
     pub const fn legacy_error_code(self) -> &'static str {
         match self {
@@ -82,9 +74,9 @@ pub struct PbftRewardVoteRoundCandidate {
 pub struct PbftRewardVoteSelectionFact {
     /// Period of the PBFT block being checked.
     pub block_period: u64,
-    /// Previous finalized reward-vote period recorded by VoteManager.
+    /// Period of the previously finalized block in the reward cursor.
     pub reward_period: u64,
-    /// Preferred reward-vote round recorded by VoteManager.
+    /// Preferred round from the reward cursor.
     pub preferred_reward_round: u64,
     /// Previous finalized reward block hash.
     pub reward_block_hash: H256,
@@ -96,8 +88,7 @@ pub struct PbftRewardVoteSelectionFact {
     pub preferred_round: PbftRewardVoteRoundCandidate,
     /// Whether any round snapshots exist for the reward period.
     pub has_reward_period: bool,
-    /// Candidate round snapshots in caller-supplied search order. The C++ shim
-    /// preserves legacy reverse-round order.
+    /// Supply fallback rounds in descending order.
     pub period_rounds: Vec<PbftRewardVoteRoundCandidate>,
 }
 
@@ -139,24 +130,8 @@ impl PbftRewardVoteSelectionPlan {
     }
 }
 
-/// Selects PBFT reward votes from compact verified-vote membership facts.
-///
-/// Inputs:
-/// - `fact`: PBFT block reward-vote references plus live verified-vote
-///   membership snapshots for the preferred round and all known period rounds.
-///
-/// Outputs:
-/// - An accepted plan carrying the selected round and requested vote hashes, or
-///   a stable rejection status naming the first missing fact class.
-///
-/// Invariants and edge behavior:
-/// - PBFT period 1 accepts immediately and does not require round facts.
-/// - Empty requested-vote lists are accepted when the relevant candidate round
-///   and reward-block bucket exist, matching membership semantics for "all
-///   requested hashes are present".
-/// - Search order after the preferred round is caller-supplied so the C++ shim
-///   can preserve legacy reverse-round lookup order while future Rust indexes
-///   can provide the same order directly.
+/// Period one requires no reward votes. In later periods even an empty request needs a
+/// matching round and block. All requested hashes must belong to the same candidate round.
 #[must_use]
 pub fn plan_pbft_reward_votes(fact: PbftRewardVoteSelectionFact) -> PbftRewardVoteSelectionPlan {
     if fact.block_period == 1 {

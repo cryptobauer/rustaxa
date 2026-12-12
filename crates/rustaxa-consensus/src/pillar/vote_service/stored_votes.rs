@@ -92,24 +92,9 @@ impl From<ConsensusPillarVoteRelevancePlan> for PillarVoteRelevancePlan {
 }
 
 impl PillarChainState {
-    /// Looks up pillar-vote payloads through the runtime-owned index.
-    ///
-    /// Inputs:
-    /// - `period` and `block_hash` identify the requested pillar-vote set.
-    /// - `above_threshold` preserves the live runtime selection contract for
-    ///   callers that only want already-thresholded votes.
-    ///
-    /// Outputs:
-    /// - Returns live runtime vote payloads when retained.
-    /// - Falls back to the stored `PeriodData` pillar-vote bundle after restart
-    ///   when the live runtime has no retained votes for the request.
-    ///
-    /// Invariants and edge behavior:
-    /// - Storage fallback verifies the embedded period and block hash before
-    ///   returning payloads so C++ does not decode unrelated period sidecars.
-    /// - Stored period data does not preserve the original vote weights at this
-    ///   boundary; fallback records therefore carry zero weight while preserving
-    ///   canonical vote bytes and hashes for temporary C++ materialization.
+    /// Consults stored period data only when the live index has no votes or weight for the
+    /// target. Stored votes must match the requested period and block. Their weights are
+    /// zero because the encoded bundle omits weights.
     pub(super) fn pbft_service_pillar_get_verified_vote_payloads(
         &self,
         period: u64,
@@ -135,6 +120,8 @@ impl PillarChainState {
 }
 
 impl PillarChainService {
+    /// Uses finalized period data when live state is absent. Stored records preserve
+    /// signed bytes and hashes but have zero weight.
     pub fn pbft_service_pillar_get_verified_vote_payloads(
         &self,
         period: u64,

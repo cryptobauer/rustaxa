@@ -207,24 +207,8 @@ impl PbftVoteAdmissionRuntime {
         }
     }
 
-    /// Selects PBFT reward votes and resolves retained weighted payloads.
-    ///
-    /// Inputs:
-    /// - `block_period`: period of the PBFT block being validated.
-    /// - `requested_vote_hashes`: hashes listed by the PBFT block, whose order
-    ///   must be preserved for temporary C++ sidecar materialization.
-    ///
-    /// Outputs:
-    /// - Selection is derived from the runtime-owned reward cursor.
-    /// - Rejected selection statuses from the side-effect-free reward planner.
-    /// - Accepted selection metadata plus retained weighted payload records in
-    ///   requested-hash order.
-    ///
-    /// Error behavior:
-    /// - If an accepted selected vote hash has no retained weighted payload,
-    ///   this returns a hard error because production reward selection must
-    ///   operate on the unified Rust runtime, not metadata-only compatibility
-    ///   helper inserts.
+    /// Resolves reward votes in the order requested by the PBFT block. An accepted
+    /// selection with a missing weighted payload indicates inconsistent state.
     pub fn select_reward_vote_payloads(
         &self,
         block_period: u64,

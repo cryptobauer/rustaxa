@@ -47,8 +47,7 @@ pub fn final_chain_execution_session_report_evm(
     final_chain_execution_session_report_evm_inner(None, session, report)
 }
 
-/// Validates an EVM report and prepares the FinalChain-owned rewards plan used
-/// by the production external-execution facade.
+/// Checks the report and prepares the reward plan for this session.
 pub fn final_chain_execution_session_report_evm_with_final_chain(
     final_chain: &FinalChain,
     session: &mut FinalChainExecutionSession,

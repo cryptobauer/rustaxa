@@ -2,28 +2,13 @@
 
 use super::*;
 
-/// Storage-backed facts for replaying one finalized period during PBFT manager startup.
-///
-/// Inputs:
-/// - Loaded from `rustaxa-storage` by `load_pbft_manager_startup_replay_period`.
-///
-/// Outputs:
-/// - `period_data_rlp` is the canonical legacy `PeriodData` payload.
-/// - `finalized_dag_hashes` preserves the finalized DAG block order encoded in
-///   the period data.
-/// - `period_lambda` is the closest persisted dynamic lambda when requested by
-///   the startup replay path.
-///
-/// Invariants and edge behavior:
-/// - `found = false` means no period data was present; all payload fields are
-///   empty/default.
-/// - Malformed period data returns an error rather than falling back to C++
-///   storage decoding.
+/// A missing period has `found = false`. The lambda is optional even when the period
+/// exists.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PbftManagerStartupReplayPeriod {
     /// Whether the requested period data exists in storage.
     pub found: bool,
-    /// Canonical legacy `PeriodData` RLP bytes for C++ temporary sidecar materialization.
+    /// Canonical period data for FinalChain replay.
     pub period_data_rlp: Vec<u8>,
     /// Finalized DAG block hashes in persisted order.
     pub finalized_dag_hashes: Vec<H256>,
@@ -31,12 +16,7 @@ pub struct PbftManagerStartupReplayPeriod {
     pub period_lambda: Option<u32>,
 }
 
-/// Startup replay range facts supplied by the compatibility shell.
-///
-/// Purpose:
-/// - Moves startup range selection out of the PBFT manager overlay while
-///   keeping FinalChain height, PBFT-chain size, and delegation-delay sourcing
-///   at their current executor boundaries.
+/// Chain heights and policy used to select the startup replay ranges.
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
 pub struct PbftManagerStartupReplayRangeFact {
     /// Last block finalized by FinalChain at PBFT manager startup.
@@ -49,18 +29,8 @@ pub struct PbftManagerStartupReplayRangeFact {
     pub recently_finalized_factor: u64,
 }
 
-/// Rust-owned startup replay range plan.
-///
-/// Outputs:
-/// - `finalization_*` covers finalized PBFT periods that FinalChain must replay.
-/// - `recent_*` covers periods used to hydrate recently-finalized transaction
-///   compatibility sidecars.
-///
-/// Invariants and edge behavior:
-/// - Empty finalization ranges are represented by
-///   `has_finalization_range = false`.
-/// - Recent replay always has a bounded inclusive range when PBFT chain size is
-///   nonzero, preserving legacy period `1` as the minimum.
+/// The FinalChain range covers pending execution. The recent range restores finalized
+/// transaction history.
 #[derive(Debug, Clone, Eq, PartialEq)]
 pub struct PbftManagerStartupReplayRangePlan {
     /// Whether the plan is usable.
@@ -79,26 +49,8 @@ pub struct PbftManagerStartupReplayRangePlan {
     pub error_code: String,
 }
 
-/// Loads one finalized period needed by the PBFT manager startup replay from
-/// native Rust storage.
-///
-/// Inputs:
-/// - `storage`: native Rust storage handle.
-/// - `period`: finalized PBFT period to replay.
-/// - `load_period_lambda`: whether the caller needs the closest persisted
-///   dynamic-lambda value for Cacti reward replay.
-///
-/// Outputs:
-/// - `found = false` if the period data row is missing.
-/// - Otherwise the canonical period data RLP, finalized DAG hashes decoded from
-///   the period data, and optional period lambda.
-///
-/// Invariants and edge behavior:
-/// - The helper only reads storage and derives hashes from canonical stored
-///   bytes; C++ may still materialize temporary `PeriodData` objects from the
-///   returned RLP while the live replay boundary remains transitional.
-/// - Malformed period data is reported as an error so startup does not silently
-///   route through legacy `DbStorage` decoding.
+/// Reads the period data and DAG hashes for replay. A missing period returns `found =
+/// false`. The caller can request a lambda lookup.
 pub fn load_pbft_manager_startup_replay_period(
     storage: &Storage,
     period: u64,
@@ -130,12 +82,8 @@ pub fn load_pbft_manager_startup_replay_period(
     })
 }
 
-/// Plans the PBFT manager startup replay ranges from explicit live facts.
-///
-/// The C++ overlay still executes FinalChain replay and transaction-manager
-/// hydration, but Rust now owns the range arithmetic and corrupted-fact
-/// rejection. This keeps startup replay decisions with the long-lived PBFT
-/// manager runtime rather than duplicating them in the compatibility shell.
+/// Derives replay ranges from the two chain heights and rejects a FinalChain height above
+/// the PBFT head.
 pub fn plan_pbft_manager_startup_replay_ranges(
     fact: PbftManagerStartupReplayRangeFact,
 ) -> PbftManagerStartupReplayRangePlan {

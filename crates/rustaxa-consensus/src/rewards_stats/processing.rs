@@ -45,13 +45,10 @@ impl RewardsStatsRuntime {
         Ok(self)
     }
 
-    /// Processes one finalized period and returns the reward-stat cache and
-    /// distribution intents for that period.
-    ///
-    /// The runtime mutates its in-memory interval cache exactly when the legacy
-    /// `rewards::Stats::processStats` would mutate `blocks_stats_`. Call
-    /// `clear_committed` after the surrounding finalization commit if the plan
-    /// requests `clear_cached_stats`.
+    /// Frequency one distributes immediately. Longer intervals cache the
+    /// current row in memory, including at the distribution boundary.
+    /// When `clear_cached_stats` is set, call [`Self::clear_committed`] only
+    /// after the finalization commit succeeds.
     pub fn process_period(&mut self, fact: FinalizedRewardsPeriodFact) -> RewardsStatsProcessPlan {
         let current_period = fact.period;
         match self.process_period_result(fact) {
@@ -115,11 +112,7 @@ impl RewardsStatsRuntime {
         Ok(plan)
     }
 
-    /// Clears the in-memory rewards interval cache when the committed period is
-    /// a distribution boundary.
-    ///
-    /// The method mirrors `rewards::Stats::clear`: frequency-one periods do not
-    /// hold cache state, and non-boundary periods leave the cache intact.
+    /// Clear the in-memory interval only at a committed distribution boundary.
     pub fn clear_committed(&mut self, current_period: u64) {
         if self.is_distribution_boundary(current_period) {
             self.cached_stats.clear();
@@ -129,8 +122,6 @@ impl RewardsStatsRuntime {
     /// Returns the currently cached rewards-stat rows as legacy RLP payloads.
     ///
     /// The snapshot is sorted by PBFT period and cloned from the runtime state.
-    /// Callers use it to rebuild temporary compatibility sidecars without
-    /// reading `DbStorage` or decoding storage columns in C++.
     pub fn cached_stats_rlp(&self) -> Vec<RewardsStatsPeriodRlp> {
         self.cached_stats
             .iter()

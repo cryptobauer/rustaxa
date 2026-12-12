@@ -247,9 +247,8 @@ impl DagTransactionService {
 
     /// Returns a bounded canonical periodic-gossip snapshot.
     ///
-    /// Accounts preserve native proposer ordering and each account preserves
-    /// nonce order. The global cap is clamped to the legacy 5,500 transaction
-    /// batch bound. No queue entry, guard, or manager-shaped iterator escapes.
+    /// Accounts follow address order and transactions follow nonce order
+    /// within each account. The global limit is 5,500 transactions.
     pub fn transaction_gossip_snapshot(
         &self,
         max_count: u64,

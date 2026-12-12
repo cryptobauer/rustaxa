@@ -2,7 +2,7 @@
 
 use super::*;
 
-/// Rust-owned coordinates of the authoritative reward-vote certificate.
+/// Coordinates of the authoritative reward-vote certificate.
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
 pub struct RewardVoteCursor {
     pub period: u64,
@@ -31,7 +31,6 @@ pub enum RewardVoteCursorCommitStatus {
 }
 
 impl RewardVoteCursorCommitStatus {
-    /// Returns the stable CXX status code.
     pub const fn as_u8(self) -> u8 {
         match self {
             Self::Applied => 0,
@@ -108,11 +107,7 @@ pub struct RewardVoteCursorCommitRequest {
     pub reset_generation: u64,
 }
 
-/// Rust-owned PBFT reward-vote selection with retained weighted payloads.
-///
-/// The selection mirrors legacy reward-vote lookup order while keeping the
-/// candidate construction and payload resolution under the vote admission
-/// runtime that owns verified-vote metadata and retained bytes.
+/// The retained weighted votes follow the order requested by the PBFT block.
 #[derive(Debug, Clone, Eq, PartialEq)]
 pub struct PbftRewardVotePayloadSelection {
     /// True when the PBFT block reward-vote references are accepted.

@@ -163,8 +163,8 @@ fn canonical_dag(snapshot: &StorageReadSnapshot<'_>, hash: H256) -> Result<Optio
 }
 
 impl DagTransactionService {
-    /// Captures one exact candidate without the historical omission behavior.
-    /// Locks never cross an executor, signer, CXX or publication boundary.
+    /// Captures the candidate and releases the locks before execution, signing or
+    /// publication.
     pub(crate) fn snapshot_pbft_execution_inputs(
         &self,
         block_rlp: &[u8],

@@ -1,3 +1,5 @@
+//! Pillar block history, current checkpoint data and the local pillar vote.
+
 use anyhow::Result;
 use std::sync::Arc;
 
@@ -16,7 +18,6 @@ impl<D: DbReader> PillarRepository<D> {
     }
 
     /// Returns serialized pillar block payload for a period when available.
-    /// C++ mapping: `DbStorage::getPillarBlock(PbftPeriod) const`.
     pub fn rlp(&self, period: u64) -> Result<Option<Vec<u8>>> {
         Ok(self
             .db
@@ -26,7 +27,6 @@ impl<D: DbReader> PillarRepository<D> {
     }
 
     /// Returns the newest serialized pillar block payload in storage.
-    /// C++ mapping: `DbStorage::getLatestPillarBlock() const`.
     pub fn latest_rlp(&self) -> Result<Option<Vec<u8>>> {
         // Pillar periods use the numeric column comparator. Ignore empty rows
         // and invalid keys at the tip. Return any read error before the result.
@@ -40,7 +40,6 @@ impl<D: DbReader> PillarRepository<D> {
     }
 
     /// Returns serialized local pillar vote payload for current pillar state.
-    /// C++ mapping: `DbStorage::getOwnPillarBlockVote() const`.
     pub fn own_vote_rlp(&self) -> Result<Option<Vec<u8>>> {
         Ok(self
             .db
@@ -50,7 +49,6 @@ impl<D: DbReader> PillarRepository<D> {
     }
 
     /// Returns serialized current pillar-chain state payload.
-    /// C++ mapping: `DbStorage::getCurrentPillarBlockData() const`.
     pub fn current_data_rlp(&self) -> Result<Option<Vec<u8>>> {
         Ok(self
             .db
@@ -62,14 +60,12 @@ impl<D: DbReader> PillarRepository<D> {
 
 impl<D: DbReader + DbWriter> PillarRepository<D> {
     /// Stores serialized pillar block payload for its period.
-    /// C++ mapping: `DbStorage::savePillarBlock(const std::shared_ptr<pillar_chain::PillarBlock>&)`.
     pub fn write(&self, period: u64, pillar_block_rlp: &[u8]) -> Result<()> {
         self.db
             .put(Column::PillarBlock, &period.to_le_bytes(), pillar_block_rlp)
     }
 
     /// Stores serialized local pillar vote payload.
-    /// C++ mapping: `DbStorage::saveOwnPillarBlockVote(const std::shared_ptr<PillarVote>&)`.
     pub fn write_own_vote(&self, vote_rlp: &[u8]) -> Result<()> {
         self.db.put(
             Column::CurrentPillarBlockOwnVote,
@@ -79,7 +75,6 @@ impl<D: DbReader + DbWriter> PillarRepository<D> {
     }
 
     /// Stores serialized current pillar-chain state payload.
-    /// C++ mapping: `DbStorage::saveCurrentPillarBlockData(const pillar_chain::CurrentPillarBlockDataDb&)`.
     pub fn write_current_data(&self, data_rlp: &[u8]) -> Result<()> {
         self.db
             .put(Column::CurrentPillarBlockData, &SINGLE_VALUE_KEY, data_rlp)

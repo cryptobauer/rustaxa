@@ -1,4 +1,4 @@
-//! Applies manager lifecycle updates to native storage.
+//! Applies manager lifecycle updates to storage.
 
 use super::*;
 
@@ -22,22 +22,7 @@ pub(crate) fn check_owner_period_reset_storage(
     Ok(())
 }
 
-/// Persists one PBFT manager cursor field through Rust-owned storage.
-///
-/// Inputs:
-/// - `storage`: shared Rust storage handle owned by the PBFT manager runtime.
-/// - `field`: stable PBFT manager field id for round or step.
-/// - `value`: absolute cursor value to persist.
-///
-/// Outputs:
-/// - Writes the field to `pbft_mgr_round_step` and returns success after the
-///   durable write completes.
-///
-/// Invariants and edge behavior:
-/// - This is intentionally not a generic manager-field bridge. Dynamic lambda
-///   is written by the finalization/dynamic-lambda storage paths that own that
-///   state transition.
-/// - Unsupported fields return an error without writing storage.
+/// Writes an absolute round or step. Other fields are rejected before the write.
 pub fn apply_pbft_manager_cursor_field_storage(
     storage: &Storage,
     field: u8,
@@ -53,22 +38,8 @@ pub fn apply_pbft_manager_cursor_field_storage(
     }
 }
 
-/// Persists the PBFT manager's latest cert-voted block through Rust storage.
-///
-/// Inputs:
-/// - `storage`: shared Rust storage handle owned by the PBFT manager runtime.
-/// - `round`: PBFT round that produced the cert vote.
-/// - `block_rlp`: canonical signed PBFT block RLP payload.
-///
-/// Outputs:
-/// - Stores the legacy `[round, block_rlp]` row in
-///   `cert_voted_block_in_round` and returns after the write completes.
-///
-/// Invariants and edge behavior:
-/// - Empty block payloads are rejected before storage writes because restart
-///   recovery cannot materialize a PBFT block from an empty sidecar.
-/// - The row is overwritten on each successful cert vote, matching legacy
-///   RocksDB put semantics.
+/// Replaces the recovery row with `[round, block_rlp]`. An empty block payload cannot
+/// restore the vote and is rejected.
 pub fn save_cert_voted_block_in_round_storage(
     storage: &Storage,
     round: u64,
@@ -82,19 +53,7 @@ pub fn save_cert_voted_block_in_round_storage(
         .write_cert_voted_block_in_round(round, block_rlp)
 }
 
-/// Persists the delayed executed-block manager-status reset.
-///
-/// Inputs:
-/// - `storage`: native Rust storage handle.
-///
-/// Outputs:
-/// - Writes `PbftMgrStatus::ExecutedBlock = false` through `rustaxa-storage`.
-///
-/// Invariants and edge behavior:
-/// - This owns only the durable status row. Callers must update live/runtime
-///   mirrors only after this function returns success.
-/// - The native PBFT application runtime preserves the required
-///   post-finalization ordering before applying this reset.
+/// Clears the durable executed-block flag after the wait for finalization.
 pub fn apply_executed_block_reset_storage(storage: &Storage) -> Result<()> {
     storage
         .pbft()
@@ -102,22 +61,8 @@ pub fn apply_executed_block_reset_storage(storage: &Storage) -> Result<()> {
         .context("PBFT_MANAGER_EXECUTED_BLOCK_RESET_WRITE")
 }
 
-/// Persists a successful next-vote manager status through Rust storage.
-///
-/// Inputs:
-/// - `storage`: native Rust storage handle.
-/// - `status`: PBFT manager status field. Only `NextVotedSoftValue` and
-///   `NextVotedNullBlockHash` are accepted.
-///
-/// Outputs:
-/// - Writes the accepted status row as `true`.
-///
-/// Invariants and edge behavior:
-/// - This helper owns only the durable status row. Vote generation, vote
-///   gossip, and live C++ mirror flags remain executor-side boundaries until
-///   the state-action executor moves to Rust.
-/// - Any status outside the next-voted family is rejected so this cannot become
-///   a generic PBFT manager status bridge.
+/// Persists the next-vote flag for a soft value or a null block hash. Other status
+/// identifiers are invalid.
 pub fn apply_next_voted_status_storage(storage: &Storage, status: u8) -> Result<()> {
     match status {
         PBFT_MGR_STATUS_NEXT_VOTED_SOFT_VALUE | PBFT_MGR_STATUS_NEXT_VOTED_NULL_BLOCK_HASH => {
@@ -227,26 +172,8 @@ pub(crate) fn append_transition_storage_to_batch(
     Ok(applied_writes)
 }
 
-/// Applies PBFT manager transition persistence in one Rust-owned storage batch.
-///
-/// Inputs:
-/// - `storage`: native Rust storage handle.
-/// - `plan`: accepted transition plan from Rust PBFT manager planning/runtime.
-/// - `own_vote_hashes`: latest-round own-vote keys to delete when
-///   `plan.clear_own_votes` is set.
-/// - `sync`: RocksDB write-sync setting for the committed batch.
-///
-/// Outputs:
-/// - A storage result with stable status, applied write count, and rejection
-///   code.
-///
-/// Invariants and edge behavior:
-/// - This owns the full durable commit for manager cursor/status transitions
-///   and latest-round own-vote cleanup.
-/// - Callers must advance Rust runtime state and C++ mirrors only after an
-///   `Applied` result.
-/// - Executed-block reset remains outside this batch so the native application
-///   runtime can preserve post-finalization ordering.
+/// Commits the transition writes in one batch. Publish the new manager cursor only after
+/// the batch succeeds.
 pub fn apply_pbft_manager_transition_storage(
     storage: &Storage,
     plan: &PbftManagerTransitionPlan,

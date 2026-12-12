@@ -17,7 +17,9 @@ pub use capture::{
 
 static ENABLED: AtomicBool = AtomicBool::new(true);
 
-/// Reads the startup environment before producers begin.
+/// Set `RUSTAXA_VALIDATOR_SIGNALS` to `0` or `1` to override the default.
+/// Setting `RUSTAXA_VALIDATOR_SIGNAL_CAPTURE` to `1` enables capture
+/// independently of the metrics switch.
 pub fn configure_from_environment(default_enabled: bool) {
     let enabled = match std::env::var_os("RUSTAXA_VALIDATOR_SIGNALS").as_deref() {
         Some(value) if value == "0" => false,
@@ -91,6 +93,8 @@ impl<const N: usize, const M: usize> Family<N, M> {
     }
 }
 
+/// A counter per label combination. Updates use the index of the label row
+/// and are ignored when metrics are disabled.
 pub struct Counter<const N: usize, const M: usize = 1> {
     family: Family<N, M>,
     values: [AtomicU64; N],
@@ -163,6 +167,8 @@ impl<const N: usize, const M: usize> Export for Counter<N, M> {
 
 const ABSENT: u64 = u64::MAX;
 
+/// An absent gauge has no sample. The maximum `u64` is reserved for absence,
+/// so writes saturate one below that value. Adjustments start from zero.
 pub struct Gauge<const N: usize, const M: usize = 1> {
     family: Family<N, M>,
     values: [AtomicU64; N],
@@ -258,6 +264,9 @@ const TIME_LABELS: [&str; 8] = [
 const VALUE_BOUNDS: [u64; 8] = [1, 2, 4, 8, 16, 32, 128, 1024];
 const VALUE_LABELS: [&str; 8] = ["1", "2", "4", "8", "16", "32", "128", "1024"];
 
+/// A fixed set of cumulative buckets per label combination. Duration samples
+/// use nanoseconds internally and seconds on export. [`ValueHistogram`]
+/// retains the supplied integer units.
 pub struct Histogram<const N: usize, const M: usize = 1, const VALUE: bool = false> {
     family: Family<N, M>,
     buckets: [[AtomicU64; 9]; N],
@@ -360,6 +369,8 @@ impl<const N: usize, const M: usize, const VALUE: bool> Export for Histogram<N, 
     }
 }
 
+/// Append enabled metric families to the supplied buffer. Producers can
+/// update individual counters during export.
 pub fn write_metrics(text: &mut String) {
     if metrics_enabled() {
         for family in consensus::FAMILIES

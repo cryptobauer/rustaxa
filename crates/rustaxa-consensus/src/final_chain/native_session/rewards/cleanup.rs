@@ -5,16 +5,10 @@ use super::*;
 impl FinalChainNativeSession<'_> {
     /// Serializes the legacy slashing list cleanup after DPoS EndBlock writes.
     ///
-    /// Go reads a previously committed nonempty list in stored order, retains
-    /// entries whose jail block is strictly greater than the current block, and
-    /// puts the resulting RLP list when its process-local scheduler runs.
-    /// Per-validator jail-block rows are authenticated and remain untouched,
-    /// including rows for validators removed from the list. An empty input list
-    /// returns without a raw write. An all-future list is rejected because the
-    /// authenticated state does not contain the scheduler needed to decide
-    /// whether Go rewrites or skips it. A Cacti jail duration below Magnolia is
-    /// also rejected: Go never lowers a previously cached Magnolia expiry when
-    /// a later Cacti transaction overwrites a jail row with an earlier block.
+    /// Cleanup preserves the order of validators whose jail period has not expired.
+    /// It leaves the individual jail records intact. The scheduler can skip the
+    /// write even for a nonempty list. Without its timer, the session must be
+    /// able to establish that cleanup runs from the committed state alone.
     pub(super) fn serialize_slashing_cleanup(
         &self,
         snapshot: &mut DposSnapshot,
@@ -106,8 +100,8 @@ impl FinalChainNativeSession<'_> {
         Ok((true, successor))
     }
 
-    /// Rejects newly staged slashing rows until their same-period Go visibility
-    /// boundary has a dedicated native-session representation.
+    /// Slashing state must match the verified changes for this period or, if
+    /// there are none, the committed parent snapshot.
     pub(super) fn validate_committed_slashing_cleanup_scope(
         &self,
     ) -> std::result::Result<(), FinalChainNativeSessionError> {

@@ -161,7 +161,7 @@ fn check_committed(
     Ok(())
 }
 
-/// Runs only over a fresh task fixture made by the actual native loader.
+/// Use a fresh fixture. The test creates `publication-evidence` in the store directory.
 pub fn run_publication_fixture_checks(
     selected: rustaxa_config::SelectedProductionConfig,
     foreign: Option<rustaxa_config::SelectedProductionConfig>,

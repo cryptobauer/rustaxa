@@ -48,10 +48,8 @@ impl ConsensusQueryApi {
 
     /// Returns a finalized FinalChain block view by block number.
     ///
-    /// The query reads only Rust-owned FinalChain and period storage rows. It
-    /// does not materialize C++ `BlockHeader`/`PbftBlock` objects and it does
-    /// not expand transactions or receipts. Callers that need legacy encodings
-    /// can use `stored_header_rlp` while migrating to the typed fields.
+    /// The stored header and block hash must both exist. The live service
+    /// can also supply the full header. Transactions and receipts need separate queries.
     pub fn final_chain_block_by_number(&self, number: u64) -> Result<FinalChainBlockView> {
         let Some(stored_header_rlp) = self.storage.final_chain().block_header_raw(number)? else {
             return Ok(FinalChainBlockView::default());
@@ -184,9 +182,7 @@ impl ConsensusQueryApi {
 
     /// Executes the deterministic native DPoS/slashing read-only call path.
     ///
-    /// Arbitrary EVM calls remain a concrete StateAPI leaf. Keeping native
-    /// precompile semantics on this live query client prevents the physical
-    /// executor from becoming an alternate consensus implementation.
+    /// The execution client handles general EVM calls.
     pub fn final_chain_native_call(
         &self,
         request: crate::FinalChainCallRequest,

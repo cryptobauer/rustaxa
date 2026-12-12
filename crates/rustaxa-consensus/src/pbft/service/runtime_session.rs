@@ -144,10 +144,7 @@ impl PbftService {
         }
     }
 
-    /// Starts or replaces the native PBFT state-action effect cursor.
-    ///
-    /// Construction and publication occur in one manager lock epoch. C++ may
-    /// execute returned leaf effects but cannot access or mutate the cursor.
+    /// Creates or replaces the action cursor under one manager lock.
     pub fn begin_state_action_effect_session(&self, fact: PbftManagerStateActionFact) {
         let mut manager = self.manager_state();
         manager.state_action_effect_session =
@@ -166,11 +163,8 @@ impl PbftService {
             .map(next_pbft_manager_state_action_effect_session)
     }
 
-    /// Applies one external state-action effect report and returns the next step.
-    ///
-    /// Report validation and cursor mutation share the manager lock. `None`
-    /// means no cursor is active; invalid reports are represented by the native
-    /// terminal step rather than bridge-owned state.
+    /// Checks the report and updates the cursor under the same lock. `None` means there is
+    /// no active cursor. An invalid report yields a terminal step.
     pub fn report_state_action_effect_session(
         &self,
         report: PbftManagerStateActionEffectReport,

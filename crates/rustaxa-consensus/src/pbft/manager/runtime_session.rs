@@ -2,33 +2,31 @@
 
 use super::*;
 
-/// One C++ action report for the Rust-owned PBFT manager runtime cursor.
+/// The action must match the active tick cursor.
 #[derive(Debug, Clone, Eq, PartialEq)]
 pub struct PbftManagerRuntimeActionReport {
     /// Cursor returned by the previous session step.
     pub cursor: u32,
-    /// Action that C++ executed.
     pub action: PbftManagerRuntimeAction,
     /// Whether the action call itself succeeded.
     pub success: bool,
     /// Stable action result code.
     pub result: PbftManagerRuntimeActionResultCode,
-    /// `go_finish_state_` observed after `RunCertify`.
+    /// After certification, enter the finish step or delay the next certification poll.
     pub go_finish_state: bool,
-    /// `loop_back_finish_state_` observed after `RunSecondFinish`.
+    /// After the second finish step, loop back or delay the next finish poll.
     pub loop_back_finish_state: bool,
     /// Current eligible-wallet state after the reported action.
     pub has_eligible_wallet: bool,
-    /// Whether C++/VoteManager found a candidate new round for
-    /// `TryAdvanceRound`.
+    /// Whether the verified votes yield a new round for `TryAdvanceRound`.
     pub has_new_round: bool,
     /// Candidate new round reported for `TryAdvanceRound`, when present.
     pub new_round: u64,
-    /// Optional error detail from the C++ executor.
+    /// Optional executor error.
     pub error_code: String,
 }
 
-/// One Rust-owned session step for C++ execution.
+/// Action or terminal result for one manager tick.
 #[derive(Debug, Clone, Eq, PartialEq)]
 pub struct PbftManagerRuntimeSessionStep {
     /// Session status.
@@ -41,13 +39,12 @@ pub struct PbftManagerRuntimeSessionStep {
     pub has_action: bool,
     /// Whether the session completed all actions.
     pub complete: bool,
-    /// Whether C++ should restart the daemon loop immediately.
+    /// Whether to start a new tick immediately.
     pub restart_loop: bool,
     /// Whether this step carries a target round for a reset-consensus effect.
     pub has_target_round: bool,
     /// Target round for `ResetConsensus` when `has_target_round` is true.
     pub target_round: u64,
-    /// Rust-planned sleep duration for sleep actions.
     pub sleep_ms: u64,
     /// Caller-local tick id.
     pub tick_id: u64,
@@ -62,7 +59,7 @@ pub struct PbftManagerRuntimeSession {
     pub fact: PbftManagerRuntimeTickFact,
     /// Current session status.
     pub status: PbftManagerRuntimeStatus,
-    /// Pending actions that have not yet been handed to C++.
+    /// Actions awaiting dispatch.
     pub pending: VecDeque<PbftManagerRuntimeAction>,
     /// Cursor of the next action.
     pub cursor: u32,
@@ -118,7 +115,7 @@ fn append_state_script(
     }
 }
 
-/// Creates a Rust-owned PBFT manager runtime session for one daemon tick.
+/// Creates a PBFT manager runtime session for one daemon tick.
 pub fn create_pbft_manager_runtime_session(
     fact: PbftManagerRuntimeTickFact,
 ) -> PbftManagerRuntimeSession {
@@ -276,7 +273,7 @@ fn valid_action_result(
     }
 }
 
-/// Reports a C++-executed manager action and advances the Rust cursor.
+/// Checks one manager action report before advancing the cursor.
 pub fn report_pbft_manager_runtime_action(
     mut session: PbftManagerRuntimeSession,
     report: PbftManagerRuntimeActionReport,

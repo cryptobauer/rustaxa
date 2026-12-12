@@ -1,12 +1,5 @@
-//! Native pillar-chain application ownership.
-//!
-//! This module owns the complete lifetime and synchronization topology for the
-//! Rust pillar runtime: shared storage, startup restoration, pillar votes, the
-//! canonical current-anchor snapshot, one-time vote/finalization preparation
-//! registries, the outer serialization lock, and monotonic bootstrap readiness.
-//! It has no CXX dependency. Task-oriented methods own storage, anchor, vote,
-//! bundle, lookup, and finalization behavior. The raw state and its guard are
-//! crate-private implementation details; bridge callers use only service tasks.
+//! Restores the pillar chain and protects the current anchor, votes and pending operations
+//! with a shared lock. Each preparation refers to one anchor generation.
 
 use crate::PbftServiceReadiness;
 use crate::pillar::chain::{
@@ -61,11 +54,8 @@ pub(crate) struct SingleVotePreparation {
     pub(crate) trusted_local_or_restore: bool,
 }
 
-/// Pending single-vote preparations keyed by canonical vote hash.
-///
-/// Callers remove a record before applying it, making successful and rejected
-/// applies one-shot. Bridge adapter code currently owns the detailed vote DTO
-/// conversion while this registry and its lock are native.
+/// Pending votes are keyed by canonical hash. Removal before application prevents reuse
+/// even when application fails.
 #[derive(Debug, Default)]
 pub(crate) struct SingleVotePreparationRegistry {
     pub(crate) entries: BTreeMap<H256, SingleVotePreparation>,
@@ -85,12 +75,8 @@ pub(crate) struct PillarBlockFinalizationPreparation {
     pub(crate) should_emit: bool,
 }
 
-/// Runtime-owned canonical pillar-chain snapshot.
-///
-/// `generation` is process-local and starts at zero after restoration. Every
-/// successfully persisted current-anchor replacement increments it exactly
-/// once. Canonical bytes are retained for hashing, persistence parity, and
-/// temporary public C++ materialization.
+/// The generation starts at zero after restoration and increments once per persisted
+/// replacement of the current anchor.
 #[derive(Debug, Clone)]
 pub(crate) struct PillarChainStateSnapshot {
     pub(crate) anchor: Option<PillarCurrentAnchor>,
@@ -115,23 +101,15 @@ pub(crate) struct PillarChainState {
     next_pillar_block_finalization_preparation_token: u64,
 }
 
-/// Cloneable CXX-free owner of the pillar runtime.
-///
-/// Clones share one outer mutex and one readiness flag. `restore` validates all
-/// persisted anchor bytes before publishing the service and normalizes restored
-/// vote retention against the latest finalized period. Pending services reject
-/// ready-required locks with `PBFT_SERVICE_PILLAR_UNAVAILABLE`.
+/// Clones share the pillar lock and readiness flag. Restoration checks the stored anchor
+/// and prunes old votes before publication.
 #[derive(Clone)]
 pub struct PillarChainService {
     state: Arc<Mutex<PillarChainState>>,
     readiness: PbftServiceReadiness,
 }
 
-/// Native state guard used by pillar task implementations and characterization.
-///
-/// The guard proves the outer mutex is owned by `rustaxa-consensus`. It must
-/// never survive an external executor call, and production bridge code uses
-/// task-oriented service APIs instead.
+/// Release this guard before an external call.
 pub(crate) struct PillarChainGuard<'a> {
     guard: MutexGuard<'a, PillarChainState>,
 }
@@ -211,10 +189,7 @@ impl PillarChainService {
         self.lock(true)?.anchor_generation()
     }
 
-    /// Returns canonical latest-finalized block bytes for compatibility queries.
-    ///
-    /// Live readiness is required. Missing finalized state returns an empty
-    /// vector, and the bytes are cloned directly from the validated snapshot.
+    /// Requires a ready service. Returns empty bytes if there is no finalized pillar block.
     pub fn latest_finalized_block_rlp(&self) -> Result<Vec<u8>> {
         let state = self.lock(true)?;
         Ok(state
@@ -225,8 +200,7 @@ impl PillarChainService {
             .clone())
     }
 
-    /// Returns canonical current pillar-block bytes for compatibility
-    /// materialization without consulting a C++ sidecar.
+    /// Returns the encoded current pillar block from the shared snapshot.
     pub fn current_block_rlp(&self) -> Result<Vec<u8>> {
         let state = self.lock(true)?;
         Ok(state
@@ -237,11 +211,8 @@ impl PillarChainService {
             .clone())
     }
 
-    /// Borrows the outer serialized state for native pillar task composition.
-    ///
-    /// Callers must drop the returned guard before FinalChain or C++ calls.
-    /// `require_ready` rejects live work until bootstrap completion, while
-    /// startup restoration may explicitly lock the pending service.
+    /// Startup can lock the service before it is ready. Live operations require readiness.
+    /// Release the guard before a FinalChain query.
     pub(crate) fn lock(&self, require_ready: bool) -> Result<PillarChainGuard<'_>> {
         if require_ready && !self.readiness.is_ready() {
             bail!("PBFT_SERVICE_PILLAR_UNAVAILABLE");

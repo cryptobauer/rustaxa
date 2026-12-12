@@ -38,10 +38,7 @@ pub struct DagExpiredTransactionCleanupStoragePayload {
 
 /// Storage facts required to update finalized DAG counters.
 ///
-/// `hash` is the finalized DAG block hash, `level` is its persisted DAG level,
-/// and `tips_count` is the persisted number of tips used for legacy edge-count
-/// parity. These facts are loaded from `rustaxa-storage` so the bridge does not
-/// derive counter writes from C++ storage state.
+/// The persisted tip count determines how many edges to count with the pivot.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DagFinalizedCounterUpdate {
     pub hash: H256,
@@ -285,8 +282,7 @@ pub(crate) fn collect_finalization_cleanup_for_batch(
 /// - loads all cleanup facts from `rustaxa-storage`.
 /// - commits counter/index updates, expired DAG deletes, and expired
 ///   non-finalized transaction deletes through `rustaxa-storage` in one batch.
-/// - returns the committed cleanup payload so the C++ shim can perform
-///   temporary live sidecar cleanup without deriving storage writes.
+/// - returns the committed changes for the in-memory indexes.
 ///
 /// Edge behavior:
 /// - If fact collection or the batch commit fails, no caller-owned live state

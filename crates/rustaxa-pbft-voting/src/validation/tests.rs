@@ -1,3 +1,5 @@
+//! Shares signer fixtures across vote inspection and sortition tests.
+
 use super::*;
 use k256::ecdsa::SigningKey;
 

@@ -3,23 +3,10 @@
 use super::*;
 
 impl<D: DbReader + DbWriter> DagRepository<D> {
-    /// Applies finalized DAG cleanup side effects in one storage batch.
+    /// Commits the level indexes, DAG counters and expired payload deletions together.
     ///
-    /// Inputs:
-    /// - `counter_updates`: finalized block hash, level, and tips count facts
-    ///   used to update level indexes plus DAG block/edge counters.
-    /// - `expired_hashes`: non-finalized DAG block payloads to remove.
-    /// - `expired_transaction_hashes`: non-finalized transaction payloads from
-    ///   expired DAG blocks that no remaining non-finalized block references.
-    ///
-    /// Behavior:
-    /// - merges all counter updates per DAG level before writing level indexes,
-    ///   so multiple finalized blocks at the same level are represented by one
-    ///   canonical level set
-    /// - increments persistent DAG counters once for the whole cleanup batch
-    /// - deletes expired non-finalized DAG payloads in the same committed batch
-    /// - deletes expired non-finalized transaction payloads in the same committed
-    ///   batch without updating transaction counters, matching legacy cleanup
+    /// The caller must exclude transactions that other pending blocks still reference.
+    /// Deleting these payloads leaves the transaction counters unchanged.
     pub fn apply_finalization_cleanup(
         &self,
         counter_updates: &[(H256, u64, u64)],

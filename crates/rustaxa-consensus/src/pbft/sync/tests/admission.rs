@@ -1,3 +1,5 @@
+//! Checks transaction lookup order and warnings during sync admission.
+
 use super::*;
 
 fn fact() -> PbftSyncPeriodAdmissionFact {

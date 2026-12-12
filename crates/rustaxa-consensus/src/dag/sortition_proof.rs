@@ -9,12 +9,9 @@ use super::*;
 ///   and the embedded VDF sortition payload.
 /// - `vdf_input`: canonical VDF message bytes used by the block proposer.
 /// - `sortition_params`: runtime sortition parameters for the proposal period.
-/// - `vrf_output`: legacy/compatibility precomputed VRF output. This field is
-///   still required for legacy callers that have not migrated to embedded VRF
-///   proof verification.
-/// - `vrf_public_key` + `vrf_input`: optional Rust-owned embedded VRF contract.
-///   When both are present, Rust verifies `vrf_proof` from the payload with
-///   these inputs instead of trusting precomputed `vrf_output`.
+/// - `vrf_output` supplies a trusted result only when both `vrf_public_key`
+///   and `vrf_input` are empty. Otherwise supply both to verify the embedded
+///   proof.
 /// - `sender_eligible_vote_count`: sender vote count used to normalize VRF
 ///   threshold selection.
 /// - `vdf_sortition_max_vote_count`: period-effective max vote count used for
@@ -36,14 +33,8 @@ pub struct DagVdfSortitionInput {
     pub vdf_sortition_max_vote_count: u64,
 }
 
-/// Result of Rust-owned DAG VDF sortition verification.
-///
-/// Output invariants:
-/// - `vdf_status` is `VALID` only when the embedded difficulty and Wesolowski
-///   proof match the supplied sortition parameters and verified VRF output.
-/// - `difficulty` is the embedded block difficulty decoded from the VDF RLP.
-/// - `expected_difficulty` is the difficulty derived from the supplied VRF
-///   output and vote counts.
+/// Comparison of the embedded difficulty with the value derived from the
+/// VRF output and vote counts. A valid result also requires a valid VDF proof.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DagVdfSortitionVerification {
     pub vdf_status: u8,
@@ -54,14 +45,8 @@ pub struct DagVdfSortitionVerification {
 pub use rustaxa_vdf::vdf_sortition::VdfSortitionPayload as DagVdfSortitionPayload;
 /// Inputs for constructing and verifying DAG VDF data directly from block RLP.
 ///
-/// `DagManager` verifies VDF sortition by:
-/// - building a legacy VRF message from `(block_level, proposal_period_hash)`
-/// - building a VDF message from `(pivot, tx_hashes)`
-/// - validating both signatures/proofs against the embedded payload in `block_rlp`.
-///
-/// This keeps CXX payloads flat and explicit while preserving the legacy
-/// message format in Rust, where canonical RLP bytes are recomputed from the
-/// block data.
+/// The VRF message uses the supplied block level and proposal period hash.
+/// The VDF message uses the pivot and transaction hashes from the block.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DagVdfSortitionBlockInput {
     pub block_rlp: Vec<u8>,
@@ -74,22 +59,13 @@ pub struct DagVdfSortitionBlockInput {
 }
 
 /// Extracts the VRF proof embedded in canonical DAG block RLP.
-///
-/// This helper remains available for legacy compatibility paths that still need
-/// to extract the embedded VRF proof from the payload. Malformed block or VDF
-/// RLP is returned as an operational bridge error because callers cannot verify
-/// the peer-supplied payload without decoding it.
 pub fn extract_dag_vdf_vrf_proof(block_rlp: &[u8]) -> Result<[u8; 80]> {
     Ok(decode_dag_vdf_sortition_payload(block_rlp)?.vrf_proof)
 }
 
-/// Verifies the DAG block VDF proof and sortition difficulty in Rust.
-///
-/// The preferred input is an embedded VRF proof input tuple:
-/// `vrf_public_key` + `vrf_input`. When both fields are supplied, Rust verifies
-/// the embedded proof directly from the DAG block payload.
-/// Legacy callers can still provide `vrf_output` for compatibility while the
-/// migration to embedded verification completes.
+/// Checks the VDF proof and difficulty. Supply both the 32-byte public key
+/// and the VRF message to verify the embedded VRF proof. Omitting both
+/// bypasses that check and uses the caller's VRF output.
 pub fn verify_dag_vdf_sortition(
     input: DagVdfSortitionInput,
 ) -> Result<DagVdfSortitionVerification> {

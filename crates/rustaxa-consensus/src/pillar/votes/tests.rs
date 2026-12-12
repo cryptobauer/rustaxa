@@ -1,3 +1,5 @@
+//! Checks signer recovery, duplicate handling and threshold selection for pillar votes.
+
 use super::*;
 use k256::ecdsa::SigningKey;
 use k256::ecdsa::signature::hazmat::PrehashSigner;

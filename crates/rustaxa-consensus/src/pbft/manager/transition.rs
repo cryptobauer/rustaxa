@@ -2,14 +2,14 @@
 
 use super::*;
 
-/// C++-originated facts for deciding whether PBFT can advance to a new round.
+/// The round candidate comes from the verified vote index.
 #[derive(Debug, Clone, Eq, PartialEq)]
 pub struct PbftManagerAdvanceRoundFact {
     /// Current PBFT period.
     pub period: u64,
     /// Current PBFT round.
     pub current_round: u64,
-    /// Whether C++/VoteManager found a candidate new round.
+    /// Whether the verified votes identify a candidate round.
     pub has_new_round: bool,
     /// Candidate new round when present.
     pub new_round: u64,
@@ -20,7 +20,7 @@ pub struct PbftManagerAdvanceRoundFact {
 pub struct PbftManagerAdvanceRoundPlan {
     /// Planning status.
     pub status: PbftManagerTransitionStatus,
-    /// Whether C++ should apply a reset transition to `target_round`.
+    /// Whether to reset consensus to `target_round`.
     pub should_advance: bool,
     /// Planned target round when `should_advance` is true.
     pub target_round: u64,
@@ -132,12 +132,7 @@ fn validate_transition_fact(fact: &PbftManagerTransitionFact) -> Option<&'static
     None
 }
 
-/// Plans one PBFT manager cursor/status transition from explicit protocol facts.
-///
-/// The plan is side-effect-free. It owns the deterministic state/round/step,
-/// lambda, next-step timing, and manager-status reset decisions. C++ consumes
-/// the plan as an executor by persisting fields, updating live compatibility
-/// state, clearing sidecars, and setting timestamps.
+/// Selects the next cursor, lambda, deadline and reset operations without committing them.
 pub fn plan_pbft_manager_transition(fact: PbftManagerTransitionFact) -> PbftManagerTransitionPlan {
     let deadline_ms = fact.deadline_ms;
     plan_with_deadline(fact, |_| deadline_ms)
@@ -288,11 +283,7 @@ pub(super) fn plan_with_deadline(
     }
 }
 
-/// Plans whether a PBFT manager round-advance candidate should reset consensus.
-///
-/// C++ still sources the candidate from the VoteManager/verified-votes runtime,
-/// but Rust validates the protocol condition that advancement requires a
-/// strictly greater round before C++ applies the reset transition.
+/// A candidate round must exceed the current round before the manager can reset consensus.
 pub fn plan_pbft_manager_advance_round(
     fact: PbftManagerAdvanceRoundFact,
 ) -> PbftManagerAdvanceRoundPlan {

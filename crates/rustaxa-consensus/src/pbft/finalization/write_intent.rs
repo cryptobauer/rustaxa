@@ -11,14 +11,7 @@ pub struct PbftFinalizationPositionedHash {
     pub position: u32,
 }
 
-/// Explicit storage-write intent used as a transition plan before native Rust DB writes are enabled.
-///
-/// The booleans identify the PBFT persistence operations the caller should
-/// execute. The scalar and hash fields carry the exact facts a native Rust DB
-/// writer needs next: PBFT head key/value identity, reward-vote reset identity,
-/// dynamic-lambda persistence decision, reward calculation block rate, and
-/// executed-status value. Opaque legacy payloads such as `PeriodData` are still
-/// materialized by C++ in this slice.
+/// Identifies the storage stages required by an accepted finalization.
 #[derive(Debug, Clone, Eq, PartialEq)]
 pub struct PbftFinalizationStorageWriteIntent {
     /// Persist selected PBFT block metadata (`pbft_blocks` and PBFT head entry).
@@ -65,11 +58,7 @@ pub struct PbftFinalizationStorageWriteIntent {
     pub dynamic_lambda: u32,
     /// Executed status value to persist.
     pub executed_pbft_status: bool,
-    /// Opaque PBFT head payload using the legacy-compatible JSON encoding.
-    ///
-    /// The C++ PBFT chain shim still owns this serialization while Rust owns
-    /// the storage write-set. Native persistence treats the bytes as canonical
-    /// payload and stores them under `pbft_head_hash` without reformatting.
+    /// PBFT head bytes in the persisted JSON format.
     pub pbft_head_payload: Vec<u8>,
     /// Canonical period-data RLP payload to write.
     pub period_data_rlp: Vec<u8>,
@@ -112,17 +101,14 @@ impl PbftFinalizationStorageWriteIntent {
     }
 }
 
-/// Bounded storage-write stage passed to Rust-owned persisted-finalization helpers.
-///
-/// Stage payload is kept structurally close to bridge-facing inputs so bridge
-/// callers can move across with shallow conversions.
+/// Payload for one stage of the finalization batch.
 #[derive(Debug, Clone, Eq, PartialEq)]
 pub struct PbftFinalizationStorageWriteStage {
-    /// Stage code (`0`..`4`) from the legacy bridge schema.
+    /// Stage code from zero through four.
     pub stage: u8,
-    /// C++-legacy dynamic-lambda rounds-count value to persist.
+    /// Number of rounds to persist for dynamic lambda.
     pub rounds_count_dynamic_lambda: u32,
-    /// C++-legacy dynamic-lambda field value to persist.
+    /// Adjusted dynamic lambda to persist.
     pub dynamic_lambda: u32,
     /// Gate for attaching a sortition params change payload.
     pub has_sortition_params_change: bool,
@@ -166,12 +152,7 @@ impl Default for PbftFinalizationStorageWriteStage {
     }
 }
 
-/// Task-specific storage request for resetting persisted reward-vote state.
-///
-/// This request carries only the certified-vote identity and already canonical
-/// vote bundle needed by the reward-vote reset storage operation. It is the
-/// typed replacement for exposing a generic PBFT finalization storage stage to
-/// compatibility callers that only need reward-vote reset persistence.
+/// The signed bundle must match the certificate that identifies the reward reset.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PbftRewardVotesResetStorageRequest {
     /// Certified-vote period whose reward-vote bundle becomes authoritative.
@@ -202,7 +183,6 @@ pub enum PbftFinalizedPeriodApplyStatus {
 }
 
 impl PbftFinalizedPeriodApplyStatus {
-    /// Stable status code used by bridge adapters and diagnostics.
     pub const fn as_u8(self) -> u8 {
         match self {
             Self::Applied => APPLY_STATUS_APPLIED,
@@ -213,7 +193,7 @@ impl PbftFinalizedPeriodApplyStatus {
         }
     }
 
-    /// Decodes a status payload emitted by legacy bridge callers.
+    /// Decodes a persisted status code.
     pub const fn from_u8(value: u8) -> Self {
         match value {
             APPLY_STATUS_APPLIED => Self::Applied,
@@ -248,11 +228,8 @@ pub struct PbftFinalizedPeriodApplyResult {
     pub block_period: u64,
     /// PBFT block hash associated with this write intent.
     pub pbft_block_hash: H256,
-    /// Storage-authenticated generation minted after a committed reward reset.
-    ///
-    /// Zero means this apply did not commit a reward-vote reset. C++ may relay
-    /// a non-zero value but the manager validates it against the shared Rust
-    /// storage handle before advancing finalization.
+    /// Zero indicates that this batch did not reset reward votes. The manager verifies a
+    /// nonzero generation against the shared storage handle before it advances.
     pub reward_votes_reset_generation: u64,
     /// Optional diagnostics / rejection text.
     pub error_code: String,

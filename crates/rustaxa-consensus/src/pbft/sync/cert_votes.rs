@@ -2,22 +2,8 @@
 
 use ethereum_types::H256;
 
-/// Compact facts for one cert vote in a synced PBFT period-data bundle.
-///
-/// Purpose:
-/// - Lets Rust own deterministic cert-vote bundle shape and threshold checks
-///   without passing materialized `PbftVote` objects between services.
-///
-/// Inputs:
-/// - The application-owned vote service supplies canonical identity fields.
-/// - `weight_present`, `weight`, and `live_vote_valid` are correlated
-///   verification facts.
-///
-/// Invariants and edge behavior:
-/// - Rust treats missing weight, invalid live validation reports, mismatched
-///   period/round/type/step, and wrong block hashes as bundle rejection facts.
-/// - Signature/VRF custody remains an exact host leaf; Rust owns DPoS weight
-///   calculation, validation, and bundle admission.
+/// The initial certificate check uses vote identity. The threshold check also requires a
+/// validation result and weight for each vote.
 #[derive(Debug, Clone, Eq, PartialEq)]
 pub struct PbftSyncCertVoteFact {
     /// Canonical vote hash for diagnostics.
@@ -40,17 +26,8 @@ pub struct PbftSyncCertVoteFact {
     pub weight: u64,
 }
 
-/// Native sync cert-vote bundle facts for deterministic validation.
-///
-/// Inputs:
-/// - `block_period` and `block_hash` identify the synced PBFT block.
-/// - `votes` carries compact per-vote facts gathered from queued cert-vote
-///   sidecars.
-/// - `check_weight_threshold` controls whether validation enforces
-///   `two_t_plus_one`; callers may perform a shape-only pass before native vote
-///   weights are resolved, then a final threshold pass afterward.
-///
-/// Outputs are produced by [`validate_pbft_sync_cert_vote_bundle`].
+/// Set `check_weight_threshold` after validation has supplied the vote weights and the
+/// threshold.
 #[derive(Debug, Clone, Eq, PartialEq)]
 pub struct PbftSyncCertVoteBundleFact {
     /// Candidate PBFT block period.
@@ -59,7 +36,7 @@ pub struct PbftSyncCertVoteBundleFact {
     pub block_hash: H256,
     /// Compact facts for the current-round cert-vote bundle.
     pub votes: Vec<PbftSyncCertVoteFact>,
-    /// Whether Rust should validate `two_t_plus_one` and summed weights.
+    /// Whether to validate `two_t_plus_one` and summed weights.
     pub check_weight_threshold: bool,
     /// Whether the native PBFT service resolved the previous-period threshold.
     pub two_t_plus_one_found: bool,
@@ -84,18 +61,17 @@ pub enum PbftSyncCertVoteBundleStatus {
     StepMismatch,
     /// A vote targets a different block hash.
     BlockHashMismatch,
-    /// The VoteManager executor rejected a live vote check.
+    /// Vote validation failed.
     LiveVoteInvalid,
-    /// The VoteManager executor did not materialize a vote weight.
+    /// No weight was available for this vote.
     MissingWeight,
-    /// C++ could not load the required `2t+1` threshold.
+    /// The required `2t+1` threshold is unavailable.
     ThresholdMissing,
     /// Summed cert-vote weight is below `2t+1`.
     InsufficientWeight,
 }
 
 impl PbftSyncCertVoteBundleStatus {
-    /// Stable bridge code for CXX callers.
     pub const fn as_u8(self) -> u8 {
         match self {
             Self::Accepted => 0,
@@ -113,7 +89,7 @@ impl PbftSyncCertVoteBundleStatus {
     }
 }
 
-/// Result of Rust-owned synced cert-vote bundle validation.
+/// Result of synced cert-vote bundle validation.
 #[derive(Debug, Clone, Eq, PartialEq)]
 pub struct PbftSyncCertVoteBundleValidation {
     /// True when the bundle passed all requested checks.
@@ -143,23 +119,9 @@ fn cert_vote_validation_result(
     }
 }
 
-/// Validates deterministic facts for a synced PBFT cert-vote bundle.
-///
-/// Inputs:
-/// - `fact`: compact cert-vote facts gathered by C++ from queued vote sidecars
-///   and temporary VoteManager executor reports.
-///
-/// Outputs:
-/// - A side-effect-free validation result with stable status, total weight,
-///   checked threshold, and first bad vote hash.
-///
-/// Invariants and edge behavior:
-/// - Cert votes must be non-empty, match the candidate block period/hash, use
-///   the cert-vote type code (`3`), use the certify step (`3`), and share the
-///   first vote round.
-/// - When `check_weight_threshold` is true, Rust also requires every vote to
-///   have passed live VoteManager validation, every weight to be present, the
-///   threshold to be available, and summed weight to satisfy `2t+1`.
+/// Requires a nonempty set of step-three cert votes for one round and the requested block
+/// and period. The weight check also requires valid votes with known weights that together
+/// reach `2t+1`.
 #[must_use]
 pub fn validate_pbft_sync_cert_vote_bundle(
     fact: PbftSyncCertVoteBundleFact,

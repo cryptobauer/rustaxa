@@ -1,10 +1,5 @@
-//! Rust-owned PBFT vote persistence runtime.
-//!
-//! Vote admission and progress planning decide which durable vote rows must
-//! change, but storage commit ordering belongs here. This module receives
-//! canonical vote payloads and compact hashes, validates storage-only facts,
-//! creates one `rustaxa-storage` batch per logical operation, and commits or
-//! rejects the operation without routing through C++ batch ids.
+//! Commits each vote operation in one storage batch. The admission and progress planners
+//! select the rows to change.
 
 use anyhow::Result;
 use ethereum_types::H256;
@@ -20,7 +15,6 @@ pub enum PbftVotePersistenceStatus {
 }
 
 impl PbftVotePersistenceStatus {
-    /// Stable bridge status code.
     #[must_use]
     pub const fn as_u8(self) -> u8 {
         match self {
@@ -42,7 +36,7 @@ pub struct PbftVoteStorageRecord {
 /// Latest-round `2t+1` vote bundle selected by vote progress.
 #[derive(Debug, Clone, Eq, PartialEq)]
 pub struct PbftTwoTPlusOneVoteBundle {
-    /// C++-compatible `TwoTPlusOneVotedBlockType` discriminant.
+    /// Numeric code for the threshold mapping kind.
     pub kind: u8,
     /// PBFT period represented by the bundle.
     pub period: u64,
@@ -56,7 +50,7 @@ pub struct PbftTwoTPlusOneVoteBundle {
     pub votes_bundle_rlp: Vec<u8>,
 }
 
-/// Operation-level VoteManager persistence request for one accepted vote.
+/// Optional reward and threshold writes for one accepted vote.
 #[derive(Debug, Clone, Eq, PartialEq, Default)]
 pub struct PbftVoteProgressPersistenceWrite {
     /// Optional accepted stale cert vote to store as an extra reward vote.
@@ -65,11 +59,7 @@ pub struct PbftVoteProgressPersistenceWrite {
     pub two_t_plus_one_bundle: Option<PbftTwoTPlusOneVoteBundle>,
 }
 
-/// Atomic persistence request for one locally generated PBFT vote admission.
-///
-/// The own-vote row and any progress rows derived from the same admission are
-/// committed in one native storage batch. The request is constructed only
-/// after native validation and never crosses CXX.
+/// Commit the local vote and the progress rows from its admission together.
 #[derive(Debug, Clone, Eq, PartialEq)]
 pub struct PbftLocalVotePersistenceWrite {
     /// Weighted latest-round own-vote row for the admitted local vote.
@@ -78,7 +68,7 @@ pub struct PbftLocalVotePersistenceWrite {
     pub progress: PbftVoteProgressPersistenceWrite,
 }
 
-/// Result returned after one Rust-owned PBFT vote persistence operation.
+/// Result returned after one PBFT vote persistence operation.
 #[derive(Debug, Clone, Eq, PartialEq)]
 pub struct PbftVotePersistenceResult {
     /// Stable operation status.
@@ -114,25 +104,9 @@ fn validate_votes_bundle_rlp(bytes: &[u8]) -> bool {
     rlp.is_list() && rlp.item_count().is_ok()
 }
 
-/// Persists VoteManager durable effects for one accepted PBFT vote.
-///
-/// Inputs:
-/// - `storage`: native Rust storage handle.
-/// - `write`: optional extra reward-vote record and optional latest-round
-///   `2t+1` bundle selected by vote progress.
-///
-/// Outputs:
-/// - `Applied` with a logical write count after the Rust-owned batch commits.
-/// - `Rejected` with a stable error code when validation or storage fails.
-///
-/// Invariants and edge behavior:
-/// - Both optional effects are applied through one Rust storage batch.
-/// - `2t+1` bundle replacement is delete-plus-put atomic.
-/// - Vote bytes are preserved as canonical storage bytes and not decoded into
-///   C++ vote objects.
-/// - Extra reward-vote writes and cert-bundle replacements hold the shared
-///   reward-storage guard through commit, preventing interleaving with
-///   finalization reset or one-time legacy cursor bootstrap.
+/// Commits the extra reward vote and threshold bundle in one batch. Reward writes hold the
+/// shared storage lock through commit to exclude concurrent reward resets and cursor
+/// initialization.
 pub fn persist_pbft_vote_progress(
     storage: &Storage,
     write: PbftVoteProgressPersistenceWrite,
@@ -228,24 +202,8 @@ fn persist_vote_batch(
     Ok(applied(applied_writes))
 }
 
-/// Clears latest-round own verified votes through a Rust-owned batch.
-///
-/// Inputs:
-/// - `storage`: native Rust storage handle.
-///
-/// Outputs:
-/// - `Applied` with the number of delete intents committed.
-/// - `Rejected` with a stable storage error code when a delete or commit fails.
-///
-/// Invariants and edge behavior:
-/// - The operation creates and commits its own Rust storage batch; no C++ batch
-///   id participates.
-/// - Keys are enumerated directly from the native latest-round own-vote column
-///   before the batch is constructed, so callers cannot accidentally leave
-///   rows behind by supplying an incomplete compatibility-sidecar list.
-/// - A storage-owned mutex serializes enumeration and commit with production
-///   saves and PBFT-service verified-vote queries sharing the `Storage` instance.
-/// - Missing keys are RocksDB delete no-ops, matching legacy semantics.
+/// Enumerates and deletes the local votes under the same storage lock used for saves. This
+/// prevents a new vote from appearing between enumeration and commit.
 pub fn clear_own_verified_votes(storage: &Storage) -> Result<PbftVotePersistenceResult> {
     let _guard = storage.lock_own_verified_votes()?;
     let vote_hashes = storage.pbft().own_verified_vote_hashes()?;
@@ -269,21 +227,8 @@ pub fn clear_own_verified_votes(storage: &Storage) -> Result<PbftVotePersistence
     Ok(applied(applied_writes))
 }
 
-/// Persists one locally generated own verified vote through a Rust-owned batch.
-///
-/// Inputs:
-/// - `storage`: native Rust storage handle.
-/// - `vote`: weighted own-vote payload keyed by canonical vote hash.
-///
-/// Outputs:
-/// - `Applied` after the latest-round own-vote row commits.
-/// - `Rejected` with a storage error code when the write or commit fails.
-///
-/// Invariants and edge behavior:
-/// - Existing own-vote rows for the same hash are overwritten, matching legacy
-///   RocksDB put semantics.
-/// - A storage-owned mutex serializes the full save with lifecycle/direct
-///   clears and PBFT-service verified-vote production queries sharing the storage.
+/// Replaces the local weighted vote at its canonical hash. The storage lock serializes the
+/// write with cleanup and queries.
 pub fn save_own_verified_vote(
     storage: &Storage,
     vote: PbftVoteStorageRecord,
@@ -303,18 +248,7 @@ pub fn save_own_verified_vote(
     Ok(applied(1))
 }
 
-/// Removes extra reward votes through a Rust-owned batch.
-///
-/// Inputs:
-/// - `storage`: native Rust storage handle.
-/// - `vote_hashes`: extra reward-vote keys to delete.
-///
-/// Outputs:
-/// - `Applied` after deletes commit.
-/// - `Rejected` with a storage error code on storage failure.
-///
-/// Invariants and edge behavior:
-/// - Missing keys are delete no-ops, matching legacy behavior.
+/// Deletes extra reward votes in one batch. Missing keys have no effect.
 pub fn remove_extra_reward_votes(
     storage: &Storage,
     vote_hashes: Vec<H256>,

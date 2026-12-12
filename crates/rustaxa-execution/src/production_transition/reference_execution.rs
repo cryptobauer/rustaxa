@@ -1,3 +1,6 @@
+//! Integration tests can select trie roots or logical effects on the current thread.
+//! The previous selection is restored when the test scope ends, including on unwind.
+
 use anyhow::{Result, bail};
 use rustaxa_consensus::concrete_state_projection::FinalChainConcreteProjectionVersion::{
     self, LogicalEffects, TrieRoots,

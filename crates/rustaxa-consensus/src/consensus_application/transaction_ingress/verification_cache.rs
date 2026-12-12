@@ -1,3 +1,6 @@
+//! Reuse signed envelope decoding for identical input bytes.
+//! Admission still checks the transaction against the current chain and pool.
+
 use std::hash::{BuildHasher, RandomState};
 use std::sync::Mutex;
 

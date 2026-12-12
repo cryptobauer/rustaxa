@@ -95,7 +95,7 @@ impl ConsensusExecutionPort for StartupLeaf<'_> {
         anyhow::bail!("unexpected pillar read")
     }
 }
-/// Synthetic test checks only; this is not production owner authority.
+/// Checks the fixture head and concrete provenance without acquiring publication rights.
 struct SyntheticKernelBinding<'a> {
     chain: &'a FinalChain,
     path: &'a Path,
@@ -116,7 +116,7 @@ impl PbftProbeOwnerBinding for SyntheticKernelBinding<'_> {
     }
 }
 
-/// Synthetic native/configuration facts; concrete facts come from this owner.
+/// Uses synthetic native configuration and reads concrete state from the borrowed owner.
 struct BorrowedSyntheticKernelBinding<'a> {
     chain: &'a FinalChain,
     owner: &'a ConcreteStateLifecycle,

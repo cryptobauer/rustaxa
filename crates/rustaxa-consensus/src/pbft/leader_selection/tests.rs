@@ -1,3 +1,5 @@
+//! Builds signed proposals and matching DAG and FinalChain state for leader selection.
+
 use super::*;
 use crate::{
     dag::{dag_manager_block_from_rlp, save_dag_block_to_storage},

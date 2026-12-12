@@ -2,11 +2,7 @@
 
 use super::*;
 
-/// Combined side-effect-free runtime plan for one PBFT sync pass.
-///
-/// This value couples the deterministic period-admission plan with the
-/// deterministic finalized-transaction lookup plan so `processPeriodData()` can
-/// consume a single return object in a Rust-enabled orchestration path.
+/// Combines the admission decision with the finalized transaction lookups for this period.
 #[derive(Debug, Clone, Eq, PartialEq)]
 pub struct PbftSyncRuntimePlan {
     /// Runtime-normalized period-admission decision and low-level decision plan.
@@ -62,7 +58,7 @@ impl PbftSyncRuntimePlan {
 pub struct PbftSyncPeriodAdmissionRuntimePlan {
     /// Normalized runtime action for the candidate.
     pub action: PbftSyncAdmissionRuntimeAction,
-    /// Full low-level planner output preserved for C++ boundary mapping.
+    /// Full admission plan for diagnostics.
     pub plan: PbftSyncPeriodAdmissionPlan,
 }
 
@@ -92,7 +88,7 @@ impl PbftSyncPeriodAdmissionRuntimePlan {
         self.plan.accept_period_data
     }
 
-    /// Expose the underlying low-level plan for bridge conversion.
+    /// Returns the underlying admission plan.
     pub fn into_plan(self) -> PbftSyncPeriodAdmissionPlan {
         self.plan
     }

@@ -1,3 +1,5 @@
+//! Peer identity in the 64-byte format used by discovery and RLPx.
+
 use ethereum_types::H512;
 
 /// Ethereum node identifier used to attribute peer-originated network data.

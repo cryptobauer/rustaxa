@@ -113,8 +113,8 @@ impl BoundConsensusApplication {
         Ok(&self.publication_predecessor()?.observation == observation)
     }
 
-    /// Construction-only entry for the sole closed execution owner. The old
-    /// read-only restore path cannot retrieve or upgrade to this capability.
+    /// Claim the publisher role before restore. Bind the returned authority
+    /// to this application identity and execution epoch.
     #[doc(hidden)]
     pub fn restore_existing_for_execution_owner(
         selected: &rustaxa_config::SelectedProductionConfig,

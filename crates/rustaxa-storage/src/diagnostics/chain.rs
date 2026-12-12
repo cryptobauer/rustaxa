@@ -50,11 +50,9 @@ pub(super) fn report(storage: &Storage) -> Result<ChainReport> {
 
     println!();
     print_section("2. LAST FINALIZED PERIOD");
-    // Read from final_chain_meta (key LAST_NUMBER=1) — this is the actual last finalized block number
     let last_period = read_last_block_number(storage)?;
     println!("  Last finalized period (final_chain_meta): {last_period}");
 
-    // Also read PBFT chain head from pbft_head (key = zero hash = JSON)
     let (pbft_chain_size, pbft_last_hash) = read_pbft_chain_head(storage)?;
     println!("  PBFT chain size (pbft_head):              {pbft_chain_size}");
     println!("  PBFT last block hash:                     {pbft_last_hash:?}");
@@ -64,7 +62,6 @@ pub(super) fn report(storage: &Storage) -> Result<ChainReport> {
         );
     }
 
-    // Read the last few period_data entries
     println!();
     print_section("3. RECENT FINALIZED PERIODS (last 5)");
     let start = if last_period > 4 { last_period - 4 } else { 1 };
@@ -122,7 +119,6 @@ pub(super) fn report(storage: &Storage) -> Result<ChainReport> {
     let proposed = storage.pbft().proposed_rlp()?;
     println!("  Total count: {}", proposed.len());
 
-    // Aggregate by period and anchor
     let mut by_period = ProposedBlocks::new();
     let mut decode_errors = 0;
     for block_rlp in &proposed {

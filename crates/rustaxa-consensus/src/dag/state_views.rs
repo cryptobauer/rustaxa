@@ -78,9 +78,7 @@ impl DagManagerState {
 
     /// Returns graph facts needed by the DAG proposer before live transaction selection.
     ///
-    /// Output fields are derived from the Rust DAG mirror so the proposer does not perform C++ `DagBlock` lookups for
-    /// frontier level, anchor, or non-finalized pressure checks. Missing frontier metadata intentionally maps to level
-    /// `0`, matching the legacy proposer fallback and allowing callers to reject later through existing validation.
+    /// A missing frontier level defaults to zero for proposal planning.
     pub fn proposer_frontier_facts(&self) -> DagProposerFrontierFacts {
         let mut max_frontier_level = self.reference_metadata(self.frontier.pivot).level;
         for tip in &self.frontier.tips {

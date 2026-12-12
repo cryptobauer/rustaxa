@@ -347,10 +347,7 @@ impl FinalChain {
 
     /// Returns the persisted FinalChain execution counters from Rust storage.
     ///
-    /// These counters are absolute values published with finalized-block
-    /// visibility. C++ shims may mirror them into temporary sidecar atomics for
-    /// legacy public API compatibility, but consensus storage ownership remains
-    /// in `rustaxa-storage`.
+    /// Publication stores the absolute counts in the same batch as the block.
     pub fn execution_status(&self) -> Result<FinalChainExecutionStatus, anyhow::Error> {
         self.finalization_execution_status(0, 0)
     }

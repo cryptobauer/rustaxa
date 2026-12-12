@@ -1,11 +1,4 @@
-//! Strict codecs for StateAPI concrete projection, provenance, and markers.
-//!
-//! StateAPI owns a concrete EVM/state-db leaf and returns these values only as
-//! canonical RLP bytes. Rust verifies their exact database/chain/generation
-//! identity, digests, roots, ordering, and duplicates. Consensus precompile
-//! invocations and rewards inputs are then replayed independently; raw account
-//! and storage rows are evidence and account synchronization inputs, not a
-//! substitute for Rust DPoS/slashing semantics.
+//! Encode and verify concrete state projections and provenance.
 
 mod decoding;
 pub use decoding::decode_concrete_state_projection;
@@ -33,34 +26,30 @@ use crate::{
     FinalChainEvmTransactionResult,
 };
 
-/// Invocation completed without a reverted containing frame.
+/// No enclosing frame reverted.
 pub const FINAL_CHAIN_CONCRETE_INVOCATION_NORMAL: u8 = 0;
-/// Invocation's own frame reverted, while legacy precompile writes survived.
+/// The call reverted but precompile writes survived.
 pub const FINAL_CHAIN_CONCRETE_INVOCATION_OWN_FRAME_REVERTED: u8 = 1;
-/// An enclosing frame reverted, while legacy precompile writes survived.
+/// An ancestor reverted but precompile writes survived.
 pub const FINAL_CHAIN_CONCRETE_INVOCATION_PARENT_FRAME_REVERTED: u8 = 2;
 
-/// One account value in a transaction effect or at the post-rewards root.
-///
-/// Rows are strictly address-ordered. Empty bytes encode account deletion.
-/// Non-empty values use the five-field physical account shape. A V2
-/// transaction effect leaves its storage root field empty.
+/// Order rows strictly by address. Empty bytes delete the account. V2
+/// transaction effects leave the storage root empty in the five-field row.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FinalChainConcreteAccountProjection {
     pub address: [u8; 20],
     pub raw_account_rlp: Vec<u8>,
 }
 
-/// One slot in the complete monotonic DPoS/slashing raw storage catalog.
+/// A slot in the monotonic DPoS and slashing catalog.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FinalChainConcreteStorageProjection {
     pub contract: [u8; 20],
     pub key: [u8; 32],
-    /// Empty bytes encode absence; otherwise this is the raw stored value.
+    /// Empty bytes mean absence.
     pub value: Vec<u8>,
 }
 
-/// One ordered, revert-aware concrete DPoS/slashing invocation.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FinalChainConcreteInvocation {
     pub transaction_index: u64,
@@ -80,25 +69,20 @@ pub struct FinalChainConcreteInvocation {
     pub disposition: u8,
 }
 
-/// Per-transaction concrete effects in execution order.
-///
-/// Effects are contiguous from index zero. Account and storage rows are sorted,
-/// invocation order is strict, and the concatenated invocation lists must equal
-/// the projection-wide transcript byte-for-byte.
+/// Effects start at index zero without gaps. Concatenated invocation lists
+/// must reproduce the full transcript in order.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FinalChainConcreteTransactionEffect {
     pub index: u64,
     pub transaction_rlp: Vec<u8>,
     pub execution_result_rlp: Vec<u8>,
-    /// V1 commits to an intermediate trie root. V2 uses the next period and
-    /// predecessor root as a logical state identity.
+    /// V1 uses a trie root. V2 pairs the next period with the predecessor root.
     pub intermediate_state: FinalChainConcreteState,
     pub accounts: Vec<FinalChainConcreteAccountProjection>,
     pub storage: Vec<FinalChainConcreteStorageProjection>,
     pub invocations: Vec<FinalChainConcreteInvocation>,
 }
 
-/// Evidence used for each transaction in a concrete projection.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[repr(u64)]
 pub enum FinalChainConcreteProjectionVersion {
@@ -108,7 +92,6 @@ pub enum FinalChainConcreteProjectionVersion {
 }
 
 impl FinalChainConcreteProjectionVersion {
-    /// Binds the concrete marker and provenance to the request and evidence version.
     pub fn plan_hash(self, request_digest: [u8; 32]) -> [u8; 32] {
         match self {
             Self::TrieRoots => request_digest,
@@ -126,7 +109,6 @@ impl FinalChainConcreteProjectionVersion {
     }
 }
 
-/// Root-bound concrete result spanning transactions and rewards.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FinalChainConcreteStateProjection {
     pub version: FinalChainConcreteProjectionVersion,
@@ -144,7 +126,7 @@ pub struct FinalChainConcreteStateProjection {
     pub catalog_hash: [u8; 32],
 }
 
-/// Hashes canonical projection bytes using the domain for their evidence version.
+/// The evidence version selects the hash domain.
 pub fn concrete_projection_digest(
     version: FinalChainConcreteProjectionVersion,
     bytes: &[u8],
@@ -164,7 +146,7 @@ pub fn concrete_projection_digest(
     }
 }
 
-/// Encodes a transaction account without a storage trie commitment.
+/// Omit the storage trie commitment.
 pub fn encode_logical_transaction_account(physical_rlp: &[u8]) -> anyhow::Result<Vec<u8>> {
     if physical_rlp.is_empty() {
         return Ok(Vec::new());
@@ -182,12 +164,8 @@ pub fn encode_logical_transaction_account(physical_rlp: &[u8]) -> anyhow::Result
     Ok(stream.out().to_vec())
 }
 
-/// Validates a projection/provenance pair against expected execution facts.
-///
-/// The pair must share one identity/generation/plan/catalog, provenance must
-/// digest the exact projection bytes, and all state roots must match the
-/// session-owned concrete lineage. Transaction/reward hashes are caller-owned
-/// identities and are checked independently rather than inferred from roots.
+/// Check shared identity, generation, plan, catalog, projection digest and roots.
+/// Transaction and reward hashes must independently match the supplied inputs.
 #[allow(
     clippy::too_many_arguments,
     reason = "Pair validation compares independent projection, state, and chain identity inputs."
@@ -263,8 +241,6 @@ pub fn validate_concrete_state_pair(
     Ok((projection, provenance))
 }
 
-/// Canonically encodes a projection. Public callers normally receive bytes
-/// from StateAPI; this encoder exists for fake-port and differential fixtures.
 pub fn encode_concrete_state_projection(projection: &FinalChainConcreteStateProjection) -> Vec<u8> {
     let mut stream = RlpStream::new_list(13);
     stream.append(&(projection.version as u64));
@@ -343,8 +319,7 @@ fn append_invocations(stream: &mut RlpStream, invocations: &[FinalChainConcreteI
     }
 }
 
-/// Derives the catalog hash from sorted `(address,key)` identities exactly as
-/// StateAPI does; values are intentionally excluded from this inventory hash.
+/// Hash sorted address and key pairs. Values are excluded.
 pub fn concrete_storage_catalog_hash(storage: &[FinalChainConcreteStorageProjection]) -> [u8; 32] {
     rustaxa_types::codec::rlp::concrete_lifecycle::concrete_storage_slot_catalog_hash(
         storage.iter().map(
@@ -481,12 +456,8 @@ fn fixed<const N: usize>(rlp: &Rlp<'_>, field: &str) -> anyhow::Result<[u8; N]> 
     Ok(result)
 }
 
-/// Encodes the StateAPI `vm.Transaction` value independently from the signed
-/// canonical transaction envelope. StateAPI records this seven-field execution
-/// input in each concrete per-transaction effect. The caller supplies an already
-/// selected transaction; this codec performs no admission or execution checks.
-/// The full nonce is preserved. An absent receiver is empty RLP data. Hash,
-/// signature, position and system classification are not StateAPI fields.
+/// Encode seven execution fields without the signature or hash.
+/// An absent receiver uses empty RLP data. The caller handles admission.
 pub fn encode_concrete_evm_transaction(transaction: &FinalChainEvmTransactionInput) -> Vec<u8> {
     encode_concrete_evm_transaction_fields(
         transaction.sender,
@@ -499,8 +470,7 @@ pub fn encode_concrete_evm_transaction(transaction: &FinalChainEvmTransactionInp
     )
 }
 
-/// Encodes the seven StateAPI transaction fields in their canonical order.
-/// Both publication and replay borrow the calldata and preserve the full nonce.
+/// Borrow calldata and preserve the full nonce.
 pub fn encode_concrete_evm_transaction_fields(
     sender: [u8; 20],
     gas_price: rustaxa_types::FinalChainGasPrice,
@@ -525,12 +495,8 @@ pub fn encode_concrete_evm_transaction_fields(
     stream.out().to_vec()
 }
 
-/// Encodes the exact six-field StateAPI execution result, independently of the receipt.
-///
-/// Preserves output, attempted creation address, ordered logs/topics, gas used and
-/// both error payloads. No creation address encodes as twenty zero bytes. The
-/// caller remains responsible for validating status, cumulative gas and receipt
-/// consistency; none of those derived fields participates in this encoding.
+/// Encode six execution fields separately from the receipt. An absent
+/// creation address uses twenty zero bytes. The caller checks receipt consistency.
 pub fn encode_concrete_execution_result(result: &FinalChainEvmTransactionResult) -> Vec<u8> {
     let mut stream = RlpStream::new_list(6);
     stream.append(&result.output);
@@ -551,12 +517,7 @@ pub fn encode_concrete_execution_result(result: &FinalChainEvmTransactionResult)
     stream.out().to_vec()
 }
 
-/// Encodes the ordered StateAPI rewards input as a list of canonical period-stat RLPs.
-///
-/// Inputs must already be validated `RewardsStatsPeriodRlp` values from the Rust
-/// rewards planner. This encoding preserves each inner value verbatim, including
-/// order; it does not decode, authorize, sort or recompute the supplied facts.
-/// Empty input yields the empty RLP list, with no C API wrapper structure.
+/// Wrap validated reward rows in input order. Preserve each row verbatim.
 pub fn encode_concrete_rewards_input(stats: &[RewardsStatsPeriodRlp]) -> Vec<u8> {
     let mut stream = rlp::RlpStream::new_list(stats.len());
     for stat in stats {

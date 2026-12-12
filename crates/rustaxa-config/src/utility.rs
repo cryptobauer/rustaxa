@@ -1,4 +1,4 @@
-//! Execute commands that return before opening operator files or starting App.
+//! Handle utility commands before node configuration and service startup.
 
 use crate::services::LocalLight;
 use crate::wallet::{NodeKey, VrfKey};

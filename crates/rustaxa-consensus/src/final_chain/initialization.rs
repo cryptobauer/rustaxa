@@ -88,11 +88,10 @@ impl FinalChain {
         )
     }
 
-    /// Constructs FinalChain with the concrete StateAPI root for period zero.
-    ///
-    /// Production bootstrap uses this constructor so the genesis header and
-    /// every later finalized header share one concrete-root policy. The root is
-    /// verified against an existing genesis header and is never rewritten.
+    /// Constructs FinalChain with an explicit concrete genesis root. If the
+    /// genesis header already exists, its root must match. Production bootstrap
+    /// also supplies the Ficus activation period through
+    /// [`Self::new_with_genesis_state_root_and_ficus_activation`].
     #[allow(
         clippy::too_many_arguments,
         reason = "Keep the expected genesis state root explicit at the initialization boundary."

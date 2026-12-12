@@ -1,12 +1,5 @@
-//! PBFT vote event fact construction from canonical vote bytes.
-//!
-//! This module is the consensus-side boundary between future ingress pipeline
-//! events and the existing PBFT vote progress runtime. It does not own network
-//! packets, peer state, live C++ `PbftVote` objects, FinalChain lookups, storage
-//! writes, or gossip. Callers provide canonical legacy PBFT vote RLP bytes plus
-//! the already-calculated vote weight and ingress/validation flags; Rust
-//! inspects the bytes and returns compact facts suitable for vote-progress
-//! planning.
+//! Converts signed vote bytes and a separately verified weight into vote progress inputs.
+//! Ingress and reward flags come from the caller.
 
 use crate::pbft_vote_progress::{PbftVoteIdentity, PbftVoteProgressFact};
 use crate::pbft_vote_validation::{
@@ -34,7 +27,6 @@ pub enum PbftVoteEventFactStatus {
 }
 
 impl PbftVoteEventFactStatus {
-    /// Stable numeric status used by bridge payloads.
     #[must_use]
     pub const fn as_u8(self) -> u8 {
         match self {
@@ -48,7 +40,6 @@ impl PbftVoteEventFactStatus {
         }
     }
 
-    /// Stable error code for bridge and log consumers.
     #[must_use]
     pub const fn error_code(self) -> &'static str {
         match self {
@@ -79,7 +70,6 @@ pub struct PbftVoteEventFactFlags {
 pub struct PbftVoteEventFact {
     /// Primary derivation status.
     pub status: PbftVoteEventFactStatus,
-    /// Stable error code for bridge/log consumers.
     pub error_code: &'static str,
     /// Compact progress facts when `status == Ready`.
     pub progress_fact: Option<PbftVoteProgressFact>,
@@ -99,24 +89,8 @@ impl PbftVoteEventFact {
     }
 }
 
-/// Builds PBFT vote progress facts from canonical legacy vote RLP.
-///
-/// Inputs:
-/// - `canonical_vote_rlp`: legacy `PbftVote::rlp(true, false)` bytes.
-/// - `weight`: already-calculated vote weight from validation.
-/// - `flags`: caller-supplied ingress/validation booleans that are not encoded
-///   in the vote bytes.
-///
-/// Outputs:
-/// - `Ready` with compact [`PbftVoteProgressFact`] when the canonical bytes can
-///   derive the consensus identity and the supplied weight is non-zero.
-/// - A stable rejection status for malformed bytes, invalid signature recovery,
-///   or invalid weight.
-///
-/// Invariants and edge behavior:
-/// - This function does not validate DPoS eligibility, VRF proof, replay state,
-///   proposed-block sidecar availability, or stale-reward membership.
-/// - Peer-controlled malformed bytes return statuses, not errors.
+/// Checks the signed identity and supplied weight. The caller must verify eligibility and
+/// sortition separately. Malformed data produces a rejection status.
 pub fn build_pbft_vote_event_fact(
     canonical_vote_rlp: &[u8],
     weight: u64,
@@ -177,23 +151,7 @@ impl From<&PbftCanonicalVoteValidation> for PbftVoteIdentity {
     }
 }
 
-/// Builds PBFT vote progress facts from a canonical validation result.
-///
-/// Inputs:
-/// - `validation`: Rust canonical vote validation output. It must be accepted
-///   and include a calculated weight before a progress fact can be produced.
-/// - `flags`: caller-supplied ingress/validation booleans that are not encoded
-///   in the vote bytes.
-///
-/// Outputs:
-/// - `Ready` with compact progress facts when validation accepted and returned
-///   a non-zero calculated weight.
-/// - Stable pending/rejected/weight statuses otherwise.
-///
-/// Invariants and edge behavior:
-/// - Embedded RLP weight is never used. The progress fact weight is the
-///   Rust-calculated validation weight.
-/// - This function does not mutate replay state or verified-vote state.
+/// Uses the nonzero weight from accepted validation. Any embedded weight is ignored.
 #[must_use]
 pub fn build_pbft_vote_event_fact_from_validation(
     validation: &PbftCanonicalVoteValidation,

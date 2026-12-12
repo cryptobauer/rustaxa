@@ -1,4 +1,6 @@
-//! Closed acquisition for unpublished Rust transition computation.
+//! Capture an execution request and its predecessor for private computation.
+//! Certificate evidence binds the result to its issuer. Publication repeats
+//! the checks that depend on the current application state.
 use super::*;
 use crate::consensus_application_runtime::{ScheduledSyncedCertificate, SyncedCertificateRejected};
 use crate::final_chain_execution::FinalChainPreparedExternalEvmRewardsStatsPlan;
@@ -219,6 +221,7 @@ pub struct ApplicationTransitionContext<'a> {
     readers: Arc<rustaxa_storage::ConcreteCheckpointReaders>,
 }
 impl<'a> ApplicationTransitionContext<'a> {
+    /// Return evidence only if preparation checked a certificate for this request.
     pub fn into_verified_certificate(self) -> Option<VerifiedCertificateEvidence> {
         let Self {
             application,
@@ -248,6 +251,7 @@ impl<'a> ApplicationTransitionContext<'a> {
     pub fn request(&self) -> &PbftExecutionRequest {
         &self.request
     }
+    /// Transfer the optional checkpoint simulation once.
     pub fn take_bridge_simulation(
         &mut self,
     ) -> Option<crate::native_session::FinalChainCheckpointSimulation<'a>> {
@@ -307,6 +311,8 @@ impl<'a> ApplicationTransitionContext<'a> {
             .final_chain
             .pre_magnolia_fee_reward_period(self.request.context().facts().period)
     }
+    /// Supply gas results in the original transaction order. The count, hashes
+    /// and gas prices must match the request before reward planning starts.
     pub fn plan_rewards(
         &self,
         transactions: Vec<RewardTransactionFact>,

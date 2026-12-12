@@ -1,3 +1,7 @@
+//! Linux integration tests for a separately built release validator.
+//!
+//! Each ignored test starts an isolated run. The tests use operator files,
+//! process exits and public endpoints to check behavior across restarts.
 #![cfg(target_os = "linux")]
 
 #[path = "validator/blocks.rs"]

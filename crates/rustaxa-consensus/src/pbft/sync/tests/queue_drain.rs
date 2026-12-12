@@ -1,3 +1,5 @@
+//! Checks when a dropped period permits another pop and when a failed push stops sync.
+
 use super::*;
 
 #[test]

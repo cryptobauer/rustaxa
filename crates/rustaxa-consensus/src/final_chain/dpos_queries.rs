@@ -330,7 +330,7 @@ impl FinalChain {
     /// Returns the block-scoped total amount delegated in DPoS.
     ///
     /// The value is derived from the Rust DPoS snapshot total-stake map and is
-    /// encoded as unsigned big-endian bytes for C++ `u256` conversion.
+    /// encoded as unsigned big-endian bytes.
     pub fn dpos_total_amount_delegated(
         &self,
         block_number: FinalChainBlockNumber,
@@ -370,8 +370,7 @@ impl FinalChain {
     /// Returns the block-scoped Aspen part-two total supply.
     ///
     /// Before Aspen part two this matches the legacy state API and returns
-    /// zero. After part two, missing supply is surfaced as an explicit Rust
-    /// state error instead of silently falling back to legacy C++.
+    /// zero. After part two, missing supply is a state error.
     pub fn dpos_total_supply(
         &self,
         block_number: FinalChainBlockNumber,
@@ -421,8 +420,7 @@ impl FinalChain {
 
     /// Returns a cloned DPoS snapshot for a finalized block number.
     ///
-    /// Missing snapshots are treated as explicit unsupported historical state
-    /// rather than falling back to genesis data or C++ state.
+    /// A missing snapshot is an error. Genesis data cannot replace it.
     pub(super) fn dpos_snapshot(
         &self,
         block_number: FinalChainBlockNumber,

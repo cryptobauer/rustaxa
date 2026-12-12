@@ -1,11 +1,8 @@
-//! Public query facade for Rust-owned consensus read models.
+//! Read stored consensus records and live service snapshots.
 //!
-//! The facade is the narrow read-only API that RPC, GraphQL, plugins, debug
-//! tools, and CLI code should call instead of reaching into consensus managers,
-//! mutable sidecars, or generic storage iterators. It owns cloned references to
-//! the shared storage, PBFT, and FinalChain siblings and mutates no state;
-//! callers receive stable DTOs plus canonical bytes when compatibility
-//! materializers still need legacy encodings.
+//! [`ConsensusQueryApi::new`] supports storage queries. The application adds
+//! live PBFT, DAG, transaction and FinalChain services. Check each query's
+//! availability and presence flags before formatting a public response.
 
 use crate::consensus_application::production_application::{
     ApplicationComposition, ApplicationScopeSource,
@@ -174,17 +171,10 @@ pub struct SortitionParamsChangeView {
     pub threshold_upper_min: u16,
 }
 
-/// Stable public view of a finalized FinalChain block.
+/// FinalChain header and optional PBFT hash for one block number.
 ///
-/// The view combines Rust FinalChain lookup rows with the PBFT period-data hash
-/// index used by public block formatters. It deliberately exposes plain values
-/// and canonical stored-header bytes rather than manager pointers, storage
-/// iterators, or mutable compatibility sidecars.
-///
-/// `found` is false when either the block header or block hash row is absent.
-/// The remaining fields are defaulted in that case. For genesis, or for
-/// temporary compatibility data that lacks period-data rows, `has_pbft_hash` is
-/// false and `pbft_block_hash` is zero.
+/// A missing header or block hash sets `found` to false. Check `has_pbft_hash`
+/// separately. The number lookup sets `author` to zero.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FinalChainBlockView {
     pub found: bool,
@@ -198,22 +188,15 @@ pub struct FinalChainBlockView {
     pub log_bloom: Vec<u8>,
     pub gas_used: u64,
     pub total_reward: [u8; 32],
-    /// Canonical fully materialized legacy header RLP when a live application root is attached.
+    /// Materialized header RLP, empty when no live header is available.
     pub header_rlp: Vec<u8>,
     pub stored_header_rlp: Vec<u8>,
     pub has_pbft_hash: bool,
     pub pbft_block_hash: [u8; 32],
 }
 
-/// Stable public view of one DAG block.
-///
-/// The view is loaded from Rust DAG storage and contains the base facts public
-/// RPC/GraphQL formatters need for DAG block JSON without exposing a live DAG
-/// manager or C++ block object. `block_rlp` preserves the canonical storage
-/// bytes for compatibility clients that still have to materialize a legacy C++
-/// `DagBlock` at the public API edge. `finalized_period_found` distinguishes
-/// non-finalized blocks from finalized blocks whose period/position index has
-/// already been written.
+/// DAG block facts and original storage bytes for public queries.
+/// Check `finalized_period_found` before using the period and position.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct DagBlockView {
     pub found: bool,
@@ -237,12 +220,8 @@ pub struct DagBlockView {
     pub vdf_difficulty: u16,
 }
 
-/// Stable public view of a transaction payload resolved by transaction hash.
-///
-/// The view carries canonical transaction RLP plus a source classification so
-/// public C++ adapters can materialize regular or system transaction objects at
-/// the formatting edge without calling `TransactionManager`. `found` is false
-/// when the hash is absent from both pending and finalized transaction storage.
+/// Transaction bytes and their source. Check `location_found` and
+/// `block_hash_found` separately from payload availability.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TransactionView {
     pub found: bool,
@@ -257,12 +236,7 @@ pub struct TransactionView {
     pub transaction_rlp: Vec<u8>,
 }
 
-/// Stable public view of one transaction receipt resolved by transaction lookup.
-///
-/// The view is built from Rust-owned transaction location, FinalChain block
-/// hash, transaction payload, and receipt indexes. The receipt remains canonical
-/// RLP so C++ public adapters can keep existing JSON formatting while no longer
-/// reading `FinalChain` directly for receipt lookup.
+/// Canonical receipt bytes with transaction and block context.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TransactionReceiptView {
     pub found: bool,
@@ -285,11 +259,7 @@ struct TransactionLocationView {
     block_hash: Option<[u8; 32]>,
 }
 
-/// Stable public view of optional PBFT block extra data.
-///
-/// `found` is false when the signed PBFT block has no compatible extra-data
-/// payload. When true, version fields and optional pillar-block hash mirror the
-/// legacy PBFT JSON shape without exposing a C++ `PbftBlock`.
+/// Version fields and optional pillar hash from compatible PBFT extra data.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PbftBlockExtraDataView {
     pub found: bool,
@@ -302,13 +272,8 @@ pub struct PbftBlockExtraDataView {
     pub pillar_block_hash: [u8; 32],
 }
 
-/// Stable public view of a finalized PBFT schedule block.
-///
-/// The view is decoded from stored `PeriodData` and includes the PBFT block
-/// facts and finalized DAG block order required by
-/// `taraxa_getScheduleBlockByPeriod`. It does not materialize C++ PBFT/DAG
-/// objects or expose storage iterators. `found` is false when no period data is
-/// stored for the requested period.
+/// PBFT block and finalized DAG order for `taraxa_getScheduleBlockByPeriod`.
+/// Missing period data sets `found` to false.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PbftScheduleBlockView {
     pub found: bool,
@@ -347,19 +312,13 @@ pub struct PbftNodeVersionView {
 ///
 /// `vote_rlp` is reconstructed as legacy `PbftVote::rlp(true, false)` from the
 /// optimized vote entry stored in `PeriodData`, using the bundle-level block
-/// hash, period, round, and step. Public adapters may materialize this at the
-/// formatting edge while the storage/query authority remains Rust-owned.
+/// hash, period, round and step.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PbftCertVoteRlp {
     pub vote_rlp: Vec<u8>,
 }
 
-/// Stable public view of previous-block PBFT cert votes for a finalized period.
-///
-/// The view is decoded from the cert-vote bundle embedded in finalized
-/// `PeriodData`. It returns only bundle identity and canonical vote bytes so
-/// debug/public adapters can keep legacy JSON formatting and live validation at
-/// the edge without reaching into `DbStorage` for consensus-owned period data.
+/// Previous-block cert votes carried by the requested finalized period.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PbftPeriodCertVotesView {
     pub found: bool,
@@ -371,13 +330,8 @@ pub struct PbftPeriodCertVotesView {
     pub votes: Vec<PbftCertVoteRlp>,
 }
 
-/// Read-only public query facade over Rust consensus storage.
-///
-/// The API owns only a cloned Rust storage handle. It does not own RPC/GraphQL
-/// formatting, transaction expansion, account/state reads, network sync
-/// execution, or plugin lifecycle. Those callers may format returned DTOs into
-/// legacy JSON or objects while this facade remains the single consensus read
-/// boundary.
+/// Read access to primary storage and optional live consensus services.
+/// Live status queries return an error when their service is absent.
 pub struct ConsensusQueryApi {
     composition: ApplicationComposition,
     storage: Arc<Storage>,
@@ -398,12 +352,7 @@ impl ConsensusQueryApi {
         }
     }
 
-    /// Creates the application-root query client over durable storage and the
-    /// live PBFT owner.
-    ///
-    /// Only [`crate::ConsensusApplication`] constructs this form. Public
-    /// clients can observe the current in-memory chain head without receiving
-    /// a mutable PBFT service or a separately constructible chain facade.
+    /// Attach live services from the same application as the storage handle.
     pub(crate) fn new_live_composed(
         storage: Arc<Storage>,
         pbft: Arc<PbftService>,

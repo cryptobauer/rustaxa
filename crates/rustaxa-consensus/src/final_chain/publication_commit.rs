@@ -1,18 +1,14 @@
-//! Publishes the external EVM state and verifies its durable artifacts.
+//! Publishes FinalChain records after a concrete commit and verifies the stored data.
 
 use super::*;
 
 impl FinalChain {
     /// Applies a validated external-EVM FinalChain publication plan.
     ///
-    /// Inputs are the non-mutating Rust publication plan and the lifecycle
-    /// decision produced after the external executor reports committed staged
-    /// state. The method validates request identity, recomputes the plan id,
-    /// checks the current FinalChain head, and writes header, receipt,
-    /// transaction-location, receipt-by-hash, bloom-index, execution-counter,
-    /// period system transaction hash, and `LAST_NUMBER` rows in one Rust-owned
-    /// batch. It does not execute EVM, receive `StateAPI` handles, or mutate
-    /// external staged state.
+    /// The executor must already have committed the staged state. This method
+    /// checks request identity, the plan ID and the current head. It commits
+    /// the header, receipts, indexes, counters and `LAST_NUMBER` in one primary
+    /// store batch.
     pub fn publish_external_evm_publication(
         &self,
         plan: FinalChainExternalEvmPublicationPlan,

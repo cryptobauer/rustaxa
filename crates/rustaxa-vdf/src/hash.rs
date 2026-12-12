@@ -198,7 +198,6 @@ mod tests {
         let result1 = h2p1.hash_to_prime(&input).unwrap();
         let result2 = h2p2.hash_to_prime(&input).unwrap();
 
-        // Same input should produce same prime (deterministic)
         assert_eq!(result1, result2);
     }
 

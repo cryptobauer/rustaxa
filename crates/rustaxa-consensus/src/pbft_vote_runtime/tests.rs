@@ -1,3 +1,5 @@
+//! Builds signed votes, chain rows and validation results for vote recovery tests.
+
 mod admission;
 mod payloads;
 mod restore;

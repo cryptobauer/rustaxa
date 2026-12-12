@@ -1,12 +1,5 @@
-//! Deterministic pillar-chain planning helpers.
-//!
-//! This module owns side-effect-free pillar-chain rules that do not require
-//! storage, networking, live C++ objects, or FinalChain calls. C++ shims still
-//! source DPoS vote-count snapshots, construct `PillarBlock` objects, persist
-//! current/finalized pillar state, and emit events. Rust owns the deterministic
-//! vote-count delta ordering, pillar-block parent/period linkage decision, and
-//! storage commits for pillar rows that the Rust-mode pillar manager routes
-//! through `rustaxa-storage`.
+//! Computes changes in eligible vote counts, checks pillar block linkage and plans
+//! finalization. The storage helpers persist the encoded rows used at startup.
 
 mod storage;
 pub use storage::{
@@ -27,49 +20,23 @@ use ethereum_types::{H160, H256};
 use rustaxa_storage::Storage;
 use std::collections::BTreeMap;
 
-/// Validator vote-count snapshot fact supplied by the C++ manager shim.
-///
-/// Inputs:
-/// - `address` is the validator account.
-/// - `vote_count` is the eligible vote count at the queried DPoS period.
-///
-/// Invariants:
-/// - The vector order is preserved by first-pillar-block planning for byte
-///   compatibility with the legacy manager's direct transform path.
+/// Eligible vote count at the DPoS period used for this pillar block.
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
 pub struct PillarValidatorVoteCount {
     pub address: H160,
     pub vote_count: u64,
 }
 
-/// One ordered validator vote-count delta for a pillar block.
-///
-/// Outputs:
-/// - `vote_count_change` mirrors the C++ `int32_t` pillar-block field.
-///
-/// Edge behavior:
-/// - Deltas outside the signed 32-bit field range are rejected instead of
-///   silently truncating before C++ materializes a `PillarBlock`.
+/// The signed change must fit the 32-bit pillar block field.
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
 pub struct PillarValidatorVoteCountChange {
     pub address: H160,
     pub vote_count_change: i32,
 }
 
-/// Computes legacy-compatible validator vote-count changes for a new pillar block.
-///
-/// Inputs:
-/// - `current_vote_counts` is the latest DPoS eligible-vote snapshot.
-/// - `previous_vote_counts` is the snapshot stored with the current pillar
-///   block when planning a non-first pillar block. Pass an empty slice for the
-///   first pillar block.
-///
-/// Outputs:
-/// - For the first pillar block, returns every current vote count as a positive
-///   change in the caller-provided order.
-/// - For later pillar blocks, returns address-ordered non-zero deltas for
-///   changed/new validators plus negative deltas for validators absent from the
-///   current snapshot.
+/// With an empty prior snapshot, emits every current count in input order. Otherwise, emits
+/// additions, removals and changed counts in address order. Rejects changes outside the
+/// signed 32-bit range.
 pub fn plan_pillar_vote_count_changes(
     current_vote_counts: &[PillarValidatorVoteCount],
     previous_vote_counts: &[PillarValidatorVoteCount],
@@ -119,9 +86,7 @@ pub fn plan_pillar_vote_count_changes(
         .collect()
 }
 
-/// Pillar block linkage validation status.
-///
-/// These statuses are exposed as stable bridge codes for C++ logging/tests.
+/// Linkage distinguishes the first pillar block from a block with a verified predecessor.
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
 pub enum PillarBlockLinkageStatus {
     Valid,
@@ -133,7 +98,6 @@ pub enum PillarBlockLinkageStatus {
 }
 
 impl PillarBlockLinkageStatus {
-    /// Returns the stable CXX bridge status code.
     pub fn as_u8(self) -> u8 {
         match self {
             Self::Valid => 0,
@@ -178,7 +142,7 @@ pub struct PillarBlockCreationFact {
     pub last_finalized_hash: Option<H256>,
 }
 
-/// Deterministic plan for the C++ pillar-block materialization boundary.
+/// Block fields for a candidate that passed the linkage check.
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
 pub struct PillarBlockCreationPlan {
     pub status: PillarBlockLinkageStatus,
@@ -190,10 +154,7 @@ pub struct PillarBlockCreationPlan {
     pub bridge_epoch: H256,
 }
 
-/// Pillar-block finalization preflight status.
-///
-/// These statuses are exposed as stable bridge codes so the C++ executor can
-/// log and apply effects without re-owning the finalization decision.
+/// Determines whether the caller can proceed or needs more votes.
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
 pub enum PillarBlockFinalizationStatus {
     Ready,
@@ -204,7 +165,6 @@ pub enum PillarBlockFinalizationStatus {
 }
 
 impl PillarBlockFinalizationStatus {
-    /// Returns the stable CXX bridge status code.
     pub fn as_u8(self) -> u8 {
         match self {
             Self::Ready => 0,
@@ -216,18 +176,7 @@ impl PillarBlockFinalizationStatus {
     }
 }
 
-/// Compact facts for planning a pillar-block finalization attempt.
-///
-/// Inputs:
-/// - `requested_pillar_block_hash` is the hash requested by the PBFT/finalizer
-///   boundary.
-/// - `has_current_pillar_block`, `current_period`, and `current_hash` describe
-///   the current local pillar block without transferring a live C++ object.
-/// - `threshold_met`, `block_weight`, `selected_weight`, and
-///   `selected_vote_count` are Rust pillar-vote lookup facts for
-///   `current_period + 1` and the requested hash.
-/// - `has_last_finalized_pillar_block` and `last_finalized_hash` describe the
-///   compact latest-finalized sidecar.
+/// The vote totals refer to the requested pillar block hash at `current_period + 1`.
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
 pub struct PillarBlockFinalizationFact {
     pub requested_pillar_block_hash: H256,
@@ -242,15 +191,8 @@ pub struct PillarBlockFinalizationFact {
     pub last_finalized_hash: H256,
 }
 
-/// Deterministic plan for the C++ pillar-finalization executor.
-///
-/// Outputs:
-/// - `return_votes` tells C++ whether the already-fetched vote payloads should
-///   be returned to the caller.
-/// - `should_request_votes`, `should_persist`, and `should_emit` are executor
-///   effects. Rust chooses them; C++ performs the network/storage/event work.
-/// - `current_period` echoes the compact current-block period used for storage
-///   and cleanup in the ready path.
+/// Distinguishes the votes to return from the storage, network and notification work for
+/// the caller.
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
 pub struct PillarBlockFinalizationPlan {
     pub status: PillarBlockFinalizationStatus,
@@ -339,14 +281,9 @@ pub fn plan_pillar_block_linkage(fact: PillarBlockLinkageFact) -> Result<PillarB
     })
 }
 
-/// Plans one pillar-block finalization attempt from compact manager facts.
-///
-/// Behavior mirrors the legacy manager while keeping the deterministic branch
-/// ordering in Rust:
-/// - Missing current block and current-hash mismatch reject without effects.
-/// - Missing threshold votes requests the vote bundle and rejects.
-/// - Already-finalized blocks return the selected votes without re-persisting.
-/// - Ready blocks return votes and request storage, cleanup, and event effects.
+/// Checks current block identity before prior finalization. A finalized block needs no new
+/// votes or writes. Otherwise, a missing threshold can request votes for the next period if
+/// that period fits in `u64`.
 pub fn plan_pillar_block_finalization(
     fact: PillarBlockFinalizationFact,
 ) -> PillarBlockFinalizationPlan {
@@ -427,25 +364,8 @@ pub fn plan_pillar_block_finalization(
     }
 }
 
-/// Plans the deterministic shell fields for a new pillar block.
-///
-/// Inputs:
-/// - `fact`: pillar period/config, finalized parent context, final-chain state
-///   root, and bridge root/epoch facts supplied by the boundary that still owns
-///   FinalChain/EVM calls.
-///
-/// Outputs:
-/// - Returns the parent hash, state root, bridge root, and bridge epoch that
-///   C++ should use when materializing the temporary `PillarBlock` object.
-/// - Returns an explicit linkage status when the candidate period cannot follow
-///   the finalized pillar context.
-///
-/// Invariants and edge behavior:
-/// - Bridge root and epoch are consumed as typed facts here so C++ does not pass
-///   them ad hoc directly into pillar-block construction.
-/// - The first pillar block always uses the null previous-pillar hash.
-/// - Non-first blocks use the last finalized pillar hash and validate the
-///   expected period interval before allowing materialization.
+/// Checks the candidate period against the last finalized pillar block before selecting the
+/// parent hash, state root, bridge root and epoch.
 pub fn plan_pillar_block_creation(
     fact: PillarBlockCreationFact,
 ) -> Result<PillarBlockCreationPlan> {

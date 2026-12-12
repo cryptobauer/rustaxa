@@ -84,24 +84,21 @@ pub(super) fn report(
                 }
                 let marker = if is_target { " ← TARGET ANCHOR" } else { "" };
 
-                // recoverDag check 1: is block "actually finalized"?
                 let period_entry = storage.dag().period_optional(*hash)?;
                 let finalized_status = match &period_entry {
                     Some((p, _)) => format!("⚠ FINALIZED in period {p} (causes break!)"),
                     None => "non-finalized ✓".to_string(),
                 };
 
-                // recoverDag check 2: proposal period exists? (uses Seek = first key >= level)
                 let proposal_period = storage.dag().proposal_period_at_level(block.level)?;
                 let pp_status = match proposal_period {
                     Some(pp) => format!("period {pp} ✓"),
                     None => "⚠ NO MAPPING (causes assert+break!)".to_string(),
                 };
 
-                // recoverDag check 3: VDF/VRF — we can't verify from Rust, but flag it
+                // The diagnostic checks for the period row without verifying either proof.
                 let vdf_note = match proposal_period {
                     Some(pp) => {
-                        // Check if period data exists (getPeriodBlockHash reads from period_data)
                         let pd_raw = storage.period().data_raw(pp)?;
                         let hash_status = if !pd_raw.is_empty() {
                             "exists"
@@ -145,7 +142,6 @@ pub(super) fn report(
         println!("  No target anchor identified from proposed blocks");
     }
 
-    // Show ALL levels and their recoverDag simulation
     println!();
     println!("  Full recovery simulation (all levels):");
     for (lvl, blocks) in &blocks_by_level {
@@ -154,7 +150,6 @@ pub(super) fn report(
         let mut break_at = 0;
 
         for (i, (hash, _block)) in blocks.iter().enumerate() {
-            // Check 1: finalized?
             if let Some((p, _)) = storage.dag().period_optional(*hash)? {
                 would_break = true;
                 break_reason = format!(
@@ -164,7 +159,6 @@ pub(super) fn report(
                 break_at = i;
                 break;
             }
-            // Check 2: proposal period? (uses Seek = first key >= level, matching C++)
             match storage.dag().proposal_period_at_level(*lvl)? {
                 Some(_) => {} // OK
                 None => {
@@ -213,7 +207,6 @@ pub(super) fn report(
         }
     }
 
-    // Blocks beyond last explicit mapping entry
     let blocks_beyond_mapping: usize = blocks_by_level
         .iter()
         .filter(|(lvl, _)| **lvl > last_mapping_level)
@@ -243,18 +236,9 @@ pub(super) fn report_pivot(
 ) -> Result<()> {
     println!();
     print_section("6c. PIVOT CHAIN & pivotAndTipsAvailable ANALYSIS");
-    // recoverDag() calls pivotAndTipsAvailable(blk) which needs the pivot and all tips
-    // to exist in the in-memory DAG or as loadable blocks. But during recovery, only
-    // blocks that have ALREADY been added (lower levels first) are in the graph.
-    // The anchor is added first with addToDag(anchor, kNullBlockHash, {}, 0, true) — so it's level 0 in the graph.
-    // Then non-finalized blocks are added level-by-level.
-    // pivotAndTipsAvailable checks if pivot AND tips exist via getDagBlock() — which checks in-memory + DB.
-    // BUT addDagBlock (with save=false during recovery) calls pivotAndTipsAvailable which uses getDagBlock.
-    // getDagBlock checks: 1) seen_blocks_ cache, 2) nonfinalized DB, 3) finalized DB
-    // So the pivot just needs to exist SOMEWHERE in the DB.
+    // A pivot can have a finalized location even after its pending payload is gone.
 
     if !target_anchor.is_zero() && target_anchor_level > 0 {
-        // Trace the pivot chain from the target anchor
         println!("  Target anchor pivot chain:");
         let mut current = target_anchor;
         let mut depth = 0;
@@ -284,7 +268,6 @@ pub(super) fn report_pivot(
                         "        pivot: {pivot} → {pivot_status}",
                         pivot = h256_short(&pivot)
                     );
-                    // Check tips too
                     for (ti, tip) in b.tips.iter().enumerate() {
                         let tip_in_nf = all_nonfinalized.contains_key(tip);
                         let tip_in_f = storage.dag().period_optional(*tip)?.is_some();
@@ -306,7 +289,6 @@ pub(super) fn report_pivot(
                     current = pivot;
                 }
                 None => {
-                    // Not in non-finalized, check finalized
                     let in_finalized = storage.dag().period_optional(current)?.is_some();
                     if in_finalized {
                         println!(
@@ -323,10 +305,7 @@ pub(super) fn report_pivot(
             depth += 1;
         }
 
-        // Also check: would the target anchor's pivot be in the graph BEFORE the anchor is processed?
-        // recoverDag adds: anchor first (as level 0), then processes non-finalized blocks level by level.
-        // The target anchor is NOT the "recovery anchor" (0x861dce07) — it's the proposed anchor for the NEXT period.
-        // The recovery anchor is the last finalized anchor which gets added first.
+        // The proposed anchor can differ from the last finalized anchor used for recovery.
         println!();
         println!("  Recovery anchor (last finalized): {last_anchor:?}");
         println!(
@@ -341,7 +320,6 @@ pub(super) fn report_pivot(
         if !target_pivot.is_zero() {
             let pivot_in_nonfinalized = all_nonfinalized.contains_key(&target_pivot);
             let pivot_in_finalized = storage.dag().period_optional(target_pivot)?.is_some();
-            // Check the pivot's level — it must be processed BEFORE the target anchor's level
             let pivot_level = all_nonfinalized.get(&target_pivot).map(|b| b.level);
             println!("  Target anchor pivot: {target_pivot:?}");
             println!("    In non-finalized DB: {pivot_in_nonfinalized}");
@@ -353,7 +331,6 @@ pub(super) fn report_pivot(
                 } else {
                     println!("    ✓ Pivot level < anchor level — will be processed first");
                 }
-                // Check if the pivot's level had a break
                 if let Some(pblocks) = blocks_by_level.get(&pl) {
                     let pivot_present = pblocks.iter().any(|(h, _)| *h == target_pivot);
                     println!(

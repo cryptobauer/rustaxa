@@ -2,7 +2,7 @@
 
 use super::*;
 
-/// CXX-free request for one public transaction gas-estimation decision.
+/// Inputs for choosing between declared gas, a cached result and execution.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct TransactionServiceGasEstimationRequest {
     /// Canonical transaction identity.
@@ -11,7 +11,7 @@ pub struct TransactionServiceGasEstimationRequest {
     pub declared_gas: u64,
     /// Proposal period that scopes cached estimation results.
     pub proposal_period: u64,
-    /// Declared-gas threshold below which EVM execution is unnecessary.
+    /// Inclusive declared gas limit for skipping EVM execution.
     pub estimate_gas_limit: u64,
 }
 

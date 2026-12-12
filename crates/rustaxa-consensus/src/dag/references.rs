@@ -75,10 +75,6 @@ pub struct DagPivotTipsValidation {
 pub const DAG_BLOCK_MAX_TIPS: usize = 16;
 
 /// Legacy C++ `DagManager::VerifyBlockReturnType::AheadBlock` value.
-///
-/// The Rust precheck returns legacy-compatible numeric codes because the CXX
-/// bridge exposes plain structs, while the public C++ enum remains owned by the
-/// existing DagManager API.
 pub const DAG_VERIFY_REJECT_AHEAD_BLOCK: u32 = 2;
 
 /// Legacy C++ `DagManager::VerifyBlockReturnType::FailedVdfVerification` value.
@@ -150,13 +146,7 @@ pub const DAG_VERIFY_DPOS_STATUS_ELIGIBLE: u8 = 2;
 /// DPoS status: the sender is not eligible for the proposal period.
 pub const DAG_VERIFY_DPOS_STATUS_NOT_ELIGIBLE: u8 = 3;
 
-/// Inputs for deterministic `DagManager::verifyBlock` prechecks.
-///
-/// This struct covers only checks that do not need transaction bodies, VDF
-/// execution, DPOS state, gas estimation, events, or network effects. It is
-/// intentionally codec- and storage-independent so bridge/runtime code can
-/// provide lookup results without moving infrastructure concerns into the
-/// consensus domain.
+/// Block references, proposal period and expiry level for the first checks.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DagVerifyPrecheckInput {
     pub block_level: u64,
@@ -167,13 +157,7 @@ pub struct DagVerifyPrecheckInput {
     pub dag_expiry_level: u64,
 }
 
-/// Decision returned by deterministic `DagManager::verifyBlock` prechecks.
-///
-/// `continue_validation == true` means only this Rust precheck passed; callers
-/// must continue the remaining transaction, VDF, DPOS, and gas checks before
-/// returning the public C++ `Verified` result. When `continue_validation` is
-/// false, `reject_code` is one of the legacy-compatible reject constants in
-/// this module.
+/// A successful precheck still requires transaction, VDF, DPoS and gas checks.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DagVerifyPrecheck {
     pub continue_validation: bool,
@@ -182,12 +166,7 @@ pub struct DagVerifyPrecheck {
     pub proposal_period: u64,
 }
 
-/// Inputs for deterministic transaction availability checks in
-/// `DagManager::verifyBlock`.
-///
-/// C++ owns live transaction lookup. Rust owns the deterministic decision over
-/// expected and resolved transaction counts so missing-transaction semantics
-/// stay explicit and testable.
+/// Counts of requested and resolved transactions for one block.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DagVerifyTransactionAvailabilityInput {
     pub expected_transactions: u64,
@@ -201,11 +180,7 @@ pub struct DagVerifyTransactionAvailability {
     pub reject_code: u32,
 }
 
-/// Transaction hash query plan for DAG manager C++ boundaries.
-///
-/// Rust owns deterministic hash selection while C++ still owns live
-/// `Transaction` objects. The returned hashes preserve first-seen order so the
-/// shim can query storage/pool without reimplementing ordering or dedup rules.
+/// Transaction hashes for lookup in first-seen order.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DagTransactionQueryPlan {
     pub query_hashes: Vec<H256>,
@@ -213,9 +188,7 @@ pub struct DagTransactionQueryPlan {
 
 /// Storage-backed precheck input for deterministic DAG block verification.
 ///
-/// The proposal-period fact is intentionally not supplied by the bridge; this
-/// helper reads it directly from `rustaxa-storage` before calling the pure
-/// precheck planner.
+/// The precheck looks up the proposal period by DAG level.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DagVerifyPrecheckStorageInput {
     pub block_level: u64,
@@ -291,12 +264,8 @@ pub fn validate_pivot_tips_metadata(
     }
 }
 
-/// Runs deterministic `DagManager::verifyBlock` prechecks.
-///
-/// The order mirrors the deterministic portion of the legacy C++ verification
-/// path: tip count/uniqueness, proposal-period availability, and expiry. The
-/// public `Verified` result is deliberately not produced here because successful
-/// prechecks are only permission to continue the remaining verification stages.
+/// Reject invalid tips before a missing proposal period or an expired level.
+/// A tip that repeats the pivot also counts as a duplicate.
 pub fn validate_dag_verify_precheck(input: DagVerifyPrecheckInput) -> DagVerifyPrecheck {
     let reject_code = if input.tips.len() > DAG_BLOCK_MAX_TIPS {
         Some(DAG_VERIFY_REJECT_FAILED_TIPS_VERIFICATION)
@@ -323,11 +292,7 @@ pub fn validate_dag_verify_precheck(input: DagVerifyPrecheckInput) -> DagVerifyP
     }
 }
 
-/// Runs deterministic transaction availability checks for
-/// `DagManager::verifyBlock`.
-///
-/// The helper returns only `MissingTransaction` or continue; VDF/DPOS checks
-/// still run before gas validation to preserve legacy return ordering.
+/// Reject only when fewer transactions were resolved than expected.
 pub fn validate_dag_verify_transaction_availability(
     input: DagVerifyTransactionAvailabilityInput,
 ) -> DagVerifyTransactionAvailability {
@@ -377,7 +342,7 @@ pub fn plan_dag_verify_transaction_query(
 ///
 /// Inputs:
 /// - `block_transaction_hashes`: transaction hashes grouped in the same DAG
-///   block order C++ will use for sync payload materialization.
+///   block order as the sync payload.
 ///
 /// Output:
 /// - unique transaction hashes, preserving first-seen block/order position.

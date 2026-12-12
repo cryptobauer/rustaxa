@@ -1,9 +1,5 @@
-//! Native PBFT application-service composition and lifecycle ownership.
-//!
-//! [`PbftService`] restores and publishes the complete PBFT sibling graph from
-//! one shared storage handle. Each sibling retains its own synchronization
-//! domain; this root owns composition and bootstrap readiness only and never
-//! adds a root-wide lock.
+//! [`PbftService`] restores the manager, chain and vote services from one storage handle.
+//! Each service protects its own state.
 
 use crate::FinalChain;
 use crate::dag::{DagBlockPeriodStorageLookup, dag_block_period_from_storage};
@@ -317,14 +313,8 @@ pub(crate) struct PbftAcceptedSyncedPeriod {
     pub current_cert_vote_rlps: Vec<Vec<u8>>,
 }
 
-/// CXX-free native owner of the complete PBFT application-service graph.
-///
-/// Restoration validates storage-independent slashing configuration first,
-/// constructs every storage-backed sibling from the same `Arc<Storage>`, and
-/// returns only after all siblings have succeeded, preventing publication of a
-/// partially initialized root. The chain is restored before manager startup
-/// facts are derived. Bootstrap readiness starts pending and is published
-/// monotonically through [`Self::complete_bootstrap`].
+/// Restores the chain before it derives manager startup facts. All services share one
+/// storage handle. Readiness remains pending until [`Self::complete_bootstrap`].
 pub struct PbftService {
     strict_ingress: bool,
     strict_network_vrf_cache: Option<StrictVrfVerificationCache>,

@@ -1,7 +1,10 @@
+//! Seeds the concrete DPoS configuration history only if it has no entries.
+
 use super::*;
 
 impl ConcreteStateLifecycle {
-    /// Initializes an empty history the same way Taraxa's StateAPI does on startup.
+    /// Stores the supplied genesis bytes at the empty key in column 8.
+    /// Existing history takes precedence even if the genesis entry is absent.
     pub fn initialize_dpos_config(&self, genesis: &[u8]) -> Result<(), ConcreteReadError> {
         let db = &self.writer.db;
         let cf = db

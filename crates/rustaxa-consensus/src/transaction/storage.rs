@@ -1,9 +1,5 @@
-//! Rust-owned TransactionManager storage operations.
-//!
-//! TransactionManager planners decide which hashes and payloads are accepted.
-//! This module owns the storage write groups for those accepted decisions over
-//! `rustaxa-storage`, so production routing does not depend on bridge-owned
-//! batches or C++ storage orchestration.
+//! Writes accepted transaction payloads and counts in storage batches.
+//! The transaction manager selects the rows before the write.
 
 use anyhow::{Context, Result};
 use ethereum_types::H256;
@@ -30,7 +26,7 @@ pub struct NonFinalizedTransactionStoragePayload {
 /// Ordered transaction hash request for storage-backed TransactionManager lookups.
 #[derive(Debug, Clone, Eq, PartialEq)]
 pub struct StoredTransactionLookupRequest {
-    /// Caller-owned index echoed back so C++ can preserve request identity.
+    /// Original position in the lookup request.
     pub input_index: u64,
     /// Canonical transaction hash to resolve from pending or finalized storage.
     pub hash: H256,
@@ -75,8 +71,7 @@ pub struct NonFinalizedTransactionRecoveryEntry {
 ///
 /// Invariants and edge behavior:
 /// - Transaction payload writes and `TrxCount` update are atomic.
-/// - Empty transaction lists still persist the supplied `TrxCount`, matching
-///   existing bridge behavior for an explicit accepted-write call.
+/// - An empty transaction list still writes the supplied `TrxCount`.
 /// - Payload bytes are stored as supplied; decoding and EVM validation remain
 ///   outside this storage boundary.
 pub fn save_non_finalized_transactions(
@@ -304,8 +299,7 @@ pub(crate) fn decode_location(
 ///
 /// Invariants and edge behavior:
 /// - Storage iteration order is preserved in the returned entries.
-/// - The finalized flag is derived from the finalized transaction index, not
-///   from C++ sidecars.
+/// - The finalized transaction index determines the finalized flag.
 /// - Malformed non-finalized keys and storage errors are reported without
 ///   partially rebuilding live TransactionManager sidecars.
 pub fn load_non_finalized_recovery_entries(

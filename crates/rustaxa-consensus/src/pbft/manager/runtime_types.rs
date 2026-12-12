@@ -1,6 +1,6 @@
 //! Defines the manager state, tick facts, and action codes.
 
-/// Stable PBFT manager state codes used by the CXX bridge.
+/// The manager state determines which action to request next.
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
 pub enum PbftManagerRuntimeStateCode {
     /// Value-proposal state.
@@ -13,12 +13,11 @@ pub enum PbftManagerRuntimeStateCode {
     Finish,
     /// Second finish / polling state.
     FinishPolling,
-    /// Unknown bridge state.
+    /// Unknown state.
     Unknown,
 }
 
 impl PbftManagerRuntimeStateCode {
-    /// Stable bridge code for the state.
     pub const fn as_u8(self) -> u8 {
         match self {
             Self::ValueProposal => 0,
@@ -30,7 +29,6 @@ impl PbftManagerRuntimeStateCode {
         }
     }
 
-    /// Decodes a stable bridge code.
     pub const fn from_u8(value: u8) -> Self {
         match value {
             0 => Self::ValueProposal,
@@ -43,7 +41,7 @@ impl PbftManagerRuntimeStateCode {
     }
 }
 
-/// Runtime status for one Rust-owned PBFT manager tick session.
+/// Runtime status for one PBFT manager tick session.
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
 pub enum PbftManagerRuntimeStatus {
     /// Session is ready to execute or report the next action.
@@ -54,18 +52,17 @@ pub enum PbftManagerRuntimeStatus {
     RejectedTick,
     /// Reported action does not match the current cursor.
     ActionMismatch,
-    /// The C++ executor reported action failure.
+    /// The executor reported an action failure.
     ActionFailed,
     /// The report was malformed for the current action.
     InvalidReport,
-    /// Internal invariant or unknown bridge-code failure.
+    /// Inconsistent state or unknown code.
     ContractError,
-    /// Unknown bridge status.
+    /// Unknown status.
     Unknown,
 }
 
 impl PbftManagerRuntimeStatus {
-    /// Stable bridge code for the status.
     pub const fn as_u8(self) -> u8 {
         match self {
             Self::Active => 0,
@@ -85,13 +82,13 @@ impl PbftManagerRuntimeStatus {
 pub enum PbftManagerRuntimeAction {
     /// Drain synced PBFT blocks into the local chain path.
     ProcessSyncedPbftBlocks,
-    /// Broadcast or rebroadcast votes according to existing C++ timers.
+    /// Broadcast or rebroadcast votes when the timers expire.
     MaybeBroadcastVotes,
     /// Try to push a cert-voted PBFT block into the chain.
     TryPushCertVotesBlock,
     /// Try to advance to a higher round from next-vote facts.
     TryAdvanceRound,
-    /// Reset consensus to a Rust-selected target round.
+    /// Reset consensus to a selected target round.
     ResetConsensus,
     /// Sleep briefly when the node has no eligible wallet for active steps.
     SleepIneligiblePollingInterval,
@@ -121,12 +118,11 @@ pub enum PbftManagerRuntimeAction {
     DelayFinishPoll,
     /// Sleep until the next planned step time.
     SleepUntilNextStep,
-    /// Unknown bridge action code.
+    /// Unknown action code.
     Unknown,
 }
 
 impl PbftManagerRuntimeAction {
-    /// Stable bridge code for the action.
     pub const fn as_u8(self) -> u8 {
         match self {
             Self::ProcessSyncedPbftBlocks => 0,
@@ -152,7 +148,6 @@ impl PbftManagerRuntimeAction {
         }
     }
 
-    /// Decodes a stable bridge action code.
     pub const fn from_u8(value: u8) -> Option<Self> {
         match value {
             0 => Some(Self::ProcessSyncedPbftBlocks),
@@ -179,7 +174,7 @@ impl PbftManagerRuntimeAction {
     }
 }
 
-/// Stable result code for one C++-executed manager action.
+/// Result reported for one manager action.
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
 pub enum PbftManagerRuntimeActionResultCode {
     /// Action succeeded and session should continue normally.
@@ -192,14 +187,13 @@ pub enum PbftManagerRuntimeActionResultCode {
     TransitionApplied,
     /// Sleep action completed.
     SleepApplied,
-    /// C++ executor reported an error.
+    /// The executor reported an error.
     ExecutorError,
-    /// Unknown bridge result.
+    /// Unknown result.
     Unknown,
 }
 
 impl PbftManagerRuntimeActionResultCode {
-    /// Stable bridge code for action report results.
     pub const fn as_u8(self) -> u8 {
         match self {
             Self::NoProgressContinue => 0,
@@ -212,7 +206,6 @@ impl PbftManagerRuntimeActionResultCode {
         }
     }
 
-    /// Decodes a stable bridge result code.
     pub const fn from_u8(value: u8) -> Self {
         match value {
             0 => Self::NoProgressContinue,
@@ -226,7 +219,7 @@ impl PbftManagerRuntimeActionResultCode {
     }
 }
 
-/// C++-originated facts for one PBFT manager daemon tick.
+/// State sampled for one manager tick.
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
 pub struct PbftManagerRuntimeTickFact {
     /// Monotonic caller-local tick id for telemetry.
@@ -243,13 +236,9 @@ pub struct PbftManagerRuntimeTickFact {
     pub network_available: bool,
     /// Whether the network reports PBFT sync mode.
     pub network_pbft_syncing: bool,
-    /// Initial eligibility snapshot for telemetry. The runtime branch uses the
-    /// post-prestate value reported by C++ after `TryAdvanceRound`.
+    /// Initial eligibility is for diagnostics. The manager selects the branch after it
+    /// checks for a round change.
     pub has_eligible_wallet: bool,
-    /// Polling sleep duration in milliseconds for ineligible-wallet ticks.
-    ///
-    /// C++ supplies the configured executor interval, but Rust carries it on
-    /// the selected sleep command so the shell does not own the scheduling
-    /// decision.
+    /// Polling interval in milliseconds when no local wallet is eligible.
     pub polling_interval_ms: u64,
 }

@@ -2,15 +2,9 @@
 
 use super::*;
 
-/// Evaluates whether one pillar vote is relevant for current pillar state.
-///
-/// The planner follows the existing C++-anchored semantics:
-/// - A known vote is always irrelevant.
-/// - When no current pillar block exists, only `first_pillar_block_period + 1`
-///   can still be relevant.
-/// - With a current block, period `current + 1` is relevant only with matching
-///   pillar hash; `current + pillar_interval + 1` is the forward-period path
-///   with no hash check.
+/// Known votes are irrelevant. Without a current block only the first vote period
+/// qualifies. Votes for the current block must match its hash. The next scheduled vote
+/// period needs no hash match.
 pub fn plan_pillar_vote_relevance(
     fact: PillarVoteRelevanceFact,
 ) -> Result<PillarVoteRelevancePlan> {

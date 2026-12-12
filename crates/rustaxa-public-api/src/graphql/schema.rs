@@ -1,4 +1,4 @@
-//! Builds the runtime schema from the same SDL as the C++ service.
+//! Builds the HTTP schema from the embedded GraphQL definitions.
 
 use async_graphql::dynamic::{
     Field, FieldFuture, InputObject, InputValue, Object, Scalar, Schema, SchemaBuilder,

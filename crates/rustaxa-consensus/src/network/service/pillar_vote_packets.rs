@@ -83,11 +83,8 @@ impl ConsensusNetworkService {
 
     /// Atomically preflights and sequentially admits one pillar-vote packet.
     ///
-    /// The network owner removes each private admission effect before calling
-    /// the root-owned pillar/FinalChain task, so canonical vote bytes never
-    /// cross CXX merely to re-enter Rust. Native admission runs without the
-    /// network lock. Accepted votes then queue only physical peer-known and
-    /// gossip leaves; rejected or duplicate votes queue no transport work.
+    /// Remove each pending effect before admission and release the network
+    /// lock during the call. Only accepted votes trigger peer updates and gossip.
     pub fn ingest_and_admit_pillar_vote_bundle(
         &self,
         pbft: &crate::PbftService,

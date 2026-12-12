@@ -1,11 +1,5 @@
-//! Native proposed PBFT block index and application runtime.
-//!
-//! This module owns the deterministic period/hash cache, proposal payload bytes,
-//! and validation flags used by PBFT proposal handling. Legacy C++ behavior is
-//! preserved at the domain boundary: duplicate insertions are rejected, validity
-//! is tracked per `(period, hash)`, and stale-period cleanup returns removed
-//! block hashes. Native storage helpers own proposed-block restore and cleanup
-//! batches so the bridge does not iterate or mutate storage columns directly.
+//! Indexes proposed blocks and caches validation by period and block hash. Storage changes
+//! precede publication of the corresponding cleanup.
 
 mod persistence;
 pub use persistence::{
@@ -29,17 +23,8 @@ struct ProposedBlockState {
     is_valid: bool,
 }
 
-/// Snapshot of one proposed PBFT block entry.
-///
-/// Inputs/outputs:
-/// - `period`: PBFT period that owns the proposal.
-/// - `block_hash`: proposed PBFT block hash.
-/// - `block_rlp`: serialized PBFT block bytes for bridge reconstruction.
-/// - `is_valid`: cached result of expensive PBFT block validation.
-///
-/// Invariants:
-/// - each `(period, block_hash)` pair appears at most once in a
-///   `ProposedBlocks` index.
+/// The index retains one copy of the block bytes and validity flag per period and block
+/// hash.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProposedBlockEntry {
     pub period: u64,
@@ -49,17 +34,7 @@ pub struct ProposedBlockEntry {
     pub is_valid: bool,
 }
 
-/// Compact metadata for one proposed PBFT block.
-///
-/// Inputs/outputs:
-/// - `period` and `block_hash` identify the proposed block.
-/// - `pivot_hash` is decoded from canonical RLP during storage restore or
-///   supplied by the temporary C++ sidecar during live insertion.
-/// - `is_valid` is the Rust-owned validation cache bit.
-///
-/// Invariants:
-/// - The metadata is available without returning block RLP to C++ callers that
-///   only need compact facts for ranking or cached-valid decisions.
+/// Provides the DAG anchor and cached validity without copying the encoded block.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ProposedBlockMetadata {
     pub period: u64,
@@ -87,10 +62,7 @@ pub struct ProposedBlockPeriod {
     pub blocks: Vec<ProposedBlockEntry>,
 }
 
-/// Proposed PBFT block restored from native storage.
-///
-/// The payload carries the decoded period/hash facts and preserves the stored
-/// canonical block bytes for the live proposed-block index.
+/// Retains the original signed bytes and the identity decoded from them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProposedBlockStorageEntry {
     /// PBFT period decoded from the stored proposed block.
@@ -103,7 +75,7 @@ pub struct ProposedBlockStorageEntry {
     pub block_rlp: Vec<u8>,
 }
 
-/// Rust-owned proposed PBFT block index.
+/// Proposed PBFT block index.
 ///
 /// The index tracks proposal membership, proposal payload bytes, and validation
 /// flag per period/hash. Persistence is intentionally external: callers decide
@@ -144,11 +116,7 @@ impl ProposedBlocks {
         }
     }
 
-    /// Marks an existing proposed block as valid.
-    ///
-    /// Returns an error when the block is absent. The C++ legacy code asserted
-    /// this invariant; the Rust rewrite reports it explicitly instead of
-    /// dereferencing an invalid iterator.
+    /// Returns an error if the proposed block is absent.
     pub fn mark_valid(&mut self, period: u64, block_hash: H256) -> Result<()> {
         let valid = self
             .blocks
@@ -266,17 +234,7 @@ impl ProposedBlocks {
     }
 }
 
-/// Application-owned proposed-block runtime.
-///
-/// This owner binds the deterministic proposed-block index, its native storage
-/// handle, and the sibling read/write lock used by PBFT proposal and vote
-/// selection. It is independent from CXX and may be constructed and tested by
-/// native Rust callers.
-///
-/// Persistence-changing operations commit storage before publishing the
-/// corresponding in-memory mutation. Callers composing proposed blocks with
-/// other PBFT domains may borrow the lock through [`Self::read`] and
-/// [`Self::write`]; the guard never exposes or depends on bridge types.
+/// Clones share the proposed-block index and its storage handle.
 #[derive(Clone)]
 pub struct ProposedBlocksService {
     storage: Option<Arc<Storage>>,
@@ -316,11 +274,7 @@ impl ProposedBlocksService {
         }
     }
 
-    /// Borrows the proposed-block index for a composed PBFT operation.
-    ///
-    /// This internal composition accessor supports native leader selection and
-    /// combined period cleanup. It must not be used for standalone persistence
-    /// mutation or exposed through CXX.
+    /// Holds the proposed-block read lock across related lookups.
     pub fn read(&self) -> LockResult<RwLockReadGuard<'_, ProposedBlocks>> {
         self.blocks.read()
     }

@@ -43,7 +43,7 @@ pub struct TransactionPackingRequest {
     pub min_transaction_gas: u64,
     /// Proposal period used for cache and shard selection.
     pub proposal_period: u64,
-    /// Declared-gas ceiling below which no external estimate is needed.
+    /// Inclusive declared gas limit for skipping external estimation.
     pub estimate_gas_limit: u64,
     /// FinalChain head recorded on queue-demotion effects.
     pub last_block_number: u64,
@@ -66,14 +66,14 @@ pub struct TransactionPackingEstimate {
     pub gas_used: u64,
     /// FinalChain head associated with any resulting queue demotion.
     pub last_block_number: u64,
-    /// Opaque execution-result RLP retained by the bridge-owned native cache.
+    /// Opaque execution result for the gas estimation cache.
     pub result_rlp: Vec<u8>,
 }
 
 /// Candidate requiring an external EVM estimate.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TransactionPackingEstimateRequest {
-    /// Retained canonical snapshot used for legacy materialization after locks release.
+    /// Queue snapshot retained while the estimator runs without the lock.
     pub entry: TransactionQueueEntry,
 }
 
@@ -110,7 +110,7 @@ pub struct TransactionPackingCacheIntent {
     pub result_rlp: Vec<u8>,
 }
 
-/// Ordered bridge-owned effect emitted for one processed estimate.
+/// Ordered effect for one processed estimate.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TransactionPackingEffect {
     /// Demote the live queue entry before applying any cache effect for the estimate.

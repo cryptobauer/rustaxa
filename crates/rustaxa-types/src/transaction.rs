@@ -1,11 +1,6 @@
-//! Legacy transaction envelope decoding shared by Rust rewrite shims.
-//!
-//! The envelope mirrors the currently supported C++ `Transaction` RLP shape:
-//! `[nonce, gas_price, gas, receiver, value, data, v, r, s]`. It preserves the
-//! received bytes for hashing and storage, decodes the transaction fields,
-//! and recovers the sender using the legacy or EIP-155 signing payload.
-//! Typed/EIP-2718 transactions are intentionally unsupported because the C++
-//! transaction class also rejects them in this code path.
+//! Legacy and EIP-155 signing and sender recovery for nine-field RLP lists.
+//! The envelope preserves the received bytes for hashing and storage.
+//! This decoder rejects typed transaction envelopes.
 
 use crate::codec::rlp::list_item_count;
 use crate::crypto::{keccak256, recover_address};
@@ -22,7 +17,7 @@ const TX_GAS_CONTRACT_CREATION: u64 = 53_000;
 const TX_DATA_ZERO_GAS: u64 = 4;
 const TX_DATA_NON_ZERO_GAS: u64 = 68;
 
-/// System account used by C++ `SystemTransaction`.
+/// Fixed sender for system transactions.
 pub const SYSTEM_ACCOUNT: [u8; 20] = *b"\0TaraxaSystemAccount";
 
 /// Fully inspected legacy transaction envelope.
@@ -32,9 +27,9 @@ pub const SYSTEM_ACCOUNT: [u8; 20] = *b"\0TaraxaSystemAccount";
 /// to assign the fixed system account without ECDSA recovery.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct LegacyTransactionEnvelope {
-    /// Canonical RLP bytes passed by the caller.
+    /// Original RLP bytes, including the signature fields.
     pub rlp: Vec<u8>,
-    /// Keccak256 hash of `rlp`, matching C++ `Transaction::getHash()`.
+    /// Keccak-256 of the original bytes.
     pub hash: H256,
     /// Decoded transaction nonce.
     pub nonce: U256,
@@ -55,7 +50,7 @@ pub struct LegacyTransactionEnvelope {
     /// True when the regular transaction signature recovered a sender or when
     /// decoding a system transaction with the fixed system account.
     pub signature_valid: bool,
-    /// Intrinsic gas result using the legacy C++ constants.
+    /// Whether the gas limit covers the legacy intrinsic gas charge.
     pub intrinsic_gas_covered: bool,
 }
 
@@ -138,8 +133,8 @@ impl LegacyTransactionEnvelope {
     ///
     /// Requires one complete nine-field list. Trailing bytes, invalid fields,
     /// and out-of-range chain IDs return an error. Recovery uses the original
-    /// encoding of the first six fields. An unrecoverable signature, including
-    /// a high-s signature, produces `sender = None` and `signature_valid = false`.
+    /// encoding of the first six fields. Recovery accepts high-s signatures.
+    /// Failed recovery produces `sender = None` and `signature_valid = false`.
     pub fn decode(rlp_bytes: &[u8]) -> Result<Self> {
         decode_legacy_transaction(Cow::Borrowed(rlp_bytes), SenderMode::Recover)
     }
@@ -152,9 +147,9 @@ impl LegacyTransactionEnvelope {
 
     /// Decodes a legacy system transaction and assigns the system sender.
     ///
-    /// Requires the same complete nine-field list as regular transactions.
-    /// The caller selects this mode for a system transaction. Its sender comes
-    /// from the system account and requires no signature recovery.
+    /// Use only for transactions already identified as system transactions.
+    /// This mode assigns the fixed sender without verifying the signature.
+    /// It can also decode a list with nonzero signature fields.
     pub fn decode_system(rlp_bytes: &[u8]) -> Result<Self> {
         decode_legacy_transaction(Cow::Borrowed(rlp_bytes), SenderMode::System)
     }
@@ -170,10 +165,8 @@ impl LegacyTransactionEnvelope {
 
 /// Encodes an unsigned legacy system transaction.
 ///
-/// The returned bytes are canonical for the current C++ `SystemTransaction`
-/// implementation and can be decoded with
-/// [`LegacyTransactionEnvelope::decode_system`] to recover the fixed
-/// system sender and transaction hash.
+/// The last three fields contain the chain ID and two zero scalars.
+/// Use [`LegacyTransactionEnvelope::decode_system`] to assign the sender.
 pub fn encode_legacy_system_transaction(input: &LegacySystemTransactionInput) -> Vec<u8> {
     let mut stream = RlpStream::new_list(LEGACY_TRANSACTION_FIELDS);
     append_legacy_fields(&mut stream, input);

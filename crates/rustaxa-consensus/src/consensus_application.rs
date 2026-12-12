@@ -1,9 +1,8 @@
-//! Native lifetime and composition root for Rust-enabled consensus.
+//! Restore and coordinate PBFT, DAG, transaction and FinalChain services.
 //!
-//! The application restores the PBFT and DAG/transaction/sortition graphs over
-//! one storage owner and publishes them only as one coherent root. The bridge
-//! may invoke task-family operations through this root, but CXX never receives
-//! a separately constructible service or a service accessor.
+//! The services share primary storage. Production callers use the bound
+//! application to scope operations to the current owner. A failed restore can
+//! leave initialized metadata in storage without returning a live application.
 
 #[cfg(feature = "packet_pipeline_bench")]
 /// Application gate timings for the native packet benchmark.
@@ -88,11 +87,7 @@ pub struct ConsensusApplicationConfig {
 
 /// Production DAG proposer scheduler policy.
 ///
-/// Wallet addresses and VRF public keys come from `signing_identities`; the
-/// native bootstrap deterministically derives legacy retry budgets and shards.
-/// Constants that are protocol/node policy remain native rather than being
-/// duplicated in CXX. Gas limits and configured shard count are explicit
-/// dynamic inputs.
+/// Wallet identities are supplied separately in signing order.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct DagProposerConfig {
     pub total_transaction_shards: u16,
@@ -133,21 +128,16 @@ impl DagProposerConfig {
     }
 }
 
-/// Immutable native FinalChain construction input owned by application bootstrap.
-///
-/// The values are consumed exactly once to construct the FinalChain sibling over
-/// the bootstrap's shared storage. Genesis accounts and validators are domain
-/// inputs rather than bridge carriers, and constructor validation errors prevent
-/// publication of the application root.
+/// Genesis, gas and reward inputs for FinalChain construction.
 #[derive(Clone, Debug)]
 pub struct ConsensusFinalChainConfig {
     /// Maximum gas available to one finalized block.
     pub block_gas_limit: FinalChainGas,
     /// Timestamp used when materializing the genesis FinalChain header.
     pub genesis_timestamp: u64,
-    /// Period in the StateAPI descriptor observed at application bootstrap.
+    /// Committed concrete state period observed at startup.
     pub state_api_committed_period: u64,
-    /// Root in the StateAPI descriptor observed at application bootstrap.
+    /// Committed concrete state root observed at startup.
     pub state_api_committed_root: H256,
     /// Configured bridge contract consulted by native system-transaction policy.
     pub bridge_contract_address: [u8; 20],
@@ -161,17 +151,13 @@ pub struct ConsensusFinalChainConfig {
     pub rewards: FinalChainRewardsConfig,
 }
 
-/// Current durable policy for FinalChain headers backed by concrete StateAPI roots.
+/// Persisted policy version for FinalChain headers with concrete state roots.
 const FINAL_CHAIN_CONCRETE_ROOT_POLICY_V1: u64 = 1;
 
-/// Native Rust-enabled consensus composition and lifetime owner.
+/// Shared services for one restored application.
 ///
-/// The fields are private and share one `Arc<Storage>`. DAG initialization is
-/// prepared without durable mutation, PBFT is then restored, and only then is
-/// the initial proposal-period mapping published. Consequently a late sibling
-/// error returns no root and leaves no initial DAG proposal-period mapping. Other
-/// idempotent restoration defaults may already be durable; atomicity here is the
-/// publication of the live root, not transactional rollback of bootstrap rows.
+/// The initial DAG proposal-period mapping is deferred until PBFT restoration
+/// succeeds. Earlier metadata writes can survive a failed restore.
 pub struct ConsensusApplication {
     composition: production_application::ApplicationComposition,
     execution_configuration:
@@ -185,12 +171,8 @@ pub struct ConsensusApplication {
     network_api: Arc<crate::ConsensusNetworkApi>,
 }
 
-/// Shared native owner for DAG/transaction admission that requires runtime,
-/// FinalChain, and DAG siblings together.
-///
-/// The application root and its network API retain this one service. It owns
-/// no transport state and exposes only canonical admission operations with an
-/// exact execution leaf borrowed for the duration of each call.
+/// Shared DAG and transaction admission for local and peer inputs.
+/// Callers supply execution access for the duration of the operation.
 pub(crate) struct ConsensusIngressService {
     transaction_policy: transaction_ingress::TransactionAdmissionPolicy,
     transaction_verification_cache: transaction_ingress::TransactionVerificationCache,
@@ -234,7 +216,7 @@ pub struct TransactionPacketIngressRequest {
     pub peer_id: [u8; 64],
 }
 
-/// Native transaction-ingress decision and named leaf effects.
+/// Transaction admission result and requested effects.
 ///
 /// Observer and gossip effects are emitted only for a newly inserted canonical
 /// transaction. Known/finalized/rejected packets remain successful operation
@@ -360,7 +342,7 @@ pub(crate) fn observe_dag_ingress_with_trace<T>(
     result
 }
 
-/// Terminal DAG admission and exact public/transport leaf selection.
+/// DAG admission result and requested observer and transport effects.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct DagBlockIngressReport {
     pub block_hash: H256,

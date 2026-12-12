@@ -26,7 +26,6 @@ pub enum PbftManagerTransitionKind {
 }
 
 impl PbftManagerTransitionKind {
-    /// Stable bridge code for this transition kind.
     pub const fn as_u8(self) -> u8 {
         match self {
             Self::ResetConsensus => 0,
@@ -41,7 +40,6 @@ impl PbftManagerTransitionKind {
         }
     }
 
-    /// Decodes a stable bridge transition code.
     pub const fn from_u8(value: u8) -> Self {
         match value {
             0 => Self::ResetConsensus,
@@ -60,7 +58,7 @@ impl PbftManagerTransitionKind {
 /// Stable status codes for PBFT manager transition planning.
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
 pub enum PbftManagerTransitionStatus {
-    /// The transition plan is usable by the C++ executor.
+    /// The executor can apply the transition.
     Ready,
     /// The supplied transition kind is unknown.
     InvalidKind,
@@ -69,7 +67,6 @@ pub enum PbftManagerTransitionStatus {
 }
 
 impl PbftManagerTransitionStatus {
-    /// Stable bridge code for the transition status.
     pub const fn as_u8(self) -> u8 {
         match self {
             Self::Ready => 0,
@@ -79,13 +76,8 @@ impl PbftManagerTransitionStatus {
     }
 }
 
-/// C++-originated facts for one PBFT manager cursor/status transition.
-///
-/// The fact bundle contains only scalar state, timing, and already-sourced
-/// network vote progress. Rust decides the resulting manager cursor, lambda,
-/// next-step deadline, manager-status resets, durable storage commit, and
-/// runtime publication. C++ remains the executor only for returned
-/// VoteManager, live-sidecar, timer, and compatibility logging effects.
+/// Network vote progress and timing must describe the same transition as the supplied
+/// cursor.
 #[derive(Debug, Clone, Eq, PartialEq)]
 pub struct PbftManagerTransitionFact {
     /// Transition kind requested by the runtime cursor.
@@ -108,13 +100,13 @@ pub struct PbftManagerTransitionFact {
     pub max_exponential_lambda_ms: u64,
     /// Odd step where exponential backoff starts.
     pub max_steps: u64,
-    /// Greatest network t+1 next-voting step already sourced by C++.
+    /// Highest next-vote step that reached the network threshold of `t+1`.
     pub network_next_voting_step: u64,
     /// PBFT deadline for the current round in milliseconds.
     pub deadline_ms: u64,
     /// Polling interval used by finish polling.
     pub polling_interval_ms: u64,
-    /// Current `next_step_time_ms_`.
+    /// Scheduled time of the next step in milliseconds.
     pub next_step_time_ms: u64,
     /// Whether the target period is on the Cacti hardfork.
     pub cacti_hardfork: bool,
@@ -167,9 +159,9 @@ pub struct PbftManagerTransitionPlan {
     pub reset_broadcast_counters: bool,
     /// Reset the executed-block manager status after period finalization.
     pub reset_executed_block_status: bool,
-    /// Reset current round start time in C++.
+    /// Restart the round timer.
     pub reset_current_round_start: bool,
-    /// Reset second-finish polling start time in C++.
+    /// Restart the second-finish polling timer.
     pub reset_second_finish_start: bool,
     /// Set the certify-step log flag.
     pub print_cert_step_info: bool,
@@ -179,22 +171,7 @@ pub struct PbftManagerTransitionPlan {
     pub error_code: String,
 }
 
-/// Durable storage result for one PBFT manager transition commit.
-///
-/// Inputs:
-/// - Produced only by Rust-owned PBFT manager transition storage helpers.
-///
-/// Outputs:
-/// - `status` records whether the storage commit applied or was rejected.
-/// - `applied_writes` reports the number of manager/status/vote rows written
-///   or removed before commit.
-/// - `error_code` is stable bridge-facing detail for rejected plans, overflow,
-///   storage write failure, or commit failure.
-///
-/// Invariants and edge behavior:
-/// - Rejected results are returned before the Rust runtime cursor is advanced.
-/// - Rejected write batches are dropped by ownership; callers must not update
-///   C++ mirrors or runtime snapshots for rejected results.
+/// A rejected batch must leave the live cursor unchanged.
 #[derive(Debug, Clone, Eq, PartialEq)]
 pub struct PbftManagerTransitionStorageResult {
     /// Stable storage-apply status.
@@ -208,7 +185,7 @@ pub struct PbftManagerTransitionStorageResult {
 /// Stable storage-apply status for PBFT manager transition commits.
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
 pub enum PbftManagerTransitionStorageStatus {
-    /// The Rust-owned storage batch committed.
+    /// The storage batch committed.
     Applied,
     /// The plan or storage operation was rejected without advancing runtime
     /// state.
@@ -216,7 +193,6 @@ pub enum PbftManagerTransitionStorageStatus {
 }
 
 impl PbftManagerTransitionStorageStatus {
-    /// Stable bridge code for the transition storage result.
     pub const fn as_u8(self) -> u8 {
         match self {
             Self::Applied => 0,

@@ -57,8 +57,8 @@ impl FinalChain {
         Ok(())
     }
 
-    /// Deletes one exact uncommitted publication marker only after scheduler
-    /// lifecycle evidence proves StateAPI was reconstructed.
+    /// Deletes the matching uncommitted marker only after the scheduler confirms
+    /// a fresh execution epoch.
     pub(crate) fn clear_uncommitted_external_evm_pending_publication_marker(
         &self,
         expected_request_id: [u8; 32],
@@ -88,8 +88,8 @@ impl FinalChain {
             .delete_external_evm_pending_publication()
     }
 
-    /// Reconciles the Rust marker, when present, after an exact verified
-    /// StateAPI discard and completes the scheduler reset.
+    /// Reconciles the pending publication marker after a verified discard and
+    /// completes the scheduler reset.
     ///
     /// Marker absence is accepted only through the retained verified-discard
     /// evidence. This is used for execution or reward failures that occur
@@ -137,13 +137,10 @@ impl FinalChain {
 
     /// Recovers a pending external-EVM FinalChain publication after restart.
     ///
-    /// Rust only publishes when the durable marker matches the external
-    /// `StateAPI` committed descriptor supplied by the C++ boundary. If the
-    /// external descriptor is still before the marker period, the staged commit
-    /// did not become durable and the marker is removed without publishing. A
-    /// descriptor for the marker period with a different root, or a descriptor
-    /// beyond the marker period while FinalChain is missing the block, is
-    /// rejected and leaves the marker intact for operator/debug visibility.
+    /// Publication requires the exact committed state and provenance from the
+    /// marker. Recovery can clear an uncommitted plan only after it verifies
+    /// the predecessor and resolves any staged transition. Conflicting state
+    /// leaves the marker in place.
     pub(crate) fn recover_external_evm_pending_publication(
         &self,
         committed_period: u64,

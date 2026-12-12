@@ -10,10 +10,8 @@ pub const FINAL_CHAIN_LOG_BLOOM_BYTES: usize = 256;
 
 /// Typed identity of a finalized FinalChain block.
 ///
-/// This domain value is intentionally not an arithmetic newtype: callers must
-/// choose checked or saturating distance operations explicitly at lifecycle
-/// boundaries. Conversion to the raw `u64` representation is reserved for
-/// storage, wire, and CXX/public compatibility edges.
+/// Use the checked or saturating operation appropriate to the caller when
+/// computing the distance between two finalized blocks.
 #[repr(transparent)]
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct FinalChainBlockNumber(u64);
@@ -29,7 +27,7 @@ impl FinalChainBlockNumber {
         Self(value)
     }
 
-    /// Returns the raw block number for storage, wire, or FFI conversion.
+    /// Returns the block number for storage or wire encoding.
     pub const fn as_u64(self) -> u64 {
         self.0
     }

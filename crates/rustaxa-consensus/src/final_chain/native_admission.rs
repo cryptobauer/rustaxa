@@ -101,7 +101,7 @@ impl FinalChain {
     }
 }
 
-/// Operations whose complete decoder/admission/error path is covered by this slice.
+/// Identifies decoded DPoS calls that use the shared admission checks.
 pub(super) fn supports_shared_admission(transaction: &DposTransaction) -> bool {
     matches!(
         transaction,

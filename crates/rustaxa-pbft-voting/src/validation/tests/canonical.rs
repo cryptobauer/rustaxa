@@ -1,3 +1,5 @@
+//! Checks signer recovery and the difference between strict and historical VRF checks.
+
 use super::*;
 use k256::ecdsa::signature::hazmat::PrehashSigner;
 

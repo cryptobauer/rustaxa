@@ -52,7 +52,6 @@ pub enum PbftCanonicalVoteInspectionStatus {
 }
 
 impl PbftCanonicalVoteInspectionStatus {
-    /// Stable numeric status used by CXX bridge payloads and tests.
     #[must_use]
     pub const fn as_u8(self) -> u8 {
         match self {
@@ -63,17 +62,13 @@ impl PbftCanonicalVoteInspectionStatus {
     }
 }
 
-/// Canonical PBFT vote inspection decoded from legacy `PbftVote::rlp(true, false)` bytes.
-///
-/// The inspection owns no live vote object and performs no FinalChain or
-/// KeyManager lookups. It preserves both hashes needed by the legacy vote
-/// contract: `signing_hash` is the unsigned hash signed by the voter, while
-/// `vote_hash` is the signed hash used as the vote identifier.
+/// Inspection accepts signed votes with or without a storage weight. The signer signs
+/// `signing_hash`. The index uses `vote_hash`, which includes the signature and excludes
+/// the weight.
 #[derive(Debug, Clone, Eq, PartialEq)]
 pub struct PbftCanonicalVoteInspection {
     /// Decode/signature inspection status.
     pub status: PbftCanonicalVoteInspectionStatus,
-    /// Stable error code for bridge/log consumers.
     pub error_code: &'static str,
     /// Hash of canonical signed PBFT vote bytes.
     pub vote_hash: H256,
@@ -103,13 +98,8 @@ pub struct PbftCanonicalVoteInspection {
     pub embedded_weight: u64,
 }
 
-/// External state facts needed to validate an inspected canonical PBFT vote.
-///
-/// Infrastructure supplies these facts after reading FinalChain and resolving
-/// the validator VRF key. Rust uses them together with the canonical vote bytes
-/// to verify VRF proof output, compute the sortition threshold, and calculate
-/// the authoritative validation weight. They remain an internal/native planner
-/// boundary and are not exposed through the composed CXX admission API.
+/// Supply the validator's VRF key and eligible vote counts for the period before the vote.
+/// Validation uses these facts to verify sortition and calculate vote weight.
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
 pub struct PbftVoteValidationExternalFacts {
     /// Whether voter DPoS lookup completed without a future-state error.
@@ -122,11 +112,12 @@ pub struct PbftVoteValidationExternalFacts {
     pub total_dpos_vote_count: u64,
     /// True when FinalChain reported state behind the vote period.
     pub future_dpos_state: bool,
-    /// True when a non-future lookup or bridge invariant failed.
+    /// A lookup failed for a reason other than a future period, or supplied facts are
+    /// inconsistent.
     pub unknown_error: bool,
-    /// Whether KeyManager lookup completed.
+    /// Whether the VRF key lookup completed.
     pub vrf_key_ready: bool,
-    /// Whether KeyManager returned a VRF public key.
+    /// Whether the lookup returned a VRF public key.
     pub has_vrf_key: bool,
     /// VRF public key bytes returned for the recovered voter.
     pub vrf_public_key: [u8; VRF_PUBLIC_KEY_BYTES],
@@ -136,19 +127,14 @@ pub struct PbftVoteValidationExternalFacts {
     pub committee_size: u64,
     /// Proposal committee size used for proposal vote sortition.
     pub number_of_proposers: u64,
-    /// Whether the caller supplied an already verified sidecar weight.
+    /// Indicates that the caller has already verified the vote weight.
     pub has_preverified_weight: bool,
-    /// Already verified sidecar weight for trusted `addVerifiedVote` callers.
+    /// Trusted weight for this vote.
     pub preverified_weight: u64,
 }
 
-/// Caller-owned policy and trusted-weight inputs for one PBFT vote admission.
-///
-/// This request deliberately excludes FinalChain and VRF lookup results. The
-/// infrastructure adapter resolves those facts after canonical inspection,
-/// while a trusted preverified weight permits validation enrichment to skip
-/// its voter-stake, VRF-key, and total-stake reads. With zero preverified weight, a vote with a valid type
-/// stays pending and the caller can retry it.
+/// A trusted preverified weight bypasses the voter count, VRF key and total count queries.
+/// A zero preverified weight leaves a vote with a valid type pending.
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
 pub struct PbftVoteAdmissionValidationRequest {
     /// Whether strict VRF verification is required for an unweighted vote.
@@ -157,9 +143,9 @@ pub struct PbftVoteAdmissionValidationRequest {
     pub committee_size: u64,
     /// Proposal committee size used for proposal vote sortition.
     pub number_of_proposers: u64,
-    /// Whether the caller supplied an already verified sidecar weight.
+    /// Indicates that the caller has already verified the vote weight.
     pub has_preverified_weight: bool,
-    /// Already verified sidecar weight for trusted admission callers.
+    /// Trusted weight for this vote.
     pub preverified_weight: u64,
 }
 
@@ -168,7 +154,6 @@ pub struct PbftVoteAdmissionValidationRequest {
 pub struct PbftCanonicalVoteValidation {
     /// Existing validation status, extended with inspection failures.
     pub status: PbftVoteValidationStatus,
-    /// Stable error code for bridge/log consumers.
     pub error_code: &'static str,
     /// Whether validation accepted the vote.
     pub accepted: bool,
@@ -219,7 +204,7 @@ pub enum PbftVoteValidationStatus {
     Valid,
     /// FinalChain reported zero eligible stake for the voter.
     ZeroStake,
-    /// KeyManager has no VRF public key for the voter at the vote period.
+    /// No VRF public key was available for this voter.
     MissingVrfKey,
     /// Vote signature verification failed.
     InvalidSignature,
@@ -236,7 +221,6 @@ pub enum PbftVoteValidationStatus {
 }
 
 impl PbftVoteValidationStatus {
-    /// Stable numeric status used by CXX bridge payloads and tests.
     #[must_use]
     pub const fn as_u8(self) -> u8 {
         match self {

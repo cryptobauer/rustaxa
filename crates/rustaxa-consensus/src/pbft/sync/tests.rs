@@ -1,3 +1,5 @@
+//! Checks certificate structure separately from the weight threshold.
+
 use super::*;
 
 fn hash(value: u64) -> H256 {

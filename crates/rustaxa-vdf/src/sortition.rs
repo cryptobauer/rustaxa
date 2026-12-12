@@ -1,10 +1,7 @@
-//! Legacy-compatible VDF/VRF sortition contract for C++ `VdfSortition`.
-//!
-//! This module owns the externally visible deterministic behavior: VRF proof
-//! verification, vote normalization, VDF difficulty calculation, legacy RLP
-//! payload shape, and Wesolowski proof validation with the legacy ASCII-hex
-//! modulus. Invalid peer-controlled payloads are returned as status-coded data;
-//! malformed caller contracts are returned as `anyhow` errors.
+//! DAG sortition with embedded VRF verification. Derive the difficulty from
+//! the verified output and normalized vote count before checking the VDF.
+//! Verification reports malformed payloads and invalid proofs as status
+//! codes. Vote normalization and difficulty calculation can return errors.
 
 use crate::prover::{CancellationToken, WesolowskiProver};
 use crate::vdf::{Solution, WesolowskiVdf};
@@ -42,23 +39,15 @@ pub const LEGACY_SORTITION_STATUS_PROVER_CANCELLED: u8 = 7;
 /// Unexpected internal Rust error while handling the legacy sortition contract.
 pub const LEGACY_SORTITION_STATUS_INTERNAL_ERROR: u8 = 255;
 
-/// Legacy VDF modulus bytes used by C++ `VdfSortition`.
-///
-/// Compatibility note: C++ defines this as `dev::asBytes("<hex text>")`,
-/// preserving ASCII hex characters instead of decoding them. This is
-/// consensus-visible for existing VDF proofs, so the Rust compatibility layer
-/// deliberately uses the exact same 256 bytes.
+/// Existing proofs use all 256 ASCII characters as modulus bytes. Decoding
+/// the hexadecimal text would change the modulus.
 pub const LEGACY_ASCII_HEX_MODULUS: &[u8] =
     b"3d1055a514e17cce1290ccb5befb256b00b8aac664e39e754466fcd631004c9e23d16f23\
 9aee2a207e5173a7ee8f90ee9ab9b6a745d27c6e850e7ca7332388dfef7e5bbe6267d1f7\
 9f9330e44715b3f2066f903081836c1c83ca29126f8fdc5f5922bf3f9ddb4540171691ac\
 cc1ef6a34b2a804a18159c89c39b16edee2ede35";
 
-/// Runtime sortition parameters used by legacy `VdfSortition`.
-///
-/// Inputs mirror C++ `SortitionParams`: one VRF threshold and four VDF
-/// difficulty/lambda fields. The struct is intentionally flat at the bridge
-/// boundary and independent of higher-level consensus configuration.
+/// VRF threshold and VDF parameters for the proposal period.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LegacySortitionParams {
     /// Upper VRF threshold used for stale difficulty bucketing.
@@ -75,9 +64,8 @@ pub struct LegacySortitionParams {
 
 /// Decoded legacy `VdfSortition::rlp()` payload.
 ///
-/// Wire layout is exactly `[vrf_proof, vdf_proof, vdf_output, difficulty]`.
-/// Proof and output byte vectors preserve their canonical RLP bytes so callers
-/// do not lose leading-zero or empty-vector behavior.
+/// RLP stores `[vrf_proof, vdf_proof, vdf_output, difficulty]`. The byte
+/// vectors retain leading zeros and can be empty before proof validation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LegacyVdfSortition {
     pub vrf_proof: [u8; VRF_PROOF_BYTES],
@@ -88,9 +76,8 @@ pub struct LegacyVdfSortition {
 
 /// Verification result for legacy VDF/VRF sortition payloads.
 ///
-/// Invalid peer-controlled proofs and difficulty mismatches are returned as
-/// status data. Malformed caller contracts, such as invalid vote denominators,
-/// are returned as errors by lower-level helpers and mapped by the bridge.
+/// Check the status before using derived values. A failed VRF check leaves
+/// the output, threshold and expected difficulty at zero.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LegacyVdfSortitionVerification {
     pub ok: bool,
@@ -103,8 +90,8 @@ pub struct LegacyVdfSortitionVerification {
 
 /// Proving result for legacy VDF/VRF sortition payloads.
 ///
-/// Outputs are byte-for-byte suitable for legacy C++ `VdfSortition::rlp()`
-/// serialization and verification.
+/// Cancellation preserves the VRF result and difficulty but leaves both
+/// VDF fields empty. Check `ok` before serializing the proof.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LegacyVdfSortitionProof {
     pub ok: bool,
@@ -144,8 +131,8 @@ pub(crate) fn encode_sortition_fields(
 
 /// Decodes legacy `VdfSortition::rlp()` bytes.
 ///
-/// Malformed field count, VRF proof size, or RLP value shape is reported as an
-/// error so the bridge can map it to `MALFORMED_RLP`.
+/// A wrong field count or VRF proof length returns an error. Decoding alone
+/// does not validate the proof or its difficulty.
 pub fn decode_legacy_vdf_sortition(payload: &[u8]) -> Result<LegacyVdfSortition> {
     const FIELD_COUNT: usize = 4;
 
@@ -199,9 +186,8 @@ pub fn calculate_legacy_difficulty(params: LegacySortitionParams, threshold: u16
 /// - `vdf_input`: exact bytes used for Wesolowski proof generation.
 /// - `vote_count` / `total_vote_count`: legacy vote normalization inputs.
 ///
-/// Output:
-/// - status-coded verification facts, preserving invalid proof/difficulty as
-///   data rather than panicking or falling back to C++.
+/// Decoding failure returns `LEGACY_SORTITION_STATUS_MALFORMED_RLP`.
+/// A zero vote denominator returns an error after successful decoding.
 pub fn verify_legacy_vdf_sortition(
     params: LegacySortitionParams,
     public_key: &[u8; VRF_PUBLIC_KEY_BYTES],
@@ -234,10 +220,8 @@ pub fn verify_legacy_vdf_sortition(
     )
 }
 
-/// Proves a legacy VDF/VRF sortition payload using the Rust primitives.
-///
-/// The returned proof bytes use the exact legacy RLP field values expected by
-/// C++ `VdfSortition`, including the legacy ASCII-hex VDF modulus.
+/// Generate a VRF proof, verify it locally and use its output to select the
+/// VDF difficulty. Cancellation during VDF work returns a cancelled status.
 pub fn prove_legacy_vdf_sortition(
     params: LegacySortitionParams,
     secret_key: &[u8; VRF_SECRET_KEY_BYTES],

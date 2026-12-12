@@ -28,11 +28,7 @@ impl PbftService {
         self.manager_state().state.snapshot()
     }
 
-    /// Returns one coherent PBFT application status snapshot.
-    ///
-    /// All fields are sampled while the manager serialization guard owns
-    /// both the scalar runtime and its PBFT-chain/period-queue siblings. The
-    /// queue size is widened losslessly for the stable CXX boundary.
+    /// Samples the cursor, chain and period queue under the manager lock.
     pub fn application_status_snapshot(&self) -> Result<PbftApplicationStatusSnapshot> {
         self.manager_and_application_status_snapshot()
             .map(|(_, status)| status)
@@ -178,10 +174,7 @@ impl PbftService {
             .apply_committed_cert_voted_block(period, u64::from(round), block_hash))
     }
 
-    /// Publishes already-persisted cert-voted metadata under the manager lock.
-    ///
-    /// This compatibility task performs no storage write and is used only when
-    /// a retained executor has already established durable ownership.
+    /// Persist the cert-voted block before updating its metadata under the manager lock.
     pub fn apply_cert_voted_block_metadata(
         &self,
         period: u64,
@@ -216,10 +209,7 @@ impl PbftService {
         self.chain().update(block_hash, anchor_hash)
     }
 
-    /// Checks native storage for one finalized PBFT block hash.
-    ///
-    /// The query uses the storage handle owned by the chain sibling and does
-    /// not mutate its live head. Backend and index errors are propagated.
+    /// Checks the finalized hash index without changing the in-memory head.
     pub fn pbft_chain_block_exists(&self, block_hash: H256) -> Result<bool> {
         self.chain().block_exists(block_hash)
     }

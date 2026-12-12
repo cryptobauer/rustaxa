@@ -7,7 +7,7 @@ use super::*;
 pub struct DagFinalizationReport {
     /// Number of hashes finalized by the transition.
     pub finalized_count: usize,
-    /// Expired DAG identities for temporary external seen-block cleanup.
+    /// Expired blocks to remove from the seen-block cache.
     pub expired_hashes: Vec<H256>,
 }
 

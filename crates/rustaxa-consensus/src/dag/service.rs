@@ -1,10 +1,6 @@
-//! Native ownership for the DAG manager runtime.
-//!
-//! The service restores and owns the deterministic DAG graph, durable storage
-//! handle, proposer and verifier cursors, retry state, and pending add-block
-//! publication. Bridge code may temporarily borrow a short-lived typed guard
-//! while FFI-shaped task methods move into this crate; the mutex itself and its
-//! poison policy never leave the native owner.
+//! Restores the graph and serializes proposal, verification and block
+//! publication. Release the guard before external work and check that the
+//! session still matches when the result arrives.
 
 use crate::dag::{
     DAG_PROPOSER_ACTION_CONTINUE, DAG_VERIFY_DPOS_STATUS_NOT_CHECKED,
@@ -166,8 +162,7 @@ pub struct DagAddBlockSession {
 /// Complete crate-private mutable state serialized by [`DagService`].
 ///
 /// Application tasks may inspect it only while holding [`DagServiceGuard`].
-/// Neither state references nor guards may cross CXX or an external executor,
-/// callback, sleep, asynchronous boundary, or thread handoff.
+/// Release the guard before callbacks, waits or thread handoffs.
 pub(crate) struct DagServiceState {
     pub(crate) state: DagManagerState,
     pub(crate) storage: Arc<Storage>,

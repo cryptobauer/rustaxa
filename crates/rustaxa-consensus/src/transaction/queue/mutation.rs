@@ -1,9 +1,10 @@
-//! Updates queue indexes, demotes entries, and expires finalized transactions.
+//! Updates queue indexes and expires non-proposable transactions.
 
 use super::*;
 
 impl TransactionQueue {
-    /// Inserts a transaction and returns the pointer/index updates C++ must mirror.
+    /// Insert an entry and report any demotions or evictions. Overflow
+    /// evictions also remove hashes from the known cache.
     pub fn insert(
         &mut self,
         entry: TransactionQueueEntry,
@@ -52,7 +53,7 @@ impl TransactionQueue {
         self.erase_plan(hash).removed
     }
 
-    /// Removes a transaction by hash and returns a C++ mirror mutation plan.
+    /// Remove an entry from the queue indexes. Its known hash can remain cached.
     pub fn erase_plan(&mut self, hash: H256) -> TransactionQueueEraseOutcome {
         let Some(stored) = self.entries.remove(&hash) else {
             return TransactionQueueEraseOutcome {
@@ -110,7 +111,8 @@ impl TransactionQueue {
         self.block_finalized_plan(block_number).removed_hashes
     }
 
-    /// Removes expired non-proposer transactions and returns a C++ mirror mutation plan.
+    /// Remove entries and forget their hashes only after the expiry limit
+    /// has passed. An entry at the limit survives this block.
     pub fn block_finalized_plan(&mut self, block_number: u64) -> TransactionQueuePurgeOutcome {
         let expired = self
             .non_proposable_transactions

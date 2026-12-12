@@ -12,7 +12,7 @@ impl FinalChain {
     /// receipt-by-period, transaction locations, receipt-by-transaction hash,
     /// bloom index leaf, period system transaction hashes, DPoS/account
     /// snapshot publication state, and pending marker clearance. It does not
-    /// execute EVM, mutate storage, or rely on C++ FinalChain materialization.
+    /// execute transactions or change storage.
     pub fn audit_external_evm_publication(
         &self,
         plan: FinalChainExternalEvmPublicationPlan,
@@ -21,7 +21,7 @@ impl FinalChain {
     }
 
     /// Audits an external-EVM publication plan against persisted FinalChain rows
-    /// and the committed external StateAPI descriptor.
+    /// and the committed concrete state descriptor.
     ///
     /// This is the execution-facade audit used at the external EVM boundary. It
     /// performs every storage check from [`Self::audit_external_evm_publication`]

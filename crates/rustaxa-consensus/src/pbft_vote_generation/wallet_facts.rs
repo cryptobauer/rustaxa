@@ -17,7 +17,6 @@ pub enum PbftFinalChainFact<T> {
 }
 
 impl<T> PbftFinalChainFact<T> {
-    /// Stable bridge-facing status byte code.
     pub const fn as_u8(&self) -> u8 {
         match self {
             Self::Ready(_) => 0,

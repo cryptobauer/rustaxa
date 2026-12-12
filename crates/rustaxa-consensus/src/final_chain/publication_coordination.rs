@@ -3,8 +3,7 @@
 use super::*;
 
 impl FinalChain {
-    /// Persists the pending external-EVM publication marker before `StateAPI`
-    /// staged-state commit is attempted.
+    /// Persists the pending publication marker before the concrete commit.
     ///
     /// The marker contains the full Rust publication plan plus the accepted
     /// state-commit intent and root facts. It is intentionally durable before
@@ -92,8 +91,7 @@ impl FinalChain {
         Ok(report)
     }
 
-    /// Retains an exact epoch-changing discard before the replacement StateAPI
-    /// is reopened and validated.
+    /// Records the epoch change before validating the reopened state.
     pub(crate) fn record_reward_scheduler_verified_discard(
         &self,
         previous_state_api_epoch: u64,
@@ -106,8 +104,8 @@ impl FinalChain {
             .record_verified_discard(previous_state_api_epoch, state_api_epoch, prior_head)
     }
 
-    /// Applies a retained discard after the replacement StateAPI descriptor and
-    /// provenance have been validated by the serialized owner.
+    /// Applies the recorded discard after the owner verifies the new descriptor
+    /// and provenance.
     pub(crate) fn complete_reward_scheduler_verified_reopen(
         &self,
         state_api_epoch: u64,
@@ -126,8 +124,7 @@ impl FinalChain {
         scheduler.complete_verified_reopen(state_api_epoch, observed_committed.period)
     }
 
-    /// Authorizes the sole application factory's joint FinalChain/StateAPI
-    /// startup composition for one validated epoch and durable head.
+    /// Authorizes joint startup for the validated execution epoch and durable head.
     pub(crate) fn authorize_reward_scheduler_joint_startup(
         &self,
         state_api_epoch: u64,

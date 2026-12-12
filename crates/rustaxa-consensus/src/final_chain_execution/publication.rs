@@ -9,8 +9,7 @@ use super::*;
 /// lifecycle validation. Rust uses the plan and ready decision stored in the
 /// session, calls the lower-level FinalChain storage primitive, and then marks
 /// the session complete for applied/already-applied reports or rejected for any
-/// rejected publication report. EVM execution, rewards distribution, and
-/// `StateAPI` lifecycle ownership remain outside Rust.
+/// rejected publication report.
 pub fn final_chain_execution_session_publish_external_evm_publication(
     final_chain: &FinalChain,
     session: &mut FinalChainExecutionSession,
@@ -96,11 +95,8 @@ pub fn final_chain_execution_session_publish_external_evm_publication(
 
 /// Persists the session-owned external-EVM pending publication recovery marker.
 ///
-/// Callers must invoke this after Rust returns a ready state-commit intent and
-/// before calling `StateAPI::transition_state_commit()`. The marker does not
-/// authorize publication by itself; restart recovery still requires the C++
-/// StateAPI committed descriptor to match the marker period and post-rewards
-/// state root exactly.
+/// Persist the marker after approval and before the concrete commit. Recovery
+/// also checks the committed descriptor and provenance before publication.
 pub fn final_chain_execution_session_persist_external_evm_pending_publication(
     final_chain: &FinalChain,
     session: &mut FinalChainExecutionSession,

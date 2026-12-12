@@ -15,7 +15,6 @@ pub enum PbftSyncCertBundleAction {
 }
 
 impl PbftSyncCertBundleAction {
-    /// Returns the stable CXX action code.
     pub const fn as_u8(self) -> u8 {
         self as u8
     }
@@ -63,14 +62,9 @@ pub(super) fn sync_cert_bundle_error_code(status: PbftSyncCertVoteBundleStatus) 
 }
 
 impl PbftService {
-    /// Begins native current-certificate admission and advances until either an
-    /// external slashing effect or a terminal validation result is reached.
-    ///
-    /// The complete bundle and threshold lookup are resolved before any vote
-    /// state is mutated. Ordered slashing submitter account facts are requested
-    /// lazily only after admission identifies a double-vote conflict. Only one
-    /// session may be active; callers must report every `AwaitingSlashing` step
-    /// before Rust admits the next vote.
+    /// Checks the complete certificate and looks up the threshold before admitting votes. A
+    /// conflict can pause the session for slashing. Report each `AwaitingSlashing` result
+    /// before admitting the next vote.
     pub fn begin_pbft_sync_cert_bundle<S>(
         &self,
         final_chain: &FinalChain,

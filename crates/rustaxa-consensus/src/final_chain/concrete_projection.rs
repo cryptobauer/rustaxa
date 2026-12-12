@@ -24,8 +24,8 @@ impl FinalChain {
         Ok(())
     }
 
-    /// Independently replays a root-bound StateAPI projection into native
-    /// DPoS/slashing state and an exact account snapshot.
+    /// Replays the projection for a specific state root to derive native DPoS,
+    /// slashing and account state.
     ///
     /// Every invocation is replayed in concrete sequence. An optional bound
     /// context retains exact current-frame reads and ordered native effects,

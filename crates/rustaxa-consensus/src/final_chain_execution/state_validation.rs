@@ -140,14 +140,10 @@ pub(super) fn validate_external_evm_state_commit_result_facts(
     Ok(())
 }
 
-/// Binds every output-only host execution result to StateAPI's canonical
-/// six-field `vm.ExecutionResult` projection before receipt/header planning.
-///
-/// StateAPI is authoritative for concrete execution while the host report is
-/// the source used to build receipts and the block header. This comparison
-/// therefore covers every transaction kind, including arbitrary EVM calls and
-/// system transactions that Rust does not execute natively. Malformed RLP,
-/// missing effects, and any semantic disagreement fail closed.
+/// Checks each reported transaction against the six-field `vm.ExecutionResult`
+/// format from the Go StateAPI. Before building receipts and the header, the
+/// session rejects malformed RLP, missing effects and inconsistent results
+/// for regular and system transactions alike.
 pub(super) fn validate_concrete_execution_results(
     concrete_projection_rlp: &[u8],
     reported_results: &[FinalChainEvmTransactionResult],

@@ -13,7 +13,6 @@ pub enum PbftSyncTransactionWarningKind {
 }
 
 impl PbftSyncTransactionWarningKind {
-    /// Stable bridge code used by CXX callers.
     pub const fn as_u8(self) -> u8 {
         match self {
             Self::MissingTransaction => 1,
@@ -31,12 +30,7 @@ pub struct PbftSyncTransactionWarning {
     pub kind: PbftSyncTransactionWarningKind,
 }
 
-/// Transaction references extracted from synced PBFT period data.
-///
-/// C++ still owns live `DagBlock` and `Transaction` objects while PBFT sync is
-/// being migrated. This side-effect-free fact lets Rust own the deterministic
-/// set-difference rule for deciding which DAG-referenced transaction hashes
-/// must be checked against finalized transaction storage.
+/// Compares DAG references with transactions supplied in the same period.
 #[derive(Debug, Clone, Eq, PartialEq)]
 pub struct PbftSyncTransactionQueryFact {
     /// Transaction hashes referenced by finalized DAG blocks in period-data order.
@@ -45,12 +39,11 @@ pub struct PbftSyncTransactionQueryFact {
     pub period_data_transaction_hashes: Vec<H256>,
 }
 
-/// Rust-planned transaction lookup work for PBFT sync admission.
+/// Transactions that require a finalized storage lookup.
 #[derive(Debug, Clone, Eq, PartialEq)]
 pub struct PbftSyncTransactionQueryPlan {
-    /// Unique DAG-referenced hashes that are absent from the supplied period
-    /// data transactions. C++ should query finalized transaction storage for
-    /// these hashes and pass non-finalized misses back into the admission fact.
+    /// Check these missing hashes against finalized storage before reporting missing
+    /// transactions.
     pub finalized_lookup_hashes: Vec<H256>,
 }
 
@@ -64,12 +57,8 @@ pub(super) fn warn_transactions(
         .collect()
 }
 
-/// Plans transaction-finalization lookups for synced PBFT period data.
-///
-/// The output preserves first-seen DAG transaction order and removes duplicate
-/// DAG references. Hashes already supplied in the period data transaction list
-/// are skipped. This mirrors the legacy sync check while moving the
-/// deterministic set-difference rule out of the C++ shim.
+/// Returns DAG references absent from the transaction list in first-seen order. Each hash
+/// requires at most one lookup.
 pub fn plan_pbft_sync_transaction_query(
     fact: PbftSyncTransactionQueryFact,
 ) -> PbftSyncTransactionQueryPlan {

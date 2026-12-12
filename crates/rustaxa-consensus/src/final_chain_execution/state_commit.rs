@@ -4,10 +4,8 @@ use super::*;
 
 /// Rust-validated request to commit externally staged EVM state.
 ///
-/// C++ builds this after EVM execution, reward distribution, and Rust
-/// publication planning, but before calling `StateAPI::transition_state_commit`.
-/// Rust validates only immutable identity and root facts; it does not commit,
-/// discard, or inspect staged EVM state.
+/// The session checks the plan identity and roots before the executor can
+/// commit the staged state.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FinalChainExternalEvmStateCommitRequest {
     pub request_id: [u8; 32],
@@ -53,11 +51,9 @@ pub struct FinalChainExternalEvmStateCommitIntent {
 
 /// External EVM state-commit result reported by the executor boundary.
 ///
-/// This is the narrow production boundary after Rust has already accepted a
-/// [`FinalChainExternalEvmStateCommitIntent`]. The executor echoes the exact
-/// identity and lifecycle roots plus the descriptor it observes after the
-/// commit/discard attempt. Rust rejects missing or mismatched facts; a status
-/// alone never authorizes publication or marker deletion.
+/// After approval the executor must echo the intent identity and roots and
+/// report the observed descriptor. Status alone cannot authorize publication
+/// or marker deletion.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FinalChainExternalEvmStateCommitResult {
     pub request_id: [u8; 32],
@@ -71,7 +67,7 @@ pub struct FinalChainExternalEvmStateCommitResult {
     pub concrete_marker_rlp: Vec<u8>,
     pub concrete_projection_rlp: Vec<u8>,
     pub concrete_projection_hash: [u8; 32],
-    /// Provenance atomically committed by StateAPI with the descriptor.
+    /// Provenance committed atomically with the concrete descriptor.
     pub concrete_provenance_rlp: Vec<u8>,
     /// Descriptor observed after the commit/discard call. Committed outcomes
     /// require the planned period/root; discarded outcomes require the exact
@@ -81,12 +77,10 @@ pub struct FinalChainExternalEvmStateCommitResult {
     pub error_code: String,
 }
 
-/// Validates immutable external EVM staged-state facts before C++ commits state.
+/// Checks the staged state against the publication plan.
 ///
-/// The returned ready intent allows the caller to invoke
-/// `StateAPI::transition_state_commit`, but it is not publish-safe. Rust stores
-/// the accepted intent and requires a later lifecycle report with the same
-/// facts before returning a final `READY_TO_PUBLISH` decision.
+/// Persist the pending marker before committing the concrete state. The
+/// session needs a matching committed result before it can approve publication.
 pub fn final_chain_execution_session_request_external_evm_state_commit(
     session: &mut FinalChainExecutionSession,
     request: FinalChainExternalEvmStateCommitRequest,
@@ -139,8 +133,7 @@ pub fn final_chain_execution_session_request_external_evm_state_commit(
 ///
 /// The helper owns publication planning, optional rewards-stat/proposal-period plan
 /// attachment, state-commit approval, and pending-publication marker persistence.
-/// It returns the Rust state-commit intent that must be reported after the C++
-/// side confirms `StateAPI::transition_state_commit()`.
+/// Report the outcome of the concrete commit against the returned intent.
 pub fn final_chain_execution_session_prepare_external_evm_state_commit(
     final_chain: &FinalChain,
     session: &mut FinalChainExecutionSession,

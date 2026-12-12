@@ -3,10 +3,7 @@
 use super::*;
 
 impl PbftService {
-    /// Loads the local node's persisted pillar vote through manager-owned storage.
-    ///
-    /// Missing data follows the native storage contract; malformed rows and
-    /// operational failures propagate without mutating manager state.
+    /// Reads the stored local pillar vote without changing manager state.
     pub fn own_pillar_block_vote(&self) -> Result<Vec<u8>> {
         let manager = self.manager_state();
         load_own_pillar_block_vote_storage(manager.storage.as_ref())
@@ -78,8 +75,7 @@ impl PbftService {
             .plan_block_creation_for_generation(request, current_vote_counts, generation)
     }
 
-    /// Plans pillar creation from exact validator facts supplied by the
-    /// retained external-EVM owner.
+    /// Plans pillar creation with validator facts from the execution service.
     pub fn plan_pillar_block_creation_with_vote_counts(
         &self,
         request: PillarBlockCreationRequest,
@@ -126,8 +122,7 @@ impl PbftService {
         self.pillar().latest_finalized_block_rlp()
     }
 
-    /// Returns the authoritative current pillar block for compatibility
-    /// materialization; missing state is an empty payload.
+    /// An absent current pillar block returns an empty payload.
     pub fn current_pillar_block_rlp(&self) -> Result<Vec<u8>> {
         self.pillar().current_block_rlp()
     }
@@ -173,11 +168,8 @@ impl PbftService {
             )
     }
 
-    /// Prepares one pillar vote for exact validator facts supplied by the
-    /// retained external-EVM owner.
-    ///
-    /// The returned vote hash and anchor generation identify a retained native
-    /// preparation. No FinalChain snapshot is read by this operation.
+    /// Prepares a pillar vote without a FinalChain read. The vote hash and anchor
+    /// generation identify the pending request for validator data.
     pub fn prepare_single_pillar_vote_external_facts(
         &self,
         vote_rlp: Vec<u8>,
@@ -193,8 +185,7 @@ impl PbftService {
         }
     }
 
-    /// Completes the compatibility validation phase using an exact external
-    /// validator weight without admitting the vote.
+    /// Checks the supplied validator weight without inserting the vote.
     pub fn validate_prepared_single_pillar_vote_external_facts(
         &self,
         prepared: PillarVoteSingleAdmissionPreparePlan,

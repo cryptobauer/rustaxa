@@ -50,14 +50,12 @@ pub fn execute_top_level_call<
 
 /// Executes and settles one ordinary top-level CALL while collecting exact trace facts.
 ///
-/// The observer sees facts from the same interpreter invocation used for the
-/// returned execution result. This bounded entry point emits opcode rows only
-/// and supports admitted ordinary opcodes plus the reviewed REVERT and
-/// RETURNDATACOPY fault paths.
-/// It returns [`ExecutionDriverError::TraceFactUnavailable`] before fabricating
-/// facts for gas-admission failures or nested CALL/CREATE opcodes whose reference
-/// cost boundary is not yet witnessed. The caller must discard the journal and
-/// collector after such an error.
+/// The observer and result use the same interpreter run. The trace can
+/// include REVERT and selected RETURNDATACOPY faults. The active correction
+/// stage determines which copy faults the observer can record.
+///
+/// Unsupported instruction results return [`ExecutionDriverError::TraceFactUnavailable`].
+/// Discard the journal and collector on error.
 #[allow(
     clippy::too_many_arguments,
     reason = "Keep the call inputs and trace observer explicit at the execution boundary."
@@ -222,10 +220,8 @@ pub fn execute_top_level_create<
 
 /// Executes and settles one ordinary top-level CREATE while collecting trace facts.
 ///
-/// This observes the existing initcode interpreter and retains its one-based
-/// depth and exact opcode rows. Nested CALL/CREATE opcode tracing and
-/// gas-admission failures remain explicit unsupported trace facts under the same
-/// discard requirement as [`execute_top_level_call_with_trace`].
+/// Initcode uses one-based trace depth. The same restrictions and discard
+/// rules apply as for [`execute_top_level_call_with_trace`].
 #[allow(
     clippy::too_many_arguments,
     reason = "Keep the creation inputs and trace observer explicit at the execution boundary."
@@ -260,10 +256,9 @@ pub fn execute_top_level_create_with_trace<
 
 /// Executes CREATE initcode with consensus and reviewed stateless call handling.
 ///
-/// The classifiers and period-local sequence have the same invariants as
-/// [`execute_top_level_call_with_native`]. CREATE itself is ordinary; this port
-/// and reviewed helpers at addresses 1–9 are available to CALL-family actions
-/// yielded by its initcode descendants.
+/// Initcode and its descendants can call native contracts and stateless
+/// precompiles under the same classifier and sequence rules as
+/// [`execute_top_level_call_with_native`].
 #[allow(
     clippy::too_many_arguments,
     reason = "Keep the creation inputs and native dispatch ports explicit at the execution boundary."

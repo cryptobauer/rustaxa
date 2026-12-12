@@ -72,26 +72,18 @@ use cleanup::{encode_slashing_jailed_list, slashing_jailed_validators_key};
 impl FinalChainNativeSession<'_> {
     /// Finishes one bound session through rewards and deferred DPoS end-block writes.
     ///
-    /// The opaque plan must belong to this exact request and pending period. The
-    /// current adapter accepts pre-Magnolia periods only with Complete owned
-    /// validator shapes and proven source-period fee exclusion, and accepts
-    /// Magnolia reward periods and ordered zero-or-more
-    /// distribution rows with any number of validators and previously committed
-    /// jailed-validator lists whose membership changes at this period. An
-    /// all-future nonempty list, a decreasing Magnolia-to-Cacti jail duration,
-    /// any same-period slashing mutation, and redelegation correction at the
-    /// exact fix height remain unsupported. The parent snapshot rejects newly
-    /// staged slashing, while the scheduler guards avoid guessing Go's
-    /// process-local `nextCleanUpBlock`. A zero configured
-    /// yield skips distributions exactly as
-    /// `StateTransition::DistributeRewards` does, while retaining deferred
-    /// end-block and slashing-list writes. Enabled rewards emit validator rows in
-    /// Rust address order, one of the Go map loop's valid permutations; callers
-    /// must treat intermediate order as noncanonical. Fixed-yield and Aspen
-    /// part-two supply transitions are reconstructed. Any state-read, planner,
-    /// reconstruction, or raw-integrity error aborts the session and exposes no
-    /// result. Successful completion consumes the session phase and cannot be
-    /// repeated.
+    /// The plan must match the request and pending period. Before Magnolia,
+    /// validator records must have complete field information. Fee exclusion
+    /// uses each source period. The redelegation fix block is unsupported.
+    ///
+    /// A zero yield skips distribution but still runs deferred writes and jail
+    /// cleanup. Sessions with a scheduler use its timer. Other sessions need
+    /// an expiring member for a nonempty jail list and reject a decrease in jail
+    /// duration at Cacti. Same-period slashing changes need a matching verified
+    /// snapshot. Intermediate validator write order is noncanonical.
+    ///
+    /// Success consumes this phase. Plan binding, unsupported scope and outstanding
+    /// quote errors leave the session available. State and integrity errors abort it.
     pub fn finish_rewards(
         &mut self,
         plan: &FinalChainPreparedExternalEvmRewardsStatsPlan,

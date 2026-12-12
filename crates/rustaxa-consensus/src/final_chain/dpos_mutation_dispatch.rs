@@ -3,8 +3,7 @@
 use super::*;
 
 impl FinalChain {
-    /// Returns whether a decoded DPoS transaction belongs to the mutable
-    /// contract surface shared by finalized execution and future dry runs.
+    /// Identifies decoded DPoS transactions that can change contract state.
     pub(super) fn is_dpos_mutation_transaction(dpos_transaction: &DposTransaction) -> bool {
         matches!(
             dpos_transaction,

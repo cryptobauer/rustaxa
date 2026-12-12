@@ -3,15 +3,8 @@
 use super::*;
 
 impl PbftService {
-    /// Atomically cleans service-owned period state after PBFT finalization.
-    ///
-    /// `finalized_chain_size` must be nonzero and `new_period` must be its exact
-    /// checked successor. The operation acquires verified votes before proposed
-    /// blocks, plans both cleanups, commits all durable proposed-block deletes
-    /// in one Rust storage batch, and only then publishes exact in-memory
-    /// removals. Valid no-op transitions are published with zero counts.
-    /// Validation or storage failures return a typed rejected result without
-    /// memory publication; lock poison remains an operational error.
+    /// Requires the successor of a nonzero finalized height. Commits proposal deletions
+    /// before updating either live index.
     #[cfg(test)]
     pub(crate) fn cleanup_period_state(
         &self,
@@ -31,15 +24,8 @@ impl PbftService {
         )
     }
 
-    /// Commits one externally executed PBFT period advance under native ownership.
-    ///
-    /// The manager reset provenance is validated before cleanup. Rust then
-    /// acquires verified-vote and proposed-block siblings in the canonical
-    /// manager-first order, commits durable cleanup before live cleanup
-    /// publication, and publishes the new manager period only after cleanup
-    /// succeeds. Invalid or duplicate period reports return the unchanged
-    /// rejected manager snapshot; storage and cleanup failures return an error
-    /// while preserving reset provenance so the operation can be retried.
+    /// Locks the manager before votes and proposals. Publishes the new period only after
+    /// cleanup succeeds. A cleanup failure preserves the committed reset for retry.
     pub fn apply_period_advance(
         &self,
         new_period: u64,
@@ -51,12 +37,8 @@ impl PbftService {
         })
     }
 
-    /// Applies one period advance with an injected durable cleanup commit.
-    ///
-    /// This is the single native implementation behind the production commit
-    /// boundary. The injected operation is used by tests to prove that a
-    /// durable-write failure leaves manager reset provenance and both cleanup
-    /// siblings unchanged, allowing the same transition to be retried.
+    /// The commit callback lets tests inject a write failure before either index or the
+    /// manager cursor changes.
     pub(crate) fn apply_period_advance_with_commit<F>(
         &self,
         new_period: u64,

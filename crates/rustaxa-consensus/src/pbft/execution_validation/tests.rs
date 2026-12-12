@@ -1,3 +1,5 @@
+//! Checks how the activation period and execution context bind the candidate bytes.
+
 use super::*;
 use ethereum_types::U256;
 use k256::ecdsa::SigningKey;

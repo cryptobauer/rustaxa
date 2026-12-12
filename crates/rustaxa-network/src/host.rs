@@ -192,12 +192,14 @@ impl SocketHost {
         }
     }
 
-    /// Polls for one event. When idle, waits briefly for socket work or new connections.
+    /// Poll once. If idle, wait briefly and return `None`. Poll again to
+    /// retrieve any event that arrived during the wait.
     pub fn poll(&mut self) -> Result<Option<HostEvent>> {
         self.poll_ready(true)
     }
 
-    /// Polls the queues while preserving the native PBFT sync barrier for proposal bundles.
+    /// Apply the proposal bundle filter before the idle wait. A wakeup
+    /// requires a new poll to retrieve work.
     pub fn poll_ready(&mut self, allow_proposals: bool) -> Result<Option<HostEvent>> {
         let event = self.try_poll_ready(allow_proposals)?;
         if event.is_none() {
@@ -220,7 +222,10 @@ impl SocketHost {
         self.try_poll_sources(allow_proposals, |source| can_dispatch(source.packet_type))
     }
 
-    /// Polls lifecycle work and packets selected by exact source.
+    /// Return lifecycle events first. Packets that fail [`Self::accepts`]
+    /// bypass the dispatch filter so the consumer can discard them. Check
+    /// the source again before dispatch. The filter runs under the queue
+    /// lock and must not reenter the queue.
     pub fn try_poll_sources(
         &mut self,
         allow_proposals: bool,
@@ -249,7 +254,7 @@ impl SocketHost {
         Ok(None)
     }
 
-    /// Sends a base-protocol health check to each active connection.
+    /// Send a health check to live sockets with an available writer.
     pub fn ping_all(&mut self) {
         for session in self.active.values_mut() {
             match &mut session.io {
@@ -352,7 +357,8 @@ impl SocketHost {
         let _ = self.registry.mark_malicious(peer);
     }
 
-    /// Sends a disconnect to the exact connection and cancels its reader.
+    /// Cancel the matching live session. Send the disconnect reason if the
+    /// session writer is available.
     pub fn disconnect(&mut self, peer: &PeerRef, reason: u8) {
         if self.is_live(peer) {
             let session = self.active.get_mut(&peer.node).expect("live session");

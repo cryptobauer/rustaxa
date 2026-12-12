@@ -67,8 +67,8 @@ fn execute(options: Options) -> Result<ExitCode> {
     }
 }
 
-/// Prints the same version fields as the C++ bootnode. CMake supplies the
-/// release and Git metadata. Direct Cargo builds use the package version.
+/// Builds can override the package version and supply Git metadata at compile time.
+/// Missing Git fields remain present as empty strings.
 fn print_version() -> Result<()> {
     let version = json!({
         "version": option_env!("RUSTAXA_BOOTNODE_VERSION").unwrap_or(env!("CARGO_PKG_VERSION")),

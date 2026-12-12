@@ -31,7 +31,7 @@ pub struct NetworkPbftSyncStartFacts {
     pub local_pbft_syncing: bool,
     /// Local finalized/synced PBFT period.
     pub local_pbft_synced_period: u64,
-    /// Local PBFT chain size used only for diagnostics and temporary logs.
+    /// Local PBFT chain size reported with the sync observations.
     pub local_pbft_chain_size: u64,
     /// Candidate peers known by tarcap.
     pub candidates: Vec<NetworkPbftSyncPeerCandidate>,
@@ -299,12 +299,7 @@ impl ConsensusNetworkService {
 }
 
 impl ConsensusNetworkApi {
-    /// Plans whether PBFT sync should start and which peer should serve it.
-    ///
-    /// Rust owns max-chain peer selection, light-node serviceability checks,
-    /// the start/not-needed decision, and application-owned lifecycle state.
-    /// Tarcap supplies canonical live-peer snapshots and retains only peer
-    /// bookkeeping plus `GetPbftSyncPacket` wrapping and physical transport.
+    /// Decide whether to start PBFT sync and select a peer from the supplied snapshot.
     #[must_use]
     pub fn plan_pbft_sync_start(
         &self,
@@ -313,11 +308,7 @@ impl ConsensusNetworkApi {
         plan_pbft_sync_start(facts)
     }
 
-    /// Selects the best max-chain peer from compact network-owned peer facts.
-    ///
-    /// Rust owns the deterministic PBFT chain size and DAG level ordering plus
-    /// light-node history eligibility. Network still owns peer maps, live peer
-    /// lookup, packet handler dispatch, and transport execution.
+    /// Rank serviceable peers by PBFT chain size, then DAG level.
     #[must_use]
     pub fn plan_max_chain_peer_selection(
         &self,
@@ -326,13 +317,8 @@ impl ConsensusNetworkApi {
         plan_max_chain_peer_selection(facts)
     }
 
-    /// Plans whether tarcap should request pending DAG blocks from a peer.
-    ///
-    /// Rust owns explicit-peer gating, max-chain peer selection, light-node
-    /// serviceability checks, and the PBFT-period match required before a
-    /// `GetDagSyncPacket` is sent. Tarcap still owns the atomic
-    /// `peer_dag_syncing_` reservation, non-finalized DAG snapshot
-    /// materialization, packet encoding, and network send execution.
+    /// Check peer eligibility and the PBFT period before requesting pending
+    /// DAG blocks. The caller must still reserve the request and send it.
     #[must_use]
     pub fn plan_pending_dag_blocks_request(
         &self,

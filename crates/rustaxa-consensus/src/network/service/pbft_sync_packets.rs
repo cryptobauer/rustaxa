@@ -392,16 +392,9 @@ impl ConsensusNetworkService {
         ))
     }
 
-    /// Prechecks one raw latest-tarcap PBFT-sync packet without mutation.
-    ///
-    /// Rust owns exact outer decoding, optimized certificate reconstruction,
-    /// strict `PeriodData` decoding, native chain/queue sequencing checks,
-    /// certificate target hashes, Ficus pillar/extra-data scheduling, and DAG
-    /// order hashing. The existing ingress-decision carrier distinguishes
-    /// continue, duplicate, sync-complete, ordinary-drop, and malicious
-    /// outcomes. Queue insertion and verified-vote mutation remain outside this
-    /// precheck. The application root consumes accepted decisions immediately
-    /// in its resumable weighted-admission and queue-push session.
+    /// Check encoding, chain and queue order, certificate targets, pillar
+    /// schedule and DAG order before admission. Weight checks and queue
+    /// insertion occur separately.
     pub(crate) fn precheck_pbft_sync_packet(
         &self,
         packet_rlp: &[u8],

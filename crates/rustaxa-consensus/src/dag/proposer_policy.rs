@@ -60,13 +60,13 @@ pub const DAG_PROPOSER_REASON_MISSING_VDF_INPUT: u32 = 15;
 /// DAG proposer reason: the transaction-pack executor was throttled by live network state.
 pub const DAG_PROPOSER_REASON_TRANSACTION_PACK_THROTTLED: u32 = 16;
 
-/// Rust-planned proposed DAG block was rejected by the add-block executor.
+/// The service rejected the proposed DAG block.
 pub const DAG_PROPOSER_REASON_ADD_BLOCK_REJECTED: u32 = 17;
 
-/// Rust-planned proposed DAG block was expired before the add-block executor accepted it.
+/// The block expired before admission.
 pub const DAG_PROPOSER_REASON_ADD_BLOCK_EXPIRED: u32 = 18;
 
-/// Rust-planned proposed DAG block referenced DAG blocks that were still unavailable at submission time.
+/// Parent blocks were unavailable at submission.
 pub const DAG_PROPOSER_REASON_ADD_BLOCK_MISSING_REFERENCES: u32 = 19;
 
 /// DAG proposer worker is waiting while PBFT sync is active.
@@ -84,23 +84,16 @@ pub const DAG_PROPOSER_REASON_SIGNING_FAILED: u32 = 23;
 /// DAG proposer observation changed while external facts were collected.
 pub const DAG_PROPOSER_REASON_STALE_OBSERVATION: u32 = 24;
 
-/// Rust-owned proposer VDF poll cadence executed by the compatibility shell.
+/// Interval between checks of the frontier during proof generation.
 pub const DAG_PROPOSER_VDF_POLL_INTERVAL_MS: u64 = 100;
 
-/// Rust-owned stale-proof delay executed by the compatibility shell.
+/// Delay before the proposer checks a completed stale proof.
 pub const DAG_PROPOSER_STALE_PROOF_SLEEP_MS: u64 = 1_000;
 
-/// Rust-owned DAG proposer worker retry delay in milliseconds.
-///
-/// C++ worker threads execute the returned sleep mechanically, but retry-delay
-/// policy belongs to the Rust scheduler planner.
+/// Delay before the worker retries a proposal.
 pub const DAG_PROPOSER_WORKER_RETRY_DELAY_MS: u64 = 100;
 
-/// Live facts for one DAG proposer worker-loop tick.
-///
-/// C++ supplies live network throttle facts and, after executing a proposal
-/// attempt, the attempt result. Rust owns the command ordering and sleep
-/// decision so the shim loop stays an executor for scheduling only.
+/// Network conditions and optional result of the current attempt.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DagProposerWorkerCommandInput {
     pub pbft_syncing: bool,
@@ -109,12 +102,8 @@ pub struct DagProposerWorkerCommandInput {
     pub attempt_returned_proposed: bool,
 }
 
-/// Rust-owned command for one DAG proposer worker-loop tick.
-///
-/// `attempt_proposal` asks the shell to execute one proposal attempt.
-/// `sleep_after_tick` asks the shell scheduler to wait for `sleep_ms` before
-/// the next tick. The reason code is telemetry only and does not affect command
-/// execution.
+/// The reason code is for telemetry. Use the action and delay fields to
+/// schedule the next attempt.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DagProposerWorkerCommand {
     pub attempt_proposal: bool,
@@ -123,12 +112,7 @@ pub struct DagProposerWorkerCommand {
     pub reason_code: u32,
 }
 
-/// Input facts for the DAG proposer post-pack planner.
-///
-/// This stage runs after the live transaction manager boundary returns. Rust
-/// owns the deterministic retry-state mutation for an empty packed result, but
-/// it does not inspect transaction bodies, estimate gas, build VDF payloads, or
-/// construct a `DagBlock`.
+/// Packing outcome for one proposal level.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DagProposerPostPackInput {
     pub proposal_level: u64,
@@ -136,12 +120,7 @@ pub struct DagProposerPostPackInput {
     pub packed_transaction_count: u64,
 }
 
-/// Rust-owned DAG proposer post-pack decision.
-///
-/// `action == DAG_PROPOSER_ACTION_CONTINUE` means C++ may continue to VDF proof
-/// execution and block construction with the already-materialized transaction
-/// list. Empty packed results return `SKIP` and carry the authoritative retry
-/// state reset that legacy code performed locally.
+/// An empty pack resets the retry state unless the network throttled packing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DagProposerPostPackPlan {
     pub action: u8,
@@ -151,23 +130,13 @@ pub struct DagProposerPostPackPlan {
     pub next_retry_count: u64,
 }
 
-/// Input for a DAG proposer retry-state reset after C++ finishes a live boundary.
-///
-/// This planner is used after Rust has already allowed proposal work to cross a
-/// live compatibility boundary such as VDF proof execution, stale-proof sleep,
-/// or local DAG insertion. It does not decide those side effects; it only owns
-/// the deterministic retry cursor written when the proposer must stop retrying
-/// the current local attempt.
+/// Level to retain when the proposer resets the retry count.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DagProposerRetryResetInput {
     pub proposal_level: u64,
 }
 
-/// Retry-state update emitted by Rust for post-boundary DAG proposer outcomes.
-///
-/// Callers must apply `next_last_propose_level` and `next_retry_count` together.
-/// The current migration keeps those values in the C++ proposer sidecar, but the
-/// values themselves are owned by the Rust proposer planner.
+/// Apply `next_last_propose_level` and `next_retry_count` together.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DagProposerRetryResetPlan {
     pub update_retry_state: bool,
@@ -175,11 +144,7 @@ pub struct DagProposerRetryResetPlan {
     pub next_retry_count: u64,
 }
 
-/// Input for checking whether an in-flight proposer VDF proof should be cancelled.
-///
-/// C++ still owns the async proof task and latest-frontier polling. Rust owns
-/// the deterministic comparison that decides whether a newer proposal level
-/// makes this proof obsolete for non-minimum difficulty work.
+/// Frontier and difficulty observations during VDF computation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DagProposerVdfWaitInput {
     pub proposal_level: u64,
@@ -188,21 +153,13 @@ pub struct DagProposerVdfWaitInput {
     pub minimum_vdf_difficulty: u16,
 }
 
-/// Decision emitted while C++ waits for the proposer VDF proof task.
-///
-/// `cancel_in_flight_proof` means the C++ compatibility shell should request
-/// cancellation and then apply the standard Rust-owned retry reset after the
-/// proof task observes the token.
+/// Cancellation request for the current proof task.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DagProposerVdfWaitPlan {
     pub cancel_in_flight_proof: bool,
 }
 
-/// Input for checking a stale proposer VDF result after the compatibility sleep.
-///
-/// C++ still performs the sleep and latest-frontier read. Rust owns the
-/// deterministic decision to skip the completed proof when a newer proposal
-/// level appeared during that delay.
+/// Proposal levels before and after the delay for a stale proof.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DagProposerStaleProofInput {
     pub proposal_level: u64,
@@ -213,7 +170,7 @@ pub struct DagProposerStaleProofInput {
 ///
 /// When `action == DAG_PROPOSER_ACTION_SKIP`, callers must apply the returned
 /// retry cursor before exiting the proposal attempt. `CONTINUE` means the proof
-/// is still usable by the compatibility block-construction path.
+/// is still usable for block construction.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DagProposerStaleProofPlan {
     pub action: u8,
@@ -223,12 +180,7 @@ pub struct DagProposerStaleProofPlan {
     pub next_retry_count: u64,
 }
 
-/// Plans the deterministic DAG proposer action after live transaction packing.
-///
-/// C++ still owns the live transaction-pool read, materialization, and EVM gas
-/// estimation boundary. Rust owns only the protocol decision for the observed
-/// pack result and network throttle fact so retry state cannot silently diverge
-/// from the Rust proposer runtime.
+/// Check throttling before treating an empty pack as a failed attempt.
 pub fn plan_dag_proposer_post_pack(input: DagProposerPostPackInput) -> DagProposerPostPackPlan {
     if input.network_throttled {
         return DagProposerPostPackPlan {
@@ -262,11 +214,7 @@ pub fn plan_dag_proposer_post_pack(input: DagProposerPostPackInput) -> DagPropos
     }
 }
 
-/// Plans a retry-state reset after a live DAG proposer boundary completes.
-///
-/// The live boundary may be VDF cancellation, a stale-proof delay, or the local
-/// `addDagBlock` attempt. Rust owns the resulting retry cursor so all proposer
-/// exit paths converge on the same state transition.
+/// Reset the retry count and retain the attempted level.
 pub fn plan_dag_proposer_retry_reset(
     input: DagProposerRetryResetInput,
 ) -> DagProposerRetryResetPlan {
@@ -277,12 +225,8 @@ pub fn plan_dag_proposer_retry_reset(
     }
 }
 
-/// Plans one DAG proposer worker-loop command from live executor facts.
-///
-/// The worker thread, network object, and timer remain compatibility-shell
-/// executors. This function owns the deterministic command order: wait for
-/// network throttles, attempt once when allowed, then back off only when the
-/// attempt did not propose a block.
+/// Wait during PBFT sync or queue overload. Otherwise, attempt once and
+/// delay the next attempt only if this one produced no block.
 pub fn plan_dag_proposer_worker_command(
     input: DagProposerWorkerCommandInput,
 ) -> DagProposerWorkerCommand {
@@ -339,11 +283,8 @@ pub fn plan_dag_proposer_vdf_wait(input: DagProposerVdfWaitInput) -> DagProposer
     }
 }
 
-/// Plans whether a stale proposer VDF proof should be skipped after sleeping.
-///
-/// The caller provides the latest proposal level after the compatibility
-/// sleep. The bridge runtime derives that level from `DagManagerState`; this
-/// planner owns the resulting action and retry cursor for the skip case.
+/// Check the frontier again after the delay. Any advance invalidates a
+/// completed stale proof and resets the retry count.
 pub fn plan_dag_proposer_stale_proof(
     input: DagProposerStaleProofInput,
 ) -> DagProposerStaleProofPlan {

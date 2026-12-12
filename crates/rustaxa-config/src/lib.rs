@@ -1,4 +1,9 @@
-//! Validate operator inputs and select immutable settings for node startup.
+//! Resolve validator arguments, operator files, genesis and wallets.
+//!
+//! [`resolve_process_arguments`] can complete a utility or configuration command,
+//! write operator files and apply requested maintenance. For node startup it
+//! returns [`HostStartup`]. The host borrows public settings and takes the key
+//! material and production inputs once. Execution checks the selected stores.
 
 mod arguments;
 mod genesis;

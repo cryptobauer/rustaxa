@@ -1,12 +1,6 @@
-//! Deterministic slashing-proof planning for native PBFT vote admission.
-//!
-//! The planner owns the consensus-facing decision for double-vote proof
-//! submission: it validates that two votes describe the same PBFT slot,
-//! canonicalizes their hashes, builds the slashing contract calldata, and
-//! tracks proofs already submitted by this node. PBFT admission resolves
-//! configured submitter identities through the borrowed native FinalChain view;
-//! gas pricing, transaction signing, and transaction-pool insertion remain
-//! explicit external executor responsibilities.
+//! Plans a double-voting proof from a reported conflict and tracks accepted submissions.
+//! The planner compares vote coordinates. Contract verification separately checks the
+//! signed choices and signer.
 
 use anyhow::{Result, anyhow, ensure};
 use ethereum_types::{H160, H256, U256};
@@ -39,13 +33,8 @@ pub(crate) use verification::{
     decode_legacy_pbft_vote, decoded_double_voting_proof_storage_key, recover_validator_address,
 };
 
-/// Account facts for a configured wallet that may submit a slashing proof.
-///
-/// The CXX application composition supplies these facts in configured wallet
-/// order after reading the retained concrete-EVM FinalChain boundary. Fully
-/// native callers may resolve the same facts from native FinalChain state. Rust
-/// uses only the legacy funding rule, `balance != 0`, and returns the selected
-/// wallet index to C++ for signing.
+/// Supply accounts in configured wallet order. The first nonzero balance selects the
+/// submitter for signing.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SlashingSubmitterFact {
     /// Stable index into the application-configured wallet sequence.
@@ -56,15 +45,8 @@ pub struct SlashingSubmitterFact {
     pub balance: U256,
 }
 
-/// Ordered application identity eligible to submit a planned slashing proof.
-///
-/// Fully native application composition supplies identities in configured
-/// wallet order. Native PBFT admission borrows FinalChain to resolve addresses
-/// in order until it finds the first funded submitter, then invokes the
-/// deterministic planner. Missing accounts become zero-valued facts; a lookup
-/// failure before selection aborts the composed admission call after the
-/// already-committed vote transition, matching the former leaf executor
-/// boundary's ordering. Wallets after the selected submitter are not queried.
+/// Supply wallet identities in configured order. Account lookup stops at the first nonzero
+/// balance. A lookup can fail after the vote transition has committed.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct SlashingSubmitterIdentity {
     /// Stable index into the application-owned signing wallet sequence.
@@ -77,46 +59,16 @@ pub struct SlashingSubmitterIdentity {
     pub balance: U256,
 }
 
-/// Concurrency-safe service boundary for slashing proof planning.
-///
-/// Purpose:
-/// - Own and serialize mutable slashing planning state for double-voting proofs.
-/// - Preserve Rust-native planner behavior while exposing a narrow, CXX-free API.
-///
-/// Inputs:
-/// - Runtime configuration captured at construction (`report_malicious_behaviour`,
-///   `magnolia_activation_period`, cache sizes).
-/// - Per-proof inputs (`DoubleVotingProofInput`) and executor outcomes.
-///
-/// Outputs:
-/// - Pure slashing plans for bridge-adjacent callers.
-/// - Submission reports that drive duplicate-cache mutation only after executor
-///   insertion success.
-///
-/// Invariants:
-/// - All mutable planner state lives in one shared `Mutex`, including duplicate
-///   cache order for sequential report calls.
-/// - Locking is strictly required for each public operation and lock poison
-///   is surfaced as an actionable `Err`.
+/// Clones serialize proof planning and submission reports through the same bounded
+/// duplicate cache.
 #[derive(Clone)]
 pub struct SlashingProofService {
     planner: Arc<Mutex<SlashingProofPlanner>>,
 }
 
 impl SlashingProofService {
-    /// Builds a shared service from planner configuration.
-    ///
-    /// Inputs:
-    /// - `report_malicious_behaviour`: toggles whether any plan can be produced.
-    /// - `magnolia_activation_period`: first eligible Vote-A period for planning.
-    /// - `cache_max_size`: bounded proof-hash duplicate cache capacity.
-    /// - `cache_delete_step`: number of oldest hashes to evict when over capacity.
-    ///
-    /// Outputs:
-    /// - A cloneable service handle whose clones share planner state.
-    ///
-    /// Error behavior:
-    /// - Invalid planner bounds are returned by `SlashingProofPlanner::new`.
+    /// The activation period applies to the first vote. Invalid cache bounds prevent
+    /// construction.
     pub fn new(
         report_malicious_behaviour: bool,
         magnolia_activation_period: u64,
@@ -170,11 +122,8 @@ impl SlashingProofService {
     }
 }
 
-/// Facts from two candidate PBFT votes needed to plan a slashing proof.
-///
-/// Hashes and RLP payloads are supplied by the C++ vote objects for now.
-/// Period, round, and step are passed as plain scalar facts so Rust can make
-/// the slot-equality decision without depending on C++ vote ownership.
+/// Supply each vote's canonical hash, unweighted signed bytes and matching period, round
+/// and step.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct DoubleVotingProofInput {
     pub vote_a_hash: H256,
@@ -205,11 +154,7 @@ pub enum DoubleVotingProofPlanStatus {
 }
 
 impl DoubleVotingProofPlanStatus {
-    /// Returns the stable CXX executor status code.
-    ///
-    /// Code zero is the only executable effect. Non-zero codes preserve legacy
-    /// decision precedence: disabled, coordinate mismatch, duplicate, no funded
-    /// submitter, and pre-Magnolia respectively.
+    /// Only code zero authorizes submission.
     #[must_use]
     pub const fn as_u8(self) -> u8 {
         match self {
@@ -239,13 +184,8 @@ pub enum DoubleVotingProofSubmissionStatus {
     DuplicateProof,
 }
 
-/// Rust decision returned for one double-vote proof attempt.
-///
-/// `should_submit` is false when reporting is disabled, vote A predates
-/// Magnolia, the votes are for different PBFT slots, the proof hash was already
-/// submitted, or no funded submitter exists. When it is true, `proof_hash` is
-/// the canonical duplicate-cache key and `call_data` is the byte-for-byte
-/// slashing contract call payload C++ should place into the transaction input.
+/// When `should_submit` is set, use `proof_hash` for duplicate detection and `call_data` as
+/// the transaction input.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct DoubleVotingProofPlan {
     pub status: DoubleVotingProofPlanStatus,
@@ -259,18 +199,8 @@ pub struct DoubleVotingProofPlan {
     pub nonce: U256,
 }
 
-/// Typed external transaction effect emitted by published PBFT conflicts.
-///
-/// Purpose:
-/// - Carry the complete Rust-owned slashing decision to the signing and
-///   transaction-insertion leaf executor without exposing raw vote evidence.
-///
-/// Invariants and edge behavior:
-/// - `status == Planned` is the only executable effect.
-/// - `proof_hash`, transaction fields, and calldata are copied from the
-///   deterministic canonical plan after ordered FinalChain account lookup.
-/// - Non-planned statuses remain effects so the boundary can observe why a
-///   published conflict produced no transaction while receiving no evidence.
+/// Only `Planned` permits signing and submission. Other statuses preserve the reason that
+/// no transaction can be sent.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SlashingTransactionEffect {
     /// Deterministic planner status; only `Planned` is executable.
@@ -306,7 +236,7 @@ impl From<DoubleVotingProofPlan> for SlashingTransactionEffect {
     }
 }
 
-/// Typed Rust-owned classification for a slashing transaction executor report.
+/// Typed classification for a slashing transaction executor report.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct DoubleVotingProofSubmissionPlan {
     pub status: DoubleVotingProofSubmissionStatus,
@@ -314,13 +244,8 @@ pub struct DoubleVotingProofSubmissionPlan {
     pub mark_inserted: bool,
 }
 
-/// Double-voting proof planner with a bounded submitted-proof cache.
-///
-/// Magnolia activation is immutable bootstrap configuration. The cache mirrors
-/// the legacy `ExpirationCache` shape: insertion is FIFO and when the size
-/// exceeds `max_submitted_proofs`, `delete_step` oldest entries are evicted.
-/// Proofs are marked submitted only after C++ successfully inserts the generated
-/// transaction, matching the legacy side-effect ordering.
+/// The cache records a proof only after transaction insertion succeeds. When capacity is
+/// exceeded, the oldest entries are removed in insertion order.
 pub struct SlashingProofPlanner {
     report_malicious_behaviour: bool,
     magnolia_activation_period: u64,

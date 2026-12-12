@@ -25,13 +25,13 @@ pub struct PillarVoteBundleWithFinalChainPlan {
     pub applied_votes: u64,
 }
 
-/// Rust-private weighted bytes used between FinalChain composition and bundle apply.
+/// Weighted bytes used between FinalChain composition and bundle apply.
 pub struct PillarVoteWeightedRlpPayload {
     pub vote_rlp: Vec<u8>,
     pub weight: u64,
 }
 
-/// Rust-private generation-bound result of inspecting a synced vote bundle.
+/// Generation-bound result of inspecting a synced vote bundle.
 pub struct PillarVoteWeightedBundlePreparePlan {
     pub status: u8,
     pub can_query_dpos: bool,
@@ -44,7 +44,7 @@ pub struct PillarVoteWeightedBundlePreparePlan {
     pub current_hash: [u8; 32],
 }
 
-/// Rust-private input for generation-bound synced-bundle mutation.
+/// Input for generation-bound synced-bundle mutation.
 pub struct PillarVoteWeightedBundleApplyInput {
     pub votes: Vec<PillarVoteWeightedRlpPayload>,
     pub required_votes_period: u64,
@@ -52,7 +52,7 @@ pub struct PillarVoteWeightedBundleApplyInput {
     pub anchor_generation: u64,
 }
 
-/// Rust-private result of applying a weighted synced bundle.
+/// Result of applying a weighted synced bundle.
 pub struct PillarVoteBundleApplyPlan {
     pub status: u8,
     pub block_weight: u64,

@@ -1,3 +1,6 @@
+//! Records proof reuse, lookups and elapsed time for a projection when capture is active.
+//! A missing CPU sample makes the cumulative CPU time unavailable.
+
 use rustaxa_types::validator_signals::rpc::thread_cpu_ns;
 use rustaxa_types::validator_signals::{Event, capture_enabled, record};
 use std::time::{Duration, Instant};

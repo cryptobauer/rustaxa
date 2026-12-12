@@ -144,11 +144,8 @@ pub struct TransactionServiceConfig {
 
 /// Complete mutable transaction application state.
 ///
-/// The state is published only inside [`TransactionService`] after transaction
-/// count and gas-history restoration succeed. Its public fields are an internal
-/// application-composition surface; callers must hold a [`TransactionServiceGuard`]
-/// and must not retain references across external executor callbacks or expose
-/// them through CXX.
+/// Restore the transaction count and gas history before publication.
+/// Access the live state under a [`TransactionServiceGuard`].
 pub struct TransactionServiceState {
     /// Live transaction count, payload sidecars, and gas-estimation cache.
     pub sidecar: TransactionManagerSidecar,
@@ -158,7 +155,7 @@ pub struct TransactionServiceState {
     pub gas_price_oracle: GasPriceOracle,
     /// Proposal weight used to derive the queue inclusion price.
     pub proposal_dag_gas_limit: u64,
-    /// Shared durable storage used by migrated transaction routes.
+    /// Shared storage for transaction rows and indexes.
     pub storage: Arc<Storage>,
     /// Last queue-drop observation used by compatibility telemetry.
     pub last_drop_observed: Option<Instant>,
@@ -230,9 +227,8 @@ pub struct TransactionService {
 
 /// Exclusive native transaction runtime guard.
 ///
-/// The guard dereferences to the complete state and releases the transaction
-/// lock on drop. It must never cross CXX or an EVM, FinalChain, network, event,
-/// logging, thread-pool, or asynchronous executor boundary.
+/// Drop the guard before invoking an executor, making a callback or
+/// transferring work to another thread.
 pub struct TransactionServiceGuard<'a>(MutexGuard<'a, TransactionServiceState>);
 
 impl Deref for TransactionServiceGuard<'_> {

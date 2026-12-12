@@ -7,7 +7,7 @@ use std::{fmt::Debug, io};
 use tokio_util::codec::{Decoder, Encoder};
 use tracing::{instrument, trace};
 
-/// The max size that the initial handshake packet can be. Currently 2KiB.
+/// Maximum body size declared by the first frame header.
 const MAX_INITIAL_HANDSHAKE_SIZE: usize = 2048;
 
 /// Tokio codec for ECIES
@@ -20,25 +20,19 @@ pub struct ECIESCodec {
 /// Current ECIES state of a connection
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ECIESState {
-    /// The first stage of the ECIES handshake, where each side of the connection sends an auth
-    /// message containing the ephemeral public key, signature of the public key, nonce, and other
-    /// metadata.
+    /// The responder reads the auth message from the initiator.
     Auth,
 
-    /// The second stage of the ECIES handshake, where each side of the connection sends an ack
-    /// message containing the nonce and other metadata.
+    /// The initiator waits for the acknowledgement after sending auth.
     Ack,
 
-    /// This is the same as the [`ECIESState::Header`] stage, but occurs only after the first
-    /// [`ECIESState::Ack`] message. This is so that the initial handshake message can be properly
-    /// validated.
+    /// Check the first frame header and enforce the initial body size limit.
     InitialHeader,
 
-    /// The third stage of the ECIES handshake, where header is parsed, message integrity checks
-    /// performed, and message is decrypted.
+    /// Read a subsequent frame header to determine the body length.
     Header,
 
-    /// The final stage, where the ECIES message is actually read and returned by the ECIES codec.
+    /// Read the body for the preceding header, then return to the header state.
     Body,
 }
 

@@ -1,3 +1,5 @@
+//! Storage errors and their classification for operator logs.
+
 use rustaxa_types::concrete_state::ConcreteReadError;
 use thiserror::Error;
 

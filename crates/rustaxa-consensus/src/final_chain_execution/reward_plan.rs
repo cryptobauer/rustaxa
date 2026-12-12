@@ -4,9 +4,7 @@ use super::*;
 
 /// Rewards request emitted after a valid external EVM execution report.
 ///
-/// The request keeps rewards outside FinalChain execution while giving the
-/// future C++/Rust executor adapter enough deterministic facts to run the same
-/// post-transaction rewards distribution boundary as legacy C++.
+/// The executor applies these rewards to the staged post-transaction state.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FinalChainEvmRewardsRequest {
     pub request_id: [u8; 32],
@@ -92,10 +90,7 @@ pub(super) fn session_external_evm_rewards_stats_plan(
 
 /// Attaches rewards-stat cache publication facts to an external-EVM plan.
 ///
-/// The session planner derives all header, receipt, bloom, and transaction
-/// publication facts before the C++ executor distributes rewards. The executor
-/// then supplies the Rust rewards-stat cache mutation through this helper so
-/// the final plan id covers the complete Rust storage batch.
+/// Recompute the plan ID so that it also covers the cache update.
 fn final_chain_external_evm_publication_plan_with_rewards_stats(
     mut plan: FinalChainExternalEvmPublicationPlan,
     rewards_stats_update: FinalChainExternalEvmRewardsStatsUpdate,

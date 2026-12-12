@@ -24,7 +24,8 @@ pub fn calculate_dag_efficiency(
         / total_dag_transaction_refs as u128) as u16)
 }
 
-/// Decodes the narrow sortition fact view from canonical period-data RLP.
+/// Counts period transactions and all DAG transaction references. The
+/// period transaction list is assumed to contain unique entries.
 pub fn decode_period_efficiency_counts(period_data_rlp: &[u8]) -> Result<PeriodEfficiencyCounts> {
     let period = Rlp::new(period_data_rlp);
     let pbft_block = period

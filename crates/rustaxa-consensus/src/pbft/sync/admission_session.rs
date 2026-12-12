@@ -3,7 +3,7 @@
 use super::process_period::runtime_contract_error;
 use super::*;
 
-/// Stable state of one Rust-owned synced-period admission cursor.
+/// Stable state of one synced-period admission cursor.
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
 pub enum PbftSyncAdmissionSessionStatus {
     /// The cursor is waiting for the named external check.
@@ -19,7 +19,6 @@ pub enum PbftSyncAdmissionSessionStatus {
 }
 
 impl PbftSyncAdmissionSessionStatus {
-    /// Stable bridge code.
     pub const fn as_u8(self) -> u8 {
         match self {
             Self::Active => 0,

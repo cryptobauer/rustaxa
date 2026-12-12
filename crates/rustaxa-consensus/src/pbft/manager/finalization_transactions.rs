@@ -3,15 +3,9 @@
 use super::*;
 
 impl PbftManagerGuard<'_> {
-    /// Applies finalized transaction status and advances its finalization cursor.
-    ///
-    /// The manager derives the finalized period and canonical transaction bytes
-    /// from its accepted plan, calls the native transaction owner while holding
-    /// manager-before-transaction lock order, validates the accepted count, and
-    /// reports the action through the native runtime. C++ supplies only account
-    /// nonce facts read through the retained external EVM query boundary.
-    /// Decode, storage, or transaction-state failures are fatal post-storage
-    /// invariants and do not advance the cursor.
+    /// Holds the manager lock before the transaction lock. Checks the finalized transaction
+    /// count against the accepted plan. A failure after storage commit leaves the cursor at
+    /// this action.
     pub fn advance_finalization_transaction_status<V: PbftFinalizedTransactionStatusPort>(
         &mut self,
         transactions: &V,

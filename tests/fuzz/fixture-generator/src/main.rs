@@ -1,3 +1,5 @@
+//! Write signed and malformed PBFT fixtures without calling the decoder under test.
+
 use ethereum_types::{H160, H256};
 use k256::ecdsa::SigningKey;
 use k256::ecdsa::signature::hazmat::PrehashSigner;

@@ -1,6 +1,10 @@
+//! Opens the primary store and selects the PBFT reward cursor layout from its columns.
+//! Only the creation path permits new column families.
+
 use super::*;
 
 impl Storage {
+    /// Creates the directory and honors the configured database and column creation flags.
     pub fn new(config: Config) -> Result<Self> {
         std::fs::create_dir_all(&config.db_path).map_err(StorageError::Io)?;
         Self::open_database(config, false)
@@ -29,6 +33,7 @@ impl Storage {
         Self::open_database(config, read_only)
     }
 
+    /// Opens an existing store without creating any missing columns.
     pub fn open_read_only(config: Config) -> Result<Self> {
         Self::open_taraxa(config, true)
     }

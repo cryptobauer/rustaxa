@@ -146,15 +146,8 @@ impl ExecutionProfile {
         gas
     }
 
-    /// Configures an interpreter to use this profile's Istanbul runtime base.
-    ///
-    /// The input is the interpreter that will run a table from
-    /// [`Self::instruction_table`]. On return, its runtime spec is Istanbul, so
-    /// REVM's later Ethereum opcodes and rule changes remain unavailable unless a
-    /// future, separately reviewed profile explicitly enables them. This
-    /// helper does not alter bytecode, gas, host state, or frame state and cannot
-    /// validate that the supplied interpreter will subsequently use this profile's
-    /// table; callers must use both APIs together.
+    /// Set the interpreter base to Istanbul. Use it with [`Self::instruction_table`]
+    /// so the selected profile can override individual opcode rules.
     pub fn configure_interpreter(&self, interpreter: &mut Interpreter<EthInterpreter>) {
         interpreter.runtime_flag.spec_id = SpecId::ISTANBUL;
     }

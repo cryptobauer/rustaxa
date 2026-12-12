@@ -16,9 +16,7 @@ pub struct NetworkNodeIdentity {
     pub light_node_history: u64,
 }
 
-/// Canonical status-packet ingress plus the local facts needed for native
-/// follow-up policy. The peer payload crosses the bridge exactly once and is
-/// decoded strictly in Rust; immutable node identity is service-owned.
+/// Peer status bytes and local state for deciding how to respond.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct NetworkStatusPacketRequest<'a> {
     pub peer_id: [u8; 64],

@@ -185,32 +185,27 @@ mod tests {
 
     #[test]
     fn test_prove_with_cancellation() {
-        // Test that prove function respects cancellation
         let lambda = 128u32;
-        let time_bits = 10u32; // Larger number to give time for cancellation
-        let modulus = vec![0x01, 0x01]; // 257 in decimal
-        let input = vec![0x02]; // 2 in decimal
+        let time_bits = 10u32;
+        let modulus = vec![0x01, 0x01];
+        let input = vec![0x02];
 
         let stop_flag = CancellationToken::new();
 
-        // Set the stop flag before starting
         stop_flag.cancel();
 
-        // Generate proof with cancellation
         let vdf = WesolowskiVdf::new(lambda, time_bits, input, modulus);
         let prover = WesolowskiProver::new(&vdf);
         let solution = prover.prove(&stop_flag);
 
-        // Solution should be empty due to cancellation
         assert!(solution.first.is_empty());
         assert!(solution.second.is_empty());
     }
 
     #[test]
     fn test_prove_deterministic() {
-        // Test that prove function is deterministic for same inputs
         let lambda = 128u32;
-        let time_bits = 3u32; // Small for faster testing
+        let time_bits = 3u32;
         let modulus = vec![0x01, 0x01];
         let input = vec![0x02];
 
@@ -223,7 +218,6 @@ mod tests {
         let solution1 = prover1.prove(&stop_flag1);
         let solution2 = prover2.prove(&stop_flag2);
 
-        // Solutions should be identical for same inputs
         assert_eq!(
             solution1.first, solution2.first,
             "Prove should be deterministic for proof element"
@@ -236,10 +230,9 @@ mod tests {
 
     #[test]
     fn test_solution_components_non_trivial() {
-        // Test that legacy-compatible solutions are valid non-zero values.
         let lambda = 128u32;
         let time_bits = 5u32;
-        let modulus = vec![0x01, 0x00, 0x01]; // 65537
+        let modulus = vec![0x01, 0x00, 0x01];
         let input = vec![0x03];
 
         let vdf = WesolowskiVdf::new(lambda, time_bits, input, modulus);
@@ -248,7 +241,6 @@ mod tests {
         let prover = WesolowskiProver::new(&vdf);
         let solution = prover.prove(&stop_flag);
 
-        // Convert back to integers to check values
         let pi = rug::Integer::from_digits(&solution.first, rug::integer::Order::MsfBe);
         let y = rug::Integer::from_digits(&solution.second, rug::integer::Order::MsfBe);
 
@@ -259,10 +251,9 @@ mod tests {
 
     #[test]
     fn test_optimized_cancellation_intervals() {
-        // Test that the optimized cancellation check intervals work correctly
         let lambda = 128u32;
-        let time_bits = 8u32; // 256 iterations
-        let modulus = vec![0x01, 0x01]; // 257
+        let time_bits = 8u32;
+        let modulus = vec![0x01, 0x01];
         let input = vec![0x02];
 
         let vdf = WesolowskiVdf::new(lambda, time_bits, input, modulus);

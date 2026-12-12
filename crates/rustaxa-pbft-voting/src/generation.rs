@@ -90,11 +90,8 @@ impl fmt::Debug for PbftVoteGenerationInput {
     }
 }
 
-/// Secret-free identity and consensus coordinates for staged vote generation.
-///
-/// The enclosing application resolves `wallet_index` to a host-held key. Rust
-/// receives only public identity, requests a VRF proof and signature in two
-/// stages, and validates both before constructing canonical vote bytes.
+/// The caller uses `wallet_index` to select a local key. Each signing stage checks the
+/// returned proof or signature against the public identity.
 #[derive(Debug, Clone, Eq, PartialEq)]
 pub struct PbftVoteGenerationPublicInput {
     pub wallet_index: u64,
@@ -146,11 +143,8 @@ impl PbftVoteSigningRequest {
     }
 }
 
-/// Optional DPoS facts required when generating a weighted storage payload.
-///
-/// The facts are read by the caller from FinalChain. Rust uses them only to
-/// choose the legacy sortition threshold and calculate the embedded vote
-/// weight.
+/// The caller supplies eligible vote counts for the period before the vote. The committee
+/// parameters determine the sortition threshold.
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
 pub struct PbftVoteWeightFacts {
     pub voter_dpos_vote_count: u64,
@@ -182,11 +176,8 @@ impl PbftVoteWeightFacts {
     }
 }
 
-/// Canonical Rust-generated PBFT vote payload and derived facts.
-///
-/// `vote_rlp` is `PbftVote::rlp(true, false)` for unweighted generation and
-/// `PbftVote::rlp(true, true)` for weighted generation. `vote_hash` always
-/// identifies the unweighted signed vote, matching legacy C++ hash semantics.
+/// The signed vote may include a storage weight. The vote hash always identifies the
+/// unweighted signed bytes.
 #[derive(Debug, Clone, Eq, PartialEq)]
 pub struct PbftGeneratedVote {
     pub status: PbftVoteGenerationStatus,

@@ -1,32 +1,6 @@
-//! Deterministic PBFT manager runtime planning and storage-backed startup restore.
-//!
-//! This module owns Rust-side PBFT manager orchestration: storage-backed startup
-//! restoration for the long-lived runtime plus the ordered control-flow script
-//! for one daemon tick. Tick planning is intentionally side-effect-free. C++
-//! supplies already-collected live facts, executes each requested action against
-//! the existing manager shell, then reports the result before Rust advances the
-//! cursor. Eligible-wallet state is reported after the pre-state cert/round
-//! checks so the runtime preserves the legacy branch order.
-//!
-//! Inputs are a compact `PbftManagerRuntimeTickFact`: current PBFT state,
-//! period/round/step telemetry, network availability, sync status, and whether
-//! any local wallet is eligible for the current period. Outputs are stable
-//! action/status codes and a cursor-managed session.
-//!
-//! Invariants:
-//! - Rust decides the order of manager actions for the tick.
-//! - C++ remains the temporary owner of live objects, network dispatch, sleeps,
-//!   and non-migrated state mutation in this slice.
-//! - Storage-backed startup reads and step normalization use
-//!   `rustaxa_storage::Storage` directly inside Rust.
-//! - Early-progress actions such as cert-block push complete the session with
-//!   `restart_loop = true`, matching the old `continue` path.
-//! - Round-advance candidates are reported as facts. Rust validates them and
-//!   emits an explicit `ResetConsensus` effect with the target round.
-//! - The active-state vs ineligible-sleep branch is selected from the
-//!   `has_eligible_wallet` report supplied after `TryAdvanceRound`.
-//! - Branches after `run_certify` and `run_second_finish` are selected only from
-//!   explicit report flags returned by the C++ executor.
+//! Restores the PBFT cursor and orders the actions for one manager tick. Certification and
+//! round advancement precede the wallet eligibility decision. An action that makes early
+//! progress can request a new tick.
 
 use anyhow::{Context, Result, anyhow};
 use ethereum_types::H256;
@@ -196,17 +170,12 @@ pub use validation_types::{
     PbftManagerFinalChainHashValidationResult,
 };
 
-/// Lock-protected mutable state owned by the native PBFT manager service.
-///
-/// The state groups the deterministic manager runtime, its in-flight sessions,
-/// and the PBFT chain/storage dependencies that must be mutated under the same
-/// serialization domain. Callers access it only through
-/// [`PbftManagerService::lock`]; no state guard may be retained across an
-/// external executor, network, or C++ callback.
+/// [`PbftManagerService::lock`] protects the cursor and its active sessions. Release the
+/// guard before calling an external executor or transport.
 pub struct PbftManagerRuntimeState {
     /// Deterministic PBFT manager scalar state restored from durable storage.
     pub state: PbftManagerRuntime,
-    /// Shared native storage used by manager persistence and startup replay.
+    /// Shared storage used by manager persistence and startup replay.
     pub storage: Arc<Storage>,
     /// Ordered finalized-period queue consumed by PBFT synchronization.
     pub(crate) period_data_queue: crate::pbft::period_data_queue::PeriodDataQueue,
@@ -271,7 +240,7 @@ impl DerefMut for PbftManagerGuard<'_> {
     }
 }
 
-/// Runtime cursor and live scalar facts restored for the PBFT manager shim.
+/// Cursor and status flags restored for manager startup.
 #[derive(Debug, Clone, Eq, PartialEq)]
 pub struct PbftManagerRuntimeSnapshot {
     /// Restore/apply status.
@@ -306,7 +275,7 @@ pub struct PbftManagerRuntimeSnapshot {
     pub broadcast_reward_votes_counter: u32,
     /// Live reward-vote rebroadcast counter.
     pub rebroadcast_reward_votes_counter: u32,
-    /// Whether Rust has an active cert-voted PBFT block metadata record.
+    /// Whether the manager has an active cert-voted PBFT block metadata record.
     pub has_cert_voted_block: bool,
     /// PBFT period of the active cert-voted block metadata.
     pub cert_voted_block_period: u64,
@@ -314,21 +283,16 @@ pub struct PbftManagerRuntimeSnapshot {
     pub cert_voted_block_round: u64,
     /// Hash of the active cert-voted PBFT block.
     pub cert_voted_block_hash: H256,
-    /// Whether startup normalized persisted step and must persist the new step
-    /// before C++ mirrors are updated.
+    /// Persist the normalized step before publishing the restored cursor.
     pub persist_normalized_step: bool,
-    /// Whether C++ should reset the second-finish polling timestamp.
+    /// Whether to restart the second-finish polling timer.
     pub reset_second_finish_start: bool,
     /// Stable error detail for rejected startup facts.
     pub error_code: String,
 }
 
-/// Long-lived PBFT manager runtime cursor owned by Rust.
-///
-/// This runtime owns the scalar PBFT manager cursor restored from storage and
-/// updated after accepted transition storage commits. It does not own timers,
-/// network effects, FinalChain/EVM execution, or live C++ PBFT object
-/// materialization.
+/// Holds the cursor restored at startup. Publish a durable transition here only after its
+/// batch commits.
 #[derive(Debug, Clone, Eq, PartialEq)]
 pub struct PbftManagerRuntime {
     snapshot: PbftManagerRuntimeSnapshot,
@@ -381,12 +345,8 @@ impl PbftManagerService {
         }
     }
 
-    /// Locks the complete native PBFT manager runtime state.
-    ///
-    /// The returned guard permits field-level access for bridge adapters while
-    /// keeping lock ownership in `rustaxa-consensus`. Lock poisoning panics
-    /// because continuing after a panic during consensus mutation could expose
-    /// a partially updated in-memory state.
+    /// Locks the manager and its active sessions. Panics if a previous panic poisoned the
+    /// lock because the state may be partially updated.
     pub fn lock(&self) -> PbftManagerGuard<'_> {
         PbftManagerGuard(self.runtime.lock().expect("PBFT manager lock poisoned"))
     }
@@ -410,12 +370,7 @@ impl PbftManagerService {
             .push(decoded.with_chain_size(chain_size))
     }
 
-    /// Captures the current scalar manager state for a native sibling service.
-    ///
-    /// The snapshot is copied while the manager serialization lock is held and
-    /// remains valid after the guard is released. Callers must not treat it as
-    /// a lease: any external lookup performed afterward can race a later PBFT
-    /// transition and must use the snapshot only for one bounded decision.
+    /// Copies the cursor while holding the manager lock.
     pub(crate) fn snapshot(&self) -> PbftManagerRuntimeSnapshot {
         self.lock().state.snapshot()
     }

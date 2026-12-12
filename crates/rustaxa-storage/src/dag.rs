@@ -1,3 +1,5 @@
+//! DAG block lookups, level indexes and the mapping from DAG levels to proposal periods.
+
 use anyhow::Result;
 use ethereum_types::H256;
 use rustaxa_types::DagBlock;
@@ -20,7 +22,6 @@ impl<D: DbReader> DagRepository<D> {
 
     /// Returns true when a DAG block is present in either non-finalized storage
     /// or in finalized period indexing data.
-    /// C++ mapping: `DbStorage::dagBlockInDb(blk_hash_t const&)`.
     pub fn exists(&self, block: H256) -> Result<bool> {
         // Check potentially non-finalized consensus data.
         if self.db.exist(Column::DagBlocks, block.as_bytes())? {
@@ -33,7 +34,6 @@ impl<D: DbReader> DagRepository<D> {
 
     /// Loads and decodes a DAG block by hash, resolving from non-finalized
     /// storage first and then from finalized period data.
-    /// C++ mapping: `DbStorage::getDagBlock(blk_hash_t const&)`.
     pub fn by_hash(&self, block: H256) -> Result<DagBlock> {
         let bytes = self.by_hash_rlp(block)?;
         DagBlock::try_from(rustaxa_types::codec::rlp::dag::DagBlockRlp::new(&bytes))
@@ -52,7 +52,7 @@ impl<D: DbReader> DagRepository<D> {
 
             if let Some(period_data) = self.db.get(Column::PeriodData, &period.to_le_bytes())? {
                 let period_rlp = rlp::Rlp::new(period_data.as_ref());
-                // DAG_BLOCKS_POS_IN_PERIOD_DATA = 2 in C++
+                // The compact DAG bundle occupies the third field of period data.
                 let dag_blocks_bundle_rlp = period_rlp.at(2)?;
                 return Ok(Some(
                     FinalizedDagBlockBundleRlp::new(dag_blocks_bundle_rlp.as_raw())
@@ -73,7 +73,6 @@ impl<D: DbReader> DagRepository<D> {
 
     /// Loads the serialized DAG block RLP by hash using both non-finalized and
     /// finalized storage layouts.
-    /// C++ mapping: `DbStorage::getDagBlock(blk_hash_t const&)`.
     pub fn by_hash_rlp(&self, block: H256) -> Result<Vec<u8>> {
         self.by_hash_rlp_optional(block)?
             .ok_or_else(|| StorageError::Dag("DAG block not found".to_string()).into())
@@ -81,7 +80,6 @@ impl<D: DbReader> DagRepository<D> {
 
     /// Returns finalized period and position for a DAG block that is already
     /// indexed as finalized.
-    /// C++ mapping: `DbStorage::getDagBlockPeriod(blk_hash_t const&)`.
     pub fn period(&self, block: H256) -> Result<(u64, u32)> {
         self.period_optional(block)?
             .ok_or_else(|| StorageError::Dag("DAG block not found".to_string()).into())
@@ -101,7 +99,6 @@ impl<D: DbReader> DagRepository<D> {
     }
 
     /// Returns the highest DAG level currently indexed, or zero when empty.
-    /// C++ mapping: `DbStorage::getLastBlocksLevel() const`.
     pub fn last_level(&self) -> Result<u64> {
         let mut iter = self.db.iter_rev(Column::DagBlocksLevel);
         if let Some(res) = iter.next() {
@@ -116,7 +113,6 @@ impl<D: DbReader> DagRepository<D> {
     }
 
     /// Returns all DAG block hashes stored for a single level.
-    /// C++ mapping: `DbStorage::getBlocksByLevel(level_t)`.
     pub fn hashes_at_level(&self, level: u64) -> Result<Vec<H256>> {
         match self.db.get(Column::DagBlocksLevel, &level.to_le_bytes())? {
             Some(value) => {
@@ -129,7 +125,6 @@ impl<D: DbReader> DagRepository<D> {
     }
 
     /// Returns hashes for a contiguous level window, skipping genesis level.
-    /// C++ mapping: `DbStorage::getDagBlocksAtLevel(level_t, int)` (hash collection stage).
     pub fn hashes_at_level_range(&self, level: u64, number_of_levels: u32) -> Result<Vec<H256>> {
         let hashes = (0..number_of_levels)
             .map(|depth| level + depth as u64)
@@ -144,7 +139,6 @@ impl<D: DbReader> DagRepository<D> {
 
     /// Resolves the proposal period associated with a DAG level using the first
     /// mapping entry at-or-after the requested level.
-    /// C++ mapping: `DbStorage::getProposalPeriodForDagLevel(uint64_t)`.
     pub fn proposal_period_at_level(&self, level: u64) -> Result<Option<u64>> {
         match self
             .db
@@ -179,7 +173,6 @@ impl<D: DbReader> DagRepository<D> {
     }
 
     /// Groups non-finalized DAG blocks by level, preserving each block's raw RLP.
-    /// C++ mapping: `DbStorage::getNonfinalizedDagBlocks()`.
     pub fn non_finalized(&self) -> Result<BTreeMap<u64, Vec<Vec<u8>>>> {
         let mut map: BTreeMap<u64, Vec<Vec<u8>>> = BTreeMap::new();
         for res in self.db.iter(Column::DagBlocks) {

@@ -1,4 +1,4 @@
-//! The existing fixed native bootstrap conversion, shared with the historical bridge.
+//! Convert the selected validator configuration into consensus and FinalChain inputs.
 #[cfg(feature = "production_integration_test")]
 pub use crate::consensus_application::production_application::integration_fixture::{
     prepare_disposable_bridge_fixture, prepare_disposable_native_fixture,
@@ -190,11 +190,7 @@ pub fn genesis_dpos_config_from_ffi(
     })
 }
 
-/// Converts one rewards-configuration monetary input at the CXX ingress.
-///
-/// CXX retains byte-vector carriers for compatibility. Rust accepts every
-/// unsigned big-endian value through 32 bytes and rejects wider inputs before
-/// constructing or publishing a FinalChain instance.
+/// Read an unsigned big-endian reward amount. Reject inputs wider than 32 bytes.
 pub fn rewards_token_amount_from_ffi(
     bytes: &[u8],
     field: &'static str,
@@ -203,11 +199,7 @@ pub fn rewards_token_amount_from_ffi(
         .map_err(|_| anyhow::anyhow!("FINAL_CHAIN_DPOS_TOKEN_AMOUNT_EXCEEDS_U256: field={field}"))
 }
 
-/// Converts ordered FFI hardfork corrections into typed Rust configuration.
-///
-/// Vector order and duplicate entries are consensus-significant and are
-/// retained exactly. Amounts wider than `U256` fail construction before a
-/// FinalChain instance is published.
+/// Preserve correction order and duplicates. Reject amounts wider than `U256`.
 pub fn redelegation_corrections_from_ffi(
     corrections: Vec<rustaxa_ffi::RedelegationCorrection>,
 ) -> Result<Vec<crate::RedelegationCorrection>, anyhow::Error> {
@@ -229,8 +221,7 @@ pub fn redelegation_corrections_from_ffi(
         .collect()
 }
 
-/// Ordered CXX bootstrap values consumed by the native FinalChain converter.
-/// Token-width checks remain in that converter; native owners validate configuration.
+/// FinalChain inputs before conversion to domain types and token width checks.
 pub struct FinalChainBootstrapInput {
     pub block_gas_limit: u64,
     pub genesis_timestamp: u64,

@@ -47,20 +47,8 @@ pub(super) fn resolve_slashing_submitter_facts_with(
     Ok(submitters)
 }
 
-/// Complete native result of validation-backed PBFT vote admission.
-///
-/// Purpose:
-/// - Publish the transactional vote-admission result together with the optional
-///   Rust-owned slashing transaction effect for one composed operation.
-///
-/// Invariants and edge behavior:
-/// - `slashing_transaction_effect` is present only for a published
-///   duplicate-voter conflict with retained canonical payloads.
-/// - The effect contains no signing key and no raw vote evidence; signing and
-///   transaction insertion remain external leaf operations.
-/// - Persistence rejection or an unpublished transition never exposes an
-///   effect. FinalChain account lookup errors propagate after admission has
-///   already committed, matching the external-effect ordering.
+/// Only a published voter conflict with both signed payloads can produce a slashing
+/// transaction request. A subsequent account lookup can fail after admission has committed.
 #[derive(Debug, Clone, Eq, PartialEq)]
 pub struct PbftVoteAdmissionWithSlashingResult {
     /// Terminal canonical vote validation.
@@ -120,12 +108,8 @@ impl PbftVoteAdmissionWithSlashingResult {
 }
 
 impl PbftService {
-    /// Applies one verified-vote slashing transaction insertion report.
-    ///
-    /// Accepted insertions update the bounded native duplicate cache; rejected
-    /// insertions leave the proof retryable. Repeated accepted reports classify
-    /// as duplicates and never count as a second submission. Signing and
-    /// transaction insertion remain explicit external leaf effects.
+    /// Successful insertions enter the duplicate cache. A failed insertion leaves the proof
+    /// available for retry. Repeated success reports count as duplicates.
     pub fn report_verified_vote_slashing_transaction_submission(
         &self,
         proof_hash: ethereum_types::H256,

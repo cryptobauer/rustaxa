@@ -2,6 +2,14 @@
 //! The production owner binds consensus, EVM execution and paired storage,
 //! then provides admission, queries, publication and recovery. Test probes can
 //! compute candidate results without publishing them.
+//!
+//! Block execution reads settled writes before the pinned predecessor. The
+//! concrete writer derives the checkpoint root from the accumulated changes.
+//! Dropping a [`PreparedProductionTransition`] discards proposed state changes.
+//! Its next identity describes the proposed state. The committed head is unchanged.
+//! Publication rechecks the certificate and predecessor even for a
+//! [`PreparedVerifiedProductionTransition`]. Candidate validation treats
+//! [`ProductionTransitionHardError`] as a deterministic rejection.
 
 #[cfg(test)]
 pub mod fixtures;

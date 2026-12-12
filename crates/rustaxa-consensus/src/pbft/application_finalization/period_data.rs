@@ -106,12 +106,8 @@ pub(super) fn previous_cert_vote_rlps(
         .collect())
 }
 
-/// Decodes the canonical PBFT finalization payload into the complete native
-/// FinalChain execution request.
-///
-/// Transaction, DAG-author, VDF-difficulty, and certificate-weight facts are
-/// derived directly from canonical bytes. No C++ `PeriodData`, `Transaction`,
-/// `DagBlock`, or `PbftVote` object participates in consensus execution.
+/// Derives the FinalChain execution request from canonical period data, including DAG
+/// authors, VDF difficulty and cert vote weights.
 pub(crate) fn final_chain_execution_request_from_period_data(
     period_data_rlp: &[u8],
     previous_cert_vote_rlps: &[Vec<u8>],

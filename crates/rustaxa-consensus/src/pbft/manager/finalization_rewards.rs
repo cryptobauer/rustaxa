@@ -3,15 +3,8 @@
 use super::*;
 
 impl PbftManagerGuard<'_> {
-    /// Commits the retained reward-vote cursor and advances its finalization cursor.
-    ///
-    /// The task owns cursor/action classification, derives the exact certified
-    /// vote identity from the accepted finalization plan, publishes that cursor
-    /// through the native verified-vote owner, verifies the nonzero reset
-    /// generation against both this session and shared storage, then builds and
-    /// validates the complete live-mutation report. Rejected cursor publication
-    /// is a fatal post-storage invariant; no C++ vote-manager report participates
-    /// in the operation.
+    /// Publishes the reward cursor for the accepted certificate. Both the session and
+    /// shared storage must confirm the reset generation before the manager advances.
     pub fn advance_finalization_reward_votes_reset<V: PbftRewardVoteCursorCommitPort>(
         &mut self,
         verified_votes: &V,

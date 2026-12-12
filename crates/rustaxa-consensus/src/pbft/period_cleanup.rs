@@ -1,9 +1,5 @@
-//! Native PBFT period-state cleanup for verified-vote/proposed-block siblings.
-//!
-//! This boundary owns one atomic transition step: plan stale verified-vote and
-//! proposed-block candidate rows, persist proposal-row deletions when required,
-//! and only then publish sibling in-memory cleanup. Rejected transitions do
-//! not publish mutable cleanup state.
+//! Removes stale verified votes and proposed blocks. The proposal deletions must commit
+//! before either live index changes.
 
 use crate::{
     pbft_vote_runtime::PbftVerifiedVotesService,
@@ -14,7 +10,7 @@ use crate::{
 use anyhow::Result;
 use rustaxa_storage::{Storage, StorageWriteBatch};
 
-/// Typed PBFT period-state cleanup status emitted by Rust-owned cleanup calls.
+/// Typed PBFT period-state cleanup status emitted by cleanup calls.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
 pub(crate) enum PbftPeriodStateCleanupStatus {
@@ -65,18 +61,8 @@ const CLEANUP_INVALID_SUCCESSOR: &str = "PBFT_PERIOD_STATE_CLEANUP_INVALID_SUCCE
 const CLEANUP_STORAGE_DELETE: &str = "PBFT_PERIOD_STATE_CLEANUP_STORAGE_DELETE";
 const CLEANUP_STORAGE_COMMIT: &str = "PBFT_PERIOD_STATE_CLEANUP_STORAGE_COMMIT";
 
-/// Plans, persists, and publishes one cross-sibling PBFT period cleanup.
-///
-/// `finalized_chain_size` and `new_period` identify the exact checked period
-/// transition. `commit` owns the single durable proposal-deletion batch and is
-/// injectable only so native tests can prove failure-before-publication.
-/// Successful results report exact vote, payload, and proposal removals;
-/// validation or commit failures return typed rejected results with zero
-/// published counts.
-///
-/// Locks are intentionally ordered as verified votes then proposed blocks and
-/// remain held through commit. The order must not be inverted by adjacent
-/// operations that borrow both siblings.
+/// Locks votes before proposals and holds both locks through commit. A failed check or
+/// write leaves both indexes unchanged and reports zero removals.
 #[cfg(test)]
 pub(crate) fn cleanup_period_state_with_commit<F>(
     verified_votes: &PbftVerifiedVotesService,
@@ -98,11 +84,8 @@ where
     )
 }
 
-/// Performs cleanup and an infallible owner publication in one lock epoch.
-///
-/// `publish` runs after durable commit and live sibling cleanup, but before
-/// either sibling guard is released. Callers must prevalidate it so no
-/// fallible operation remains after cleanup publication begins.
+/// The callback runs after durable and in-memory cleanup while both locks are held.
+/// Validate its inputs before cleanup because publication cannot fail.
 pub(crate) fn cleanup_period_state_with_commit_and_publish<F, P>(
     verified_votes: &PbftVerifiedVotesService,
     proposed_blocks: &ProposedBlocksService,

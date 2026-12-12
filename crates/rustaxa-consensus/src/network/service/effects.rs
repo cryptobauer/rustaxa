@@ -1,4 +1,4 @@
-//! Queues, drains, cancels, and acknowledges lane-owned effects under the same network owner.
+//! Queue and acknowledge network effects by lane.
 
 use super::*;
 
@@ -96,7 +96,7 @@ pub struct NetworkEffect {
     pub sync_start: u64,
     /// Optional report or disconnect reason code.
     pub reason_code: u8,
-    /// Optional dependency id for peer-order blocking.
+    /// Zero means independent. A failed dependency discards this effect.
     pub dependency_id: u64,
     /// Optional PBFT period for progress-driving effects.
     pub period: u64,
@@ -137,7 +137,7 @@ pub struct NetworkEffectBatch {
     pub status: u8,
     /// Effects to execute in order.
     pub effects: Vec<NetworkEffect>,
-    /// Whether additional effects remain queued after this drain.
+    /// Whether matching work remains queued, including blocked effects.
     pub more_available: bool,
     /// Stable textual status for boundary logs and tests.
     pub error_code: String,
@@ -179,9 +179,9 @@ pub struct NetworkEffectResult {
 pub struct NetworkEffectAck {
     /// Stable acknowledgement status code.
     pub status: u8,
-    /// Number of result reports consumed by the facade.
+    /// Valid prefix length. A rejected batch applies no reports.
     pub accepted_results: u64,
-    /// Number of failed effect result reports.
+    /// Reports marked failed anywhere in the submitted batch.
     pub failed_results: u64,
     /// Stable textual status for boundary logs and tests.
     pub error_code: String,
@@ -287,7 +287,8 @@ impl ConsensusNetworkService {
         Ok(())
     }
 
-    /// Validates and records scalar executor results for previously drained effects.
+    /// Validates the whole batch before applying any result. On rejection,
+    /// `accepted_results` counts the valid prefix. All effects remain outstanding.
     pub fn report_effect_results(
         &self,
         results: Vec<NetworkEffectResult>,
@@ -301,8 +302,8 @@ impl ConsensusNetworkApi {
     ///
     /// Ready effects retain queue order, but an unresolved dependency may be
     /// overtaken by later independent work in the same lane. A zero budget is
-    /// valid. Effects owned by other lanes remain queued, and `more_available`
-    /// reports only work remaining for the requested lane.
+    /// valid. `more_available` includes blocked work in this lane and excludes
+    /// proposal egress, which has its own drain.
     #[must_use]
     pub fn drain_work(&mut self, transport_lane: u32, budget: u32) -> NetworkEffectBatch {
         self.drain_work_matching(transport_lane, None, budget, false)
@@ -501,8 +502,7 @@ impl ConsensusNetworkApi {
             .retain(|effect_id| !effect_ids.contains(effect_id));
     }
 
-    /// Enqueues an executor effect for tests and future packet-specific
-    /// planners.
+    /// Assigns the effect ID used for dependencies and acknowledgements.
     pub fn enqueue_effect(&mut self, mut effect: NetworkEffect) -> u64 {
         let effect_id = self.next_effect_id;
         self.next_effect_id = self.next_effect_id.saturating_add(1);

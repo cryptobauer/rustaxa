@@ -75,8 +75,7 @@ pub struct StartupPillarVoteDraft {
 /// restores and normalizes the persisted period/round/step, executed/next-vote
 /// flags, dynamic lambda, proposed-block index, and cert-voted metadata before
 /// the application root is published. Runtime-owned round/period clocks start
-/// only after this recovery completes, replacing the deleted C++ `initialState`
-/// mirrors without a second authority or duplicate persistence transition.
+/// only after this recovery completes.
 pub fn prepare_consensus_startup(
     pbft: &PbftService,
     dag_transaction: &DagTransactionService,

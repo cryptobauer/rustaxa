@@ -1,4 +1,7 @@
-//! Reads consensus status, finalized state, and chain history through the production owner.
+//! Reads live consensus status and finalized history through the production owner.
+//! Account, storage and code queries select the committed head when the period
+//! is omitted. Each call selects its own snapshot. A missing historical header
+//! is an error, while a future period returns the default for the requested data.
 
 use anyhow::{Result, bail, ensure};
 use rustaxa_consensus::pbft::voting::PbftVoteType;
@@ -89,7 +92,7 @@ impl ProductionQueryClient {
 }
 
 impl ProductionQueryClient {
-    /// Returns the authenticated account at the requested finalized period.
+    /// Returns `None` for an absent account, a tombstone or a future period.
     pub fn finalized_account(
         &self,
         period: Option<u64>,
@@ -109,7 +112,8 @@ impl ProductionQueryClient {
             .flatten())
     }
 
-    /// Returns the authenticated storage word. A missing path is zero.
+    /// Left-pads the storage value to 32 bytes. A missing path or a future
+    /// period returns zero. Values longer than one word are errors.
     pub fn finalized_storage(
         &self,
         period: Option<u64>,
@@ -138,7 +142,8 @@ impl ProductionQueryClient {
             .unwrap_or_default())
     }
 
-    /// Returns the code reached through the account at the same retained root.
+    /// Returns empty bytes for a future period, a missing account or an account
+    /// without code. If the account declares code, the stored size must match.
     pub fn finalized_code(&self, period: Option<u64>, address: [u8; 20]) -> Result<Vec<u8>> {
         use rustaxa_types::concrete_state::ConcreteRead;
         Ok(self
@@ -226,6 +231,7 @@ impl ProductionQueryClient {
             .application
             .query_pbft_node_version_by_period(period)
     }
+    /// Reads the cert votes for the preceding PBFT block from this period.
     pub fn pbft_previous_block_cert_votes_by_period(
         &self,
         period: u64,
@@ -299,6 +305,7 @@ impl ProductionQueryClient {
             .application
             .query_final_chain_dpos_total_supply(block_number)
     }
+    /// Simulates the request at its selected block without publishing state changes.
     pub fn final_chain_native_call(
         &self,
         request: rustaxa_consensus::FinalChainCallRequest,
@@ -310,6 +317,8 @@ impl ProductionQueryClient {
                 crate::production_dag_gas::call(state, request)
             })
     }
+    /// Replays the transaction prefix before tracing the targets. The RLP request
+    /// selects the debug format with two fields or OpenEthereum with a third options field.
     pub fn final_chain_structured_trace(&self, period: u64, request_rlp: &[u8]) -> Result<Vec<u8>> {
         self.owner
             .inner
@@ -385,7 +394,7 @@ impl ProductionQueryClient {
             .application
             .query_finalized_dag_blocks_by_period(period)
     }
-    /// Reads a bounded set of finalized DAG blocks from one durable period.
+    /// Reads at most `limit` DAG blocks from one period. A missing period row is an error.
     pub fn finalized_dag_block_window(
         &self,
         period: u64,

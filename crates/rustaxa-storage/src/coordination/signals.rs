@@ -1,3 +1,6 @@
+//! Measures storage access wait times separately from hold times. Nested acquisitions
+//! share the outer hold so that its duration is counted once.
+
 use super::StorageCoordinationError;
 use rustaxa_types::validator_signals::rpc::{
     GATE_ACTIVE, GATE_HOLD, GATE_WAIT, GateClass, request_id,

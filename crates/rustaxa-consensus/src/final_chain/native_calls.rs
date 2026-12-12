@@ -8,8 +8,7 @@ impl FinalChain {
     /// DPoS mutations run against caller-owned clones of the requested
     /// finalized account and contract snapshots. Their outputs and logs are
     /// returned to the caller, while all account and DPoS changes are discarded.
-    /// EVM-style failures are returned in the outcome so the C++ RPC layer can
-    /// preserve its existing `ExecutionResult` handling.
+    /// The outcome carries EVM failures separately from errors that stop the call.
     pub fn call(
         &self,
         request: FinalChainCallRequest,

@@ -1,4 +1,12 @@
-//! Plans and drives native and external EVM finalization.
+//! FinalChain execution sessions and the external executor contract.
+//!
+//! External mode separates the session from the executor through
+//! [`FinalChainExecutionLeaf`]. The `state_api_epoch` field identifies a live
+//! executor instance. StateAPI format names refer to the historical Go encoding.
+//!
+//! The production owner in `rustaxa-execution` prepares and publishes verified
+//! certificate transitions. It shares system transaction planning and receipt
+//! encoding with this module.
 
 use crate::concrete_state_projection::{
     FinalChainConcreteExecutionMarker, FinalChainConcreteState, FinalChainConcreteStateProvenance,
@@ -31,13 +39,9 @@ use rustaxa_types::{
 };
 use triehash::ordered_trie_root;
 
-/// Explicit native-reference execution mode retained for focused Rust unit and
-/// pure-reference coverage. Production finalization uses the concrete-enabled
-/// mode so every period receives an exact concrete state root.
+/// Native reference mode for transactions supported by the native finalizer.
 pub const FINAL_CHAIN_EXECUTION_MODE_NATIVE_ONLY: u8 = 0;
-/// Production mode that transitions every finalized period through the
-/// concrete EVM/state-db leaf, including empty, native-transfer, DPoS, and
-/// slashing-only periods.
+/// External mode requires a concrete transition even for an empty period.
 pub const FINAL_CHAIN_EXECUTION_MODE_EXTERNAL_EVM_ALLOWED: u8 = 1;
 
 /// Session is ready to expose the next execution step.
@@ -52,10 +56,9 @@ pub const FINAL_CHAIN_EXECUTION_STATUS_REJECTED: u8 = 3;
 pub const FINAL_CHAIN_EXECUTION_STATUS_ABORTED: u8 = 4;
 /// Session is waiting for post-execution external EVM rewards/state-root facts.
 pub const FINAL_CHAIN_EXECUTION_STATUS_WAITING_EXTERNAL_EVM_REWARDS: u8 = 5;
-/// Session is waiting for bridge fact collection and Rust-planned system transaction RLPs.
+/// The session needs the bridge contract observations to plan system transactions.
 pub const FINAL_CHAIN_EXECUTION_STATUS_WAITING_SYSTEM_TRANSACTIONS: u8 = 6;
-/// Session has built external-EVM commit facts and is ready to derive a
-/// publication plan, but live storage commit remains disabled.
+/// The commit facts are ready. The session must plan publication before state commit.
 pub const FINAL_CHAIN_EXECUTION_STATUS_WAITING_EXTERNAL_EVM_PUBLICATION: u8 = 7;
 /// Session has derived publication facts and is waiting for external EVM state
 /// lifecycle confirmation.
@@ -100,7 +103,7 @@ pub const FINAL_CHAIN_EXECUTION_TX_KIND_SLASHING_CONTRACT: u8 = 2;
 pub const FINAL_CHAIN_EXECUTION_TX_KIND_EXTERNAL_EVM_CALL: u8 = 3;
 /// External EVM contract creation.
 pub const FINAL_CHAIN_EXECUTION_TX_KIND_EXTERNAL_EVM_CREATE: u8 = 4;
-/// Bridge-provided system transaction appended before external EVM execution.
+/// System transaction appended after the regular transactions.
 pub const FINAL_CHAIN_EXECUTION_TX_KIND_SYSTEM: u8 = 5;
 
 /// Successful external EVM report.
@@ -301,11 +304,8 @@ use transaction_plan::{
 
 /// Rust-owned runtime session for one FinalChain finalization request.
 ///
-/// The session classifies the transaction set once. Explicit reference-mode
-/// requests may retain the native commit path, while production
-/// external-enabled requests always expose a concrete transition, including
-/// empty or native-supported periods. The session validates every descriptor
-/// and report before publication may proceed.
+/// Reference mode can commit natively. External mode executes a concrete
+/// transition even for empty periods or periods with only native transactions.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FinalChainExecutionSession {
     request: FinalChainExecutionRequest,

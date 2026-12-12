@@ -22,11 +22,8 @@ pub struct PillarBlockCreationRequest {
     pub pillar_blocks_interval: u64,
 }
 
-/// Native block-creation output plus the snapshot facts retained by C++.
-///
-/// `anchor_generation` authenticates a later current-data apply. Current vote
-/// counts preserve FinalChain order, while changes follow the deterministic
-/// pillar planner's ordering and checked signed-range behavior.
+/// The anchor generation binds the later update to this snapshot. Vote counts keep their
+/// FinalChain order. Changes follow the pillar block encoding order.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PillarBlockCreationWithVoteCountsPlan {
     pub creation: PillarBlockCreationPlan,
@@ -93,10 +90,8 @@ fn plan_block_creation_from_state(
 }
 
 impl PillarChainService {
-    /// Computes the strict-majority threshold for a supplied total vote count.
-    ///
-    /// Live readiness is required even though the arithmetic is pure, matching
-    /// the previous bridge task contract. Every `u64` input is representable.
+    /// Requires a ready service even though the strict majority depends only on the
+    /// supplied total.
     pub fn consensus_threshold(&self, total_vote_count: u64) -> Result<u64> {
         drop(self.lock(true)?);
         Ok(plan_pillar_consensus_threshold(total_vote_count))
@@ -135,11 +130,8 @@ impl PillarChainService {
         )
     }
 
-    /// Validates candidate parent linkage against native finalized state.
-    ///
-    /// Live readiness is required. Missing finalized state, interval overflow,
-    /// period mismatch, and hash mismatch are represented by the native plan's
-    /// stable status rather than bridge-shaped fields.
+    /// Checks the candidate period and parent against the finalized pillar block. Linkage
+    /// errors appear in the plan status.
     pub fn plan_block_linkage(
         &self,
         request: PillarBlockLinkageRequest,

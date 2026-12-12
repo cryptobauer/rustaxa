@@ -1,3 +1,5 @@
+//! Check each successfully reconstructed DAG block with the standalone decoder.
+
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;

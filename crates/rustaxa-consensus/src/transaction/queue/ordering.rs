@@ -8,12 +8,15 @@ impl TransactionQueue {
         self.account_nonce_transactions.keys().copied().collect()
     }
 
-    /// Returns proposer ordering with per-account nonce gating and deterministic gas-price priority.
+    /// Select the highest gas price among the lowest remaining nonces for
+    /// each sender. Equal prices favor the smaller sender address.
     pub fn ordered_hashes(&self, count: u64) -> Vec<H256> {
         self.ordered_hashes_plan(count).hashes
     }
 
-    /// Returns proposer ordering metadata for ordered-read callers.
+    /// A zero count scans all entries because the limit is checked after
+    /// each insertion. The completion flag still compares the queue size
+    /// with the requested count.
     pub fn ordered_hashes_plan(&self, count: u64) -> TransactionQueueOrderedHashesPlan {
         // The account map visits senders in address order. Its index preserves
         // the sender tie-break when two account heads have the same price.

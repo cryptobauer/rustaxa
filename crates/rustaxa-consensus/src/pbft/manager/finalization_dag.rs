@@ -3,20 +3,8 @@
 use super::*;
 
 impl PbftManagerGuard<'_> {
-    /// Commits the retained finalization sortition request and advances its runtime cursor.
-    ///
-    /// The lock-held task validates the current cursor and required
-    /// `CommitSortitionRuntime` action, checks the retained native commit request
-    /// against the accepted finalization plan, commits through the supplied
-    /// DAG/transaction service, validates the resulting live facts, and reports
-    /// the result to the manager-owned finalization runtime. Cursor and action
-    /// failures return terminal runtime steps; missing or inconsistent retained
-    /// state and sortition commit failures retain the stable
-    /// `PBFT_FINALIZE_POST_STORAGE_SORTITION_INVARIANT` fatal prefix.
-    ///
-    /// The manager guard remains held while the DAG service acquires sortition,
-    /// preserving manager-before-sortition lock order. A successful commit
-    /// clears the retained request exactly once before runtime reporting.
+    /// Checks the cursor and pending sortition request against the accepted plan. Publishes
+    /// the prepared change only for the matching action.
     pub fn advance_finalization_sortition_commit(
         &mut self,
         dag_transaction_service: &crate::dag_transaction_service::DagTransactionService,
@@ -149,15 +137,8 @@ impl PbftManagerGuard<'_> {
         Ok(next_pbft_finalization_runtime_action(session))
     }
 
-    /// Applies one finalized-DAG order update and advances finalization cursor.
-    ///
-    /// This validates the cursor and required `SetDagBlockOrder` action before
-    /// resolving the accepted finalization write-set into ordered hashes and
-    /// applying them through the DAG/transaction runtime. It then validates the
-    /// derived finalized-count fact and advances the local finalization cursor.
-    ///
-    /// The returned tuple includes Rust-side compatibility effects and is
-    /// populated only when the DAG mutation is attempted.
+    /// Applies the DAG order from the accepted write set and checks the reported count
+    /// before advancing the cursor.
     pub fn advance_finalization_set_dag_order(
         &mut self,
         dag_transaction_service: &crate::dag_transaction_service::DagTransactionService,

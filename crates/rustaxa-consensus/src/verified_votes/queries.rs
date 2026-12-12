@@ -101,22 +101,8 @@ impl VerifiedVotes {
         })
     }
 
-    /// Returns compact PBFT reward-vote membership facts for one candidate round.
-    ///
-    /// Inputs:
-    /// - `period` and `round` identify the verified-vote round to inspect.
-    /// - `reward_block_hash` is the certified block hash expected by the PBFT
-    ///   block reward-vote reference.
-    ///
-    /// Outputs:
-    /// - `None` when the requested round is absent.
-    /// - A candidate carrying cert-step/block-bucket presence and the vote
-    ///   hashes currently recorded for the reward block otherwise.
-    ///
-    /// Invariants and edge behavior:
-    /// - The candidate contains only metadata; payload bytes remain owned by
-    ///   `PbftVoteAdmissionRuntime`.
-    /// - Vote hashes are returned in deterministic verified-vote map order.
+    /// A missing round returns `None`. A known round reports whether its cert step and the
+    /// requested block exist, even when no hashes match.
     pub fn reward_vote_round_candidate(
         &self,
         period: u64,
@@ -149,10 +135,7 @@ impl VerifiedVotes {
         })
     }
 
-    /// Returns reward-vote candidate rounds for `period` in reverse round order.
-    ///
-    /// This mirrors the legacy reward-vote search order while keeping the
-    /// candidate construction inside the Rust verified-vote index.
+    /// Returns reward candidates in descending round order for the requested period.
     pub fn reward_vote_period_candidates_rev(
         &self,
         period: u64,
@@ -170,12 +153,7 @@ impl VerifiedVotes {
         )
     }
 
-    /// Returns the aggregate voted-value bucket for one exact vote target.
-    ///
-    /// This is a read-only helper for runtime bridges that need the same
-    /// weight and vote-hash set as legacy C++ `VotesWithWeight` after Rust has
-    /// applied one insertion. It clones only the selected bucket and does not
-    /// expose mutable access to internal maps.
+    /// Clones only the weight and vote hashes for the specified target.
     pub fn votes_with_weight(
         &self,
         period: u64,

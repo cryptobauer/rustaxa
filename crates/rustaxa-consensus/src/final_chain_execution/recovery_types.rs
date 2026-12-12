@@ -2,12 +2,10 @@
 
 use super::*;
 
-/// External state descriptor observed at the StateAPI/state-db boundary.
+/// Period and root observed in the concrete state store.
 ///
-/// The descriptor is supplied by the external executor adapter after state DB
-/// commit or restart. Rust uses it only as a compact audit/recovery fact: the
-/// committed period must match the publication period and the committed root
-/// must match the post-rewards root accepted by the Rust execution session.
+/// Preflight checks the predecessor. Publication checks the period and
+/// post-rewards root of the new block.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct FinalChainExternalEvmCommittedStateDescriptor {
     pub period: FinalChainBlockNumber,
@@ -34,18 +32,16 @@ pub struct FinalChainExternalEvmRecoveryFact {
     pub finalized_block_hash: Option<[u8; 32]>,
     pub finalized_block_state: Option<FinalChainExternalEvmCommittedStateDescriptor>,
     pub committed_state: Option<FinalChainExternalEvmCommittedStateDescriptor>,
-    /// Exact StateAPI marker authored by Rust and embedded in the durable
-    /// pending-publication plan before concrete commit.
+    /// Concrete marker included in the durable plan before commit.
     pub expected_concrete_marker_rlp: Vec<u8>,
     /// Exact provenance bytes authored by Rust for the planned committed
     /// descriptor. A committed or already-published recovery is valid only
-    /// when StateAPI returns these identical bytes.
+    /// when the concrete store returns identical bytes.
     pub expected_concrete_provenance_rlp: Vec<u8>,
-    /// Provenance bytes observed from the reopened StateAPI database.
+    /// Provenance bytes from the reopened concrete store.
     pub observed_concrete_provenance_rlp: Vec<u8>,
-    /// Pending StateAPI execution marker observed on reopen. Committed recovery
-    /// requires this to be empty; an uncommitted staged transition must echo
-    /// `expected_concrete_marker_rlp` exactly before it can be discarded.
+    /// Pending marker on reopen. A committed transition requires an empty
+    /// marker. Discard requires an exact match with `expected_concrete_marker_rlp`.
     pub pending_concrete_marker_rlp: Vec<u8>,
 }
 
@@ -63,17 +59,14 @@ pub struct FinalChainExternalEvmRecoveryDecision {
 
 /// Exact read-only preflight for a concrete external-EVM execution.
 ///
-/// Rust supplies the expected prior FinalChain descriptor. The state-db leaf
-/// returns what is actually committed without advancing pending state. Native
-/// execution fails closed unless periods match and, after genesis, roots match.
-/// Genesis roots differ between the native and concrete state encodings, so
-/// the first external block validates the genesis period but not root bytes.
+/// The committed period and root must both match the FinalChain predecessor,
+/// including at genesis. The check does not advance the concrete state.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct FinalChainExternalEvmPreflightRequest {
     pub request_id: [u8; 32],
     pub next_period: FinalChainBlockNumber,
     pub expected_prior: FinalChainExternalEvmCommittedStateDescriptor,
-    /// Rust-owned stable chain identity used to activate/verify StateAPI policy.
+    /// Expected chain identity derived from the genesis configuration.
     pub concrete_chain_identity: [u8; 32],
 }
 
@@ -81,23 +74,22 @@ pub struct FinalChainExternalEvmPreflightRequest {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FinalChainExternalEvmPreflightReport {
     pub request_id: [u8; 32],
-    /// Opaque process-local identity of the current StateAPI transition.
+    /// Process-local identity of the live executor.
     pub state_api_epoch: u64,
     pub committed: FinalChainExternalEvmCommittedStateDescriptor,
-    /// Current durable StateAPI provenance. Empty is invalid once concrete-root
-    /// policy is active.
+    /// Durable provenance used to verify the concrete state and store pairing.
     pub concrete_provenance_rlp: Vec<u8>,
-    /// Exact pending StateAPI marker on reopen, or empty when no staged work exists.
+    /// Pending marker on reopen, or empty when no staged work exists.
     pub pending_concrete_marker_rlp: Vec<u8>,
     pub succeeded: bool,
     pub error_code: String,
 }
 
-/// Exact request to discard one StateAPI staged transition and reopen at its prior root.
+/// Request to discard one staged transition and reopen at its prior root.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FinalChainExternalEvmDiscardRequest {
     pub request_id: [u8; 32],
-    /// StateAPI transition instance that owns the staged marker.
+    /// Execution epoch that owns the staged marker.
     pub expected_state_api_epoch: u64,
     pub period: FinalChainBlockNumber,
     pub concrete_marker_rlp: Vec<u8>,
@@ -109,7 +101,7 @@ pub struct FinalChainExternalEvmDiscardRequest {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FinalChainExternalEvmDiscardReport {
     pub request_id: [u8; 32],
-    /// Transition instance discarded and replaced by StateAPI.
+    /// Execution epoch replaced during discard.
     pub previous_state_api_epoch: u64,
     /// New transition instance created by the verified reopen.
     pub state_api_epoch: u64,

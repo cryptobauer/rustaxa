@@ -1,3 +1,6 @@
+//! DAG block fields for signing and proposer recovery. Finalized bundles
+//! must restore the transaction hashes before sender recovery.
+
 use crate::codec::rlp::dag::encode_dag_block_signing_payload;
 use crate::crypto::{keccak256, recover_address};
 use ethereum_types::{H160, H256};
@@ -16,20 +19,14 @@ pub struct DagBlock {
 }
 
 impl DagBlock {
-    /// Returns the legacy signing hash for this DAG block.
-    ///
-    /// The hash is Keccak256 over the canonical DAG block RLP without the signature field and with transaction hashes
-    /// included, matching C++ `DagBlock::sha3(false)`. This is the message signed by DAG block proposers and the message
-    /// used to recover the proposer address from `signature`.
+    /// Returns Keccak-256 of the unsigned block RLP, including the ordered
+    /// transaction hashes.
     pub fn signing_hash(&self) -> H256 {
         keccak256(&encode_dag_block_signing_payload(self))
     }
 
-    /// Recovers the DAG block proposer address from the stored recoverable ECDSA signature.
-    ///
-    /// Returns `None` when the signature is not a valid 65-byte recoverable signature for the block signing hash. The
-    /// address derivation matches legacy C++ `DagBlock::getSender`: recover the uncompressed public key, hash the
-    /// 64-byte X/Y payload with Keccak256, and use the rightmost 20 bytes.
+    /// Returns the proposer address if the signature permits public key
+    /// recovery. Consensus checks proposer eligibility separately.
     pub fn recover_sender(&self) -> Option<H160> {
         recover_address(&self.signature, &self.signing_hash())
     }

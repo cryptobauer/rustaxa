@@ -59,14 +59,8 @@ impl PillarChainService {
         Ok(single_validation_result(&prepared))
     }
 
-    /// Validates one external pillar vote with Rust-owned FinalChain composition.
-    ///
-    /// `vote_rlp` and `context` enter the checked network-admission path. The
-    /// returned preparation plan preserves deterministic rejection status and
-    /// recovered identity for the C++ facade. A ready preparation queries DPoS
-    /// at `period - 1` without the pillar mutex; future and zero-weight results
-    /// discard only that exact generation-bound preparation. Infrastructure
-    /// errors also clean the exact preparation and propagate to the caller.
+    /// Reads eligible vote counts at `period - 1` outside the pillar lock. Future state,
+    /// zero weight or a query error discards only the matching preparation.
     pub fn pbft_service_pillar_validate_single_vote_with_final_chain(
         &self,
         final_chain: &FinalChain,
@@ -107,15 +101,9 @@ impl PillarChainService {
         }
     }
 
-    /// Prepares, weights, and applies one pillar vote without exposing DPoS facts to C++.
-    ///
-    /// Checked external votes use `context`; trusted local/restart votes use the
-    /// explicitly selected preparation route. Rust queries validator weight and,
-    /// when required, total weight at `period - 1` after releasing the pillar
-    /// mutex. Apply then reacquires the mutex and consumes the exact retained
-    /// preparation, so anchor replacement returns the established stale status.
-    /// The result includes compatibility identity and insertion telemetry; query
-    /// failures never mutate aggregation state and clean only the matching token.
+    /// Releases the pillar lock for validator and total vote count queries at `period - 1`.
+    /// Application consumes the pending preparation and checks that the anchor generation
+    /// is still current.
     pub fn pbft_service_pillar_apply_single_vote_with_final_chain(
         &self,
         final_chain: &FinalChain,
@@ -208,13 +196,8 @@ impl PillarChainService {
         })
     }
 
-    /// Resolves the compatibility threshold directly from Rust FinalChain state.
-    ///
-    /// The caller supplies the DPoS period. Rust first verifies pillar readiness,
-    /// releases its mutex, and queries the borrowed FinalChain. Ready totals are
-    /// converted with the canonical strict-majority formula; future or failed
-    /// snapshots return `available == false` plus the legacy-compatible error
-    /// text rather than throwing. No pillar state is mutated.
+    /// Computes a strict majority from the total eligible vote count at the supplied DPoS
+    /// period. A future or failed lookup yields `available == false`.
     pub fn pbft_service_pillar_consensus_threshold_with_final_chain(
         &self,
         final_chain: &FinalChain,
@@ -242,6 +225,8 @@ impl PillarChainService {
         )
     }
 
+    /// Checks a peer vote against the current anchor and vote index before the validator
+    /// weight lookup.
     pub fn pbft_service_pillar_prepare_single_vote_admission(
         &self,
         vote_rlp: Vec<u8>,
@@ -251,6 +236,8 @@ impl PillarChainService {
             .pbft_service_pillar_prepare_single_vote_admission(vote_rlp, context)
     }
 
+    /// Use only for local or restored votes. This path permits preparation during startup
+    /// and skips network relevance checks.
     pub fn pbft_service_pillar_prepare_trusted_single_vote_admission(
         &self,
         vote_rlp: Vec<u8>,
@@ -259,6 +246,8 @@ impl PillarChainService {
             .pbft_service_pillar_prepare_trusted_single_vote_admission(vote_rlp)
     }
 
+    /// Checks whether a vote can be useful under the current schedule without reserving an
+    /// admission.
     pub fn pbft_service_pillar_plan_vote_relevance(
         &self,
         vote_rlp: Vec<u8>,
@@ -268,6 +257,8 @@ impl PillarChainService {
             .pbft_service_pillar_plan_vote_relevance(vote_rlp, context)
     }
 
+    /// Pass the validator weight for the prepared vote. A change of anchor can invalidate
+    /// the preparation.
     pub fn pbft_service_pillar_apply_prepared_single_vote_admission(
         &self,
         input: PillarVoteSingleAdmissionApplyInput,
@@ -276,6 +267,7 @@ impl PillarChainService {
             .pbft_service_pillar_apply_prepared_single_vote_admission(input)
     }
 
+    /// Retain the returned anchor generation while resolving the weights for this bundle.
     pub fn pbft_service_pillar_prepare_weighted_rlp_bundle(
         &self,
         vote_rlps: Vec<PillarVoteRlpPayload>,

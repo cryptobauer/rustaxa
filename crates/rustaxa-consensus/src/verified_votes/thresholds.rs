@@ -28,24 +28,8 @@ impl VerifiedVotes {
             .map(|round_votes| round_votes.network_t_plus_one_step)
     }
 
-    /// Applies deterministic t+1 / 2t+1 threshold decisions for one vote.
-    ///
-    /// Inputs:
-    /// - `vote`: vote metadata that identifies (`period`, `round`, `step`,
-    ///   type, voted block hash).
-    /// - `total_weight`: aggregated voted-value weight for this vote's bucket.
-    /// - `two_t_plus_one_threshold`: threshold that defines 2t+1.
-    ///
-    /// Behavior:
-    /// - Computes `t_plus_one = ((2t+1 - 1) / 2) + 1`.
-    /// - For `next` votes with `total_weight >= t_plus_one`, updates round
-    ///   `network_t_plus_one_step` only when `vote.step` is strictly greater
-    ///   than current marker and round exists.
-    /// - For votes with `total_weight >= 2t+1`, derives marker kind from vote
-    ///   type/hash and inserts 2t+1 mapping with first-writer-wins semantics.
-    ///
-    /// Returns a structured decision summary used by the C++ caller for side
-    /// effects (logs/database writes) while Rust owns consensus marker state.
+    /// Next votes can raise the network step at `t+1`. At `2t+1` the first block recorded
+    /// for each threshold kind keeps its mapping.
     pub fn apply_threshold_decision(
         &mut self,
         vote: &VerifiedVote,

@@ -1,4 +1,5 @@
-//! The sole existing-chain factory and its closed operation clients.
+//! Opens or restores the paired stores and coordinates consensus, execution and publication.
+
 #[cfg(all(test, feature = "production_integration_test"))]
 mod fixture_tests;
 #[cfg(all(test, feature = "production_integration_test"))]
@@ -41,11 +42,15 @@ use std::time::{Duration, Instant};
 use tiny_keccak::{Hasher, Keccak};
 pub use vrf::SigningFailureCounts;
 
+/// The selected node configuration and the path to its concrete state store.
+/// Fresh initialization requires `state_db` beside the primary `db` directory.
 pub struct ProductionBootstrapConfig {
     pub selected: Arc<rustaxa_config::SelectedProductionConfig>,
     pub concrete_path: PathBuf,
 }
 
+/// Shared execution owner. Clones and clients use the same application and
+/// publication state. Reopen the stores to recover an interrupted publication.
 #[derive(Clone)]
 pub struct ProductionApplication {
     inner: Arc<ProductionOwnerInner>,
@@ -424,8 +429,8 @@ impl ProductionApplication {
         }
     }
 
-    /// Sets the observer for accepted local public submissions. The observer
-    /// runs after native admission releases its mutation scope.
+    /// Replaces the observer for local submissions. The callback runs after
+    /// admission releases its mutation scope, when the report sets `transaction_observed`.
     pub fn observe_public_submission(&self, observer: impl Fn([u8; 32]) + Send + Sync + 'static) {
         *self
             .inner
@@ -434,6 +439,8 @@ impl ProductionApplication {
             .expect("public submission observer") = Some(Arc::new(observer));
     }
 
+    /// Submits an encoded transaction against native state. Check the report for
+    /// the admission result. An observed transaction can still await finalization.
     pub fn submit_public_transaction_from_native_state(
         &self,
         transaction_rlp: Vec<u8>,
@@ -485,18 +492,22 @@ impl ProductionApplication {
     }
 }
 
+/// Access to peer and protocol operations on the shared application.
 pub struct ProductionNetworkClient {
     owner: ProductionApplication,
 }
+/// Reads live application state. Cloning the client does not pin a finalized height.
 #[derive(Clone)]
 pub struct ProductionQueryClient {
     owner: ProductionApplication,
 }
+/// Administrative operations on the same stores that serve application queries.
 pub struct ProductionAdminClient {
     owner: ProductionApplication,
 }
 
 impl ProductionAdminClient {
+    /// Applies the supplied period and DAG level cutoffs to primary store history.
     pub fn prune_light_history(
         &self,
         request: rustaxa_storage::LightHistoryPruneRequest,

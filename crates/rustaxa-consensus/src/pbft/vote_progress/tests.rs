@@ -1,3 +1,5 @@
+//! Checks which effects can run before and after verified vote insertion.
+
 use super::*;
 use crate::verified_votes::{TwoTPlusOneInsertOutcome, TwoTPlusOneVotedBlockType};
 

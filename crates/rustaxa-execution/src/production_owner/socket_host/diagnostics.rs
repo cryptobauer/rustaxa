@@ -1,3 +1,6 @@
+//! Tracks peer availability, operation failures and queue pressure across observations.
+//! The warning thresholds control logging independently of transport timeouts.
+
 use super::*;
 use crate::production_owner::operator_error_class;
 

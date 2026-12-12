@@ -1,10 +1,6 @@
-//! Constructor-time enrichment of FinalChain's configured genesis accounts.
-//!
-//! FinalChain owns semantic genesis balances while StateAPI owns authenticated
-//! account metadata and code. This module joins those facts at construction
-//! time without publishing storage or treating a concrete reader as chain
-//! authority. Application bootstrap must establish the database/chain pairing
-//! before calling this opt-in method.
+//! Combines configured genesis balances with metadata and code from the concrete store.
+//! Bootstrap must verify the store pairing first. Hydration updates the in-memory
+//! snapshot without publishing a block.
 
 use super::*;
 use rustaxa_types::concrete_state::{ConcreteAccountRecord, ConcreteRead, ConcreteStateRead};

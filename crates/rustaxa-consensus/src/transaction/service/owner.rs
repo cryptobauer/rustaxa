@@ -262,9 +262,8 @@ impl TransactionService {
 
     /// Executes one validated admission under the native transaction lock.
     ///
-    /// The caller supplies only decoded envelope and retained FinalChain facts.
-    /// Rust validates carrier identity, plans queue eligibility, mutates the
-    /// queue, and selects the public status and shell-event fact atomically.
+    /// Check the supplied envelope and account facts, update the queue and
+    /// select the public result and event flag under one lock.
     pub fn execute_admission(
         &self,
         fact: TransactionServiceValidatedAdmissionFact,

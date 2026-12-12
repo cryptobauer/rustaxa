@@ -1,6 +1,6 @@
 //! Selects vote broadcasts and applies the counter reports.
 
-/// Broadcast action family selected by Rust for one `broadcastVotes()` tick.
+/// Broadcast action family for one `broadcastVotes()` tick.
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
 pub enum PbftManagerBroadcastAction {
     /// No broadcast threshold has been reached.
@@ -9,12 +9,11 @@ pub enum PbftManagerBroadcastAction {
     PeriodVotes,
     /// Broadcast period votes plus current/previous round 2t+1 bundles.
     RoundVotes,
-    /// Unknown bridge action.
+    /// Unknown action.
     Unknown,
 }
 
 impl PbftManagerBroadcastAction {
-    /// Stable bridge code for the broadcast action.
     pub const fn as_u8(self) -> u8 {
         match self {
             Self::Noop => 0,
@@ -24,7 +23,6 @@ impl PbftManagerBroadcastAction {
         }
     }
 
-    /// Decodes a stable bridge action code.
     pub const fn from_u8(value: u8) -> Self {
         match value {
             0 => Self::Noop,
@@ -35,21 +33,20 @@ impl PbftManagerBroadcastAction {
     }
 }
 
-/// Broadcast plan status selected by Rust.
+/// Broadcast plan status.
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
 pub enum PbftManagerBroadcastStatus {
-    /// The plan is valid and ready for optional C++ execution.
+    /// The caller can execute any requested broadcast.
     Ready,
     /// Supplied facts violate the broadcast planner contract.
     InvalidFact,
-    /// C++ reported an executor failure.
+    /// The broadcast failed.
     ExecutorFailed,
-    /// C++ reported an unknown or mismatched action.
+    /// The report names an unknown or unexpected action.
     InvalidReport,
 }
 
 impl PbftManagerBroadcastStatus {
-    /// Stable bridge code for the broadcast status.
     pub const fn as_u8(self) -> u8 {
         match self {
             Self::Ready => 0,
@@ -60,15 +57,7 @@ impl PbftManagerBroadcastStatus {
     }
 }
 
-/// Compact timing/counter facts for Rust-owned PBFT vote broadcast planning.
-///
-/// Inputs:
-/// - elapsed times and lambda are supplied as milliseconds.
-/// - counters are the current C++ compatibility mirrors.
-/// - thresholds are passed from the manager constants so tests and future
-///   configuration can validate the same planner without hardcoding globals.
-///
-/// Outputs are produced by `plan_pbft_manager_broadcast`.
+/// Elapsed times and lambda use milliseconds. Counters start at one.
 #[derive(Debug, Clone, Eq, PartialEq)]
 pub struct PbftManagerBroadcastFact {
     /// Elapsed time since the current round started.
@@ -91,33 +80,25 @@ pub struct PbftManagerBroadcastFact {
     pub rebroadcast_reward_votes_counter: u32,
 }
 
-/// Rust-owned broadcast plan for one `broadcastVotes()` call.
+/// Broadcast plan for one `broadcastVotes()` call.
 #[derive(Debug, Clone, Eq, PartialEq)]
 pub struct PbftManagerBroadcastPlan {
     /// Plan status.
     pub status: PbftManagerBroadcastStatus,
-    /// Vote family C++ should broadcast.
     pub action: PbftManagerBroadcastAction,
-    /// Whether C++ should use rebroadcast network send semantics.
+    /// Whether the transport should treat the message as a rebroadcast.
     pub rebroadcast: bool,
-    /// Counter value to apply after Rust accepts a successful executor report.
     pub next_broadcast_votes_counter: u32,
-    /// Counter value to apply after Rust accepts a successful executor report.
     pub next_rebroadcast_votes_counter: u32,
-    /// Counter value to apply after Rust accepts a successful executor report.
     pub next_broadcast_reward_votes_counter: u32,
-    /// Counter value to apply after Rust accepts a successful executor report.
     pub next_rebroadcast_reward_votes_counter: u32,
-    /// Stable diagnostic code for bridge/log consumers.
     pub error_code: String,
 }
 
-/// C++ executor report for one Rust-planned vote broadcast.
+/// The reported action and broadcast mode must match the plan.
 #[derive(Debug, Clone, Eq, PartialEq)]
 pub struct PbftManagerBroadcastReport {
-    /// Action C++ attempted to execute.
     pub action: PbftManagerBroadcastAction,
-    /// Whether C++ used rebroadcast network send semantics.
     pub rebroadcast: bool,
     /// Whether the network executor completed the requested action.
     pub success: bool,
@@ -130,7 +111,7 @@ pub struct PbftManagerBroadcastReport {
 pub struct PbftManagerBroadcastReportResult {
     /// Report validation status.
     pub status: PbftManagerBroadcastStatus,
-    /// True when C++ may apply the returned counter mirrors.
+    /// Apply the returned counters only if the report succeeded.
     pub apply_counters: bool,
     /// Counter value to apply when `apply_counters` is true.
     pub broadcast_votes_counter: u32,
@@ -140,7 +121,6 @@ pub struct PbftManagerBroadcastReportResult {
     pub broadcast_reward_votes_counter: u32,
     /// Counter value to apply when `apply_counters` is true.
     pub rebroadcast_reward_votes_counter: u32,
-    /// Stable diagnostic code for bridge/log consumers.
     pub error_code: String,
 }
 
@@ -192,11 +172,7 @@ fn pbft_manager_counter_increment(value: u32) -> Option<u32> {
     value.checked_add(1)
 }
 
-/// Plans one Rust-owned PBFT vote broadcast decision.
-///
-/// Rust owns the threshold comparisons, branch priority, rebroadcast flag, and
-/// post-success counter values. C++ remains the executor for resolving retained
-/// vote payloads/sidecars and calling network gossip APIs.
+/// Selects a vote family and proposes counter values to apply after a successful send.
 #[must_use]
 pub fn plan_pbft_manager_broadcast(fact: PbftManagerBroadcastFact) -> PbftManagerBroadcastPlan {
     if fact.current_round_lambda_ms == 0 {
@@ -317,7 +293,7 @@ pub fn plan_pbft_manager_broadcast(fact: PbftManagerBroadcastFact) -> PbftManage
     )
 }
 
-/// Validates a C++ executor report before counter mirrors are updated.
+/// Checks the report before the caller updates broadcast counters.
 #[must_use]
 pub fn report_pbft_manager_broadcast(
     plan: PbftManagerBroadcastPlan,

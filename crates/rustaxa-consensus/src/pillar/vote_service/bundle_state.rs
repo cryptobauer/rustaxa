@@ -2,20 +2,8 @@
 
 use super::*;
 
-/// Inspects one batch of canonical pillar-vote bytes for Rust-only planner tests.
-///
-/// Inputs:
-/// - `votes`: ordered canonical vote RLP payloads from the sync bundle.
-///
-/// Outputs:
-/// - Returns the recovered vote identity for every valid payload.
-/// - Returns a stable bundle status and first bad vote hash for empty,
-///   malformed, or invalid-signature input.
-///
-/// Invariants and edge behavior:
-/// - The returned `inspections` order matches the input order.
-/// - This function does not read FinalChain state and does not mutate the
-///   pillar-vote index.
+/// Preserves input order during vote recovery. A malformed vote or invalid signature
+/// reports the first failure without updating the index.
 pub(super) fn inspect_pillar_vote_bundle_rlps(
     votes: &[PillarVoteRlpPayload],
 ) -> Result<PillarVoteBundleInspectionPlan> {
@@ -305,12 +293,8 @@ pub(super) fn signed_rlp_to_verified_vote(
 }
 
 impl PillarChainState {
-    /// Prepares one synced vote bundle before the service borrows FinalChain.
-    ///
-    /// Rust inspects all canonical vote bytes and binds the returned expected
-    /// hash to the current anchor generation. The composed service supplies
-    /// DPoS weights after this method reports `can_query_dpos`; this low-level
-    /// planner is not a CXX contract.
+    /// Binds the expected hash to the current anchor generation before the service queries
+    /// DPoS weights.
     pub(super) fn pbft_service_pillar_prepare_weighted_rlp_bundle(
         &self,
         vote_rlps: &[PillarVoteRlpPayload],

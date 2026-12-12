@@ -1,3 +1,5 @@
+//! Genesis metadata, rule selection, timing parameters, counters and reward statistics.
+
 use anyhow::Result;
 use std::sync::Arc;
 
@@ -19,7 +21,6 @@ impl<D: DbReader> MetadataRepository<D> {
     }
 
     /// Returns the configured genesis hash when present and non-empty.
-    /// C++ mapping: `DbStorage::getGenesisHash()`.
     pub fn genesis_hash(&self) -> Result<Option<Vec<u8>>> {
         Ok(self
             .db
@@ -38,12 +39,6 @@ impl<D: DbReader> MetadataRepository<D> {
     }
 
     /// Returns up to `count` latest sortition parameter changes in chronological order.
-    /// C++ mapping: `DbStorage::getLastSortitionParams(size_t)`.
-    ///
-    /// The returned list is ordered oldest to newest, matching the C++ storage API.
-    /// We iterate the column in reverse so we can stop after collecting the latest
-    /// `count` entries, then reverse the collected slice to restore the expected
-    /// chronological order.
     pub fn last_sortition_params_changes_rlp(&self, count: usize) -> Result<Vec<Vec<u8>>> {
         let mut changes = Vec::new();
         for item in self.db.iter_rev(Column::SortitionParamsChange) {
@@ -59,7 +54,6 @@ impl<D: DbReader> MetadataRepository<D> {
     }
 
     /// Returns the latest sortition parameter change at-or-before a target period.
-    /// C++ mapping: `DbStorage::getParamsChangeForPeriod(PbftPeriod)`.
     pub fn params_change_for_period_rlp(&self, period: u64) -> Result<Option<Vec<u8>>> {
         let Some((_, value)) = self
             .db
@@ -72,7 +66,6 @@ impl<D: DbReader> MetadataRepository<D> {
     }
 
     /// Loads a status counter value, defaulting to zero when the key is absent.
-    /// C++ mapping: `DbStorage::getStatusField(StatusDbField const&)`.
     pub fn status_field(&self, field: u8) -> Result<u64> {
         Ok(self.status_field_optional(field)?.unwrap_or(0))
     }
@@ -87,7 +80,6 @@ impl<D: DbReader> MetadataRepository<D> {
 
     /// Returns the lambda value for a period, optionally falling back to the
     /// nearest prior persisted value.
-    /// C++ mapping: `DbStorage::getPeriodLambda(PbftPeriod, bool)`.
     pub fn period_lambda(&self, period: u64, find_closest: bool) -> Result<Option<u32>> {
         if find_closest {
             let Some((_, value)) = self
@@ -107,7 +99,6 @@ impl<D: DbReader> MetadataRepository<D> {
     }
 
     /// Returns the current rounds-count threshold used for dynamic lambda tuning.
-    /// C++ mapping: `DbStorage::getRoundsCountDynamicLambda()`.
     pub fn rounds_count_dynamic_lambda(&self) -> Result<u32> {
         let Some(value) = self
             .db
@@ -120,7 +111,6 @@ impl<D: DbReader> MetadataRepository<D> {
     }
 
     /// Returns all persisted block reward stats keyed by period.
-    /// C++ mapping: `DbStorage::getBlocksRewardsStats() const`.
     pub fn block_rewards_stats_rlp(&self) -> Result<Vec<(u64, Vec<u8>)>> {
         let mut stats = Vec::new();
         for item in self.db.iter(Column::BlockRewardsStats) {
@@ -183,7 +173,6 @@ impl<D: DbReader> MetadataRepository<D> {
 
 impl<D: DbReader + DbWriter> MetadataRepository<D> {
     /// Writes genesis hash only when it has not been initialized yet.
-    /// C++ mapping: `DbStorage::setGenesisHash(const h256&)` (write-once behavior).
     pub fn set_genesis_hash_if_empty(&self, genesis_hash: &[u8]) -> Result<()> {
         if !self.db.exist(Column::Genesis, &SINGLE_VALUE_KEY)? {
             self.db
@@ -193,17 +182,11 @@ impl<D: DbReader + DbWriter> MetadataRepository<D> {
     }
 
     /// Persists a status counter value.
-    /// C++ mapping: `DbStorage::saveStatusField(StatusDbField const&, uint64_t)`.
     pub fn write_status_field(&self, field: u8, value: u64) -> Result<()> {
         self.db.put(Column::Status, &[field], &value.to_le_bytes())
     }
 
-    /// Appends a status counter write to an existing native storage batch.
-    ///
-    /// Inputs are the C++-compatible status-field discriminant and value.
-    /// Output is only mutation of the supplied batch; callers own commit/drop
-    /// ordering. This is the typed Rust replacement for storage-shim raw
-    /// `status` column appends.
+    /// Stages an absolute counter value. The caller commits the batch.
     pub fn write_status_field_in_batch(
         &self,
         batch: &mut D::Batch,
@@ -231,7 +214,6 @@ impl<D: DbReader + DbWriter> MetadataRepository<D> {
     }
 
     /// Stores sortition parameter change payload for a period.
-    /// C++ mapping: `DbStorage::saveSortitionParamsChange(PbftPeriod, const SortitionParamsChange&, Batch&)`.
     pub fn write_sortition_params_change(&self, period: u64, params_rlp: &[u8]) -> Result<()> {
         self.db.put(
             Column::SortitionParamsChange,
@@ -240,11 +222,7 @@ impl<D: DbReader + DbWriter> MetadataRepository<D> {
         )
     }
 
-    /// Appends a sortition-parameter change payload to an existing native batch.
-    ///
-    /// Inputs are the legacy period key and already-encoded params RLP. The
-    /// method chooses the compatibility column and key encoding so C++ shims no
-    /// longer materialize this raw storage row.
+    /// Stages the encoded sortition parameters under their period key.
     pub fn write_sortition_params_change_in_batch(
         &self,
         batch: &mut D::Batch,
@@ -260,7 +238,6 @@ impl<D: DbReader + DbWriter> MetadataRepository<D> {
     }
 
     /// Persists the dynamic lambda used for a specific period.
-    /// C++ mapping: `DbStorage::savePeriodLambda(PbftPeriod, uint32_t, Batch&)`.
     pub fn write_period_lambda(&self, period: u64, period_lambda: u32) -> Result<()> {
         self.db.put(
             Column::PeriodLambda,
@@ -289,7 +266,6 @@ impl<D: DbReader + DbWriter> MetadataRepository<D> {
     }
 
     /// Persists the rounds-count parameter that controls dynamic lambda updates.
-    /// C++ mapping: `DbStorage::saveRoundsCountDynamicLambda(uint32_t, Batch&)`.
     pub fn write_rounds_count_dynamic_lambda(&self, rounds_count: u32) -> Result<()> {
         self.db.put(
             Column::RoundsCountDynamicLambda,
@@ -316,7 +292,6 @@ impl<D: DbReader + DbWriter> MetadataRepository<D> {
     }
 
     /// Persists serialized block reward statistics for a period.
-    /// C++ mapping: `DbStorage::saveBlockRewardsStats(uint64_t, const rewards::BlockStats&, Batch&)`.
     pub fn write_block_rewards_stats(&self, period: u64, stats_rlp: &[u8]) -> Result<()> {
         self.db
             .put(Column::BlockRewardsStats, &period.to_le_bytes(), stats_rlp)

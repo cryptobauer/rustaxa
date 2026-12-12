@@ -63,7 +63,7 @@ pub struct PillarVoteRecord {
     pub vote_rlp: Vec<u8>,
 }
 
-/// Compatibility threshold lookup derived from a native FinalChain snapshot.
+/// A future or failed lookup makes the threshold unavailable.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PillarConsensusThresholdLookup {
     pub available: bool,
@@ -78,7 +78,7 @@ pub struct PillarVoteRelevancePlan {
     pub is_relevant: bool,
 }
 
-/// Rust-private facts used to consume one retained single-vote preparation.
+/// Facts used to consume one retained single-vote preparation.
 pub struct PillarVoteSingleAdmissionApplyInput {
     pub vote_hash: [u8; 32],
     pub validator_vote_count: u64,
@@ -88,7 +88,7 @@ pub struct PillarVoteSingleAdmissionApplyInput {
     pub total_eligible_vote_count: u64,
 }
 
-/// Rust-private result of applying one retained single-vote preparation.
+/// Result of applying one retained single-vote preparation.
 pub struct PillarVoteSingleAdmissionApplyPlan {
     pub status: u8,
     pub accepted: bool,
@@ -98,7 +98,7 @@ pub struct PillarVoteSingleAdmissionApplyPlan {
     pub block_weight: u64,
 }
 
-/// Rust-private generation-bound preparation retained across unlocked FinalChain reads.
+/// Generation-bound preparation retained across unlocked FinalChain reads.
 pub struct PillarVoteSingleAdmissionPreparePlan {
     pub status: u8,
     pub can_query_dpos: bool,

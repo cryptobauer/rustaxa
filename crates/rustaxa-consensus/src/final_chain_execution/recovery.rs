@@ -4,7 +4,7 @@ use super::*;
 
 /// Reads the concrete state descriptor and discards the exact staged transition during recovery.
 pub trait FinalChainRecoveryLeaf {
-    /// Returns committed state and pending marker from a single StateAPI epoch.
+    /// Reads committed state and the pending marker from one execution epoch.
     fn read_committed(
         &self,
         request: &FinalChainExternalEvmPreflightRequest,
@@ -32,14 +32,11 @@ impl<T: FinalChainExecutionLeaf> FinalChainRecoveryLeaf for T {
     }
 }
 
-/// Initializes and recovers the paired concrete-state and native FinalChain
-/// lifecycle through the sole joint-startup application composition.
+/// Starts recovery for a newly constructed FinalChain and executor.
 ///
-/// The caller must have freshly constructed both the supplied FinalChain and
-/// the leaf's StateAPI, bound them exclusively, and must invoke this operation
-/// before exposing either owner for normal execution. The startup privilege is
-/// one-shot and tied to the first validated nonzero StateAPI epoch. A generic
-/// recovery call cannot manufacture the timer-zero restart fact.
+/// The caller must hold both exclusively before normal execution starts.
+/// Only joint startup can bind the zero cleanup timer to the first validated
+/// nonzero execution epoch.
 pub fn initialize_and_recover_final_chain_application_state_at_joint_startup<
     E: FinalChainRecoveryLeaf,
 >(
@@ -54,10 +51,8 @@ pub fn initialize_and_recover_final_chain_application_state_at_joint_startup<
     Ok(report)
 }
 
-/// Retries recovery for an epoch already bound by joint startup or verified
-/// StateAPI reopen.
-///
-/// This operation never grants startup authority to an unbound FinalChain.
+/// Retries recovery after joint startup or a verified reopen. This operation
+/// cannot bind an uninitialized scheduler.
 pub fn recover_final_chain_application_state<E: FinalChainRecoveryLeaf>(
     final_chain: &FinalChain,
     leaf: &E,

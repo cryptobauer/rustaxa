@@ -68,14 +68,9 @@ impl ConsensusQueryApi {
         Ok(Some(receipts.at(position as usize)?.as_raw().to_vec()))
     }
 
-    /// Returns a public transaction view by transaction hash.
-    ///
-    /// The query uses the Rust-owned transaction storage lookup rules shared
-    /// with `TransactionManager`: pending non-finalized payloads take
-    /// precedence, finalized regular transactions are loaded from period data,
-    /// and finalized system transactions are loaded from system-transaction
-    /// storage. The method returns canonical bytes and a source code only; it
-    /// does not materialize legacy C++ transaction objects or read receipts.
+    /// Look up the payload and its location independently. A pending payload
+    /// can already have a finalized location. Check the location and block
+    /// hash flags before using their values.
     pub fn transaction_by_hash(&self, hash: [u8; 32]) -> Result<TransactionView> {
         let requested_hash = H256::from(hash);
         let (lookup, mut location) = crate::transaction::storage::load_stored_transaction(
@@ -138,10 +133,7 @@ impl ConsensusQueryApi {
     /// Returns a public transaction view by finalized block number and index.
     ///
     /// Unknown blocks and out-of-range indexes return `found == false`,
-    /// matching ETH RPC null-result behavior. The query reads Rust-owned
-    /// FinalChain block-hash and period-data rows, computes the canonical
-    /// transaction hash from the stored transaction bytes, and returns the same
-    /// location-aware DTO as hash lookup without materializing C++ objects.
+    /// matching the null result that Ethereum RPC returns.
     pub fn transaction_by_block_number_and_index(
         &self,
         block_number: u64,

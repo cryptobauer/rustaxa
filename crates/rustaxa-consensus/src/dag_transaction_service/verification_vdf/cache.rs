@@ -1,3 +1,6 @@
+//! The fingerprint selects a slot. Reuse requires identical block bytes
+//! and proof inputs, including the proposal period and sortition parameters.
+
 use crate::sortition::SortitionParams;
 use ethereum_types::H256;
 use std::sync::Mutex;

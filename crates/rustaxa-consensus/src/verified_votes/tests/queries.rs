@@ -1,3 +1,5 @@
+//! Checks deterministic snapshots and cleanup across rounds and periods.
+
 use super::*;
 
 #[test]

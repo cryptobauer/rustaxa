@@ -45,8 +45,8 @@ impl Maintenance {
         Ok(true)
     }
 
-    /// The existing-store owner supports normal startup only. A config command
-    /// does not open the owner or execute a rebuild, revert, or migration.
+    /// Normal startup rejects rebuild, revert and migration requests.
+    /// Configuration commands skip these operations but can still remove files.
     pub(super) fn validate(&self, config_only: bool) -> Result<()> {
         let incompatible = self.rebuild_db
             || self.migrate_only

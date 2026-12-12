@@ -9,8 +9,9 @@ use super::*;
 impl SocketHost {
     /// Writes the complete packet through the ordered writer of the exact session.
     ///
-    /// A missing, replaced, or failed socket returns an error. The writer
-    /// closes on I/O failure so an incomplete frame cannot be resumed.
+    /// Missing or replaced sessions return errors. A deferred write holds
+    /// the writer until the host takes its result. A send during that time
+    /// returns `WouldBlock`. An I/O failure closes the writer.
     pub fn send(&mut self, peer: &PeerRef, kind: PacketType, payload: &[u8]) -> Result<()> {
         self.send_with_status(peer, kind, payload).1
     }

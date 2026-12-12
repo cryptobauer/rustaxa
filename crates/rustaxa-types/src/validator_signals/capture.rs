@@ -1,3 +1,6 @@
+//! Bounded event histories for diagnostics. Finalizations use a separate
+//! buffer so a burst of packet observations cannot evict them.
+
 use std::collections::VecDeque;
 use std::fmt::Write;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
@@ -101,6 +104,8 @@ impl Event {
     }
 }
 
+/// Enable capture once per process. Subsequent calls keep the original clock
+/// origin and the observations already recorded.
 pub fn configure_capture() {
     CAPTURE.get_or_init(|| Capture {
         origin: Instant::now(),
@@ -119,6 +124,8 @@ pub fn capture_enabled() -> bool {
     CAPTURE.get().is_some()
 }
 
+/// Nanoseconds since capture started. Returns zero before configuration
+/// or for instants earlier than the capture origin.
 pub fn monotonic_ns(instant: Instant) -> u64 {
     CAPTURE.get().map_or(0, |capture| {
         u64::try_from(instant.saturating_duration_since(capture.origin).as_nanos())
@@ -126,6 +133,8 @@ pub fn monotonic_ns(instant: Instant) -> u64 {
     })
 }
 
+/// Construct the event only when capture is active. Drop the observation
+/// if the history lock is busy so the producer can continue.
 #[inline]
 pub fn record(event: impl FnOnce() -> Event) {
     let Some(capture) = CAPTURE.get() else { return };
@@ -165,6 +174,8 @@ pub fn record_finalization(
         .push(offset, event);
 }
 
+/// Merge both histories by monotonic timestamp without draining them.
+/// Returns `None` if capture is disabled or a history lock is poisoned.
 pub fn write_capture() -> Option<String> {
     let capture = CAPTURE.get()?;
     let (mut events, mut emitted, sampled, incomplete) = {

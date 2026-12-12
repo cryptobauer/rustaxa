@@ -1,4 +1,9 @@
-//! Wire services for the native application and network owners.
+//! Public protocols, response formats and listener lifetimes.
+//!
+//! RPC and GraphQL use application clients for chain queries and signed
+//! transaction admission. The validator supplies network status and events.
+//! JSON-RPC supports WebSocket subscriptions. The GraphQL WebSocket port
+//! only reserves a TCP listener. Metrics and the dashboard use separate listeners.
 
 #![deny(
     clippy::cast_possible_truncation,

@@ -1,3 +1,5 @@
+//! Compare periods only when both views decode. The link view can accept a signature that metadata rejects.
+
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;

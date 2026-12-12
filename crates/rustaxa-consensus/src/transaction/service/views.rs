@@ -2,7 +2,7 @@
 
 use super::*;
 
-/// CXX-free request for a single transaction view lookup.
+/// Request for a single transaction view lookup.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TransactionServiceTransactionViewRequest {
     /// Caller-owned input position.
@@ -11,7 +11,7 @@ pub struct TransactionServiceTransactionViewRequest {
     pub hash: [u8; 32],
 }
 
-/// CXX-free verified transaction view output.
+/// Verified transaction view output.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TransactionServiceTransactionView {
     /// Caller-owned input position from the request.
@@ -60,7 +60,7 @@ pub struct TransactionServiceTransactionViewPlan {
     pub views: Vec<TransactionServiceTransactionView>,
 }
 
-/// CXX-free account nonce fact for finalized storage filtering.
+/// Account nonce fact for finalized storage filtering.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TransactionServiceAccountNonceFact {
     /// Sender account used by the proposal transaction.
@@ -71,7 +71,7 @@ pub struct TransactionServiceAccountNonceFact {
     pub account_nonce: [u8; 32],
 }
 
-/// CXX-free request for finalized transaction filtering.
+/// Request for finalized transaction filtering.
 ///
 /// Requests preserve caller order and identity through the returned actions.
 /// A zero hash is rejected before its storage lookup.
@@ -83,7 +83,7 @@ pub struct TransactionServiceFinalizedFilterRequest {
     pub hash: H256,
 }
 
-/// CXX-free fact for verifying one transaction against finalized state.
+/// Fact for verifying one transaction against finalized state.
 ///
 /// Recently-finalized sidecar membership short-circuits immediately. Durable
 /// storage is queried only when `sender_account_nonce >= transaction_nonce`;

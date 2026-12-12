@@ -1,3 +1,5 @@
+//! Checks the slot and vote choices that can establish a double-voting proof.
+
 use super::*;
 
 #[test]

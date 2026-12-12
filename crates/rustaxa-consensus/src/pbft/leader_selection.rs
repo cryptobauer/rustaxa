@@ -1,12 +1,6 @@
-//! Native cross-sibling PBFT leader selection.
-//!
-//! Leader selection snapshots proposal votes together with proposed-block and
-//! finalized-chain membership, releases every native lock while composed
-//! FinalChain/DAG validation runs, then rebuilds and fingerprints the same state
-//! before publishing proposed-block validity. This module owns that complete
-//! stale-safe task. The PBFT manager serialization domain protects finalized
-//! membership writes while the sibling locks protect their live state; CXX
-//! adapters only convert owned inputs and outputs.
+//! Snapshots proposal votes, proposed blocks and chain membership. Validation runs without
+//! those locks. Before publishing validity, leader selection checks that the snapshot still
+//! matches the live state.
 
 use crate::{
     FinalChain,
@@ -51,7 +45,6 @@ pub enum PbftLeaderSelectionStatus {
 }
 
 impl PbftLeaderSelectionStatus {
-    /// Returns the stable CXX status code.
     #[must_use]
     pub const fn as_u8(self) -> u8 {
         self as u8
@@ -65,7 +58,7 @@ pub enum PbftLeaderCandidateValidationStatus {
     Validated,
     /// The retained external validator rejected the proposed block.
     Rejected,
-    /// The CXX adapter received an unknown status code.
+    /// Unknown status code.
     Invalid,
 }
 
@@ -92,7 +85,7 @@ pub struct PbftLeaderCandidateSnapshot {
     pub pivot_hash: H256,
     /// Whether finalized PBFT storage already contains the block.
     pub block_in_chain: bool,
-    /// Whether the retained C++ validator must inspect this candidate.
+    /// Whether the candidate still needs validation.
     pub needs_external_validation: bool,
 }
 
@@ -185,16 +178,9 @@ pub struct PbftLeaderSelectionResult {
 }
 
 impl PbftService {
-    /// Prepares one coherent leader-selection snapshot.
-    ///
-    /// The task acquires the PBFT manager serialization domain before verified
-    /// votes, proposed blocks, and PBFT chain state. The manager domain
-    /// serializes finalized-membership storage writes while the sibling locks
-    /// protect their live state. All guards are held while the task builds the
-    /// candidate snapshot and V1 fingerprint, and released before callers run
-    /// external validation. Manager-lock poison follows the manager service's
-    /// invariant panic policy; sibling-lock poison is returned as an
-    /// operational error. No state is mutated.
+    /// Acquires the manager, vote, proposal and chain locks in that order. Releases them
+    /// after capturing the candidates and their fingerprint so validation can run without
+    /// the locks.
     pub fn prepare_leader_selection(
         &self,
         period: u64,
@@ -214,14 +200,8 @@ impl PbftService {
         build_leader_selection_snapshot(self, &runtime, &proposed, period, round)
     }
 
-    /// Revalidates and finishes one prepared leader selection.
-    ///
-    /// The task reacquires the manager, verified-votes, proposed-blocks, then
-    /// PBFT-chain domains, rebuilds the complete fingerprint, validates the
-    /// exact external report set, invokes the native leader planner, and
-    /// prevalidates every selected identity and mark-valid command before
-    /// publishing any validity change. Stale or malformed input returns a
-    /// typed non-selected result.
+    /// Rebuilds the fingerprint and checks every validation report and proposed update
+    /// before publishing any validity changes. A stale snapshot cannot select a leader.
     pub fn finish_leader_selection(
         &self,
         request: PbftLeaderSelectionFinishRequest,

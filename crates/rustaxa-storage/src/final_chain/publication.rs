@@ -96,7 +96,6 @@ impl<D: DbReader + DbWriter> FinalChainRepository<D> {
 
     /// Persists a finalized block header and its lookup indexes atomically.
     ///
-    /// C++ mapping: the final-chain portions of `FinalChain::appendBlock`.
     pub fn write_block_header(
         &self,
         number: u64,
@@ -136,8 +135,8 @@ impl<D: DbReader + DbWriter> FinalChainRepository<D> {
         })
     }
 
-    /// Commits the block and all supplied sidecars in one database batch.
-    /// A preparation or commit error leaves the old block visibility intact.
+    /// Commits the block, its supplied indexes and the head in one primary store
+    /// batch. The concrete state store has its own commit.
     pub fn write_block(&self, block: FinalChainBlockPublication<'_>) -> Result<()> {
         self.db.commit_batch(self.prepare_block(block)?)
     }

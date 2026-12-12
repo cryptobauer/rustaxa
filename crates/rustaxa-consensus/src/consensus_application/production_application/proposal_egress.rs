@@ -1,3 +1,6 @@
+//! Track one proposal send through preparation, lane selection, drain and acknowledgement.
+//! The thread-local lease ties the transport callbacks to the issuing application.
+
 use super::*;
 use crate::consensus_application_runtime::{
     ConsensusEffectId, ConsensusTransportPort, ConsensusTransportReport, GossipDagBlockRequest,
@@ -188,7 +191,7 @@ thread_local! {
 
 pub(crate) struct ProposalEgressGuard<'a> {
     source: &'a ApplicationScopeSource,
-    // The callback re-enters Rust on this thread.
+    //  Keep the guard on the thread that holds the lease so Drop clears the same slot.
     _thread_local: std::marker::PhantomData<std::rc::Rc<()>>,
 }
 

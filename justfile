@@ -24,7 +24,7 @@ check-python:
 
 # Check the fixed PBFT parser inputs without starting a fuzz campaign.
 fuzz-pbft-fixtures:
-    cargo test --locked --manifest-path tests/fuzz/Cargo.toml --test pbft_fixtures
+    cargo test --manifest-path tests/fuzz/Cargo.toml --test pbft_fixtures
 
 # Run one bounded PBFT fuzz campaign and save its inputs and logs.
 fuzz-pbft:

@@ -50,10 +50,7 @@ fn ecdh_x(public_key: &PublicKey, secret_key: &SecretKey) -> B256 {
 /// slice.
 ///
 /// # Panics
-/// * If the `dest` is empty
-/// * If the `dest` len is greater than or equal to the hash output len * the max counter value. In
-///   this case, the hash output len is 32 bytes, and the max counter value is 2^32 - 1. So the dest
-///   cannot have a len greater than 32 * 2^32 - 1.
+/// Panics for an empty destination or a length of at least 32 × (2³² − 1) bytes.
 fn kdf(secret: B256, s1: &[u8], dest: &mut [u8]) {
     concat_kdf::derive_key_into::<Sha256>(secret.as_slice(), s1, dest).unwrap();
 }
@@ -156,27 +153,20 @@ impl<'a> EncryptedMessage<'a> {
         let (pubkey_bytes, encrypted) = encrypted.split_at_mut(65);
         let public_key = PublicKey::from_slice(pubkey_bytes)?;
 
-        // return an error if the encrypted len is currently less than 32
         let tag_index = encrypted
             .len()
             .checked_sub(32)
             .ok_or(ECIESErrorImpl::EncryptedDataTooSmall)?;
 
-        // NOTE: we've already checked that the encrypted data is long enough to contain the
-        // encrypted data and tag
         let (data_iv, tag_bytes) = encrypted.split_at_mut(tag_index);
 
-        // NOTE: this will not panic because we are splitting at length minus 32 bytes, which
-        // causes tag_bytes to be 32 bytes long
         let tag = B256::from_slice(tag_bytes);
 
-        // now we can check if the encrypted data is long enough to contain the IV
         if data_iv.len() < 16 {
             return Err(ECIESErrorImpl::EncryptedDataTooSmall.into());
         }
         let (iv, encrypted_data) = data_iv.split_at_mut(16);
 
-        // NOTE: this will not panic because we are splitting at 16 bytes
         let iv = B128::from_slice(iv);
 
         Ok(EncryptedMessage {
@@ -284,8 +274,7 @@ pub struct RLPxSymmetricKeys {
     /// endian counter.
     pub enc_key: B128,
 
-    /// The key used for verifying message integrity, specifically with the NIST SP 800-56A Concat
-    /// KDF.
+    /// Key for the HMAC-SHA256 message tag.
     pub mac_key: B256,
 }
 
@@ -332,8 +321,7 @@ impl ECIES {
         Self::new_static_client(secret_key, remote_id, nonce, ephemeral_secret_key)
     }
 
-    /// Create a new server with the given static secret key, remote peer id, and ephemeral secret
-    /// key.
+    /// Create a server from its static key, nonce and ephemeral key.
     pub fn new_static_server(
         secret_key: SecretKey,
         nonce: B256,
@@ -371,7 +359,10 @@ impl ECIES {
         Self::new_static_server(secret_key, nonce, ephemeral_secret_key)
     }
 
-    /// Return the contained remote peer ID.
+    /// Return the remote peer ID.
+    ///
+    /// # Panics
+    /// Panics if the server has not learned the remote ID from auth.
     pub const fn remote_id(&self) -> PeerId {
         self.remote_id.unwrap()
     }
@@ -751,7 +742,8 @@ impl ECIES {
             .expect("frame size exceeds 24 bits");
     }
 
-    /// Append an authenticated frame header with custom data.
+    /// Append a frame header with 13 bytes of caller-supplied data.
+    /// Complete the handshake first. A size that exceeds 24 bits returns an error.
     pub fn write_header_with_data(
         &mut self,
         out: &mut BytesMut,
@@ -829,9 +821,6 @@ impl FrameIngress {
     }
 
     pub fn read_body<'a>(&mut self, data: &'a mut [u8]) -> Result<&'a mut [u8], ECIESError> {
-        // error if the data is too small to contain the tag
-        // TODO: create a custom type similar to EncryptedMessage for parsing, checking MACs, and
-        // decrypting the body
         let mac_index = data
             .len()
             .checked_sub(16)

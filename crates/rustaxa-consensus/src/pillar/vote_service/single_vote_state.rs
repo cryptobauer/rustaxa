@@ -307,21 +307,8 @@ impl PillarChainState {
         Ok(plan)
     }
 
-    /// Evaluates one canonical pillar vote against runtime-owned vote state.
-    ///
-    /// Inputs:
-    /// - `vote_rlp` is the canonical C++ vote payload.
-    /// - `context` carries immutable pillar scheduling configuration; current
-    ///   anchor facts come from the runtime snapshot.
-    ///
-    /// Outputs:
-    /// - Returns the same stable relevance status DTO used by the network facade.
-    /// - Duplicate detection is derived from the runtime-owned Rust vote index.
-    ///
-    /// Invariants and edge behavior:
-    /// - This method does not call FinalChain, request network data, emit events,
-    ///   or materialize C++ `PillarVote` objects.
-    /// - Malformed vote bytes map to the existing unknown relevance status.
+    /// Checks relevance and duplicates against the current anchor and local vote index
+    /// before any FinalChain query.
     pub(super) fn pbft_service_pillar_plan_vote_relevance(
         &self,
         vote_rlp: Vec<u8>,

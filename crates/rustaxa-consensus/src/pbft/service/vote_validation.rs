@@ -5,19 +5,9 @@ use crate::network::service::measure_pbft_vote_stage;
 use rustaxa_pbft_voting::validation::StrictVrfVerification;
 
 impl PbftService {
-    /// Validates one canonical PBFT vote through Rust-owned FinalChain composition.
-    ///
-    /// The validation flow preserves bridge-compatible status precedence:
-    /// voter DPoS read first, VRF key lookup second, and total DPoS read last.
-    /// Replay-cache marking is applied only to the terminal validation decision and
-    /// never while FinalChain lookups are in flight.
-    ///
-    /// `canonical_vote_rlp` is the signed vote payload and `request` contains
-    /// immutable validation policy. The result contains the canonical validation,
-    /// replay-publication outcome, and an optional weighted payload ready for the
-    /// compatibility boundary. FinalChain lookup failures become terminal
-    /// `UnknownError` validations; decode, payload construction, and vote-lock
-    /// failures return an error.
+    /// Without a trusted weight, validation checks the voter count, VRF key and total count
+    /// in order. A rejection skips later checks. The result includes any replay cache
+    /// update and the weighted bytes for an accepted vote.
     pub fn validate_verified_vote_with_final_chain(
         &self,
         final_chain: &FinalChain,
@@ -42,13 +32,9 @@ impl PbftService {
         Ok((validation, replay, weighted_vote_rlp))
     }
 
-    /// Strictly validates every previous-block certificate vote embedded in a
-    /// startup replay period before external FinalChain execution.
-    ///
-    /// Canonical bundle decoding and FinalChain DPoS/VRF facts stay native.
-    /// Accepted votes publish the same bounded replay marker as live strict
-    /// validation; any malformed or rejected vote aborts startup before the
-    /// non-idempotent EVM leaf is called.
+    /// Verifies every cert vote for the preceding block before startup replay. Rejects
+    /// malformed votes and missing weights. Earlier votes can already have updated the
+    /// replay cache when a later vote fails.
     pub(crate) fn validate_startup_replay_cert_votes(
         &self,
         final_chain: &FinalChain,
@@ -86,14 +72,9 @@ impl PbftService {
         Ok(weighted_votes)
     }
 
-    /// Computes one PBFT `2t+1` threshold and resolves total eligible DPoS
-    /// through Rust-owned FinalChain composition when required.
-    ///
-    /// `fact` supplies only period, vote type, and committee policy; caller-owned
-    /// chain or DPoS values are overwritten. A cache hit returns without a
-    /// FinalChain lookup. A miss samples total stake without either the chain or
-    /// vote lock held, refreshes the chain head, and returns the typed planner
-    /// result; missing future state and lookup errors remain fail-closed statuses.
+    /// Replaces caller-supplied chain and DPoS facts. On a cache miss, reads the total
+    /// eligible vote count without the vote or chain lock and refreshes the head before
+    /// computing the threshold.
     pub fn verified_votes_two_t_plus_one_threshold_with_final_chain(
         &self,
         final_chain: &FinalChain,

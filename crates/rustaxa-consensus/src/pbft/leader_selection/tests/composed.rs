@@ -1,3 +1,5 @@
+//! Exercises selection through the service for empty, valid and rejected candidate sets.
+
 use super::*;
 
 #[test]

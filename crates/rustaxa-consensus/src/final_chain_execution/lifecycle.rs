@@ -4,12 +4,9 @@ use super::*;
 
 /// External EVM staged-state lifecycle report.
 ///
-/// The external executor owns `StateAPI`, `state_db/`, staged commit/discard,
-/// and any reward-state mutation. Rust validates only stable identity and
-/// descriptor facts: request id, period, prior root, post-transaction root,
-/// post-rewards root, observed committed descriptor, publication block hash,
-/// lifecycle status, and error code. It never receives EVM handles or state
-/// diffs.
+/// The executor owns the staged changes and reports the observed commit
+/// or discard. The session checks the request, plan, roots and descriptor
+/// before deciding whether publication can proceed.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FinalChainExternalEvmLifecycleReport {
     pub request_id: [u8; 32],
@@ -241,7 +238,7 @@ pub fn final_chain_execution_session_report_external_evm_lifecycle(
 /// observed committed descriptor. Rust compares them with the session-owned
 /// intent and commit plan, then advances only an exactly committed outcome to
 /// publication. Discarded or rejected outcomes keep the marker durable so
-/// restart recovery can require explicit StateAPI reconstruction evidence.
+/// restart recovery can require evidence of a new execution epoch.
 pub fn final_chain_execution_session_report_external_evm_state_commit_result(
     session: &mut FinalChainExecutionSession,
     result: FinalChainExternalEvmStateCommitResult,

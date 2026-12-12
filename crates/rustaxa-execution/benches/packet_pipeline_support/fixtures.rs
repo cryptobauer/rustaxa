@@ -1,3 +1,5 @@
+//! Constructs packet inputs and signed test data for the scheduler benchmark.
+
 use std::{
     fs,
     path::{Path, PathBuf},

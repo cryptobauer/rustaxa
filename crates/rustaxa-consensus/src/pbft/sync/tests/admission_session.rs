@@ -1,3 +1,5 @@
+//! Checks the pending operation across a FinalChain wait and retry.
+
 use super::*;
 
 fn admission_initial(pillar_votes_required: bool) -> PbftSyncAdmissionInitialFact {

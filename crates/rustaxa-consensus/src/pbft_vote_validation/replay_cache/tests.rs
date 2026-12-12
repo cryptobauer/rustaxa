@@ -1,3 +1,5 @@
+//! Checks that rollback restores the original eviction order.
+
 use super::*;
 
 #[test]

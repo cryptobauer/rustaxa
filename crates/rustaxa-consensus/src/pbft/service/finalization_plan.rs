@@ -14,11 +14,8 @@ pub struct PbftFinalizationDynamicLambdaDecision {
     pub last_saved_period_lambda: PbftFinalizationPeriodLambdaLookup,
 }
 
-/// Finalization intent facts with chain-derived fields supplied by `PbftService`.
-///
-/// This struct intentionally excludes chain-last hashes/period and legacy head
-/// payload bytes; the service derives those values from `PbftChainService` state
-/// to avoid C++ duplication of chain-read/write invariants.
+/// The service supplies the previous head and its encoded replacement from the same chain
+/// state.
 #[derive(Debug, Clone)]
 pub struct PbftFinalizationIntent {
     /// PBFT candidate block hash.
@@ -33,7 +30,7 @@ pub struct PbftFinalizationIntent {
     pub has_pillar_block: bool,
     /// Candidate pillar block already finalized.
     pub pillar_block_finalized: bool,
-    /// C++ precomputed dynamic-lambda path requirement.
+    /// Whether the period requires a dynamic lambda update.
     pub request_dynamic_lambda_update: bool,
     /// Number of certified votes supplied for this non-duplicate finalization.
     pub cert_vote_count: u64,
@@ -70,14 +67,8 @@ pub struct PbftFinalizationIntent {
 }
 
 impl PbftService {
-    /// Plans one finalization dynamic-lambda update with native storage facts.
-    ///
-    /// The service derives the prior-period lookup from its manager-owned
-    /// storage handle. Active accepted plans query the closest persisted lambda
-    /// at or before `finalized_period - 1`. Period zero has no predecessor and
-    /// returns an empty lookup without reading a period-zero row. Disabled or
-    /// rejected plans likewise return an empty lookup. Storage failures are
-    /// returned without mutating manager or durable state.
+    /// An accepted dynamic lambda update uses the latest stored lambda before the finalized
+    /// period. Period zero and disabled or rejected plans skip the lookup.
     pub fn plan_finalization_dynamic_lambda(
         &self,
         fact: PbftDynamicLambdaFact,

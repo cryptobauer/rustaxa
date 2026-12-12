@@ -1,8 +1,4 @@
-//! Native PBFT-chain state and application runtime.
-//!
-//! This module models the PBFT head fields and validation/update rules from the
-//! legacy `PbftChain` class and owns Rust-mode PBFT-chain storage recovery over
-//! `rustaxa-storage`.
+//! Restores the PBFT head, checks block linkage and projects head updates for finalization.
 
 mod service;
 
@@ -15,17 +11,8 @@ use std::sync::{Arc, LockResult, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 const PBFT_BLOCK_POS_IN_PERIOD_DATA: usize = 0;
 
-/// PBFT head state mirrored from legacy `pbft_head` JSON payload.
-///
-/// Inputs/outputs:
-/// - `head_hash`: key used for persisted PBFT head records.
-/// - `size`: PBFT chain size including null-anchor blocks.
-/// - `non_empty_size`: PBFT chain size excluding null-anchor blocks.
-/// - `last_pbft_block_hash`: last appended PBFT block hash.
-/// - `last_non_null_pbft_dag_anchor_hash`: latest non-null pivot DAG anchor.
-///
-/// Invariants:
-/// - `non_empty_size <= size`.
+/// The total size includes blocks with a null DAG anchor. The nonempty size excludes them.
+/// Recovery follows block links to find the last non-null anchor.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PbftChainHead {
     pub head_hash: H256,
@@ -35,18 +22,8 @@ pub struct PbftChainHead {
     pub last_non_null_pbft_dag_anchor_hash: H256,
 }
 
-/// Result of loading and normalizing PBFT-chain head state from storage.
-///
-/// Inputs/outputs:
-/// - `head`: structured PBFT-chain head used to construct the in-memory runtime.
-/// - `initialized_default`: true when storage had no legacy zero-head entry and
-///   Rust persisted the default head record before returning.
-///
-/// Invariants and edge behavior:
-/// - Missing head storage initializes the same zero-head record expected by the
-///   legacy C++ path.
-/// - Existing JSON is parsed for the public fields and the hidden
-///   last-non-null anchor is recovered by walking canonical stored PBFT blocks.
+/// `initialized_default` indicates that recovery wrote the default head because no head row
+/// existed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PbftChainStorageRestore {
     pub head: PbftChainHead,
@@ -88,12 +65,8 @@ pub(crate) fn decode_persisted_pbft_chain_head_identity(
     })
 }
 
-/// Result of loading a PBFT block payload by hash from Rust storage.
-///
-/// `found = false` represents the legacy optional return when the hash has no
-/// finalized period mapping. Corrupt mappings, missing period data, malformed
-/// payloads, or hash mismatches are returned as errors because callers cannot
-/// safely materialize a C++ `PbftBlock` sidecar from those rows.
+/// An absent hash mapping gives `found = false`. A mapping to missing, malformed or
+/// inconsistent period data is an error.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PbftBlockStorageLookup {
     pub found: bool,
@@ -111,14 +84,8 @@ pub enum PbftBlockValidation {
     PreviousHashMismatch { expected: H256, actual: H256 },
 }
 
-/// In-memory PBFT chain state and transition rules.
-///
-/// This type owns only runtime state transitions:
-/// - project and apply head updates for accepted PBFT blocks
-/// - validate next-block period and previous-hash linkage
-///
-/// Storage/database lookup is composed by [`PbftChainService`]. Legacy JSON
-/// formatting remains a public C++ compatibility concern.
+/// Tracks head transitions in memory. [`PbftChainService`] coordinates access to the stored
+/// chain.
 #[derive(Debug, Clone)]
 pub struct PbftChain {
     head: PbftChainHead,
@@ -138,17 +105,8 @@ impl PbftChain {
         self.head
     }
 
-    /// Returns the projected PBFT head after appending a candidate block.
-    ///
-    /// Inputs:
-    /// - `block_hash`: appended PBFT block hash.
-    /// - `anchor_hash`: appended PBFT block pivot DAG anchor hash.
-    ///
-    /// Outputs:
-    /// - Updated head snapshot without mutating internal state.
-    ///
-    /// Error behavior:
-    /// - Returns an error if chain size arithmetic overflows.
+    /// Projects the next head without changing the chain. Fails if the chain size would
+    /// overflow.
     pub fn project_update(&self, block_hash: H256, anchor_hash: H256) -> Result<PbftChainHead> {
         let size = self
             .head
@@ -256,10 +214,7 @@ impl PbftChain {
     }
 }
 
-/// Lock-protected native PBFT-chain state.
-///
-/// `initialized_default` records whether restoration created the legacy
-/// default head row. The state never contains bridge or CXX carriers.
+/// Records whether startup had to create the default head row.
 pub struct PbftChainState {
     /// Deterministic in-memory head state and transition rules.
     pub state: PbftChain,
@@ -267,12 +222,7 @@ pub struct PbftChainState {
     pub initialized_default: bool,
 }
 
-/// Application-owned PBFT-chain runtime.
-///
-/// This CXX-free owner binds storage lifetime, startup restoration, the sibling
-/// chain lock, head transitions, validation, and storage-backed block lookup.
-/// Storage is retained by `Arc`, so public compatibility readers remain valid
-/// after the originating C++ database wrapper is destroyed.
+/// Clones share the chain lock and the storage handle used for finalized block queries.
 #[derive(Clone)]
 pub struct PbftChainService {
     storage: Option<Arc<Storage>>,
@@ -290,23 +240,9 @@ fn validate_head(head: PbftChainHead) -> Result<()> {
     Ok(())
 }
 
-/// Restores PBFT-chain head state directly from `rustaxa-storage`.
-///
-/// Inputs:
-/// - `storage`: native Rust storage handle for PBFT-chain rows.
-///
-/// Outputs:
-/// - Structured head state and whether a default head row was initialized.
-///
-/// Invariants and edge behavior:
-/// - The legacy head key is the zero hash, matching the existing
-///   `PbftChain::default_head_payload` path.
-/// - Missing head storage writes a default JSON payload through
-///   `rustaxa-storage` before returning.
-/// - Existing head payloads must be valid legacy JSON with string hash fields
-///   and unsigned numeric size fields.
-/// - Last non-null DAG anchor recovery walks stored PBFT block links by previous
-///   hash and errors if a referenced block cannot be loaded.
+/// Loads the JSON head at the zero hash or writes a default head if the row is absent.
+/// Follows stored block links to recover the last non-null DAG anchor. A missing link is an
+/// error.
 pub fn restore_pbft_chain_from_storage(storage: &Storage) -> Result<PbftChainStorageRestore> {
     let default = default_head();
     let Some(head_bytes) = storage.pbft().head(default.head_hash)? else {
@@ -332,22 +268,13 @@ pub fn restore_pbft_chain_from_storage(storage: &Storage) -> Result<PbftChainSto
     })
 }
 
-/// Returns whether Rust storage contains a PBFT block-period index entry.
-///
-/// This is the Rust-owned equivalent of `DbStorage::pbftBlockInDb` for
-/// Rust-mode consensus shims.
+/// Checks only the block-to-period index.
 pub fn pbft_block_exists_in_storage(storage: &Storage, pbft_block_hash: H256) -> Result<bool> {
     storage.pbft().exists(pbft_block_hash)
 }
 
-/// Loads a canonical signed PBFT block RLP payload by finalized PBFT hash.
-///
-/// The lookup mirrors legacy `DbStorage::getPbftBlock(hash)` while keeping the
-/// deterministic storage reads in Rust:
-/// - resolve `pbft_block_period`
-/// - read period data
-/// - extract item 0 as the signed PBFT block
-/// - verify the extracted block hash matches the requested hash
+/// Resolves the finalized period by hash and checks the hash of the first item in the
+/// stored period data before returning the signed block.
 pub fn load_pbft_block_from_storage(
     storage: &Storage,
     pbft_block_hash: H256,

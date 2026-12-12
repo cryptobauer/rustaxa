@@ -2,7 +2,7 @@
 
 use super::*;
 
-/// C++-originated facts required by TransactionManager::verifyTransaction.
+/// Envelope and chain rules for admission.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct TransactionManagerVerifyTransactionFact {
     /// Transaction hash for input integrity checks.
@@ -15,13 +15,13 @@ pub struct TransactionManagerVerifyTransactionFact {
     pub gas_limit: u64,
     /// Maximum allowed gas limit from genesis configuration.
     pub max_gas_limit: u64,
-    /// Last finalized block number, used by C++ to resolve hardfork status.
+    /// Finalized height associated with the supplied hardfork rules.
     pub last_block_number: u64,
     /// Whether Cornus hardfork rules are active for this decision.
     pub cornus_active: bool,
-    /// Whether intrinsic gas check was already computed in C++.
+    /// Whether the declared gas covers the intrinsic gas requirement.
     pub intrinsic_gas_covered: bool,
-    /// Whether signature validation already passed in C++.
+    /// Whether signature validation succeeded.
     pub signature_valid: bool,
     /// Transaction gas price.
     pub gas_price: U256,
@@ -33,7 +33,7 @@ pub struct TransactionManagerVerifyTransactionFact {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[repr(u8)]
 pub enum TransactionManagerVerifyTransactionStatus {
-    /// Transaction passed all C++-mirrored admission checks.
+    /// The transaction passed the admission checks.
     Accepted = 0,
     /// Transaction chain id does not match configured chain id.
     ChainIdMismatch = 1,
@@ -57,21 +57,20 @@ impl TransactionManagerVerifyTransactionStatus {
     }
 }
 
-/// TransactionManager::verifyTransaction plan result.
+/// First failed admission check, or acceptance if all checks pass.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct TransactionManagerVerifyTransactionOutcome {
-    /// Status selected from `TransactionManagerVerifyTransactionStatus`.
     pub status: TransactionManagerVerifyTransactionStatus,
 }
 
-/// C++-originated facts required by TransactionManager::insertTransaction.
+/// Queue and finalization results for the public insertion status.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct TransactionManagerInsertTransactionFact {
     /// Transaction hash for input integrity checks.
     pub tx_hash: H256,
     /// Whether this hash is already known in the live transaction pool.
     pub hash_known: bool,
-    /// Post-queue insertion status returned from C++ queue insertion.
+    /// Result of the queue insertion attempt.
     pub queue_status: TransactionQueueInsertStatus,
     /// Whether the caller resolved a finalized transaction location before mapping public status.
     pub has_finalized_period: bool,
@@ -79,7 +78,7 @@ pub struct TransactionManagerInsertTransactionFact {
     pub finalized_period: u64,
 }
 
-/// C++-originated facts required before mutating the live transaction queue.
+/// Cache and account state before queue insertion.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct TransactionManagerValidatedInsertFact {
     /// Transaction hash for input integrity checks.
@@ -92,13 +91,13 @@ pub struct TransactionManagerValidatedInsertFact {
     pub gas_limit: u64,
     /// Configured DAG proposal gas limit.
     pub propose_dag_gas_limit: u64,
-    /// Whether C++ is allowed to keep non-proposable transactions.
+    /// Whether the queue may retain a non-proposable transaction.
     pub insert_non_proposable: bool,
     /// Whether the hash is already tracked in non-finalized DAG sidecars.
     pub in_non_finalized_cache: bool,
     /// Whether the hash is already tracked in recently-finalized sidecars.
     pub in_recently_finalized_cache: bool,
-    /// Whether C++ found a sender account in FinalChain state.
+    /// Whether FinalChain has a sender account.
     pub account_found: bool,
     /// Sender account nonce when `account_found` is true.
     pub account_nonce: U256,
@@ -106,16 +105,16 @@ pub struct TransactionManagerValidatedInsertFact {
     pub account_balance: U256,
 }
 
-/// Rust decision for `TransactionManager::insertValidatedTransaction`.
+/// Queue action and event policy for a validated transaction.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct TransactionManagerValidatedInsertPlan {
     /// Status to return directly when `should_insert_queue` is false.
     pub status: TransactionQueueInsertStatus,
-    /// True when C++ should call the live transaction queue insertion API.
+    /// Whether to attempt queue insertion.
     pub should_insert_queue: bool,
     /// Proposable flag to pass to the live transaction queue when inserting.
     pub queue_proposable: bool,
-    /// True when C++ should emit `transaction_added_` before queue insertion.
+    /// Request an event only if the queue accepts a proposable transaction.
     pub emit_transaction_added: bool,
 }
 
@@ -123,7 +122,7 @@ pub struct TransactionManagerValidatedInsertPlan {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[repr(u8)]
 pub enum TransactionManagerInsertTransactionStatus {
-    /// Transaction inserted (proposable or non-proposable).
+    /// Only a proposable insertion counts as public acceptance.
     Accepted = 0,
     /// Transaction already known in the live transaction pool.
     AlreadyKnown = 1,
@@ -143,16 +142,17 @@ impl TransactionManagerInsertTransactionStatus {
     }
 }
 
-/// TransactionManager::insertTransaction plan result.
+/// Public insertion result with a period only for a known finalized transaction.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct TransactionManagerInsertTransactionOutcome {
-    /// Outcome status.
     pub status: TransactionManagerInsertTransactionStatus,
     /// Finalized period when `status == AlreadyFinalized`.
     pub finalized_period: Option<u64>,
 }
 
-/// Builds a deterministic plan for TransactionManager::verifyTransaction.
+/// Reject a zero hash as invalid input. Otherwise report the first failed
+/// check in order of chain ID, gas limit, Cornus intrinsic gas, signature
+/// and minimum gas price.
 pub fn plan_verify_transaction(
     fact: TransactionManagerVerifyTransactionFact,
 ) -> Result<TransactionManagerVerifyTransactionOutcome> {
@@ -196,12 +196,9 @@ pub fn plan_verify_transaction(
     })
 }
 
-/// Builds a deterministic plan for TransactionManager::insertTransaction.
-///
-/// Behavior mirrors the upstream shim shape:
-/// - immediate rejection for known hashes
-/// - queue status mapping for successful/unsuccessful inserts
-/// - finalized-period reason when queue reports `Known` and finalization lookup exists
+/// A known hash takes precedence over all queue results. A non-proposable
+/// insertion returns `CouldNotInsert` even if the queue retained the bytes.
+/// Only a `Known` queue result with a finalized location reports the period.
 pub fn plan_insert_transaction(
     fact: TransactionManagerInsertTransactionFact,
 ) -> Result<TransactionManagerInsertTransactionOutcome> {
@@ -248,11 +245,8 @@ pub fn plan_insert_transaction(
     }
 }
 
-/// Builds a deterministic pre-mutation plan for `insertValidatedTransaction`.
-///
-/// C++ supplies live cache and account facts while Rust decides whether the
-/// transaction is immediately `Known`, should be inserted as proposable, or
-/// should be retained only as non-proposable when the caller allows that.
+/// Decide whether to insert a validated transaction. Cache hits bypass the
+/// queue. The caller can allow retention of non-proposable transactions.
 pub fn plan_validated_insert(
     fact: TransactionManagerValidatedInsertFact,
 ) -> Result<TransactionManagerValidatedInsertPlan> {

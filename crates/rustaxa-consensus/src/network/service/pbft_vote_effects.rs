@@ -218,9 +218,7 @@ impl ConsensusNetworkApi {
 
     /// Removes one queued PBFT admission before native sibling execution.
     ///
-    /// Only an undrained record-vote effect can be taken. The associated
-    /// context is returned to the root-bound service, so canonical bytes never
-    /// cross CXX merely to re-enter Rust admission.
+    /// Only an undrained effect can transfer its context to vote admission.
     pub(super) fn take_native_vote_admission(
         &mut self,
         effect_id: u64,

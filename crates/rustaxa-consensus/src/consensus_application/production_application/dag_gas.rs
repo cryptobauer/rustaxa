@@ -1,3 +1,7 @@
+//! Bind gas estimation and simulation to a captured FinalChain head.
+//! Packing can become stale while the proposer waits. Verification requires
+//! the same mutation scope, generation and DAG cursor throughout the estimate.
+
 mod dashboard_replay;
 
 pub use dashboard_replay::DashboardReplayInput;
@@ -50,6 +54,8 @@ impl BoundConsensusApplication {
     }
 
     #[doc(hidden)]
+    /// Return None for a stale packing request. A mismatched verification
+    /// cursor or application identity is an error.
     pub fn with_owned_dag_gas_state(
         &self,
         authority: &ProductionOwnerPublicationAuthority,
@@ -161,6 +167,7 @@ impl DagGasState<'_> {
         }
     }
 
+    /// Requested period, which can be ahead of the finalized head.
     pub fn proposal_period(&self) -> FinalChainBlockNumber {
         self.proposal_period
     }
@@ -195,6 +202,7 @@ impl DagGasState<'_> {
             .context("PRODUCTION_DAG_EVM_CHECKPOINT_UNAVAILABLE")
     }
 
+    /// Checkpoint period used for execution, capped at the captured head.
     pub fn period(&self) -> FinalChainBlockNumber {
         self.proposal_period.min(self.committed_period)
     }
@@ -253,6 +261,8 @@ impl DagGasState<'_> {
             .is_some()
     }
 
+    /// Replay from the previous checkpoint, using genesis for period zero.
+    /// A requested period above the captured head is an error.
     pub fn with_trace_checkpoint<R>(
         &self,
         read: impl FnOnce(

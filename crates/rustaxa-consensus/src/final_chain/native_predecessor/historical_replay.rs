@@ -1,3 +1,4 @@
+//! Prepare a scratch session for replay from an imported checkpoint with no reward distribution.
 use super::*;
 
 impl FinalChain {

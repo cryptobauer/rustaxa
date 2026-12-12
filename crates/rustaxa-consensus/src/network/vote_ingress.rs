@@ -1,11 +1,5 @@
-//! PBFT vote ingress planning for packet-adjacent consensus routing.
-//!
-//! This module owns deterministic ingress gating for PBFT vote packets before
-//! the authoritative vote admission runtime mutates verified-vote state. It
-//! receives compact vote facts plus scalar local PBFT/network-window context
-//! and returns a side-effect-free decision. Callers still decode packets,
-//! maintain peer timing, send sync requests, disconnect peers, admit votes, and
-//! execute gossip or proposed-block effects at the boundary.
+//! Checks vote relevance and sync windows before admission. An accepted
+//! vote still needs verification before it enters the verified vote set.
 
 use rustaxa_pbft_voting::PbftVoteType;
 
@@ -48,7 +42,7 @@ pub struct PbftVoteIngressContext {
     pub can_request_next_votes_sync: bool,
 }
 
-/// Stable PBFT vote ingress status for bridge payloads and tests.
+/// Result of the PBFT vote checks before admission.
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
 pub enum PbftVoteIngressStatus {
     /// The vote passed ingress gating and may enter admission.
@@ -72,7 +66,7 @@ pub enum PbftVoteIngressStatus {
 }
 
 impl PbftVoteIngressStatus {
-    /// Stable numeric status for CXX bridge payloads.
+    /// Stable numeric code for the ingress decision.
     #[must_use]
     pub const fn as_u8(self) -> u8 {
         match self {
@@ -98,9 +92,9 @@ pub struct PbftVoteIngressPlan {
     pub accepted: bool,
     /// Whether the vote is relevant to the local PBFT state.
     pub relevant: bool,
-    /// Whether the C++ boundary should request PBFT chain sync.
+    /// Whether to request PBFT chain sync.
     pub request_pbft_sync: bool,
-    /// Whether the C++ boundary should request next-votes sync for the current round.
+    /// Whether to request next votes for the current round.
     pub request_next_votes_sync: bool,
     /// Round baseline used by the legacy-compatible round checks.
     pub checking_round: u64,

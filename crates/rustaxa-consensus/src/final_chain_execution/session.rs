@@ -5,9 +5,8 @@ use super::*;
 /// Creates a FinalChain execution session after decoding PBFT metadata and
 /// classifying the transaction set.
 ///
-/// Invalid PBFT RLP or unsupported native-only EVM transactions are represented
-/// as rejected sessions instead of panicking. Native-supported transactions are
-/// ready for an immediate Rust commit step.
+/// Invalid PBFT data or a transaction that native mode cannot execute
+/// produces a rejected session. Only native mode can commit immediately.
 pub fn create_final_chain_execution_session(
     request: FinalChainExecutionRequest,
 ) -> FinalChainExecutionSession {
@@ -33,8 +32,7 @@ pub fn create_final_chain_execution_session(
 
 /// Aborts a FinalChain execution session without touching storage.
 ///
-/// Aborted sessions always report a terminal complete action and reject future
-/// commits through `commit_final_chain_execution_session`.
+/// The next action is `REJECT`. An aborted session cannot commit.
 pub fn abort_final_chain_execution_session(
     mut session: FinalChainExecutionSession,
 ) -> FinalChainExecutionSession {
@@ -45,11 +43,9 @@ pub fn abort_final_chain_execution_session(
 
 /// Returns the next action that the owner must perform for the session.
 ///
-/// Native-only requests produce a `COMMIT_NATIVE` action. External-EVM-capable
-/// requests first ask the retained executor for system transactions, even when
-/// the regular transaction list is empty. An empty report with no arbitrary EVM
-/// work returns to native commit; a system transaction or arbitrary EVM call
-/// produces `EXECUTE_EXTERNAL_EVM` only in the external-EVM mode.
+/// Native mode can request `COMMIT_NATIVE`. External mode first requests
+/// system transactions. A valid report advances to `EXECUTE_EXTERNAL_EVM`
+/// even if both transaction lists are empty.
 pub fn final_chain_execution_session_next(
     session: &mut FinalChainExecutionSession,
 ) -> FinalChainExecutionStep {
@@ -182,7 +178,7 @@ pub fn final_chain_execution_session_next(
 /// Commits a completed native FinalChain execution session.
 ///
 /// Only explicit native-reference sessions whose next step is `COMMIT_NATIVE`
-/// use this path. Production external-enabled sessions publish only after the
+/// use this path. External sessions publish only after the
 /// concrete lifecycle and durable-marker protocol succeeds.
 pub fn commit_final_chain_execution_session(
     final_chain: &FinalChain,
