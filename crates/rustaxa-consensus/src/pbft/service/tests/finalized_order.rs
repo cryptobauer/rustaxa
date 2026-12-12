@@ -35,34 +35,45 @@ fn publish_and_sync_cpp_finalization_order() -> Result<()> {
         maximum_transactions: 3,
         maximum_dag_blocks: 2,
     };
-    let check_sync = |bytes: &[u8]| -> Result<_> {
+    let capture = |bytes: &[u8]| -> Result<_> {
         let PbftInputCapture::Ready(input) =
             dag.snapshot_synced_pbft_execution_inputs(block, bytes, limits)?
         else {
             anyhow::bail!("missing reference period inputs")
         };
-        let context = PbftExecutionContext::new(PbftExecutionContextFacts {
-            schedule: PbftExecutionSchedule::new(841, [1; 32], [2; 32], None),
-            period: 1.into(),
-            previous_pbft_hash: link.prev_block_hash.0,
-            prior: input.prior(),
-            delayed: input.prior(),
-            native_prior_digest: [0; 32],
-            concrete_provenance_digest: [0; 32],
-            concrete_generation: 0,
-            owner_generation: 0,
-            state_api_epoch: 1,
-            instruction_phase: PbftInstructionPhase::Ficus,
-            cornus: true,
-            author: metadata.author.0,
-            timestamp: metadata.timestamp,
-            gas_limit: 1_000_000,
-            system_policy_digest: [0; 32],
-        })?;
-        Ok(input.into_snapshot(&context, vec![], limits))
+        Ok(input)
     };
-
-    let snapshot = check_sync(reference)??;
+    let input = capture(reference)?;
+    let context = PbftExecutionContext::new(PbftExecutionContextFacts {
+        schedule: PbftExecutionSchedule::new(841, [1; 32], [2; 32], None),
+        period: 1.into(),
+        previous_pbft_hash: link.prev_block_hash.0,
+        prior: input.prior(),
+        delayed: input.prior(),
+        native_prior_digest: [0; 32],
+        concrete_provenance_digest: [0; 32],
+        concrete_generation: 0,
+        owner_generation: 0,
+        state_api_epoch: 1,
+        instruction_phase: PbftInstructionPhase::Ficus,
+        cornus: true,
+        author: metadata.author.0,
+        timestamp: metadata.timestamp,
+        gas_limit: 1_000_000,
+        system_policy_digest: [0; 32],
+    })?;
+    let snapshot = input.clone().into_snapshot(&context, vec![], limits)?;
+    let checked = PbftExecutionRequest::new(Arc::new(snapshot.clone()), context.clone())?;
+    let recheck = |bytes: &[u8], rewards: Vec<Vec<u8>>| {
+        crate::VerifiedCertificateEvidence::check_recapture_for_test(
+            checked.clone(),
+            input.clone(),
+            capture(bytes)?,
+            rewards,
+        )
+    };
+    assert!(recheck(reference, vec![])?);
+    assert!(recheck(reference, vec![vec![0xff]]).is_err());
     let transactions = period.at(3)?;
     assert!(
         snapshot
@@ -79,8 +90,15 @@ fn publish_and_sync_cpp_finalization_order() -> Result<()> {
     for i in [2, 0, 1] {
         wrong.append_raw(transactions.at(i)?.as_raw(), 1);
     }
+    let wrong = wrong.out();
+    let error = recheck(&wrong, vec![]).unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("transaction order differs from finalized DAG order")
+    );
     assert!(matches!(
-        check_sync(&wrong.out())?,
+        capture(&wrong)?.into_snapshot(&context, vec![], limits),
         Err(PbftExecutionInputError::InvalidStructure(reason)) if reason == "transaction order differs from finalized DAG order"
     ));
 

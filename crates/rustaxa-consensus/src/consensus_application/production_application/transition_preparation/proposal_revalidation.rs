@@ -66,7 +66,7 @@ impl ApplicationScopeSource {
         }
         if !matches!(
             services.dag.snapshot_pbft_execution_inputs(block_rlp, limits())?,
-            PbftInputCapture::Ready(inputs) if inputs == proof.sources.inputs
+            PbftInputCapture::Ready(inputs) if inputs == *proof.sources.inputs
         ) {
             proof.observe_revalidation(PreparationOutcome::InputsChanged);
             return Ok(false);

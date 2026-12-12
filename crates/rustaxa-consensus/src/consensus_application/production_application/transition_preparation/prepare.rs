@@ -34,13 +34,10 @@ impl BoundConsensusApplication {
             block_rlp,
             None,
             Some(owner_generation),
-            |mut context, concrete, native| {
+            |context, concrete, native| {
                 authority.validate(self)?;
                 let request = Arc::new(context.request().clone());
-                let inputs = context
-                    .proposal_inputs
-                    .take()
-                    .context("PRODUCTION_PROPOSAL_INPUT_PROOF_MISSING")?;
+                let inputs = Arc::clone(&context.inputs);
                 let observation = context.observation.clone();
                 sample.enter(context.request().snapshot().transactions().len());
                 let report = operation(context, concrete, native)?;
@@ -224,7 +221,7 @@ impl BoundConsensusApplication {
         {
             return Err(unavailable("committed state changed"));
         }
-        let inputs = capture(self, block_rlp, synced)?;
+        let inputs = Arc::new(capture(self, block_rlp, synced)?);
         let metadata = PbftBlockMetadata::try_from(SignedPbftBlockRlp::new(block_rlp))?;
         let period = FinalChainBlockNumber::new(metadata.period);
         let native = match self.core.final_chain.capture_native_predecessor(
@@ -303,6 +300,7 @@ impl BoundConsensusApplication {
             system_policy_digest,
         })?;
         let snapshot = inputs
+            .as_ref()
             .clone()
             .into_snapshot(&context, reward_bytes.clone(), limits())
             .map_err(|error| {
@@ -379,7 +377,7 @@ impl BoundConsensusApplication {
                     ApplicationTransitionContext {
                         application: self,
                         request,
-                        proposal_inputs: proposal_generation.map(|_| inputs.clone()),
+                        inputs: Arc::clone(&inputs),
                         observation: observation.clone(),
                         reward_votes: rewards,
                         blocks_per_year,
@@ -401,7 +399,7 @@ impl BoundConsensusApplication {
             },
         );
         action.validate(self)?;
-        if capture(self, block_rlp, synced)? != inputs
+        if capture(self, block_rlp, synced)? != *inputs
             || reward_votes(self, block_rlp)?.0 != reward_bytes
         {
             return Err(unavailable("ordered input source changed"));
