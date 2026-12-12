@@ -3,7 +3,7 @@
 mod egress;
 mod execution;
 
-pub(super) use execution::VoteExecution;
+pub(super) use execution::{VoteExecution, observe_execution};
 
 use super::*;
 use crate::consensus_state_actions::{compose_observed_bound_state_vote, observe_cert_stage};
@@ -238,14 +238,24 @@ impl ConsensusApplicationRuntime {
                 link.block_hash == task.block_hash && link.period == task.period,
                 "PRODUCTION_BOUND_VOTE_TASK_MISMATCH"
             );
-            let checked = vote_execution.check(
+            let checked = observe_execution(
+                manager,
                 task.vote_type,
-                task.period,
-                task.round,
                 &task.proposed_block_rlp,
-                || {
-                    execution
-                        .check_proposal_transactions(&task.proposed_block_rlp, action_generation)
+                |port_called| {
+                    vote_execution.check(
+                        task.vote_type,
+                        task.period,
+                        task.round,
+                        &task.proposed_block_rlp,
+                        || {
+                            *port_called = true;
+                            execution.check_proposal_transactions(
+                                &task.proposed_block_rlp,
+                                action_generation,
+                            )
+                        },
+                    )
                 },
             )?;
             match checked {

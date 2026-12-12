@@ -163,3 +163,113 @@ fn pbft_candidate_payload_defers_and_hydrates_live_sidecar_only() -> Result<()> 
     std::fs::remove_dir_all(path)?;
     Ok(())
 }
+
+#[test]
+fn pbft_execution_inputs_report_local_and_sync_limits() -> Result<()> {
+    use crate::pbft_execution_inputs::{PbftInputCapture as C, PbftInputUnavailable as U};
+    use rustaxa_types::validator_signals::{configure_capture, write_capture};
+
+    let f = InputFixture::new()?;
+    let tx = InputFixture::tx(0x5c);
+    let hash = f.include(&tx)?;
+    let block = f.block(service_config().dag.genesis_hash, 1, &[hash])?;
+    let raw = f.candidate(block)?;
+    let inputs = f.ready(&raw)?;
+    let (head, header) = inputs.captured_heads();
+    let dag = &inputs.dag_blocks()[0].block_rlp;
+    let used = raw.len() + head.len() + header.len() + dag.len();
+    let mut period = RlpStream::new_list(4);
+    period.append_raw(&raw, 1).begin_list(0).begin_list(3);
+    period.begin_list(1).append(&hash);
+    period.begin_list(1).begin_list(1).append(&0_u32);
+    period.begin_list(1).begin_list(7);
+    for field in [0, 1, 2, 3, 4, 6, 7] {
+        period.append_raw(rlp::Rlp::new(dag).at(field)?.as_raw(), 1);
+    }
+    period.begin_list(1).append_raw(&tx, 1);
+    let period = period.out();
+    let capture = |sync: bool, limits| {
+        if sync {
+            f.root
+                .snapshot_synced_pbft_execution_inputs(&raw, &period, limits)
+        } else {
+            f.capture(&raw, limits)
+        }
+    };
+    configure_capture();
+    let identity = format!("period=2 candidate={:x} dag_blocks=1", keccak256(&raw));
+    let check = |sync, limits, expected: &str| -> Result<()> {
+        let source = if sync {
+            "source=sync "
+        } else {
+            "source=local "
+        };
+        // Capture can drop an event if another thread holds its history lock.
+        for _ in 0..8 {
+            assert!(matches!(
+                capture(sync, limits)?,
+                C::Unavailable(U::LocalLimit)
+            ));
+            if write_capture().unwrap().lines().any(|line| {
+                line.contains("component=pbft stage=input_local_limit")
+                    && line.contains(source)
+                    && line.contains(&identity)
+                    && line.contains(expected)
+            }) {
+                return Ok(());
+            }
+        }
+        anyhow::bail!("Missing PBFT input limit event for {expected}")
+    };
+    for (sync, site) in [
+        (false, "sidecar_transaction"),
+        (true, "supplied_transaction"),
+    ] {
+        let mut limits = InputFixture::limits();
+        limits.maximum_bytes = (used + tx.len()) as u64;
+        assert!(matches!(capture(sync, limits)?, C::Ready(_)));
+        limits.maximum_bytes -= 1;
+        check(
+            sync,
+            limits,
+            &format!(
+                "budget=input_bytes site={site} used={used} requested={} cap={} used_bytes={used} {identity} unique_hashes=1",
+                tx.len(),
+                limits.maximum_bytes
+            ),
+        )?;
+        limits.maximum_transactions = 0;
+        let site = if sync {
+            "supplied_order"
+        } else {
+            "unique_hashes"
+        };
+        check(
+            sync,
+            limits,
+            &format!("budget=transactions site={site} used=0 requested=1 cap=0"),
+        )?;
+        limits.maximum_dag_blocks = 0;
+        check(
+            sync,
+            limits,
+            "budget=dag_blocks site=dag_order used=0 requested=1 cap=0",
+        )?;
+    }
+    f.storage.transaction().write_location(hash, 1, 0, false)?;
+    f.raw_put(
+        rustaxa_storage::Column::PeriodData,
+        &1_u64.to_le_bytes(),
+        &InputFixture::period_data(std::slice::from_ref(&tx)),
+    )?;
+    let mut limits = InputFixture::limits();
+    limits.maximum_bytes = used as u64;
+    check(
+        false,
+        limits,
+        "budget=input_bytes site=transaction_location",
+    )?;
+    limits.maximum_bytes += tx.len() as u64;
+    check(false, limits, "budget=input_bytes site=finalized_payload")?;
+    f.finish()
+}

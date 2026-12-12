@@ -109,7 +109,15 @@ impl ConsensusApplicationRuntime {
         let prepare_proposal_vote =
             |wallet_index: u64, block_rlp: Vec<u8>| -> Result<Option<PreparedProposalVote>> {
                 let checked = if let Some(owner_generation) = proposal_generation {
-                    match evm.check_proposal_transactions(&block_rlp, owner_generation)? {
+                    match crate::consensus_application_runtime::state_votes::observe_execution(
+                        &live,
+                        PbftVoteType::Propose,
+                        &block_rlp,
+                        |port_called| {
+                            *port_called = true;
+                            evm.check_proposal_transactions(&block_rlp, owner_generation)
+                        },
+                    )? {
                         None => {
                             stale_proposal.set(true);
                             return Ok(None);

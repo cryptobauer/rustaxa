@@ -257,7 +257,7 @@ impl TransactionServiceState {
         hashes: &[H256],
         prior_period: u64,
         supplied: Option<&std::collections::HashMap<H256, &[u8]>>,
-        budget: &mut crate::pbft_execution_inputs::PbftInputBudget,
+        budget: &mut crate::pbft_execution_inputs::PbftInputBudget<'_>,
     ) -> Result<
         crate::pbft_execution_inputs::PbftInputCapture<
             crate::pbft_execution_inputs::PbftInputLookups,
@@ -272,7 +272,7 @@ impl TransactionServiceState {
         let mut payloads = Vec::new();
         for (index, hash) in hashes.iter().copied().enumerate() {
             if let Some(location) = snapshot.get(Column::TrxPeriod, hash.as_bytes())? {
-                if !budget.charge(location.len()) {
+                if !budget.charge("transaction_location", location.len()) {
                     return Ok(PbftInputCapture::Unavailable(
                         PbftInputUnavailable::LocalLimit,
                     ));
@@ -344,7 +344,7 @@ impl TransactionServiceState {
                     keccak256(&payload) == hash,
                     "PBFT_INPUT_DURABLE_TRANSACTION_HASH_MISMATCH"
                 );
-                if !budget.charge(payload.len()) {
+                if !budget.charge("finalized_payload", payload.len()) {
                     return Ok(PbftInputCapture::Unavailable(
                         PbftInputUnavailable::LocalLimit,
                     ));
@@ -361,7 +361,7 @@ impl TransactionServiceState {
                         PbftInputUnavailable::MissingTransaction(hash),
                     ));
                 };
-                if !budget.charge(rlp.len()) {
+                if !budget.charge("supplied_transaction", rlp.len()) {
                     return Ok(PbftInputCapture::Unavailable(
                         PbftInputUnavailable::LocalLimit,
                     ));
@@ -392,7 +392,7 @@ impl TransactionServiceState {
                     keccak256(&view.tx_rlp) == hash,
                     "PBFT_INPUT_SIDECAR_TRANSACTION_HASH_MISMATCH"
                 );
-                if !budget.charge(view.tx_rlp.len()) {
+                if !budget.charge("sidecar_transaction", view.tx_rlp.len()) {
                     return Ok(PbftInputCapture::Unavailable(
                         PbftInputUnavailable::LocalLimit,
                     ));
