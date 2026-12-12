@@ -1,10 +1,10 @@
-//! Retains one soft vote execution proof for a cert vote in the same round.
+//! Retains one execution proof for the next vote in the same round.
 
 use super::*;
 
 #[derive(Default)]
 pub(in crate::consensus_application_runtime) struct VoteExecution {
-    soft: Option<(u64, CheckedProposalExecution)>,
+    pending: Option<(PbftVoteType, u64, CheckedProposalExecution)>,
 }
 
 impl VoteExecution {
@@ -13,17 +13,25 @@ impl VoteExecution {
         period: u64,
         round: u64,
     ) {
-        if let Some((saved_round, proof)) = &self.soft
+        if let Some((_, saved_round, proof)) = &self.pending
             && (*saved_round != round || proof.period() != period)
         {
-            self.soft = None;
+            self.pending = None;
         }
     }
 
-    pub(super) fn save(&mut self, vote: PbftVoteType, round: u64, proof: CheckedProposalExecution) {
-        if vote == PbftVoteType::Soft {
-            self.soft = Some((round, proof));
-        }
+    pub(in crate::consensus_application_runtime) fn save(
+        &mut self,
+        vote: PbftVoteType,
+        round: u64,
+        proof: CheckedProposalExecution,
+    ) {
+        let next = match vote {
+            PbftVoteType::Propose => PbftVoteType::Soft,
+            PbftVoteType::Soft => PbftVoteType::Cert,
+            _ => return,
+        };
+        self.pending = Some((next, round, proof));
     }
 
     pub(super) fn check(
@@ -36,8 +44,8 @@ impl VoteExecution {
     ) -> Result<Option<ProposalExecutionCheck>> {
         // Consume the proof once. Both vote scopes still check the predecessor,
         // ordered inputs and reward votes against the original execution request.
-        if let Some((saved_round, proof)) = self.soft.take()
-            && vote == PbftVoteType::Cert
+        if let Some((next, saved_round, proof)) = self.pending.take()
+            && vote == next
             && saved_round == round
             && proof.matches_candidate(period, block)
         {
@@ -49,22 +57,18 @@ impl VoteExecution {
 
 #[cfg(feature = "production_integration_test")]
 impl CheckedProposalExecution {
-    /// Exercises the soft vote handoff and a retry with a counting execution port.
-    pub fn integration_reuse_soft_vote(
+    /// Exercises a vote handoff and a retry with a counting execution port.
+    pub fn integration_reuse_vote(
         self,
-        soft_round: u64,
-        cert: bool,
+        previous: PbftVoteType,
+        saved_round: u64,
+        vote: PbftVoteType,
         period: u64,
         round: u64,
         block: &[u8],
     ) -> Result<(Option<Self>, usize)> {
-        let vote = if cert {
-            PbftVoteType::Cert
-        } else {
-            PbftVoteType::Next
-        };
         let mut slot = VoteExecution::default();
-        slot.save(PbftVoteType::Soft, soft_round, self);
+        slot.save(previous, saved_round, self);
         slot.retain_round(period, round);
         let mut calls = 0;
         let mut check = || {

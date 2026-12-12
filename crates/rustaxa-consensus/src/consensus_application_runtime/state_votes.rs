@@ -73,7 +73,7 @@ impl ConsensusApplicationRuntime {
         signer: &S,
         transport: &T,
         execution: &E,
-        soft_vote: &mut VoteExecution,
+        vote_execution: &mut VoteExecution,
     ) -> Result<Option<(bool, bool)>> {
         let pbft = services.pbft;
         let (initial, batch) = {
@@ -139,7 +139,7 @@ impl ConsensusApplicationRuntime {
                 signer,
                 transport,
                 execution,
-                soft_vote,
+                vote_execution,
             )?
             else {
                 return Ok(None);
@@ -168,7 +168,7 @@ impl ConsensusApplicationRuntime {
         signer: &S,
         transport: &T,
         execution: &E,
-        soft_vote: &mut VoteExecution,
+        vote_execution: &mut VoteExecution,
     ) -> Result<Option<u64>> {
         let ApplicationComposition::Production(source) = &self.composition else {
             bail!("PRODUCTION_BOUND_VOTE_OWNER_REQUIRED");
@@ -238,7 +238,7 @@ impl ConsensusApplicationRuntime {
                 link.block_hash == task.block_hash && link.period == task.period,
                 "PRODUCTION_BOUND_VOTE_TASK_MISMATCH"
             );
-            let checked = soft_vote.check(
+            let checked = vote_execution.check(
                 task.vote_type,
                 task.period,
                 task.round,
@@ -458,7 +458,7 @@ impl ConsensusApplicationRuntime {
             (operation.bind_admitted_vote_egress(egress)?, applied)
         };
         if applied && let Some(proof) = proof {
-            soft_vote.save(task.vote_type, task.round, proof);
+            vote_execution.save(task.vote_type, task.round, proof);
         }
         drop(in_flight);
         let sent = self.send_proposal_egress(egress, pbft, transport, false)?;
