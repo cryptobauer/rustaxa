@@ -59,7 +59,7 @@ For shared blockchain and EVM terms such as *account*, *gas*, *nonce*, and *smar
 
 **Eligible vote count.** The voting units that DPoS assigns to a validator at a given chain state. PBFT uses the count from the period before the vote as an input to sortition. An eligible validator can still receive zero vote weight for a particular step. [DPoS vote units](../crates/rustaxa-consensus/src/final_chain/claim_membership.rs) · [PBFT signing](../crates/rustaxa-consensus/src/pbft/service/vote_signing.rs)
 
-**Reward votes.** Cert votes for the preceding PBFT block whose hashes the current PBFT block includes for reward accounting. Their weights contribute to the voter reward calculation. [Taraxa period data](https://github.com/Taraxa-project/taraxa-node/blob/a0e85fe31eb03573cd92c165a5f81035cec9907e/libraries/types/pbft_block/include/pbft/period_data.hpp) · [Validator rewards](rewards_distribution.md)
+**Reward votes.** Cert votes for the preceding PBFT block whose hashes the current PBFT block includes for reward accounting. Their weights contribute to the voter reward calculation. [Taraxa period data](https://github.com/Taraxa-project/taraxa-node/blob/a0e85fe31eb03573cd92c165a5f81035cec9907e/libraries/types/pbft_block/include/pbft/period_data.hpp) · [Validator rewards](REWARDS.md)
 
 **Double-voting proof (PBFT).** Evidence that one validator signed conflicting block choices for the same period, round, and step. A repeated copy of an identical vote adds no evidence. The protocol permits a null and a non-null next vote from one signer at an odd finishing step. [Proof verification](../crates/rustaxa-consensus/src/slashing/verification.rs)
 
