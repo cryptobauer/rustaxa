@@ -2,13 +2,15 @@
 
 This repository builds the Rustaxa validator and bootnode with Cargo. The workspace manifest is `Cargo.toml`.
 
-Before work, read the [README](README.md), the [architecture overview](docs/ARCHITECTURE.md), and [Gravity](docs/GRAVITY.md). Follow accepted architecture rules within their scope. For domain work, read the [glossary](docs/GLOSSARY.md) and follow its terminology rules.
+Before work, read the [README](README.md), the [architecture overview](docs/ARCHITECTURE.md), and [Gravity](docs/GRAVITY.md). Follow accepted architecture rules within their scope. For domain work, read the [glossary](docs/GLOSSARY.md) and use its binding definitions in code and documentation.
 
 ## Documentation
 
 Keep the permanent document set small. Update the document that owns the subject. Keep the README current when entry points change and the architecture overview current when responsibilities or runtime paths change.
 
-Before creating a permanent Markdown document or promoting a working document, obtain explicit user approval. Identify its readers, the information it will own, where its scope ends, and why an existing document cannot serve that purpose. For new permanent project documents, use an uppercase filename at the repository root or directly under `docs/`. Preserve established paths when editing existing guides.
+Before creating a permanent Markdown document or promoting a working document, obtain explicit user approval. Identify its readers, the information it will own, where its scope ends, and why an existing document cannot serve that purpose. Use uppercase filenames. Put project-wide documents at the repository root or directly under `docs/`. Keep component-specific guides beside their owner. Preserve established paths when editing existing guides.
+
+Document crate and module responsibilities, public contracts, invariants and failure modes where callers need them. Use comments for non-obvious reasons and safety requirements. Correct or remove stale claims and omit comments that repeat the code.
 
 A plan can live in the repository when the team explicitly wants to version and review it with the code. Use lowercase filenames for new working plans. Record each plan's scope, status, open work, completion or removal condition, and destination for lasting results.
 
@@ -19,30 +21,42 @@ Before retiring a plan, transfer accepted decisions to their owning document, pr
 - Use `origin/archive/pre-reset-main` to trace the Rust rewrite before the history reset on `main`.
 - Use `origin/archive/upstream-main` to check how the Taraxa team's C++ validator handled a specific case.
 
+Use archived implementations as evidence for the applicable version. Check the active contract before copying historical behavior.
+
 ## Changes and validation
 
-Trace the requested behavior from the production caller to its owning crate. Check existing domain types, wire codecs, storage repositories, and startup paths before adding an interface. Preserve canonical bytes, persisted state, and caller-visible errors unless the task changes the contract.
+Trace the change from the production caller to its owning crate. Check existing types, codecs, storage and startup paths before adding an interface. Use the [crate review checklist](docs/rust_crate_review_inventory.md) for the affected responsibilities.
 
-Use native Rust tests for private invariants. Use independent vectors or replay for consensus and protocol bytes. Exercise public RPC, startup, and restart changes through the release validator. Preserve the failing input when a compatibility check diverges. Record the revision, command and result for a long run.
+- Preserve active consensus rules and canonical bytes until coordinated activation. Replay each historical period with its applicable rules.
+- Maintain interoperability with supported peers. Keep supported stores readable or provide a tested migration. Preserve public results and errors unless an approved change defines how callers transition.
+- Internal types, layouts and algorithms can change within these contracts.
 
-Run `just check` for formatting, Clippy and workspace tests. Use `cargo test --locked -p <crate>` for focused checks. Run `just build` to build the release validator. See [build instructions](docs/building.md) and [release qualification](docs/evm_cutover_validation.md).
+Select checks by impact. Combine rows when several apply.
+
+| Change | Evidence |
+| --- | --- |
+| Documentation | Check links, commands and examples against their owners. For Rustdoc, build with private items and run affected doctests. |
+| Rust implementation | Test private invariants with `cargo test --locked -p <crate>`. Check callers and run `just check` for workspace coverage. |
+| Consensus or protocol encoding | Compare independent vectors or replay, including activation boundaries where relevant. Preserve divergent inputs. |
+| Public RPC, startup or restart | Build with `just build` and exercise the release validator through its public entry points. |
+| Persistence or recovery | Interrupt publication, reopen matched stores and verify history and the next finalized period. |
+| Performance | Compare the same workload, hardware and topology. Report finalized throughput and resource use where applicable. |
+| Release | Follow the applicable [release qualification](docs/evm_cutover_validation.md) cases. Record revision, commands and results for long runs. |
+
+The [pre-commit hook](docs/building.md#development-checks) runs `just check`. Count that run for the same inputs. Run additional checks the hook does not cover.
 
 ## Rust Design Rules
 
-- In Rust, use explicit struct composition plus narrow trait-based ports for domain dependencies.
-- Define dependencies in domain crates as task-oriented traits; implement them in infrastructure crates.
-- Prefer static dispatch for throughput-critical paths and trait objects only at wiring boundaries.
-- Use `#[repr(transparent)]` newtypes for semantically distinct scalar values such as periods, block numbers, transaction positions, gas, and hashes.
-- Keep domain models independent of wire/storage codecs. Put RLP and compatibility encoding under codec modules.
-- Decode late, encode early, and preserve canonical bytes when repeated hashing or persistence would otherwise re-encode data.
+- Keep each Rust file under `crates/` at or below **20,000 bytes**, including tests and documentation. Agents need to read whole files. Split by responsibility before reaching the limit. Preserve useful documentation.
+- Prefer direct composition. When a domain needs an interface across a dependency boundary or interchangeable implementations, let it own a narrow trait. Implement infrastructure adapters outside the domain.
+- Choose the simplest dispatch that meets measured throughput needs. Use newtypes to prevent unit or identity mistakes. Use `#[repr(transparent)]` when layout compatibility is required.
+- Keep domain decisions independent of storage and wire formats. Isolate compatibility encoding in codecs. Validate input before use and retain canonical bytes when hashing or persistence would otherwise repeat encoding.
 
 ## Commit and PR Guidelines
 
-- Use Conventional Commits: `<type>(<scope>)!: <subject>`.
-- Allowed types: `feat`, `fix`, `refactor`, `test`, `docs`, `chore`, `build`, `perf`, `style`, `ci`.
-- Mark breaking changes with `!` in the header or a `BREAKING CHANGE:` footer.
-- Keep subjects imperative, lowercase-first, and without a trailing period.
+- Use Conventional Commits with the form `<type>[(<scope>)][!]: <subject>`. Scope is optional. Reserve `!` for breaking changes. Mark each breaking change with `!` or a `BREAKING CHANGE:` footer.
+- Allowed types for commits, branches and PRs are `feat`, `fix`, `refactor`, `test`, `docs`, `chore`, `build`, `perf`, `style`, and `ci`. Follow narrower host restrictions where applicable.
+- Keep commit subjects imperative, lowercase-first, and without a trailing period.
 - Name branches `<type>/<short-description>` with lowercase, hyphen-separated words.
-- Use `feat`, `fix`, `docs`, `refactor`, `test`, or `chore` for branch and PR types.
 - Use `<type>: <short-description>` for PR titles, with an imperative verb, sentence case, and no final period.
 - Link related issues when possible and ensure required CI/review gates pass before merge.

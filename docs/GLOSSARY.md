@@ -1,5 +1,7 @@
 # Rustaxa glossary
 
+The definitions below are binding within their stated domains. Apply them to new and changed code, tests and documentation. Preserve external names and explain how they map to these terms.
+
 ## General references
 
 For shared blockchain and EVM terms such as *account*, *gas*, *nonce*, and *smart contract*, start with the [Ethereum glossary](https://ethereum.org/glossary/). For cryptographic terms such as *hash function* and *digital signature*, use the [NIST security glossary](https://csrc.nist.gov/glossary). For Taraxa consensus and Rustaxa behavior, use the entries below and their protocol sources.
@@ -8,7 +10,7 @@ For shared blockchain and EVM terms such as *account*, *gas*, *nonce*, and *smar
 
 **Period.** A numbered instance of PBFT consensus in which validators agree on one PBFT block. A period can take several rounds. If the last finalized period is 105, the validator works on period 106. [PBFT period selection](../crates/rustaxa-consensus/src/pbft/service/configuration.rs)
 
-### Proposed consensus terms
+### Voting
 
 **Round.** One attempt to agree on a PBFT block within a period. Each period starts in round 1. If enough next votes support moving on, validators can enter round 2 while the period number stays the same.
 
@@ -29,7 +31,7 @@ For shared blockchain and EVM terms such as *account*, *gas*, *nonce*, and *smar
 
 **Vote weight.** The number of votes a validator’s signed PBFT vote contributes toward a threshold. Taraxa derives the weight using the sortition proof, eligible vote counts, and the committee parameters for the vote kind. [Archived vote generation](https://github.com/Taraxa-project/taraxa-node/blob/a0e85fe31eb03573cd92c165a5f81035cec9907e/libraries/core_libs/consensus/src/vote_manager/vote_manager.cpp#L622-L675) · [Rustaxa vote selection](../crates/rustaxa-consensus/src/pbft/service/vote_signing.rs)
 
-### Proposed block and finalization terms
+### Blocks and finalization
 
 **DAG block.** A signed block in Taraxa’s directed acyclic graph. It references transactions by hash and links to earlier DAG blocks through its pivot and any additional tips. Several DAG blocks can contribute transactions to one finalized period. [Archived DAG block](https://github.com/Taraxa-project/taraxa-node/blob/a0e85fe31eb03573cd92c165a5f81035cec9907e/libraries/types/dag_block/include/dag/dag_block.hpp)
 
@@ -41,13 +43,13 @@ For shared blockchain and EVM terms such as *account*, *gas*, *nonce*, and *smar
 
 **Period data.** The data packaged for a period, including its PBFT block, DAG blocks, transactions, and cert votes for the **previous** PBFT block. Those previous-block votes matter when reading a period from storage or receiving it during peer sync. The package can also include pillar votes. [Archived period data](https://github.com/Taraxa-project/taraxa-node/blob/a0e85fe31eb03573cd92c165a5f81035cec9907e/libraries/types/pbft_block/include/pbft/period_data.hpp)
 
-### Proposed DAG terminology
+### DAG terminology
 
 **Pivot and tips.** The pivot is the main parent a DAG block references. The tips listed in that block are additional parent references. The proposer builds its local *frontier* from its selected pivot and the other leaves it knows about. A DAG block has a pivot when proposed. A PBFT block later selects an anchor for finalization. [DAG reference rules](../crates/rustaxa-consensus/src/dag/references.rs)
 
 **DAG level.** For a non-genesis DAG block, one plus the highest level among its referenced parents. Two blocks can share a level. To look up every block at a level, use `taraxa_getDagBlockByLevel`. To look up the ordered DAG blocks for a finalized period, use `taraxa_getScheduleBlockByPeriod`. [Reference validation](../crates/rustaxa-consensus/src/dag/references.rs) · [Chain RPC](RPC.md)
 
-### Proposed cryptography and staking terms
+### Cryptography and staking
 
 **Verifiable random function (VRF).** A key holder computes an output and proof for a particular input. Others use the public key to verify the result. Taraxa uses VRF proofs in both PBFT voting and DAG proposal selection. Rustaxa follows the draft-03 encoding and verification behavior used on the chain. [VRF compatibility](vrf_compatibility.md)
 
@@ -61,7 +63,7 @@ For shared blockchain and EVM terms such as *account*, *gas*, *nonce*, and *smar
 
 **Double-voting proof (PBFT).** Evidence that one validator signed conflicting block choices for the same period, round, and step. A repeated copy of an identical vote adds no evidence. The protocol permits a null and a non-null next vote from one signer at an odd finishing step. [Proof verification](../crates/rustaxa-consensus/src/slashing/verification.rs)
 
-### Proposed execution and checkpoint terms
+### Execution and checkpoints
 
 **Finalized height.** The height of the latest finalized block known to the node. Rustaxa exposes it through `eth_blockNumber`. A DAG level measures parent links in the graph, so a DAG level and a finalized height can differ on the same node. [Operator quickstart](quickstart_guide.md) · [RPC methods](RPC.md)
 
@@ -91,4 +93,4 @@ For new internal domain names, use an imperative verb for a command and the past
 
 A glossary entry defines a term. A change to required behavior needs a separate decision in the document that owns the contract. Record the source of that decision when updating the term.
 
-Domain experts and developers maintain this shared language together. Use terms consistently within the domain where each meaning applies. Preserve external interface names and document their mappings. When a meaning changes or differs between contexts, propose wording with a concrete example and obtain a project decision. Check affected references and boundary cases. Keep unconfirmed meanings marked as proposed and record deferred questions.
+Domain experts and developers maintain this shared language together. When a meaning changes or differs between contexts, propose wording with a concrete example and obtain a project decision. Check affected references and boundary cases. Keep proposals and deferred questions separate from binding entries until accepted.

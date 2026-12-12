@@ -47,6 +47,16 @@ The validator runs the chain. The bootnode provides peer discovery. To start a v
 
 Install [just](https://just.systems/man/en/installation.html) for the build and check recipes and the Git pre-commit hook. Run `just --list` to see the available recipes.
 
+Check `git config --get core.hooksPath`. Enable the repository hook with
+`git config --local core.hooksPath .githooks` if unset. If a custom hook is in use,
+have it invoke [the repository hook](../.githooks/pre-commit).
+Activate the [Python environment](#python-checks) before committing.
+
+The hook checks staged whitespace and the 20,000-byte limit on changed Rust
+files under `crates/`, then runs `just check` on the working tree. Use
+`.githooks/check-staged-file-size --all` to scan the full Git index after
+staging. Split large files into cohesive modules and keep their documentation.
+
 `just check` runs the Python checks, checks Rust formatting, runs Clippy, builds the Rustdoc documentation, and runs the workspace tests. Clippy checks production libraries and binaries with the default features. It also checks all targets with the default features and with all features. Rustdoc and the tests use all features. The workspace manifest sets the lint levels. To test a single crate first, use its Cargo package name in the focused command.
 
 Cargo treats lint warnings in local packages as errors. This applies to workspace crates and vendored path dependencies, including when you run Cargo directly.
@@ -54,6 +64,14 @@ Cargo treats lint warnings in local packages as errors. This applies to workspac
 ```sh
 cargo test --locked -p rustaxa-network
 just check
+```
+
+For Rustdoc changes, check private links and examples. Replace `rustaxa-execution`
+with the affected library package for the doctest.
+
+```sh
+RUSTDOCFLAGS="-D warnings" cargo doc --locked --workspace --all-features --no-deps --document-private-items
+cargo test --locked -p rustaxa-execution --all-features --doc
 ```
 
 For wallet, proof, or VRF changes, run the [draft-03 reference vectors](vrf_compatibility.md). Toolchain or target changes also require checking that the release signer clears SHA-512 working registers on x86-64 Linux.
@@ -76,9 +94,6 @@ python3.12 -m venv ~/.venvs/rustaxa-checks
 python3 -m pip install -r dev-requirements.txt
 just check-python
 ```
-
-Enable the repository hooks with `git config core.hooksPath .githooks` if the
-checkout has no hook path configured.
 
 Ruff checks imports, common bugs, and formatting. Mypy requires annotations
 on function parameters and return values. Both tools check the extensionless

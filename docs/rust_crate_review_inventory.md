@@ -22,7 +22,7 @@ Trace each change from its production caller. Use these paths as starting points
 
 ## Review checklist
 
-Apply these questions to each module group. Record a finding only when a source location, caller, or measurement supports it.
+For routine changes, select the questions that apply to the changed path and its callers. For comprehensive audits and major architecture reviews, apply the checklist to each module group in scope. Record a finding only when a source location, caller, or measurement supports it.
 
 | Look for | Questions to answer |
 | --- | --- |
@@ -39,6 +39,8 @@ Apply these questions to each module group. Record a finding only when a source 
 | Tests and documentation | Do tests exercise real callers, failure paths, and independent expected results? Check duplicate fixtures, timing-dependent assertions, and stale comments. Keep examples and public contracts consistent with behavior. |
 
 ## Coverage and findings
+
+Use this record for comprehensive audits and major architecture reviews. For routine changes, report relevant findings and checks with the change.
 
 1. At the start of a crate, record the revision and run `git ls-files -- crates/<crate>` from the repository root. Group paths by module or target. Include manifests, build scripts, tests, benches, and the fixtures or generated inputs they consume. For a generated artifact, review its source and generation step.
 2. In the crate review record, list the exact files or directory groups, the caller, and the observable result. Mark each group pending, reviewed with no finding, or reviewed with finding IDs. For directory groups, name any pending exceptions. Trace one representative input through its consumer before proposing changes.

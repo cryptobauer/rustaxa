@@ -1,6 +1,10 @@
 # Qualify execution and recovery changes
 
-The validator resumes execution from a qualified pair of existing stores.
+Use this guide for current execution, upgrade and recovery checks. See
+[historical cutover evidence](#historical-cutover-evidence) to reproduce
+the original EVM comparison with archived tools.
+
+For continuation tests, start with a qualified pair of existing stores.
 Keep the primary store, concrete state store, and their finalized history together.
 Fresh bootstrap, migration from an operator store, and coordinated network activation
 require separate qualification.
@@ -11,17 +15,22 @@ For operator tasks, see [private chain replay](#replay-an-older-private-chain),
 
 ## Local checks
 
-To exercise publication and recovery for ordinary and certified periods, run the following command from the repository root. Each case creates private temporary stores.
+To exercise publication and recovery for ordinary and certified periods, run both commands from the repository root. Each case creates private temporary stores.
 
 ```sh
-cargo test --locked -p rustaxa-execution --features production_integration_test fixture_tests
+cargo test --locked -p rustaxa-execution --features production_integration_test --lib fixture_tests
+cargo test --locked -p rustaxa-execution --features production_integration_test --lib publication_tests::block_state_overlay::recovery
 ```
+
+Confirm that both filters run tests. Check ordinary and certified execution,
+restart at each interruption, recovery of v1 and v2 intents before the next
+period, and rejection of changed v2 inputs before writes.
 
 ## Select cases for a changed execution path
 
 | Changed behavior | Observation through the caller |
 | --- | --- |
-| Transaction admission or frame creation | Use a wide nonce, a nonce skip, a creation collision, or a nested revert as applicable. Compare address, gas, root, and the next call against the pinned Go reference. |
+| Transaction admission or frame creation | Use a wide nonce, a nonce skip, a creation collision, or a nested revert as applicable. Compare address, gas, root and the next call with the reference for the applicable fork. |
 | Historical state reads | Bind the lookup to its period and root. Exercise present, absent, deleted, and unavailable history where the API distinguishes them. Check stored account bytes separately from the commitment encoding. |
 | Commit or recovery | Interrupt on each side of publication using private store copies. Close all handles, reopen both stores, reconcile their finalized periods, read the prior receipt, and finalize the next signed period. |
 | Gas estimation or replay | Check the minimum successful gas and its adjacent failure, or compare the ordered trace and error through the affected public method. |
@@ -42,14 +51,14 @@ to select the reference implementation and fixture release.
    and encoded receipts or roots only where both protocols specify the same
    encoding and commitment. Use bytecode tests for VM features, and block or
    transaction fixtures for rules such as type-2 admission and fee settlement.
-3. Run the same relevant cases against the pinned Taraxa Go VM or C++ release.
+3. For inherited Taraxa behavior, pin the relevant Go VM or C++ release and run matching cases. For later changes use the agreed rules for that period.
    Record matches, expected Taraxa differences, unexpected Rustaxa differences,
    and cases that could not run. Preserve divergent inputs. The existing
    reference tests cover instruction gates, frames, gas and precompiles.
 4. Exercise RPC schemas and errors independently against the [Execution API
    tests](https://ethereum.github.io/execution-apis/docs/tests/). Use the release validator for deploy, call, estimate,
    send, receipt, logs, and restart. A working VM fixture cannot establish RPC
-   compatibility. On a reachable mainnet endpoint, capture chain ID, client
+   compatibility. For production-network qualification on a reachable mainnet endpoint, capture chain ID, client
    version, finalized period and hash, then use read-only calls to check the
    applicable fork. Use retained data for historical and restart tests.
    [Black-box suite](../crates/rustaxa-blackbox/README.md) · [Retained mainnet replay](../crates/rustaxa-execution/src/production_transition/tests/retained_mainnet.rs)
@@ -76,7 +85,21 @@ Check usable peers and finalized height during the rollout.
 
 ## Downgrade after certified v2 publication
 
-Stop the validator and retain a matched backup of both stores. A v1-only binary rejects a pending v2 intent. Use a v2-aware release with signing disabled to recover the intent. Verify that the stores agree on the finalized head, the intent is clear, and the latest receipt is readable. Stop that release before opening the pair with an older binary. Preserve the latest signing state and keep one signer per identity.
+1. Stop the validator. Keep a matched backup of both stores, preserve the
+   latest signing history and keep only one signer for the identity.
+2. If a v2 intent is pending, use a compatible v2 release. [Startup](../crates/rustaxa-execution/src/production_owner/startup.rs)
+   recovers pending publication before starting consensus. Check that the
+   intent has cleared, both stores agree on the finalized head and the
+   latest receipt is readable. Stop the validator before switching releases.
+3. Proceed only if the older release has been qualified to reopen this
+   store format and follow the active protocol. Otherwise stay on the
+   compatible release. Never discard an intent or roll back signing history.
+
+There is no signing switch for this procedure. The validator must withhold
+signatures while syncing and resume automatically after safe catch-up when
+eligible. It may already be caught up at startup. Check
+[I2](GRAVITY.md#decision-scenarios) at the signer because a signature can
+exist before broadcast.
 
 ## Release qualification
 
@@ -121,16 +144,23 @@ for replay.
 4. Restart the synced peer with its original store pair. Repeat the receipt
    and trace checks. Verify that both peers agree on the next finalized period.
 
-The [archived two-peer procedure](https://github.com/cryptobauer/rustaxa/blob/b8a7bff2ab24532316854bcd2dadb341aec0cb45/doc/evm_research/two_peer_restart.md)
-requires the runner from that revision and its retained evidence directory.
-That revision also contains the Go parity suites, witness capture tools and
-reference fixtures. Use it to reproduce the original cutover. Record any missing reference inputs
-as gaps in qualification.
-
 ### Release evidence
 
 Record the revision, commands, results and any divergent inputs.
 Qualify the release binary from the intended source tree with its actual Cargo features, generated inputs, and linked libraries. When packaging changes selection, check an input that distinguishes the old package from the new one.
 
-Production-network continuation, performance qualification, and activation remain
-release gates.
+Require matching finalized roots, receipts and applicable trace results,
+successful recovery and progress through the next period. Investigate any
+unexpected divergence. Record skipped cases and missing inputs as gaps.
+For production continuation, compare with the target network. For performance,
+record the workload, baseline, hardware, resource use and finalized rate against
+the release targets. For activation, verify both sides of the boundary and
+record network agreement. Local tests alone cannot qualify these gates.
+
+## Historical cutover evidence
+
+The [archived two-peer procedure](https://github.com/cryptobauer/rustaxa/blob/b8a7bff2ab24532316854bcd2dadb341aec0cb45/doc/evm_research/two_peer_restart.md)
+requires the runner from that revision and its retained evidence directory.
+That revision also contains the Go parity suites, witness capture tools and
+reference fixtures. Use it to reproduce the original cutover. Record any missing reference inputs
+as gaps in qualification.
