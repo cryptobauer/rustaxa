@@ -5,7 +5,7 @@ legacy Ethereum transactions and implements a subset of Ethereum JSON-RPC. No
 single Ethereum fork describes the profile. Use this inventory to select a compiler
 target, plan an integration, or assess an execution change.
 
-See the [proposed work packages](evm_compatibility_work_packages.md) for future
+See the [proposed work packages](plans/evm_compatibility_work_packages.md) for future
 compatibility changes and the decisions each package needs.
 
 ## Reference networks and evidence

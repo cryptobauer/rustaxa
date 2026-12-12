@@ -12,7 +12,7 @@ Before creating a permanent Markdown document or promoting a working document, o
 
 Document crate and module responsibilities, public contracts, invariants and failure modes where callers need them. Use comments for non-obvious reasons and safety requirements. Correct or remove stale claims and omit comments that repeat the code.
 
-A plan can live in the repository when the team explicitly wants to version and review it with the code. Use lowercase filenames for new working plans. Record each plan's scope, status, open work, completion or removal condition, and destination for lasting results.
+Keep working plans outside the repository unless the user explicitly approves versioning them with the code. Put approved plans in `docs/plans/` with lowercase filenames. Record each plan's scope, status, open work, completion or removal condition, and destination for lasting results.
 
 Before retiring a plan, transfer accepted decisions to their owning document, preserve required evidence in tests or retained artifacts, and resolve or transfer open work. Keep links from permanent documents durable so readers can use them after a plan is retired.
 
