@@ -3,7 +3,7 @@
 Use this guide to verify compatibility and decide whether a validator release
 can continue on an existing chain. For routine development checks, follow the
 [repository guidelines](../AGENTS.md#changes-and-validation) and
-[build guide](building.md#development-checks).
+[build guide](BUILDING.md#development-checks).
 
 ## Compatibility validation
 

@@ -8,7 +8,7 @@ Before work, read the [README](README.md), the [architecture overview](docs/ARCH
 
 Keep the permanent document set small. Update the document that owns the subject. Keep the README current when entry points change and the architecture overview current when responsibilities or runtime paths change.
 
-Before creating a permanent Markdown document or promoting a working document, obtain explicit user approval. Identify its readers, the information it will own, where its scope ends, and why an existing document cannot serve that purpose. Use uppercase filenames. Put project-wide documents at the repository root or directly under `docs/`. Keep component-specific guides beside their owner. Preserve established paths when editing existing guides.
+Before creating a permanent Markdown document or promoting a working document, obtain explicit user approval. Identify its readers, the information it will own, where its scope ends, and why an existing document cannot serve that purpose. Use an uppercase basename and the `.md` extension for permanent Markdown documents. Put project-wide documents at the repository root or directly under `docs/`. Keep component-specific guides beside their owner. When moving or renaming a document, update its links and all repository references in the same commit.
 
 Document crate and module responsibilities, public contracts, invariants and failure modes where callers need them. Use comments for non-obvious reasons and safety requirements. Correct or remove stale claims and omit comments that repeat the code.
 
@@ -43,7 +43,7 @@ Select checks by impact. Combine rows when several apply.
 | Performance | Compare the same workload, hardware and topology. Report finalized throughput and resource use where applicable. |
 | Release | Follow the applicable [release qualification](docs/RELEASE_QUALIFICATION.md) cases. Record revision, commands and results for long runs. |
 
-The [pre-commit hook](docs/building.md#development-checks) runs `just check` on the working tree. Count that run only for the same inputs. Run additional checks the hook does not cover.
+The [pre-commit hook](docs/BUILDING.md#development-checks) runs `just check` on the working tree. Count that run only for the same inputs. Run additional checks the hook does not cover.
 
 The same engineering standards, compatibility requirements and validation criteria apply whether work is performed by one agent or multiple agents.
 

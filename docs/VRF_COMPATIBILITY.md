@@ -34,7 +34,7 @@ prime-subgroup keys and gamma points.
 
 ## Release checks
 
-Run the [draft-03 vectors](building.md#development-checks) after changes to
+Run the [draft-03 vectors](BUILDING.md#development-checks) after changes to
 the signer, build, compiler or target. Inspect both secret hash paths in the
 linked release binary.
 

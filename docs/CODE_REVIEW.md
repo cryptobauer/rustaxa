@@ -59,7 +59,7 @@ Use this record for comprehensive audits and major architecture reviews. For rou
 
 ## Dependency changes
 
-Run the [dependency audit](building.md#dependency-audit) and trace each
+Run the [dependency audit](BUILDING.md#dependency-audit) and trace each
 affected version to its caller. Distinguish release dependencies from
 build tools, tests and benchmarks. Check features, native libraries, pinned
 Git revisions and local patches. Record the revision and resolved versions

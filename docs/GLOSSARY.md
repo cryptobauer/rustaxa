@@ -65,7 +65,7 @@ For shared blockchain and EVM terms such as *account*, *gas*, *nonce*, and *smar
 
 ### Execution and checkpoints
 
-**Finalized height.** The height of the latest finalized block known to the node. Rustaxa exposes it through `eth_blockNumber`. A DAG level measures parent links in the graph, so a DAG level and a finalized height can differ on the same node. [Operator quickstart](quickstart_guide.md) · [RPC methods](RPC.md)
+**Finalized height.** The height of the latest finalized block known to the node. Rustaxa exposes it through `eth_blockNumber`. A DAG level measures parent links in the graph, so a DAG level and a finalized height can differ on the same node. [Operator quickstart](QUICKSTART.md) · [RPC methods](RPC.md)
 
 **Transaction nonce (Taraxa execution).** The sender sequence number carried by a signed transaction. Finalized DAG order can produce gaps in a sender’s transaction nonces. Check the active execution rules when reasoning about the account nonce after a gap. [EVM compatibility](EVM_COMPATIBILITY.md)
 

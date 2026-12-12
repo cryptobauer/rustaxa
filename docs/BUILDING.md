@@ -1,6 +1,8 @@
 # Build and test
 
-Run these commands from the repository root.
+Run commands from the repository root. For one local validator, install the
+prerequisites below, build `rustaxad` and follow the [quickstart](QUICKSTART.md).
+The bootnode provides peer discovery and can be built separately.
 
 - [Build the executables](#release-executables) · [Development checks](#development-checks) · [Python checks](#python-checks)
 - [Dashboard browser tests](#dashboard-browser-tests) · [Dependency audit](#dependency-audit)
@@ -12,7 +14,7 @@ Install the native build tools for RocksDB, bindgen, and GMP. Install rustup bef
 
 ```sh
 sudo apt-get update
-sudo apt-get install binutils build-essential clang-18 cmake libclang-18-dev m4 pkg-config python3
+sudo apt-get install binutils build-essential clang-18 cmake libclang-18-dev m4 pkg-config python3 python3-venv
 ```
 
 ## macOS
@@ -23,6 +25,9 @@ RocksDB build uses `libclang` from the Apple toolchain. If Bindgen cannot find
 that contains `libclang.dylib`.
 
 ## Release executables
+
+Cargo builds the validator by default. The commands below assume the
+default Cargo target directory.
 
 ```sh
 cargo build --locked --release
@@ -40,8 +45,6 @@ The validator looks for operator files and chain data in `~/.rustaxa` first,
 then in an existing `~/.taraxa` installation.
 The bootnode uses an existing `~/.taraxa/taraxa-bootnode.key` when the new key is absent.
 Update service commands to use the `rustaxa-bootnode` executable.
-
-The validator runs the chain. The bootnode provides peer discovery. To start a validator, follow the [operator quickstart](quickstart_guide.md).
 
 ## Development checks
 
@@ -74,7 +77,9 @@ RUSTDOCFLAGS="-D warnings" cargo doc --locked --workspace --all-features --no-de
 cargo test --locked -p rustaxa-execution --all-features --doc
 ```
 
-For wallet, proof, or VRF changes, run the [draft-03 reference vectors](VRF_COMPATIBILITY.md). Toolchain or target changes also require checking that the release signer clears SHA-512 working registers on x86-64 Linux.
+For wallet, proof or VRF changes, run the draft-03 reference vectors.
+For signer, build, compiler or target changes, also follow the
+[VRF release checks](VRF_COMPATIBILITY.md#release-checks).
 
 ```sh
 cargo test --locked -p rustaxa-vdf --test vrf-draft03
@@ -129,7 +134,11 @@ The report checks the locked dependency graph for RustSec advisories and approve
 
 ## Socket-free packet pipeline benchmark
 
-Run the benchmark on Linux with the normal build tools. It generates signed
+Run the benchmark on Linux with the normal build tools. Use a separate
+shell for benchmark settings so `CARGO_TARGET_DIR` and CPU affinity settings
+do not affect later builds. Replace the example paths with writable paths.
+
+The benchmark generates signed
 fixtures and opens private stores on the host. The default case checks 128
 input packets and 256 unique transaction admissions through the native
 scheduler, then checks exact outputs from a separate gossip pass. It starts
@@ -145,7 +154,7 @@ cargo test --locked --release -p rustaxa-execution --features packet_pipeline_be
 ```
 
 Only the last command opens loopback sockets. The benchmark feature is for
-local tests and measurements. The default validator build excludes its
+local tests and measurements. The default validator build excludes the benchmark
 transport and probes.
 
 For capacity checks, prebuild the benchmark and reserve the measurement host.
@@ -222,8 +231,8 @@ collector in separate paired runs to measure probe overhead.
 
 ## Authenticated slow-peer benchmark
 
-This fixture measures delivery of votes to a healthy TCP peer while another
-peer writes a large PBFT sync response. The slow condition pauses the sync
+This fixture measures delivery of votes to a healthy TCP peer while
+the validator sends a large PBFT sync response to a second peer. The slow condition pauses the sync
 receiver after bytes reach its socket. Each trial compares this condition
 with a continuously reading receiver. Both check full sync payload bytes,
 vote identity and order, and effect acknowledgments after write completion.
@@ -233,7 +242,7 @@ cargo test --locked --release -p rustaxa-execution --features packet_pipeline_be
 cargo test --locked --release -p rustaxa-execution --features packet_pipeline_bench --test packet_pipeline_slow_peer packet_pipeline_slow_peer_release -- --ignored --exact --nocapture
 ```
 
-Set `RUSTAXA_SLOW_PEER_RESULTS_DIR` to an existing output directory for the
+To save results, set `RUSTAXA_SLOW_PEER_RESULTS_DIR` to an existing output directory for the
 per-packet CSV records. Set `RUSTAXA_SLOW_PEER_FIRST` to `healthy` or
 `slow` to alternate condition order. Compute excess p99 by subtracting the
 healthy condition's offer-to-receipt p99 from the slow condition's p99 in
