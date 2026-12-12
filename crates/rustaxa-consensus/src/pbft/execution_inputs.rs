@@ -1,6 +1,8 @@
 //! Immutable input evidence from actual DAG, sidecar and application storage.
 //! This module cannot grant execution, voting or publication authority.
 
+mod budget;
+
 use crate::{
     consensus_application_runtime::SyncedCertificateRejected,
     dag::{DagSyncBlockRlp, dag_block_transaction_hashes},
@@ -13,6 +15,7 @@ use crate::{
     },
 };
 use anyhow::{Context, Result, ensure};
+pub(crate) use budget::PbftInputBudget;
 use ethereum_types::H256;
 use rlp::{Rlp, RlpStream};
 use rustaxa_storage::{Column, StorageReadSnapshot};
@@ -115,23 +118,7 @@ impl PbftCandidateInputs {
     }
 }
 
-pub(crate) struct PbftInputBudget {
-    used: u64,
-    maximum: u64,
-}
 pub(crate) type PbftInputLookups = (Vec<PbftExecutionTransactionLookup>, Vec<(H256, Vec<u8>)>);
-impl PbftInputBudget {
-    pub(crate) fn charge(&mut self, bytes: usize) -> bool {
-        let Some(next) = self.used.checked_add(bytes as u64) else {
-            return false;
-        };
-        if next > self.maximum {
-            return false;
-        }
-        self.used = next;
-        true
-    }
-}
 
 pub(crate) fn exact_input_rlp(bytes: &[u8]) -> Result<Rlp<'_>> {
     let value = Rlp::new(bytes);
@@ -191,11 +178,8 @@ impl DagTransactionService {
         limits: PbftExecutionInputLimits,
     ) -> Result<PbftInputCapture<PbftCandidateInputs>> {
         let unavailable = |reason| Ok(PbftInputCapture::Unavailable(reason));
-        let mut budget = PbftInputBudget {
-            used: 0,
-            maximum: limits.maximum_bytes,
-        };
-        if !budget.charge(block_rlp.len()) {
+        let mut budget = PbftInputBudget::new(period_data.is_some(), limits.maximum_bytes);
+        if !budget.charge("pbft_block", block_rlp.len()) {
             return unavailable(PbftInputUnavailable::LocalLimit);
         }
         let block = exact_input_rlp(block_rlp)?;
@@ -204,6 +188,7 @@ impl DagTransactionService {
             "PBFT_INPUT_BLOCK_SHAPE"
         );
         let link = PbftBlockLink::try_from(SignedPbftBlockRlp::new(block_rlp))?;
+        budget.candidate = Some(&link);
         let Some(prior_period) = link.period.checked_sub(1) else {
             return unavailable(PbftInputUnavailable::PredecessorUnavailable);
         };
@@ -245,11 +230,18 @@ impl DagTransactionService {
             &final_chain_header_rlp,
         ))
         .context("PBFT_INPUT_FINAL_CHAIN_HEADER")?;
-        if !budget.charge(pbft_head_rlp.len()) || !budget.charge(final_chain_header_rlp.len()) {
+        if !budget.charge("pbft_head", pbft_head_rlp.len())
+            || !budget.charge("final_chain_header", final_chain_header_rlp.len())
+        {
             return unavailable(PbftInputUnavailable::LocalLimit);
         }
         let (blocks, supplied_transactions) = if let Some(bytes) = period_data {
-            if bytes.len() as u64 > limits.maximum_bytes {
+            if !budget.permits(
+                "period_data_bytes",
+                "period_data",
+                bytes.len(),
+                limits.maximum_bytes,
+            ) {
                 return unavailable(PbftInputUnavailable::LocalLimit);
             }
             let data = exact_input_rlp(bytes)?;
@@ -264,9 +256,16 @@ impl DagTransactionService {
                 dag.at(2)?.item_count()?
             };
             let transactions = data.at(3)?;
-            if count as u64 > limits.maximum_dag_blocks
-                || transactions.item_count()? as u64 > limits.maximum_transactions
-            {
+            if !budget.permits_dag(count, limits.maximum_dag_blocks) {
+                return unavailable(PbftInputUnavailable::LocalLimit);
+            }
+            let transaction_count = transactions.item_count()?;
+            if !budget.permits(
+                "transactions",
+                "supplied_order",
+                transaction_count,
+                limits.maximum_transactions,
+            ) {
                 return unavailable(PbftInputUnavailable::LocalLimit);
             }
             let bundle = FinalizedDagBlockBundleRlp::new(dag.as_raw());
@@ -284,7 +283,7 @@ impl DagTransactionService {
                     })
                     .collect::<Result<Vec<_>>>()?
             };
-            let mut ordered = Vec::with_capacity(transactions.item_count()?);
+            let mut ordered = Vec::with_capacity(transaction_count);
             let mut by_hash = std::collections::HashMap::with_capacity(ordered.capacity());
             for tx in transactions.iter() {
                 let bytes = tx.as_raw();
@@ -317,7 +316,7 @@ impl DagTransactionService {
                 }
                 order
             };
-            if order.len() as u64 > limits.maximum_dag_blocks {
+            if !budget.permits_dag(order.len(), limits.maximum_dag_blocks) {
                 return unavailable(PbftInputUnavailable::LocalLimit);
             }
             let mut blocks = Vec::with_capacity(order.len());
@@ -325,7 +324,7 @@ impl DagTransactionService {
                 let Some(bytes) = canonical_dag(&snapshot, hash)? else {
                     return unavailable(PbftInputUnavailable::MissingDag(hash));
                 };
-                if !budget.charge(bytes.len()) {
+                if !budget.charge("dag_block", bytes.len()) {
                     return unavailable(PbftInputUnavailable::LocalLimit);
                 }
                 blocks.push(DagSyncBlockRlp {
@@ -343,7 +342,7 @@ impl DagTransactionService {
                 keccak256(&block.block_rlp) == block.hash,
                 "PBFT_INPUT_DAG_HASH_MISMATCH"
             );
-            if period_data.is_some() && !budget.charge(block.block_rlp.len()) {
+            if period_data.is_some() && !budget.charge("dag_block", block.block_rlp.len()) {
                 return unavailable(PbftInputUnavailable::LocalLimit);
             }
             encoded_order.append(&block.hash.as_bytes());
@@ -359,7 +358,7 @@ impl DagTransactionService {
             "PBFT_INPUT_CANDIDATE_ORDER_MISMATCH"
         );
         let query = crate::dag::plan_non_finalized_transaction_query(&by_block);
-        if query.query_hashes.len() as u64 > limits.maximum_transactions {
+        if !budget.permits_hashes(query.query_hashes.len(), limits.maximum_transactions) {
             return unavailable(PbftInputUnavailable::LocalLimit);
         }
         let (lookups, finalized_payloads) = match transaction.pbft_execution_input_lookups(

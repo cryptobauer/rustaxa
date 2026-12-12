@@ -175,6 +175,14 @@ struct ProjectionBranch {
 }
 
 impl ProjectionBranches {
+    pub(super) fn clear(&self) {
+        self.nodes.borrow_mut().clear();
+        self.leaves.borrow_mut().clear();
+        self.hits.set(0);
+        #[cfg(test)]
+        self.leaf_hits.set(0);
+    }
+
     #[cfg(test)]
     fn leaf_hits(&self) -> u64 {
         self.leaf_hits.get()

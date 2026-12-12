@@ -268,3 +268,67 @@ fn prior_account_cursor_preserves_version_selection_and_errors() {
         Err(ConcreteReadError::HistoryUnavailable(second))
     );
 }
+
+#[test]
+fn changed_account_proofs_apply_to_the_new_root_only() {
+    use rustaxa_types::concrete_state::execution::ConcreteExecutionRead;
+
+    let database = TestDb::new();
+    let genesis = ConcreteStateIdentity {
+        period: FinalChainBlockNumber::GENESIS,
+        state_root: empty_trie_root(),
+    };
+    let writer = ConcreteStateWriter::open(&database.path, genesis).unwrap();
+    let mut transition = writer.begin_isolated_transition().unwrap();
+    transition.enable_phase_proof_reuse();
+    let addresses = (1..=255).map(|i| [i; 20]);
+    let delta = ConcreteObserverPhaseDelta {
+        accounts: addresses
+            .map(|address| ConcreteAccountMutation::Upsert {
+                address,
+                record: account(1, 100, None, None, 0),
+            })
+            .collect(),
+        ..Default::default()
+    };
+    transition.apply_phase(delta).unwrap();
+    let address = [1; 20];
+    let hits = transition.phase_branch_hits();
+    assert!(hits > 0);
+    assert_eq!(
+        transition
+            .current_view(false)
+            .unwrap()
+            .account(address)
+            .unwrap(),
+        ConcreteRead::Present(account(1, 100, None, None, 0))
+    );
+    assert!(transition.phase_branch_hits() > hits);
+
+    let updated = account(2, 99, None, None, 0);
+    let identity = transition
+        .apply_phase(ConcreteObserverPhaseDelta {
+            accounts: vec![ConcreteAccountMutation::Upsert {
+                address,
+                record: updated.clone(),
+            }],
+            ..Default::default()
+        })
+        .unwrap()
+        .next_identity();
+    assert_eq!(transition.phase_branch_hits(), 0);
+    assert_eq!(
+        transition
+            .current_view(false)
+            .unwrap()
+            .account(address)
+            .unwrap(),
+        ConcreteRead::Present(updated)
+    );
+    assert!(transition.phase_branch_hits() > 0);
+    transition.remove_prepared_account_version_for_test(address);
+    assert_eq!(
+        transition.current_view(false).unwrap().account(address),
+        Err(ConcreteReadError::HistoryUnavailable(identity))
+    );
+}

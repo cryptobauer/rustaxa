@@ -4,6 +4,21 @@
 use super::super::witness_rlp;
 use super::*;
 
+impl TrieSchema {
+    pub(in crate::concrete_state) fn canonical_leaf(
+        self,
+        compact: &[u8],
+        value: &[u8],
+    ) -> Result<Vec<u8>, ConcreteReadError> {
+        use witness_rlp::Part;
+        let commitment = match self {
+            TrieSchema::Account => physical_account_commitment_rlp(value)?,
+            TrieSchema::Storage => witness_rlp::data(value)?,
+        };
+        witness_rlp::list(&[Part::Data(compact), Part::Data(&commitment)])
+    }
+}
+
 impl<S: PhysicalTrieStore, F: Fn([u8; 32]) -> [u8; 32] + Copy> Context<'_, S, F> {
     pub(super) fn branch<'raw>(
         &self,
@@ -112,12 +127,7 @@ impl<S: PhysicalTrieStore, F: Fn([u8; 32]) -> [u8; 32] + Copy> Context<'_, S, F>
         {
             return Ok((self.copy(&canonical)?, Some(hash)));
         }
-        use witness_rlp::Part;
-        let commitment = match self.schema {
-            TrieSchema::Account => physical_account_commitment_rlp(value)?,
-            TrieSchema::Storage => witness_rlp::data(value)?,
-        };
-        let canonical = witness_rlp::list(&[Part::Data(compact), Part::Data(&commitment)])?;
+        let canonical = self.schema.canonical_leaf(compact, value)?;
         if let Some(hash) = hint {
             if self.hash(&canonical) != hash {
                 return Err(corrupt("physical leaf hash hint does not match its value"));

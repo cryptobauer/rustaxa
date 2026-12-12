@@ -208,6 +208,25 @@ fn compose_state_action(
         TwoTPlusOneVotedBlockType::SoftVotedBlock,
     )?;
 
+    if observe && snapshot.state == PbftManagerRuntimeStateCode::Certify {
+        record(|| {
+            Event::new("pbft", "cert_poll")
+                .number("period", snapshot.period)
+                .number("round", snapshot.round)
+                .number("step", snapshot.step)
+                .number("elapsed_ms", request.round_elapsed_ms)
+                .number("deadline_ms", deadline_ms)
+                .number("lambda_ms", snapshot.current_round_lambda_ms)
+                .number("poll_ms", polling_interval_ms)
+                .number("voted", u64::from(snapshot.has_cert_voted_block))
+                .digest(
+                    "candidate",
+                    current_soft
+                        .as_ref()
+                        .map_or([0; 32], |value| value.block_hash.0),
+                )
+        });
+    }
     let plan = plan_pbft_manager_state_action(PbftManagerStateActionFact {
         state: snapshot.state,
         period: snapshot.period,

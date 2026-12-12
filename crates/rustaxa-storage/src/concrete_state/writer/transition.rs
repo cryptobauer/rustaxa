@@ -42,7 +42,12 @@ impl SealedConcreteTransition {
 }
 
 impl ConcreteTransitionWriter {
-    #[cfg(feature = "production_integration_test")]
+    #[cfg(test)]
+    pub(super) fn phase_branch_hits(&self) -> u64 {
+        self.writer.phase_branches.as_ref().unwrap().hits()
+    }
+
+    #[cfg(any(test, feature = "production_integration_test"))]
     pub(in crate::concrete_state) fn remove_prepared_account_version_for_test(
         &mut self,
         address: [u8; 20],
@@ -108,9 +113,6 @@ impl ConcreteTransitionWriter {
         let prepared =
             self.writer
                 .prepare_observer_phase(self.next_period, self.prepared.as_mut(), delta);
-        if let Some(cache) = &mut self.writer.phase_branches {
-            *cache = ProjectionBranches::default();
-        }
         self.prepared = Some(prepared?);
         self.latest()
     }

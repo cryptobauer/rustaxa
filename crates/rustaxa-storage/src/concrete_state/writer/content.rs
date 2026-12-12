@@ -141,10 +141,7 @@ impl ConcreteStateWriter {
         Ok(())
     }
 
-    /// Reads one exact account row from `prepared`'s next-generation overlay,
-    /// falling back to the authenticated prior generation when this preparation
-    /// did not touch the address. The result is an in-memory execution view; it
-    /// does not assert that the next identity was persisted or published.
+    /// Verifies the account against the unpublished root and selected version.
     pub fn prepared_account(
         &self,
         prepared: &PreparedConcreteState,
@@ -284,17 +281,7 @@ impl ConcreteStateWriter {
         self.account_rows(prepared, None, identity, address, branches)
     }
 
-    pub(super) fn verify_account_rows(
-        &self,
-        prepared: Option<&PreparedConcreteState>,
-        phase_rows: Option<&BTreeMap<RowKey, Vec<u8>>>,
-        identity: ConcreteStateIdentity,
-        address: [u8; 20],
-    ) -> Result<ConcreteRead<ConcreteAccountRecord>, ConcreteReadError> {
-        self.account_rows(prepared, phase_rows, identity, address, None)
-    }
-
-    fn account_rows(
+    pub(super) fn account_rows(
         &self,
         prepared: Option<&PreparedConcreteState>,
         phase_rows: Option<&BTreeMap<RowKey, Vec<u8>>>,
