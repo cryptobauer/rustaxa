@@ -35,7 +35,7 @@ rustaxad --config config.toml --wallet wallet.json --genesis genesis.json
 ```
 
 Wait for `validator_ready` and check the bound addresses. The example writes
-only to stderr. For file output, see [logging settings](logging.md).
+only to stderr. For file output, see [logging settings](LOGGING.md).
 
 ## Check the running node
 

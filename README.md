@@ -15,7 +15,7 @@ target/release/rustaxad --version
 | Watch finalized payments on a local private chain | [Live dashboard demo](simulations/README.md#run-the-live-dashboard) |
 | Start a five-validator network for integration tests | [Compose integration network](simulations/README.md#integrate-with-another-test) |
 | Call the node or subscribe to events | [JSON-RPC and WebSocket](docs/RPC.md) |
-| Observe a running validator | [Logging](docs/logging.md) · [Validator metrics](docs/validator_metrics.md) · [Deployment monitoring](docs/deployment/monitoring.md) |
+| Observe a running validator | [Logging](docs/LOGGING.md) · [Validator metrics](docs/METRICS.md) · [Deployment monitoring](docs/deployment/MONITORING.md) |
 | Check contract and transaction behavior | [EVM compatibility](docs/EVM_COMPATIBILITY.md) |
 | Understand finalization and validator rewards | PBFT paper ([PDF](https://github.com/Taraxa-project/taraxa-node/blob/a0e85fe31eb03573cd92c165a5f81035cec9907e/doc/pbft/pbft.pdf), [LaTeX](https://github.com/Taraxa-project/taraxa-node/blob/a0e85fe31eb03573cd92c165a5f81035cec9907e/doc/pbft/latex/pbft.tex)) · [Reward distribution](docs/REWARDS.md) |
 | Review a crate or submit changes | [Code review guide](docs/CODE_REVIEW.md) · [Repository guidelines](AGENTS.md) |

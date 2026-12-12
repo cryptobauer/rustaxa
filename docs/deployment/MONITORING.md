@@ -1,11 +1,17 @@
 # Rustaxa deployment monitoring
 
-This directory adds two read-only checks to Prometheus and reuses node exporter
-for disk telemetry. The [validator metrics guide](../validator_metrics.md)
-describes the validator's own counters. There is no production deployment for
-this configuration. Replace the example targets and confirm their ownership
-before use. Apply configuration, add services, and enable alert routing under
-the deployment's separate change process.
+Use these examples to compare finalized history, test the client RPC route
+and monitor the validator data volume. Replace placeholder targets and
+confirm ownership before rollout. Use the deployment's change process for
+services and alert routing. See [validator metrics](../METRICS.md) for
+internal progress, voting and request counters.
+
+| Job in the example | Where to collect | What it establishes |
+| --- | --- | --- |
+| `rustaxa` | Validator metrics listener | Local observations and collector freshness |
+| `rustaxa-chain` | A monitor with direct access to the validator and an independent reference | Whether both endpoints agree at the same finalized height |
+| `rustaxa-rpc` | A runner on the client network | Whether the client route returns a valid block number |
+| `rustaxa-volume` | Host node exporter | Capacity and write latency for the selected storage layer |
 
 ## Configure the checks
 
@@ -27,9 +33,10 @@ the deployment's separate change process.
    enabled and the probe follows no redirects.
 4. Run the check with Python 3 and curl 8.4 or later. Start one process per
    configuration. Each `GET /metrics` runs the configured check, so a scrape
-   always describes that attempt. The chain deadline defaults to 12 seconds.
-   The external RPC deadline defaults to 5 seconds. Keep the Prometheus
-   scrape timeout above the probe deadline.
+   always describes that attempt. The chain deadline defaults to 12 seconds
+   and the external RPC deadline to 5 seconds. The example allows 15 and
+   8 seconds respectively for the scrapes. Keep each scrape timeout above
+   the corresponding probe deadline.
 
    ```sh
    python3 docs/deployment/probe.py --port 9821 --config /etc/rustaxa-monitor/chain.json
@@ -47,18 +54,22 @@ the deployment's separate change process.
 5. Copy the relevant jobs and rule file from
    [the Prometheus example](prometheus.example.yml). Keep the existing
    validator scrape and host exporter. Use the additional volume job to
-   select the verified filesystem and disk metrics. Set the same
-   `validator,network` labels if the existing validator job already has a
-   different name and update the commit-latency selector in
-   [the rules](rustaxa.rules.yml). Validate with `promtool check config`
-   before rollout. Start with the configured 30-second evaluation interval.
+   select the verified filesystem and disk metrics. If your validator job has a
+   different name, update the job selector in the
+   [commit latency rule](rustaxa.rules.yml). Use the
+   [verification steps](#verify-before-enabling-alerts) before rollout. Start with the configured 30-second evaluation interval.
 
 ## Find and confirm the data volume
 
-On the validator host, get the running `rustaxad` PID from the service or
-container manager. Read the configured data-directory argument, service
-settings, or startup record. For a container, get the bind source or named
-volume mountpoint from the runtime. A container image directory or its overlay
+Set these shell variables on the validator host before running the checks.
+
+- `pid` is the running `rustaxad` process ID from the service or container manager.
+- `configured_data_dir` is the validator data path from its service settings or configuration.
+- `host_data_dir` is the absolute host path to that same directory. For a
+  container, use the bind source or named volume mountpoint and include any
+  subdirectory below the mount.
+
+A container image directory or its overlay
 root does not identify a persistent data volume.
 
 Resolve the path and symlinks from the validator's working directory in its
@@ -111,11 +122,18 @@ quota-backed metric instead of the shared capacity series.
 
 ## On-call checks
 
-| Check and location | Failure meaning | First operator action |
-| --- | --- | --- |
-| **FinalChain**, scrape from a dedicated monitor with both RPC routes | `rustaxa_monitor_chain_outcome` is one-hot. `agreement` means equal hashes at the shared finalized height. `mismatch` means both endpoints returned distinct, stable hashes on two exact-height reads. `unavailable` covers identity failure, missing data, no common post-genesis block, timeouts and unstable replies. | Check the monitor log for the height, endpoint identities, both hashes and stage. Recheck independently at that exact height. Look at `rustaxa_monitor_chain_lag_blocks` separately. A positive lag with agreement indicates matching history at the comparison height. |
-| **RPC**, scraper starts the probe from a runner in the client network | `rustaxa_monitor_rpc_success == 0` means the route, timeout, HTTP status, JSON-RPC envelope or block-number result failed validation. `up == 0` means Prometheus could not scrape the probe service. `rustaxa_monitor_rpc_duration_seconds` includes connection, TLS and response time. | Check the probe's bounded failure reason. Check DNS, TLS trust, and the proxy route from the same runner. On the validator, compare accept availability, in-flight requests and unfinished replies for the same label pair and time. |
-| **Data volume**, existing host exporter through `rustaxa-volume` | Low capacity means the reserve was crossed or the forecast predicts that it will be crossed. Low inodes means a fixed inode pool is nearly full. Sustained write latency points to the selected shared storage layer. Missing telemetry indicates a scrape, filesystem or mapping problem. | Recheck the mapped mount, available bytes, inodes, write rate and recent compaction or backup activity. Compare device latency with the validator commit p95 and its observation count before assigning a cause. |
+Check `up` first. A value of zero means Prometheus could not scrape the
+target. A successful scrape can still report a failed check.
+
+### Compare finalized history
+
+Exactly one `rustaxa_monitor_chain_outcome` series has value 1 per scrape.
+
+| Outcome | Interpretation and next step |
+| --- | --- |
+| `agreement` | Both hashes match. Check lag separately to see whether the validator has caught up. |
+| `mismatch` | Both hashes stayed different on a second read at the same height. Recheck the logged height, endpoint identities and both hashes independently. |
+| `unavailable` | The comparison could not finish. Check the logged stage and reason for identity errors, missing history, timeouts or unstable replies. Two nodes at genesis have no post-genesis block to compare. |
 
 The chain check uses `eth_chainId`, then `eth_getBlockByNumber("0x0", false)`
 for each endpoint. Rustaxa's `eth_blockNumber` reads the latest **finalized
@@ -127,7 +145,17 @@ The block tags `latest`, `finalized` and `pending` currently resolve to
 the same tip in Rustaxa. The explicit number keeps the comparison fixed
 while heads advance. Ethereum header hashes and PBFT hashes are distinct
 identities. The heights and hashes in the diagnostic log never become
-Prometheus labels. Lag is absent unless identity and both heads were verified.
+Prometheus labels. The lag gauge
+`rustaxa_monitor_chain_lag_blocks` is the reference height minus the
+validator height, floored at zero. It can be present even when a later
+hash lookup fails. Read `rustaxa_monitor_chain_height` for the compared
+height on agreement or mismatch.
+
+### Check the client route
+
+If `rustaxa_monitor_rpc_success == 0`, check the failure reason, DNS, TLS
+trust and proxy route from the client runner. The duration gauge
+`rustaxa_monitor_rpc_duration_seconds` includes connection and response time.
 
 The outside RPC check uses `eth_blockNumber` with a fixed string request ID.
 It requires HTTP 200, JSON-RPC `2.0`, the same ID, a valid nonnegative
@@ -143,6 +171,10 @@ increase(rustaxa_api_requests_total{service="rpc",transport="http",outcome="rpc_
 ```
 
 ### Provisional storage thresholds
+
+For missing samples, recheck the mount, exporter labels and disk mapping.
+For high latency, check recent compaction and backup activity before
+attributing the delay to the validator.
 
 - **Bytes** — The example keeps the larger of 5% of the filesystem or 10 GiB
   free. It also alerts if a 6-hour negative trend projects below that reserve
@@ -166,6 +198,11 @@ increase(rustaxa_api_requests_total{service="rpc",transport="http",outcome="rpc_
   latency sample.
 
 ## Verify before enabling alerts
+
+Run from the repository root with Prometheus and `promtool` installed.
+Replace the example paths with the Prometheus executable and a new
+evidence directory. Also validate the rendered deployment configuration
+after changing targets or labels.
 
 ```sh
 promtool check config docs/deployment/prometheus.example.yml
