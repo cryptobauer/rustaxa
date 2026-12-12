@@ -399,9 +399,14 @@ impl ConcreteStateWriter {
             period: next_period,
             state_root: main_commit.root,
         };
+        // These proofs and the following execution reads select the same new root.
+        let branches = self.phase_branches.as_ref();
+        if let Some(cache) = branches {
+            cache.clear();
+        }
         let mut changed_accounts = Vec::with_capacity(changed_account_addresses.len());
         for address in changed_account_addresses {
-            let account = self.verify_account_rows(base, Some(&rows), next, address)?;
+            let account = self.account_rows(base, Some(&rows), next, address, branches)?;
             changed_accounts.push((address, account));
         }
 
