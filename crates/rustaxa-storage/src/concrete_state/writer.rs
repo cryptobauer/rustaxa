@@ -423,7 +423,12 @@ fn replace_storage_root(
     record: &ConcreteAccountRecord,
     storage_root: Option<[u8; 32]>,
 ) -> Result<ConcreteAccountRecord, ConcreteReadError> {
-    validate_record(record)?;
+    let checked = validate_record(record)?;
+    // Short legacy roots must still expand to 32 bytes when present.
+    if storage_root.is_none() && checked.account.storage_root.is_none() {
+        return Ok(checked);
+    }
+    drop(checked);
     let rlp = Rlp::new(&record.physical_rlp);
     let mut stream = RlpStream::new_list(5);
     stream.append_raw(rlp.at(0).map_err(corrupt)?.as_raw(), 1);
@@ -437,13 +442,16 @@ fn replace_storage_root(
     decode_physical_account(&stream.out())
 }
 
-fn validate_record(record: &ConcreteAccountRecord) -> Result<(), ConcreteReadError> {
-    if decode_physical_account(&record.physical_rlp)? != *record {
+fn validate_record(
+    record: &ConcreteAccountRecord,
+) -> Result<ConcreteAccountRecord, ConcreteReadError> {
+    let checked = decode_physical_account(&record.physical_rlp)?;
+    if checked != *record {
         return Err(corrupt(
             "account fields do not match preserved physical RLP",
         ));
     }
-    Ok(())
+    Ok(checked)
 }
 
 fn validate_storage_value(value: &Option<Vec<u8>>) -> Result<(), ConcreteReadError> {
