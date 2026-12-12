@@ -61,7 +61,7 @@ Check the observable contract, including malformed input, errors and resource
 limits. Use independent vectors for protocol bytes. Examples include
 [Falcon signatures](EVM_COMPATIBILITY.md#falcon-signatures),
 [WebSocket limits](RPC.md#websocket-subscriptions) and
-[storage upgrades](evm_cutover_validation.md#storage-engine-upgrades).
+[storage upgrades](RELEASE_QUALIFICATION.md#storage-engine-upgrades).
 
 ## Earlier decisions
 

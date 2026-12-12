@@ -19,7 +19,7 @@ Use this document for design decisions about the Rustaxa validator and peer disc
 | P8 · Principle · project decision | During a bootnode outage, connected validators continue through existing peers. Restarting nodes can reconnect to reachable known peers. A fresh node needs a reachable peer address from configuration or discovery. | Retaining peer addresses reduces dependence on bootnode availability. An address can become stale. |
 | C2 · Constraint · repository guidelines | Prefer direct composition. When a domain needs a dependency interface, it owns the narrow trait and infrastructure supplies the adapter. Keep domain decisions independent of storage and wire formats. | Storage and encoding can evolve separately from voting and execution logic. Changes across a boundary require checks through the production caller. |
 
-C1 and C2 inherit their scope and details from the [repository guidelines](../AGENTS.md). For persistence changes, the release guide describes how to interrupt publication, reopen the paired stores and finalize the next signed period. [Release qualification](evm_cutover_validation.md)
+C1 and C2 inherit their scope and details from the [repository guidelines](../AGENTS.md). For persistence changes, the release guide describes how to interrupt publication, reopen the paired stores and finalize the next signed period. [Release qualification](RELEASE_QUALIFICATION.md)
 
 ## Implementation evidence
 
@@ -30,7 +30,7 @@ or qualification changes.
 | Rule | Status and evidence |
 | --- | --- |
 | P1 | Activation policy. Check network agreement for each proposed activation. |
-| C1 | Partial. [Execution fixtures and restart checks](evm_cutover_validation.md#local-checks) cover selected cases. Qualify the affected versions for each change. |
+| C1 | Partial. [Execution fixtures and restart checks](RELEASE_QUALIFICATION.md#publication-and-recovery-fixtures) cover selected cases. Qualify the affected versions for each change. |
 | I1 | Partial. [Vote preparation](../crates/rustaxa-consensus/src/pbft/service/vote_signing.rs) reads eligibility from prior state. The minimum safe retention set needs proof for each protocol version. |
 | P2 | Target. [Configuration](../crates/rustaxa-config/src/services.rs) computes the retention window but rejects local Light mode. A 24-hour rejoin remains unverified. |
 | P3 | Evaluation policy. Measure each proposal on its intended workload. |

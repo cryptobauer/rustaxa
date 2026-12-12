@@ -62,5 +62,5 @@ wallet, genesis and both databases together.
 
 The validator can communicate with remote lite nodes. Local Light mode is
 unsupported. Qualify previously pruned stores before switching.
-See [private chain replay](evm_cutover_validation.md#replay-an-older-private-chain)
-and [staged upgrades](evm_cutover_validation.md#upgrade-peers-in-stages).
+See [private chain replay](RELEASE_QUALIFICATION.md#replay-an-older-private-chain)
+and [staged upgrades](RELEASE_QUALIFICATION.md#upgrade-peers-in-stages).

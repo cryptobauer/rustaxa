@@ -1,8 +1,18 @@
-# Qualify execution and recovery changes
+# Validator release qualification
 
-Use this guide for current execution, upgrade and recovery checks. See
-[historical cutover evidence](#historical-cutover-evidence) to reproduce
-the original EVM comparison with archived tools.
+Use this guide to verify compatibility and decide whether a validator release
+can continue on an existing chain. For routine development checks, follow the
+[repository guidelines](../AGENTS.md#changes-and-validation) and
+[build guide](building.md#development-checks).
+
+## Compatibility validation
+
+Identify the supported releases, chain, period range and affected contracts.
+Compare the candidate with the rules in force at each period. Use the
+[execution cases](#select-cases-for-a-changed-execution-path) below to select
+fixtures. For changes to the signer, build, compiler or target, include the
+[VRF release checks](VRF_COMPATIBILITY.md#release-checks). Test upgrades
+with the actual [release binary](#release-qualification).
 
 For continuation tests, start with a qualified pair of existing stores.
 Keep the primary store, concrete state store, and their finalized history together.
@@ -13,7 +23,7 @@ For operator tasks, see [private chain replay](#replay-an-older-private-chain),
 [staged upgrades](#upgrade-peers-in-stages) and
 [downgrades](#downgrade-after-certified-v2-publication).
 
-## Local checks
+### Publication and recovery fixtures
 
 To exercise publication and recovery for ordinary and certified periods, run both commands from the repository root. Each case creates private temporary stores.
 
@@ -26,7 +36,7 @@ Confirm that both filters run tests. Check ordinary and certified execution,
 restart at each interruption, recovery of v1 and v2 intents before the next
 period, and rejection of changed v2 inputs before writes.
 
-## Select cases for a changed execution path
+### Select cases for a changed execution path
 
 | Changed behavior | Observation through the caller |
 | --- | --- |
@@ -36,7 +46,7 @@ period, and rejection of changed v2 inputs before writes.
 | Gas estimation or replay | Check the minimum successful gas and its adjacent failure, or compare the ordered trace and error through the affected public method. |
 | Fork or selector dispatch | Exercise the last supported case and its adjacent cases through normal dispatch. Check the error, gas, subsequent transaction, and durable result. Keep height limits from qualification fixtures out of production selection. |
 
-## Compare execution and RPC results
+### Compare execution and RPC results
 
 Use the [EVM compatibility inventory](EVM_COMPATIBILITY.md#validation-against-ethereum-and-taraxa)
 to select the reference implementation and fixture release.
@@ -63,7 +73,7 @@ to select the reference implementation and fixture release.
    applicable fork. Use retained data for historical and restart tests.
    [Black-box suite](../crates/rustaxa-blackbox/README.md) · [Retained mainnet replay](../crates/rustaxa-execution/src/production_transition/tests/retained_mainnet.rs)
 
-## Replay an older private chain
+### Replay an older private chain
 
 Use the original genesis to replay an older private chain. During sync, the
 validator checks the first delayed pre-Cornus commitment against local
@@ -75,31 +85,6 @@ To resume a pre-Cornus replay, a pruned database must retain the first
 delayed commitment or enough records to verify its latest finalized
 commitment. If both proofs are missing, restore a backup or sync a fresh
 database.
-
-## Upgrade peers in stages
-
-During a rolling upgrade, the validator uses the older DAG repair interval
-for peers that do not advertise period-based repair. A busy chain can take
-longer to finalize transfers until the active validators finish the upgrade.
-Check usable peers and finalized height during the rollout.
-
-## Downgrade after certified v2 publication
-
-1. Stop the validator. Keep a matched backup of both stores, preserve the
-   latest signing history and keep only one signer for the identity.
-2. If a v2 intent is pending, use a compatible v2 release. [Startup](../crates/rustaxa-execution/src/production_owner/startup.rs)
-   recovers pending publication before starting consensus. Check that the
-   intent has cleared, both stores agree on the finalized head and the
-   latest receipt is readable. Stop the validator before switching releases.
-3. Proceed only if the older release has been qualified to reopen this
-   store format and follow the active protocol. Otherwise stay on the
-   compatible release. Never discard an intent or roll back signing history.
-
-There is no signing switch for this procedure. The validator must withhold
-signatures while syncing and resume automatically after safe catch-up when
-eligible. It may already be caught up at startup. Check
-[I2](GRAVITY.md#decision-scenarios) at the signer because a signature can
-exist before broadcast.
 
 ## Release qualification
 
@@ -116,6 +101,31 @@ The first case checks agreement on roots and receipts across shutdown and
 forced termination. The second exercises contract calls and filters.
 For changes to startup or store identity, also run `operator_restart` with
 the qualified seed described in the black-box guide.
+
+### Upgrade peers in stages
+
+During a rolling upgrade, the validator uses the older DAG repair interval
+for peers that do not advertise period-based repair. A busy chain can take
+longer to finalize transfers until the active validators finish the upgrade.
+Check usable peers and finalized height during the rollout.
+
+### Downgrade after certified v2 publication
+
+1. Stop the validator. Keep a matched backup of both stores, preserve the
+   latest signing history and keep only one signer for the identity.
+2. If a v2 intent is pending, use a compatible v2 release. [Startup](../crates/rustaxa-execution/src/production_owner/startup.rs)
+   recovers pending publication before starting consensus. Check that the
+   intent has cleared, both stores agree on the finalized head and the
+   latest receipt is readable. Stop the validator before switching releases.
+3. Proceed only if the older release has been qualified to reopen this
+   store format and follow the active protocol. Otherwise stay on the
+   compatible release. Never discard an intent or roll back signing history.
+
+There is no signing switch for this procedure. The validator must withhold
+signatures while syncing and resume automatically after safe catch-up when
+eligible. It may already be caught up at startup. Check
+[I2](GRAVITY.md#decision-scenarios) at the signer because a signature can
+exist before broadcast.
 
 ### Storage engine upgrades
 
@@ -144,7 +154,15 @@ for replay.
 4. Restart the synced peer with its original store pair. Repeat the receipt
    and trace checks. Verify that both peers agree on the next finalized period.
 
-### Release evidence
+### Protocol activation and catch-up
+
+For a coordinated rule change, stop one validator before activation. Let the
+other validators cross the boundary. Upgrade the offline validator and resume
+from its existing stores. Compare its last pre-activation and first
+post-activation results with the network. Check that it catches up and
+resumes eligible voting under [I2](GRAVITY.md#decision-scenarios).
+
+## Release evidence
 
 Record the revision, commands, results and any divergent inputs.
 Qualify the release binary from the intended source tree with its actual Cargo features, generated inputs, and linked libraries. When packaging changes selection, check an input that distinguishes the old package from the new one.
@@ -156,11 +174,3 @@ For production continuation, compare with the target network. For performance,
 record the workload, baseline, hardware, resource use and finalized rate against
 the release targets. For activation, verify both sides of the boundary and
 record network agreement. Local tests alone cannot qualify these gates.
-
-## Historical cutover evidence
-
-The [archived two-peer procedure](https://github.com/cryptobauer/rustaxa/blob/b8a7bff2ab24532316854bcd2dadb341aec0cb45/doc/evm_research/two_peer_restart.md)
-requires the runner from that revision and its retained evidence directory.
-That revision also contains the Go parity suites, witness capture tools and
-reference fixtures. Use it to reproduce the original cutover. Record any missing reference inputs
-as gaps in qualification.

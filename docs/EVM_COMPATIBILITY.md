@@ -139,7 +139,7 @@ A difference between those results identifies a compatibility gap. Changing
 active Taraxa rules requires network agreement. [Ethereum Execution Specs][eels] ·
 [Fixture releases][fixtures] · [Architecture decisions](GRAVITY.md)
 
-For the comparison procedure, see [execution and RPC checks](evm_cutover_validation.md#compare-execution-and-rpc-results).
+For the comparison procedure, see [execution and RPC checks](RELEASE_QUALIFICATION.md#compare-execution-and-rpc-results).
 The fixture run below used a separate runner. Full conformance and upstream
 Go replay of the differences remain open.
 

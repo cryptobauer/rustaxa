@@ -41,7 +41,7 @@ Select checks by impact. Combine rows when several apply.
 | Public RPC, startup or restart | Build with `just build` and exercise the release validator through its public entry points. |
 | Persistence or recovery | Interrupt publication, reopen matched stores and verify history and the next finalized period. |
 | Performance | Compare the same workload, hardware and topology. Report finalized throughput and resource use where applicable. |
-| Release | Follow the applicable [release qualification](docs/evm_cutover_validation.md) cases. Record revision, commands and results for long runs. |
+| Release | Follow the applicable [release qualification](docs/RELEASE_QUALIFICATION.md) cases. Record revision, commands and results for long runs. |
 
 The [pre-commit hook](docs/building.md#development-checks) runs `just check` on the working tree. Count that run only for the same inputs. Run additional checks the hook does not cover.
 

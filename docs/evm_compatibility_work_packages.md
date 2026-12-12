@@ -46,7 +46,7 @@ unresolved differences, and cases that could not run. Keep Go or C++ replay for
 historical Taraxa behavior. Use EELS and release-node tests for new
 Ethereum-facing semantics. For each package, name an application workflow
 and the fixture families that qualify it. This package can start before a
-protocol decision. [Existing results](EVM_COMPATIBILITY.md#state-fixture-run-on-2026-12-06) · [Release qualification](evm_cutover_validation.md)
+protocol decision. [Existing results](EVM_COMPATIBILITY.md#state-fixture-run-on-2026-12-06) · [Release qualification](RELEASE_QUALIFICATION.md)
 
 ### 2. Wallet, developer, and indexer RPC
 
@@ -177,7 +177,7 @@ the affected package with the following checks.
   periods. Validate the last old period and first new period, then restart and
   sync a validator that missed activation. Check proposal verification and
   publication with the actual wire formats. Gravity C1, I1, P1, and P6 apply.
-  [Release qualification](evm_cutover_validation.md)
+  [Release qualification](RELEASE_QUALIFICATION.md)
 
 Ethereum's revisions are evidence for evaluating earlier designs. It reduced
 storage refunds and removed the destruction refund in EIP-3529, then restricted
