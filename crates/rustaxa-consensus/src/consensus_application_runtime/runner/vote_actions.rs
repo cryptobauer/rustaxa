@@ -242,6 +242,10 @@ impl ConsensusApplicationRuntime {
         Ok((go_finish_state, loop_back_finish_state))
     }
 
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "The soft vote belongs to the current run and cannot outlive its ports."
+    )]
     pub(super) fn run_production_state_action<S, T, E, O>(
         &self,
         action: PbftManagerRuntimeAction,
@@ -250,6 +254,7 @@ impl ConsensusApplicationRuntime {
         timing: ConsensusStateActionRequest,
         services: ConsensusRuntimeServices<'_>,
         ports: &FinalizationPorts<'_, S, T, E, O>,
+        soft_vote: &mut state_votes::VoteExecution,
     ) -> Result<Option<(bool, bool)>>
     where
         S: ConsensusSigningPort,
@@ -278,6 +283,7 @@ impl ConsensusApplicationRuntime {
             signer,
             transport,
             evm,
+            soft_vote,
         )
     }
 }

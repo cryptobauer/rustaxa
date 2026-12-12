@@ -17,8 +17,7 @@ impl ApplicationScopeSource {
         ensure!(
             Arc::ptr_eq(&self.identity, &proof.issuer)
                 && self.schedule == facts.schedule
-                && facts.period.as_u64() == period
-                && request.snapshot().block_rlp() == block_rlp,
+                && proof.matches_candidate(period, block_rlp),
             "PRODUCTION_PROPOSAL_VOTE_BINDING_MISMATCH"
         );
         let expected_generation = match scope {

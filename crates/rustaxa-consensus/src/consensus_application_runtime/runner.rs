@@ -70,6 +70,7 @@ impl ConsensusApplicationRuntime {
             self.recover_owned_pillar_anchor(generation, pbft, final_chain, evm)?;
         }
         process.startup_complete();
+        let mut soft_vote = state_votes::VoteExecution::default();
         let mut announced_pillar = None;
         let mut rejected_certificate = None;
         let mut pillar_vote_retry = certificates::PillarVoteRetry::default();
@@ -157,6 +158,7 @@ impl ConsensusApplicationRuntime {
             };
             let mut session_generation = tick_scope.generation();
             drop(tick_scope);
+            soft_vote.retain_round(snapshot.period, snapshot.round);
             loop {
                 let action_now_ms = {
                     let _callback = self.composition.callback()?;
@@ -335,6 +337,7 @@ impl ConsensusApplicationRuntime {
                                 final_chain,
                             },
                             &ports,
+                            &mut soft_vote,
                         )?
                         else {
                             session.discard()?;

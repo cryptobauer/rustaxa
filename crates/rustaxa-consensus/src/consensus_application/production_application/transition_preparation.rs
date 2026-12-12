@@ -83,6 +83,14 @@ pub struct CheckedProposalExecution {
 }
 
 impl CheckedProposalExecution {
+    pub(crate) fn period(&self) -> u64 {
+        self.execution.request().context().facts().period.as_u64()
+    }
+
+    pub(crate) fn matches_candidate(&self, period: u64, block_rlp: &[u8]) -> bool {
+        self.period() == period && self.execution.request().snapshot().block_rlp() == block_rlp
+    }
+
     pub(crate) fn observe_revalidation(&self, outcome: PreparationOutcome) {
         if let Some(sample) = &self.sample
             && !self.sample_completed.swap(true, Ordering::Relaxed)
