@@ -5,6 +5,10 @@ Keep the primary store, concrete state store, and their finalized history togeth
 Fresh bootstrap, migration from an operator store, and coordinated network activation
 require separate qualification.
 
+For operator tasks, see [private chain replay](#replay-an-older-private-chain),
+[staged upgrades](#upgrade-peers-in-stages) and
+[downgrades](#downgrade-after-certified-v2-publication).
+
 ## Local checks
 
 To exercise publication and recovery for ordinary and certified periods, run the following command from the repository root. Each case creates private temporary stores.
@@ -23,15 +27,110 @@ cargo test --locked -p rustaxa-execution --features production_integration_test 
 | Gas estimation or replay | Check the minimum successful gas and its adjacent failure, or compare the ordered trace and error through the affected public method. |
 | Fork or selector dispatch | Exercise the last supported case and its adjacent cases through normal dispatch. Check the error, gas, subsequent transaction, and durable result. Keep height limits from qualification fixtures out of production selection. |
 
+## Compare execution and RPC results
+
+Use the [EVM compatibility inventory](EVM_COMPATIBILITY.md#validation-against-ethereum-and-taraxa)
+to select the reference implementation and fixture release.
+
+1. Pin a fixture release and fork for each feature. Start with Istanbul for the
+   inherited instruction families, the legacy fixtures for earlier rules, and
+   Berlin through Osaka/BPO2 for later changes. Preserve the fixture ID, fork,
+   inputs, and reference result.
+2. Run applicable state fixtures through Rustaxa's execution entry points with
+   equivalent prestate, bytecode, transaction and block inputs. Compare admission,
+   return data or revert, gas, logs and post-state. Compare raw transaction bytes
+   and encoded receipts or roots only where both protocols specify the same
+   encoding and commitment. Use bytecode tests for VM features, and block or
+   transaction fixtures for rules such as type-2 admission and fee settlement.
+3. Run the same relevant cases against the pinned Taraxa Go VM or C++ release.
+   Record matches, expected Taraxa differences, unexpected Rustaxa differences,
+   and cases that could not run. Preserve divergent inputs. The existing
+   reference tests cover instruction gates, frames, gas and precompiles.
+4. Exercise RPC schemas and errors independently against the [Execution API
+   tests](https://ethereum.github.io/execution-apis/docs/tests/). Use the release validator for deploy, call, estimate,
+   send, receipt, logs, and restart. A working VM fixture cannot establish RPC
+   compatibility. On a reachable mainnet endpoint, capture chain ID, client
+   version, finalized period and hash, then use read-only calls to check the
+   applicable fork. Use retained data for historical and restart tests.
+   [Black-box suite](../crates/rustaxa-blackbox/README.md) · [Retained mainnet replay](../crates/rustaxa-execution/src/production_transition/tests/retained_mainnet.rs)
+
+## Replay an older private chain
+
+Use the original genesis to replay an older private chain. During sync, the
+validator checks the first delayed pre-Cornus commitment against local
+execution and verifies the block's certificate. Later blocks use the rule
+recorded in finalized local history. Fresh chains use the state-root rule
+when proposing blocks.
+
+To resume a pre-Cornus replay, a pruned database must retain the first
+delayed commitment or enough records to verify its latest finalized
+commitment. If both proofs are missing, restore a backup or sync a fresh
+database.
+
+## Upgrade peers in stages
+
+During a rolling upgrade, the validator uses the older DAG repair interval
+for peers that do not advertise period-based repair. A busy chain can take
+longer to finalize transfers until the active validators finish the upgrade.
+Check usable peers and finalized height during the rollout.
+
+## Downgrade after certified v2 publication
+
+Stop the validator and retain a matched backup of both stores. A v1-only binary rejects a pending v2 intent. Use a v2-aware release with signing disabled to recover the intent. Verify that the stores agree on the finalized head, the intent is clear, and the latest receipt is readable. Stop that release before opening the pair with an older binary. Preserve the latest signing state and keep one signer per identity.
+
 ## Release qualification
 
-Follow the [two-peer restart instructions](https://github.com/cryptobauer/rustaxa/blob/b8a7bff2ab24532316854bcd2dadb341aec0cb45/doc/evm_research/two_peer_restart.md).
-Verify the synced receipt before and after restart, historical Debug and
-OpenEthereum RPC results, and finalization of the successor period.
-That revision also holds the Go parity suites, witness capture tools,
-and reference fixtures.
+Build the release validator with `just build`. Follow the
+[black-box setup](../crates/rustaxa-blackbox/README.md#run-the-tests) to set
+`RUSTAXAD` and `RUSTAXA_BLACKBOX_ARTIFACTS`. Run these cases from the repository root.
 
-Qualify the release binary from the intended source tree with its actual Cargo features, generated inputs, and linked libraries. When packaging changes selection, check an input that distinguishes the old package from the new one. Preserve the original stores for replay.
+```sh
+cargo test --locked -p rustaxa-blackbox -- --ignored finalized_roots_survive_restart
+cargo test --locked -p rustaxa-blackbox -- --ignored ethereum_contract_calls_and_filters
+```
+
+The first case checks agreement on roots and receipts across shutdown and
+forced termination. The second exercises contract calls and filters.
+For changes to startup or store identity, also run `operator_restart` with
+the qualified seed described in the black-box guide.
+
+### Storage engine upgrades
+
+Run the [comparator lifetime regression](../crates/rustaxa-storage/src/db/tests/database_options_and_integrity.rs)
+with `cargo test --locked -p rustaxa-storage descriptor_comparator_releases_after_close_and_failed_open`.
+Open a private copy of a matched store pair from the previous release with
+the candidate. Read an old receipt, finalize a new transaction, restart and
+check both receipts. Record both native RocksDB versions. For releases that
+support reopening stores in both directions, also run the
+[mixed-release case](../crates/rustaxa-blackbox/README.md).
+
+### Two-peer sync and historical traces
+
+Use two peers on an isolated test network with separate identities and
+compatible stores. Keep enough validators online to finalize periods.
+Enable `--rpc.debug` on the private test listeners. Keep the original stores
+for replay.
+
+1. Finalize a signed transaction on the source chain while the second peer
+   is behind. Record the transaction hash, block hash and receipt.
+2. Let the second peer sync the period. Compare the block hash and
+   `eth_getTransactionReceipt` result on both peers.
+3. For the same transaction, compare `debug_traceTransaction` and
+   `trace_replayTransaction` with the expected historical results. Use the
+   same trace options on each peer. [Trace parameters](../crates/rustaxa-public-api/src/rpc/diagnostics/trace.rs)
+4. Restart the synced peer with its original store pair. Repeat the receipt
+   and trace checks. Verify that both peers agree on the next finalized period.
+
+The [archived two-peer procedure](https://github.com/cryptobauer/rustaxa/blob/b8a7bff2ab24532316854bcd2dadb341aec0cb45/doc/evm_research/two_peer_restart.md)
+requires the runner from that revision and its retained evidence directory.
+That revision also contains the Go parity suites, witness capture tools and
+reference fixtures. Use it to reproduce the original cutover. Record any missing reference inputs
+as gaps in qualification.
+
+### Release evidence
+
+Record the revision, commands, results and any divergent inputs.
+Qualify the release binary from the intended source tree with its actual Cargo features, generated inputs, and linked libraries. When packaging changes selection, check an input that distinguishes the old package from the new one.
 
 Production-network continuation, performance qualification, and activation remain
 release gates.

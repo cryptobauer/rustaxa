@@ -73,7 +73,7 @@ For shared blockchain and EVM terms such as *account*, *gas*, *nonce*, and *smar
 
 ## Validator operation and peer synchronization
 
-**Lite node.** A validator that can prune history. It must retain the data required to vote under the active protocol. It also retains recent history to help peers catch up. Rustaxa uses `--light` for the configuration option. [Configuration](../crates/rustaxa-config/src/services.rs)
+**Lite node.** A validator that can prune history. It must retain the data required to vote under the active protocol. It also retains recent history to help peers catch up. Rustaxa can communicate with remote lite nodes. The validator rejects local Light mode, including `--light`, `--plugins light` and `is_light_node = true`. [Configuration](../crates/rustaxa-config/src/services.rs)
 
 **Full node (peer recovery).** A node that retains and serves the older finalized periods a returning validator needs beyond the lite-node window.
 
@@ -81,7 +81,7 @@ For shared blockchain and EVM terms such as *account*, *gas*, *nonce*, and *smar
 
 **Snapshot (operator recovery).** A packaged copy of node data that an operator downloads and unpacks before starting the validator.
 
-**Catch-up window.** The interval of recent history that a returning peer can obtain from serving nodes. In an operating target, express the interval as time offline. In configuration, the validator uses a count of periods derived from configured timing. [Retention rule](GRAVITY.md)
+**Catch-up window.** The interval of recent history that a returning peer can obtain from serving nodes. In an operating target, express the interval as time offline. The Light configuration code converts the target to a period count using the configured timing. Actual coverage depends on period production and pruning. [Retention rule](GRAVITY.md)
 
 The exact records required for a vote depend on the active protocol. Identify them from its validation path when changing pruning.
 

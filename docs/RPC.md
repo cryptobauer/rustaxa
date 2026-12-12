@@ -46,6 +46,17 @@ For example, `["0x10",false]` requests the DAG blocks at level 16 with transacti
 
 ## WebSocket subscriptions
 
+The listener accepts frames and messages up to 16 MiB each. It caps both
+compression windows at 14 bits when negotiating `permessage-deflate`.
+For fragmented compressed messages, keep both the combined compressed payload
+and the decoded message within the message limit.
+[Listener](../crates/rustaxa-public-api/src/websocket.rs) ·
+[Negotiation](../crates/rustaxa-public-api/src/websocket/upgrade.rs)
+
+When changing the transport, test the limit and the first byte above it,
+fragmented messages with an intervening ping, compression negotiation,
+slow subscribers and shutdown. [Listener tests](../crates/rustaxa-public-api/src/websocket/tests.rs)
+
 On an open WebSocket connection, send a subscription request such as the following.
 
 ```json

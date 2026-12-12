@@ -137,32 +137,11 @@ Use the Ethereum executable specs and fixtures to measure Ethereum behavior.
 Use the pinned upstream client and Taraxa replay to establish Taraxa behavior.
 A difference between those results identifies a compatibility gap. Changing
 active Taraxa rules requires network agreement. [Ethereum Execution Specs][eels] ·
-[Fixture releases][fixtures] · [Architecture decisions](GRAVITY.md) ·
-[Release qualification](evm_cutover_validation.md)
+[Fixture releases][fixtures] · [Architecture decisions](GRAVITY.md)
 
-1. Pin a fixture release and fork for each feature. Start with Istanbul for the
-   inherited instruction families, the legacy fixtures for earlier rules, and
-   Berlin through Osaka/BPO2 for later changes. Preserve the fixture ID, fork,
-   inputs, and reference result.
-2. Run applicable state fixtures through Rustaxa's execution entry points with
-   equivalent prestate, bytecode, transaction and block inputs. Compare admission,
-   return data or revert, gas, logs and post-state. Compare raw transaction bytes
-   and encoded receipts or roots only where both protocols specify the same
-   encoding and commitment. Use bytecode tests for VM features, and block or
-   transaction fixtures for rules such as type-2 admission and fee settlement.
-3. Run the same relevant cases against the pinned Taraxa Go VM or C++ release.
-   Record matches, expected Taraxa differences, unexpected Rustaxa differences,
-   and cases that could not run. Preserve divergent inputs. The existing
-   reference tests cover instruction gates, frames, gas and precompiles. The
-   state fixture comparison below uses a separate test runner. Full
-   conformance and upstream Go replay of the differences remain open.
-4. Exercise RPC schemas and errors independently against the [Execution API
-   tests][rpc-tests]. Use the release validator for deploy, call, estimate,
-   send, receipt, logs, and restart. A working VM fixture cannot establish RPC
-   compatibility. On a reachable mainnet endpoint, capture chain ID, client
-   version, finalized period and hash, then use read-only calls to check the
-   applicable fork. Use retained data for historical and restart tests.
-   [Black-box suite][blackbox] · [Retained mainnet replay][mainnet-replay]
+For the comparison procedure, see [execution and RPC checks](evm_cutover_validation.md#compare-execution-and-rpc-results).
+The fixture run below used a separate runner. Full conformance and upstream
+Go replay of the differences remain open.
 
 ### State fixture run on 2026-12-06
 
@@ -225,6 +204,23 @@ Ethereum block validation, Engine API, RPC behavior, state commitments, reward
 distribution, or a full fork. The state fixture comparison does not check direct
 return or revert bytes. A probe can expose them through storage or logs.
 
+## Falcon signatures
+
+The Cacti precompile at `0xfa1c` verifies Falcon-512 signatures with an empty
+domain and a raw message. Rustaxa pins `fn-dsa-vrfy` to 0.3.0. In a direct
+comparison, 0.4.0 rejected both `historical-valid` and
+`historical-valid-long-message` from the [public fixtures](../crates/rustaxa-evm/tests/fixtures/falcon/public.json).
+Version 0.3.0 accepted both. Both versions rejected the invalid message
+and invalid signature. [Verifier](../crates/rustaxa-evm/src/falcon.rs) ·
+[Version pin](../crates/rustaxa-evm/Cargo.toml)
+
+Before changing the verifier, check signature acceptance, malformed inputs,
+gas and result bytes under both ABI rules. Replay historical calls against
+the pinned Go implementation. A change to accepted signatures requires a
+consensus decision. [Reference tests](../crates/rustaxa-evm/tests/falcon-reference.rs) ·
+[Corrected ABI tests](../crates/rustaxa-evm/tests/corrected_rules/falcon.rs) ·
+[Go precompiles][go-precompiles]
+
 ## Slashing proof signatures
 
 When verifying slashing proofs, Rust follows the pinned default Go recovery backend. In this path, bit `0x04` in the recovery byte marks compressed-key metadata. Bytes 0 through 7 select recovery coordinates after clearing that bit. Bytes 8 and above are invalid. Valid high-S aliases recover by normalizing the local signature and toggling parity. The signed bytes remain the input to the transaction hash.
@@ -285,7 +281,6 @@ Existing Magnolia checks and proof ordering still apply. For replay, use the has
 [greeter]: ../crates/rustaxa-blackbox/tests/fixtures/Greeter.sol
 [eels]: https://github.com/ethereum/execution-specs
 [fixtures]: https://github.com/ethereum/execution-specs/releases
-[rpc-tests]: https://ethereum.github.io/execution-apis/docs/tests/
 [deposit]: ../crates/rustaxa-evm/src/frame.rs
 [frame]: ../crates/rustaxa-evm/src/driver/call_frame.rs
 [go-gas]: https://github.com/Taraxa-project/taraxa-evm/blob/6c7e5338b22d5e596cc2365a88d1f94840e1ee1b/core/vm/gas_table.go

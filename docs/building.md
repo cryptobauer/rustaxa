@@ -2,6 +2,10 @@
 
 Run these commands from the repository root.
 
+- [Build the executables](#release-executables) · [Development checks](#development-checks) · [Python checks](#python-checks)
+- [Dashboard browser tests](#dashboard-browser-tests) · [Dependency audit](#dependency-audit)
+- [Packet pipeline benchmark](#socket-free-packet-pipeline-benchmark) · [Slow-peer benchmark](#authenticated-slow-peer-benchmark)
+
 ## Ubuntu 24.04
 
 Install the native build tools for RocksDB, bindgen, and GMP. Install rustup before running Cargo. The repository toolchain file selects Rust 1.100.0 with rustfmt and Clippy.
@@ -59,6 +63,54 @@ cargo test --locked -p rustaxa-vdf --test vrf-draft03
 ```
 
 Use the [Validator black-box tests](../crates/rustaxa-blackbox/README.md) for public node behavior and the [release qualification guide](evm_cutover_validation.md) for execution and restart changes. Branch and commit conventions are in the [repository guidelines](../AGENTS.md).
+
+## Python checks
+
+Use Python 3.12 to install the check tools and script dependencies in a
+virtual environment. Activate that environment when running `just check`
+or committing with the repository's pre-commit hook.
+
+```sh
+python3.12 -m venv ~/.venvs/rustaxa-checks
+. ~/.venvs/rustaxa-checks/bin/activate
+python3 -m pip install -r dev-requirements.txt
+just check-python
+```
+
+Enable the repository hooks with `git config core.hooksPath .githooks` if the
+checkout has no hook path configured.
+
+Ruff checks imports, common bugs, and formatting. Mypy requires annotations
+on function parameters and return values. Both tools check the extensionless
+Python commands as well as the `.py` files. Run `python3 -m ruff format .`
+to apply the formatter.
+
+## Dashboard browser tests
+
+Use Node.js 20 or later and a host with the Chromium system dependencies.
+From the repository root, install Playwright in your user cache and run the
+tests. They use local fixtures.
+
+```sh
+dashboard_deps="${XDG_CACHE_HOME:-$HOME/.cache}/rustaxa/dashboard-tests"
+mkdir -p "$dashboard_deps"
+npm install --prefix "$dashboard_deps" playwright@1.65.2
+"$dashboard_deps/node_modules/.bin/playwright" install --only-shell chromium
+NODE_PATH="$dashboard_deps/node_modules" node tests/dashboard/freshness.cjs
+NODE_PATH="$dashboard_deps/node_modules" node tests/dashboard/drilldowns.cjs
+NODE_PATH="$dashboard_deps/node_modules" node tests/dashboard/packet-activity.cjs
+```
+
+## Dependency audit
+
+Install Cargo Deny 0.22.2, then run the report from the repository root.
+
+```sh
+cargo install cargo-deny --locked --version 0.22.2
+just audit-dependencies
+```
+
+The report checks the locked dependency graph for RustSec advisories and approved sources. It returns Cargo Deny's exit status. To save the JSON report, run `just audit-dependencies 2> dependency-audit.jsonl`. Review the report separately from `just check`.
 
 ## Socket-free packet pipeline benchmark
 
@@ -207,51 +259,3 @@ acknowledgment, ready-barrier job count and charged bytes. Keep the full
 offer series and the overlap subset when comparing p99. Use the reported
 per-response charge to determine whether concurrent requests exceed the
 byte limit.
-
-## Python checks
-
-Use Python 3.12 to install the check tools and script dependencies in a
-virtual environment. Activate that environment when running `just check`
-or committing with the repository's pre-commit hook.
-
-```sh
-python3.12 -m venv ~/.venvs/rustaxa-checks
-. ~/.venvs/rustaxa-checks/bin/activate
-python3 -m pip install -r dev-requirements.txt
-just check-python
-```
-
-Enable the repository hooks with `git config core.hooksPath .githooks` if the
-checkout has no hook path configured.
-
-Ruff checks imports, common bugs, and formatting. Mypy requires annotations
-on function parameters and return values. Both tools check the extensionless
-Python commands as well as the `.py` files. Run `python3 -m ruff format .`
-to apply the formatter.
-
-## Dashboard browser tests
-
-Use Node.js 20 or later and a host with the Chromium system dependencies.
-From the repository root, install Playwright in your user cache and run the
-tests. They use local fixtures.
-
-```sh
-dashboard_deps="${XDG_CACHE_HOME:-$HOME/.cache}/rustaxa/dashboard-tests"
-mkdir -p "$dashboard_deps"
-npm install --prefix "$dashboard_deps" playwright@1.65.2
-"$dashboard_deps/node_modules/.bin/playwright" install --only-shell chromium
-NODE_PATH="$dashboard_deps/node_modules" node tests/dashboard/freshness.cjs
-NODE_PATH="$dashboard_deps/node_modules" node tests/dashboard/drilldowns.cjs
-NODE_PATH="$dashboard_deps/node_modules" node tests/dashboard/packet-activity.cjs
-```
-
-## Dependency audit
-
-Install Cargo Deny 0.22.2, then run the report from the repository root.
-
-```sh
-cargo install cargo-deny --locked --version 0.22.2
-just audit-dependencies
-```
-
-The report checks the locked dependency graph for RustSec advisories and approved sources. It returns Cargo Deny's exit status. To save the JSON report, run `just audit-dependencies 2> dependency-audit.jsonl`. Review the report separately from `just check`.

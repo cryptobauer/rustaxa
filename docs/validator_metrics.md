@@ -121,25 +121,14 @@ Labels are `service,transport`. Request families use `rpc,http`, `rpc,websocket`
 
 Compare the in-flight gauge with `rate(rustaxa_api_requests_total[5m])` and `rate(rustaxa_api_requests_unfinished_total[5m])`. Rising in-flight requests with flat completion counts point to work waiting for completion. Unfinished requests show failures after a request began. Check listener accept metrics separately to identify socket accept failures.
 
-From the RPC client's network, run a time-bounded read-only probe against its RPC endpoint while a separate process scrapes the metrics endpoint. Replace the example host and port with the configured RPC listener.
-
-```sh
-curl --connect-timeout 2 --max-time 5 --fail-with-body --silent --show-error \
-  -H 'Content-Type: application/json' \
-  --data '{"jsonrpc":"2.0","method":"eth_blockNumber","params":[],"id":1}' \
-  http://validator.example:7777/
-```
-
-Check for a JSON-RPC `result` that contains the block number. A successful reply increments `rustaxa_api_requests_total{service="rpc",transport="http",outcome="success"}`. A client timeout alone does not establish whether the server started or finished the request. Use the separate scrape to check.
+A client timeout alone cannot tell you whether the server started or
+finished a request. Compare the external RPC check with the request counters
+for the same validator and time interval.
 
 ## Deployment monitoring
 
-Use the [deployment monitoring configuration and runbook](deployment/monitoring.md)
-to compare finalized Ethereum hashes with an independent reference, probe the
-public RPC path from a client network, and match the data directory to its
-host filesystem and block device. The Prometheus rules use a common
-`validator,network` label pair to correlate these checks with validator
-request and commit metrics.
+Use the [monitoring runbook](deployment/monitoring.md) to configure the
+chain and RPC probes, identify the data volume and interpret alerts.
 
 ## Performance signals
 
