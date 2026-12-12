@@ -74,7 +74,7 @@ RUSTDOCFLAGS="-D warnings" cargo doc --locked --workspace --all-features --no-de
 cargo test --locked -p rustaxa-execution --all-features --doc
 ```
 
-For wallet, proof, or VRF changes, run the [draft-03 reference vectors](vrf_compatibility.md). Toolchain or target changes also require checking that the release signer clears SHA-512 working registers on x86-64 Linux.
+For wallet, proof, or VRF changes, run the [draft-03 reference vectors](VRF_COMPATIBILITY.md). Toolchain or target changes also require checking that the release signer clears SHA-512 working registers on x86-64 Linux.
 
 ```sh
 cargo test --locked -p rustaxa-vdf --test vrf-draft03

@@ -51,7 +51,7 @@ For shared blockchain and EVM terms such as *account*, *gas*, *nonce*, and *smar
 
 ### Cryptography and staking
 
-**Verifiable random function (VRF).** A key holder computes an output and proof for a particular input. Others use the public key to verify the result. Taraxa uses VRF proofs in both PBFT voting and DAG proposal selection. Rustaxa follows the draft-03 encoding and verification behavior used on the chain. [VRF compatibility](vrf_compatibility.md)
+**Verifiable random function (VRF).** A key holder computes an output and proof for a particular input. Others use the public key to verify the result. Taraxa uses VRF proofs in both PBFT voting and DAG proposal selection. Rustaxa follows the draft-03 encoding and verification behavior used on the chain. [VRF compatibility](VRF_COMPATIBILITY.md)
 
 **Verifiable delay function (VDF).** A computation that requires sequential work and yields a proof that others can check. A Taraxa DAG proposal carries a delay proof. The validator checks the proof and the required difficulty using the sortition parameters for the proposal. [DAG proof verification](../crates/rustaxa-consensus/src/dag/sortition_proof.rs) · [Taraxa DAG sortition implementation](https://github.com/Taraxa-project/taraxa-node/blob/a0e85fe31eb03573cd92c165a5f81035cec9907e/libraries/vdf/src/sortition.cpp)
 
