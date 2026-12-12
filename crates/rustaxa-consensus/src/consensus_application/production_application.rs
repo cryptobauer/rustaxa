@@ -3,10 +3,9 @@
 pub(crate) mod integration_fixture;
 #[cfg(feature = "packet_pipeline_bench")]
 use super::benchmark_tx::{TxStage, finish_stage, start_stage};
-pub(crate) use super::transaction_ingress::TransactionPacketAccounts;
 use super::*;
 mod account_state;
-pub(crate) use account_state::bounded_account_integer;
+pub(crate) use account_state::{TransactionPacketAccounts, bounded_account_integer};
 mod certified_publication;
 mod dag_gas;
 pub use dag_gas::{DagGasState, DashboardReplayInput};

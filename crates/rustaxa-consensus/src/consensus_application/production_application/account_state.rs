@@ -1,6 +1,8 @@
 //! Reads finalized identities and transaction admission accounts.
 
 use super::*;
+use rustaxa_types::concrete_state::ConcreteAccountRecord;
+use rustaxa_types::validator_signals::network::transaction_batch;
 
 impl ApplicationScopeSource {
     pub(crate) fn with_finalized_state_in_mutation<R>(
@@ -52,10 +54,17 @@ impl ApplicationScopeSource {
         &self,
         expected_period: FinalChainBlockNumber,
         addresses: &[[u8; 20]],
-    ) -> Result<Vec<Option<rustaxa_types::concrete_state::ConcreteAccountRecord>>> {
-        let records = self.read_account_state(expected_period, |operation, expected| {
-            self.concrete_state.accounts(operation, expected, addresses)
-        })?;
+    ) -> Result<Vec<Option<ConcreteAccountRecord>>> {
+        let operation = self.mutation()?;
+        let expected = self.account_identity(expected_period)?;
+        #[cfg(feature = "packet_pipeline_bench")]
+        let start = start_stage();
+        let records = self
+            .concrete_state
+            .accounts(&operation, expected, addresses);
+        #[cfg(feature = "packet_pipeline_bench")]
+        finish_stage(TxStage::AccountConcrete, start);
+        let records = records?;
         ensure!(
             records.len() == addresses.len(),
             "PRODUCTION_ACCOUNT_READ_COUNT_MISMATCH"
@@ -63,24 +72,10 @@ impl ApplicationScopeSource {
         Ok(records)
     }
 
-    pub(crate) fn packet_account_record(
+    fn account_identity(
         &self,
         expected_period: FinalChainBlockNumber,
-        address: [u8; 20],
-        proofs: &mut ApplicationAccountProofs,
-    ) -> Result<Option<rustaxa_types::concrete_state::ConcreteAccountRecord>> {
-        self.read_account_state(expected_period, |operation, expected| {
-            self.concrete_state
-                .account_with_proofs(operation, expected, address, proofs)
-        })
-    }
-
-    fn read_account_state<R>(
-        &self,
-        expected_period: FinalChainBlockNumber,
-        read: impl FnOnce(&ApplicationMutationScope<'_>, ConcreteStateIdentity) -> Result<R>,
-    ) -> Result<R> {
-        let operation = self.mutation()?;
+    ) -> Result<ConcreteStateIdentity> {
         #[cfg(feature = "packet_pipeline_bench")]
         let start = start_stage();
         let expected = read_committed_identity(&self.storage);
@@ -91,12 +86,7 @@ impl ApplicationScopeSource {
             expected.period == expected_period,
             "PRODUCTION_ACCOUNT_HEAD_MISMATCH"
         );
-        #[cfg(feature = "packet_pipeline_bench")]
-        let start = start_stage();
-        let records = read(&operation, expected);
-        #[cfg(feature = "packet_pipeline_bench")]
-        finish_stage(TxStage::AccountConcrete, start);
-        records
+        Ok(expected)
     }
 }
 
@@ -106,4 +96,77 @@ pub(crate) fn bounded_account_integer(bytes: &[u8]) -> Result<U256> {
         "PRODUCTION_ACCOUNT_ADMISSION_WIDTH_UNAVAILABLE"
     );
     Ok(U256::from_big_endian(bytes))
+}
+
+pub(crate) struct TransactionPacketAccounts<'a> {
+    source: &'a ApplicationScopeSource,
+    operation: ApplicationMutationScope<'a>,
+    last: Option<PacketAccount>,
+    proofs: ApplicationAccountProofs,
+}
+
+struct PacketAccount {
+    identity: ConcreteStateIdentity,
+    sender: [u8; 20],
+    record: Option<ConcreteAccountRecord>,
+}
+
+impl<'a> TransactionPacketAccounts<'a> {
+    pub(in crate::consensus_application) fn new(
+        source: &'a ApplicationScopeSource,
+    ) -> Result<Self> {
+        Ok(Self {
+            source,
+            operation: source.mutation()?,
+            last: None,
+            proofs: ApplicationAccountProofs::default(),
+        })
+    }
+
+    pub(in crate::consensus_application) fn belongs_to(
+        &self,
+        source: &ApplicationScopeSource,
+    ) -> bool {
+        std::ptr::eq(self.source, source)
+    }
+
+    pub(in crate::consensus_application) fn account(
+        &mut self,
+        block: FinalChainBlockNumber,
+        sender: [u8; 20],
+    ) -> Result<Option<&ConcreteAccountRecord>> {
+        // The packet holds the mutation scope through effect queuing. Publication
+        // cannot change the committed root between senders in this scope.
+        if !self
+            .last
+            .as_ref()
+            .is_some_and(|account| account.identity.period == block && account.sender == sender)
+        {
+            transaction_batch::state_lookup();
+            let identity = match &self.last {
+                Some(last) if last.identity.period == block => last.identity,
+                _ => self.source.account_identity(block)?,
+            };
+            #[cfg(feature = "packet_pipeline_bench")]
+            let start = start_stage();
+            let record = self.source.concrete_state.account_with_proofs(
+                &self.operation,
+                identity,
+                sender,
+                &mut self.proofs,
+            );
+            #[cfg(feature = "packet_pipeline_bench")]
+            finish_stage(TxStage::AccountConcrete, start);
+            let record = record?;
+            self.last = Some(PacketAccount {
+                identity,
+                sender,
+                record,
+            });
+        }
+        Ok(self
+            .last
+            .as_ref()
+            .and_then(|account| account.record.as_ref()))
+    }
 }

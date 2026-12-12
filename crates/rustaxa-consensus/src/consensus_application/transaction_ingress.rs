@@ -6,10 +6,8 @@ use std::borrow::Cow;
 use super::benchmark_tx::{TxStage, finish_stage, start_stage};
 use super::*;
 use crate::dag_transaction_service::PublicTransactionRules;
-use production_application::ApplicationScopeSource;
-use rustaxa_storage::application_control::{ApplicationAccountProofs, ApplicationMutationScope};
+use production_application::TransactionPacketAccounts;
 use rustaxa_types::FinalChainBlockNumber;
-use rustaxa_types::concrete_state::ConcreteAccountRecord;
 use rustaxa_types::validator_signals::{
     Event,
     network::{PeerTransactionOutcome as MemberOutcome, transaction_batch},
@@ -54,60 +52,6 @@ impl TransactionAdmissionPolicy {
             last_block_number: rules.last_block_number,
             cornus_active: rules.cornus_active,
         }
-    }
-}
-
-pub(crate) struct TransactionPacketAccounts<'a> {
-    source: &'a ApplicationScopeSource,
-    _operation: ApplicationMutationScope<'a>,
-    last: Option<PacketAccount>,
-    proofs: ApplicationAccountProofs,
-}
-
-struct PacketAccount {
-    block: FinalChainBlockNumber,
-    sender: [u8; 20],
-    record: Option<ConcreteAccountRecord>,
-}
-
-impl<'a> TransactionPacketAccounts<'a> {
-    pub(in crate::consensus_application) fn new(
-        source: &'a ApplicationScopeSource,
-    ) -> Result<Self> {
-        Ok(Self {
-            source,
-            _operation: source.mutation()?,
-            last: None,
-            proofs: ApplicationAccountProofs::default(),
-        })
-    }
-
-    fn account(
-        &mut self,
-        block: FinalChainBlockNumber,
-        sender: [u8; 20],
-    ) -> Result<Option<&ConcreteAccountRecord>> {
-        // The packet owns the mutation scope until its effects are queued.
-        // Paired publication cannot replace this account's proof during that scope.
-        if !self
-            .last
-            .as_ref()
-            .is_some_and(|account| account.block == block && account.sender == sender)
-        {
-            transaction_batch::state_lookup();
-            let record = self
-                .source
-                .packet_account_record(block, sender, &mut self.proofs)?;
-            self.last = Some(PacketAccount {
-                block,
-                sender,
-                record,
-            });
-        }
-        Ok(self
-            .last
-            .as_ref()
-            .and_then(|account| account.record.as_ref()))
     }
 }
 
@@ -279,7 +223,7 @@ impl ConsensusIngressService {
             #[cfg(feature = "packet_pipeline_bench")]
             let start = start_stage();
             let account = match accounts {
-                Some(accounts) if std::ptr::eq(accounts.source, source.as_ref()) => accounts
+                Some(accounts) if accounts.belongs_to(source) => accounts
                     .account(observed_block, sender)
                     .map(|record| record.map(Cow::Borrowed)),
                 _ => source

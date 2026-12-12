@@ -64,6 +64,10 @@ fn packet_account_reads_follow_certified_publication() -> Result<()> {
         0,
     )?;
     let first_packet = packet(&first, &second);
+    #[cfg(feature = "packet_pipeline_bench")]
+    use rustaxa_consensus::consensus_application::benchmark_tx;
+    #[cfg(feature = "packet_pipeline_bench")]
+    benchmark_tx::enable(|| None, None);
 
     let report = std::thread::scope(|scope| -> Result<_> {
         let (prepared_identity, wait_until_prepared) = sync_channel(0);
@@ -116,6 +120,14 @@ fn packet_account_reads_follow_certified_publication() -> Result<()> {
             },
         )?;
         assert_eq!(members, 2);
+        #[cfg(feature = "packet_pipeline_bench")]
+        {
+            let costs = benchmark_tx::report().to_json();
+            assert_eq!(costs["account_primary"]["calls"], 1);
+            assert_eq!(costs["account_concrete"]["calls"], 2);
+            assert_eq!(costs["current_head"]["calls"], 2);
+            assert_eq!(costs["durable_location"]["calls"], 2);
+        }
         let committed = wait_until_published.recv_timeout(Duration::from_secs(5))??;
         assert_eq!(committed, expected);
         Ok(report)
