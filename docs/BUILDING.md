@@ -175,7 +175,11 @@ cp -a "$root/seed" "$root/contract"
 run_stage contract contract
 ```
 
-The transfer fixture uses one sender and 16 recipients. Set
+The transfer fixture defaults to one sender and 16 recipients. For a
+multi-sender run, set `RUSTAXA_STAGE_SENDERS` from 1 to 128 before creating
+a new seed. Keep it set for the proposal runs. Use at least one transfer
+per sender. Transfers rotate through funded senders with consecutive nonces.
+Use the default seed for the contract case. Set
 `RUSTAXA_STAGE_RECEIVERS` to a value from 1 to 128 to vary address reuse.
 The signed candidate uses a retained DAG block and skips DAG admission.
 The first check follows a store scan. The scheduler samples use warm

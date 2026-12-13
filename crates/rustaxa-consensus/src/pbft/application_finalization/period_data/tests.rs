@@ -120,6 +120,13 @@ fn period_data_publication_reuses_only_exact_signed_bytes_at_the_same_position()
             &[],
             transactions.iter().copied(),
         );
+        use crate::transaction::service::{
+            finalized_status_facts_for_publication, finalized_status_facts_from_period_data,
+        };
+        assert_eq!(
+            finalized_status_facts_for_publication(&period_data, Some(request.snapshot()))?,
+            finalized_status_facts_from_period_data(&period_data)?
+        );
         let [scalar, publication] = decode_both(&period_data, &request, &[]);
         let publication = publication?;
         assert_eq!(publication, scalar?);
@@ -197,5 +204,30 @@ fn period_data_publication_keeps_first_error_and_system_transaction_decoding() -
     assert_eq!(system_inputs[0].sender, SYSTEM_ACCOUNT);
     assert!(system_inputs[0].is_system);
     assert_eq!(system_inputs[0].rlp, system);
+    Ok(())
+}
+
+#[test]
+fn publication_keeps_finalized_status_decode_error_after_a_match() -> Result<()> {
+    use crate::transaction::service::{
+        finalized_status_facts_for_publication, finalized_status_facts_from_period_data,
+    };
+    let first = signed_transaction(1)?;
+    let second = signed_transaction(2)?;
+    let request = request(&[&first, &second])?;
+    let data = encode_period_data(
+        request.snapshot().block_rlp(),
+        &[],
+        &[],
+        [first.as_slice(), &[0xc0]].into_iter(),
+    );
+    let scalar = finalized_status_facts_from_period_data(&data).unwrap_err();
+    let checked =
+        finalized_status_facts_for_publication(&data, Some(request.snapshot())).unwrap_err();
+    assert_eq!(
+        checked.to_string(),
+        "TM_FINALIZED_STATUS_TRANSACTION_DECODE_1"
+    );
+    assert_eq!(format!("{checked:#}"), format!("{scalar:#}"));
     Ok(())
 }

@@ -57,6 +57,36 @@ impl<D: DbReader> PeriodRepository<D> {
             .map(|value| value.as_ref().to_vec())
             .unwrap_or_default())
     }
+
+    /// Copies one encoded receipt from a period list. Missing rows and positions
+    /// return no receipt so callers can check the legacy hash index.
+    pub fn receipt_at(&self, period: u64, position: u32) -> Result<Option<Vec<u8>>> {
+        let Some(row) = self
+            .db
+            .get(Column::FinalChainReceiptByPeriod, &period.to_le_bytes())?
+        else {
+            return Ok(None);
+        };
+        let bytes = row.as_ref();
+        if bytes.is_empty() {
+            return Ok(None);
+        }
+        let list = rlp::Rlp::new(bytes);
+        let index = position as usize;
+        if list.is_list()
+            && list
+                .payload_info()
+                .is_ok_and(|info| info.total() == bytes.len())
+        {
+            // The counted iterator stops at the first malformed or missing item.
+            return Ok(list.at(index).ok().map(|item| item.as_raw().to_vec()));
+        }
+        // Preserve the counted decoder's errors for invalid framing and trailing bytes.
+        if index >= list.item_count()? {
+            return Ok(None);
+        }
+        Ok(Some(list.at(index)?.as_raw().to_vec()))
+    }
 }
 
 impl<D: DbReader + DbWriter> PeriodRepository<D> {
@@ -165,6 +195,42 @@ mod tests {
 
         let result = repo.receipt(period).unwrap();
         assert_eq!(result, expected);
+    }
+
+    #[test]
+    fn receipt_position_matches_counted_list_and_preserves_missing_rows() {
+        let db = Arc::new(MemoryStore::default());
+        let repo = PeriodRepository::new(db.clone());
+        assert_eq!(repo.receipt_at(1, 0).unwrap(), None);
+        for bytes in [
+            &[][..],
+            &[0xc0],
+            &[0xc3, 0xc0, 0xc1, 0x01],
+            &[0xc2, 0x01, 0x82],
+            &[0xc3, 0x01],
+            &[0xc1, 0x01, 0x02],
+            &[0xf8],
+            &[0x80],
+        ] {
+            db.seed(
+                Column::FinalChainReceiptByPeriod,
+                &1_u64.to_le_bytes(),
+                bytes,
+            );
+            for index in [0, 1, 2, u32::MAX] {
+                let expected = (|| -> Result<Option<Vec<u8>>> {
+                    let list = rlp::Rlp::new(bytes);
+                    if bytes.is_empty() || index as usize >= list.item_count()? {
+                        return Ok(None);
+                    }
+                    Ok(Some(list.at(index as usize)?.as_raw().to_vec()))
+                })();
+                assert_eq!(
+                    repo.receipt_at(1, index).map_err(|error| error.to_string()),
+                    expected.map_err(|error| error.to_string())
+                );
+            }
+        }
     }
 
     #[test]

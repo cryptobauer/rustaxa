@@ -79,7 +79,7 @@ impl PeriodState for ProductionState<'_> {
         let prior = self.builder.current_view()?;
         Ok(match &self.overlay {
             Some(overlay) => ProductionView::Overlay(overlay.view(prior, self.logical_identity)),
-            None => ProductionView::Concrete(prior),
+            None => ProductionView::Concrete(prior, Default::default()),
         })
     }
     fn apply_phase(&mut self, delta: ConcreteObserverPhaseDelta) -> Result<()> {

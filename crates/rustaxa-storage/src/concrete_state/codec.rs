@@ -1,7 +1,7 @@
 //! Physical account, descriptor, and key codecs used by concrete-state reads.
 
 use num_bigint::BigUint;
-use rlp::{Rlp, RlpStream};
+use rlp::Rlp;
 use rustaxa_types::concrete_state::{
     ConcreteAccount, ConcreteAccountBalance, ConcreteAccountRecord, ConcreteReadError,
     ConcreteStateIdentity, ConcreteStorageKey,
@@ -44,13 +44,13 @@ pub(super) fn account_commitment_rlp(
             "decoded account fields do not match preserved physical RLP",
         ));
     }
-    Ok(physical.commitment_rlp())
+    physical.commitment_rlp()
 }
 
 pub(super) fn physical_account_commitment_rlp(bytes: &[u8]) -> Result<Vec<u8>, ConcreteReadError> {
     let physical = PhysicalAccount::decode(bytes)?;
     FinalChainNonce::validate_bytes(physical.nonce).map_err(corrupt)?;
-    Ok(physical.commitment_rlp())
+    physical.commitment_rlp()
 }
 
 struct PhysicalAccount<'a> {
@@ -106,21 +106,25 @@ impl<'a> PhysicalAccount<'a> {
         })
     }
 
-    fn commitment_rlp(&self) -> Vec<u8> {
-        let mut stream = RlpStream::new_list(4);
-        stream.append(&self.nonce);
-        stream.append(&self.balance);
-        if self.storage_root.is_empty() {
-            stream.append(&empty_trie_root().as_slice());
-        } else {
-            stream.append(&self.storage_root);
-        }
-        if self.code_hash.is_empty() {
-            stream.append(&empty_code_hash().as_slice());
-        } else {
-            stream.append(&self.code_hash);
-        }
-        stream.out().to_vec()
+    fn commitment_rlp(&self) -> Result<Vec<u8>, ConcreteReadError> {
+        use super::witness_rlp::{Part::Data, list};
+
+        let root = empty_trie_root();
+        let hash = empty_code_hash();
+        list(&[
+            Data(self.nonce),
+            Data(self.balance),
+            Data(if self.storage_root.is_empty() {
+                &root
+            } else {
+                self.storage_root
+            }),
+            Data(if self.code_hash.is_empty() {
+                &hash
+            } else {
+                self.code_hash
+            }),
+        ])
     }
 }
 
@@ -245,6 +249,37 @@ pub(crate) fn corrupt(error: impl std::fmt::Display) -> ConcreteReadError {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rlp::RlpStream;
+
+    #[test]
+    fn account_commitment_matches_stream_at_length_boundaries() {
+        for size in [0, 1, 2, 48, 49, 50, 51, 52, 55, 56, 255, 256] {
+            let balance = vec![0_u8; size];
+            for width in [0, 1, 32] {
+                let hash = &[0x80_u8; 32][..width];
+                let mut physical = RlpStream::new_list(5);
+                physical
+                    .append(&127_u8)
+                    .append(&balance)
+                    .append(&hash)
+                    .append(&hash)
+                    .append(&0_u8);
+                let mut expected = RlpStream::new_list(4);
+                expected.append(&127_u8).append(&balance);
+                if hash.is_empty() {
+                    expected.append(&empty_trie_root().as_slice());
+                    expected.append(&empty_code_hash().as_slice());
+                } else {
+                    expected.append(&hash).append(&hash);
+                }
+                let bytes = physical.out();
+                let record = decode_physical_account(&bytes).unwrap();
+                let expected = expected.out().to_vec();
+                assert_eq!(physical_account_commitment_rlp(&bytes).unwrap(), expected);
+                assert_eq!(account_commitment_rlp(&record).unwrap(), expected);
+            }
+        }
+    }
 
     #[test]
     fn borrowed_account_commitment_preserves_raw_fields() {

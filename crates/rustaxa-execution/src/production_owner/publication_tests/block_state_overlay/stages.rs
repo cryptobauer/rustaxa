@@ -17,12 +17,38 @@ fn measure<T>(stage: &str, count: u64, run: impl FnOnce() -> Result<T>) -> Resul
     Ok(output)
 }
 
+fn senders() -> Result<Vec<LegacyTransactionSigner>> {
+    let count = std::env::var("RUSTAXA_STAGE_SENDERS")
+        .unwrap_or_else(|_| "1".into())
+        .parse::<u8>()?;
+    ensure!((1..=128).contains(&count), "unsupported sender count");
+    (0..count)
+        .map(|index| {
+            let mut key = [0x55; 32];
+            key[0] ^= index;
+            LegacyTransactionSigner::new(&key)
+        })
+        .collect()
+}
+
+fn fund_senders(genesis: &mut serde_json::Value, senders: &[LegacyTransactionSigner]) {
+    for sender in senders.iter().skip(1) {
+        let address = format!("{:#x}", sender.address());
+        genesis["initial_balances"][address] = "0xde0b6b3a7640000".into();
+    }
+}
+
 #[test]
 #[ignore = "Initialize the closed store pair for the validator stage benchmark"]
 fn stage_seed() -> Result<()> {
     let root = std::path::PathBuf::from(std::env::var("RUSTAXA_STAGE_ROOT")?);
     ensure!(!root.join("data").exists(), "stage seed already exists");
-    let (selected, vrf) = fixture(&root, true)?;
+    let senders = senders()?;
+    let (selected, vrf) =
+        super::super::super::fixture_tests::select_fixture(&root, true, |genesis| {
+            fund_senders(genesis, &senders);
+        })?;
+    rustaxa_consensus::production_bootstrap::prepare_disposable_native_fixture(&selected)?;
     let app = open(&Arc::new(selected), &vrf)?;
     assert_eq!(app.query_client().final_chain_last_block_number()?, 0);
     Ok(())
@@ -37,7 +63,15 @@ fn stage_proposal() -> Result<()> {
         .unwrap_or_else(|_| "64".into())
         .parse::<u64>()?;
     ensure!((2..=20_000).contains(&count), "unsupported transfer count");
-    let (selected, vrf) = super::super::super::fixture_tests::select_fixture(&root, true, |_| {})?;
+    let senders = senders()?;
+    ensure!(
+        count >= senders.len() as u64,
+        "too few transfers for senders"
+    );
+    let (selected, vrf) =
+        super::super::super::fixture_tests::select_fixture(&root, true, |genesis| {
+            fund_senders(genesis, &senders);
+        })?;
     let selected = Arc::new(selected);
     let app = open(&selected, &vrf)?;
     assert_eq!(app.query_client().final_chain_last_block_number()?, 0);
@@ -48,7 +82,8 @@ fn stage_proposal() -> Result<()> {
         (1..=128).contains(&receivers),
         "unsupported recipient count"
     );
-    let tx = transfers_to(&selected, 0..count, receivers)?;
+    println!("SHAPE senders={} receivers={receivers}", senders.len());
+    let tx = transfers_to(&selected, 0..count, receivers, &senders)?;
     let candidate = candidate::candidate_with_transactions(&app, &selected, vrf, tx)?;
     let block = &candidate.block;
     let bound = &app.inner.application;
@@ -180,7 +215,7 @@ fn stage_proposal() -> Result<()> {
         &app,
         &selected,
         vrf,
-        sparse_transfers(&selected, count..count + 1)?,
+        transfers_to(&selected, count..count + 1, receivers, &senders)?,
     )?;
     app.inner
         .application
@@ -261,7 +296,11 @@ fn stage_contract() -> Result<()> {
     drop(prepared);
     let verified = prepare_scheduled(&app, block)?;
     assert_eq!(verified.next_identity(), identity);
-    assert_eq!(app.publish_verified_transition(verified)?, identity);
+    assert_eq!(
+        measure("contract_publish", 64, || app
+            .publish_verified_transition(verified))?,
+        identity
+    );
     check_storage(&app, address, 2, 32)?;
     let statuses: Vec<_> = (0..64).map(|i| i % 2).collect();
     let period = read_period(&app, 2, &statuses)?;

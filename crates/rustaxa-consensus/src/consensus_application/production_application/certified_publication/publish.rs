@@ -151,6 +151,7 @@ impl BoundConsensusApplication {
                 snapshot.block_rlp().to_vec(),
                 votes,
                 true,
+                Some(&evidence.request),
             )?
         };
         let anchor_hash = snapshot.link().pivot_dag_block_hash;
@@ -204,7 +205,7 @@ impl BoundConsensusApplication {
         let dag_successor = self.core.dag_transaction.prepare_owner_dag_successor(
             anchor_hash,
             facts.period.as_u64(),
-            snapshot.dag_blocks(),
+            &snapshot,
             &request.period_data_rlp,
             retention,
             nonces,
@@ -237,6 +238,7 @@ impl BoundConsensusApplication {
         let finalization = self.core.pbft.append_owner_finalization(
             &self.core.dag_transaction,
             request,
+            &evidence.request,
             &mut batch,
             evidence.scheduler_selected,
             pillar_anchor,

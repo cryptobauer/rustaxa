@@ -241,6 +241,15 @@ impl PbftExecutionSnapshot {
     pub fn transactions(&self) -> &[LegacyTransactionEnvelope] {
         &self.transactions
     }
+    /// Only the same signed bytes at the same position can reuse a checked sender.
+    pub(crate) fn matching_transaction(
+        &self,
+        position: usize,
+        bytes: &[u8],
+    ) -> Option<&LegacyTransactionEnvelope> {
+        self.transactions.get(position).filter(|tx| tx.rlp == bytes)
+    }
+
     pub fn finalized_exclusions(&self) -> &[(H256, FinalChainBlockNumber, Vec<u8>)] {
         &self.finalized
     }

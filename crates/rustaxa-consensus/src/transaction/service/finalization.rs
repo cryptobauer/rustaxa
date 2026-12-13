@@ -36,11 +36,18 @@ pub struct TransactionServiceFinalizedStatusReport {
 pub fn finalized_status_facts_from_period_data(
     period_data_rlp: &[u8],
 ) -> Result<Vec<TransactionServiceFinalizedStatusFact>> {
+    finalized_status_facts_for_publication(period_data_rlp, None)
+}
+
+pub(crate) fn finalized_status_facts_for_publication(
+    period_data_rlp: &[u8],
+    checked: Option<&crate::pbft_execution_validation::PbftExecutionSnapshot>,
+) -> Result<Vec<TransactionServiceFinalizedStatusFact>> {
     let period_data = Rlp::new(period_data_rlp);
     let transactions = period_data
         .at(TRANSACTIONS_POS_IN_PERIOD_DATA)
         .context("TM_FINALIZED_STATUS_PERIOD_DATA_TRANSACTIONS")?;
-    finalized_status_facts_from_rlp_list(transactions)
+    finalized_status_facts_from_rlp_list(transactions, checked)
 }
 
 /// Decodes canonical finalized transaction facts from one RLP transaction list.
@@ -50,11 +57,12 @@ pub fn finalized_status_facts_from_period_data(
 pub fn finalized_status_facts_from_transaction_list_rlp(
     transaction_list_rlp: &[u8],
 ) -> Result<Vec<TransactionServiceFinalizedStatusFact>> {
-    finalized_status_facts_from_rlp_list(Rlp::new(transaction_list_rlp))
+    finalized_status_facts_from_rlp_list(Rlp::new(transaction_list_rlp), None)
 }
 
 fn finalized_status_facts_from_rlp_list(
     transactions: Rlp<'_>,
+    checked: Option<&crate::pbft_execution_validation::PbftExecutionSnapshot>,
 ) -> Result<Vec<TransactionServiceFinalizedStatusFact>> {
     let count = transactions
         .item_count()
@@ -66,11 +74,19 @@ fn finalized_status_facts_from_rlp_list(
                 .with_context(|| format!("TM_FINALIZED_STATUS_TRANSACTION_AT_{index}"))?
                 .as_raw()
                 .to_vec();
-            let envelope = LegacyTransactionEnvelope::decode(&tx_rlp)
-                .with_context(|| format!("TM_FINALIZED_STATUS_TRANSACTION_DECODE_{index}"))?;
+            let hash = match checked
+                .and_then(|snapshot| snapshot.matching_transaction(index, &tx_rlp))
+            {
+                Some(envelope) => envelope.hash,
+                None => {
+                    LegacyTransactionEnvelope::decode(&tx_rlp)
+                        .with_context(|| format!("TM_FINALIZED_STATUS_TRANSACTION_DECODE_{index}"))?
+                        .hash
+                }
+            };
             Ok(TransactionServiceFinalizedStatusFact {
                 input_index: index as u64,
-                hash: envelope.hash,
+                hash,
                 tx_rlp,
             })
         })

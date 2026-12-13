@@ -39,11 +39,12 @@ pub(crate) fn prepare_certified_dynamic_lambda(
 pub(crate) fn plan_owner_finalization(
     pbft: &PbftService,
     request: PbftApplicationFinalizationRequest,
+    checked: &crate::pbft_execution_validation::PbftExecutionRequest,
 ) -> Result<(
     crate::pbft::finalization::PbftFinalizationPlan,
     Option<crate::pillar_vote_service::PillarBlockFinalizationPrepareResult>,
 )> {
-    let decoded = decode_finalization(&request)?;
+    let decoded = period_data::decode_finalization_with_request(&request, Some(checked))?;
     let policy = pbft.process_synced_policy();
     let dynamic = prepare_certified_dynamic_lambda(pbft, decoded.link.period, decoded.cert.round)?;
     let (ficus, interval) = pbft.pillar_schedule();
@@ -262,6 +263,7 @@ pub fn prepare_certified_pbft_application_finalization(
         proposed_block_rlp,
         current_cert_vote_rlps,
         synchronous,
+        None,
     )?;
     let prepared = prepare_pbft_application_finalization(pbft, dag, final_chain, request.clone())?;
     Ok((request, prepared))

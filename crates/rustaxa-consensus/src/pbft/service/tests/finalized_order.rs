@@ -113,14 +113,17 @@ fn publish_and_sync_cpp_finalization_order() -> Result<()> {
             .sidecar
             .insert_non_finalized(tx.hash, tx.rlp.clone())?;
     }
-    let request =
+    for execution in [None, Some(&checked)] {
+        let request =
         crate::pbft::application_finalization::build_certified_application_finalization_request(
             &service,
             &dag,
             block.to_vec(),
             vec![],
             true,
+            execution,
         )?;
-    assert_eq!(request.period_data_rlp, reference);
+        assert_eq!(request.period_data_rlp, reference);
+    }
     Ok(())
 }

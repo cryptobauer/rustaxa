@@ -11,6 +11,13 @@ mod tests;
 pub(super) fn decode_finalization(
     request: &PbftApplicationFinalizationRequest,
 ) -> Result<DecodedFinalization> {
+    decode_finalization_with_request(request, None)
+}
+
+pub(super) fn decode_finalization_with_request(
+    request: &PbftApplicationFinalizationRequest,
+    checked: Option<&PbftExecutionRequest>,
+) -> Result<DecodedFinalization> {
     let period_data = Rlp::new(&request.period_data_rlp);
     ensure!(
         matches!(period_data.item_count()?, 4 | 5),
@@ -41,8 +48,8 @@ pub(super) fn decode_finalization(
     let transactions = period_data.at(3)?;
     let mut ordered_transaction_hashes = Vec::new();
     let mut transaction_senders = Vec::new();
-    for tx in transactions.iter() {
-        let envelope = LegacyTransactionEnvelope::decode(tx.as_raw())?;
+    for (position, tx) in transactions.iter().enumerate() {
+        let envelope = decode_period_transaction(tx.as_raw(), position, checked)?;
         ordered_transaction_hashes.push(envelope.hash);
         transaction_senders.push(
             envelope
@@ -147,10 +154,11 @@ fn decode_period_transaction<'a>(
     position: usize,
     checked_request: Option<&'a PbftExecutionRequest>,
 ) -> Result<Cow<'a, LegacyTransactionEnvelope>> {
-    match checked_request
-        .and_then(|request| request.snapshot().transactions().get(position))
-        .filter(|envelope| envelope.rlp.as_slice() == transaction_rlp)
-    {
+    match checked_request.and_then(|request| {
+        request
+            .snapshot()
+            .matching_transaction(position, transaction_rlp)
+    }) {
         Some(envelope) => Ok(Cow::Borrowed(envelope)),
         None => LegacyTransactionEnvelope::decode(transaction_rlp).map(Cow::Owned),
     }
@@ -347,6 +355,7 @@ pub(crate) fn build_certified_application_finalization_request(
     proposed_block_rlp: Vec<u8>,
     current_cert_vote_rlps: Vec<Vec<u8>>,
     synchronous: bool,
+    checked: Option<&PbftExecutionRequest>,
 ) -> Result<PbftApplicationFinalizationRequest> {
     let block = Rlp::new(&proposed_block_rlp);
     let link = PbftBlockLink::try_from(SignedPbftBlockRlp::new(&proposed_block_rlp))?;
@@ -384,7 +393,10 @@ pub(crate) fn build_certified_application_finalization_request(
     let mut transactions = hydrated
         .into_iter()
         .flat_map(|payload| payload.storage.transactions)
-        .map(|tx| LegacyTransactionEnvelope::decode(&tx.tx_rlp))
+        .enumerate()
+        .map(|(position, tx)| {
+            decode_period_transaction(&tx.tx_rlp, position, checked).map(Cow::into_owned)
+        })
         .collect::<Result<Vec<_>>>()?;
     crate::pbft::execution_validation::order_finalized_transactions(&mut transactions)?;
 
