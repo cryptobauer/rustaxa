@@ -48,6 +48,11 @@ period, and rejection of changed v2 inputs before writes.
 
 ### Compare execution and RPC results
 
+For ordering changes, compare the finalized transaction sequence with the
+[C++ finalization fixture](../crates/rustaxa-consensus/tests/fixtures/finalization_order/README.md).
+For staking changes, replay the [Go DPoS fixtures](../crates/rustaxa-execution/tests/fixtures/dpos_parity/README.md)
+against their retained parent states.
+
 Use the [EVM compatibility inventory](EVM_COMPATIBILITY.md#validation-against-ethereum-and-taraxa)
 to select the reference implementation and fixture release.
 
@@ -88,19 +93,13 @@ database.
 
 ## Release qualification
 
-Build the release validator with `just build`. Follow the
-[black-box setup](../crates/rustaxa-blackbox/README.md#run-the-tests) to set
-`RUSTAXAD` and `RUSTAXA_BLACKBOX_ARTIFACTS`. Run these cases from the repository root.
+Follow the [black-box setup and commands](../crates/rustaxa-blackbox/README.md#run-the-tests)
+for the candidate binary. Confirm these cases ran and passed.
 
-```sh
-cargo test --locked -p rustaxa-blackbox -- --ignored finalized_roots_survive_restart
-cargo test --locked -p rustaxa-blackbox -- --ignored ethereum_contract_calls_and_filters
-```
-
-The first case checks agreement on roots and receipts across shutdown and
-forced termination. The second exercises contract calls and filters.
-For changes to startup or store identity, also run `operator_restart` with
-the qualified seed described in the black-box guide.
+| Change | Required observation |
+| --- | --- |
+| Execution or recovery | `finalized_roots_survive_restart` checks roots and receipts across shutdown and forced termination. `ethereum_contract_calls_and_filters` exercises contract calls and filters. |
+| Startup or store identity | Also run `operator_restart` with the [qualified seed](../crates/rustaxa-blackbox/README.md#tests-with-a-seed). Check the restored height and rejection of inconsistent stores. |
 
 ### Upgrade peers in stages
 
@@ -135,7 +134,7 @@ Open a private copy of a matched store pair from the previous release with
 the candidate. Read an old receipt, finalize a new transaction, restart and
 check both receipts. Record both native RocksDB versions. For releases that
 support reopening stores in both directions, also run the
-[mixed-release case](../crates/rustaxa-blackbox/README.md).
+[mixed-release case](../crates/rustaxa-blackbox/README.md#mixed-release-test).
 
 ### Two-peer sync and historical traces
 
@@ -156,11 +155,9 @@ for replay.
 
 ### Protocol activation and catch-up
 
-For a coordinated rule change, stop one validator before activation. Let the
-other validators cross the boundary. Upgrade the offline validator and resume
-from its existing stores. Compare its last pre-activation and first
-post-activation results with the network. Check that it catches up and
-resumes eligible voting under [I2](GRAVITY.md#decision-scenarios).
+Run the [offline activation and signing scenarios](GRAVITY.md#decision-scenarios)
+with the release pair under review. Record both activation boundary results,
+catch-up progress and when the validator first signs after recovery.
 
 ## Release evidence
 

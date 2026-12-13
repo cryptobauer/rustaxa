@@ -4,7 +4,10 @@ These tests start the release validator as a child process. The test crate has n
 
 ## Run the tests
 
-Build the validator and select its executable. Run the tests on Linux with user, mount, and network namespaces available.
+Run from the repository root on Linux with user, mount and network namespaces
+available. Use a private artifact directory. The five cases below can run
+without an existing chain. For release acceptance criteria, see
+[release qualification](../../docs/RELEASE_QUALIFICATION.md#release-qualification).
 
 ```sh
 just build
@@ -19,14 +22,23 @@ cargo test --locked -p rustaxa-blackbox -- --ignored operator_logging
 cargo test --locked -p rustaxa-blackbox -- --ignored operator_wallets
 ```
 
-Set `RUSTAXA_BLACKBOX_SEED` to a qualified Devnet height-four seed with its original `genesis.json`, `wallet.json`, and `data/db` directory. For example, use the `native-publication-9` integration seed. With that variable set, run all nine cases.
+### Tests with a seed
+
+To run all nine cases, set `RUSTAXA_BLACKBOX_SEED` to a qualified Devnet
+height-four seed with its original `genesis.json`, `wallet.json` and
+`data/db` directory. Replace the path below with your seed directory.
 
 ```sh
-export RUSTAXA_BLACKBOX_SEED=/path/to/native-publication-9
+export RUSTAXA_BLACKBOX_SEED=/path/to/qualified-seed
 cargo test --locked -p rustaxa-blackbox -- --ignored
 ```
 
-Each case uses a private network, a private home, and its own directory. The harness copies the seed before it starts a validator. On failure, it prints the private directory that contains the logs and test stores. The regular `just check` compiles the suite and leaves execution of the release tests to these commands.
+Each case uses a private network, home and working directory. Cases that
+need the seed work on a copy. On failure, inspect the reported directory
+for logs and test stores. The regular `just check` compiles these tests
+and skips their execution.
+
+## Case coverage
 
 | Case | Coverage |
 | --- | --- |
@@ -39,6 +51,8 @@ Each case uses a private network, a private home, and its own directory. The har
 | `operator_services` | Optional listeners, RPC modules, network overrides, and rejection of unsupported Light mode. |
 | `operator_logging` | Structured readiness and HTTP logs, live reload, failed reload, and restart. |
 | `operator_wallets` | Wallet ordering, overrides, secret removal from process arguments, and refusal of invalid or duplicate identities. |
+
+## Mixed-release test
 
 For a release pair that supports reopening completed stores in either direction,
 run the mixed-release test separately. Set `RUSTAXAD` to the candidate and

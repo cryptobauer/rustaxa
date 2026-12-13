@@ -17,4 +17,4 @@ The first DAG block contains A2 and B1. Its child contains A1. The letter identi
 | Genesis state root | `830632f6bd1fd4bfcde3583587b91659b9167cb3b2c61804302ecb014f54b5ab` |
 | Final state root | `c59257c36933b87c70f311558a111e72ed996f58c0cb30a872124af5178923c1` |
 
-Run `cargo test -p rustaxa-consensus --lib finalization_order` to check the original snapshot, stable nonce ties, local period encoding, and sync order validation against these fixtures.
+Run `cargo test --locked -p rustaxa-consensus --lib finalization_order` to check the original snapshot, stable nonce ties, local period encoding, and sync order validation against these fixtures.
