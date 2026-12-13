@@ -7,6 +7,7 @@ mod publication;
 mod publication_nonces;
 
 use std::borrow::Cow;
+use std::collections::HashMap;
 use std::time::Instant;
 
 use rustaxa_types::validator_signals::{Event, capture_enabled, record};
@@ -25,11 +26,6 @@ struct DagPublicationTransactions<'a> {
 
 impl ConsensusIngressService {
     /// Verifies and publishes one canonical DAG block through native services.
-    ///
-    /// Transactions carried by DAG sync must first enter the canonical
-    /// transaction ingress operation. This call then resolves them from native
-    /// queue/sidecar/storage state, owns signature/DPoS/VDF/gas verification,
-    /// and atomically publishes the block and transaction persistence.
     pub fn ingest_dag_block_packet<E: ConsensusExecutionPort>(
         &self,
         request: DagBlockIngressRequest,
@@ -46,7 +42,18 @@ impl ConsensusIngressService {
         trace: &mut Option<&mut dyn DagIngressTrace>,
         attachment_hashes: Option<&mut Vec<H256>>,
     ) -> Result<DagBlockIngressReport> {
-        let result = self.admit_dag_block(request, execution, trace, attachment_hashes);
+        self.ingest_dag_block_with_payloads(request, execution, trace, attachment_hashes, None)
+    }
+
+    pub(super) fn ingest_dag_block_with_payloads<E: ConsensusExecutionPort>(
+        &self,
+        request: DagBlockIngressRequest,
+        execution: &E,
+        trace: &mut Option<&mut dyn DagIngressTrace>,
+        attachment_hashes: Option<&mut Vec<H256>>,
+        selected: Option<HashMap<H256, DecodedDagTransaction>>,
+    ) -> Result<DagBlockIngressReport> {
+        let result = self.admit_dag_block(request, execution, trace, attachment_hashes, selected);
         use rustaxa_types::validator_signals::consensus::DAG_ADMISSION;
         DAG_ADMISSION.increment(dag_admission_outcome(&result));
         result
@@ -58,6 +65,7 @@ impl ConsensusIngressService {
         execution: &E,
         trace: &mut Option<&mut dyn DagIngressTrace>,
         mut attachment_hashes: Option<&mut Vec<H256>>,
+        selected: Option<HashMap<H256, DecodedDagTransaction>>,
     ) -> Result<DagBlockIngressReport> {
         let operation = self.composition.mutation()?;
         let (block, block_hash, supplied_payloads) = observe_dag_ingress(
@@ -68,6 +76,9 @@ impl ConsensusIngressService {
                     rustaxa_types::codec::rlp::dag::DagBlockRlp::new(&request.block_rlp),
                 )?;
                 let block_hash = crate::dag::dag_manager_block_from_rlp(&request.block_rlp)?.hash;
+                if let Some(selected) = selected {
+                    return Ok((block, block_hash, selected));
+                }
                 let supplied_payloads = request
                     .transaction_rlps
                     .iter()
@@ -79,7 +90,7 @@ impl ConsensusIngressService {
                         }
                         Ok((hash, transaction))
                     })
-                    .collect::<Result<std::collections::HashMap<_, _>>>()?;
+                    .collect::<Result<HashMap<_, _>>>()?;
                 Ok((block, block_hash, supplied_payloads))
             },
             |_| DagIngressDecision::Decoded,
@@ -136,7 +147,7 @@ impl ConsensusIngressService {
                         .iter()
                         .filter(|view| view.found && !view.tx_rlp.is_empty())
                         .map(|view| (H256::from(view.hash), view.tx_rlp.clone()))
-                        .collect::<std::collections::HashMap<_, _>>();
+                        .collect::<HashMap<_, _>>();
                     let resolved_transactions = resolve_dag_block_transaction_payloads(
                         &block.transactions,
                         &supplied_payloads,

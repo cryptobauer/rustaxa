@@ -362,7 +362,7 @@ impl ConsensusNetworkApi {
             owner_period,
             trace,
             |transactions, blocks, trace| {
-                self.ingress.ingest_dag_sync_packet_observed(
+                let report = self.ingress.ingest_dag_sync_packet_observed(
                     DagSyncIngressRequest {
                         transactions: transactions
                             .into_iter()
@@ -385,7 +385,13 @@ impl ConsensusNetworkApi {
                     },
                     execution,
                     trace,
-                )
+                )?;
+                let hashes = report
+                    .transactions
+                    .iter()
+                    .map(|tx| tx.submission.transaction_hash)
+                    .collect();
+                Ok((report, hashes))
             },
         )
     }

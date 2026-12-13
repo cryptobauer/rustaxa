@@ -355,7 +355,9 @@ impl ConsensusNetworkService {
             packet_rlp,
             owner_period,
             &mut None,
-            |transactions, blocks, _| admit(transactions, blocks),
+            |transactions, blocks, _| {
+                admit(transactions, blocks).map(|report| (report, Vec::new()))
+            },
         )
     }
 
@@ -372,7 +374,7 @@ impl ConsensusNetworkService {
             Vec<Vec<u8>>,
             Vec<Vec<u8>>,
             &mut Option<&mut dyn DagIngressTrace>,
-        ) -> Result<crate::DagSyncIngressReport>,
+        ) -> Result<(crate::DagSyncIngressReport, Vec<H256>)>,
     {
         let decoded = observe_dag_ingress(
             trace,
@@ -461,12 +463,20 @@ impl ConsensusNetworkService {
                 blocks: Vec::new(),
             });
         }
-        let native = admit(transactions.clone(), blocks, trace)?;
+        let (native, checked) = admit(transactions.clone(), blocks, trace)?;
+        // Only the native adapter supplies a decoded prefix. A rejection leaves
+        // the remaining members for the original, incremental effect path.
+        let tail = transactions.iter().skip(checked.len()).map(|transaction| {
+            LegacyTransactionEnvelope::decode(transaction)
+                .context("NETWORK_DAG_SYNC_TRANSACTION_DECODE")
+                .map(|envelope| envelope.hash)
+        });
+        let hashes = checked.into_iter().map(Ok).chain(tail);
         let transaction_reports = native.transactions;
         let reports = native.blocks;
-        let mut decision =
-            self.lock_api()?
-                .enqueue_dag_sync_ingress_effects(&context, &reports, &transactions)?;
+        let mut decision = self
+            .lock_api()?
+            .enqueue_dag_sync_ingress_effects(&context, &reports, hashes)?;
         if !native.accepted {
             decision.status = NETWORK_INGRESS_STATUS_DAG_BLOCK_REJECTED;
             decision.error_code = ERROR_DAG_BLOCK_REJECTED.to_owned();
