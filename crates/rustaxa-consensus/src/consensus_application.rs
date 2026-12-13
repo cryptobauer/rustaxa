@@ -176,6 +176,7 @@ pub struct ConsensusApplication {
 pub(crate) struct ConsensusIngressService {
     transaction_policy: transaction_ingress::TransactionAdmissionPolicy,
     transaction_verification_cache: transaction_ingress::TransactionVerificationCache,
+    sync_payloads: std::sync::Mutex<dag_sync_ingress::SyncPayloads>,
     composition: production_application::ApplicationComposition,
     final_chain: Arc<FinalChain>,
     dag_transaction: Arc<DagTransactionService>,

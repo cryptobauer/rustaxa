@@ -12,29 +12,37 @@ impl ConsensusIngressService {
     fn validate_dag_sync_transaction(
         &self,
         request: TransactionPacketIngressRequest,
-    ) -> Result<(TransactionPacketIngressReport, DecodedDagTransaction)> {
+        previous: &mut SyncPayloads,
+        position: usize,
+    ) -> Result<(TransactionPacketIngressReport, SyncMember)> {
         let _operation = self.composition.mutation()?;
         let transaction_rlp = request.submission.transaction_rlp;
-        let envelope = match self.transaction_verification_cache.lookup(&transaction_rlp) {
-            Some(verified) => verified,
-            None => LegacyTransactionEnvelope::decode(&transaction_rlp)
-                .context("DAG_SYNC_TRANSACTION_DECODE_FAILED")?,
+        let member = if let Some(member) = previous.take_match(position, &transaction_rlp) {
+            member
+        } else {
+            let envelope = match self.transaction_verification_cache.lookup(&transaction_rlp) {
+                Some(verified) => verified,
+                None => LegacyTransactionEnvelope::decode(&transaction_rlp)
+                    .context("DAG_SYNC_TRANSACTION_DECODE_FAILED")?,
+            };
+            SyncMember::from_envelope(envelope)
         };
-        let known = self.dag_transaction.transaction_is_known(envelope.hash.0)?;
+        let hash = member.decoded.hash();
+        let known = self.dag_transaction.transaction_is_known(hash.0)?;
         let verification = if known {
             TransactionManagerVerifyTransactionStatus::Accepted
         } else {
             plan_verify_transaction(TransactionManagerVerifyTransactionFact {
-                tx_hash: envelope.hash,
-                chain_id: envelope.chain_id,
+                tx_hash: hash,
+                chain_id: member.chain_id,
                 expected_chain_id: request.submission.expected_chain_id,
-                gas_limit: envelope.gas,
+                gas_limit: member.decoded.gas(),
                 max_gas_limit: request.submission.maximum_gas_limit,
                 last_block_number: request.submission.last_block_number,
                 cornus_active: request.submission.cornus_active,
-                intrinsic_gas_covered: envelope.intrinsic_gas_covered,
-                signature_valid: envelope.signature_valid,
-                gas_price: envelope.gas_price,
+                intrinsic_gas_covered: member.intrinsic_gas_covered,
+                signature_valid: member.signature_valid,
+                gas_price: member.gas_price,
                 minimum_gas_price: request.submission.minimum_gas_price,
             })?
             .status
@@ -42,7 +50,7 @@ impl ConsensusIngressService {
         let accepted = verification == TransactionManagerVerifyTransactionStatus::Accepted;
         let report = TransactionPacketIngressReport {
             submission: PublicTransactionSubmissionReport {
-                transaction_hash: envelope.hash,
+                transaction_hash: hash,
                 accepted,
                 message: if accepted {
                     String::new()
@@ -57,7 +65,7 @@ impl ConsensusIngressService {
             observe_transaction: false,
             transaction_rlp,
         };
-        Ok((report, DecodedDagTransaction::from_envelope(envelope)))
+        Ok((report, member))
     }
 
     /// Validates bundle transactions, then commits only transactions referenced
@@ -88,6 +96,8 @@ impl ConsensusIngressService {
     ) -> Result<DagSyncIngressReport> {
         let _operation = self.composition.mutation()?;
         let mut payloads = SyncPayloads::new(requests.len());
+        let mut previous =
+            std::mem::take(&mut *self.sync_payloads.lock().unwrap_or_else(|e| e.into_inner()));
         let transactions = if requests.len() == 0 {
             Vec::new()
         } else {
@@ -97,8 +107,12 @@ impl ConsensusIngressService {
                 || {
                     let mut transactions = Vec::with_capacity(requests.len());
                     for transaction in requests {
-                        let (report, decoded) = self.validate_dag_sync_transaction(transaction)?;
-                        payloads.insert(decoded);
+                        let (report, member) = self.validate_dag_sync_transaction(
+                            transaction,
+                            &mut previous,
+                            transactions.len(),
+                        )?;
+                        payloads.insert(member);
                         let rejected = !report.submission.accepted;
                         transactions.push(report);
                         if rejected {
@@ -119,6 +133,7 @@ impl ConsensusIngressService {
                 },
             )?
         };
+        drop(previous);
         if let Some(trace) = trace.as_mut() {
             for transaction in &transactions {
                 trace.observe_transaction(transaction.submission.transaction_hash);
@@ -136,17 +151,11 @@ impl ConsensusIngressService {
         }
         let mut blocks = Vec::with_capacity(block_requests.len());
         let mut accepted = true;
-        let mut pending = block_requests.into_iter();
-        while let Some(block) = pending.next() {
+        for block in block_requests {
             let selected = observe_dag_ingress(
                 trace,
                 DagIngressStage::SyncTransactionSelection,
-                || {
-                    Ok(payloads.select(
-                        &crate::dag::dag_block_transaction_hashes(&block.block_rlp)?,
-                        pending.len() == 0,
-                    ))
-                },
+                || Ok(payloads.select(&crate::dag::dag_block_transaction_hashes(&block.block_rlp)?)),
                 |_| DagIngressDecision::Passed,
             )?;
             let report =
@@ -158,6 +167,9 @@ impl ConsensusIngressService {
                 break;
             }
         }
+        if accepted && payloads.can_retain() {
+            *self.sync_payloads.lock().unwrap_or_else(|e| e.into_inner()) = payloads;
+        }
         Ok(DagSyncIngressReport {
             transactions,
             blocks,
@@ -166,47 +178,102 @@ impl ConsensusIngressService {
     }
 }
 
-/// Keep the signed facts contiguous. The index retains the first occurrence
-/// even when a later attachment has the same transaction hash.
+/// Only immutable signed-envelope facts can cross a packet boundary.
+pub(super) struct SyncMember {
+    pub(super) decoded: DecodedDagTransaction,
+    gas_price: U256,
+    chain_id: u64,
+    intrinsic_gas_covered: bool,
+    signature_valid: bool,
+    buffer_bytes: usize,
+}
+
+impl SyncMember {
+    pub(super) fn from_envelope(envelope: LegacyTransactionEnvelope) -> Self {
+        Self {
+            gas_price: envelope.gas_price,
+            chain_id: envelope.chain_id,
+            intrinsic_gas_covered: envelope.intrinsic_gas_covered,
+            signature_valid: envelope.signature_valid,
+            buffer_bytes: envelope.rlp.capacity(),
+            decoded: DecodedDagTransaction::from_envelope(envelope),
+        }
+    }
+}
+
+/// The first attachment for each hash supplies all blocks in the packet.
+/// Reuse at most one packet per ingress owner, separate from live admission.
+#[derive(Default)]
 pub(super) struct SyncPayloads {
     positions: HashMap<H256, usize>,
-    decoded: Vec<Option<DecodedDagTransaction>>,
+    members: Vec<Option<SyncMember>>,
 }
 
 impl SyncPayloads {
+    pub(super) const MAX_MEMBERS: usize = 4_608;
+    pub(super) const MAX_BUFFERS: usize = 1024 * 1024;
+
     pub(super) fn new(count: usize) -> Self {
-        // An invalid first member can end validation before any index is needed.
-        let capacity = count.min(8_192);
+        let capacity = count.min(Self::MAX_MEMBERS);
         Self {
             positions: HashMap::with_capacity(capacity),
-            decoded: Vec::with_capacity(capacity),
+            members: Vec::with_capacity(capacity),
         }
     }
 
-    pub(super) fn insert(&mut self, transaction: DecodedDagTransaction) {
-        self.positions.entry(transaction.hash()).or_insert_with(|| {
-            self.decoded.push(Some(transaction));
-            self.decoded.len() - 1
-        });
+    pub(super) fn insert(&mut self, member: SyncMember) {
+        self.positions
+            .entry(member.decoded.hash())
+            .or_insert_with(|| {
+                self.members.push(Some(member));
+                self.members.len() - 1
+            });
     }
 
-    pub(super) fn select(
-        &mut self,
-        hashes: &[H256],
-        last: bool,
-    ) -> HashMap<H256, DecodedDagTransaction> {
+    pub(super) fn can_retain(&self) -> bool {
+        !self.members.is_empty()
+            && self.members.capacity() <= Self::MAX_MEMBERS
+            && self.members.iter().flatten().all(|m| m.signature_valid)
+            && self
+                .members
+                .iter()
+                .flatten()
+                .map(|m| m.buffer_bytes)
+                .sum::<usize>()
+                <= Self::MAX_BUFFERS
+    }
+
+    pub(super) fn take_match(&mut self, position: usize, bytes: &[u8]) -> Option<SyncMember> {
+        if self.members.is_empty() || bytes.len() > Self::MAX_BUFFERS {
+            return None;
+        }
+        // Replies in first-seen order need no hash lookup. Reordered
+        // members must still match the exact signed bytes after lookup.
+        if let Some(slot) = self.members.get_mut(position)
+            && slot
+                .as_ref()
+                .is_some_and(|m| m.decoded.transaction_rlp() == bytes)
+        {
+            return slot.take();
+        }
+        let index = *self.positions.get(&rustaxa_types::keccak256(bytes))?;
+        let slot = &mut self.members[index];
+        if slot.as_ref()?.decoded.transaction_rlp() == bytes {
+            slot.take()
+        } else {
+            None
+        }
+    }
+
+    pub(super) fn select(&self, hashes: &[H256]) -> HashMap<H256, DecodedDagTransaction> {
         let mut selected = HashMap::with_capacity(hashes.len().min(self.positions.len()));
         for hash in hashes {
-            if let Some(&index) = self.positions.get(hash) {
-                // Earlier blocks can share a transaction with a later block.
-                let slot = &mut self.decoded[index];
-                if last {
-                    if let Some(tx) = slot.take() {
-                        selected.insert(*hash, tx);
-                    }
-                } else if let Some(tx) = slot {
-                    selected.entry(*hash).or_insert_with(|| tx.clone());
-                }
+            if let Some(&index) = self.positions.get(hash)
+                && let Some(member) = &self.members[index]
+            {
+                selected
+                    .entry(*hash)
+                    .or_insert_with(|| member.decoded.clone());
             }
         }
         selected
