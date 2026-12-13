@@ -123,3 +123,28 @@ fn authenticated_storage_matches_commit_at_inline_boundary() {
         assert_eq!(reopened.commit().unwrap().root, commit.root);
     }
 }
+
+#[test]
+fn sparse_branch_preserves_sibling_fields_and_canonical_value_slot() {
+    let mut children = empty_children();
+    children[1] = Node::Hash([0xab; 32]);
+    children[14] = Node::Hash([0xcd; 32]);
+    let branch = Node::Branch(Box::new(children));
+    let mut physical = vec![0xf8, 0x50, 0x80, 0xa0];
+    physical.extend([0xab; 32]);
+    physical.extend([0x80; 12]);
+    physical.push(0xa0);
+    physical.extend([0xcd; 32]);
+    physical.push(0x80);
+    let mut canonical = physical.clone();
+    canonical[1] = 0x51;
+    canonical.push(0x80);
+    let root = keccak256(&canonical);
+    for schema in [TrieSchema::Storage, TrieSchema::Account] {
+        let mut writes = Vec::new();
+        let encoded = encode_node(schema, &branch, true, &mut writes).unwrap();
+        assert_eq!(encoded.hash, Some(root));
+        assert_eq!(encoded.physical_field, physical);
+        assert_eq!(writes, vec![(root, physical.clone())]);
+    }
+}

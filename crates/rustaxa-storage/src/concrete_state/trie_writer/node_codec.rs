@@ -241,9 +241,21 @@ pub(super) fn encode_node(
             let mut canonical = RlpStream::new_list(17);
             let mut physical = RlpStream::new_list(16);
             for child in children.iter() {
-                let child = encode_node(schema, child, false, writes)?;
-                canonical.append_raw(&child.canonical_field, 1);
-                physical.append_raw(&child.physical_field, 1);
+                match child {
+                    Node::Empty => {
+                        canonical.append_empty_data();
+                        physical.append_empty_data();
+                    }
+                    Node::Hash(hash) => {
+                        canonical.append(&hash.as_slice());
+                        physical.append(&hash.as_slice());
+                    }
+                    _ => {
+                        let child = encode_node(schema, child, false, writes)?;
+                        canonical.append_raw(&child.canonical_field, 1);
+                        physical.append_raw(&child.physical_field, 1);
+                    }
+                }
             }
             canonical.append_empty_data();
             let canonical = canonical.out().to_vec();
