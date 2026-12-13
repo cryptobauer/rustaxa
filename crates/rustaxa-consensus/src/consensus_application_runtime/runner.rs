@@ -101,20 +101,35 @@ impl ConsensusApplicationRuntime {
                     &mut announced_pillar,
                 )?;
             }
-            for (wallet_index, proposer) in self.dag_proposers.iter().cloned().enumerate() {
-                self.drive_dag_proposer(
-                    generation,
-                    wallet_index as u64,
-                    proposer,
-                    dag_transaction,
-                    pbft,
-                    final_chain,
-                    process,
-                    signer,
-                    transport,
-                    evm,
-                    observer,
-                )?;
+            // A proposal can wait for several VDF polls on this same worker.
+            let defer_dag = if production && !self.dag_proposers.is_empty() {
+                let _scope = self.composition.callback()?;
+                let now = process.now_millis();
+                let manager = pbft.manager_state();
+                timing.cert_poll_due(
+                    now,
+                    &manager.state.snapshot(),
+                    manager.state.state_action_timing_policy(),
+                )
+            } else {
+                false
+            };
+            if !defer_dag {
+                for (wallet_index, proposer) in self.dag_proposers.iter().cloned().enumerate() {
+                    self.drive_dag_proposer(
+                        generation,
+                        wallet_index as u64,
+                        proposer,
+                        dag_transaction,
+                        pbft,
+                        final_chain,
+                        process,
+                        signer,
+                        transport,
+                        evm,
+                        observer,
+                    )?;
+                }
             }
             tick_id = tick_id
                 .checked_add(1)
