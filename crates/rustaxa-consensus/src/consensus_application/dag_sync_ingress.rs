@@ -71,28 +71,34 @@ impl ConsensusIngressService {
         request: DagSyncIngressRequest,
         execution: &E,
     ) -> Result<DagSyncIngressReport> {
-        self.ingest_dag_sync_packet_observed(request, execution, &mut None)
+        self.ingest_dag_sync_packet_observed(
+            request.transactions.into_iter(),
+            request.blocks,
+            execution,
+            &mut None,
+        )
     }
 
     pub(crate) fn ingest_dag_sync_packet_observed<E: ConsensusExecutionPort>(
         &self,
-        request: DagSyncIngressRequest,
+        requests: impl ExactSizeIterator<Item = TransactionPacketIngressRequest>,
+        block_requests: Vec<DagBlockIngressRequest>,
         execution: &E,
         trace: &mut Option<&mut dyn DagIngressTrace>,
     ) -> Result<DagSyncIngressReport> {
         let _operation = self.composition.mutation()?;
-        let mut payloads = HashMap::new();
-        let transactions = if request.transactions.is_empty() {
+        let mut payloads = SyncPayloads::new(requests.len());
+        let transactions = if requests.len() == 0 {
             Vec::new()
         } else {
             observe_dag_ingress(
                 trace,
                 DagIngressStage::SyncTransactionValidation,
                 || {
-                    let mut transactions = Vec::with_capacity(request.transactions.len());
-                    for transaction in request.transactions {
+                    let mut transactions = Vec::with_capacity(requests.len());
+                    for transaction in requests {
                         let (report, decoded) = self.validate_dag_sync_transaction(transaction)?;
-                        payloads.entry(decoded.hash()).or_insert(decoded);
+                        payloads.insert(decoded);
                         let rejected = !report.submission.accepted;
                         transactions.push(report);
                         if rejected {
@@ -128,16 +134,17 @@ impl ConsensusIngressService {
                 accepted: false,
             });
         }
-        let mut blocks = Vec::with_capacity(request.blocks.len());
+        let mut blocks = Vec::with_capacity(block_requests.len());
         let mut accepted = true;
-        for block in request.blocks {
+        let mut pending = block_requests.into_iter();
+        while let Some(block) = pending.next() {
             let selected = observe_dag_ingress(
                 trace,
                 DagIngressStage::SyncTransactionSelection,
                 || {
-                    Ok(select_dag_sync_transaction_payloads(
+                    Ok(payloads.select(
                         &crate::dag::dag_block_transaction_hashes(&block.block_rlp)?,
-                        &payloads,
+                        pending.len() == 0,
                     ))
                 },
                 |_| DagIngressDecision::Passed,
@@ -159,15 +166,49 @@ impl ConsensusIngressService {
     }
 }
 
-pub(super) fn select_dag_sync_transaction_payloads(
-    block_hashes: &[H256],
-    packet_payloads: &HashMap<H256, DecodedDagTransaction>,
-) -> HashMap<H256, DecodedDagTransaction> {
-    let mut selected = HashMap::new();
-    for hash in block_hashes {
-        if let Some(tx) = packet_payloads.get(hash) {
-            selected.entry(*hash).or_insert_with(|| tx.clone());
+/// Keep the signed facts contiguous. The index retains the first occurrence
+/// even when a later attachment has the same transaction hash.
+pub(super) struct SyncPayloads {
+    positions: HashMap<H256, usize>,
+    decoded: Vec<Option<DecodedDagTransaction>>,
+}
+
+impl SyncPayloads {
+    pub(super) fn new(count: usize) -> Self {
+        // An invalid first member can end validation before any index is needed.
+        let capacity = count.min(8_192);
+        Self {
+            positions: HashMap::with_capacity(capacity),
+            decoded: Vec::with_capacity(capacity),
         }
     }
-    selected
+
+    pub(super) fn insert(&mut self, transaction: DecodedDagTransaction) {
+        self.positions.entry(transaction.hash()).or_insert_with(|| {
+            self.decoded.push(Some(transaction));
+            self.decoded.len() - 1
+        });
+    }
+
+    pub(super) fn select(
+        &mut self,
+        hashes: &[H256],
+        last: bool,
+    ) -> HashMap<H256, DecodedDagTransaction> {
+        let mut selected = HashMap::with_capacity(hashes.len().min(self.positions.len()));
+        for hash in hashes {
+            if let Some(&index) = self.positions.get(hash) {
+                // Earlier blocks can share a transaction with a later block.
+                let slot = &mut self.decoded[index];
+                if last {
+                    if let Some(tx) = slot.take() {
+                        selected.insert(*hash, tx);
+                    }
+                } else if let Some(tx) = slot {
+                    selected.entry(*hash).or_insert_with(|| tx.clone());
+                }
+            }
+        }
+        selected
+    }
 }

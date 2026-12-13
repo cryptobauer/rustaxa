@@ -1,7 +1,7 @@
 use super::super::dag_ingress::{
     plan_dag_verification_gas, resolve_dag_block_transaction_payloads,
 };
-use super::super::dag_sync_ingress::select_dag_sync_transaction_payloads;
+use super::super::dag_sync_ingress::SyncPayloads;
 use super::*;
 use crate::dag_transaction_service::DecodedDagTransaction;
 
@@ -143,11 +143,19 @@ fn dag_sync_staging_selects_only_each_blocks_referenced_transactions() {
     let other = DecodedDagTransaction::decode(&b).unwrap();
     let first = tx.hash();
     let second = other.hash();
-    let payloads = std::collections::HashMap::from([(first, tx), (second, other)]);
-    for (hash, bytes) in [(first, a), (second, b)] {
-        let selected = select_dag_sync_transaction_payloads(&[hash, hash, H256::zero()], &payloads);
+    let mut payloads = SyncPayloads::new(3);
+    let original = tx.transaction_rlp().as_ptr();
+    let duplicate = tx.clone();
+    payloads.insert(tx);
+    payloads.insert(duplicate);
+    payloads.insert(other);
+    for (hash, bytes, last) in [(first, &a, false), (second, &b, false), (first, &a, true)] {
+        let selected = payloads.select(&[hash, hash, H256::zero()], last);
+        if last {
+            assert_eq!(selected[&hash].transaction_rlp().as_ptr(), original);
+        }
         assert_eq!(selected.len(), 1);
-        assert_eq!(selected[&hash].transaction_rlp(), bytes);
+        assert_eq!(selected[&hash].transaction_rlp(), bytes.as_slice());
     }
 }
 
@@ -379,6 +387,13 @@ fn dag_sync_effects_follow_wire_order_through_rejection_and_retry() {
             .contains("NETWORK_DAG_SYNC_TRANSACTION_DECODE")
     );
     check(6, 3, &[&bad, &first]);
+    let mixed = ingest(5, 5, &[&first, &bad, &second, &first]).unwrap();
+    assert_eq!(mixed.transactions.len(), 2);
+    assert!(mixed.transactions[0].submission.accepted);
+    assert!(!mixed.transactions[1].submission.accepted);
+    assert_eq!(mixed.transactions[0].transaction_rlp, first);
+    assert_eq!(mixed.transactions[1].transaction_rlp, bad);
+    check(5, 5, &[&first, &bad, &second, &first]);
     let retry = ingest(6, 4, &[&second, &first, &second]).unwrap();
     assert_eq!(retry.transactions.len(), 3);
     assert!(retry.transactions.iter().all(|tx| tx.submission.accepted));
