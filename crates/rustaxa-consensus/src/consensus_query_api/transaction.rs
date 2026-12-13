@@ -56,18 +56,6 @@ impl ConsensusQueryApi {
         })
     }
 
-    fn receipt_by_period_position(&self, period: u64, position: u32) -> Result<Option<Vec<u8>>> {
-        let receipts_rlp = self.storage.period().receipt(period)?;
-        if receipts_rlp.is_empty() {
-            return Ok(None);
-        }
-        let receipts = Rlp::new(&receipts_rlp);
-        if position as usize >= receipts.item_count()? {
-            return Ok(None);
-        }
-        Ok(Some(receipts.at(position as usize)?.as_raw().to_vec()))
-    }
-
     /// Look up the payload and its location independently. A pending payload
     /// can already have a finalized location. Check the location and block
     /// hash flags before using their values.
@@ -357,7 +345,9 @@ impl ConsensusQueryApi {
 
         let transaction_hash = H256::from(transaction.hash);
         let receipt_rlp = match self
-            .receipt_by_period_position(transaction.block_number, transaction.transaction_index)
+            .storage
+            .period()
+            .receipt_at(transaction.block_number, transaction.transaction_index)
             .context("CONSENSUS_QUERY_TRANSACTION_RECEIPT_BY_PERIOD")?
         {
             Some(receipt_rlp) => Some(receipt_rlp),
