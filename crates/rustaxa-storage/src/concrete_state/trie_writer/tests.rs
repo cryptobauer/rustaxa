@@ -148,3 +148,108 @@ fn sparse_branch_preserves_sibling_fields_and_canonical_value_slot() {
         assert_eq!(writes, vec![(root, physical.clone())]);
     }
 }
+
+#[test]
+fn short_nodes_match_stream_fields_and_hash_boundaries() {
+    for size in [1, 8, 9, 27, 28, 55, 56, 256] {
+        let value = vec![0x81; size];
+        let leaf = Node::Leaf {
+            part: Vec::new(),
+            value: value.clone(),
+        };
+        let commitment = rlp::encode(&value.as_slice());
+        let mut stream = RlpStream::new_list(2);
+        stream.append(&0x20u8).append(&commitment.as_ref());
+        let canonical = stream.out();
+        if matches!(size, 27 | 28) {
+            assert_eq!(canonical.len(), size + 4);
+        }
+        for root in [false, true] {
+            let hash = (root || canonical.len() >= 32).then(|| keccak256(&canonical));
+            let mut physical = RlpStream::new_list(if hash.is_some() || size <= 8 { 2 } else { 1 });
+            physical.append(&0x20u8);
+            if let Some(hash) = hash {
+                physical.append(&hash.as_slice());
+            } else if size <= 8 {
+                physical.append(&value.as_slice());
+            }
+            let physical = physical.out().to_vec();
+            let mut writes = Vec::new();
+            let actual = encode_node(TrieSchema::Storage, &leaf, root, &mut writes).unwrap();
+            assert_eq!(actual.hash, hash);
+            assert_eq!(actual.physical_field, physical);
+            let field = hash
+                .map(|h| rlp::encode(&h.as_slice()).to_vec())
+                .unwrap_or_else(|| canonical.to_vec());
+            assert_eq!(actual.canonical_field, field);
+            if root {
+                assert_eq!(writes, vec![(keccak256(&canonical), physical)]);
+                continue;
+            }
+            assert!(writes.is_empty());
+            let extension = Node::Extension {
+                part: vec![3],
+                child: Box::new(leaf.clone()),
+            };
+            let mut parent = RlpStream::new_list(2);
+            parent.append(&0x13u8).append_raw(&field, 1);
+            let root = keccak256(&parent.out());
+            let mut row = RlpStream::new_list(2);
+            row.append(&0x13u8).append_raw(&physical, 1);
+            let encoded = encode_node(TrieSchema::Storage, &extension, true, &mut writes).unwrap();
+            assert_eq!(encoded.hash, Some(root));
+            assert_eq!(writes, vec![(root, row.out().to_vec())]);
+        }
+    }
+}
+
+#[test]
+fn branch_writes_hashed_child_before_root_at_inline_boundary() {
+    for size in [3, 4] {
+        let mut children = empty_children();
+        let mut branch = RlpStream::new_list(17);
+        let mut physical = RlpStream::new_list(16);
+        for (slot, len) in children.iter_mut().zip([size, 4]) {
+            let value = vec![0x81; len];
+            branch
+                .begin_list(2)
+                .append(&0x20u8)
+                .append(&rlp::encode(&value.as_slice()).as_ref());
+            physical.begin_list(2).append(&0x20u8).append(&value);
+            *slot = Node::Leaf {
+                part: vec![],
+                value,
+            };
+        }
+        for _ in 2..16 {
+            branch.append_empty_data();
+            physical.append_empty_data();
+        }
+        let canonical = branch.append_empty_data().as_raw().to_vec();
+        assert_eq!(canonical.len(), 28 + size);
+        let hash = keccak256(&canonical);
+        let mut parent = RlpStream::new_list(2);
+        let mut row = RlpStream::new_list(2);
+        parent.append(&0x13u8);
+        row.append(&0x13u8);
+        let mut expected = Vec::new();
+        if size == 4 {
+            expected.push((hash, physical.out().to_vec()));
+            parent.append(&hash.as_slice());
+            row.append(&hash.as_slice());
+        } else {
+            parent.append_raw(&canonical, 1);
+            row.append_raw(&physical.out(), 1);
+        }
+        let root = keccak256(&parent.out());
+        expected.push((root, row.out().to_vec()));
+        let node = Node::Extension {
+            part: vec![3],
+            child: Box::new(Node::Branch(Box::new(children))),
+        };
+        let mut writes = vec![];
+        let result = encode_node(TrieSchema::Storage, &node, true, &mut writes).unwrap();
+        assert_eq!(result.hash, Some(root));
+        assert_eq!(writes, expected);
+    }
+}
