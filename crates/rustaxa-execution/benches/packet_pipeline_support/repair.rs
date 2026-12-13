@@ -42,14 +42,16 @@ pub fn run() -> Result<()> {
     let case = std::env::args().nth(2).unwrap_or_else(|| "single".into());
     let sizes: &[usize] = match case.as_str() {
         "single" | "varied" | "burst" | "known" => &[1499],
-        "chain" => &[1000, 1000, 1001, 1499],
-        "small" => &[78],
+        "chain" | "known-chain" => &[1000, 1000, 1001, 1499],
+        "small" | "sparse" => &[78],
         _ => anyhow::bail!("unknown repair case"),
     };
     let dir = tempfile::tempdir()?;
     let fixture = Fixture::with_senders(dir.path(), 128, 0)?;
     let app = fixture.open(&dir.path().join("node"))?;
-    let mut txs = (0..sizes.iter().sum::<usize>())
+    let referenced = sizes.iter().sum::<usize>();
+    let members = if case == "sparse" { 4500 } else { referenced };
+    let mut txs = (0..members)
         .map(|i| fixture.transaction_from(SenderPhase::Measured, i % 128, (i / 128) as u64))
         .collect::<Result<Vec<_>>>()?;
     let mut blocks = Vec::new();
@@ -86,7 +88,8 @@ pub fn run() -> Result<()> {
         let point = key.verifying_key().to_sec1_point(false);
         peers.push(pipeline.add_peer(NodeId::new(point.as_bytes()[1..].try_into()?))?);
     }
-    if case == "known" {
+    let preloaded = matches!(case.as_str(), "known" | "known-chain");
+    if preloaded {
         for chunk in txs.chunks(78) {
             ensure!(
                 peers[3].submit(
@@ -95,8 +98,8 @@ pub fn run() -> Result<()> {
                 ) == BenchmarkAdmission::Queued
             );
             pipeline.barrier(false)?;
+            ensure!(pipeline.take_observations()?.len() == chunk.len());
         }
-        ensure!(pipeline.take_observations()?.len() == txs.len());
     }
     sink.reset();
     let before = DAG_REPAIR.get(2);
@@ -193,7 +196,7 @@ pub fn run() -> Result<()> {
         if collector.is_some() && !batch {
             for (j, source) in peers.iter().enumerate() {
                 ensure!(pipeline.peer_knows_dag(source.peer(), pivot.0)? == (j <= i));
-                let known = j <= i || (case == "known" && j == 3);
+                let known = j <= i || (preloaded && j == 3);
                 ensure!(
                     pipeline.peer_knows_transaction(source.peer(), keccak256(&txs[0]).0)? == known
                 );
@@ -212,10 +215,14 @@ pub fn run() -> Result<()> {
             ensure!(pipeline.peer_knows_dag(peer.peer(), block.hash.0)?);
         }
     }
-    for tx in &txs {
+    for (index, tx) in txs.iter().enumerate() {
         let hash = keccak256(tx).0;
         let stored = query.transaction_by_hash(hash)?;
-        ensure!(stored.found && stored.transaction_rlp == *tx);
+        if index < referenced {
+            ensure!(stored.found && stored.transaction_rlp == *tx);
+        } else {
+            ensure!(!stored.found);
+        }
         for peer in &peers {
             ensure!(pipeline.peer_knows_transaction(peer.peer(), hash)?);
         }

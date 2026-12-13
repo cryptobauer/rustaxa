@@ -1,7 +1,7 @@
 use super::super::dag_ingress::{
     plan_dag_verification_gas, resolve_dag_block_transaction_payloads,
 };
-use super::super::dag_sync_ingress::select_dag_sync_transaction_payloads;
+use super::super::dag_sync_ingress::{SyncMember, SyncPayloads};
 use super::*;
 use crate::dag_transaction_service::DecodedDagTransaction;
 
@@ -139,16 +139,29 @@ fn resolved_dag_transactions_merge_packet_and_native_views_in_block_order() {
 fn dag_sync_staging_selects_only_each_blocks_referenced_transactions() {
     let (a, _) = signed_public_transaction();
     let (b, _) = signed_public_transaction_with_gas(30_000);
-    let tx = DecodedDagTransaction::decode(&a).unwrap();
-    let other = DecodedDagTransaction::decode(&b).unwrap();
-    let first = tx.hash();
-    let second = other.hash();
-    let payloads = std::collections::HashMap::from([(first, tx), (second, other)]);
-    for (hash, bytes) in [(first, a), (second, b)] {
-        let selected = select_dag_sync_transaction_payloads(&[hash, hash, H256::zero()], &payloads);
-        assert_eq!(selected.len(), 1);
-        assert_eq!(selected[&hash].transaction_rlp(), bytes);
+    let tx = LegacyTransactionEnvelope::decode(&a).unwrap();
+    let other = LegacyTransactionEnvelope::decode(&b).unwrap();
+    let first = tx.hash;
+    let second = other.hash;
+    let mut payloads = SyncPayloads::new(3);
+    let original = tx.rlp.as_ptr();
+    let duplicate = tx.clone();
+    for member in [tx, duplicate, other] {
+        payloads.insert(SyncMember::from_envelope(member));
     }
+    for (hash, bytes) in [(first, &a), (second, &b), (first, &a)] {
+        let selected = payloads.select(&[hash, hash, H256::zero()]);
+        assert_eq!(selected.len(), 1);
+        assert_eq!(selected[&hash].transaction_rlp(), bytes.as_slice());
+    }
+    assert!(payloads.can_retain());
+    let mut changed = a.clone();
+    changed[0] ^= 1;
+    assert!(payloads.take_match(0, &changed).is_none());
+    assert!(payloads.take_match(0, &b).is_some());
+    let member = payloads.take_match(1, &a).unwrap();
+    assert_eq!(member.decoded.transaction_rlp().as_ptr(), original);
+    assert!(payloads.take_match(0, &a).is_none());
 }
 
 #[test]
@@ -379,6 +392,13 @@ fn dag_sync_effects_follow_wire_order_through_rejection_and_retry() {
             .contains("NETWORK_DAG_SYNC_TRANSACTION_DECODE")
     );
     check(6, 3, &[&bad, &first]);
+    let mixed = ingest(5, 5, &[&first, &bad, &second, &first]).unwrap();
+    assert_eq!(mixed.transactions.len(), 2);
+    assert!(mixed.transactions[0].submission.accepted);
+    assert!(!mixed.transactions[1].submission.accepted);
+    assert_eq!(mixed.transactions[0].transaction_rlp, first);
+    assert_eq!(mixed.transactions[1].transaction_rlp, bad);
+    check(5, 5, &[&first, &bad, &second, &first]);
     let retry = ingest(6, 4, &[&second, &first, &second]).unwrap();
     assert_eq!(retry.transactions.len(), 3);
     assert!(retry.transactions.iter().all(|tx| tx.submission.accepted));
@@ -437,4 +457,32 @@ fn dag_sync_rechecks_policy_after_exact_cache_hit() -> Result<()> {
     drop(root);
     std::fs::remove_dir_all(path)?;
     Ok(())
+}
+
+#[test]
+fn dag_sync_retains_only_bounded_verified_members() {
+    let (bytes, _) = signed_public_transaction();
+    let envelope = LegacyTransactionEnvelope::decode(&bytes).unwrap();
+    let retain = |tx| {
+        let mut packet = SyncPayloads::new(1);
+        packet.insert(SyncMember::from_envelope(tx));
+        packet.can_retain()
+    };
+    let mut unsigned = envelope.clone();
+    unsigned.signature_valid = false;
+    assert!(!retain(unsigned));
+    let mut large = envelope.clone();
+    large.rlp.reserve_exact(SyncPayloads::MAX_BUFFERS);
+    assert!(!retain(large));
+    let mut packet = SyncPayloads::new(SyncPayloads::MAX_MEMBERS);
+    assert!(!packet.can_retain());
+    for i in 0..=SyncPayloads::MAX_MEMBERS {
+        let mut tx = envelope.clone();
+        tx.hash = H256::from_low_u64_be(i as u64);
+        packet.insert(SyncMember::from_envelope(tx));
+        if i + 1 == SyncPayloads::MAX_MEMBERS {
+            assert!(packet.can_retain());
+        }
+    }
+    assert!(!packet.can_retain());
 }

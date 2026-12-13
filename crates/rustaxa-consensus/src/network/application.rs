@@ -25,7 +25,7 @@ use super::service::{
     NetworkVotePacketReport,
 };
 use crate::consensus_application::{
-    ConsensusIngressService, DagBlockIngressRequest, DagIngressTrace, DagSyncIngressRequest,
+    ConsensusIngressService, DagBlockIngressRequest, DagIngressTrace,
     TransactionPacketIngressReport, TransactionPacketIngressRequest,
 };
 use crate::consensus_application_runtime::ConsensusExecutionPort;
@@ -362,36 +362,25 @@ impl ConsensusNetworkApi {
             owner_period,
             trace,
             |transactions, blocks, trace| {
-                let report = self.ingress.ingest_dag_sync_packet_observed(
-                    DagSyncIngressRequest {
-                        transactions: transactions
-                            .into_iter()
-                            .map(|transaction_rlp| TransactionPacketIngressRequest {
-                                submission: PublicTransactionSubmissionRequest {
-                                    transaction_rlp,
-                                    ..policy.clone()
-                                },
-                                peer_id,
-                            })
-                            .collect(),
-                        blocks: blocks
-                            .into_iter()
-                            .map(|block_rlp| DagBlockIngressRequest {
-                                block_rlp,
-                                transaction_rlps: Vec::new(),
-                                proposed: false,
-                            })
-                            .collect(),
-                    },
+                self.ingress.ingest_dag_sync_packet_observed(
+                    transactions.map(|transaction_rlp| TransactionPacketIngressRequest {
+                        submission: PublicTransactionSubmissionRequest {
+                            transaction_rlp,
+                            ..policy.clone()
+                        },
+                        peer_id,
+                    }),
+                    blocks
+                        .into_iter()
+                        .map(|block_rlp| DagBlockIngressRequest {
+                            block_rlp,
+                            transaction_rlps: Vec::new(),
+                            proposed: false,
+                        })
+                        .collect(),
                     execution,
                     trace,
-                )?;
-                let hashes = report
-                    .transactions
-                    .iter()
-                    .map(|tx| tx.submission.transaction_hash)
-                    .collect();
-                Ok((report, hashes))
+                )
             },
         )
     }

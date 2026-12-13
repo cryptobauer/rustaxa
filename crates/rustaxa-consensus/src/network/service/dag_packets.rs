@@ -355,9 +355,7 @@ impl ConsensusNetworkService {
             packet_rlp,
             owner_period,
             &mut None,
-            |transactions, blocks, _| {
-                admit(transactions, blocks).map(|report| (report, Vec::new()))
-            },
+            |transactions, blocks, _| admit(transactions.as_slice().to_vec(), blocks),
         )
     }
 
@@ -371,10 +369,10 @@ impl ConsensusNetworkService {
     ) -> Result<NetworkDagSyncIngressReport>
     where
         F: FnOnce(
-            Vec<Vec<u8>>,
+            &mut std::vec::IntoIter<Vec<u8>>,
             Vec<Vec<u8>>,
             &mut Option<&mut dyn DagIngressTrace>,
-        ) -> Result<(crate::DagSyncIngressReport, Vec<H256>)>,
+        ) -> Result<crate::DagSyncIngressReport>,
     {
         let decoded = observe_dag_ingress(
             trace,
@@ -463,16 +461,22 @@ impl ConsensusNetworkService {
                 blocks: Vec::new(),
             });
         }
-        let (native, checked) = admit(transactions.clone(), blocks, trace)?;
-        // Only the native adapter supplies a decoded prefix. A rejection leaves
-        // the remaining members for the original, incremental effect path.
-        let tail = transactions.iter().skip(checked.len()).map(|transaction| {
-            LegacyTransactionEnvelope::decode(transaction)
+        // Only native admission consumes the iterator. External callbacks get a
+        // copy, so their reports cannot substitute hashes for the wire bytes.
+        let count = transactions.len();
+        let mut tail = transactions.into_iter();
+        let native = admit(&mut tail, blocks, trace)?;
+        let transaction_reports = native.transactions;
+        let checked = transaction_reports
+            .iter()
+            .take(count - tail.len())
+            .map(|tx| Ok(tx.submission.transaction_hash));
+        // Decode the rejected packet's untouched suffix as effects are applied.
+        let hashes = checked.chain(tail.map(|transaction| {
+            LegacyTransactionEnvelope::decode(&transaction)
                 .context("NETWORK_DAG_SYNC_TRANSACTION_DECODE")
                 .map(|envelope| envelope.hash)
-        });
-        let hashes = checked.into_iter().map(Ok).chain(tail);
-        let transaction_reports = native.transactions;
+        }));
         let reports = native.blocks;
         let mut decision = self
             .lock_api()?
