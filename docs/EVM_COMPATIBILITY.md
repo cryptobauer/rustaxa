@@ -14,12 +14,13 @@ Inventory reviewed on 2026-12-06.
 
 | Reference | Evidence |
 | --- | --- |
-| Ethereum mainnet | Osaka is the execution part of Fusaka. BPO1 and BPO2 subsequently changed blob parameters. BPO2 took effect on 2026-01-07 UTC. Glamsterdam has no mainnet activation date. [Fusaka and BPO schedule][fusaka] · [Glamsterdam status][glamsterdam] |
-| Taraxa mainnet, chain ID 841 | Taraxa reported Cacti active at PBFT period 24,350,801. The project directed operators to C++ v1.14.2. Its genesis schedules Ficus at 11,616,000, Cornus at 15,610,000, and Soleirolia at 17,380,000. The retained mainnet snapshot ends at period 25,706,949, with block hash `0xe5b61be65207997d9d30536500b4bd8be3fc2bbe3ec00c38343f20282c6e5065` and a 2026-03-05 timestamp. Rustaxa replay matched the stored transfer receipts at that period and staking claim receipts and state roots at three earlier Cacti periods. [Activation announcement][cacti-live] · [Operator guidance][taraxa-docs] · [v1.14.2 genesis][upstream-genesis] · [Retained mainnet replay][mainnet-replay] |
-| Taraxa deployment evidence | Taraxa announced the shutdown of its public RPC and explorer. The published client, genesis and retained mainnet blocks establish the reference profile. They do not establish the current finalized period or which binaries operators run. [Shutdown announcement][rpc-shutdown] |
-| Rustaxa | Source baseline `42ca67e06803b0a9cd66553915dc64f524da64c4`. The production transition selects the Taraxa profile by period. The separate correction stages have no network activation mapping. [Mainnet genesis][rust-genesis] · [Production selection][selection] · [Correction stages][corrections] |
+| Ethereum comparison baseline | Osaka is the execution part of Fusaka. The subsequent BPO1 and BPO2 upgrades changed blob parameters. The mainnet schedule lists BPO2 for 2026-01-07 UTC. [Fusaka and BPO schedule][fusaka] |
+| Taraxa mainnet, chain ID 841 | The genesis configuration schedules Ficus at period 11,616,000, Cornus at 15,610,000, Soleirolia at 17,380,000 and Cacti at 24,350,801. [Upstream genesis][upstream-genesis] · [Rustaxa genesis][rust-genesis] |
+| Retained Taraxa history | The snapshot ends at period 25,706,949 on 2026-03-05, with block hash `0xe5b61be65207997d9d30536500b4bd8be3fc2bbe3ec00c38343f20282c6e5065`. Replay matched the stored transfer receipts there and the staking claim receipts and state roots at three earlier Cacti periods. [Retained mainnet replay][mainnet-replay] |
+| Rustaxa | Source baseline `42ca67e06803b0a9cd66553915dc64f524da64c4`. The production transition selects the Taraxa profile by period. The separate correction stages have no network activation mapping. [Production selection][selection] · [Correction stages][corrections] |
 
-The tables describe behavior in the cited code and recorded fork activations.
+These references establish the comparison baseline. Verify the current
+finalized period, deployed versions and endpoint availability separately.
 **Available** means the feature exists for the stated period. It does not certify
 all Ethereum fixtures. **Different** identifies a behavior that applications may
 observe. **Absent** means the implementation lacks the feature. **Outside scope**
@@ -237,13 +238,9 @@ When verifying slashing proofs, Rust follows the pinned default Go recovery back
 
 Existing Magnolia checks and proof ordering still apply. For replay, use the hash, gas, receipts, and state roots for the actual signed bytes. [Slashing verification](../crates/rustaxa-consensus/src/slashing/verification.rs) · [Recovery vectors](../crates/rustaxa-consensus/src/slashing/tests/signature_recovery.rs)
 
-[fusaka]: https://eips.ethereum.org/EIPS/eip-7607
-[glamsterdam]: https://ethereum.org/roadmap/glamsterdam/
-[cacti-live]: https://w.twstalker.com/taraxa_project/status/2016627329993212055
-[taraxa-docs]: https://github.com/Taraxa-project/taraxa-documentation
+[fusaka]: https://blog.ethereum.org/2025/11/06/fusaka-mainnet-announcement
 [upstream-genesis]: https://github.com/Taraxa-project/taraxa-node/blob/cacfeb64791255cafa8a638dc0d536361fc732fb/libraries/cli/include/cli/config_jsons/mainnet/mainnet_genesis.json
 [mainnet-replay]: ../crates/rustaxa-execution/src/production_transition/tests/retained_mainnet.rs
-[rpc-shutdown]: https://w.twstalker.com/taraxa_project/status/2031039710278058142
 [rust-genesis]: ../crates/rustaxa-config/assets/genesis/mainnet.json
 [selection]: ../crates/rustaxa-execution/src/production_transition.rs
 [corrections]: ../crates/rustaxa-types/src/evm_correction.rs
@@ -265,7 +262,7 @@ Existing Magnolia checks and proof ordering still apply. For replay, use the has
 [lifecycle]: ../crates/rustaxa-evm/src/journal/lifecycle.rs
 [dencun]: https://eips.ethereum.org/EIPS/eip-7569
 [pectra]: https://eips.ethereum.org/EIPS/eip-7600
-[eth-history]: https://ethereum.org/en/history/
+[eth-history]: https://ethereum.org/ethereum-forks/
 [dispatch]: ../crates/rustaxa-evm/src/driver/stateless_dispatch.rs
 [original]: ../crates/rustaxa-evm/src/stateless.rs
 [modexp]: ../crates/rustaxa-evm/src/modexp.rs
@@ -276,7 +273,7 @@ Existing Magnolia checks and proof ordering still apply. For replay, use the has
 [p256-eip]: https://eips.ethereum.org/EIPS/eip-7951
 [falcon]: ../crates/rustaxa-evm/src/falcon.rs
 [native]: ../crates/rustaxa-execution/src/native.rs
-[system-plan]: ../crates/rustaxa-execution/src/production_transition.rs
+[system-plan]: ../crates/rustaxa-execution/src/production_transition/bridge.rs
 [tx]: ../crates/rustaxa-types/src/transaction.rs
 [cpp-tx]: https://github.com/Taraxa-project/taraxa-node/blob/cacfeb64791255cafa8a638dc0d536361fc732fb/libraries/types/transaction/src/transaction.cpp#L42-L67
 [blackbox]: ../crates/rustaxa-blackbox/README.md
