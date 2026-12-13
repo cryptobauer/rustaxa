@@ -77,13 +77,14 @@ impl DagTransactionService {
         &self,
         anchor: H256,
         period: u64,
-        certified_blocks: &[DagSyncBlockRlp],
+        snapshot: &crate::pbft_execution_validation::PbftExecutionSnapshot,
         period_data_rlp: &[u8],
         retention_window: u64,
         nonces: Vec<TransactionServiceAccountNonceFact>,
         batch: &mut rustaxa_storage::StorageWriteBatch,
     ) -> Result<OwnerDagSuccessor> {
         let (dag, transaction) = self.lock_dag_and_transaction()?;
+        let certified_blocks = snapshot.dag_blocks();
         let mut metadata = std::collections::BTreeMap::new();
         let mut order = Vec::with_capacity(certified_blocks.len());
         for entry in certified_blocks {
@@ -112,8 +113,10 @@ impl DagTransactionService {
         };
         let (next_dag, plan) =
             dag.prepare_finalized_order_state(anchor, period, &order, anchor_level)?;
-        let facts =
-            crate::transaction::service::finalized_status_facts_from_period_data(period_data_rlp)?;
+        let facts = crate::transaction::service::finalized_status_facts_for_publication(
+            period_data_rlp,
+            Some(snapshot),
+        )?;
         let finalized = facts.iter().map(|fact| fact.hash).collect::<Vec<_>>();
         let gas_prices = facts
             .iter()

@@ -8,6 +8,7 @@ impl PbftService {
         &self,
         dag: &DagTransactionService,
         request: crate::pbft::application_finalization::PbftApplicationFinalizationRequest,
+        checked: &crate::pbft_execution_validation::PbftExecutionRequest,
         batch: &mut StorageWriteBatch,
         renew: bool,
         pillar_anchor: Option<crate::pbft::application_finalization::OwnerPillarAnchor>,
@@ -15,7 +16,7 @@ impl PbftService {
         use crate::pbft::finalization::PbftFinalizationStorageWriteStage;
         use crate::pbft::manager::{PbftRewardVoteResetStageGuard, PbftRewardVoteResetStagePort};
         let (plan, pillar_reference) =
-            crate::pbft::application_finalization::plan_owner_finalization(self, request)?;
+            crate::pbft::application_finalization::plan_owner_finalization(self, request, checked)?;
         let manager = self.manager.lock();
         let write = &plan.storage_write_intent;
         let mut primary_stage = PbftFinalizationStorageWriteStage::default();
