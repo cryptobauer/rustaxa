@@ -1,12 +1,38 @@
 # Validator metrics
 
-The validator serves Prometheus text at `GET /metrics` on its configured Prometheus listener. The listener works with public RPC disabled and supports gzip. Configure Prometheus to attach instance, deployment, and network labels to the scrape target.
+Use this guide to interpret a validator scrape. For external checks and
+alert rules, see [deployment monitoring](deployment/MONITORING.md).
 
-Use `up` for scrape reachability. A successful scrape shows that the HTTP listener can respond. Check collector freshness before interpreting sampled values. Metrics collection runs independently of log filters.
+## Check the listener
+
+The Prometheus listener serves `GET /metrics` independently of public RPC
+and log filters. It supports gzip. To try it with the loopback
+[quickstart](QUICKSTART.md), add this section to `config.toml` and restart.
+If the section already exists, edit it in place.
+
+```toml
+[network.prometheus]
+listen_port = 8888
+polling_interval_ms = 1000
+```
+
+Check `metrics_address` in the startup record. From the same host, run
+
+```sh
+curl -fsS http://127.0.0.1:8888/metrics | grep -E '^rustaxa_(finalized_period|collector_last_success_timestamp_seconds)'
+```
+
+Prometheus sets `up` for each scrape. Check the collector timestamps too.
+A reachable listener can still serve stale observations.
 
 ## Progress and participation
 
-New families use the `rustaxa_` prefix. The tables omit that prefix. The series count is the maximum per validator, including every label combination and histogram sample. Counters and histograms start at zero and reset on process start. A successful sample with a known zero publishes zero. Sampled gauges are absent before the first valid sample. Failed reads retain the last good value and its timestamp unless the table gives a different rule.
+The first three tables omit the `rustaxa_` prefix. Later tables use full
+names unless marked otherwise. Series counts include all label combinations
+and histogram samples for one validator. Counters and histograms reset on
+process start. A sampled gauge is absent until its first valid observation.
+Zero means a known zero. Failed reads retain the last good value and its
+timestamp unless the table specifies another rule.
 
 | Family | Type and maximum series | Owner and meaning |
 | --- | --- | --- |
@@ -19,7 +45,7 @@ New families use the `rustaxa_` prefix. The tables omit that prefix. The series 
 | `sync_target_period` | Gauge, 1 | Latest finalized PBFT period advertised by the active ready source when available, otherwise the highest finalized period advertised by a ready peer. The value becomes absent when the validator loses the last usable advertisement. Peer membership updates can clear this value while the native sync read fails. The target is peer-relative. |
 | `sync_queue_periods` | Gauge, 1 | Processable PBFT period entries in the native consensus sync queue. An uncertified tail waiting for certificate votes is excluded. |
 | `packet_queue_depth` | Gauge, 1 | Packets waiting across the socket scheduler's lanes. If the worker stops, this sample ages. |
-| `packet_queue_limit` | Gauge, 1 | Scheduler packet threshold. The existing pressure test applies when depth exceeds this value. |
+| `packet_queue_limit` | Gauge, 1 | Scheduler packet threshold. The pressure test applies when depth exceeds this value. |
 | `validator_vote_weight_known` | Gauge, 1 | Whether finalized-state eligibility for the configured wallets is known. A valid diagnostic read with unavailable weight gives 0. A known ineligible validator gives 1 here and 0 in legacy `pbft_votes_count`. |
 | `network_eligible_vote_weight` | Gauge, 1 | Total eligible vote weight at the finalized PBFT head. Absent when the weight is unavailable. |
 | `validator_votes_total` | Counter, 4 | Newly generated local PBFT votes accepted and durably inserted. `kind` is `propose`, `soft`, `cert`, or `next`. Inbound votes, duplicates, retained votes on recovery, and transport rebroadcasts are excluded. |
@@ -64,7 +90,9 @@ Public delivery counters and histograms use a fixed set of series. A zero for a 
 | `service_worker_exits_total` | Counter, 10 | Ten valid combinations of `service`, `transport`, `worker`, and `outcome`. RPC HTTP, RPC WebSocket, GraphQL HTTP, and metrics HTTP use `worker="accept"`. The metrics sampler uses `transport="none",worker="sampler"`. Outcomes are `expected` and `unexpected`. Process loss is visible through `up`. |
 | `log_records_dropped_total` | Counter, 1 | Records rejected by a full logging output queue. Reporting an interval in logs leaves this lifetime counter intact. |
 
-These original families, including the eight original collector labels, cover at most 156 series per validator. The follow-up adds at most 85 series per validator, including two series for the `pbft_quorum` collector. They exclude legacy request histograms, which retain their existing transport, IP, and raw method labels and overflow behavior. Legacy PBFT block detail is sampled separately and can skip intermediate blocks. It retains the header timestamp and transaction count semantics.
+The table excludes legacy request histograms with transport, IP and raw
+method labels. Legacy PBFT block detail is sampled separately and can skip
+intermediate blocks. Use finalized chain data for a complete history.
 
 ## Dashboard queries
 
@@ -96,7 +124,7 @@ Value proposal chooses a leader and has no summed-weight quorum. The soft and ce
 
 The round rows are absent before a successful read and disappear on a failed read. Check `rustaxa_collector_errors_total{collector="pbft_quorum"}` and the corresponding last-success timestamp. A new period, round, or step replaces the snapshot. Counters start at zero and reset with the process.
 
-A selected wallet passed its eligibility or sortition check. A repeated check contributes only when the owner performs the check again. Signing, proposal selection, or durable admission can still fail. A zero-weight result denotes a known draw with no weight. Use the existing `rustaxa_validator_votes_total` for newly admitted durable votes. Handoffs distinguish a freshly signed vote, retained own vote, and scheduled own-vote delivery. The denominator is one actual local vote transport call. Scheduled reward bundles and pillar votes use other paths. A retry counts only if it makes another actual transport attempt. A locally accepted handoff does not establish peer receipt or acceptance.
+A selected wallet passed its eligibility or sortition check. A repeated check contributes only when the owner performs the check again. Signing, proposal selection, or durable admission can still fail. A zero-weight result denotes a known draw with no weight. Use `rustaxa_validator_votes_total` for newly admitted durable votes. Handoffs distinguish a freshly signed vote, retained own vote, and scheduled own-vote delivery. The denominator is one actual local vote transport call. Scheduled reward bundles and pillar votes use other paths. A retry counts only if it makes another actual transport attempt. A locally accepted handoff does not establish peer receipt or acceptance.
 
 Compare `rustaxa_pbft_quorum_max_verified_weight < bool rustaxa_pbft_quorum_threshold` for the protocol value of interest. The comparison returns 1 for support below threshold, 0 for support at or above threshold, and no series when the threshold is unavailable. Check the corresponding snapshot phase, then compare recent selections, admitted votes and handoffs. A zero-weight draw can explain eligible stake with no new vote. Failed handoffs can explain durable local votes with poor delivery.
 
@@ -125,23 +153,15 @@ A client timeout alone cannot tell you whether the server started or
 finished a request. Compare the external RPC check with the request counters
 for the same validator and time interval.
 
-## Deployment monitoring
-
-Use the [monitoring runbook](deployment/monitoring.md) to configure the
-chain and RPC probes, identify the data volume and interpret alerts.
-
 ## Performance signals
 
-The performance families share the `rustaxa_` prefix. Counters describe
-events in this process and reset on restart. An absent gauge has no valid
-observation. A zero gauge represents a known empty state. Gauge values
-from different owners can reflect different instants. Use changes over a
+Gauge values from different owners can reflect different instants. Use changes over a
 window or sample after drain to reconcile event totals.
 
 The additional counters and timings are enabled when a metrics listener is configured.
 For a paired overhead comparison, set `RUSTAXA_VALIDATOR_SIGNALS=0` before
 startup to disable these additional metrics. Keep the Prometheus listener
-and workload settings fixed across runs. The [performance capture](logging.md#validator-performance-capture)
+and workload settings fixed across runs. The [performance capture](LOGGING.md#validator-performance-capture)
 has a separate enable flag.
 
 | Decision | Families (omit `rustaxa_`) | Interpretation |
@@ -155,12 +175,13 @@ has a separate enable flag.
 | Is writer capacity delaying healthy traffic? | `peer_deferred_write_events_total`, `peer_deferred_write_seconds`, `peer_deferred_response_fallbacks_total`, `peer_deferred_relay_fallbacks_total`, `peer_deferred_write_usage`, `peer_deferred_write_oldest_milliseconds` | Job and charged byte usage describe local reservation. The scheduler refreshes oldest age while it runs. Confirm peer receipt with a separate receiver. |
 | Did transaction packets add new work? | `peer_transaction_packets_total`, `peer_transaction_members_total` | Use member outcomes for new admissions, already known members, rejects and unfinished batches. A packet can carry multiple members. |
 
-New histograms publish a label combination after its first observation.
+Performance histograms publish a label combination after its first observation.
 Packet queue counters publish a combination after its first event. Missing
 series before that point indicate no observation. Use the existing process
 and collector metrics to distinguish a quiet node from missing telemetry.
 
-The performance schema has a tested maximum of 1,800 series per process,
+The [performance schema test](../crates/rustaxa-types/src/validator_signals.rs)
+checks an upper bound of 1,800 performance series per process,
 including histogram buckets, sums and counts. Duration histograms use the
 standard eight finite duration bounds. Value histograms for member counts
 use bounds of 1, 2, 4, 8, 16, 32, 128 and 1,024.
@@ -171,7 +192,7 @@ For an overview during a stall, show these series for the same validator.
 | --- | --- |
 | Durable head | `rustaxa_finalized_period` |
 | Quorum evidence age | `time() - rustaxa_collector_last_success_timestamp_seconds{collector="pbft_quorum"}` |
-| Recent certification stages | `time() - rustaxa_pbft_cert_stage_last_completed_timestamp_seconds`. Show the period and round beside each stage. Several stages can complete in the same second. |
+| Recent certification stages | `time() - rustaxa_pbft_cert_stage_last_completed_timestamp_seconds`. Show `rustaxa_pbft_cert_stage_last_completed_period` and `rustaxa_pbft_cert_stage_last_completed_round` beside each stage. Several stages can complete in the same second. |
 | Pending public RPC | `rustaxa_api_requests_in_flight{service="rpc"}` |
 | Held application gate | `rustaxa_application_gate_active` beside `rustaxa_application_publication_phase_active` |
 

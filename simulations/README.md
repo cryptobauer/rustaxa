@@ -2,7 +2,9 @@
 
 ## Run the live dashboard
 
-From the repository root on macOS or Linux, run:
+For a live demo, start in the repository root on macOS or Linux. For a
+test harness, see [Compose integration](#integrate-with-another-test).
+For repeatable workloads, see [scenario selection](#run-scenario-definitions-with-pytest).
 
 ```sh
 just dashboard
@@ -36,8 +38,7 @@ Use a fresh UUID for each dashboard launch. Initialization and readiness record
 this ID on the state volume. Activity waits for both records to match its own
 ID before it takes the funded senders, including after an interrupted launch.
 
-Initialization
-prepares one validator and one RPC node. The readiness job submits a funded
+Initialization prepares one validator and one RPC node. The readiness job submits a funded
 transfer and confirms its block on both nodes. The activity service then
 sends one signed payment per second by default. Open
 <http://127.0.0.1:8080> and select a payment to see its details. The dashboard
@@ -164,9 +165,9 @@ docker compose -p rustaxa-integration -f simulations/compose.yaml \
   -f simulations/compose.integration.yaml port rpc-node-0 7777
 ```
 
-Run the commands in order. Stop at the first failure. Check both jobs before
-using RPC. Each `test` must succeed. Its output file
-`/evidence/readiness.json` contains the chain ID, genesis hash, node names,
+Run the commands in order. Stop if either `init` or `ready` fails.
+Before using RPC, check the readiness report from the `ready` job.
+Its output file `/evidence/readiness.json` contains the chain ID, genesis hash, node names,
 and finalized transfer. Copy it from the job with `docker cp`, or read it
 from the project's evidence mount. On the host, use the reported port at
 `127.0.0.1`. A container on the project's default network uses
@@ -233,29 +234,36 @@ check at `/opt/compose_node.py`.
 
 ## Run scenario definitions with pytest
 
-Install the scenario dependencies and build the local image pair with the
-integration topology. Collection works without a container engine.
+Install the scenario dependencies and list the catalog. Collection and
+definition validation work without a container engine.
 
 ```sh
 python3 -m pip install -r simulations/requirements-dev.txt
+just simulation-list
+```
+
+Before running scenarios, build the local image pair with the integration topology.
+
+```sh
 docker compose -p rustaxa-scenario-build -f simulations/compose.yaml \
   -f simulations/compose.integration.yaml build
-just simulation-list
-python3 -m pytest simulations/scenario_suite.py -m load -k steady
-python3 -m pytest 'simulations/scenario_suite.py::test_scenario[recovery/validator-restart]'
-just simulation-integration
-just simulation-case recovery/validator-restart
-just simulation 'steady and not soak'
-just simulation-load
-just simulation-stress
 ```
+
+Choose a command by scope.
+
+| Scope | Command |
+| --- | --- |
+| One restart case | `just simulation-case recovery/validator-restart` |
+| Integration checks | `just simulation-integration` |
+| Steady workloads excluding soak | `just simulation 'steady and not soak'` |
+| All load scenarios including soak | `just simulation-load` |
+| All stress scenarios | `just simulation-stress` |
+| Filter by pytest marker and name | `python3 -m pytest simulations/scenario_suite.py -m load -k steady` |
 
 Device and container runtime versions belong in the qualification report.
 Ordinary pytest discovery runs the framework tests and skips this explicit
-scenario file. Collection and definition validation work offline. An empty selection returns
-pytest exit code 5. Category recipes run every item in their category,
-including the opt-in soak when explicitly selecting `simulation-load`. Use
-`simulation-integration` for the demo, restart, and short steady workload.
+scenario file. An empty selection returns pytest exit code 5. The integration
+checks cover transfer and resume, restart and the short steady workload.
 
 For each selected item, pytest starts an isolated network and writes
 `scenario-report.json` in the project's artifact directory. It collects

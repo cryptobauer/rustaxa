@@ -1,11 +1,11 @@
-# Review a Rust crate
+# Rust code review
 
 Use the [workspace manifest](../Cargo.toml) to identify the affected crates.
 Trace each change from its production caller. Use these paths as starting points.
 
 | Crate | Path to trace |
 | --- | --- |
-| rustaxa-types | Follow a signed transaction through its codec to the hash used by a caller. Check canonical bytes and malformed inputs. |
+| rustaxa-types | Follow a signed transaction through its codec to the hash used by a caller. Check canonical bytes, [empty receivers](EVM_COMPATIBILITY.md#legacy-sender-recovery) and malformed inputs. |
 | rustaxa-vdf | Follow DAG sortition proof generation and verification. Check proof bytes, weight or difficulty, and cancellation where supported. |
 | rustaxa-config | Follow a setting from node arguments and operator files to the selected configuration used at startup. Check precedence and errors. |
 | rustaxa-pbft-voting | Follow a signed vote into validation. Check its decision, weight, and instruction to record a replay marker. |
@@ -16,7 +16,7 @@ Trace each change from its production caller. Use these paths as starting points
 | rustaxa-arena | Follow a value through a network handoff queue. Check slot ownership, capacity exhaustion, and when a slot can be reused. |
 | rustaxa-network | Follow a peer packet from transport decoding to delivery. Check framing, queue limits, disconnects, and peer cleanup. |
 | rustaxa-bootnode | Follow a configured seed into peer discovery. Check identity persistence across restart and reuse of network discovery code. |
-| rustaxa-public-api | Follow a JSON-RPC call over HTTP and WebSocket. Check response and error parity, subscriptions, and connection cleanup. |
+| rustaxa-public-api | Follow a JSON-RPC call over HTTP and WebSocket. Check response and error parity, [Pillar signature encoding](RPC.md#chain-rpc-methods), subscriptions and connection cleanup. |
 | rustaxad | Follow validator startup from command-line arguments to running services and shutdown. Check partial startup failures and resource cleanup. |
 | rustaxa-blackbox | Start the release validator with isolated operator files and stores. Check the CLI, public RPC, and restart behavior. |
 
@@ -38,6 +38,15 @@ For routine changes, select the questions that apply to the changed path and its
 | Unsafe Rust and FFI | Identify who owns each buffer or handle and how long it lives. Check unsafe preconditions, thread access, callback lifetime, generated signatures, and translation of errors at native interfaces. |
 | Tests and documentation | Do tests exercise real callers, failure paths, and independent expected results? Check duplicate fixtures, timing-dependent assertions, and stale comments. Keep examples and public contracts consistent with behavior. |
 
+### Frame tracing costs
+
+For changes to OpenEthereum replay, measure stack and memory copies on a
+request for call frames alone. Compare with the same request including a VM
+trace. The [interpreter](../crates/rustaxa-evm/src/driver/interpreter.rs)
+takes snapshots when the observer requests opcode rows. Check the
+[observer](../crates/rustaxa-evm/src/openethereum_trace.rs) before removing
+that work. Compare frame output, faults and jumps on the same input.
+
 ## Coverage and findings
 
 Use this record for comprehensive audits and major architecture reviews. For routine changes, report relevant findings and checks with the change.
@@ -50,7 +59,7 @@ Use this record for comprehensive audits and major architecture reviews. For rou
 
 ## Dependency changes
 
-Run the [dependency audit](building.md#dependency-audit) and trace each
+Run the [dependency audit](BUILDING.md#dependency-audit) and trace each
 affected version to its caller. Distinguish release dependencies from
 build tools, tests and benchmarks. Check features, native libraries, pinned
 Git revisions and local patches. Record the revision and resolved versions
@@ -61,12 +70,4 @@ Check the observable contract, including malformed input, errors and resource
 limits. Use independent vectors for protocol bytes. Examples include
 [Falcon signatures](EVM_COMPATIBILITY.md#falcon-signatures),
 [WebSocket limits](RPC.md#websocket-subscriptions) and
-[storage upgrades](evm_cutover_validation.md#storage-engine-upgrades).
-
-## Earlier decisions
-
-The [first review records](https://github.com/cryptobauer/rustaxa/tree/e911d417525e5eb6e49ab0732b45a45217bc96fe/doc)
-preserve the original findings. Check subsequent changes before using their
-status. For signature recovery, empty receivers and compact pillar signatures,
-see [T09–T11](https://github.com/cryptobauer/rustaxa/blob/e911d417525e5eb6e49ab0732b45a45217bc96fe/doc/rust_types_review.md#protocol-decisions-for-separate-review).
-For frame tracing and revert errors, see [E09–E10](https://github.com/cryptobauer/rustaxa/blob/e911d417525e5eb6e49ab0732b45a45217bc96fe/doc/rust_evm_review.md#follow-up).
+[storage upgrades](RELEASE_QUALIFICATION.md#storage-engine-upgrades).

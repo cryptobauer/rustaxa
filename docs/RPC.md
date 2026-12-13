@@ -59,6 +59,14 @@ Use hexadecimal strings such as `"0x10"` for period and level arguments. Pass bo
 
 For example, `["0x10",false]` requests the DAG blocks at level 16 with transaction hashes. [Chain RPC handlers](../crates/rustaxa-public-api/src/rpc/chain.rs)
 
+When requested, Pillar block signatures contain `r` and `vs`. The top bit
+of `vs` holds the recovery ID parity. The other 255 bits come from `s`.
+An even recovery ID clears the top bit even if it was set in the stored
+signature. The archived C++ implementation retained that bit for these votes.
+[Historical comparison](https://github.com/cryptobauer/rustaxa/blob/e911d417525e5eb6e49ab0732b45a45217bc96fe/doc/rust_types_review.md#protocol-decisions-for-separate-review) ·
+[Vote encoding](../crates/rustaxa-types/src/pillar/vote.rs) ·
+[RPC fields](../crates/rustaxa-public-api/src/rpc/chain/encoding.rs)
+
 ## WebSocket subscriptions
 
 The listener accepts frames and messages up to 16 MiB each. It caps both

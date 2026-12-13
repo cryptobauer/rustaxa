@@ -4,7 +4,7 @@
 use anyhow::{Result, ensure};
 use ethereum_types::{H160, H256, U256};
 use std::cmp::Reverse;
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
 mod mutation;
 mod ordering;

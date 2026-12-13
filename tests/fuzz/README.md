@@ -45,7 +45,8 @@ Run a campaign on demand with the same dated nightly and cargo-fuzz version as
 the PBFT target. Run these commands from the repository root.
 
 ```sh
-run=$(mktemp -d /home/devbox/artifacts/rustaxa-cleanup/dag-fuzz-XXXXXXXX)
+mkdir -p "$HOME/artifacts/rustaxa"
+run=$(mktemp -d "$HOME/artifacts/rustaxa/dag-fuzz-XXXXXXXX")
 mkdir "$run/seed" "$run/working" "$run/crashes"
 cp crates/rustaxa-types/src/codec/rlp/fixtures/dag_bundle_cpp/bundle.rlp "$run/seed/reference.rlp"
 cp tests/fuzz/fixtures/finalized_dag_bundle/*.rlp "$run/seed/"

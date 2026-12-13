@@ -1,6 +1,7 @@
 //! Orders proposable payloads by sender, nonce, and gas price.
 
 use super::*;
+use std::collections::{BinaryHeap, binary_heap::PeekMut};
 
 impl TransactionQueue {
     /// Returns all accounts that currently own proposer transactions.
@@ -21,20 +22,22 @@ impl TransactionQueue {
         // The account map visits senders in address order. Its index preserves
         // the sender tie-break when two account heads have the same price.
         let mut iterators = Vec::with_capacity(self.account_nonce_transactions.len());
-        let mut heads = BTreeSet::new();
+        let mut heads = Vec::with_capacity(self.account_nonce_transactions.len());
         for transactions in self.account_nonce_transactions.values() {
             let mut transactions = transactions.values();
             let account_index = iterators.len();
             if let Some(hash) = transactions.next()
                 && let Some(entry) = self.entries.get(hash)
             {
-                heads.insert((Reverse(entry.entry.gas_price), account_index, *hash));
+                heads.push((entry.entry.gas_price, Reverse(account_index), *hash));
             }
             iterators.push(transactions);
         }
 
+        let mut heads = BinaryHeap::from(heads);
         let mut selected = Vec::new();
-        while let Some((_, account_index, hash)) = heads.pop_first() {
+        while let Some(mut head) = heads.peek_mut() {
+            let (_, Reverse(account_index), hash) = *head;
             selected.push(hash);
             if selected.len() as u64 == count {
                 break;
@@ -42,7 +45,9 @@ impl TransactionQueue {
             if let Some(next_hash) = iterators[account_index].next()
                 && let Some(entry) = self.entries.get(next_hash)
             {
-                heads.insert((Reverse(entry.entry.gas_price), account_index, *next_hash));
+                *head = (entry.entry.gas_price, Reverse(account_index), *next_hash);
+            } else {
+                PeekMut::pop(head);
             }
         }
         TransactionQueueOrderedHashesPlan {

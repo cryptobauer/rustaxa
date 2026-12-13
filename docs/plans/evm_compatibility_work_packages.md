@@ -4,8 +4,8 @@
 activation decision.
 
 **Scope:** Contract execution, signed transactions, and application tooling on
-Taraxa. The [compatibility inventory](EVM_COMPATIBILITY.md) owns current behavior
-and measured results. [Gravity](GRAVITY.md) owns accepted architecture rules.
+Taraxa. The [compatibility inventory](../EVM_COMPATIBILITY.md) owns current behavior
+and measured results. [Gravity](../GRAVITY.md) owns accepted architecture rules.
 
 **Completion:** Close this plan when every package has shipped, moved to an
 owned work item, or received a recorded deferral. Put shipped behavior and test
@@ -20,13 +20,13 @@ inputs carry over. If a rule depends on Ethereum's chain architecture or has
 unacceptable costs for Taraxa, describe how the alternative affects applications
 and how users can detect the difference. Preserve Taraxa's PBFT and DAG ordering,
 staking, and history model as design boundaries.
-[Ethereum Execution Specs][eels] · [Gravity](GRAVITY.md)
+[Ethereum Execution Specs][eels] · [Gravity](../GRAVITY.md)
 
 Use application workflows to set priorities. A signed type-2 deployment from a
 standard wallet or SDK measures a concrete gain in portability. The 4,781-case
 fixture run helps locate gaps. It includes many variants of the same feature
 and omits network admission and period reward distribution.
-[State fixture results](EVM_COMPATIBILITY.md#state-fixture-run-on-2026-12-06)
+[State fixture results](../EVM_COMPATIBILITY.md#state-fixture-run-on-2026-12-06)
 
 Start **1, 2, and 3** in parallel. Design **4 and 5** together, with signed
 type-2 submission as the first major interoperability milestone. Develop **6
@@ -46,7 +46,7 @@ unresolved differences, and cases that could not run. Keep Go or C++ replay for
 historical Taraxa behavior. Use EELS and release-node tests for new
 Ethereum-facing semantics. For each package, name an application workflow
 and the fixture families that qualify it. This package can start before a
-protocol decision. [Existing results](EVM_COMPATIBILITY.md#state-fixture-run-on-2026-12-06) · [Release qualification](evm_cutover_validation.md)
+protocol decision. [Existing results](../EVM_COMPATIBILITY.md#state-fixture-run-on-2026-12-06) · [Release qualification](../RELEASE_QUALIFICATION.md)
 
 ### 2. Wallet, developer, and indexer RPC
 
@@ -58,7 +58,7 @@ finalized view and document `pending`, `safe`, `finalized`, and pruned history
 semantics. Add fee methods when package 5 can expose the required fee data.
 Treat account proofs as separate storage work. A proof method needs a
 commitment and retention contract that the client can verify.
-[Rustaxa RPC](RPC.md) · [Ethereum Execution API][execution-api]
+[Rustaxa RPC](../RPC.md) · [Ethereum Execution API][execution-api]
 
 ### 3. Portable instructions and frame behavior
 
@@ -70,7 +70,7 @@ that Rustaxa can test in the same profile. Check zero and stack limits for CLZ,
 and nested revert, call context, static calls, and cleanup between transactions
 for transient storage. Include PUSH0 and MCOPY regression cases. Full EIP-1153
 parity also needs the related storage rules in package 4.
-[CLZ][clz] · [Transient storage][transient] · [Correction stages](../crates/rustaxa-types/src/evm_correction.rs)
+[CLZ][clz] · [Transient storage][transient] · [Correction stages](../../crates/rustaxa-types/src/evm_correction.rs)
 
 ### 4. State access, refunds, and resource pricing
 
@@ -141,7 +141,7 @@ Check delegation persistence, authorization nonce and chain ID, replacement
 and propagation, storage behavior, simulation, and sponsorship under
 concurrent DAG submission. Qualify a wallet and bundler flow before
 scheduling activation.
-[Installed contracts](EVM_COMPATIBILITY.md#precompiles-and-native-contracts) · [ERC-4337][erc4337] · [EIP-7702][delegation]
+[Installed contracts](../EVM_COMPATIBILITY.md#precompiles-and-native-contracts) · [ERC-4337][erc4337] · [EIP-7702][delegation]
 
 ### 9. Ethereum-specific block context and data availability
 
@@ -177,7 +177,7 @@ the affected package with the following checks.
   periods. Validate the last old period and first new period, then restart and
   sync a validator that missed activation. Check proposal verification and
   publication with the actual wire formats. Gravity C1, I1, P1, and P6 apply.
-  [Release qualification](evm_cutover_validation.md)
+  [Release qualification](../RELEASE_QUALIFICATION.md)
 
 Ethereum's revisions are evidence for evaluating earlier designs. It reduced
 storage refunds and removed the destruction refund in EIP-3529, then restricted

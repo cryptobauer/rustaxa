@@ -221,6 +221,9 @@ mod tests {
     use crate::peers::SessionId;
     use rustaxa_types::ethereum::NodeId;
 
+    #[cfg(target_os = "linux")]
+    mod benchmark;
+
     fn source() -> PacketSource {
         PacketSource {
             peer: PeerRef::new(NodeId::new([1; 64]), SessionId(1)),

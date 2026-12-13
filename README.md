@@ -10,17 +10,19 @@ target/release/rustaxad --version
 | Task | Guide |
 | --- | --- |
 | Trace validator startup and period finalization | [Architecture overview](docs/ARCHITECTURE.md) |
-| Install build tools and build either executable | [Build and test](docs/building.md) |
-| Start one node, query its finalized height, or reopen its stores | [Operator quickstart](docs/quickstart_guide.md) |
+| Check design decisions and terminology | [Architecture rules](docs/GRAVITY.md) · [Glossary](docs/GLOSSARY.md) |
+| Install build tools and build either executable | [Build and test](docs/BUILDING.md) |
+| Start one node, query its finalized height, or reopen its stores | [Operator quickstart](docs/QUICKSTART.md) |
 | Watch finalized payments on a local private chain | [Live dashboard demo](simulations/README.md#run-the-live-dashboard) |
 | Start a five-validator network for integration tests | [Compose integration network](simulations/README.md#integrate-with-another-test) |
 | Call the node or subscribe to events | [JSON-RPC and WebSocket](docs/RPC.md) |
-| Observe a running validator | [Logging](docs/logging.md) · [Validator metrics](docs/validator_metrics.md) · [Deployment monitoring](docs/deployment/monitoring.md) |
+| Observe a running validator | [Logging](docs/LOGGING.md) · [Validator metrics](docs/METRICS.md) · [Deployment monitoring](docs/deployment/MONITORING.md) |
 | Check contract and transaction behavior | [EVM compatibility](docs/EVM_COMPATIBILITY.md) |
-| Understand finalization and validator rewards | PBFT paper ([PDF](https://github.com/Taraxa-project/taraxa-node/blob/a0e85fe31eb03573cd92c165a5f81035cec9907e/doc/pbft/pbft.pdf), [LaTeX](https://github.com/Taraxa-project/taraxa-node/blob/a0e85fe31eb03573cd92c165a5f81035cec9907e/doc/pbft/latex/pbft.tex)) · [Reward distribution](docs/rewards_distribution.md) |
-| Review a crate or submit changes | [Crate review guide](docs/rust_crate_review_inventory.md) · [Repository guidelines](AGENTS.md) |
-| Qualify execution or recovery changes | [Release checks](docs/evm_cutover_validation.md) · [Validator black-box tests](crates/rustaxa-blackbox/README.md) |
-| Test the dashboard or parsers | [Dashboard browser tests](docs/building.md#dashboard-browser-tests) · [Parser fuzzing](tests/fuzz/README.md) |
+| Verify sortition proofs and signer compatibility | [VRF compatibility](docs/VRF_COMPATIBILITY.md) |
+| Understand finalization and validator rewards | PBFT paper ([PDF](https://github.com/Taraxa-project/taraxa-node/blob/a0e85fe31eb03573cd92c165a5f81035cec9907e/doc/pbft/pbft.pdf), [LaTeX](https://github.com/Taraxa-project/taraxa-node/blob/a0e85fe31eb03573cd92c165a5f81035cec9907e/doc/pbft/latex/pbft.tex)) · [Reward distribution](docs/REWARDS.md) |
+| Review a crate or submit changes | [Code review guide](docs/CODE_REVIEW.md) · [Repository guidelines](AGENTS.md) |
+| Verify compatibility and qualify a validator release | [Release qualification](docs/RELEASE_QUALIFICATION.md) · [Validator black-box tests](crates/rustaxa-blackbox/README.md) |
+| Test the dashboard or parsers | [Dashboard browser tests](docs/BUILDING.md#dashboard-browser-tests) · [Parser fuzzing](tests/fuzz/README.md) |
 
 ## License
 

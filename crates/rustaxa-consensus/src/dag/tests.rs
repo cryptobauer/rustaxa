@@ -1,5 +1,6 @@
 //! DAG graph, proposal, verification, and storage fixtures.
 
+mod benchmark;
 mod graph;
 mod proposal;
 mod proposer_policy;

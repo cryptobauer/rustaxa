@@ -33,7 +33,7 @@ fn compare_signed_runs(check: fn() -> Result<Vec<PeriodEvidence>>) -> Result<()>
     Ok(())
 }
 
-fn sign(
+pub(super) fn sign(
     selected: &rustaxa_config::SelectedProductionConfig,
     nonce: u64,
     receiver: Option<[u8; 20]>,
@@ -50,7 +50,7 @@ fn sign(
     })
 }
 
-fn constructor(runtime: &[u8]) -> Vec<u8> {
+pub(super) fn constructor(runtime: &[u8]) -> Vec<u8> {
     let size = u8::try_from(runtime.len()).expect("fixture runtime fits PUSH1");
     let mut creation = vec![
         0x60, size, 0x60, 0x0c, 0x60, 0x00, 0x39, 0x60, size, 0x60, 0x00, 0xf3,

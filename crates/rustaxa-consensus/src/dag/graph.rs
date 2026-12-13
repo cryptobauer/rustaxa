@@ -143,9 +143,23 @@ impl DagGraph {
         }
 
         let mut epoch_vertices = BTreeSet::from([anchor]);
-        for block in non_finalized_blocks.values().flatten() {
-            if self.reachable(*block, anchor) {
+        let mut excluded = BTreeSet::new();
+        // Higher levels usually settle the children first. An omitted child or
+        // a different level order can still require a full reachability search.
+        for block in non_finalized_blocks.values().rev().flatten() {
+            if *block == anchor {
+                continue;
+            }
+            let Some(children) = self.vertices.get(block) else {
+                continue;
+            };
+            if children.iter().any(|child| epoch_vertices.contains(child))
+                || (children.iter().any(|child| !excluded.contains(child))
+                    && self.reachable(*block, anchor))
+            {
                 epoch_vertices.insert(*block);
+            } else {
+                excluded.insert(*block);
             }
         }
 

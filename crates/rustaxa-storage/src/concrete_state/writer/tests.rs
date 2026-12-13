@@ -1,3 +1,6 @@
+#[cfg(target_os = "linux")]
+mod benchmark;
+
 use std::path::PathBuf;
 
 use num_bigint::BigUint;

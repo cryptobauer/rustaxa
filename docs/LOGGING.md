@@ -5,6 +5,12 @@ events at INFO and dependency events at WARN. Generated configurations also
 write the same records to rotating files under `<data-dir>/logs`. The
 `network` and `debug` profiles are available but disabled by default.
 
+The [quickstart configuration](example_config.toml) defines only a console
+output. To diagnose startup, check the [readiness events](#startup-and-progress)
+before looking for log files.
+
+## Record format
+
 Set `format = "compact"` for readable text or `format = "json"` for
 newline-delimited JSON. Set the format on each output. All enabled profiles
 that write to the same file pattern or to stderr must use the same format.
@@ -12,24 +18,32 @@ The timestamp is UTC in both formats. A JSON record has a stable `target`
 and contains structured values under `fields`.
 
 ```json
-{"timestamp":"2026-12-01T17:24:08.000000Z","level":"INFO","target":"rustaxa::sync","fields":{"event":"sync_completed","message":"Caught up with peer","start_period":14200,"finalized_period":14320,"elapsed_ms":8400}}
+{"timestamp":"2026-12-01T17:24:08.000000Z","level":"INFO","target":"rustaxa::sync","fields":{"event":"sync_completed","message":"PBFT catch-up completed","start_period":14200,"finalized_period":14320,"target_period":14320,"elapsed_ms":8400}}
 ```
 
 Use `target` and `fields.event` to select operational records. Periods,
 counts, and fields such as `elapsed_ms` are numbers. Dependency records may
 have different fields. Messages can change.
 
-`validator_ready` follows storage recovery, consensus initialization, and
-the configured listener binds. A failed optional listener produces
-`validator_started_degraded`. The validator reports `finalization_progress`
-every 60 seconds. During catch-up it includes the peer target period.
+## Startup and progress
+
+Check the event and the bound addresses in the startup record.
+
+| Event | Meaning and next check |
+| --- | --- |
+| `validator_ready` | Storage recovery and consensus startup succeeded. Check the reported listeners against the intended configuration. |
+| `validator_started_degraded` | A configured RPC or GraphQL WebSocket address is missing. Check the listener errors and port assignments. |
+| `validator_failed` | The validator stopped with an error. Read the error before restarting. A dashboard port conflict can prevent startup. |
+
+The [startup reporter](../crates/rustaxad/src/services.rs) reports local
+readiness. Check peer connectivity and finalized progress separately.
+The validator emits `finalization_progress` every 60 seconds. During
+catch-up it includes the peer target period.
 When the status sample is available, it includes the current PBFT period,
-round, and step. Use the PBFT snapshot and vote outcome metrics to compare
-verified support for a single value with the applicable threshold. See the
-[validator metrics guide](validator_metrics.md#pbft-round-diagnosis).
-After the first advance it reports `time_since_advance_ms`. Until then,
+round, and step. After the first advance it reports `time_since_advance_ms`. Until then,
 `time_since_advance_lower_bound_ms` reports how long this process has
-observed the restored period.
+observed the restored period. If progress stops, check the
+[PBFT snapshot and quorum thresholds](METRICS.md#pbft-round-diagnosis).
 
 ## Filters and reload
 
@@ -45,7 +59,7 @@ filters. The validator reapplies CLI overrides when it reloads logging.
 The config command and `--overwrite-config` still save these explicit
 overrides.
 
-The validator checks its configuration file every second. Write the update
+The validator checks its configuration file every second for logging changes. Write the update
 to a temporary file and rename it over the active file. The validator opens
 all replacement sinks before applying the edit. If validation or a file
 open fails, the current filters and sinks continue to operate. Check stderr
@@ -116,7 +130,7 @@ counts to distinguish discovery with no TCP attempts from failed dialing
 or authentication. Configured remote boot or priority peers arm the warning.
 When the validator seeks optional peers, a valid restored cache entry or a
 new discovery dial candidate also arms it. An isolated node with none of
-these peers stays quiet. The existing `first_usable_peer`
+these peers stays quiet. The `first_usable_peer`
 event records the late first peer, with `startup_grace_expired=true` if
 that peer arrived after the grace period. Log filters control which
 records reach the sink. Later peer loss and recovery use
@@ -132,11 +146,17 @@ failures, including transients that finish before the warning threshold.
 
 For a short private diagnostic run, set `RUSTAXA_VALIDATOR_SIGNAL_CAPTURE=1`
 before starting the validator. Retrieve `GET /diagnostics/validator-signals`
-through loopback in the validator's network namespace. The metrics listener
-must accept loopback connections. The response contains up to 1,536 recent
+through loopback in the validator's network namespace. Configure a
+[metrics listener](METRICS.md#check-the-listener) that accepts loopback connections. The response contains up to 1,536 recent
 diagnostic records and 512 durable-head records. Save it while the process
-is running. Use the [performance metrics](validator_metrics.md#performance-signals)
+is running. Use the [performance metrics](METRICS.md#performance-signals)
 to compare the capture with aggregate counts and timings.
+
+For the example listener, save the capture before shutdown.
+
+```sh
+curl -fsS http://127.0.0.1:8888/diagnostics/validator-signals -o validator-signals.txt
+```
 
 The first line gives the process ID and wall-clock origin in Unix nanoseconds.
 Each record has a monotonic offset from that origin, a component and a stage.

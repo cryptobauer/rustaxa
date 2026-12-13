@@ -1,4 +1,4 @@
-# Rustaxa architecture
+# Rustaxa architecture decisions
 
 Use this document for design decisions about the Rustaxa validator and peer discovery service. The voting, retention and execution rules below apply to validators. Cite the relevant rule ID when a decision involves a trade-off. Follow accepted rules within their scope. Proposed checks describe evidence to collect.
 
@@ -19,7 +19,7 @@ Use this document for design decisions about the Rustaxa validator and peer disc
 | P8 · Principle · project decision | During a bootnode outage, connected validators continue through existing peers. Restarting nodes can reconnect to reachable known peers. A fresh node needs a reachable peer address from configuration or discovery. | Retaining peer addresses reduces dependence on bootnode availability. An address can become stale. |
 | C2 · Constraint · repository guidelines | Prefer direct composition. When a domain needs a dependency interface, it owns the narrow trait and infrastructure supplies the adapter. Keep domain decisions independent of storage and wire formats. | Storage and encoding can evolve separately from voting and execution logic. Changes across a boundary require checks through the production caller. |
 
-C1 and C2 inherit their scope and details from the [repository guidelines](../AGENTS.md). For persistence changes, the release guide describes how to interrupt publication, reopen the paired stores and finalize the next signed period. [Release qualification](evm_cutover_validation.md)
+C1 and C2 inherit their scope and details from the [repository guidelines](../AGENTS.md). For persistence changes, the release guide describes how to interrupt publication, reopen the paired stores and finalize the next signed period. [Release qualification](RELEASE_QUALIFICATION.md)
 
 ## Implementation evidence
 
@@ -30,7 +30,7 @@ or qualification changes.
 | Rule | Status and evidence |
 | --- | --- |
 | P1 | Activation policy. Check network agreement for each proposed activation. |
-| C1 | Partial. [Execution fixtures and restart checks](evm_cutover_validation.md#local-checks) cover selected cases. Qualify the affected versions for each change. |
+| C1 | Partial. [Execution fixtures and restart checks](RELEASE_QUALIFICATION.md#publication-and-recovery-fixtures) cover selected cases. Qualify the affected versions for each change. |
 | I1 | Partial. [Vote preparation](../crates/rustaxa-consensus/src/pbft/service/vote_signing.rs) reads eligibility from prior state. The minimum safe retention set needs proof for each protocol version. |
 | P2 | Target. [Configuration](../crates/rustaxa-config/src/services.rs) computes the retention window but rejects local Light mode. A 24-hour rejoin remains unverified. |
 | P3 | Evaluation policy. Measure each proposal on its intended workload. |
@@ -38,7 +38,7 @@ or qualification changes.
 | P5 | Partial. [Startup](../crates/rustaxa-execution/src/production_owner/startup.rs) opens a matched store pair. Manual snapshot recovery and catch-up from a full node need end-to-end qualification. |
 | P6 | Unverified. Replay across activation must pass for the releases involved. |
 | I2 | Partial. The [PBFT manager test](../crates/rustaxa-consensus/src/pbft/manager/tests/tick.rs) checks that sync skips vote rebroadcast and certificate push but still runs the filter step. The [runner](../crates/rustaxa-consensus/src/consensus_application_runtime/runner.rs) dispatches [pillar votes](../crates/rustaxa-consensus/src/consensus_application_runtime/pillar.rs) before that check. The [synced period handler](../crates/rustaxa-consensus/src/pbft/service/synced_period.rs) can request a slashing transaction signature. Full enforcement remains unverified. |
-| P7 | Partial. [Metrics](validator_metrics.md) expose progress on a configured listener. Default visibility and overhead under load need measurement. |
+| P7 | Partial. [Metrics](METRICS.md) expose progress on a configured listener. Default visibility and overhead under load need measurement. |
 | P8 | Partial. [Discovery](../crates/rustaxa-network/src/discovery/persistence.rs) persists peer information. Qualify reconnection and fresh joins during an outage. |
 | C2 | Design policy. Review the [crate boundaries](ARCHITECTURE.md) and the production caller for each change. |
 
@@ -51,16 +51,16 @@ or qualification changes.
 - **Offline across activation (P1, P6).** Stop a validator before activation, advance the network across activation and install the upgraded binary. With the needed history available from peers, start from the existing stores. Compare the last pre-activation and first post-activation finalized results with the network, then check catch-up and eligible voting. This is a release expectation. Execution of this scenario remains unverified.
 - **Restart after pruning (I1, P2).** An operator restarts a lite validator after cleanup. Check that it can restore the finalized state and validate the next period with the retained data. Exercise records near the pruning boundary. Determine the safe deletion point from the active protocol and recovery path. [Production startup](../crates/rustaxa-execution/src/production_owner/startup.rs)
 - **Signing after restore (I2, P5).** An operator stops a validator, restores an older database, and starts it with the same key. Observe the signer during catch-up, including PBFT votes, pillar votes, DAG proposals and slashing transactions. Require zero new signatures from the validator key during sync. Check that a stalled sync or an unresolved earlier vote cannot enable signing. Verify automatic resumption after safe catch-up and eligibility.
-- **Diagnosing a stall (P4, P7).** Under sustained RPC load, have an operator inspect a validator whose reported finalized height has stopped advancing. With default diagnostics alone, check that the operator can read voting readiness, finalized progress, peer progress and RPC pressure. Measure collection overhead under the same load. [Validator metrics](validator_metrics.md)
+- **Diagnosing a stall (P4, P7).** Under sustained RPC load, have an operator inspect a validator whose reported finalized height has stopped advancing. With default diagnostics alone, check that the operator can read voting readiness, finalized progress, peer progress and RPC pressure. Measure collection overhead under the same load. [Validator metrics](METRICS.md)
 - **Bootnode outage (P8).** Take the configured bootnodes offline while enough ordinary validators remain connected to finalize. Check that finalized periods advance. Restart one node with a reachable known peer and check that it reconnects. Start a fresh node with a configured reachable ordinary peer and check that it joins. [Peer persistence](../crates/rustaxa-network/src/discovery/persistence.rs)
-
-## Domain language
-
-Read [GLOSSARY.md](GLOSSARY.md) before work that uses domain concepts. Use the binding definitions in their stated contexts and follow the glossary maintenance instructions.
 
 ## Use and maintenance
 
-The project decisions cover purpose, protocol evolution, voting correctness, peer service and performance trade-offs. Repository rules cover ownership and dependency direction. The precise voting data for each protocol version and the disk cost of the catch-up target require evidence from the affected implementation. The scenarios above are proposed checks.
+Use the [glossary](GLOSSARY.md) for binding definitions and the
+[architecture overview](ARCHITECTURE.md) for implemented crate boundaries.
+Keep implementation evidence separate from the decisions above. Record
+the protocol version, required voting history and measured storage cost
+when verifying retention requirements.
 
 Preserve rule IDs. Record the reason, scope and authority for a revision or exception. Mark replaced rules as superseded. Agent-derived rules remain proposals until accepted. Use an authorized exception within its scope. For any other conflict, propose a compliant design or ask for a decision. A principle exception cannot waive a constraint or invariant.
 
