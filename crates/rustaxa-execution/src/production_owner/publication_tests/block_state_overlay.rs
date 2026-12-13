@@ -204,20 +204,26 @@ fn sparse_transfers(
     selected: &rustaxa_config::SelectedProductionConfig,
     nonces: std::ops::Range<u64>,
 ) -> Result<Vec<Vec<u8>>> {
-    transfers_to(selected, nonces, 16)
+    transfers_to(
+        selected,
+        nonces,
+        16,
+        &[LegacyTransactionSigner::new(&[0x55; 32])?],
+    )
 }
 
 fn transfers_to(
     selected: &rustaxa_config::SelectedProductionConfig,
     nonces: std::ops::Range<u64>,
     receivers: u64,
+    senders: &[LegacyTransactionSigner],
 ) -> Result<Vec<Vec<u8>>> {
-    let signer = LegacyTransactionSigner::new(&[0x55; 32])?;
+    let width = senders.len() as u64;
     nonces
-        .map(|nonce| {
-            signer.sign(&LegacyTransactionInput {
-                nonce: nonce.into(),
-                receiver: Some(H160([0x40 + (nonce % receivers) as u8; 20])),
+        .map(|index| {
+            senders[(index % width) as usize].sign(&LegacyTransactionInput {
+                nonce: (index / width).into(),
+                receiver: Some(H160([0x40 + (index % receivers) as u8; 20])),
                 data: Vec::new(),
                 gas_price: selected.transaction_min_gas_price().max(1).into(),
                 gas: 21_000,
