@@ -184,10 +184,11 @@ impl PbftService {
         if !self.readiness.is_ready() {
             return Ok(None);
         }
-        self.proposal_with_hash_limit(
-            dag_transaction_service,
-            crate::pbft_execution_inputs::MAXIMUM_TRANSACTION_HASHES,
-        )
+        // Large fresh orders can consume the voting window before gossip.
+        // Prefer an earlier complete order. The first child can exceed this
+        // target, and peer blocks still use the full execution input budget.
+        const FRESH_ORDER_TARGET: u64 = 8_192;
+        self.proposal_with_hash_limit(dag_transaction_service, FRESH_ORDER_TARGET)
     }
 
     pub(super) fn proposal_with_hash_limit(

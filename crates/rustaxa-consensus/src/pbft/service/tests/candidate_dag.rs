@@ -366,6 +366,52 @@ fn fresh_proposal_reanchors_only_on_distinct_hash_overflow() -> Result<()> {
 }
 
 #[test]
+fn fresh_order_target_preserves_the_full_candidate_for_peer_checks() -> Result<()> {
+    let (path, storage) = temp_storage("rustaxa_consensus_fresh_order_target");
+    let service = PbftService::restore(storage.clone(), config(1))?;
+    let dag = dag_service(storage.clone());
+    let genesis = H256::repeat_byte(1);
+    let mut ghost = vec![genesis];
+    let mut pivot = genesis;
+    for (level, range) in [(1, 1..4097), (2, 4097..8193), (3, 8192..8194)] {
+        let hashes = range.map(H256::from_low_u64_be).collect::<Vec<_>>();
+        let bytes = super::block_support::proposal_block_with_hashes(pivot, level, 1, &hashes);
+        let block = dag_manager_block_from_rlp(&bytes)?;
+        pivot = block.hash;
+        dag.lock_dag()?.state.add_block(block)?;
+        save_dag_block_to_storage(storage.as_ref(), pivot, level, 0, &bytes)?;
+        ghost.push(pivot);
+    }
+    service.complete_bootstrap();
+    service.begin_proposal_session(native_proposal_fact(1, genesis, ghost.clone(), 100));
+    let step = service
+        .proposal_session_next_with_dag(&dag)?
+        .expect("proposal");
+    let expected = dag
+        .prepare_pbft_candidate_payload(1, ghost[2])?
+        .expect("prefix anchor");
+    assert_eq!(step.anchor_hash, ghost[2]);
+    assert_eq!(
+        step.order_hash,
+        pbft_candidate_dag_order_hash(&expected.payload)
+    );
+    let full = dag
+        .prepare_pbft_candidate_payload(1, pivot)?
+        .expect("original anchor");
+    let full_hash = pbft_candidate_dag_order_hash(&full.payload);
+    assert_ne!(step.order_hash, full_hash);
+    assert_eq!(
+        service.prepare_candidate_dag(&dag, 1, pivot, full_hash, 100)?,
+        PbftCandidateDagPreparationStatus::Valid
+    );
+    drop(dag);
+    drop(service);
+    drop(storage);
+    std::fs::remove_dir_all(path)?;
+    Ok(())
+}
+
+#[test]
 fn hash_overflow_only_moves_to_a_strict_ghost_predecessor() {
     use crate::pbft::manager::report_local_proposal_order;
     let [genesis, a, c, b] = [1, 2, 3, 4].map(H256::repeat_byte);
