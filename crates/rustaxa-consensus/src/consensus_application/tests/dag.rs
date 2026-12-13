@@ -137,22 +137,18 @@ fn resolved_dag_transactions_merge_packet_and_native_views_in_block_order() {
 
 #[test]
 fn dag_sync_staging_selects_only_each_blocks_referenced_transactions() {
-    let first = H256::repeat_byte(1);
-    let second = H256::repeat_byte(2);
-    let unreferenced = H256::repeat_byte(3);
-    let payloads = std::collections::HashMap::from([
-        (first, [0x11].as_slice()),
-        (second, [0x22].as_slice()),
-        (unreferenced, [0x33].as_slice()),
-    ]);
-    assert_eq!(
-        select_dag_sync_transaction_payloads(&[first], &payloads),
-        vec![vec![0x11]]
-    );
-    assert_eq!(
-        select_dag_sync_transaction_payloads(&[second], &payloads),
-        vec![vec![0x22]]
-    );
+    let (a, _) = signed_public_transaction();
+    let (b, _) = signed_public_transaction_with_gas(30_000);
+    let tx = DecodedDagTransaction::decode(&a).unwrap();
+    let other = DecodedDagTransaction::decode(&b).unwrap();
+    let first = tx.hash();
+    let second = other.hash();
+    let payloads = std::collections::HashMap::from([(first, tx), (second, other)]);
+    for (hash, bytes) in [(first, a), (second, b)] {
+        let selected = select_dag_sync_transaction_payloads(&[hash, hash, H256::zero()], &payloads);
+        assert_eq!(selected.len(), 1);
+        assert_eq!(selected[&hash].transaction_rlp(), bytes);
+    }
 }
 
 #[test]
@@ -326,4 +322,119 @@ fn dag_packet_trace_stops_at_the_stage_that_returns() {
     drop(network);
     drop(root);
     let _ = std::fs::remove_dir_all(path);
+}
+
+#[test]
+fn dag_sync_effects_follow_wire_order_through_rejection_and_retry() {
+    use crate::network::service::{
+        NETWORK_EFFECT_KIND_MARK_PEER_KNOWN, NETWORK_INGRESS_STATUS_DAG_BLOCK_REJECTED,
+        NETWORK_OBJECT_KIND_TRANSACTION, NetworkDagBlockIngressContext,
+    };
+    let path = temp_path("dag_sync_effect_order");
+    let mut config = bootstrap(path.clone());
+    config.consensus.pbft.network_identity.chain_id = 2_999;
+    let root = config.bootstrap().unwrap();
+    let network = root.network_api();
+    let (first, _) = signed_public_transaction();
+    let (second, _) = signed_public_transaction_with_gas(30_000);
+    let (bad, _) = signed_public_transaction_with_gas(u64::MAX);
+    let ingest = |lane, id, members: &[&[u8]]| {
+        let mut packet = RlpStream::new_list(4);
+        packet.append(&0u64).append(&0u64).begin_list(members.len());
+        for member in members {
+            packet.append_raw(member, 1);
+        }
+        packet.begin_list(0);
+        network.ingest_dag_sync_packet(
+            NetworkDagBlockIngressContext::sync_response(lane, [id as u8; 64], id),
+            &packet.out(),
+            &UnusedExecution,
+            Some(0),
+        )
+    };
+    let check = |lane, id, expected: &[&[u8]]| {
+        let batch = network.drain_work(lane, id, true, 10).unwrap();
+        assert_eq!(batch.effects.len(), expected.len());
+        for (effect, member) in batch.effects.iter().zip(expected) {
+            assert_eq!(effect.kind, NETWORK_EFFECT_KIND_MARK_PEER_KNOWN);
+            assert_eq!(effect.peer_id, [id as u8; 64]);
+            assert_eq!(effect.object_kind, NETWORK_OBJECT_KIND_TRANSACTION);
+            assert_eq!(effect.object_hash, rustaxa_types::keccak256(member).0);
+        }
+    };
+    let malformed = [0xc0];
+    assert!(ingest(6, 1, &[&first, &malformed]).is_err());
+    check(6, 1, &[]);
+    let rejected = ingest(5, 2, &[&bad, &second, &second]).unwrap();
+    assert_eq!(
+        rejected.decision.status,
+        NETWORK_INGRESS_STATUS_DAG_BLOCK_REJECTED
+    );
+    assert_eq!(rejected.transactions.len(), 1);
+    check(5, 2, &[&bad, &second, &second]);
+    let error = ingest(6, 3, &[&bad, &first, &malformed]).err().unwrap();
+    assert!(
+        error
+            .to_string()
+            .contains("NETWORK_DAG_SYNC_TRANSACTION_DECODE")
+    );
+    check(6, 3, &[&bad, &first]);
+    let retry = ingest(6, 4, &[&second, &first, &second]).unwrap();
+    assert_eq!(retry.transactions.len(), 3);
+    assert!(retry.transactions.iter().all(|tx| tx.submission.accepted));
+    check(6, 4, &[&second, &first, &second]);
+    assert_eq!(root.dag_transaction.transaction_queue_size().unwrap(), 0);
+    drop(network);
+    drop(root);
+    let _ = std::fs::remove_dir_all(path);
+}
+
+#[test]
+fn dag_sync_rechecks_policy_after_exact_cache_hit() -> Result<()> {
+    let path = temp_path("dag_sync_lookup");
+    let mut config = bootstrap(path.clone());
+    config.consensus.pbft.network_identity.chain_id = 2_999;
+    let root = config.bootstrap()?;
+    let (bytes, _) = signed_public_transaction();
+    let error = root
+        .ingress
+        .submit_packet_member_at_head(&bytes, &mut Some(1))
+        .unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "PUBLIC_TRANSACTION_ACCOUNT_FACTS_HEAD_MISMATCH"
+    );
+    let cache = &root.ingress.transaction_verification_cache;
+    let before = cache.stats();
+    let tx = cache.lookup(&bytes).context("missing verified envelope")?;
+    assert!(!root.dag_transaction.transaction_is_known(tx.hash.0)?);
+    for (limit, accepted) in [(21_000, true), (20_999, false), (21_000, true)] {
+        let mut submission = public_submission_request(bytes.clone());
+        submission.maximum_gas_limit = limit;
+        let report = root.ingest_dag_sync_packet(
+            DagSyncIngressRequest {
+                transactions: vec![TransactionPacketIngressRequest {
+                    submission,
+                    peer_id: [7; 64],
+                }],
+                blocks: Vec::new(),
+            },
+            &UnusedExecution,
+        )?;
+        assert_eq!(report.accepted, accepted);
+        assert_eq!(
+            report.transactions[0].submission.verification_status,
+            if accepted {
+                TransactionManagerVerifyTransactionStatus::Accepted
+            } else {
+                TransactionManagerVerifyTransactionStatus::InvalidGas
+            }
+        );
+        assert_eq!(report.transactions[0].submission.transaction_hash, tx.hash);
+    }
+    assert_eq!(cache.stats(), before);
+    assert_eq!(root.dag_transaction.transaction_queue_size()?, 0);
+    drop(root);
+    std::fs::remove_dir_all(path)?;
+    Ok(())
 }

@@ -182,12 +182,11 @@ impl ConsensusNetworkApi {
         &mut self,
         context: &NetworkDagBlockIngressContext,
         reports: &[DagBlockIngressReport],
-        transactions: &[Vec<u8>],
+        hashes: impl IntoIterator<Item = Result<H256>>,
     ) -> Result<NetworkIngressDecision> {
         let before = self.pending_effects.len();
-        for transaction in transactions {
-            let envelope = LegacyTransactionEnvelope::decode(transaction)
-                .context("NETWORK_DAG_SYNC_TRANSACTION_DECODE")?;
+        for hash in hashes {
+            let hash = hash?;
             self.enqueue_effect(NetworkEffect {
                 effect_id: 0,
                 source_payload_id: context.source_payload_id,
@@ -197,7 +196,7 @@ impl ConsensusNetworkApi {
                 packet_kind: 0,
                 payload_bytes: Vec::new(),
                 object_kind: NETWORK_OBJECT_KIND_TRANSACTION,
-                object_hash: envelope.hash.0,
+                object_hash: hash.0,
                 sync_kind: 0,
                 sync_start: 0,
                 reason_code: 0,

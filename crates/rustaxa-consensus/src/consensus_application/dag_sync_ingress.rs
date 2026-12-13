@@ -1,6 +1,8 @@
 //! Validates a DAG sync bundle and publishes transactions referenced by accepted blocks.
 
 use super::*;
+use crate::dag_transaction_service::DecodedDagTransaction;
+use std::collections::HashMap;
 
 impl ConsensusIngressService {
     /// Validates one DAG-sync transaction without publishing it to the live
@@ -10,11 +12,14 @@ impl ConsensusIngressService {
     fn validate_dag_sync_transaction(
         &self,
         request: TransactionPacketIngressRequest,
-    ) -> Result<TransactionPacketIngressReport> {
+    ) -> Result<(TransactionPacketIngressReport, DecodedDagTransaction)> {
         let _operation = self.composition.mutation()?;
         let transaction_rlp = request.submission.transaction_rlp;
-        let envelope = LegacyTransactionEnvelope::decode(&transaction_rlp)
-            .context("DAG_SYNC_TRANSACTION_DECODE_FAILED")?;
+        let envelope = match self.transaction_verification_cache.lookup(&transaction_rlp) {
+            Some(verified) => verified,
+            None => LegacyTransactionEnvelope::decode(&transaction_rlp)
+                .context("DAG_SYNC_TRANSACTION_DECODE_FAILED")?,
+        };
         let known = self.dag_transaction.transaction_is_known(envelope.hash.0)?;
         let verification = if known {
             TransactionManagerVerifyTransactionStatus::Accepted
@@ -35,7 +40,7 @@ impl ConsensusIngressService {
             .status
         };
         let accepted = verification == TransactionManagerVerifyTransactionStatus::Accepted;
-        Ok(TransactionPacketIngressReport {
+        let report = TransactionPacketIngressReport {
             submission: PublicTransactionSubmissionReport {
                 transaction_hash: envelope.hash,
                 accepted,
@@ -51,7 +56,8 @@ impl ConsensusIngressService {
             peer_id: request.peer_id,
             observe_transaction: false,
             transaction_rlp,
-        })
+        };
+        Ok((report, DecodedDagTransaction::from_envelope(envelope)))
     }
 
     /// Validates bundle transactions, then commits only transactions referenced
@@ -75,6 +81,7 @@ impl ConsensusIngressService {
         trace: &mut Option<&mut dyn DagIngressTrace>,
     ) -> Result<DagSyncIngressReport> {
         let _operation = self.composition.mutation()?;
+        let mut payloads = HashMap::new();
         let transactions = if request.transactions.is_empty() {
             Vec::new()
         } else {
@@ -84,7 +91,8 @@ impl ConsensusIngressService {
                 || {
                     let mut transactions = Vec::with_capacity(request.transactions.len());
                     for transaction in request.transactions {
-                        let report = self.validate_dag_sync_transaction(transaction)?;
+                        let (report, decoded) = self.validate_dag_sync_transaction(transaction)?;
+                        payloads.entry(decoded.hash()).or_insert(decoded);
                         let rejected = !report.submission.accepted;
                         transactions.push(report);
                         if rejected {
@@ -120,16 +128,10 @@ impl ConsensusIngressService {
                 accepted: false,
             });
         }
-        let mut payloads = std::collections::HashMap::new();
-        for report in &transactions {
-            payloads
-                .entry(report.submission.transaction_hash)
-                .or_insert(report.transaction_rlp.as_slice());
-        }
         let mut blocks = Vec::with_capacity(request.blocks.len());
         let mut accepted = true;
-        for mut block in request.blocks {
-            block.transaction_rlps = observe_dag_ingress(
+        for block in request.blocks {
+            let selected = observe_dag_ingress(
                 trace,
                 DagIngressStage::SyncTransactionSelection,
                 || {
@@ -140,7 +142,8 @@ impl ConsensusIngressService {
                 },
                 |_| DagIngressDecision::Passed,
             )?;
-            let report = self.ingest_dag_block_packet_observed(block, execution, trace, None)?;
+            let report =
+                self.ingest_dag_block_with_payloads(block, execution, trace, None, Some(selected))?;
             accepted &= report.accepted;
             let rejected = !report.accepted;
             blocks.push(report);
@@ -158,10 +161,13 @@ impl ConsensusIngressService {
 
 pub(super) fn select_dag_sync_transaction_payloads(
     block_hashes: &[H256],
-    packet_payloads: &std::collections::HashMap<H256, &[u8]>,
-) -> Vec<Vec<u8>> {
-    block_hashes
-        .iter()
-        .filter_map(|hash| packet_payloads.get(hash).map(|bytes| bytes.to_vec()))
-        .collect()
+    packet_payloads: &HashMap<H256, DecodedDagTransaction>,
+) -> HashMap<H256, DecodedDagTransaction> {
+    let mut selected = HashMap::new();
+    for hash in block_hashes {
+        if let Some(tx) = packet_payloads.get(hash) {
+            selected.entry(*hash).or_insert_with(|| tx.clone());
+        }
+    }
+    selected
 }
