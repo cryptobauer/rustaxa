@@ -184,6 +184,17 @@ impl PbftService {
         if !self.readiness.is_ready() {
             return Ok(None);
         }
+        self.proposal_with_hash_limit(
+            dag_transaction_service,
+            crate::pbft_execution_inputs::MAXIMUM_TRANSACTION_HASHES,
+        )
+    }
+
+    pub(super) fn proposal_with_hash_limit(
+        &self,
+        dag_transaction_service: &DagTransactionService,
+        maximum_hashes: u64,
+    ) -> Result<Option<PbftManagerProposalSessionStep>> {
         let Some((mut step, expected_period, expected_generation)) = ({
             let mut manager = self.manager_state();
             let generation = manager.proposal_session_generation;
@@ -203,12 +214,17 @@ impl PbftService {
                 return Ok(Some(step));
             }
             let requested_anchor = step.requested_anchor_hash;
-            let prepared = dag_transaction_service
-                .prepare_pbft_proposal_blocks(expected_period, requested_anchor)?;
+            let prepared = dag_transaction_service.prepare_pbft_proposal_blocks(
+                expected_period,
+                requested_anchor,
+                maximum_hashes,
+            )?;
+            let hash_prefix = prepared.as_ref().map_or(0, |order| order.hash_prefix);
             let report = match prepared {
                 Some(prepared) => PbftManagerProposalDagOrderReport {
                     anchor_hash: requested_anchor,
                     dag_blocks: prepared
+                        .blocks
                         .into_iter()
                         .map(|block| PbftManagerProposalDagBlockFact {
                             hash: block.hash,
@@ -223,8 +239,11 @@ impl PbftService {
                     order_available: false,
                 },
             };
-            let reported =
-                self.report_proposal_dag_order_for_generation(expected_generation, report);
+            let reported = self.report_proposal_dag_order_for_generation(
+                expected_generation,
+                report,
+                hash_prefix,
+            );
             let Some(reported) = reported else {
                 return Ok(None);
             };
@@ -236,14 +255,14 @@ impl PbftService {
         &self,
         expected_generation: u64,
         report: PbftManagerProposalDagOrderReport,
+        hash_prefix: usize,
     ) -> Option<PbftManagerProposalSessionStep> {
         let mut manager = self.manager_state();
         if manager.proposal_session_generation != expected_generation {
             return Some(stale_pbft_manager_proposal_session_step());
         }
-        manager
-            .proposal_session
-            .as_mut()
-            .map(|session| report_pbft_manager_proposal_dag_order(session, report))
+        manager.proposal_session.as_mut().map(|session| {
+            crate::pbft::manager::report_local_proposal_order(session, report, hash_prefix)
+        })
     }
 }

@@ -290,6 +290,15 @@ pub fn report_pbft_manager_proposal_dag_order(
     session: &mut PbftManagerProposalSession,
     report: PbftManagerProposalDagOrderReport,
 ) -> PbftManagerProposalSessionStep {
+    let count = report.dag_blocks.len();
+    report_local_proposal_order(session, report, count)
+}
+
+pub(crate) fn report_local_proposal_order(
+    session: &mut PbftManagerProposalSession,
+    report: PbftManagerProposalDagOrderReport,
+    hash_prefix: usize,
+) -> PbftManagerProposalSessionStep {
     let Some(requested_anchor) = session.requested_anchor else {
         session.terminal_status = Some(PbftManagerProposalStatus::InvalidBridgeFacts);
         session.error_code = "PBFT_MANAGER_PROPOSAL_NO_PENDING_DAG_ORDER".to_string();
@@ -311,6 +320,24 @@ pub fn report_pbft_manager_proposal_dag_order(
     }
 
     let included = pbft_manager_proposal_clip(&report.dag_blocks, session.fact.pbft_gas_limit);
+    if hash_prefix < report.dag_blocks.len() {
+        // The requested anchor can precede a dependency in the order.
+        // Only move back on GHOST and recompute the complete order.
+        let ghost = &session.fact.ghost_path;
+        if let Some(index) = ghost.iter().position(|hash| *hash == requested_anchor)
+            && index > 1
+        {
+            let earlier = &ghost[1..index];
+            let anchor = report.dag_blocks[..hash_prefix.min(included)]
+                .iter()
+                .rev()
+                .find(|block| earlier.contains(&block.hash))
+                .map_or(earlier[0], |block| block.hash);
+            session.current_anchor = anchor;
+            session.requested_anchor = Some(anchor);
+            return pbft_manager_proposal_request_order(anchor);
+        }
+    }
     if included != report.dag_blocks.len() {
         let Some(closest_anchor) = pbft_manager_proposal_closest_anchor(
             &session.fact.ghost_path,

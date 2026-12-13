@@ -109,6 +109,15 @@ pub(super) fn candidate_dag_block_rlp_at_level(
     level: u64,
     gas_estimation: u64,
 ) -> Vec<u8> {
+    proposal_block_with_hashes(pivot, level, gas_estimation, &[])
+}
+
+pub(super) fn proposal_block_with_hashes(
+    pivot: H256,
+    level: u64,
+    gas_estimation: u64,
+    transactions: &[H256],
+) -> Vec<u8> {
     let mut vdf = RlpStream::new_list(4);
     vdf.append(&vec![0x11_u8; 80]);
     vdf.append(&vec![0x22_u8]);
@@ -120,7 +129,7 @@ pub(super) fn candidate_dag_block_rlp_at_level(
     block.append(&0_u64);
     block.append(&vdf.out().to_vec());
     block.begin_list(0);
-    block.begin_list(0);
+    block.append_list::<H256, _>(transactions);
     block.append(&&[0_u8; 65][..]);
     block.append(&gas_estimation);
     block.out().to_vec()

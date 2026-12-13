@@ -9,6 +9,12 @@ pub(crate) struct DagPbftCandidatePayloadPreparation {
     pub total_gas: U256,
 }
 
+/// Canonical order and the longest prefix within the execution hash budget.
+pub(crate) struct ProposalOrder {
+    pub blocks: Vec<DagPbftCandidateBlockFact>,
+    pub hash_prefix: usize,
+}
+
 /// One canonical DAG block fact prepared for native PBFT proposal planning.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct DagPbftCandidateBlockFact {
@@ -49,11 +55,14 @@ impl DagTransactionService {
         &self,
         period: u64,
         anchor: H256,
-    ) -> Result<Option<Vec<DagPbftCandidateBlockFact>>> {
+        maximum_hashes: u64,
+    ) -> Result<Option<ProposalOrder>> {
         let Some((order, storage)) = self.pbft_candidate_order_and_storage(period, anchor)? else {
             return Ok(None);
         };
         let mut blocks = Vec::with_capacity(order.len());
+        let mut hashes = std::collections::HashSet::new();
+        let mut hash_prefix = 0;
         for hash in order {
             let Some(block_rlp) = storage
                 .dag()
@@ -64,12 +73,24 @@ impl DagTransactionService {
             };
             let block = DagBlock::try_from(DagBlockRlp::new(&block_rlp))
                 .context("PBFT_PROPOSAL_DAG_BLOCK_DECODE")?;
+            // Capture counts each hash once, including prior finalized transactions.
+            if hash_prefix == blocks.len()
+                && block.transactions.into_iter().all(|tx| {
+                    hashes.insert(tx);
+                    hashes.len() as u64 <= maximum_hashes
+                })
+            {
+                hash_prefix += 1;
+            }
             blocks.push(DagPbftCandidateBlockFact {
                 hash,
                 gas_estimation: block.gas_estimation,
             });
         }
-        Ok(Some(blocks))
+        Ok(Some(ProposalOrder {
+            blocks,
+            hash_prefix,
+        }))
     }
 
     /// Prepares one PBFT candidate's canonical DAG payload.

@@ -469,7 +469,7 @@ pub(super) fn limits() -> PbftExecutionInputLimits {
     PbftExecutionInputLimits {
         maximum_bytes: 16 * 1024 * 1024,
         maximum_dag_blocks: 4096,
-        maximum_transactions: 65536,
+        maximum_transactions: crate::pbft_execution_inputs::MAXIMUM_TRANSACTION_HASHES,
     }
 }
 pub(super) fn capture(

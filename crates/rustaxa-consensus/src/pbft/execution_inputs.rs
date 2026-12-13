@@ -3,6 +3,8 @@
 
 mod budget;
 
+pub(crate) const MAXIMUM_TRANSACTION_HASHES: u64 = 65_536;
+
 use crate::{
     consensus_application_runtime::SyncedCertificateRejected,
     dag::{DagSyncBlockRlp, dag_block_transaction_hashes},

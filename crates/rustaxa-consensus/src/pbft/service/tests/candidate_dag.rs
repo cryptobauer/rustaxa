@@ -189,6 +189,7 @@ fn proposal_session_stale_generation_preserves_same_and_different_period_replace
                     dag_blocks: Vec::new(),
                     order_available: false,
                 },
+                0,
             )
             .expect("stale result");
         assert_eq!(stale.action, PbftManagerProposalAction::ContractError);
@@ -320,4 +321,88 @@ fn proposal_session_native_dag_error_preserves_pending_request() -> Result<()> {
     drop(storage);
     std::fs::remove_dir_all(path)?;
     Ok(())
+}
+
+#[test]
+fn fresh_proposal_reanchors_only_on_distinct_hash_overflow() -> Result<()> {
+    let (path, storage) = temp_storage("rustaxa_consensus_proposal_hash_budget");
+    let service = PbftService::restore(storage.clone(), config(1))?;
+    let dag = dag_service(storage.clone());
+    let genesis = H256::repeat_byte(1);
+    let mut ghost = vec![genesis];
+    let mut pivot = genesis;
+    let a = H256::repeat_byte(11);
+    let b = H256::repeat_byte(12);
+    for (level, hashes) in [(1, vec![a]), (2, vec![a]), (3, vec![b])] {
+        let bytes = super::block_support::proposal_block_with_hashes(pivot, level, 1, &hashes);
+        let block = dag_manager_block_from_rlp(&bytes)?;
+        pivot = block.hash;
+        dag.lock_dag()?.state.add_block(block)?;
+        save_dag_block_to_storage(storage.as_ref(), pivot, level, 0, &bytes)?;
+        ghost.push(pivot);
+    }
+    service.complete_bootstrap();
+    for (limit, index) in [(2, 3), (1, 2), (0, 1)] {
+        service.begin_proposal_session(native_proposal_fact(1, genesis, ghost.clone(), 100));
+        let step = service
+            .proposal_with_hash_limit(&dag, limit)?
+            .expect("proposal");
+        let expected = dag
+            .prepare_pbft_candidate_payload(1, ghost[index])?
+            .expect("full order");
+        assert_eq!(step.action, PbftManagerProposalAction::BuildProposal);
+        assert_eq!(step.anchor_hash, ghost[index]);
+        assert_eq!(
+            step.order_hash,
+            pbft_candidate_dag_order_hash(&expected.payload)
+        );
+        assert_eq!(step.dag_blocks_included, index as u64);
+    }
+    drop(dag);
+    drop(service);
+    drop(storage);
+    std::fs::remove_dir_all(path)?;
+    Ok(())
+}
+
+#[test]
+fn hash_overflow_only_moves_to_a_strict_ghost_predecessor() {
+    use crate::pbft::manager::report_local_proposal_order;
+    let [genesis, a, c, b] = [1, 2, 3, 4].map(H256::repeat_byte);
+    let report = PbftManagerProposalDagOrderReport {
+        anchor_hash: c,
+        dag_blocks: [a, c, b]
+            .map(|hash| PbftManagerProposalDagBlockFact {
+                hash,
+                gas_estimation: 1,
+            })
+            .to_vec(),
+        order_available: true,
+    };
+    let mut session = create_pbft_manager_proposal_session(native_proposal_fact(
+        1,
+        genesis,
+        vec![genesis, a, b, c],
+        100,
+    ));
+    assert_eq!(
+        next_pbft_manager_proposal_session(&mut session).requested_anchor_hash,
+        c
+    );
+    let retry = report_local_proposal_order(&mut session, report.clone(), 2);
+    assert_eq!(retry.action, PbftManagerProposalAction::RequestDagOrder);
+    assert_eq!(retry.requested_anchor_hash, a);
+
+    let mut fact = native_proposal_fact(2, genesis, vec![a], 100);
+    fact.last_period_dag_anchor_hash = a;
+    fact.has_non_finalized_fallback = true;
+    fact.non_finalized_fallback_hash = c;
+    let mut session = create_pbft_manager_proposal_session(fact);
+    assert_eq!(
+        next_pbft_manager_proposal_session(&mut session).requested_anchor_hash,
+        c
+    );
+    let step = report_local_proposal_order(&mut session, report, 2);
+    assert_eq!(step.action, PbftManagerProposalAction::BuildProposal);
+    assert_eq!(step.anchor_hash, c);
 }

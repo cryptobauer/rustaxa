@@ -92,12 +92,12 @@ pub use period_advance::{
     plan_pbft_manager_advance_period_after_reset,
     validate_pbft_manager_advance_period_action_report,
 };
-pub(crate) use proposal::stale_pbft_manager_proposal_session_step;
 pub use proposal::{
     PbftManagerProposalSession, abort_pbft_manager_proposal_session,
     create_pbft_manager_proposal_session, next_pbft_manager_proposal_session,
     report_pbft_manager_proposal_dag_order,
 };
+pub(crate) use proposal::{report_local_proposal_order, stale_pbft_manager_proposal_session_step};
 pub use proposal_types::{
     PbftManagerProposalAction, PbftManagerProposalDagBlockFact, PbftManagerProposalDagOrderReport,
     PbftManagerProposalInitialFact, PbftManagerProposalSessionStep, PbftManagerProposalStatus,
