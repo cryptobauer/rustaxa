@@ -8,7 +8,33 @@ use rustaxa_types::concrete_state::{ConcreteRead, ConcreteReadError};
 use rustaxa_types::dashboard::{DetailRequest, DetailStatus};
 use rustaxa_types::validator_signals::rpc::RECEIPT_READ;
 
+struct PreparationHeadReads<'a>(&'a BoundConsensusApplication);
+
+impl Drop for PreparationHeadReads<'_> {
+    fn drop(&mut self) {
+        *self
+            .0
+            .preparing_thread
+            .write()
+            .unwrap_or_else(|e| e.into_inner()) = None;
+    }
+}
+
 impl BoundConsensusApplication {
+    // Preparation holds the exclusive application read scope. Close shared
+    // height reads before releasing that scope, including on early return.
+    pub(super) fn share_preparation_head<'a>(
+        &'a self,
+        action: &'a BoundApplicationAction<'_>,
+    ) -> Result<impl Drop + 'a> {
+        action.validate(self)?;
+        *self
+            .preparing_thread
+            .write()
+            .unwrap_or_else(|e| e.into_inner()) = Some(std::thread::current().id());
+        Ok(PreparationHeadReads(self))
+    }
+
     #[doc(hidden)]
     pub fn query_dashboard_detail(
         &self,
@@ -168,6 +194,13 @@ impl BoundConsensusApplication {
     }
     #[doc(hidden)]
     pub fn query_final_chain_last_block_number(&self) -> Result<u64> {
+        // This lookup goes directly to one metadata key and takes no application
+        // locks. Keep the shared guard through the read, never through fallback.
+        if let Ok(preparing) = self.preparing_thread.try_read()
+            && preparing.is_some_and(|id| id != std::thread::current().id())
+        {
+            return self.query.final_chain_last_block_number();
+        }
         let _action = self.source.read_class(GateClass::FinalizedHead)?;
         self.query.final_chain_last_block_number()
     }

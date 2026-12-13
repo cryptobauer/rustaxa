@@ -356,3 +356,33 @@ fn block_state_does_not_create_intermediate_concrete_versions() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn concurrent_head_read_during_proposal_preparation() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let (selected, vrf) = fixture(root.path(), true)?;
+    let selected = Arc::new(selected);
+    let app = open(&selected, &vrf)?;
+    let candidate = candidate::candidate_with_transactions(
+        &app,
+        &selected,
+        vrf,
+        sparse_transfers(&selected, 0..2)?,
+    )?;
+    let bound = &app.inner.application;
+    bound.integration_retain_finalization_candidate(&candidate.block)?;
+    let query = app.query_client();
+    bound.with_transition_preparation(&candidate.block, |_, _, _| {
+        assert!(query.final_chain_last_block_number().is_err());
+        let height = std::thread::scope(|scope| {
+            scope
+                .spawn(|| query.final_chain_last_block_number())
+                .join()
+                .unwrap()
+        })?;
+        assert_eq!(height, 0);
+        Ok(())
+    })?;
+    assert_eq!(query.final_chain_last_block_number()?, 0);
+    Ok(())
+}

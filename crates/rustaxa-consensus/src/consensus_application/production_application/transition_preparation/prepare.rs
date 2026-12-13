@@ -184,7 +184,7 @@ impl BoundConsensusApplication {
         ) -> Result<R>,
     ) -> Result<R> {
         let action = self.source.read()?;
-        action.validate(self)?;
+        let _head_reads = self.share_preparation_head(&action)?;
         if proposal_generation.is_some_and(|expected| expected != action.generation) {
             return Err(ProposalPreparationStale.into());
         }

@@ -266,6 +266,7 @@ impl BoundConsensusApplication {
                 qualified.concrete,
             )),
             query,
+            preparing_thread: Default::default(),
             production_configuration: qualified.production_configuration,
             transition_policy,
         })
