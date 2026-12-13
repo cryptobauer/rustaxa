@@ -1,4 +1,4 @@
-# Rustaxa architecture
+# Rustaxa architecture decisions
 
 Use this document for design decisions about the Rustaxa validator and peer discovery service. The voting, retention and execution rules below apply to validators. Cite the relevant rule ID when a decision involves a trade-off. Follow accepted rules within their scope. Proposed checks describe evidence to collect.
 
@@ -54,13 +54,13 @@ or qualification changes.
 - **Diagnosing a stall (P4, P7).** Under sustained RPC load, have an operator inspect a validator whose reported finalized height has stopped advancing. With default diagnostics alone, check that the operator can read voting readiness, finalized progress, peer progress and RPC pressure. Measure collection overhead under the same load. [Validator metrics](METRICS.md)
 - **Bootnode outage (P8).** Take the configured bootnodes offline while enough ordinary validators remain connected to finalize. Check that finalized periods advance. Restart one node with a reachable known peer and check that it reconnects. Start a fresh node with a configured reachable ordinary peer and check that it joins. [Peer persistence](../crates/rustaxa-network/src/discovery/persistence.rs)
 
-## Domain language
-
-Read [GLOSSARY.md](GLOSSARY.md) before work that uses domain concepts. Use the binding definitions in their stated contexts and follow the glossary maintenance instructions.
-
 ## Use and maintenance
 
-The project decisions cover purpose, protocol evolution, voting correctness, peer service and performance trade-offs. Repository rules cover ownership and dependency direction. The precise voting data for each protocol version and the disk cost of the catch-up target require evidence from the affected implementation. The scenarios above are proposed checks.
+Use the [glossary](GLOSSARY.md) for binding definitions and the
+[architecture overview](ARCHITECTURE.md) for implemented crate boundaries.
+Keep implementation evidence separate from the decisions above. Record
+the protocol version, required voting history and measured storage cost
+when verifying retention requirements.
 
 Preserve rule IDs. Record the reason, scope and authority for a revision or exception. Mark replaced rules as superseded. Agent-derived rules remain proposals until accepted. Use an authorized exception within its scope. For any other conflict, propose a compliant design or ask for a decision. A principle exception cannot waive a constraint or invariant.
 
