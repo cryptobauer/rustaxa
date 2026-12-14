@@ -387,6 +387,7 @@ pub fn ethereum(run: &Run) -> Result<()> {
         "eth_newFilter",
         json!([{"address":address,"topics":[topic]}]),
     )?;
+    let blocks = ws.rpc("eth_newBlockFilter", json!([]))?;
     let mut events = Vec::new();
     for number in 0..3 {
         let data = [selector("fireEvent(uint256)").to_vec(), word(number)].concat();
@@ -402,9 +403,20 @@ pub fn ethereum(run: &Run) -> Result<()> {
         events.push(logs[0].clone());
         hashes.push(tx);
     }
+    // Receipt reads can precede delivery. Block and log filters receive
+    // their updates under the same registry lock for each finalized block.
+    let last = &events.last().context("missing events")?["blockHash"];
+    poll(Duration::from_secs(5), || {
+        let changes = ws.rpc("eth_getFilterChanges", json!([blocks]))?;
+        let hashes = changes.as_array().context("expected block hashes")?;
+        Ok(hashes.contains(last).then_some(()))
+    })
+    .with_context(|| format!("waiting for block filter delivery of {last}"))?;
+    ensure!(ws.rpc("eth_uninstallFilter", json!([blocks]))? == true);
+    let changes = ws.rpc("eth_getFilterChanges", json!([all]))?;
     ensure!(
-        ws.rpc("eth_getFilterChanges", json!([all]))? == json!(events),
-        "event filter changes differ from receipts"
+        changes == json!(events),
+        "event filter changes {changes} differ from receipts {events:?}"
     );
     ensure!(
         ws.rpc("eth_getFilterLogs", json!([all]))? == json!(events),
