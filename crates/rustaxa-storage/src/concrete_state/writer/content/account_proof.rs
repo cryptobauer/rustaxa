@@ -29,6 +29,7 @@ impl ConcreteStateWriter {
         }
         let store = PriorAccountStore {
             state: PreparedTrieStore {
+                durable_accounts: None,
                 phase_rows: None,
                 writer: self,
                 prepared: None,

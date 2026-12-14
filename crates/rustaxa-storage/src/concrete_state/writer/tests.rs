@@ -335,3 +335,48 @@ fn changed_account_proofs_apply_to_the_new_root_only() {
         Err(ConcreteReadError::HistoryUnavailable(identity))
     );
 }
+
+#[test]
+fn version_probe_preserves_tombstones_and_compares_the_full_key() {
+    let rows = VersionProbe::default();
+    let prefix = [1; 32];
+    let mut other = prefix;
+    other[31] = 2;
+    rows.remember(prefix, &[]);
+    assert_eq!(rows.get(&prefix), Some(vec![]));
+    assert_eq!(rows.get(&other), None);
+    rows.remember(other, &[5; 65]);
+    assert_eq!(rows.get(&other), None);
+    rows.remember(other, &[4; 64]);
+    assert_eq!(rows.get(&other), Some(vec![4; 64]));
+    assert_eq!(rows.get(&prefix), None);
+}
+
+#[test]
+fn new_account_proof_takes_priority_over_a_durable_version() {
+    let database = TestDb::new();
+    let address = [7; 20];
+    let (_, second, original) = seed_two_periods(&database, address);
+    let writer = ConcreteStateWriter::open(&database.path, second).unwrap();
+    let next = account(2, 80, None, None, 0);
+    let prepared = writer
+        .prepare(
+            3.into(),
+            ConcreteStateMutationBatch {
+                accounts: vec![ConcreteAccountMutation::Upsert {
+                    address,
+                    record: next.clone(),
+                }],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(
+        writer.prepared_account(&prepared, address),
+        Ok(ConcreteRead::Present(next))
+    );
+    assert_eq!(
+        writer.verified_account(None, address),
+        Ok(ConcreteRead::Present(original))
+    );
+}

@@ -278,7 +278,7 @@ impl ConcreteStateWriter {
         branches: Option<&ProjectionBranches>,
     ) -> Result<ConcreteRead<ConcreteAccountRecord>, ConcreteReadError> {
         let identity = prepared.map_or(self.prior, |state| state.next);
-        self.account_rows(prepared, None, identity, address, branches)
+        self.account_rows(prepared, None, identity, address, branches, None)
     }
 
     pub(super) fn account_rows(
@@ -288,9 +288,11 @@ impl ConcreteStateWriter {
         identity: ConcreteStateIdentity,
         address: [u8; 20],
         branches: Option<&ProjectionBranches>,
+        durable_accounts: Option<&VersionProbe>,
     ) -> Result<ConcreteRead<ConcreteAccountRecord>, ConcreteReadError> {
         let path = account_version_prefix(address);
         let store = PreparedTrieStore {
+            durable_accounts,
             phase_rows,
             writer: self,
             prepared,
@@ -323,6 +325,7 @@ impl ConcreteStateWriter {
         prefix: [u8; 32],
     ) -> Result<Option<Vec<u8>>, ConcreteReadError> {
         PreparedTrieStore {
+            durable_accounts: None,
             phase_rows: None,
             writer: self,
             prepared,

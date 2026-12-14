@@ -92,6 +92,16 @@ impl PbftCandidateInputs {
         rewards: Vec<Vec<u8>>,
         limits: PbftExecutionInputLimits,
     ) -> std::result::Result<PbftExecutionSnapshot, PbftExecutionInputError> {
+        self.into_snapshot_with_previous(context, rewards, limits, None)
+    }
+
+    pub(crate) fn into_snapshot_with_previous(
+        self,
+        context: &PbftExecutionContext,
+        rewards: Vec<Vec<u8>>,
+        limits: PbftExecutionInputLimits,
+        previous: Option<&crate::pbft_execution_validation::VerifiedBatch>,
+    ) -> std::result::Result<PbftExecutionSnapshot, PbftExecutionInputError> {
         if context.facts().prior != self.prior
             || context.facts().previous_pbft_hash != self.previous_pbft_hash.0
         {
@@ -99,13 +109,14 @@ impl PbftCandidateInputs {
                 "PBFT_INPUT_CAPTURE_CONTEXT_MISMATCH".into(),
             ));
         }
-        let snapshot = PbftExecutionSnapshot::new(
+        let snapshot = PbftExecutionSnapshot::new_with_previous(
             self.block_rlp,
             self.dag,
             self.lookups,
             rewards,
             context,
             limits,
+            previous,
         )?;
         if let Some(order) = self.supplied_order
             && !order

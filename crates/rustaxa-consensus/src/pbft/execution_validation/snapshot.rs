@@ -13,6 +13,18 @@ impl PbftExecutionSnapshot {
         context: &PbftExecutionContext,
         limits: PbftExecutionInputLimits,
     ) -> std::result::Result<Self, PbftExecutionInputError> {
+        Self::new_with_previous(block_rlp, dag, lookups, reward_votes, context, limits, None)
+    }
+
+    pub(crate) fn new_with_previous(
+        block_rlp: Vec<u8>,
+        dag: Vec<DagSyncBlockRlp>,
+        lookups: Vec<PbftExecutionTransactionLookup>,
+        reward_votes: Vec<Vec<u8>>,
+        context: &PbftExecutionContext,
+        limits: PbftExecutionInputLimits,
+        previous: Option<&VerifiedBatch>,
+    ) -> std::result::Result<Self, PbftExecutionInputError> {
         let mut bytes = block_rlp.len() as u64;
         let mut charge = |amount: usize| -> std::result::Result<(), PbftExecutionInputError> {
             bytes = bytes
@@ -44,7 +56,7 @@ impl PbftExecutionSnapshot {
         {
             return Err(PbftExecutionInputError::LocalLimit);
         }
-        Self::resolve(block_rlp, dag, lookups, reward_votes, context).map_err(|error| {
+        Self::resolve(block_rlp, dag, lookups, reward_votes, context, previous).map_err(|error| {
             match error.downcast::<MissingInput>() {
                 Ok(missing) => PbftExecutionInputError::MissingTransaction(missing.0),
                 Err(error) => PbftExecutionInputError::InvalidStructure(format!("{error:#}")),
@@ -58,6 +70,7 @@ impl PbftExecutionSnapshot {
         lookups: Vec<PbftExecutionTransactionLookup>,
         reward_votes: Vec<Vec<u8>>,
         context: &PbftExecutionContext,
+        previous: Option<&VerifiedBatch>,
     ) -> Result<Self> {
         exact_rlp(&block_rlp)?;
         ensure!(
@@ -129,6 +142,9 @@ impl PbftExecutionSnapshot {
             resolved.keys().all(|key| seen_transactions.contains(key)),
             "PBFT_EXECUTION_UNEXPECTED_LOOKUP"
         );
+        let prior = previous
+            .map(|batch| batch.index(context))
+            .unwrap_or_default();
         let mut transactions = Vec::new();
         let mut finalized = Vec::new();
         for transaction in expected {
@@ -138,7 +154,12 @@ impl PbftExecutionSnapshot {
             {
                 PbftExecutionTransactionLookup::Included { hash, rlp } => {
                     exact_rlp(&rlp)?;
-                    let envelope = LegacyTransactionEnvelope::decode(&rlp)?;
+                    // Only the signed decode is immutable. Rebuild the DAG order,
+                    // exclusions, policy checks and request digest for this attempt.
+                    let envelope = match prior.get(&hash) {
+                        Some(tx) if tx.rlp == rlp => (*tx).clone(),
+                        _ => LegacyTransactionEnvelope::decode_owned(rlp)?,
+                    };
                     ensure!(
                         envelope.hash == hash
                             && envelope.signature_valid
@@ -168,6 +189,7 @@ impl PbftExecutionSnapshot {
                 }
             }
         }
+        drop(prior);
         order_finalized_transactions(&mut transactions)?;
         let expected_votes: Vec<H256> = Rlp::new(&block_rlp).list_at(6)?;
         let mut vote_hashes = Vec::new();
@@ -215,7 +237,7 @@ impl PbftExecutionSnapshot {
             link,
             metadata,
             dag,
-            transactions,
+            transactions: Arc::new(transactions),
             finalized,
             reward_votes,
             context_digest: context.digest,

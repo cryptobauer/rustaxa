@@ -308,3 +308,19 @@ fn ordering_rechecks_prices_and_sender_ties_at_every_nonce() {
         assert_eq!(plan.complete, count >= 9);
     }
 }
+
+#[test]
+fn known_hash_precedes_sender_overflow_and_replacement() {
+    let mut queue = TransactionQueue::new(20);
+    let original = entry(1, 1, 1, 1);
+    queue.insert(original.clone(), true).unwrap();
+    assert_eq!(
+        queue.insert(original.clone(), true).unwrap().status,
+        TransactionQueueInsertStatus::Known
+    );
+    assert_eq!(
+        queue.insert(entry(1, 1, 2, 2), true).unwrap().status,
+        TransactionQueueInsertStatus::Overflow
+    );
+    assert_eq!(queue.ordered_transactions(2), vec![original]);
+}

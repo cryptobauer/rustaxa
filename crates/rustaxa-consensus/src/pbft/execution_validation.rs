@@ -7,6 +7,9 @@
 pub(crate) mod fixtures;
 mod ordering;
 mod snapshot;
+mod verified;
+
+pub(crate) use verified::{PreviousTransactions, VerifiedBatch};
 
 pub(crate) use ordering::order_finalized_transactions;
 
@@ -246,7 +249,7 @@ pub struct PbftExecutionSnapshot {
     link: PbftBlockLink,
     metadata: PbftBlockMetadata,
     dag: Vec<DagSyncBlockRlp>,
-    transactions: Vec<LegacyTransactionEnvelope>,
+    transactions: Arc<Vec<LegacyTransactionEnvelope>>,
     finalized: Vec<(H256, FinalChainBlockNumber, Vec<u8>)>,
     reward_votes: Vec<Vec<u8>>,
     context_digest: [u8; 32],

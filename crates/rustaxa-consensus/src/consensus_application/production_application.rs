@@ -174,6 +174,7 @@ impl ApplicationScopeSource {
 /// Live consensus services bound to a storage owner and its current generation.
 /// Publication also requires the authority issued when the owner was restored.
 pub struct BoundConsensusApplication {
+    previous_transactions: crate::pbft_execution_validation::PreviousTransactions,
     core: ConsensusApplication,
     source: Arc<ApplicationScopeSource>,
     predecessor: std::sync::Mutex<certified_publication::PublicationPredecessor>,
