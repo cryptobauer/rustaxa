@@ -40,6 +40,15 @@ impl ConsensusIngressService {
             },
         )?;
         if prepared.cursor_id == 0 {
+            if prepared.accepted
+                && prepared.duplicate
+                && !request.proposed
+                && request.transaction_rlps.is_empty()
+            {
+                self.transaction_verification_cache
+                    .dag
+                    .remember(block_hash, transactions.decoded);
+            }
             let reject_code = if prepared.expired {
                 crate::dag::DAG_VERIFY_REJECT_EXPIRED_BLOCK
             } else if !prepared.accepted && !prepared.missing_references.is_empty() {
@@ -105,6 +114,11 @@ impl ConsensusIngressService {
                 return Err(error);
             }
         };
+        if commit.accepted && !request.proposed && request.transaction_rlps.is_empty() {
+            self.transaction_verification_cache
+                .dag
+                .remember(block_hash, transactions.decoded);
+        }
         let observation = author.filter(|_| commit.emit_verified).map(|author| {
             let omitted_tips = block
                 .tips

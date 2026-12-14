@@ -43,8 +43,10 @@ fn dag_verification_gas_uses_declared_weight_below_estimation_limit() {
     ];
 
     let supplied = std::collections::HashMap::from([(direct_hash, direct_attachment)]);
-    let plan =
-        plan_dag_verification_gas(&payloads, &supplied, DecodedDagTransaction::decode).unwrap();
+    let plan = plan_dag_verification_gas(&payloads, &supplied, |_, bytes| {
+        DecodedDagTransaction::decode(bytes).map(std::borrow::Cow::Owned)
+    })
+    .unwrap();
     assert_eq!(plan.direct_gas, 71_676);
     assert_eq!(plan.estimate_requests.len(), 1);
     assert_eq!(plan.estimate_requests[0].hash, estimated.hash.0);
@@ -77,9 +79,11 @@ fn dag_verification_gas_decodes_different_bytes_at_the_same_hash() {
         transaction_rlp: vec![0xc0],
     };
 
-    let error = plan_dag_verification_gas(&[payload], &supplied, DecodedDagTransaction::decode)
-        .err()
-        .expect("different payload bytes must be decoded");
+    let error = plan_dag_verification_gas(&[payload], &supplied, |_, bytes| {
+        DecodedDagTransaction::decode(bytes).map(std::borrow::Cow::Owned)
+    })
+    .err()
+    .expect("different payload bytes must be decoded");
     assert_eq!(
         error.to_string(),
         "DAG_BLOCK_INGRESS_GAS_TRANSACTION_DECODE"
@@ -116,6 +120,14 @@ fn dag_native_transaction_lookup_reuses_only_exact_verified_bytes() -> Result<()
         assert_eq!(actual.gas(), expected.gas());
     }
     assert!(root.ingress.dag_transaction(&[0xc0], &mut None).is_err());
+    let batch = [DecodedDagTransaction::decode(&bytes)?];
+    let lookup = |pos, raw: &[u8]| {
+        root.ingress
+            .native_member(Some(&batch), pos, raw, &mut None)
+    };
+    assert!(matches!(lookup(0, &bytes)?, std::borrow::Cow::Borrowed(_)));
+    assert!(matches!(lookup(1, &bytes)?, std::borrow::Cow::Owned(_)));
+    assert!(lookup(0, &[0xc0]).is_err());
     let mut malformed = bytes;
     malformed.push(0x80);
     assert!(cache.lookup(&malformed).is_none());

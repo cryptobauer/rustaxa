@@ -414,7 +414,30 @@ fn dag_packet_rechecks_dependencies_and_preserves_peer_and_storage_effects() -> 
         &[(NETWORK_OBJECT_KIND_DAG_BLOCK, child_hash)],
     )?;
 
+    let native = root
+        .ingress
+        .transaction_verification_cache
+        .dag
+        .load(child_hash)
+        .unwrap();
+    assert_eq!(native.len(), 1);
+    assert_eq!(native[0].transaction_rlp(), transaction);
+    assert!(
+        root.ingress
+            .transaction_verification_cache
+            .dag
+            .load(parent_hash)
+            .is_none()
+    );
     execution.gas_used.set(TRANSACTION_WEIGHT + 1);
+    let replay = peer(14, 10);
+    assert_rejected(
+        network.ingest_dag_block_packet(replay.clone(), &packet(&child_rlp, &[]), &execution)?,
+        NETWORK_INGRESS_STATUS_DAG_BLOCK_MALICIOUS,
+        NETWORK_DAG_REJECTION_ACTION_MALICIOUS,
+        DAG_VERIFY_REJECT_INCORRECT_TRANSACTIONS_ESTIMATION,
+    );
+    assert_peer_marks(&network, replay, &[])?;
     let gas_peer = peer(11, 7);
     assert_rejected(
         network.ingest_dag_block_packet(gas_peer.clone(), &child_packet.clone(), &execution)?,
@@ -427,7 +450,7 @@ fn dag_packet_rechecks_dependencies_and_preserves_peer_and_storage_effects() -> 
 
     {
         let requests = execution.requests.borrow();
-        assert_eq!(requests.len(), 6);
+        assert_eq!(requests.len(), 7);
         for request in requests.iter() {
             assert_eq!(request.proposal_period, 0);
             assert_eq!(request.transactions.len(), 1);
@@ -492,7 +515,7 @@ fn dag_packet_rechecks_dependencies_and_preserves_peer_and_storage_effects() -> 
     );
     assert_peer_marks(&network, invalid_peer, &[])?;
     assert_eq!(root.storage.dag().by_hash_rlp_optional(invalid_hash)?, None);
-    assert_eq!(execution.requests.borrow().len(), 7);
+    assert_eq!(execution.requests.borrow().len(), 8);
     assert_eq!(
         dag_persistence_counters_from_storage(&root.storage)?.dag_blocks,
         counters.dag_blocks + 1

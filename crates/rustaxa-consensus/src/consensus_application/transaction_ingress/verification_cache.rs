@@ -31,6 +31,7 @@ pub struct TransactionVerificationCacheStats {
 
 /// Retains only the result of signed legacy decoding for this application's lifetime.
 pub(in crate::consensus_application) struct TransactionVerificationCache {
+    pub(in crate::consensus_application) dag: super::super::dag_ingress::NativeBatch,
     hash: RandomState,
     state: Mutex<CacheState>,
 }
@@ -69,6 +70,7 @@ impl CacheSet {
 impl Default for TransactionVerificationCache {
     fn default() -> Self {
         Self {
+            dag: Default::default(),
             hash: RandomState::new(),
             state: Mutex::new(CacheState {
                 sets: Box::new(std::array::from_fn(|_| CacheSet::default())),
