@@ -108,6 +108,14 @@ fn dag_native_transaction_lookup_reuses_only_exact_verified_bytes() -> Result<()
 
     let (other, _) = signed_public_transaction_with_gas(71_677);
     assert!(cache.lookup(&other).is_none());
+    for raw in [&bytes, &other] {
+        let actual = root.ingress.dag_transaction(raw, &mut None)?;
+        let expected = DecodedDagTransaction::decode(raw)?;
+        assert_eq!(actual.transaction_rlp(), expected.transaction_rlp());
+        assert_eq!(actual.hash(), expected.hash());
+        assert_eq!(actual.gas(), expected.gas());
+    }
+    assert!(root.ingress.dag_transaction(&[0xc0], &mut None).is_err());
     let mut malformed = bytes;
     malformed.push(0x80);
     assert!(cache.lookup(&malformed).is_none());

@@ -1,5 +1,6 @@
 //! Authentication and encoding of persisted trie nodes.
 
+use super::super::witness_rlp::{Part, data, list};
 use super::*;
 
 struct Decoded {
@@ -173,6 +174,8 @@ pub(super) fn encode_node(
     is_root: bool,
     writes: &mut Vec<([u8; 32], Vec<u8>)>,
 ) -> Result<Encoded, ConcreteReadError> {
+    use Part::{Data, Raw};
+
     match node {
         Node::Empty => Ok(Encoded {
             canonical_field: vec![0x80],
@@ -180,7 +183,7 @@ pub(super) fn encode_node(
             hash: None,
         }),
         Node::Hash(hash) => {
-            let field = rlp::encode(&hash.as_slice()).to_vec();
+            let field = data(hash)?;
             Ok(Encoded {
                 canonical_field: field.clone(),
                 physical_field: field,
@@ -191,92 +194,87 @@ pub(super) fn encode_node(
             let compact = encode_compact(part, true);
             let canonical = schema.canonical_leaf(&compact, value)?;
             let hash = (is_root || canonical.len() >= 32).then(|| keccak256(&canonical));
-            let mut physical = RlpStream::new_list(if hash.is_some() || value.len() <= 8 {
-                2
-            } else {
-                1
-            });
-            physical.append(&compact.as_slice());
-            if let Some(hash) = hash {
-                physical.append(&hash.as_slice());
-            } else if value.len() <= 8 {
-                physical.append(&value.as_slice());
-            }
-            let physical = physical.out().to_vec();
-            if is_root {
-                writes.push((hash.expect("root is hashed"), physical.clone()));
-            }
-            Ok(Encoded {
-                canonical_field: hash
-                    .map(|hash| rlp::encode(&hash.as_slice()).to_vec())
-                    .unwrap_or_else(|| canonical.clone()),
-                physical_field: physical,
-                hash,
-            })
+            let physical = match &hash {
+                Some(hash) => list(&[Data(&compact), Data(hash)])?,
+                None if value.len() <= 8 => list(&[Data(&compact), Data(value)])?,
+                None => list(&[Data(&compact)])?,
+            };
+            short_node(canonical, physical, hash, is_root, writes)
         }
         Node::Extension { part, child } => {
             let child = encode_node(schema, child, false, writes)?;
             let compact = encode_compact(part, false);
-            let mut canonical = RlpStream::new_list(2);
-            canonical.append(&compact.as_slice());
-            canonical.append_raw(&child.canonical_field, 1);
-            let canonical = canonical.out().to_vec();
+            let canonical = list(&[Data(&compact), Raw(&child.canonical_field)])?;
             let hash = (is_root || canonical.len() >= 32).then(|| keccak256(&canonical));
-            let mut physical = RlpStream::new_list(2);
-            physical.append(&compact.as_slice());
-            physical.append_raw(&child.physical_field, 1);
-            let physical = physical.out().to_vec();
-            if is_root {
-                writes.push((hash.expect("root is hashed"), physical.clone()));
-            }
-            Ok(Encoded {
-                canonical_field: hash
-                    .map(|hash| rlp::encode(&hash.as_slice()).to_vec())
-                    .unwrap_or_else(|| canonical.clone()),
-                physical_field: physical,
-                hash,
-            })
+            let physical = list(&[Data(&compact), Raw(&child.physical_field)])?;
+            short_node(canonical, physical, hash, is_root, writes)
         }
         Node::Branch(children) => {
-            let mut canonical = RlpStream::new_list(17);
-            let mut physical = RlpStream::new_list(16);
-            for child in children.iter() {
-                match child {
-                    Node::Empty => {
-                        canonical.append_empty_data();
-                        physical.append_empty_data();
-                    }
-                    Node::Hash(hash) => {
-                        canonical.append(&hash.as_slice());
-                        physical.append(&hash.as_slice());
-                    }
-                    _ => {
-                        let child = encode_node(schema, child, false, writes)?;
-                        canonical.append_raw(&child.canonical_field, 1);
-                        physical.append_raw(&child.physical_field, 1);
-                    }
+            // Only expanded children need owned fields. Empty slots and existing
+            // references can supply both lists directly.
+            let mut expanded: [Option<Encoded>; 16] = std::array::from_fn(|_| None);
+            for (slot, child) in expanded.iter_mut().zip(children.iter()) {
+                if !matches!(child, Node::Empty | Node::Hash(_)) {
+                    *slot = Some(encode_node(schema, child, false, writes)?);
                 }
             }
-            canonical.append_empty_data();
-            let canonical = canonical.out().to_vec();
-            let physical = physical.out().to_vec();
-            let hash = (is_root || canonical.len() >= 32).then(|| keccak256(&canonical));
-            if let Some(hash) = hash {
-                writes.push((hash, physical.clone()));
+            let field = |i: usize, physical: bool| match (&children[i], &expanded[i]) {
+                (Node::Hash(hash), _) => Data(hash),
+                (_, Some(child)) if physical => Raw(&child.physical_field),
+                (_, Some(child)) => Raw(&child.canonical_field),
+                _ => Data(&[]),
+            };
+            let fields: [Part<'_>; 17] =
+                std::array::from_fn(|i| if i == 16 { Data(&[]) } else { field(i, false) });
+            let canonical = list(&fields)?;
+            let fields: [Part<'_>; 16] = std::array::from_fn(|i| field(i, true));
+            let physical = list(&fields)?;
+            if !is_root && canonical.len() < 32 {
+                return Ok(Encoded {
+                    canonical_field: canonical,
+                    physical_field: physical,
+                    hash: None,
+                });
             }
-            let physical_field = match (hash, is_root) {
-                (Some(hash), false) => rlp::encode(&hash.as_slice()).to_vec(),
-                _ => physical,
+            let hash = keccak256(&canonical);
+            let canonical_field = data(&hash)?;
+            let physical_field = if is_root {
+                writes.push((hash, physical.clone()));
+                physical
+            } else {
+                writes.push((hash, physical));
+                canonical_field.clone()
             };
             Ok(Encoded {
-                canonical_field: hash
-                    .map(|hash| rlp::encode(&hash.as_slice()).to_vec())
-                    .unwrap_or_else(|| canonical.clone()),
+                canonical_field,
                 physical_field,
-                hash,
+                hash: Some(hash),
             })
         }
     }
+}
+
+// Physical short nodes stay embedded in their parent even when the canonical
+// child is a hash. Only a root needs its own content-addressed row.
+fn short_node(
+    canonical: Vec<u8>,
+    physical: Vec<u8>,
+    hash: Option<[u8; 32]>,
+    is_root: bool,
+    writes: &mut Vec<([u8; 32], Vec<u8>)>,
+) -> Result<Encoded, ConcreteReadError> {
+    if is_root {
+        writes.push((hash.expect("root is hashed"), physical.clone()));
+    }
+    let canonical_field = match hash {
+        Some(hash) => data(&hash)?,
+        None => canonical,
+    };
+    Ok(Encoded {
+        canonical_field,
+        physical_field: physical,
+        hash,
+    })
 }
 
 pub(super) fn exact_rlp(bytes: &[u8]) -> Result<Rlp<'_>, ConcreteReadError> {

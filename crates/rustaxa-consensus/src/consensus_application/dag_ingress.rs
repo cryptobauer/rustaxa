@@ -25,6 +25,21 @@ struct DagPublicationTransactions<'a> {
 }
 
 impl ConsensusIngressService {
+    pub(super) fn dag_transaction(
+        &self,
+        bytes: &[u8],
+        trace: &mut Option<&mut dyn DagIngressTrace>,
+    ) -> Result<DecodedDagTransaction> {
+        let cached = self.transaction_verification_cache.lookup(bytes);
+        if let Some(trace) = trace {
+            trace.observe_native_transaction_decode(cached.is_some());
+        }
+        match cached {
+            Some(envelope) => Ok(DecodedDagTransaction::from_envelope(envelope)),
+            None => DecodedDagTransaction::decode(bytes),
+        }
+    }
+
     /// Verifies and publishes one canonical DAG block through native services.
     pub fn ingest_dag_block_packet<E: ConsensusExecutionPort>(
         &self,
@@ -83,7 +98,7 @@ impl ConsensusIngressService {
                     .transaction_rlps
                     .iter()
                     .map(|bytes| {
-                        let transaction = DecodedDagTransaction::decode(bytes)?;
+                        let transaction = self.dag_transaction(bytes, &mut None)?;
                         let hash = transaction.hash();
                         if let Some(hashes) = attachment_hashes.as_mut() {
                             hashes.push(hash);
@@ -280,18 +295,7 @@ impl ConsensusIngressService {
                         let plan = plan_dag_verification_gas(
                             &transactions.payloads,
                             &supplied_payloads,
-                            |bytes| {
-                                let cached = self.transaction_verification_cache.lookup(bytes);
-                                if let Some(trace) = trace.as_mut() {
-                                    trace.observe_native_transaction_decode(cached.is_some());
-                                }
-                                match cached {
-                                    Some(envelope) => {
-                                        Ok(DecodedDagTransaction::from_envelope(envelope))
-                                    }
-                                    None => DecodedDagTransaction::decode(bytes),
-                                }
-                            },
+                            |bytes| self.dag_transaction(bytes, trace),
                         )?;
                         transactions.decoded = plan.decoded_transactions;
                         self.verify_dag_ingress_gas(
