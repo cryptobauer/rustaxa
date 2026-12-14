@@ -441,3 +441,30 @@ fn native_ensure_exists_preserves_zero_debit_lifecycle() {
         }
     }
 }
+
+#[test]
+fn outer_revert_keeps_account_values_set_before_the_first_frame() {
+    let fixture: Value = serde_json::from_str(include_str!("fixtures/journal_local.json")).unwrap();
+    let mut journal = ExecutionJournal::new(MemoryState::from_case(&fixture[0]));
+    let write = |journal: &mut ExecutionJournal<MemoryState>, value: u64| {
+        journal
+            .set_nonce(ADDRESS, FinalChainNonce::from_u64(value))
+            .unwrap();
+        journal
+            .set_balance(ADDRESS, ExecutionBalance::new(BigInt::from(value)))
+            .unwrap();
+    };
+    write(&mut journal, 10);
+    let before = journal_snapshot(&journal);
+    let outer = journal.checkpoint();
+    write(&mut journal, 11);
+    let inner = journal.checkpoint();
+    write(&mut journal, 12);
+    journal.commit_checkpoint(inner).unwrap();
+    assert_eq!(
+        journal.account(ADDRESS).unwrap().nonce,
+        FinalChainNonce::from_u64(12)
+    );
+    journal.revert_checkpoint(outer).unwrap();
+    assert_eq!(journal_snapshot(&journal), before);
+}

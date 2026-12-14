@@ -108,28 +108,20 @@ impl<R: ConcreteExecutionRead> ExecutionJournal<R> {
         }
         let result = (|| -> Result<(), JournalError> {
             self.ensure_account(address)?;
-            if self
-                .accounts
-                .get(&address)
-                .expect("account was ensured")
-                .nonce
-                > nonce
-            {
-                return Err(JournalError::NonceDecrease);
-            }
-            let previous = self
-                .accounts
-                .get(&address)
-                .expect("account was ensured")
-                .nonce
-                .clone();
-            duration_journal_event("nonce", address, &[], &nonce.to_bytes());
-            self.undo.push(Undo::Nonce { address, previous });
             let account = self
                 .accounts
                 .get_mut(&address)
-                .expect("account was touched");
-            account.nonce = nonce;
+                .expect("account was ensured");
+            if account.nonce > nonce {
+                return Err(JournalError::NonceDecrease);
+            }
+            if duration_journal_is_armed() {
+                duration_journal_event("nonce", address, &[], &nonce.to_bytes());
+            }
+            let previous = std::mem::replace(&mut account.nonce, nonce);
+            if !self.checkpoints.is_empty() {
+                self.undo.push(Undo::Nonce { address, previous });
+            }
             account.mod_count = account.mod_count.saturating_add(1);
             Ok(())
         })();
@@ -148,24 +140,22 @@ impl<R: ConcreteExecutionRead> ExecutionJournal<R> {
         balance: ExecutionBalance,
     ) -> Result<(), JournalError> {
         self.ensure_account(address)?;
-        let previous = self
-            .accounts
-            .get(&address)
-            .expect("account was ensured")
-            .balance
-            .clone();
-        duration_journal_event(
-            "balance",
-            address,
-            &[],
-            &duration_journal_signed(balance.value()),
-        );
-        self.undo.push(Undo::Balance { address, previous });
         let account = self
             .accounts
             .get_mut(&address)
-            .expect("account was touched");
-        account.balance = balance;
+            .expect("account was ensured");
+        if duration_journal_is_armed() {
+            duration_journal_event(
+                "balance",
+                address,
+                &[],
+                &duration_journal_signed(balance.value()),
+            );
+        }
+        let previous = std::mem::replace(&mut account.balance, balance);
+        if !self.checkpoints.is_empty() {
+            self.undo.push(Undo::Balance { address, previous });
+        }
         account.mod_count = account.mod_count.saturating_add(1);
         Ok(())
     }

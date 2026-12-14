@@ -13,9 +13,11 @@ impl<R: ConcreteExecutionRead> ExecutionJournal<R> {
     /// Starts a nested frame checkpoint.
     pub fn checkpoint(&mut self) -> JournalCheckpoint {
         let id = JournalCheckpoint(self.next_checkpoint);
-        let mut saved = (self.logs.len() as u64).to_be_bytes().to_vec();
-        saved.extend_from_slice(&self.refund.to_be_bytes());
-        duration_journal_event("snapshot", [0; 20], &id.0.to_be_bytes(), &saved);
+        if duration_journal_is_armed() {
+            let mut saved = (self.logs.len() as u64).to_be_bytes().to_vec();
+            saved.extend_from_slice(&self.refund.to_be_bytes());
+            duration_journal_event("snapshot", [0; 20], &id.0.to_be_bytes(), &saved);
+        }
         self.next_checkpoint = self.next_checkpoint.wrapping_add(1);
         let lifecycle_frame = self.lifecycle_events.len();
         self.lifecycle_events
@@ -36,14 +38,16 @@ impl<R: ConcreteExecutionRead> ExecutionJournal<R> {
     /// Commits the current frame while retaining undo records for its parent.
     pub fn commit_checkpoint(&mut self, checkpoint: JournalCheckpoint) -> Result<(), JournalError> {
         let state = self.take_top(checkpoint)?;
-        let mut saved = (state.logs_len as u64).to_be_bytes().to_vec();
-        saved.extend_from_slice(&state.refund.to_be_bytes());
-        duration_journal_event(
-            "checkpoint_commit",
-            [0; 20],
-            &checkpoint.0.to_be_bytes(),
-            &saved,
-        );
+        if duration_journal_is_armed() {
+            let mut saved = (state.logs_len as u64).to_be_bytes().to_vec();
+            saved.extend_from_slice(&state.refund.to_be_bytes());
+            duration_journal_event(
+                "checkpoint_commit",
+                [0; 20],
+                &checkpoint.0.to_be_bytes(),
+                &saved,
+            );
+        }
         if self.checkpoints.is_empty() {
             self.undo.clear();
         }
@@ -59,14 +63,16 @@ impl<R: ConcreteExecutionRead> ExecutionJournal<R> {
     /// reference account-lifecycle undo callback.
     pub fn revert_checkpoint(&mut self, checkpoint: JournalCheckpoint) -> Result<(), JournalError> {
         let state = self.take_top(checkpoint)?;
-        let mut saved = (state.logs_len as u64).to_be_bytes().to_vec();
-        saved.extend_from_slice(&state.refund.to_be_bytes());
-        duration_journal_event(
-            "checkpoint_revert_begin",
-            [0; 20],
-            &checkpoint.0.to_be_bytes(),
-            &saved,
-        );
+        if duration_journal_is_armed() {
+            let mut saved = (state.logs_len as u64).to_be_bytes().to_vec();
+            saved.extend_from_slice(&state.refund.to_be_bytes());
+            duration_journal_event(
+                "checkpoint_revert_begin",
+                [0; 20],
+                &checkpoint.0.to_be_bytes(),
+                &saved,
+            );
+        }
         while self.undo.len() > state.undo_len {
             match self.undo.pop().expect("undo length checked") {
                 Undo::Transient {
