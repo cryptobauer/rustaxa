@@ -349,7 +349,16 @@ fn version_probe_preserves_tombstones_and_compares_the_full_key() {
     assert_eq!(rows.get(&other), None);
     rows.remember(other, &[4; 64]);
     assert_eq!(rows.get(&other), Some(vec![4; 64]));
+    assert_eq!(rows.get(&prefix), Some(vec![]));
+    for tail in 3..=17 {
+        let mut key = prefix;
+        key[31] = tail;
+        assert_eq!(rows.get(&key), None);
+        rows.remember(key, &[tail]);
+        assert_eq!(rows.get(&key), Some(vec![tail]));
+    }
     assert_eq!(rows.get(&prefix), None);
+    assert_eq!(rows.get(&other), Some(vec![4; 64]));
 }
 
 #[test]
