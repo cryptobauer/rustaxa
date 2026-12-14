@@ -126,6 +126,20 @@ impl<D: DbReader> TransactionRepository<D> {
         Ok(Some(trx.as_raw().to_vec()))
     }
 
+    /// Borrows the canonical regular transaction list from one pinned row.
+    /// A missing period has no regular transactions. Invalid period framing
+    /// returns the same decoder error as an indexed payload lookup.
+    pub fn with_period_transactions<T>(
+        &self,
+        period: u64,
+        read: impl FnOnce(rlp::Rlp<'_>) -> Result<T>,
+    ) -> Result<T> {
+        let Some(row) = self.db.get(Column::PeriodData, &period.to_le_bytes())? else {
+            return read(rlp::Rlp::new(&[0xc0]));
+        };
+        read(rlp::Rlp::new(row.as_ref()).at(TRANSACTIONS_POS_IN_PERIOD_DATA)?)
+    }
+
     /// Projects each regular transaction in stored order from one pinned period row.
     /// A missing period has no regular transactions. The projection borrows canonical RLP.
     pub fn map_period_transactions<T>(
@@ -133,25 +147,17 @@ impl<D: DbReader> TransactionRepository<D> {
         period: u64,
         mut project: impl FnMut(&[u8]) -> Result<T>,
     ) -> Result<Vec<T>> {
-        let Some(row) = self.db.get(Column::PeriodData, &period.to_le_bytes())? else {
-            return Ok(Vec::new());
-        };
-        let transactions = rlp::Rlp::new(row.as_ref()).at(TRANSACTIONS_POS_IN_PERIOD_DATA)?;
-        let count = transactions.item_count()?;
-        (0..count)
-            .map(|index| project(transactions.at(index)?.as_raw()))
-            .collect()
+        self.with_period_transactions(period, |transactions| {
+            let count = transactions.item_count()?;
+            (0..count)
+                .map(|index| project(transactions.at(index)?.as_raw()))
+                .collect()
+        })
     }
 
     /// Counts transactions embedded in period data for a finalized period.
     pub fn count(&self, period: u64) -> Result<u64> {
-        let Some(period_data) = self.db.get(Column::PeriodData, &period.to_le_bytes())? else {
-            return Ok(0);
-        };
-
-        let period_data_rlp = rlp::Rlp::new(period_data.as_ref());
-        let transactions = period_data_rlp.at(TRANSACTIONS_POS_IN_PERIOD_DATA)?;
-        Ok(transactions.item_count()? as u64)
+        self.with_period_transactions(period, |transactions| Ok(transactions.item_count()? as u64))
     }
 
     /// Returns all pending transaction payloads currently stored as non-finalized.

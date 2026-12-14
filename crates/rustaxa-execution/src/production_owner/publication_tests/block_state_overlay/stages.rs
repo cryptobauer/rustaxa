@@ -62,7 +62,7 @@ fn stage_proposal() -> Result<()> {
     let count = std::env::var("RUSTAXA_STAGE_COUNT")
         .unwrap_or_else(|_| "64".into())
         .parse::<u64>()?;
-    ensure!((2..=20_000).contains(&count), "unsupported transfer count");
+    ensure!((2..=25_000).contains(&count), "unsupported transfer count");
     let senders = senders()?;
     ensure!(
         count >= senders.len() as u64,
@@ -179,7 +179,9 @@ fn stage_proposal() -> Result<()> {
         identity
     );
     let statuses = vec![1; count as usize];
-    let period = read_period(&app, 1, &statuses)?;
+    let period = measure("read_before_close", count, || {
+        read_period(&app, 1, &statuses)
+    })?;
     println!(
         "COMMIT {:?} {:?} {:?} {}",
         identity,
@@ -189,7 +191,10 @@ fn stage_proposal() -> Result<()> {
     );
     drop(app);
     let app = measure("reopen", count, || open(&selected, &vrf))?;
-    assert_eq!(read_period(&app, 1, &statuses)?, period);
+    assert_eq!(
+        measure("read_after_open", count, || read_period(&app, 1, &statuses))?,
+        period
+    );
     let query = app.query_client();
     let hashes: Vec<_> = candidate
         .transactions
@@ -346,3 +351,5 @@ fn check_gas(period: &PublishedPeriod, gas: &[u64]) -> Result<u64> {
     assert_eq!(rlp::Rlp::new(&period.header).val_at::<u64>(9)?, total);
     Ok(total)
 }
+
+mod reads;

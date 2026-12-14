@@ -17,7 +17,9 @@ use crypto_trace::observe_crypto;
 
 use super::*;
 
-pub(super) use payloads::{plan_dag_verification_gas, resolve_dag_block_transaction_payloads};
+pub(super) use payloads::{
+    NativeBatch, plan_dag_verification_gas, resolve_dag_block_transaction_payloads,
+};
 
 struct DagPublicationTransactions<'a> {
     payloads: Vec<DagAddBlockTransactionPayload>,
@@ -25,21 +27,6 @@ struct DagPublicationTransactions<'a> {
 }
 
 impl ConsensusIngressService {
-    pub(super) fn dag_transaction(
-        &self,
-        bytes: &[u8],
-        trace: &mut Option<&mut dyn DagIngressTrace>,
-    ) -> Result<DecodedDagTransaction> {
-        let cached = self.transaction_verification_cache.lookup(bytes);
-        if let Some(trace) = trace {
-            trace.observe_native_transaction_decode(cached.is_some());
-        }
-        match cached {
-            Some(envelope) => Ok(DecodedDagTransaction::from_envelope(envelope)),
-            None => DecodedDagTransaction::decode(bytes),
-        }
-    }
-
     /// Verifies and publishes one canonical DAG block through native services.
     pub fn ingest_dag_block_packet<E: ConsensusExecutionPort>(
         &self,
@@ -197,6 +184,7 @@ impl ConsensusIngressService {
                 },
                 |(step, _)| verifier_decision(step),
             )?;
+            let previous = self.transaction_verification_cache.dag.load(block_hash);
             let mut transactions = DagPublicationTransactions {
                 payloads: resolved_transactions,
                 decoded: Vec::new(),
@@ -295,7 +283,9 @@ impl ConsensusIngressService {
                         let plan = plan_dag_verification_gas(
                             &transactions.payloads,
                             &supplied_payloads,
-                            |bytes| self.dag_transaction(bytes, trace),
+                            |position, bytes| {
+                                self.native_member(previous.as_deref(), position, bytes, trace)
+                            },
                         )?;
                         transactions.decoded = plan.decoded_transactions;
                         self.verify_dag_ingress_gas(
