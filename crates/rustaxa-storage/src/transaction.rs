@@ -122,8 +122,9 @@ impl<D: DbReader> TransactionRepository<D> {
 
         let period_data_rlp = rlp::Rlp::new(period_data.as_ref());
         let transactions = period_data_rlp.at(TRANSACTIONS_POS_IN_PERIOD_DATA)?;
-        let trx = transactions.at(position as usize)?;
-        Ok(Some(trx.as_raw().to_vec()))
+        Ok(Some(
+            crate::period::item_at(&transactions, position as usize)?.to_vec(),
+        ))
     }
 
     /// Borrows the canonical regular transaction list from one pinned row.
