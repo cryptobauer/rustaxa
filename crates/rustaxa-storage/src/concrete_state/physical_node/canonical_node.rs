@@ -119,22 +119,18 @@ impl<S: PhysicalTrieStore, F: Fn([u8; 32]) -> [u8; 32] + Copy> Context<'_, S, F>
         value: &[u8],
         hint: Option<[u8; 32]>,
     ) -> Result<(Vec<u8>, Option<[u8; 32]>), ConcreteReadError> {
-        // A cached encoding applies only after reading the selected version again.
-        // Comparing exact inputs keeps a different value on the normal error path.
-        let projection = self.projection_branches;
-        if let Some((cache, hash)) = projection.zip(hint)
-            && let Some(canonical) = cache.canonical_leaf(hash, compact, value)
-        {
-            return Ok((self.copy(&canonical)?, Some(hash)));
-        }
-        let canonical = self.schema.canonical_leaf(compact, value)?;
-        if let Some(hash) = hint {
-            if self.hash(&canonical) != hash {
+        if let Some((cache, expected)) = self.projection_branches.zip(hint) {
+            let (canonical, hash) = cache.account_leaf(compact, value)?;
+            if hash != expected {
                 return Err(corrupt("physical leaf hash hint does not match its value"));
             }
-            if let Some(cache) = projection {
-                cache.remember_leaf(hash, compact, value, &canonical);
-            }
+            return Ok((canonical, hint));
+        }
+        let canonical = self.schema.canonical_leaf(compact, value)?;
+        if let Some(hash) = hint
+            && self.hash(&canonical) != hash
+        {
+            return Err(corrupt("physical leaf hash hint does not match its value"));
         }
         Ok((canonical, hint))
     }

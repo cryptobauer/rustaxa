@@ -15,9 +15,12 @@ use rlp::{Rlp, RlpStream};
 use rustaxa_types::concrete_state::ConcreteReadError;
 
 use super::codec::{corrupt, keccak256};
-use super::physical_node::TrieSchema;
+use super::physical_node::{ProjectionBranches, TrieSchema};
 
 pub(crate) trait TrieWriteStore {
+    fn projection(&self) -> Option<&ProjectionBranches> {
+        None
+    }
     fn node(&self, column: &str, hash: [u8; 32]) -> Result<Option<Vec<u8>>, ConcreteReadError>;
     fn value(&self, key: [u8; 32]) -> Result<Option<Vec<u8>>, ConcreteReadError>;
 }
@@ -120,7 +123,13 @@ impl<'a, S: TrieWriteStore> IncrementalTrie<'a, S> {
             });
         }
         let mut nodes = Vec::new();
-        let encoded = encode_node(self.schema, &self.root, true, &mut nodes)?;
+        let encoded = encode_node(
+            self.store.projection(),
+            self.schema,
+            &self.root,
+            true,
+            &mut nodes,
+        )?;
         let root = encoded
             .hash
             .ok_or_else(|| corrupt("non-empty trie root was not hashed"))?;
