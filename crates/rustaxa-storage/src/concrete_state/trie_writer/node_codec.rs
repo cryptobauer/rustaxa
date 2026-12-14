@@ -1,32 +1,33 @@
 //! Authentication and encoding of persisted trie nodes.
 
+use super::super::physical_node::Canonical;
 use super::super::witness_rlp::{Part, data, list};
 use super::*;
 
 struct Decoded {
     node: Node,
-    canonical: Vec<u8>,
-    checked_hint: Option<[u8; 32]>,
+    canonical: Canonical<'static>,
 }
-
 impl Decoded {
     fn hash(&self) -> [u8; 32] {
-        self.checked_hint
-            .unwrap_or_else(|| keccak256(&self.canonical))
+        match &self.canonical {
+            Canonical::Hash(hash) => *hash,
+            Canonical::Raw(bytes) => keccak256(bytes),
+        }
     }
     fn append_child(self, parent: &mut RlpStream) -> Node {
-        match self.node {
-            Node::Empty => {
+        match (&self.node, &self.canonical) {
+            (Node::Empty, _) => {
                 parent.append_empty_data();
             }
-            Node::Hash(hash) => {
+            (Node::Hash(hash), _) | (_, Canonical::Hash(hash)) => {
                 parent.append(&hash.as_slice());
             }
-            _ if self.canonical.len() >= 32 => {
-                parent.append(&self.hash().as_slice());
+            (_, Canonical::Raw(bytes)) if bytes.len() >= 32 => {
+                parent.append(&keccak256(bytes).as_slice());
             }
-            _ => {
-                parent.append_raw(&self.canonical, 1);
+            (_, Canonical::Raw(bytes)) => {
+                parent.append_raw(bytes, 1);
             }
         }
         self.node
@@ -66,18 +67,16 @@ fn decode_node<S: TrieWriteStore>(
         let data = rlp.data().map_err(corrupt)?;
         if data.is_empty() {
             return Ok(Decoded {
-                checked_hint: None,
                 node: Node::Empty,
-                canonical: Vec::new(),
+                canonical: Vec::new().into(),
             });
         }
         let hash = data
             .try_into()
             .map_err(|_| corrupt("trie reference must be empty or 32 bytes"))?;
         return Ok(Decoded {
-            checked_hint: None,
             node: Node::Hash(hash),
-            canonical: Vec::new(),
+            canonical: Vec::new().into(),
         });
     }
     match rlp.item_count().map_err(corrupt)? {
@@ -98,9 +97,8 @@ fn decode_node<S: TrieWriteStore>(
             }
             canonical.append_empty_data();
             Ok(Decoded {
-                checked_hint: None,
                 node: Node::Branch(Box::new(children)),
-                canonical: canonical.out().to_vec(),
+                canonical: canonical.out().to_vec().into(),
             })
         }
         1 | 2 => {
@@ -130,21 +128,23 @@ fn decode_node<S: TrieWriteStore>(
                 if !content.is_empty() && content.len() <= 8 && content != value {
                     return Err(corrupt("physical inline leaf and version value differ"));
                 }
-                let (canonical, checked_hint) = if let (TrieSchema::Account, Some(cache), 32) =
-                    (schema, store.projection(), content.len())
-                {
-                    let (canonical, hash) = cache.account_leaf(compact, &value)?;
-                    (canonical, Some(hash))
+                let canonical = if content.len() == 32 {
+                    let (inline, hash) =
+                        if let (TrieSchema::Account, Some(cache)) = (schema, store.projection()) {
+                            cache.account_leaf(compact, &value)?
+                        } else {
+                            let bytes = schema.canonical_leaf(compact, &value)?;
+                            let hash = keccak256(&bytes);
+                            ((bytes.len() < 32).then_some(bytes), hash)
+                        };
+                    if hash.as_slice() != content {
+                        return Err(corrupt("physical leaf hash hint differs from its value"));
+                    }
+                    inline.map_or(Canonical::Hash(hash), Canonical::from)
                 } else {
-                    let canonical = schema.canonical_leaf(compact, &value)?;
-                    let hint = (content.len() == 32).then(|| keccak256(&canonical));
-                    (canonical, hint)
+                    schema.canonical_leaf(compact, &value)?.into()
                 };
-                if checked_hint.is_some_and(|hash| hash.as_slice() != content) {
-                    return Err(corrupt("physical leaf hash hint differs from its value"));
-                }
                 Ok(Decoded {
-                    checked_hint,
                     node: Node::Leaf { part, value },
                     canonical,
                 })
@@ -163,12 +163,11 @@ fn decode_node<S: TrieWriteStore>(
                 canonical.append(&compact);
                 let child = child.append_child(&mut canonical);
                 Ok(Decoded {
-                    checked_hint: None,
                     node: Node::Extension {
                         part,
                         child: Box::new(child),
                     },
-                    canonical: canonical.out().to_vec(),
+                    canonical: canonical.out().to_vec().into(),
                 })
             }
         }
@@ -203,9 +202,9 @@ pub(super) fn encode_node(
             let compact = encode_compact(part, true);
             let (canonical, hash) = if let (TrieSchema::Account, Some(cache)) = (schema, projection)
             {
-                let (canonical, digest) = cache.account_leaf(&compact, value)?;
-                let hash = (is_root || canonical.len() >= 32).then_some(digest);
-                (canonical, hash)
+                let (inline, digest) = cache.account_leaf(&compact, value)?;
+                let hash = (is_root || inline.is_none()).then_some(digest);
+                (inline.unwrap_or_default(), hash)
             } else {
                 let canonical = schema.canonical_leaf(&compact, value)?;
                 let hash = (is_root || canonical.len() >= 32).then(|| keccak256(&canonical));

@@ -56,12 +56,12 @@ impl<S: PhysicalTrieStore, F: Fn([u8; 32]) -> [u8; 32] + Copy> Context<'_, S, F>
                     depth + 1,
                 )?;
                 let prior = Rlp::new(&branch.canonical);
-                if prior.at(usize::from(nibble)).map_err(corrupt)?.as_raw()
-                    == child.canonical.as_ref()
+                if child
+                    .canonical
+                    .matches(prior.at(usize::from(nibble)).map_err(corrupt)?.as_raw())
                 {
                     transaction_batch::proof_reused();
                     return Ok(VerifiedNode {
-                        canonical_hash: None,
                         canonical: self.copy(&branch.canonical)?.into(),
                         proof: child.proof,
                     });
@@ -70,21 +70,32 @@ impl<S: PhysicalTrieStore, F: Fn([u8; 32]) -> [u8; 32] + Copy> Context<'_, S, F>
             } else {
                 transaction_batch::proof_reused();
                 return Ok(VerifiedNode {
-                    canonical_hash: None,
                     canonical: self.copy(&branch.canonical)?.into(),
                     proof: None,
                 });
             }
         }
-        let mut children: [Option<VerifiedNode<'_>>; 16] = std::array::from_fn(|_| None);
+        let mut children: [Canonical<'_>; 16] =
+            std::array::from_fn(|_| Canonical::Raw(Cow::Borrowed(&[0x80])));
         let mut proof = None;
+        let mut child_prefix = [0; 64];
+        child_prefix[..prefix.len()].copy_from_slice(prefix);
         for (nibble, slot) in (0_u8..).zip(&mut children) {
-            let mut child_prefix = [0_u8; 64];
-            child_prefix[..prefix.len()].copy_from_slice(prefix);
-            child_prefix[prefix.len()] = nibble;
+            let raw = rlp.at(usize::from(nibble)).map_err(corrupt)?.as_raw();
             let child_follows = selected == Some(nibble);
+            // Only these exact RLP fields are already canonical. An account proof
+            // cache also records unopened hash references, so let it see those.
+            if !child_follows
+                && (raw == [0x80]
+                    || (self.account_cache.is_none() && raw.len() == 33 && raw[0] == 0xa0))
+            {
+                Self::check_depth(&child_prefix[..prefix.len() + 1], depth + 1)?;
+                *slot = Canonical::Raw(Cow::Borrowed(raw));
+                continue;
+            }
+            child_prefix[prefix.len()] = nibble;
             let mut child = self.child(
-                rlp.at(usize::from(nibble)).map_err(corrupt)?.as_raw(),
+                raw,
                 &child_prefix[..prefix.len() + 1],
                 child_follows,
                 depth + 1,
@@ -92,14 +103,14 @@ impl<S: PhysicalTrieStore, F: Fn([u8; 32]) -> [u8; 32] + Copy> Context<'_, S, F>
             if child_follows {
                 proof = child.proof.take();
             }
-            *slot = Some(child);
+            *slot = child.canonical;
         }
         use witness_rlp::Part;
         let parts: [Part<'_>; 17] = std::array::from_fn(|i| {
             if i == 16 {
                 Part::Data(&[])
             } else {
-                Part::Raw(&children[i].as_ref().unwrap().canonical)
+                children[i].part()
             }
         });
         let canonical = witness_rlp::list(&parts)?;
@@ -108,7 +119,6 @@ impl<S: PhysicalTrieStore, F: Fn([u8; 32]) -> [u8; 32] + Copy> Context<'_, S, F>
         }
         Ok(VerifiedNode {
             canonical: canonical.into(),
-            canonical_hash: None,
             proof,
         })
     }
@@ -118,13 +128,18 @@ impl<S: PhysicalTrieStore, F: Fn([u8; 32]) -> [u8; 32] + Copy> Context<'_, S, F>
         compact: &[u8],
         value: &[u8],
         hint: Option<[u8; 32]>,
-    ) -> Result<(Vec<u8>, Option<[u8; 32]>), ConcreteReadError> {
+    ) -> Result<Canonical<'static>, ConcreteReadError> {
         if let Some((cache, expected)) = self.projection_branches.zip(hint) {
-            let (canonical, hash) = cache.account_leaf(compact, value)?;
+            let (inline, hash) = cache.account_leaf(compact, value)?;
             if hash != expected {
                 return Err(corrupt("physical leaf hash hint does not match its value"));
             }
-            return Ok((canonical, hint));
+            if let Some(bytes) = inline {
+                return Ok(bytes.into());
+            }
+            #[cfg(test)]
+            cache.leaf_hits.set(cache.leaf_hits.get() + 1);
+            return Ok(Canonical::Hash(hash));
         }
         let canonical = self.schema.canonical_leaf(compact, value)?;
         if let Some(hash) = hint
@@ -132,7 +147,7 @@ impl<S: PhysicalTrieStore, F: Fn([u8; 32]) -> [u8; 32] + Copy> Context<'_, S, F>
         {
             return Err(corrupt("physical leaf hash hint does not match its value"));
         }
-        Ok((canonical, hint))
+        Ok(canonical.into())
     }
 
     pub(super) fn short<'raw>(
@@ -196,7 +211,7 @@ impl<S: PhysicalTrieStore, F: Fn([u8; 32]) -> [u8; 32] + Copy> Context<'_, S, F>
                 return Err(corrupt("physical inline leaf and versioned value differ"));
             }
             let hint: Option<[u8; 32]> = content.try_into().ok();
-            let (canonical, canonical_hash) = self.canonical_leaf(compact, &value, hint)?;
+            let canonical = self.canonical_leaf(compact, &value, hint)?;
             // The enclosing proof authenticates these bytes up to the pinned root.
             // A sibling behind an unopened hash reference never reaches this point.
             if from_store && let Some(cache) = self.account_cache {
@@ -204,8 +219,7 @@ impl<S: PhysicalTrieStore, F: Fn([u8; 32]) -> [u8; 32] + Copy> Context<'_, S, F>
             }
             let exact_target = follows_target && matches && leaf_path == self.target;
             return Ok(VerifiedNode {
-                canonical: canonical.into(),
-                canonical_hash,
+                canonical,
                 proof: if follows_target {
                     Some(if exact_target {
                         PathProof::Member(value)
@@ -227,9 +241,7 @@ impl<S: PhysicalTrieStore, F: Fn([u8; 32]) -> [u8; 32] + Copy> Context<'_, S, F>
             depth + 1,
         )?;
         Ok(VerifiedNode {
-            canonical_hash: None,
-            canonical: witness_rlp::list(&[Part::Data(compact), Part::Raw(&child.canonical)])?
-                .into(),
+            canonical: witness_rlp::list(&[Part::Data(compact), child.canonical.part()])?.into(),
             proof: if follows_target && !matches {
                 Some(PathProof::NonMember)
             } else {
