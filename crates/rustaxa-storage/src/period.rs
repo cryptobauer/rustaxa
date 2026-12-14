@@ -11,6 +11,36 @@ pub struct PeriodRepository<D: DbReader> {
     db: Arc<D>,
 }
 
+/// Skip common canonical lists in a fresh, exactly framed list.
+/// For any other framing, use the original decoder from the start so that
+/// invalid prefixes, truncated lists and position errors keep their exact meaning.
+pub(crate) fn item_at<'a>(
+    list: &rlp::Rlp<'a>,
+    index: usize,
+) -> Result<&'a [u8], rlp::DecoderError> {
+    let fallback = || list.at(index).map(|value| value.as_raw());
+    if !list.is_list() || index == 0 {
+        return fallback();
+    }
+    let Ok(mut bytes) = list.data() else {
+        return fallback();
+    };
+    for _ in 0..index {
+        let size = match bytes {
+            [tag @ 0xc0..=0xf7, ..] => 1 + usize::from(*tag - 0xc0),
+            [0xf8, n @ 56..=255, ..] => 2 + usize::from(*n),
+            [0xf9, a @ 1..=255, b, ..] => 3 + usize::from(u16::from_be_bytes([*a, *b])),
+            _ => return fallback(),
+        };
+        let Some(next) = bytes.get(size..) else {
+            return fallback();
+        };
+        bytes = next;
+    }
+    let info = rlp::Rlp::new(bytes).payload_info()?;
+    Ok(&bytes[..info.total()])
+}
+
 impl<D: DbReader> PeriodRepository<D> {
     /// Creates a period repository over the shared database handle.
     pub fn new(db: Arc<D>) -> Self {
@@ -82,7 +112,7 @@ impl<D: DbReader> PeriodRepository<D> {
                 .is_ok_and(|info| info.total() == bytes.len())
         {
             // The counted iterator stops at the first malformed or missing item.
-            return Ok(list.at(index).ok().map(|item| item.as_raw().to_vec()));
+            return Ok(item_at(&list, index).ok().map(<[u8]>::to_vec));
         }
         // Preserve the counted decoder's errors for invalid framing and trailing bytes.
         if index >= list.item_count()? {
@@ -314,5 +344,38 @@ mod tests {
 
         let err = repo.by_pbft_hash(hash).unwrap_err().to_string();
         assert!(err.contains("Invalid pbft_block_period value size"));
+    }
+
+    #[test]
+    fn indexed_item_preserves_decoder_errors_and_bytes() {
+        let mut cases = vec![
+            vec![1],
+            vec![0xc0],
+            vec![0xf8, 2, 1, 2],
+            vec![0xf9, 0, 56],
+            vec![0xf8, 56],
+            vec![0xf7, 1],
+        ];
+        for length in [55, 56, 103, 255, 256, 320, 65535, 65536] {
+            let mut value = rlp::RlpStream::new_list(length);
+            for _ in 0..length {
+                value.append(&1u8);
+            }
+            cases.push(value.out().to_vec());
+        }
+        for bytes in cases {
+            let mut list = rlp::RlpStream::new_list(4);
+            let mut first = vec![0xf8, 56];
+            first.extend([1; 56]);
+            let mut second = vec![0xf9, 1, 0];
+            second.extend([1; 256]);
+            list.append_raw(&first, 1).append_raw(&second, 1);
+            list.append_raw(&bytes, 1).append(&1u8);
+            let encoded = list.out();
+            for index in [0, 1, 2, 3, 4, u32::MAX as usize] {
+                let expected = rlp::Rlp::new(&encoded).at(index).map(|v| v.as_raw());
+                assert_eq!(item_at(&rlp::Rlp::new(&encoded), index), expected);
+            }
+        }
     }
 }

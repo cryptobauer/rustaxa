@@ -140,42 +140,39 @@ impl ConsensusQueryApi {
         let Ok(transaction_index) = u32::try_from(transaction_index) else {
             return Ok(TransactionView::default());
         };
-        let regular_count = self.storage.transaction().count(block_number)?;
-        let system_hashes = self.system_transaction_hashes(block_number)?;
-        let total_count = regular_count
-            .checked_add(system_hashes.len() as u64)
-            .context("CONSENSUS_QUERY_TRANSACTION_COUNT_OVERFLOW")?;
-        if u64::from(transaction_index) >= total_count {
-            return Ok(TransactionView::default());
-        }
-        let (hash, is_system, transaction_rlp) = if u64::from(transaction_index) < regular_count {
-            let Some(transaction_rlp) = self
-                .storage
-                .transaction()
-                .by_period_position_rlp(block_number, transaction_index)
-                .context("CONSENSUS_QUERY_TRANSACTION_INDEX_PAYLOAD")?
-            else {
-                return Ok(TransactionView::default());
-            };
-            (keccak256(&transaction_rlp).0, false, transaction_rlp)
-        } else {
-            let system_position = usize::try_from(u64::from(transaction_index) - regular_count)
-                .context("CONSENSUS_QUERY_SYSTEM_TRANSACTION_INDEX")?;
-            let hash = *system_hashes
-                .get(system_position)
-                .context("CONSENSUS_QUERY_SYSTEM_TRANSACTION_HASH_INDEX")?;
-            let transaction_rlp = self.verified_system_transaction(hash)?;
-            (hash.0, true, transaction_rlp)
-        };
-
-        Ok(TransactionView::finalized(
-            block_number,
-            block_hash.0,
-            transaction_index,
-            is_system,
-            hash,
-            transaction_rlp,
-        ))
+        self.storage
+            .transaction()
+            .with_period_transactions(block_number, |transactions| {
+                // A successful position proves that the counted prefix contains it.
+                // Only a miss needs the regular count to locate a system transaction.
+                if !transactions.is_list() {
+                    return Err(rlp::DecoderError::RlpExpectedToBeList.into());
+                }
+                let position = transaction_index as usize;
+                let hashes = self.system_transaction_hashes(block_number)?;
+                let (hash, is_system, transaction_rlp) = if let Ok(item) = transactions.at(position)
+                {
+                    (keccak256(item.as_raw()).0, false, item.as_raw().to_vec())
+                } else {
+                    if hashes.is_empty() {
+                        return Ok(TransactionView::default());
+                    }
+                    let regular = transactions.item_count()?;
+                    let Some(&hash) = position.checked_sub(regular).and_then(|i| hashes.get(i))
+                    else {
+                        return Ok(TransactionView::default());
+                    };
+                    (hash.0, true, self.verified_system_transaction(hash)?)
+                };
+                Ok(TransactionView::finalized(
+                    block_number,
+                    block_hash.0,
+                    transaction_index,
+                    is_system,
+                    hash,
+                    transaction_rlp,
+                ))
+            })
     }
 
     fn verified_system_transaction(&self, hash: H256) -> Result<Vec<u8>> {
