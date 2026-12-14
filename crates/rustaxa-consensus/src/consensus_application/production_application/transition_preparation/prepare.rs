@@ -299,10 +299,20 @@ impl BoundConsensusApplication {
                 .as_u64(),
             system_policy_digest,
         })?;
+        let previous = if synced.is_none() {
+            self.previous_transactions.load()
+        } else {
+            None
+        };
         let snapshot = inputs
             .as_ref()
             .clone()
-            .into_snapshot(&context, reward_bytes.clone(), limits())
+            .into_snapshot_with_previous(
+                &context,
+                reward_bytes.clone(),
+                limits(),
+                previous.as_ref(),
+            )
             .map_err(|error| {
                 if synced.is_some() && !matches!(error, PbftExecutionInputError::LocalLimit) {
                     anyhow::Error::new(SyncedCertificateRejected(error.to_string()))
@@ -311,6 +321,12 @@ impl BoundConsensusApplication {
                 }
             })?;
         let request = PbftExecutionRequest::new(Arc::new(snapshot), context)?;
+        drop(previous);
+        let verified = if synced.is_none() {
+            crate::pbft_execution_validation::VerifiedBatch::from_request(&request)
+        } else {
+            None
+        };
         let policy = &self.transition_policy;
         ensure!(policy.interval != 0, "PRODUCTION_PILLAR_INTERVAL_ZERO");
         let selected = period
@@ -423,6 +439,9 @@ impl BoundConsensusApplication {
             .transpose()?;
         if after_certificate != certificate {
             return Err(unavailable("certified reward source changed"));
+        }
+        if synced.is_none() && result.is_ok() {
+            self.previous_transactions.replace(verified);
         }
         result
     }

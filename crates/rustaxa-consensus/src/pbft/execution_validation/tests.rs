@@ -358,3 +358,120 @@ fn finalization_order_keeps_nonce_ties_and_emits_each_group_at_its_last_position
         [2, 4, 1, 6, 3, 5, 0, 7].map(|i| original[i])
     );
 }
+
+#[test]
+fn previous_batch_reuses_only_exact_transactions_on_the_same_parent() -> Result<()> {
+    let primary = signed_transfer(1, 2, 841, 10);
+    let earlier = signed_transfer(1, 1, 841, 10);
+    let competing = signed_transfer(2, 1, 841, 20);
+    let base = context();
+    let make = |members: &[&LegacyTransactionEnvelope],
+                ctx: &PbftExecutionContext,
+                prior: Option<&VerifiedBatch>| {
+        let hashes = members.iter().map(|tx| tx.hash).collect::<Vec<_>>();
+        let dag = vec![signed_dag(&hashes, 1)];
+        let lookups = members
+            .iter()
+            .map(|tx| PbftExecutionTransactionLookup::Included {
+                hash: tx.hash,
+                rlp: tx.rlp.clone(),
+            })
+            .collect();
+        PbftExecutionSnapshot::new_with_previous(
+            signed_block(&dag),
+            dag,
+            lookups,
+            vec![],
+            ctx,
+            limits(),
+            prior,
+        )
+    };
+    let cold = make(&[&primary, &earlier], &base, None)?;
+    assert_eq!(cold.transactions()[0].hash, earlier.hash);
+    let request = PbftExecutionRequest::new(Arc::new(cold), base.clone())?;
+    let cache = PreviousTransactions::default();
+    assert!(cache.load().is_none());
+    cache.replace(VerifiedBatch::from_request(&request));
+    let batch = cache.load().unwrap();
+    assert_eq!(batch.index(&base).len(), 2);
+
+    let mut certified = base.facts.clone();
+    certified.owner_generation += 1;
+    certified.system_policy_digest[0] ^= 1;
+    let certified = PbftExecutionContext::new(certified)?;
+    assert_eq!(batch.index(&certified).len(), 2);
+    for members in [
+        [&primary, &earlier],
+        [&earlier, &primary],
+        [&competing, &primary],
+    ] {
+        for ctx in [&base, &certified] {
+            let warm = make(&members, ctx, Some(&batch))?;
+            let expected = make(&members, ctx, None)?;
+            assert_eq!(warm.digest(), expected.digest());
+            assert_eq!(warm.transactions(), expected.transactions());
+        }
+    }
+    let mut forged = primary.clone();
+    forged.rlp = competing.rlp.clone();
+    let mut invalid = primary.clone();
+    let mut raw = RlpStream::new_list(9);
+    let fields = Rlp::new(&primary.rlp);
+    for i in 0..7 {
+        raw.append_raw(fields.at(i)?.as_raw(), 1);
+    }
+    raw.append(&0_u8).append(&1_u8);
+    invalid.rlp = raw.out().to_vec();
+    invalid.hash = H256(hash(&invalid.rlp));
+    for tx in [&forged, &invalid, &signed_transaction_for_chain(1, 842)] {
+        assert_eq!(
+            make(&[tx], &base, Some(&batch)).unwrap_err(),
+            make(&[tx], &base, None).unwrap_err()
+        );
+    }
+    for variation in 0..5 {
+        let mut changed = base.facts.clone();
+        match variation {
+            0 => changed.previous_pbft_hash[0] ^= 1,
+            1 => changed.prior.state_root[0] ^= 1,
+            2 => changed.state_api_epoch += 1,
+            3 => changed.concrete_generation += 1,
+            _ => changed.schedule.chain_id += 1,
+        }
+        let changed = PbftExecutionContext::new(changed)?;
+        assert!(batch.index(&changed).is_empty());
+        if variation == 0 || variation == 4 {
+            assert!(make(&[&primary], &changed, Some(&batch)).is_err());
+        }
+    }
+    let retry = make(&[&primary, &earlier], &base, Some(&batch))?;
+    assert_eq!(retry.digest(), request.snapshot().digest());
+    cache.replace(None);
+    assert!(cache.load().is_none());
+    Ok(())
+}
+
+#[test]
+fn retained_transaction_budget_includes_capacity() -> Result<()> {
+    let tx = signed_transaction(1);
+    let dag = vec![signed_dag(&[tx.hash], 1)];
+    let lookups = vec![PbftExecutionTransactionLookup::Included {
+        hash: tx.hash,
+        rlp: tx.rlp,
+    }];
+    let mut snapshot = PbftExecutionSnapshot::new(
+        signed_block(&dag),
+        dag,
+        lookups,
+        vec![],
+        &context(),
+        limits(),
+    )?;
+    Arc::make_mut(&mut snapshot.transactions)[0]
+        .data
+        .reserve(16 * 1024 * 1024);
+    let request = PbftExecutionRequest::new(Arc::new(snapshot), context())?;
+    assert!(VerifiedBatch::from_request(&request).is_none());
+    Ok(())
+}
