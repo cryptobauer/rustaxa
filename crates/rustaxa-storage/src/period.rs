@@ -48,12 +48,18 @@ impl<D: DbReader> PeriodRepository<D> {
         }
     }
 
+    /// Borrows one encoded receipt list for a single query. Missing rows
+    /// return None. Release the slice when the query has copied its results.
+    pub fn receipt_row(&self, period: u64) -> Result<Option<impl AsRef<[u8]> + '_>> {
+        self.db
+            .get(Column::FinalChainReceiptByPeriod, &period.to_le_bytes())
+    }
+
     /// Returns serialized final-chain receipts for a period, or empty bytes
     /// when no receipts are stored.
     pub fn receipt(&self, period: u64) -> Result<Vec<u8>> {
         Ok(self
-            .db
-            .get(Column::FinalChainReceiptByPeriod, &period.to_le_bytes())?
+            .receipt_row(period)?
             .map(|value| value.as_ref().to_vec())
             .unwrap_or_default())
     }
@@ -61,10 +67,7 @@ impl<D: DbReader> PeriodRepository<D> {
     /// Copies one encoded receipt from a period list. Missing rows and positions
     /// return no receipt so callers can check the legacy hash index.
     pub fn receipt_at(&self, period: u64, position: u32) -> Result<Option<Vec<u8>>> {
-        let Some(row) = self
-            .db
-            .get(Column::FinalChainReceiptByPeriod, &period.to_le_bytes())?
-        else {
+        let Some(row) = self.receipt_row(period)? else {
             return Ok(None);
         };
         let bytes = row.as_ref();
@@ -193,6 +196,11 @@ mod tests {
             &expected,
         );
 
+        assert!(repo.receipt_row(period + 1).unwrap().is_none());
+        assert_eq!(
+            repo.receipt_row(period).unwrap().unwrap().as_ref(),
+            expected
+        );
         let result = repo.receipt(period).unwrap();
         assert_eq!(result, expected);
     }

@@ -463,3 +463,5 @@ fn query_api_reads_transaction_receipt_view_from_storage() {
     drop(storage);
     let _ = std::fs::remove_dir_all(path);
 }
+
+mod batch;

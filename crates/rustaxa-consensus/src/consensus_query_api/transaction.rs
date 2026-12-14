@@ -1,6 +1,7 @@
 //! Reads canonical transactions, indexes, and receipts.
 
 use super::*;
+mod batch;
 use std::borrow::Cow;
 
 impl TransactionView {
@@ -335,7 +336,7 @@ impl ConsensusQueryApi {
         self.transaction_count_by_block_number(block_number)
     }
 
-    fn transaction_receipt_for_transaction(
+    pub(super) fn transaction_receipt_for_transaction(
         &self,
         transaction: TransactionView,
     ) -> Result<TransactionReceiptView> {
@@ -343,18 +344,25 @@ impl ConsensusQueryApi {
             return Ok(TransactionReceiptView::default());
         }
 
-        let transaction_hash = H256::from(transaction.hash);
-        let receipt_rlp = match self
+        let receipt = self
             .storage
             .period()
             .receipt_at(transaction.block_number, transaction.transaction_index)
-            .context("CONSENSUS_QUERY_TRANSACTION_RECEIPT_BY_PERIOD")?
-        {
-            Some(receipt_rlp) => Some(receipt_rlp),
+            .context("CONSENSUS_QUERY_TRANSACTION_RECEIPT_BY_PERIOD")?;
+        self.receipt_view(transaction, receipt)
+    }
+
+    fn receipt_view(
+        &self,
+        transaction: TransactionView,
+        receipt: Option<Vec<u8>>,
+    ) -> Result<TransactionReceiptView> {
+        let receipt_rlp = match receipt {
+            Some(bytes) => Some(bytes),
             None => self
                 .storage
                 .final_chain()
-                .receipt_by_trx_hash(transaction_hash)
+                .receipt_by_trx_hash(H256::from(transaction.hash))
                 .context("CONSENSUS_QUERY_TRANSACTION_RECEIPT_BY_HASH")?,
         };
         let Some(receipt_rlp) = receipt_rlp else {
@@ -386,34 +394,5 @@ impl ConsensusQueryApi {
     pub fn transaction_receipt_by_hash(&self, hash: [u8; 32]) -> Result<TransactionReceiptView> {
         let transaction = self.transaction_by_hash(hash)?;
         self.transaction_receipt_for_transaction(transaction)
-    }
-
-    /// Returns all public regular and system transaction receipt views for a finalized block number.
-    ///
-    /// Unknown blocks return an empty vector, matching `eth_getBlockReceipts`
-    /// empty-array behavior. For known finalized blocks, the query resolves the
-    /// Rust-owned transaction count, indexed transaction payloads, and receipt
-    /// rows inside the facade so public RPC code does not call `FinalChain`
-    /// directly for block receipt expansion. Missing transaction or receipt rows
-    /// in a known block are reported as storage-consistency errors.
-    pub fn transaction_receipts_by_block_number(
-        &self,
-        block_number: u64,
-    ) -> Result<Vec<TransactionReceiptView>> {
-        let count = self.transaction_count_by_block_number(block_number)?;
-        let mut receipts = Vec::with_capacity(count as usize);
-        for transaction_index in 0..count {
-            let transaction =
-                self.transaction_by_block_number_and_index(block_number, transaction_index)?;
-            if !transaction.found {
-                anyhow::bail!("CONSENSUS_QUERY_BLOCK_RECEIPT_TRANSACTION_MISSING");
-            }
-            let receipt = self.transaction_receipt_for_transaction(transaction)?;
-            if !receipt.found {
-                anyhow::bail!("CONSENSUS_QUERY_BLOCK_RECEIPT_MISSING");
-            }
-            receipts.push(receipt);
-        }
-        Ok(receipts)
     }
 }
