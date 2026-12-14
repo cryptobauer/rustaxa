@@ -5,11 +5,15 @@ use super::*;
 
 #[derive(Default)]
 struct MemoryStore {
+    projection: Option<ProjectionBranches>,
     nodes: RefCell<BTreeMap<[u8; 32], Vec<u8>>>,
     values: RefCell<BTreeMap<[u8; 32], Vec<u8>>>,
 }
 
 impl TrieWriteStore for MemoryStore {
+    fn projection(&self) -> Option<&ProjectionBranches> {
+        self.projection.as_ref()
+    }
     fn node(&self, _column: &str, hash: [u8; 32]) -> Result<Option<Vec<u8>>, ConcreteReadError> {
         Ok(self.nodes.borrow().get(&hash).cloned())
     }
@@ -55,7 +59,15 @@ fn decode_hash(hexadecimal: &str) -> [u8; 32] {
 
 #[test]
 fn account_leaf_checks_selected_version_and_hash_hint() {
-    let store = MemoryStore::default();
+    for projection in [None, Some(ProjectionBranches::default())] {
+        check_account_leaf(MemoryStore {
+            projection,
+            ..Default::default()
+        });
+    }
+}
+
+fn check_account_leaf(store: MemoryStore) {
     let key = [0xab; 32];
     let value = hex::decode("c9018200028200030480").unwrap();
     let mut trie = IncrementalTrie::new(
@@ -142,7 +154,7 @@ fn sparse_branch_preserves_sibling_fields_and_canonical_value_slot() {
     let root = keccak256(&canonical);
     for schema in [TrieSchema::Storage, TrieSchema::Account] {
         let mut writes = Vec::new();
-        let encoded = encode_node(schema, &branch, true, &mut writes).unwrap();
+        let encoded = encode_node(None, schema, &branch, true, &mut writes).unwrap();
         assert_eq!(encoded.hash, Some(root));
         assert_eq!(encoded.physical_field, physical);
         assert_eq!(writes, vec![(root, physical.clone())]);
@@ -175,7 +187,7 @@ fn short_nodes_match_stream_fields_and_hash_boundaries() {
             }
             let physical = physical.out().to_vec();
             let mut writes = Vec::new();
-            let actual = encode_node(TrieSchema::Storage, &leaf, root, &mut writes).unwrap();
+            let actual = encode_node(None, TrieSchema::Storage, &leaf, root, &mut writes).unwrap();
             assert_eq!(actual.hash, hash);
             assert_eq!(actual.physical_field, physical);
             let field = hash
@@ -196,7 +208,8 @@ fn short_nodes_match_stream_fields_and_hash_boundaries() {
             let root = keccak256(&parent.out());
             let mut row = RlpStream::new_list(2);
             row.append(&0x13u8).append_raw(&physical, 1);
-            let encoded = encode_node(TrieSchema::Storage, &extension, true, &mut writes).unwrap();
+            let encoded =
+                encode_node(None, TrieSchema::Storage, &extension, true, &mut writes).unwrap();
             assert_eq!(encoded.hash, Some(root));
             assert_eq!(writes, vec![(root, row.out().to_vec())]);
         }
@@ -248,8 +261,43 @@ fn branch_writes_hashed_child_before_root_at_inline_boundary() {
             child: Box::new(Node::Branch(Box::new(children))),
         };
         let mut writes = vec![];
-        let result = encode_node(TrieSchema::Storage, &node, true, &mut writes).unwrap();
+        let result = encode_node(None, TrieSchema::Storage, &node, true, &mut writes).unwrap();
         assert_eq!(result.hash, Some(root));
         assert_eq!(writes, expected);
+    }
+}
+
+#[test]
+fn projected_account_keeps_short_and_hashed_fields_across_path_changes() {
+    let cache = ProjectionBranches::default();
+    let value = hex::decode("c9018200028200030480").unwrap();
+    for (length, expected) in [(36, 31), (38, 32), (36, 31)] {
+        let part = vec![7; length];
+        assert_eq!(
+            TrieSchema::Account
+                .canonical_leaf(&encode_compact(&part, true), &value)
+                .unwrap()
+                .len(),
+            expected
+        );
+        let leaf = Node::Leaf {
+            part,
+            value: value.clone(),
+        };
+        for root in [false, true] {
+            let encode = |cache| {
+                let mut writes = Vec::new();
+                let encoded =
+                    encode_node(cache, TrieSchema::Account, &leaf, root, &mut writes).unwrap();
+                (
+                    encoded.canonical_field,
+                    encoded.physical_field,
+                    encoded.hash,
+                    writes,
+                )
+            };
+            assert_eq!(encode(Some(&cache)), encode(None));
+        }
+        cache.clear();
     }
 }

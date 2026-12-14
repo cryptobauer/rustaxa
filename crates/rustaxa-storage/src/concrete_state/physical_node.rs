@@ -26,6 +26,7 @@ use rustaxa_types::validator_signals::network::transaction_batch;
 
 mod account_proof_cache;
 mod canonical_node;
+mod leaf;
 pub(super) use account_proof_cache::AccountProofCache;
 use account_proof_cache::BranchPosition;
 
@@ -154,15 +155,16 @@ pub(crate) fn verify_path<S: PhysicalTrieStore>(
 
 /// Reuses authenticated direct branches during a single account projection.
 #[derive(Default)]
-pub(super) struct ProjectionBranches {
+pub(crate) struct ProjectionBranches {
     nodes: RefCell<HashMap<[u8; 32], ProjectionBranch>>,
     hits: Cell<u64>,
     #[cfg(test)]
     leaf_hits: Cell<u64>,
-    leaves: RefCell<HashMap<[u8; 32], ProjectionLeaf>>,
+    leaves: RefCell<HashMap<u64, ProjectionLeaf>>,
 }
 
 struct ProjectionLeaf {
+    hash: [u8; 32],
     bytes: Vec<u8>,
     compact_len: usize,
     value_end: usize,
@@ -177,7 +179,7 @@ struct ProjectionBranch {
 impl ProjectionBranches {
     pub(super) fn clear(&self) {
         self.nodes.borrow_mut().clear();
-        self.leaves.borrow_mut().clear();
+        // Leaf encodings depend only on their exact inputs, not on the root.
         self.hits.set(0);
         #[cfg(test)]
         self.leaf_hits.set(0);
@@ -208,54 +210,6 @@ impl ProjectionBranches {
 
     pub(super) fn hits(&self) -> u64 {
         self.hits.get()
-    }
-
-    fn canonical_leaf(
-        &self,
-        hint: [u8; 32],
-        compact: &[u8],
-        value: &[u8],
-    ) -> Option<std::cell::Ref<'_, [u8]>> {
-        std::cell::Ref::filter_map(self.leaves.borrow(), |leaves| {
-            let leaf = leaves.get(&hint)?;
-            (leaf.bytes[..leaf.compact_len] == *compact
-                && leaf.bytes[leaf.compact_len..leaf.value_end] == *value)
-                .then_some(&leaf.bytes[leaf.value_end..])
-        })
-        .ok()
-    }
-
-    fn remember_leaf(&self, hint: [u8; 32], compact: &[u8], value: &[u8], canonical: &[u8]) {
-        const MAX_LEAVES: usize = 512;
-        const MAX_LEAF_BYTES: usize = 256;
-
-        let mut leaves = self.leaves.borrow_mut();
-        if leaves.len() >= MAX_LEAVES
-            || value.len() > MAX_LEAF_BYTES
-            || canonical.len() > MAX_LEAF_BYTES
-            || leaves.try_reserve(1).is_err()
-        {
-            return;
-        }
-        let std::collections::hash_map::Entry::Vacant(entry) = leaves.entry(hint) else {
-            return;
-        };
-        let value_end = compact.len() + value.len();
-        let mut bytes = Vec::new();
-        if bytes
-            .try_reserve_exact(value_end + canonical.len())
-            .is_err()
-        {
-            return;
-        }
-        bytes.extend_from_slice(compact);
-        bytes.extend_from_slice(value);
-        bytes.extend_from_slice(canonical);
-        entry.insert(ProjectionLeaf {
-            bytes,
-            compact_len: compact.len(),
-            value_end,
-        });
     }
 
     fn selected(

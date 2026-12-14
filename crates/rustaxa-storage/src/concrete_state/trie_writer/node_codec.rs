@@ -130,8 +130,16 @@ fn decode_node<S: TrieWriteStore>(
                 if !content.is_empty() && content.len() <= 8 && content != value {
                     return Err(corrupt("physical inline leaf and version value differ"));
                 }
-                let canonical = schema.canonical_leaf(compact, &value)?;
-                let checked_hint = (content.len() == 32).then(|| keccak256(&canonical));
+                let (canonical, checked_hint) = if let (TrieSchema::Account, Some(cache), 32) =
+                    (schema, store.projection(), content.len())
+                {
+                    let (canonical, hash) = cache.account_leaf(compact, &value)?;
+                    (canonical, Some(hash))
+                } else {
+                    let canonical = schema.canonical_leaf(compact, &value)?;
+                    let hint = (content.len() == 32).then(|| keccak256(&canonical));
+                    (canonical, hint)
+                };
                 if checked_hint.is_some_and(|hash| hash.as_slice() != content) {
                     return Err(corrupt("physical leaf hash hint differs from its value"));
                 }
@@ -169,6 +177,7 @@ fn decode_node<S: TrieWriteStore>(
 }
 
 pub(super) fn encode_node(
+    projection: Option<&ProjectionBranches>,
     schema: TrieSchema,
     node: &Node,
     is_root: bool,
@@ -192,8 +201,16 @@ pub(super) fn encode_node(
         }
         Node::Leaf { part, value } => {
             let compact = encode_compact(part, true);
-            let canonical = schema.canonical_leaf(&compact, value)?;
-            let hash = (is_root || canonical.len() >= 32).then(|| keccak256(&canonical));
+            let (canonical, hash) = if let (TrieSchema::Account, Some(cache)) = (schema, projection)
+            {
+                let (canonical, digest) = cache.account_leaf(&compact, value)?;
+                let hash = (is_root || canonical.len() >= 32).then_some(digest);
+                (canonical, hash)
+            } else {
+                let canonical = schema.canonical_leaf(&compact, value)?;
+                let hash = (is_root || canonical.len() >= 32).then(|| keccak256(&canonical));
+                (canonical, hash)
+            };
             let physical = match &hash {
                 Some(hash) => list(&[Data(&compact), Data(hash)])?,
                 None if value.len() <= 8 => list(&[Data(&compact), Data(value)])?,
@@ -202,7 +219,7 @@ pub(super) fn encode_node(
             short_node(canonical, physical, hash, is_root, writes)
         }
         Node::Extension { part, child } => {
-            let child = encode_node(schema, child, false, writes)?;
+            let child = encode_node(projection, schema, child, false, writes)?;
             let compact = encode_compact(part, false);
             let canonical = list(&[Data(&compact), Raw(&child.canonical_field)])?;
             let hash = (is_root || canonical.len() >= 32).then(|| keccak256(&canonical));
@@ -215,7 +232,7 @@ pub(super) fn encode_node(
             let mut expanded: [Option<Encoded>; 16] = std::array::from_fn(|_| None);
             for (slot, child) in expanded.iter_mut().zip(children.iter()) {
                 if !matches!(child, Node::Empty | Node::Hash(_)) {
-                    *slot = Some(encode_node(schema, child, false, writes)?);
+                    *slot = Some(encode_node(projection, schema, child, false, writes)?);
                 }
             }
             let field = |i: usize, physical: bool| match (&children[i], &expanded[i]) {

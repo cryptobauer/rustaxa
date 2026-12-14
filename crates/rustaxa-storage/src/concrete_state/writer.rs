@@ -347,6 +347,10 @@ impl PreparedTrieStore<'_> {
 }
 
 impl TrieWriteStore for PreparedTrieStore<'_> {
+    fn projection(&self) -> Option<&ProjectionBranches> {
+        self.writer.phase_branches.as_ref()
+    }
+
     fn node(&self, column: &str, hash: [u8; 32]) -> Result<Option<Vec<u8>>, ConcreteReadError> {
         if column != self.node_column {
             return Err(corrupt("trie requested an unexpected node column"));

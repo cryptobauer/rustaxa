@@ -318,6 +318,13 @@ fn projection_reuses_embedded_leaf_digests_in_scalar_error_order() {
     assert_eq!(branches.leaf_hits(), 16);
     assert_eq!(branches.leaves.borrow().len(), paths.len());
 
+    branches.clear();
+    assert_eq!(branches.leaves.borrow().len(), paths.len());
+    assert_eq!(
+        branches.verify(&store, paths[0]),
+        uncached(&store, paths[0])
+    );
+
     // Keep the original physical hint and change only the version row.
     let original = store.inner.values[&paths[1]].clone();
     let different = store.inner.values[&paths[2]].clone();
@@ -386,4 +393,23 @@ fn projection_reads_current_physical_row_when_commitment_is_unchanged() {
         ),
         expected
     );
+}
+
+#[test]
+fn projection_limits_leaf_storage_and_recomputes_evicted_encodings() {
+    let cache = ProjectionBranches::default();
+    let value = hex::decode("c9018200028200030480").unwrap();
+    for i in (0..513_u16).chain([0]) {
+        let mut compact = [0x20, 0, 0];
+        compact[1..].copy_from_slice(&i.to_be_bytes());
+        let canonical = TrieSchema::Account
+            .canonical_leaf(&compact, &value)
+            .unwrap();
+        let hash = keccak256(&canonical);
+        assert_eq!(
+            cache.account_leaf(&compact, &value).unwrap(),
+            (canonical, hash)
+        );
+        assert!(cache.leaves.borrow().len() <= 512);
+    }
 }

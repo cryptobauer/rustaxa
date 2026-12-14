@@ -526,3 +526,37 @@ const fn address_with_last(last: u8) -> [u8; 20] {
     address[19] = last;
     address
 }
+
+#[test]
+fn exhausted_child_restores_storage_and_refund_before_parent_continues() {
+    // With 10,000 gas the child can clear slot zero but cannot set a fresh slot.
+    let child = hex::decode("6000600055600760015500").unwrap();
+    let mut parent = hex::decode("600060006000600073").unwrap();
+    parent.extend_from_slice(&CHILD);
+    // The parent stores the failure flag in slot two after delegation.
+    for (gas, refund, slots) in [(10_000_u16, 0, [7_u8, 0, 1]), (50_000, 15_000, [0, 7, 0])] {
+        let mut parent = parent.clone();
+        parent.push(0x61);
+        parent.extend_from_slice(&gas.to_be_bytes());
+        parent.extend(hex::decode("f41560025500").unwrap());
+        let mut journal =
+            journal_with_original_slot(&[(PARENT, parent), (CHILD, child.clone())], 7);
+        let result = execute_top_level_call(
+            &mut journal,
+            &NoHistory,
+            &NoNative,
+            &block(false),
+            &transaction(PARENT, 200_000),
+            EnvelopeRules { cornus: true },
+            ExecutionProfile::new(false),
+        )
+        .unwrap();
+        assert!(matches!(
+            result,
+            TransactionExecutionResult::Executed(ref result)
+                if result.status == CodeExecutionStatus::Success
+        ));
+        assert_eq!(journal.refund(), refund);
+        assert_slots(&journal, PARENT, slots.map(BigUint::from));
+    }
+}
