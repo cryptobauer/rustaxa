@@ -55,6 +55,19 @@ impl TransactionAdmissionPolicy {
     }
 }
 
+/// Only the signed public decoder can construct this result. Defer its error
+/// until the owner has checked mutation access and entered the same scopes.
+pub(super) struct PublicSubmission(Result<LegacyTransactionEnvelope>);
+
+impl PublicSubmission {
+    pub(super) fn decode(transaction_rlp: Vec<u8>) -> Self {
+        Self(
+            LegacyTransactionEnvelope::decode_owned(transaction_rlp)
+                .context("PUBLIC_TRANSACTION_DECODE_FAILED"),
+        )
+    }
+}
+
 impl ConsensusIngressService {
     /// Takes the current FinalChain head for signed bytes or one packet's admission policy.
     pub(crate) fn transaction_request(
@@ -72,9 +85,15 @@ impl ConsensusIngressService {
         &self,
         transaction_rlp: Vec<u8>,
     ) -> Result<PublicTransactionSubmissionReport> {
+        self.admit_public_submission(PublicSubmission::decode(transaction_rlp))
+    }
+
+    pub(super) fn admit_public_submission(
+        &self,
+        submission: PublicSubmission,
+    ) -> Result<PublicTransactionSubmissionReport> {
         let _operation = self.composition.mutation()?;
-        let envelope = LegacyTransactionEnvelope::decode_owned(transaction_rlp)
-            .context("PUBLIC_TRANSACTION_DECODE_FAILED")?;
+        let envelope = submission.0?;
         let (report, _) = self.admit_packet_member_at_head(envelope, &mut None, None)?;
         if report.transaction_observed && report.transaction_hash.0[0] < 16 {
             record(|| {

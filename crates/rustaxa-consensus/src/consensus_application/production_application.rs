@@ -258,9 +258,9 @@ impl BoundConsensusApplication {
         &self,
         transaction_rlp: Vec<u8>,
     ) -> Result<PublicTransactionSubmissionReport> {
+        let submission = super::transaction_ingress::PublicSubmission::decode(transaction_rlp);
         let _action = self.source.mutation_class(GateClass::Submit)?;
-        self.core
-            .submit_public_transaction_from_native_state(transaction_rlp)
+        self.core.ingress.admit_public_submission(submission)
     }
 
     #[doc(hidden)]
