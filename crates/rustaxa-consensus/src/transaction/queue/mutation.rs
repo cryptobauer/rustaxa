@@ -187,14 +187,10 @@ impl TransactionQueue {
         &mut self,
         entry: TransactionQueueEntry,
     ) -> Result<TransactionQueueInsertOutcome> {
-        if self
-            .account_nonce_transactions
-            .get(&entry.sender)
-            .map(|transactions| {
-                transactions.len() as u64 == self.max_single_account_transactions_size
-            })
-            .unwrap_or(false)
-        {
+        let account = self.account_nonce_transactions.get(&entry.sender);
+        if account.is_some_and(|entries| {
+            entries.len() as u64 == self.max_single_account_transactions_size
+        }) {
             return Ok(TransactionQueueInsertOutcome {
                 status: TransactionQueueInsertStatus::Overflow,
                 ..Default::default()
@@ -207,9 +203,7 @@ impl TransactionQueue {
             ..Default::default()
         };
 
-        let existing_hash = self
-            .account_nonce_transactions
-            .get(&entry.sender)
+        let existing_hash = account
             .and_then(|transactions| transactions.get(&entry.nonce))
             .copied();
         if let Some(existing_hash) = existing_hash {
@@ -267,10 +261,9 @@ impl TransactionQueue {
     }
 
     fn add_proposable(&mut self, entry: TransactionQueueEntry) -> Result<()> {
-        ensure!(
-            !self.entries.contains_key(&entry.hash),
-            "transaction queue proposable hash already exists"
-        );
+        let std::collections::hash_map::Entry::Vacant(slot) = self.entries.entry(entry.hash) else {
+            anyhow::bail!("transaction queue proposable hash already exists");
+        };
         self.data_size = self.data_size.saturating_add(entry.data_size);
         *self
             .queue_transactions_gas_prices
@@ -280,31 +273,24 @@ impl TransactionQueue {
             .entry(entry.sender)
             .or_default()
             .insert(entry.nonce, entry.hash);
-        self.entries.insert(
-            entry.hash,
-            StoredTransaction {
-                entry,
-                proposable: true,
-            },
-        );
+        slot.insert(StoredTransaction {
+            entry,
+            proposable: true,
+        });
         Ok(())
     }
 
     fn add_non_proposable(&mut self, entry: TransactionQueueEntry) -> Result<()> {
-        ensure!(
-            !self.entries.contains_key(&entry.hash),
-            "transaction queue non-proposer hash already exists"
-        );
+        let std::collections::hash_map::Entry::Vacant(slot) = self.entries.entry(entry.hash) else {
+            anyhow::bail!("transaction queue non-proposer hash already exists");
+        };
         self.data_size = self.data_size.saturating_add(entry.data_size);
         self.non_proposable_transactions
             .insert(entry.hash, entry.last_block_number);
-        self.entries.insert(
-            entry.hash,
-            StoredTransaction {
-                entry,
-                proposable: false,
-            },
-        );
+        slot.insert(StoredTransaction {
+            entry,
+            proposable: false,
+        });
         Ok(())
     }
 
