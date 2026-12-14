@@ -224,3 +224,53 @@ fn pbft_execution_inputs_head_or_pending_mismatch_is_unavailable() -> Result<()>
     ));
     f.finish()
 }
+
+#[test]
+fn finalized_capture_switches_periods_and_rechecks_rows_on_the_next_snapshot() -> Result<()> {
+    use crate::pbft_execution_validation::PbftExecutionTransactionLookup;
+    let f = InputFixture::new()?;
+    let rows = [0x61, 0x62, 0x63, 0x64].map(InputFixture::tx);
+    let hashes = rows.each_ref().map(|tx| keccak256(tx));
+    let order = [1, 2, 0, 3];
+    for (index, hash) in hashes.iter().enumerate() {
+        f.storage.transaction().write_location(
+            *hash,
+            (index / 2) as u64,
+            (index % 2) as u32,
+            false,
+        )?;
+    }
+    let write = |period: u64, txs: &[Vec<u8>]| {
+        f.raw_put(
+            rustaxa_storage::Column::PeriodData,
+            &period.to_le_bytes(),
+            &InputFixture::period_data(txs),
+        )
+    };
+    write(0, &rows[..2])?;
+    write(1, &rows[2..])?;
+    let block = f.block(
+        service_config().dag.genesis_hash,
+        1,
+        &order.map(|i| hashes[i]),
+    )?;
+    let candidate = f.candidate(block)?;
+    let input = f.ready(&candidate)?;
+    for (position, i) in order.into_iter().enumerate() {
+        assert_eq!(
+            input.finalized_payloads()[position],
+            (hashes[i], rows[i].clone())
+        );
+        assert!(
+            matches!(&input.lookups()[position], PbftExecutionTransactionLookup::Finalized { period, .. } if period.as_u64() == (i / 2) as u64)
+        );
+    }
+    write(1, &rows[..2])?;
+    let error = f.ready(&candidate).unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("PBFT_INPUT_DURABLE_TRANSACTION_HASH_MISMATCH")
+    );
+    f.finish()
+}

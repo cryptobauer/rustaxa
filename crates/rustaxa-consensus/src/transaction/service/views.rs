@@ -2,6 +2,8 @@
 
 use super::*;
 
+mod finalized;
+
 /// Request for a single transaction view lookup.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TransactionServiceTransactionViewRequest {
@@ -270,6 +272,8 @@ impl TransactionServiceState {
         use rustaxa_storage::Column;
         let mut lookups = Vec::with_capacity(hashes.len());
         let mut payloads = Vec::new();
+        let mut period_row = Vec::new();
+        let mut cached = None;
         for (index, hash) in hashes.iter().copied().enumerate() {
             if let Some(location) = snapshot.get(Column::TrxPeriod, hash.as_bytes())? {
                 if !budget.charge("transaction_location", location.len()) {
@@ -306,15 +310,20 @@ impl TransactionServiceState {
                         PbftInputUnavailable::FutureLocation(hash),
                     ));
                 }
-                let Some(data) = snapshot.get(Column::PeriodData, &period.to_le_bytes())? else {
-                    return Ok(PbftInputCapture::Unavailable(
-                        PbftInputUnavailable::FinalizedPayloadUnavailable(hash),
-                    ));
-                };
-                let data = exact_input_rlp(&data)?;
-                let transactions = data.at(3)?;
+                if !matches!(cached, Some((number, _)) if number == period) {
+                    drop(period_row);
+                    let Some(data) = snapshot.get(Column::PeriodData, &period.to_le_bytes())?
+                    else {
+                        return Ok(PbftInputCapture::Unavailable(
+                            PbftInputUnavailable::FinalizedPayloadUnavailable(hash),
+                        ));
+                    };
+                    period_row = data;
+                    cached = Some((period, finalized::FinalizedTransactions::new(&period_row)?));
+                }
+                let (_, transactions) = cached.as_mut().expect("loaded finalized period");
                 let payload = if system {
-                    let ordinary_count = u32::try_from(transactions.item_count()?)?;
+                    let ordinary_count = transactions.count()?;
                     let system_position =
                         position.checked_sub(ordinary_count).ok_or_else(|| {
                             anyhow::anyhow!("PBFT_INPUT_SYSTEM_POSITION_BEFORE_REGULAR")
@@ -338,7 +347,7 @@ impl TransactionServiceState {
                     };
                     payload
                 } else {
-                    transactions.at(position as usize)?.as_raw().to_vec()
+                    transactions.regular(position)?
                 };
                 ensure!(
                     keccak256(&payload) == hash,
