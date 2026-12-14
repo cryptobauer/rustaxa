@@ -297,7 +297,11 @@ impl ConcreteStateWriter {
     }
 }
 
+mod version_probe;
+use version_probe::VersionProbe;
+
 struct PreparedTrieStore<'a> {
+    durable_accounts: Option<&'a VersionProbe>,
     writer: &'a ConcreteStateWriter,
     prepared: Option<&'a PreparedConcreteState>,
     phase_rows: Option<&'a BTreeMap<RowKey, Vec<u8>>>,
@@ -324,12 +328,21 @@ impl PreparedTrieStore<'_> {
                 return Ok(Some(value.clone()));
             }
         }
-        select_version(
+        // The caller fixes the writer and prior period for one preparation.
+        // Always select unpublished rows first, even when the prior is cached.
+        if let Some(value) = self.durable_accounts.and_then(|rows| rows.get(&prefix)) {
+            return Ok(Some(value));
+        }
+        let selected = select_version(
             &self.writer.db,
             self.value_column,
             prefix,
             self.writer.prior.period,
-        )
+        )?;
+        if let (Some(rows), Some(value)) = (self.durable_accounts, &selected) {
+            rows.remember(prefix, value);
+        }
+        Ok(selected)
     }
 }
 

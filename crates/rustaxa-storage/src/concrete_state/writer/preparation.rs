@@ -199,14 +199,22 @@ impl ConcreteStateWriter {
             .copied()
             .chain(storage_changes.keys().copied())
             .collect::<BTreeSet<_>>();
+        let durable = VersionProbe::default();
+        let base_identity = base.map_or(self.prior, |prepared| prepared.next);
         let mut prior_accounts = BTreeMap::new();
         for address in touched_accounts {
-            if let ConcreteRead::Present(record) = self.verified_account(base, address)? {
+            if let ConcreteRead::Present(record) = self.account_rows(
+                base,
+                None,
+                base_identity,
+                address,
+                self.phase_branches.as_ref(),
+                Some(&durable),
+            )? {
                 prior_accounts.insert(address, record);
             }
         }
 
-        let base_identity = base.map_or(self.prior, |prepared| prepared.next);
         let mut rows = BTreeMap::new();
         if let Some(overlay) = &overlay {
             for address in &overlay.reset_storage {
@@ -256,6 +264,7 @@ impl ConcreteStateWriter {
                 None => prior_record,
             };
             let store = PreparedTrieStore {
+                durable_accounts: None,
                 phase_rows: None,
                 writer: self,
                 prepared: base,
@@ -342,6 +351,7 @@ impl ConcreteStateWriter {
         }
 
         let main_store = PreparedTrieStore {
+            durable_accounts: Some(&durable),
             phase_rows: None,
             writer: self,
             prepared: base,
@@ -406,7 +416,8 @@ impl ConcreteStateWriter {
         }
         let mut changed_accounts = Vec::with_capacity(changed_account_addresses.len());
         for address in changed_account_addresses {
-            let account = self.account_rows(base, Some(&rows), next, address, branches)?;
+            let account =
+                self.account_rows(base, Some(&rows), next, address, branches, Some(&durable))?;
             changed_accounts.push((address, account));
         }
 

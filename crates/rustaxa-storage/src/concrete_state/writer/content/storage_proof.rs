@@ -19,6 +19,7 @@ impl ConcreteStateWriter {
             return Ok(ConcreteStoragePath::NonMember);
         };
         let store = PreparedTrieStore {
+            durable_accounts: None,
             phase_rows: None,
             writer: self,
             prepared: Some(prepared),
@@ -62,6 +63,7 @@ impl ConcreteStateWriter {
             return Ok(false);
         };
         let store = PreparedTrieStore {
+            durable_accounts: None,
             phase_rows: None,
             writer: self,
             prepared: None,
@@ -92,6 +94,7 @@ impl ConcreteStateWriter {
             return Ok(ConcreteStoragePath::NonMember);
         };
         let store = PreparedTrieStore {
+            durable_accounts: None,
             phase_rows: None,
             writer: self,
             prepared: None,
