@@ -156,7 +156,7 @@ fn concrete_committed_receipt(
         .chain(rows.iter().map(|(row, value)| (row, value, false)))
         .map(|(row, value, intermediate)| ConcreteCommittedPut {
             column: row.column,
-            key: row.key.clone(),
+            key: row.key.to_vec(),
             value: value.clone(),
             intermediate,
         })

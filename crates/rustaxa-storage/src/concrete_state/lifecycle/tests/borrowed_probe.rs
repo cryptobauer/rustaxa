@@ -192,7 +192,7 @@ fn borrowed_probe_refuses_dirty_and_poisoned_owner() {
     owner.intermediate_content.insert(
         RowKey {
             column: "1",
-            key: vec![1],
+            key: vec![1].into(),
         },
         vec![1],
     );

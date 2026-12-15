@@ -248,10 +248,12 @@ impl PreparedConcreteState {
     }
 }
 
+pub(super) type RowKey = LookupKey<'static>;
+
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
-pub(super) struct RowKey {
+pub(super) struct LookupKey<'a> {
     pub(super) column: &'static str,
-    pub(super) key: Vec<u8>,
+    pub(super) key: std::borrow::Cow<'a, [u8]>,
 }
 
 /// Mutable handle for compatible concrete-state preparation. Opening requires
@@ -312,21 +314,25 @@ struct PreparedTrieStore<'a> {
 }
 
 impl PreparedTrieStore<'_> {
-    fn prepared_row(&self, key: &RowKey) -> Option<&Vec<u8>> {
+    fn prepared_row(&self, column: &'static str, bytes: &[u8]) -> Option<Vec<u8>> {
+        let key = LookupKey {
+            column,
+            key: bytes.into(),
+        };
         self.phase_rows
-            .and_then(|rows| rows.get(key))
-            .or_else(|| self.prepared.and_then(|prepared| prepared.rows.get(key)))
+            .and_then(|rows| rows.get(&key))
+            .or_else(|| self.prepared.and_then(|prepared| prepared.rows.get(&key)))
+            .cloned()
     }
 
     fn value_for_prefix(&self, prefix: [u8; 32]) -> Result<Option<Vec<u8>>, ConcreteReadError> {
-        if self.phase_rows.is_some() || self.prepared.is_some() {
-            let key = RowKey {
-                column: self.value_column,
-                key: versioned_key(prefix, self.identity.period).to_vec(),
-            };
-            if let Some(value) = self.prepared_row(&key) {
-                return Ok(Some(value.clone()));
-            }
+        if (self.phase_rows.is_some() || self.prepared.is_some())
+            && let Some(value) = self.prepared_row(
+                self.value_column,
+                &versioned_key(prefix, self.identity.period),
+            )
+        {
+            return Ok(Some(value));
         }
         // The caller fixes the writer and prior period for one preparation.
         // Always select unpublished rows first, even when the prior is cached.
@@ -355,14 +361,10 @@ impl TrieWriteStore for PreparedTrieStore<'_> {
         if column != self.node_column {
             return Err(corrupt("trie requested an unexpected node column"));
         }
-        if self.phase_rows.is_some() || self.prepared.is_some() {
-            let row = RowKey {
-                column: self.node_column,
-                key: hash.to_vec(),
-            };
-            if let Some(node) = self.prepared_row(&row) {
-                return Ok(Some(node.clone()));
-            }
+        if (self.phase_rows.is_some() || self.prepared.is_some())
+            && let Some(node) = self.prepared_row(self.node_column, &hash)
+        {
+            return Ok(Some(node));
         }
         let handle = self
             .writer
@@ -505,7 +507,10 @@ fn merge_prepared_row(
     key: Vec<u8>,
     value: Vec<u8>,
 ) -> Result<(), ConcreteReadError> {
-    let row = RowKey { column, key };
+    let row = RowKey {
+        column,
+        key: key.into(),
+    };
     if matches!(column, "1" | "2" | "4")
         && let Some(previous) = rows
             .get(&row)

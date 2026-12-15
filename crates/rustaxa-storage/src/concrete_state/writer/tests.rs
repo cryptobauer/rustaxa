@@ -389,3 +389,49 @@ fn new_account_proof_takes_priority_over_a_durable_version() {
         Ok(ConcreteRead::Present(original))
     );
 }
+
+#[test]
+fn borrowed_keys_distinguish_columns_periods_and_empty_rows() {
+    let prefix = [9; 32];
+    let first = versioned_key(prefix, 1.into());
+    let second = versioned_key(prefix, 2.into());
+    let mut rows = BTreeMap::new();
+    for column in ["1", "2", "4"] {
+        merge_prepared_row(
+            None,
+            &mut rows,
+            column,
+            prefix.to_vec(),
+            column.as_bytes().to_vec(),
+        )
+        .unwrap();
+    }
+    for column in ["3", "5"] {
+        merge_prepared_row(
+            None,
+            &mut rows,
+            column,
+            first.to_vec(),
+            column.as_bytes().to_vec(),
+        )
+        .unwrap();
+        merge_prepared_row(None, &mut rows, column, second.to_vec(), Vec::new()).unwrap();
+    }
+    let get = |column, bytes: &[u8]| {
+        rows.get(&LookupKey {
+            column,
+            key: bytes.into(),
+        })
+        .cloned()
+    };
+    for column in ["1", "2", "4"] {
+        assert_eq!(get(column, &prefix), Some(column.as_bytes().to_vec()));
+        assert_eq!(get(column, &first), None);
+    }
+    for column in ["3", "5"] {
+        assert_eq!(get(column, &first), Some(column.as_bytes().to_vec()));
+        assert_eq!(get(column, &second), Some(vec![]));
+        assert_eq!(get(column, &prefix), None);
+    }
+    assert_eq!(rows.len(), 7);
+}

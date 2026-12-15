@@ -47,7 +47,7 @@ fn stage_state_roots() {
             let stored = reference
                 .rows
                 .iter()
-                .find(|(k, _)| k.column == "5" && k.key == key)
+                .find(|(k, _)| k.column == "5" && k.key.as_ref() == key)
                 .map(|(_, v)| v);
             assert_eq!(stored, item.value.as_ref());
         }
@@ -67,7 +67,7 @@ fn stage_state_roots() {
         }
         let mut bytes = Vec::new();
         for (key, value) in &reference.rows {
-            for part in [key.column.as_bytes(), key.key.as_slice(), value.as_slice()] {
+            for part in [key.column.as_bytes(), key.key.as_ref(), value.as_slice()] {
                 bytes.extend_from_slice(&(part.len() as u64).to_be_bytes());
                 bytes.extend_from_slice(part);
             }

@@ -343,9 +343,9 @@ impl ConcreteStateWriter {
         code_hash: [u8; 32],
     ) -> Result<Option<Vec<u8>>, ConcreteReadError> {
         if let Some(prepared) = prepared {
-            let row = RowKey {
+            let row = LookupKey {
                 column: "1",
-                key: code_hash.to_vec(),
+                key: code_hash.as_slice().into(),
             };
             if let Some(code) = prepared.rows.get(&row) {
                 return Ok(Some(code.clone()));

@@ -23,9 +23,10 @@ impl SealedConcreteTransition {
         &self,
         address: [u8; 20],
     ) -> Result<Option<ConcreteRead<ConcreteAccountRecord>>, ConcreteReadError> {
-        let key = RowKey {
+        let bytes = versioned_key(account_version_prefix(address), self.next.period);
+        let key = LookupKey {
             column: "3",
-            key: versioned_key(account_version_prefix(address), self.next.period).to_vec(),
+            key: bytes.as_slice().into(),
         };
         match self.rows.get(&key) {
             None => Ok(None),
@@ -54,7 +55,9 @@ impl ConcreteTransitionWriter {
     ) -> Vec<u8> {
         let key = RowKey {
             column: "3",
-            key: versioned_key(account_version_prefix(address), self.next_period).to_vec(),
+            key: versioned_key(account_version_prefix(address), self.next_period)
+                .to_vec()
+                .into(),
         };
         self.prepared.as_mut().unwrap().rows.remove(&key).unwrap()
     }
@@ -67,7 +70,9 @@ impl ConcreteTransitionWriter {
     ) -> Vec<u8> {
         let key = RowKey {
             column: "3",
-            key: versioned_key(account_version_prefix(address), self.next_period).to_vec(),
+            key: versioned_key(account_version_prefix(address), self.next_period)
+                .to_vec()
+                .into(),
         };
         let row = self.prepared.as_mut().unwrap().rows.get_mut(&key).unwrap();
         let original = row.clone();
