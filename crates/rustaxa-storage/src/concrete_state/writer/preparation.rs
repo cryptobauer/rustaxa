@@ -199,7 +199,7 @@ impl ConcreteStateWriter {
             .copied()
             .chain(storage_changes.keys().copied())
             .collect::<BTreeSet<_>>();
-        let durable = VersionProbe::default();
+        let durable = VersionProbe::for_accounts(touched_accounts.len());
         let base_identity = base.map_or(self.prior, |prepared| prepared.next);
         let mut prior_accounts = BTreeMap::new();
         for address in touched_accounts {

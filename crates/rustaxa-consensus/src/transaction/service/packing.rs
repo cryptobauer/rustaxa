@@ -81,6 +81,7 @@ impl TransactionServiceState {
             proposal_period,
             total_transaction_shards: total_shards,
             node_transaction_shard: node_shard,
+            sender_rotation,
             shard_period_interval,
         } = params;
         let candidate_limit = TransactionPackingService::candidate_limit(
@@ -90,9 +91,15 @@ impl TransactionServiceState {
             node_shard,
             shard_period_interval,
         )?;
+        // Keep the existing prefix for shard filtering and uncongested queues.
+        let rotation = if total_shards == 1 && self.queue.size() > candidate_limit {
+            sender_rotation
+        } else {
+            0
+        };
         let candidates = self
             .queue
-            .ordered_transactions(candidate_limit)
+            .proposal_transactions(candidate_limit, rotation)
             .into_iter()
             .map(|entry| {
                 let cached_gas_used = self

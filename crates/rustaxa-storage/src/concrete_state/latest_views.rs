@@ -39,7 +39,7 @@ pub(super) fn append(
         };
         let key: &[u8; 40] = row
             .key
-            .as_slice()
+            .as_ref()
             .try_into()
             .map_err(|_| corrupt("invalid concrete version key"))?;
         // Upstream retains a zero-length value when a key is deleted.

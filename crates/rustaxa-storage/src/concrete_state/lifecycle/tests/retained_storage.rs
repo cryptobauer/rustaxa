@@ -95,7 +95,7 @@ fn public_final_storage_children_and_code_survive_reopen() {
     let child = prepared
         .rows
         .keys()
-        .find(|key| key.column == "4" && key.key != root)
+        .find(|key| key.column == "4" && key.key.as_ref() != root)
         .unwrap()
         .clone();
     assert!(first_rows.get(&child) == prepared.rows.get(&child));

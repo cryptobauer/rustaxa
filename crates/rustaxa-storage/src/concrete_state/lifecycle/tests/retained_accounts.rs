@@ -72,7 +72,7 @@ fn public_final_account_nodes_keep_reachable_overlay_and_fail_before_write() {
     assert_eq!(prepared.rows, before);
     let root_key = RowKey {
         column: "2",
-        key: final_output.identity().state_root.to_vec(),
+        key: final_output.identity().state_root.to_vec().into(),
     };
     let original_root = prepared.rows.remove(&root_key).unwrap();
     assert!(
@@ -94,7 +94,7 @@ fn public_final_account_nodes_keep_reachable_overlay_and_fail_before_write() {
         .retain_final_trie_nodes(&mut prepared, limits)
         .unwrap();
     assert!(first_rows.iter().any(|(key, value)| key.column == "2"
-        && key.key != first.identity().state_root
+        && key.key.as_ref() != first.identity().state_root
         && prepared.rows.get(key) == Some(value)));
     assert!(
         before

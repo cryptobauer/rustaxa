@@ -275,7 +275,7 @@ fn projected_account_keeps_short_and_hashed_fields_across_path_changes() {
         let part = vec![7; length];
         assert_eq!(
             TrieSchema::Account
-                .canonical_leaf(&encode_compact(&part, true), &value)
+                .canonical_leaf(&encode_compact(&part, true, &mut [0; 33]), &value)
                 .unwrap()
                 .len(),
             expected
@@ -345,6 +345,18 @@ fn branch_checks_reference_width_and_binds_the_original_hash_position() {
             } else {
                 assert!(matches!(child, Node::Hash(bytes) if *bytes == [i; 32]));
             }
+        }
+    }
+}
+
+#[test]
+fn compact_paths_keep_both_flags_at_the_stack_limit() {
+    for len in 0..=68 {
+        let path: Vec<_> = (0..len).map(|i| i % 16).collect();
+        for terminal in [false, true] {
+            let mut buffer = [255; 33];
+            let compact = encode_compact(&path, terminal, &mut buffer);
+            assert_eq!(decode_compact(&compact).unwrap(), (terminal, path.clone()));
         }
     }
 }

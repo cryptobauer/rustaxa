@@ -5,6 +5,8 @@ use super::*;
 /// Session-local facts consumed by the native proposal-packing application task.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct DagProposerPackParameters {
+    /// Local tie breaker for accounts with the same head gas price.
+    pub sender_rotation: u32,
     /// Proposal period used for cache and shard selection.
     pub proposal_period: u64,
     /// Maximum cumulative proposal weight.

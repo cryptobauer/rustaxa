@@ -104,7 +104,7 @@ impl ConcreteStateWriter {
                 "4" => &storage_nodes,
                 _ => return true,
             };
-            <[u8; 32]>::try_from(row.key.as_slice()).is_ok_and(|key| nodes.contains(&key))
+            <[u8; 32]>::try_from(row.key.as_ref()).is_ok_and(|key| nodes.contains(&key))
         });
         Ok(())
     }

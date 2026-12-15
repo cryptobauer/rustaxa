@@ -422,7 +422,7 @@ fn prepared_storage_proof_binds_overlay_and_rejects_stale_or_missing_nodes() {
     };
     let overlay = RowKey {
         column: "4",
-        key: root.to_vec(),
+        key: root.to_vec().into(),
     };
     assert!(
         writer

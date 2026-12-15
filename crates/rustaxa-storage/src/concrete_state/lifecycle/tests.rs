@@ -91,8 +91,8 @@ fn prepared_columns(prepared: &PreparedConcreteState) -> serde_json::Value {
     }
     for (row, value) in &prepared.rows {
         let (name, key) = match row.column {
-            "1" => ("code", row.key.as_slice()),
-            "2" => ("main_nodes", row.key.as_slice()),
+            "1" => ("code", row.key.as_ref()),
+            "2" => ("main_nodes", row.key.as_ref()),
             "3" => {
                 assert_eq!(row.key.len(), 40);
                 assert_eq!(
@@ -101,7 +101,7 @@ fn prepared_columns(prepared: &PreparedConcreteState) -> serde_json::Value {
                 );
                 ("accounts", &row.key[..32])
             }
-            "4" => ("storage_nodes", row.key.as_slice()),
+            "4" => ("storage_nodes", row.key.as_ref()),
             "5" => {
                 assert_eq!(row.key.len(), 40);
                 assert_eq!(

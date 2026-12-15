@@ -159,7 +159,7 @@ impl<S: PhysicalTrieStore, F: Fn([u8; 32]) -> [u8; 32] + Copy> Context<'_, S, F>
     ) -> Result<VerifiedNode<'raw>, ConcreteReadError> {
         let count = rlp.item_count().map_err(corrupt)?;
         let compact = rlp.at(0).map_err(corrupt)?.data().map_err(corrupt)?;
-        let (terminal, part, part_len) = compact_view(compact)?;
+        let (terminal, part_len) = compact_shape(compact)?;
         let length = prefix
             .len()
             .checked_add(part_len)
@@ -167,16 +167,13 @@ impl<S: PhysicalTrieStore, F: Fn([u8; 32]) -> [u8; 32] + Copy> Context<'_, S, F>
         if length > 64 {
             return Err(corrupt("physical short-node key exceeds 32 bytes"));
         }
-        let mut leaf_path = [0_u8; 64];
-        leaf_path[..prefix.len()].copy_from_slice(prefix);
-        leaf_path[prefix.len()..length].copy_from_slice(&part[..part_len]);
-        let matches = self.target[prefix.len()..].starts_with(&part[..part_len]);
         use witness_rlp::Part;
         if terminal {
             if length != 64 {
                 return Err(corrupt("physical leaf key is not 32 bytes"));
             }
-            let value_prefix = (self.value_prefix)(nibbles_to_bytes(&leaf_path)?);
+            let key = leaf_key(prefix, compact)?;
+            let value_prefix = (self.value_prefix)(key);
             let cached = self
                 .account_cache
                 .and_then(|cache| cache.member(value_prefix));
@@ -217,7 +214,7 @@ impl<S: PhysicalTrieStore, F: Fn([u8; 32]) -> [u8; 32] + Copy> Context<'_, S, F>
             if from_store && let Some(cache) = self.account_cache {
                 cache.stage_member(value_prefix, &value);
             }
-            let exact_target = follows_target && matches && leaf_path == self.target;
+            let exact_target = follows_target && key == nibbles_to_bytes(&self.target)?;
             return Ok(VerifiedNode {
                 canonical,
                 proof: if follows_target {
@@ -234,6 +231,22 @@ impl<S: PhysicalTrieStore, F: Fn([u8; 32]) -> [u8; 32] + Copy> Context<'_, S, F>
         if count != 2 {
             return Err(corrupt("physical extension node has no child"));
         }
+        let mut leaf_path = [0_u8; 64];
+        leaf_path[..prefix.len()].copy_from_slice(prefix);
+        let part = &mut leaf_path[prefix.len()..length];
+        let offset = part_len % 2;
+        if offset != 0 {
+            part[0] = compact[0] & 15;
+        }
+        for (pair, b) in part[offset..]
+            .as_chunks_mut::<2>()
+            .0
+            .iter_mut()
+            .zip(&compact[1..])
+        {
+            *pair = [b >> 4, b & 15];
+        }
+        let matches = self.target[prefix.len()..].starts_with(part);
         let child = self.child(
             rlp.at(1).map_err(corrupt)?.as_raw(),
             &leaf_path[..length],
