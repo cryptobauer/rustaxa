@@ -52,9 +52,10 @@ impl ConcreteTransitionBuilder<'_> {
             .replace_prepared_account_version_for_test(address, replace)
     }
 
-    /// Reuses branch proofs within one phase and exact account leaf encodings
-    /// across phases of this transition. Each read checks the current nodes and
-    /// versions. Durable account selections stay local to one preparation.
+    /// Reuses branch proofs within one phase. Across phases of this transition,
+    /// account leaf encodings and branch digests require exact input matches.
+    /// Each read checks the current nodes and versions. Durable account
+    /// selections stay local to one preparation.
     pub fn enable_phase_proof_reuse(&mut self) {
         self.writer.enable_phase_proof_reuse();
     }

@@ -408,8 +408,133 @@ fn projection_limits_leaf_storage_and_recomputes_evicted_encodings() {
         let hash = keccak256(&canonical);
         assert_eq!(
             cache.account_leaf(&compact, &value).unwrap(),
-            (canonical, hash)
+            ((canonical.len() < 32).then_some(canonical), hash)
         );
         assert!(cache.leaves.borrow().len() <= 512);
     }
 }
+
+use super::super::trie_writer::{IncrementalTrie, TrieWriteStore};
+struct Projected<'a>(&'a CountedStore, &'a ProjectionBranches);
+impl TrieWriteStore for Projected<'_> {
+    fn projection(&self) -> Option<&ProjectionBranches> {
+        Some(self.1)
+    }
+    fn node(&self, column: &str, hash: [u8; 32]) -> Result<Option<Vec<u8>>, ConcreteReadError> {
+        self.0.node(column, hash)
+    }
+    fn value(&self, key: [u8; 32]) -> Result<Option<Vec<u8>>, ConcreteReadError> {
+        Ok(self.0.inner.values.get(&key).cloned())
+    }
+}
+
+#[test]
+fn projection_preserves_inline_and_hashed_children_with_physical_hints() {
+    let (mut store, paths) = branch_with_eight_accounts();
+    let path = paths[0];
+    let value = hex::decode("c9018200028200030480").unwrap();
+    store.inner.values.insert(path, value.clone());
+    let cache = ProjectionBranches::default();
+    for (length, expected) in [(19, 31), (20, 32), (19, 31)] {
+        let mut compact = vec![0; length];
+        compact[0] = 0x20;
+        let extension = vec![0; 34 - length];
+        let mut child = RlpStream::new_list(2);
+        child
+            .append(&compact)
+            .append(&physical_account_commitment_rlp(&value).unwrap());
+        let bytes = child.out();
+        assert_eq!(bytes.len(), expected);
+        let digest = keccak256(&bytes);
+        let mut parent = RlpStream::new_list(2);
+        parent.append(&extension);
+        if expected < 32 {
+            parent.append_raw(&bytes, 1);
+        } else {
+            parent.append(&digest.as_slice());
+        }
+        let root = keccak256(&parent.out());
+        store.inner.identity.state_root = root;
+        for valid in [true, true, false] {
+            let mut physical = RlpStream::new_list(2);
+            let mut hint = digest;
+            if !valid {
+                hint[0] ^= 1;
+            }
+            physical
+                .append(&extension)
+                .begin_list(2)
+                .append(&compact)
+                .append(&hint.as_slice());
+            store.inner.nodes.insert(root, physical.out().to_vec());
+            let expected = if valid {
+                Ok(PathProof::Member(value.clone()))
+            } else {
+                Err(corrupt("physical leaf hash hint does not match its value"))
+            };
+            assert_eq!(cache.verify(&store, path), expected);
+            assert_eq!(
+                verify_path(
+                    &store,
+                    root,
+                    path,
+                    "2",
+                    "3",
+                    |path| path,
+                    TrieSchema::Account
+                ),
+                expected
+            );
+            let writer = Projected(&store, &cache);
+            let mut trie = IncrementalTrie::new(&writer, "2", TrieSchema::Account, root);
+            assert_eq!(
+                trie.put(path, value.clone()),
+                if valid {
+                    Ok(())
+                } else {
+                    Err(corrupt("physical leaf hash hint differs from its value"))
+                }
+            );
+            cache.clear();
+        }
+    }
+}
+
+#[test]
+fn skipped_siblings_keep_depth_and_reference_error_order() {
+    let (store, _) = branch_with_eight_accounts();
+    let context = Context {
+        store: &store,
+        target: [1; 64],
+        node_column: "2",
+        value_column: "3",
+        value_prefix: |path| path,
+        schema: TrieSchema::Account,
+        account_cache: None,
+        projection_branches: None,
+    };
+    for length in [0, 32] {
+        let mut branch = RlpStream::new_list(16);
+        for _ in 0..16 {
+            branch.append(&vec![5_u8; length]);
+        }
+        let raw = branch.out();
+        assert!(context.node(&raw, &[], false, 127).is_ok());
+        assert_eq!(
+            context.node(&raw, &[], false, 128).err(),
+            Some(corrupt("physical trie path exceeds its depth bound"))
+        );
+        let mut branch = RlpStream::new_list(16);
+        branch.append(&vec![5_u8; length]);
+        for _ in 1..16 {
+            branch.append(&[6_u8; 31].as_slice());
+        }
+        let raw = branch.out();
+        assert_eq!(
+            context.node(&raw, &[], false, 127).err(),
+            Some(corrupt("physical trie reference must be empty or 32 bytes"))
+        );
+    }
+}
+
+mod reference;

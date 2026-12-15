@@ -26,6 +26,8 @@ use rustaxa_types::validator_signals::network::transaction_batch;
 
 mod account_proof_cache;
 mod canonical_node;
+mod reference;
+pub(super) use reference::Canonical;
 mod leaf;
 pub(super) use account_proof_cache::AccountProofCache;
 use account_proof_cache::BranchPosition;
@@ -161,6 +163,9 @@ pub(crate) struct ProjectionBranches {
     #[cfg(test)]
     leaf_hits: Cell<u64>,
     leaves: RefCell<HashMap<u64, ProjectionLeaf>>,
+    #[cfg(test)]
+    digest_hits: Cell<usize>,
+    encoded: RefCell<HashMap<[u8; 32], Vec<u8>>>,
 }
 
 struct ProjectionLeaf {
@@ -179,7 +184,7 @@ struct ProjectionBranch {
 impl ProjectionBranches {
     pub(super) fn clear(&self) {
         self.nodes.borrow_mut().clear();
-        // Leaf encodings depend only on their exact inputs, not on the root.
+        // Leaf encodings and branch digests depend only on their exact inputs.
         self.hits.set(0);
         #[cfg(test)]
         self.leaf_hits.set(0);
@@ -302,9 +307,7 @@ struct Context<'a, S, F> {
 }
 
 struct VerifiedNode<'raw> {
-    canonical: Cow<'raw, [u8]>,
-    // Set only after checking a leaf hint against these exact canonical bytes.
-    canonical_hash: Option<[u8; 32]>,
+    canonical: Canonical<'raw>,
     proof: Option<PathProof>,
 }
 
@@ -320,19 +323,6 @@ impl<S: PhysicalTrieStore, F: Fn([u8; 32]) -> [u8; 32] + Copy> Context<'_, S, F>
         let hash = keccak256(bytes);
         transaction_batch::node_hashed(start);
         hash
-    }
-
-    fn verified_hash(&self, node: &VerifiedNode<'_>) -> [u8; 32] {
-        if self.projection_branches.is_some()
-            && let Some(hash) = node.canonical_hash
-        {
-            #[cfg(test)]
-            if let Some(branches) = self.projection_branches {
-                branches.leaf_hits.set(branches.leaf_hits.get() + 1);
-            }
-            return hash;
-        }
-        self.hash(&node.canonical)
     }
 
     fn verify(self, root: [u8; 32]) -> Result<PathProof, ConcreteReadError> {
@@ -365,13 +355,15 @@ impl<S: PhysicalTrieStore, F: Fn([u8; 32]) -> [u8; 32] + Copy> Context<'_, S, F>
             child_prefix[prefix.len()] = self.target[prefix.len()];
             return self.verify_child(child, &child_prefix[..prefix.len() + 1], depth + 2);
         }
-        let mut verified = self.node(&raw, prefix, true, depth)?;
-        let canonical_hash = self.verified_hash(&verified);
-        if canonical_hash != hash {
+        let verified = self.node(&raw, prefix, true, depth)?;
+        if !verified
+            .canonical
+            .matches_hash(&hash, self.projection_branches, |bytes| self.hash(bytes))
+        {
             return Err(corrupt(mismatch));
         }
-        let proof = verified.proof.take();
-        drop(verified);
+        let proof = verified.proof;
+        drop(verified.canonical);
         if let Some(cache) = self.projection_branches {
             cache.remember(hash, raw, prefix, depth);
         }
@@ -396,10 +388,11 @@ impl<S: PhysicalTrieStore, F: Fn([u8; 32]) -> [u8; 32] + Copy> Context<'_, S, F>
         Self::check_depth(prefix, depth)?;
         let physical_is_list = rlp.is_list();
         let mut verified = self.decoded_node(&rlp, raw, prefix, follows_target, depth)?;
-        if physical_is_list && verified.canonical.len() >= 32 {
-            let hash = self.verified_hash(&verified);
-            verified.canonical = super::witness_rlp::data(&hash)?.into();
-            verified.canonical_hash = None;
+        if physical_is_list
+            && let Canonical::Raw(bytes) = &verified.canonical
+            && bytes.len() >= 32
+        {
+            verified.canonical = Canonical::Hash(self.hash(bytes));
         }
         Ok(verified)
     }
@@ -450,8 +443,7 @@ impl<S: PhysicalTrieStore, F: Fn([u8; 32]) -> [u8; 32] + Copy> Context<'_, S, F>
         let reference = rlp.data().map_err(corrupt)?;
         if reference.is_empty() {
             return Ok(VerifiedNode {
-                canonical_hash: None,
-                canonical: Cow::Borrowed(&[0x80]),
+                canonical: Canonical::Raw(Cow::Borrowed(&[0x80])),
                 proof: follows_target.then_some(PathProof::NonMember),
             });
         }
@@ -464,15 +456,13 @@ impl<S: PhysicalTrieStore, F: Fn([u8; 32]) -> [u8; 32] + Copy> Context<'_, S, F>
                 cache.stage_hash_reference(prefix, depth + 1, hash);
             }
             return Ok(VerifiedNode {
-                canonical_hash: None,
-                canonical: Cow::Borrowed(raw),
+                canonical: Canonical::Raw(Cow::Borrowed(raw)),
                 proof: None,
             });
         }
         let proof = self.verify_child(hash, prefix, depth + 1)?;
         Ok(VerifiedNode {
-            canonical_hash: None,
-            canonical: Cow::Borrowed(raw),
+            canonical: Canonical::Raw(Cow::Borrowed(raw)),
             proof,
         })
     }

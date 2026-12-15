@@ -1,0 +1,116 @@
+use super::*;
+
+#[test]
+fn only_exact_canonical_bytes_can_reuse_a_writer_digest() {
+    let cache = ProjectionBranches::default();
+    let bytes = vec![3; 532];
+    let expected = keccak256(&bytes);
+    assert_eq!(cache.hash_branch(bytes.clone()), expected);
+    cache.clear();
+    let exact = Canonical::from(bytes.clone());
+    assert!(exact.matches_hash(&expected, Some(&cache), |_| panic!("expected exact reuse")));
+    let mut changed = bytes.clone();
+    changed[531] ^= 1;
+    assert!(!Canonical::from(changed).matches_hash(&expected, Some(&cache), keccak256));
+    assert!(!exact.matches_hash(&[8; 32], Some(&cache), keccak256));
+    let large = Vec::with_capacity(533);
+    let key = cache.hash_branch(large);
+    assert!(!cache.encoded.borrow().contains_key(&key));
+    for i in 0..64 {
+        let bytes = vec![i; 42];
+        assert_eq!(cache.hash_branch(bytes.clone()), keccak256(&bytes));
+        assert!(cache.encoded.borrow().len() <= 32);
+    }
+    assert!(exact.matches_hash(&expected, Some(&cache), keccak256));
+}
+
+#[test]
+fn writer_digest_survives_phase_change_and_requires_current_proof() {
+    let (mut store, paths) = branch_with_eight_accounts();
+    let cache = ProjectionBranches::default();
+    let root = store.identity().state_root;
+    let expected = store.inner.values[&paths[1]].clone();
+    let commit = |store: &CountedStore| {
+        let writer = Projected(store, &cache);
+        let mut trie = IncrementalTrie::new(&writer, "2", TrieSchema::Account, root);
+        trie.put(paths[1], expected.clone())?;
+        trie.commit()
+    };
+    assert_eq!(commit(&store).unwrap().root, root);
+    cache.clear();
+    assert_eq!(
+        cache.verify(&store, paths[1]),
+        Ok(PathProof::Member(expected.clone()))
+    );
+    assert_eq!(cache.digest_hits.get(), 1);
+    assert_eq!(commit(&store).unwrap().root, root);
+    assert_eq!(cache.digest_hits.get(), 2);
+    let sibling = store.inner.values.remove(&paths[7]).unwrap();
+    assert_eq!(
+        cache.verify(&store, paths[1]),
+        Err(ConcreteReadError::HistoryUnavailable(store.identity()))
+    );
+    assert_eq!(
+        commit(&store).err(),
+        Some(corrupt("trie leaf has no selected version value"))
+    );
+    store.inner.values.insert(paths[7], expected.clone());
+    assert_eq!(
+        cache.verify(&store, paths[1]),
+        Err(corrupt("physical leaf hash hint does not match its value"))
+    );
+    assert_eq!(
+        commit(&store).err(),
+        Some(corrupt("physical leaf hash hint differs from its value"))
+    );
+    store.inner.values.insert(paths[7], sibling);
+    let (other, _) = branch_with_reference([0xcd; 32]);
+    store.inner.nodes.insert(
+        root,
+        other.inner.nodes[&other.identity().state_root].clone(),
+    );
+    assert_eq!(
+        cache.verify(&store, paths[1]),
+        Err(corrupt("physical trie root hash mismatch"))
+    );
+    assert_eq!(
+        commit(&store).err(),
+        Some(corrupt(
+            "loaded trie node bytes do not match their hash key"
+        ))
+    );
+    assert_eq!(cache.digest_hits.get(), 2);
+}
+
+#[test]
+fn storage_branches_do_not_use_the_account_digest_table() {
+    let (mut store, paths) = branch_with_eight_accounts();
+    let cache = ProjectionBranches::default();
+    let empty = super::super::super::codec::empty_trie_root();
+    let root = {
+        let writer = Projected(&store, &cache);
+        let mut trie = IncrementalTrie::new(&writer, "4", TrieSchema::Storage, empty);
+        for path in &paths[..2] {
+            trie.put(*path, store.inner.values[path].clone()).unwrap();
+        }
+        trie.commit().unwrap()
+    };
+    assert!(cache.encoded.borrow().is_empty());
+    store.inner.nodes.extend(root.nodes);
+    let physical = Rlp::new(&store.inner.nodes[&root.root]);
+    let mut canonical = RlpStream::new_list(17);
+    for i in 0..2 {
+        let hint = physical.at(i).unwrap().at(1).unwrap().data().unwrap();
+        assert_eq!(hint.len(), 32);
+        canonical.append(&hint);
+    }
+    for _ in 2..17 {
+        canonical.append_empty_data();
+    }
+    assert_eq!(cache.hash_branch(canonical.out().to_vec()), root.root);
+    assert!(cache.encoded.borrow().contains_key(&root.root));
+    let writer = Projected(&store, &cache);
+    let mut trie = IncrementalTrie::new(&writer, "4", TrieSchema::Storage, root.root);
+    trie.put(paths[1], vec![9]).unwrap();
+    assert_eq!(cache.digest_hits.get(), 0);
+}

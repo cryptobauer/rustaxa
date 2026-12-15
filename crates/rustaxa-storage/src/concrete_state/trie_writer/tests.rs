@@ -301,3 +301,50 @@ fn projected_account_keeps_short_and_hashed_fields_across_path_changes() {
         cache.clear();
     }
 }
+
+#[test]
+fn branch_checks_reference_width_and_binds_the_original_hash_position() {
+    let store = MemoryStore::default();
+    let mut canonical = RlpStream::new_list(17);
+    for i in 0_u8..16 {
+        if i % 2 == 0 {
+            canonical.append_empty_data();
+        } else {
+            canonical.append(&[i; 32].as_slice());
+        }
+    }
+    canonical.append_empty_data();
+    let root = keccak256(&canonical.out());
+    for width in [32, 31, 33, 32] {
+        let mut physical = RlpStream::new_list(16);
+        for i in 0_u8..16 {
+            if i % 2 == 0 {
+                physical.append_empty_data();
+            } else {
+                physical.append(&vec![i; if i == 15 { width } else { 32 }]);
+            }
+        }
+        store
+            .nodes
+            .borrow_mut()
+            .insert(root, physical.out().to_vec());
+        let decoded = resolve_hash(&store, "nodes", TrieSchema::Storage, root, &[]);
+        if width != 32 {
+            assert_eq!(
+                decoded.err(),
+                Some(corrupt("trie reference must be empty or 32 bytes"))
+            );
+            continue;
+        }
+        let Node::Branch(children) = decoded.unwrap() else {
+            panic!("expected branch")
+        };
+        for (i, child) in (0_u8..).zip(children.iter()) {
+            if i % 2 == 0 {
+                assert!(matches!(child, Node::Empty));
+            } else {
+                assert!(matches!(child, Node::Hash(bytes) if *bytes == [i; 32]));
+            }
+        }
+    }
+}
