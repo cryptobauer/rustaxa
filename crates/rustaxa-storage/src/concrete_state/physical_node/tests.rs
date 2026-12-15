@@ -414,21 +414,22 @@ fn projection_limits_leaf_storage_and_recomputes_evicted_encodings() {
     }
 }
 
+use super::super::trie_writer::{IncrementalTrie, TrieWriteStore};
+struct Projected<'a>(&'a CountedStore, &'a ProjectionBranches);
+impl TrieWriteStore for Projected<'_> {
+    fn projection(&self) -> Option<&ProjectionBranches> {
+        Some(self.1)
+    }
+    fn node(&self, column: &str, hash: [u8; 32]) -> Result<Option<Vec<u8>>, ConcreteReadError> {
+        self.0.node(column, hash)
+    }
+    fn value(&self, key: [u8; 32]) -> Result<Option<Vec<u8>>, ConcreteReadError> {
+        Ok(self.0.inner.values.get(&key).cloned())
+    }
+}
+
 #[test]
 fn projection_preserves_inline_and_hashed_children_with_physical_hints() {
-    use super::super::trie_writer::{IncrementalTrie, TrieWriteStore};
-    struct Projected<'a>(&'a CountedStore, &'a ProjectionBranches);
-    impl TrieWriteStore for Projected<'_> {
-        fn projection(&self) -> Option<&ProjectionBranches> {
-            Some(self.1)
-        }
-        fn node(&self, column: &str, hash: [u8; 32]) -> Result<Option<Vec<u8>>, ConcreteReadError> {
-            self.0.node(column, hash)
-        }
-        fn value(&self, key: [u8; 32]) -> Result<Option<Vec<u8>>, ConcreteReadError> {
-            Ok(self.0.inner.values.get(&key).cloned())
-        }
-    }
     let (mut store, paths) = branch_with_eight_accounts();
     let path = paths[0];
     let value = hex::decode("c9018200028200030480").unwrap();
@@ -535,3 +536,5 @@ fn skipped_siblings_keep_depth_and_reference_error_order() {
         );
     }
 }
+
+mod reference;

@@ -163,6 +163,9 @@ pub(crate) struct ProjectionBranches {
     #[cfg(test)]
     leaf_hits: Cell<u64>,
     leaves: RefCell<HashMap<u64, ProjectionLeaf>>,
+    #[cfg(test)]
+    digest_hits: Cell<usize>,
+    encoded: RefCell<HashMap<[u8; 32], Vec<u8>>>,
 }
 
 struct ProjectionLeaf {
@@ -181,7 +184,7 @@ struct ProjectionBranch {
 impl ProjectionBranches {
     pub(super) fn clear(&self) {
         self.nodes.borrow_mut().clear();
-        // Leaf encodings depend only on their exact inputs, not on the root.
+        // Leaf encodings and branch digests depend only on their exact inputs.
         self.hits.set(0);
         #[cfg(test)]
         self.leaf_hits.set(0);
@@ -322,13 +325,6 @@ impl<S: PhysicalTrieStore, F: Fn([u8; 32]) -> [u8; 32] + Copy> Context<'_, S, F>
         hash
     }
 
-    fn verified_hash(&self, node: &VerifiedNode<'_>) -> [u8; 32] {
-        match &node.canonical {
-            Canonical::Hash(hash) => *hash,
-            Canonical::Raw(bytes) => self.hash(bytes),
-        }
-    }
-
     fn verify(self, root: [u8; 32]) -> Result<PathProof, ConcreteReadError> {
         if root == super::codec::empty_trie_root() {
             return Ok(PathProof::NonMember);
@@ -359,13 +355,15 @@ impl<S: PhysicalTrieStore, F: Fn([u8; 32]) -> [u8; 32] + Copy> Context<'_, S, F>
             child_prefix[prefix.len()] = self.target[prefix.len()];
             return self.verify_child(child, &child_prefix[..prefix.len() + 1], depth + 2);
         }
-        let mut verified = self.node(&raw, prefix, true, depth)?;
-        let canonical_hash = self.verified_hash(&verified);
-        if canonical_hash != hash {
+        let verified = self.node(&raw, prefix, true, depth)?;
+        if !verified
+            .canonical
+            .matches_hash(&hash, self.projection_branches, |bytes| self.hash(bytes))
+        {
             return Err(corrupt(mismatch));
         }
-        let proof = verified.proof.take();
-        drop(verified);
+        let proof = verified.proof;
+        drop(verified.canonical);
         if let Some(cache) = self.projection_branches {
             cache.remember(hash, raw, prefix, depth);
         }

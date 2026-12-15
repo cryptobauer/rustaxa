@@ -9,12 +9,6 @@ struct Decoded {
     canonical: Canonical<'static>,
 }
 impl Decoded {
-    fn hash(&self) -> [u8; 32] {
-        match &self.canonical {
-            Canonical::Hash(hash) => *hash,
-            Canonical::Raw(bytes) => keccak256(bytes),
-        }
-    }
     fn append_child(self, parent: &mut RlpStream) -> Node {
         match (&self.node, &self.canonical) {
             (Node::Empty, _) => {
@@ -48,7 +42,11 @@ pub(super) fn resolve_hash<S: TrieWriteStore>(
         return Err(corrupt("content-addressed trie node row must be a list"));
     }
     let decoded = decode_node(store, schema, &raw, prefix)?;
-    if decoded.hash() != hash {
+    let projection = match schema {
+        TrieSchema::Account => store.projection(),
+        TrieSchema::Storage => None,
+    };
+    if !decoded.canonical.matches_hash(&hash, projection, keccak256) {
         return Err(corrupt(
             "loaded trie node bytes do not match their hash key",
         ));
@@ -252,7 +250,11 @@ pub(super) fn encode_node(
                     hash: None,
                 });
             }
-            let hash = keccak256(&canonical);
+            let hash = if let (TrieSchema::Account, Some(cache)) = (schema, projection) {
+                cache.hash_branch(canonical)
+            } else {
+                keccak256(&canonical)
+            };
             let canonical_field = data(&hash)?;
             let physical_field = if is_root {
                 writes.push((hash, physical.clone()));
