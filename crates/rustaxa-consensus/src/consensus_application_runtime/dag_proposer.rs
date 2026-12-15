@@ -6,6 +6,8 @@ use rustaxa_types::validator_signals::consensus::{DAG_MEMBERS, DAG_SKIP};
 use rustaxa_types::validator_signals::{Event, capture_enabled, record};
 
 mod completion;
+mod opportunity;
+pub(super) use opportunity::FilterOpportunity;
 mod packing;
 
 #[derive(Debug)]
@@ -30,14 +32,10 @@ impl ConsensusApplicationRuntime {
         generation: u64,
         wallet_index: u64,
         input: DagProposerSessionBeginInput,
-        dag: &DagTransactionService,
-        pbft: &PbftService,
-        final_chain: &FinalChain,
+        services: &ConsensusRuntimeServices<'_>,
         process: &P,
-        signer: &S,
-        transport: &T,
-        execution: &E,
-        observer: &O,
+        ports: &FinalizationPorts<'_, S, T, E, O>,
+        opportunity: Option<FilterOpportunity>,
     ) -> Result<bool>
     where
         P: ConsensusProcessPort,
@@ -46,6 +44,17 @@ impl ConsensusApplicationRuntime {
         E: ConsensusExecutionPort,
         O: ConsensusObserverPort,
     {
+        let ConsensusRuntimeServices {
+            pbft,
+            dag,
+            final_chain,
+        } = *services;
+        let FinalizationPorts {
+            signer,
+            transport,
+            evm: execution,
+            observer,
+        } = *ports;
         let vrf_public_key = input.wallet_vrf_public_key;
         let (session_id, mut owner_generation) = {
             let scope = self.composition.mutation()?;
@@ -120,6 +129,9 @@ impl ConsensusApplicationRuntime {
                     message: step.vrf_input.clone(),
                 };
                 let _scope = callback(owner_generation)?;
+                if let Some(limit) = opportunity {
+                    limit.check(generation, process, pbft)?;
+                }
                 signer.prove_vrf(request)
             }?;
             self.validate_report_in_scope(vrf_id, vrf.effect_id)?;
@@ -153,6 +165,7 @@ impl ConsensusApplicationRuntime {
                 process,
                 transport,
                 execution,
+                opportunity,
                 &mut owner_generation,
                 mutation,
                 callback,
@@ -165,6 +178,15 @@ impl ConsensusApplicationRuntime {
                 matches!(step.action, DagProposerSessionAction::StartVdf),
                 "CONSENSUS_DAG_PROPOSER_EXPECTED_VDF"
             );
+            let check_budget = |owner| -> Result<u64> {
+                if let Some(limit) = opportunity {
+                    let _scope = callback(owner)?;
+                    limit.check(generation, process, pbft)
+                } else {
+                    Ok(u64::MAX)
+                }
+            };
+            check_budget(owner_generation)?;
             proposal_outcome = Some(DagProposalOutcome::Failed);
             let job_id = {
                 let request = NativeVdfRequest {
@@ -178,6 +200,7 @@ impl ConsensusApplicationRuntime {
             }?;
             active_vdf_job = Some(job_id);
             let vdf_rlp = loop {
+                check_budget(owner_generation)?;
                 let native = {
                     let _operation = mutation(&mut owner_generation)?;
                     dag.poll_proposer_vdf(session_id)
@@ -207,44 +230,17 @@ impl ConsensusApplicationRuntime {
                     }
                     NativeVdfPollResult::Pending => {}
                 }
-                match self.wait_for(
+                owner_generation = self.wait_for_dag_proof(
                     generation,
-                    crate::dag::DAG_PROPOSER_VDF_POLL_INTERVAL_MS,
                     process,
-                    None,
-                )? {
-                    RuntimeWaitOutcome::Elapsed(resumed) => owner_generation = resumed,
-                    RuntimeWaitOutcome::Stopped | RuntimeWaitOutcome::StaleWork => {
-                        return Err(DagProposerStale.into());
-                    }
-                }
+                    crate::dag::DAG_PROPOSER_VDF_POLL_INTERVAL_MS
+                        .min(check_budget(owner_generation)?),
+                )?;
             };
+            check_budget(owner_generation)?;
             step = {
                 if owner_generation.is_some() {
-                    use rustaxa_vdf::sortition::{
-                        LEGACY_SORTITION_STATUS_VALID, decode_legacy_vdf_sortition,
-                        verify_decoded_legacy_vdf_sortition,
-                    };
-                    let proof = decode_legacy_vdf_sortition(&vdf_rlp)?;
-                    ensure!(
-                        proof.vrf_proof.as_slice() == step.vrf_proof.as_slice()
-                            && proof.difficulty == step.vdf_difficulty,
-                        "PRODUCTION_DAG_VDF_RESULT_MISMATCH"
-                    );
-                    let verified = verify_decoded_legacy_vdf_sortition(
-                        step.sortition_params.into(),
-                        &vrf_public_key,
-                        &proof,
-                        &step.vrf_input,
-                        &step.vdf_message,
-                        step.vote_count,
-                        step.max_vote_count,
-                    )?;
-                    ensure!(
-                        verified.status == LEGACY_SORTITION_STATUS_VALID,
-                        "PRODUCTION_DAG_VDF_VERIFICATION_FAILED: {}",
-                        verified.status
-                    );
+                    opportunity::verify_proof(&step, &vrf_public_key, &vdf_rlp)?;
                 }
                 let report = DagProposerVdfProofReport {
                     proof_ok: true,
@@ -254,17 +250,14 @@ impl ConsensusApplicationRuntime {
                 dag.report_proposer_vdf_proof(session_id, report)
             }?;
             if matches!(step.action, DagProposerSessionAction::StaleProofSleep) {
-                match self.wait_for(
-                    generation,
-                    crate::dag::DAG_PROPOSER_STALE_PROOF_SLEEP_MS,
-                    process,
-                    None,
-                )? {
-                    RuntimeWaitOutcome::Elapsed(resumed) => owner_generation = resumed,
-                    RuntimeWaitOutcome::Stopped | RuntimeWaitOutcome::StaleWork => {
-                        return Err(DagProposerStale.into());
-                    }
+                if opportunity.is_some() {
+                    return Err(DagProposerStale.into());
                 }
+                owner_generation = self.wait_for_dag_proof(
+                    generation,
+                    process,
+                    crate::dag::DAG_PROPOSER_STALE_PROOF_SLEEP_MS,
+                )?;
                 step = {
                     let _operation = mutation(&mut owner_generation)?;
                     dag.resume_proposer_stale_proof(session_id)
@@ -294,6 +287,9 @@ impl ConsensusApplicationRuntime {
             };
             let signature = {
                 let _scope = callback(owner_generation)?;
+                if let Some(limit) = opportunity {
+                    limit.check(generation, process, pbft)?;
+                }
                 let report = signer.sign_digest(&ConsensusSignRequest {
                     effect_id: signing_effect,
                     wallet_index,

@@ -3,6 +3,7 @@
 use super::*;
 
 mod certificates;
+mod filter_opportunity;
 mod session;
 mod startup;
 mod timing;
@@ -38,11 +39,15 @@ impl ConsensusApplicationRuntime {
     {
         let ConsensusRuntimeServices {
             pbft,
-            dag: dag_transaction,
+            dag,
             final_chain,
         } = services;
 
         let generation = self.begin_run()?;
+        let stopped = ConsensusRunExit {
+            generation,
+            reason: ConsensusRunReason::Stopped,
+        };
         struct RunningGuard<'a>(&'a AtomicBool, &'a ApplicationComposition);
         impl Drop for RunningGuard<'_> {
             fn drop(&mut self) {
@@ -60,10 +65,7 @@ impl ConsensusApplicationRuntime {
             observer,
         };
         if !self.prepare_runtime_startup(generation, &services, process, &ports)? {
-            return Ok(ConsensusRunExit {
-                generation,
-                reason: ConsensusRunReason::Stopped,
-            });
+            return Ok(stopped);
         }
         let production = matches!(self.composition, ApplicationComposition::Production(_));
         if production {
@@ -75,6 +77,8 @@ impl ConsensusApplicationRuntime {
         let mut rejected_certificate = None;
         let mut pillar_vote_retry = certificates::PillarVoteRetry::default();
         let mut tick_id = 0u64;
+        let mut filter_wallet = 0;
+        let mut interrupted = None;
         let mut timing = ConsensusTimingOrigins::new({
             let _operation = self.composition.callback()?;
             process.now_millis()
@@ -86,10 +90,7 @@ impl ConsensusApplicationRuntime {
             .collect();
         'ticks: loop {
             if self.stop_requested(generation, process)? {
-                return Ok(ConsensusRunExit {
-                    generation,
-                    reason: ConsensusRunReason::Stopped,
-                });
+                return Ok(stopped);
             }
             if production && !addresses.is_empty() {
                 self.dispatch_owned_pillar_votes(
@@ -101,16 +102,13 @@ impl ConsensusApplicationRuntime {
                     &mut announced_pillar,
                 )?;
             }
-            // A proposal can wait for several VDF polls on this same worker.
             let defer_dag = if production && !self.dag_proposers.is_empty() {
                 let _scope = self.composition.callback()?;
                 let now = process.now_millis();
                 let manager = pbft.manager_state();
-                timing.cert_poll_due(
-                    now,
-                    &manager.state.snapshot(),
-                    manager.state.state_action_timing_policy(),
-                )
+                let live = manager.state.snapshot();
+                filter_opportunity::defer(&mut interrupted, &live, timing, now)?
+                    || timing.cert_poll_due(now, &live, manager.state.state_action_timing_policy())
             } else {
                 false
             };
@@ -120,14 +118,10 @@ impl ConsensusApplicationRuntime {
                         generation,
                         wallet_index as u64,
                         proposer,
-                        dag_transaction,
-                        pbft,
-                        final_chain,
+                        &services,
                         process,
-                        signer,
-                        transport,
-                        evm,
-                        observer,
+                        &ports,
+                        None,
                     )?;
                 }
             }
@@ -220,6 +214,29 @@ impl ConsensusApplicationRuntime {
                     | PbftManagerRuntimeAction::SleepUntilNextStep
                     | PbftManagerRuntimeAction::DelayCertifyPoll
                     | PbftManagerRuntimeAction::DelayFinishPoll => {
+                        if action == PbftManagerRuntimeAction::SleepUntilNextStep
+                            && production
+                            && let Some(outcome) = self.try_filter_opportunity(
+                                generation,
+                                &snapshot,
+                                timing,
+                                action_now_ms,
+                                &mut filter_wallet,
+                                &session,
+                                &mut action_scope,
+                                &services,
+                                process,
+                                &ports,
+                            )?
+                        {
+                            if outcome == RuntimeWaitOutcome::StaleWork {
+                                interrupted = Some((snapshot.period, snapshot.round));
+                            }
+                            if outcome == RuntimeWaitOutcome::Stopped {
+                                return Ok(stopped);
+                            }
+                            continue 'ticks;
+                        }
                         match self.wait_for_runtime_action(
                             action,
                             generation,
@@ -234,10 +251,7 @@ impl ConsensusApplicationRuntime {
                             RuntimeWaitOutcome::Elapsed(epoch) => waited_generation = Some(epoch),
                             RuntimeWaitOutcome::Stopped => {
                                 session.discard()?;
-                                return Ok(ConsensusRunExit {
-                                    generation,
-                                    reason: ConsensusRunReason::Stopped,
-                                });
+                                return Ok(stopped);
                             }
                             RuntimeWaitOutcome::StaleWork => {
                                 session.discard()?;
@@ -353,7 +367,7 @@ impl ConsensusApplicationRuntime {
                             timing.state_action_timing(action_now_ms),
                             ConsensusRuntimeServices {
                                 pbft,
-                                dag: dag_transaction,
+                                dag,
                                 final_chain,
                             },
                             &ports,

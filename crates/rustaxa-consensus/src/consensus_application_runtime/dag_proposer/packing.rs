@@ -18,6 +18,7 @@ impl ConsensusApplicationRuntime {
         process: &P,
         transport: &T,
         execution: &E,
+        opportunity: Option<FilterOpportunity>,
         owner_generation: &mut Option<u64>,
         mutation: impl Fn(&mut Option<u64>) -> Result<ApplicationOperationScope<'a>>,
         callback: impl Fn(Option<u64>) -> Result<ApplicationOperationScope<'a>>,
@@ -57,6 +58,9 @@ impl ConsensusApplicationRuntime {
             };
             let now = {
                 let _operation = callback(*owner_generation)?;
+                if let Some(limit) = opportunity {
+                    limit.check(generation, process, pbft)?;
+                }
                 process.now_millis()
             };
             let _scope = mutation(owner_generation)?;
@@ -73,6 +77,9 @@ impl ConsensusApplicationRuntime {
         };
         *step = pack.session;
         if !pack.estimate_requests.is_empty() {
+            if opportunity.is_some() {
+                return Err(DagProposerStale.into());
+            }
             let (effect_id, estimate_generation) = {
                 let _scope = mutation(owner_generation)?;
                 (self.next_effect_in_scope(generation)?, *owner_generation)

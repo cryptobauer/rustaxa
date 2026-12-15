@@ -18,6 +18,7 @@ use std::time::Duration;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum DriverCase {
     Idle,
+    FilterExpired,
     Stopped,
     Stale,
     Invalid,
@@ -40,7 +41,11 @@ impl ProposerPorts<'_> {
 
 impl ConsensusProcessPort for ProposerPorts<'_> {
     fn now_millis(&self) -> u64 {
-        0
+        if self.case == DriverCase::FilterExpired && self.interrupted.get() {
+            500
+        } else {
+            0
+        }
     }
 
     fn unix_time_seconds(&self) -> u64 {
@@ -48,6 +53,9 @@ impl ConsensusProcessPort for ProposerPorts<'_> {
     }
 
     fn stop_requested(&self, _: u64) -> bool {
+        if self.case == DriverCase::FilterExpired {
+            return false;
+        }
         if !self.interrupted.replace(true) {
             match self.case {
                 DriverCase::Stale => self.replace_pivot().unwrap(),
@@ -72,6 +80,9 @@ impl ConsensusProcessPort for ProposerPorts<'_> {
 
 impl ConsensusSigningPort for ProposerPorts<'_> {
     fn prove_vrf(&self, request: &ConsensusVrfRequest) -> Result<ConsensusVrfReport> {
+        if self.case == DriverCase::FilterExpired {
+            self.interrupted.set(true);
+        }
         let proof = vrf::prove(&PROPOSER_VRF_SECRET, &request.message)?;
         let public_key = vrf::public_key_from_secret(&PROPOSER_VRF_SECRET)?;
         let output = vrf::verify_output(&public_key, &proof, &request.message)?
@@ -135,6 +146,7 @@ impl ConsensusExecutionPort for ProposerPorts<'_> {
 fn dag_driver_counts_terminal_attempts_and_skips_idle_ticks() -> Result<()> {
     for (case, expected) in [
         (DriverCase::Idle, DagProposalCounts::default()),
+        (DriverCase::FilterExpired, DagProposalCounts::default()),
         (
             DriverCase::Stopped,
             DagProposalCounts {
@@ -190,22 +202,45 @@ fn dag_driver_counts_terminal_attempts_and_skips_idle_ticks() -> Result<()> {
             stale: false,
         };
         let generation = runtime.begin_run()?;
+        let opportunity = if case == DriverCase::FilterExpired {
+            pbft.transition_to_filter()?;
+            let snapshot = pbft.manager_snapshot();
+            assert_eq!(snapshot.state, PbftManagerRuntimeStateCode::Filter);
+            Some(super::super::dag_proposer::FilterOpportunity {
+                period: snapshot.period,
+                round: snapshot.round,
+                deadline_ms: snapshot.next_step_time_ms,
+                cutoff_ms: 500,
+            })
+        } else {
+            None
+        };
         let result = runtime.drive_dag_proposer(
             generation,
             0,
             input,
-            &dag,
-            &pbft,
-            &final_chain,
-            &ports,
-            &ports,
-            &FakeTransport {
-                succeed: true,
-                stale: false,
+            &ConsensusRuntimeServices {
+                dag: &dag,
+                pbft: &pbft,
+                final_chain: &final_chain,
             },
             &ports,
-            &observer,
+            &FinalizationPorts {
+                signer: &ports,
+                transport: &FakeTransport {
+                    succeed: true,
+                    stale: false,
+                },
+                evm: &ports,
+                observer: &observer,
+            },
+            opportunity,
         )?;
+        if case == DriverCase::FilterExpired {
+            assert!(ports.interrupted.get());
+            assert_eq!(ports.wait_count.get(), 0);
+            assert!(!dag.abort_proposer_session(1)?);
+        }
         assert!(!result, "{case:?}");
         assert_eq!(dag.dag_metrics()?.proposals, expected, "{case:?}");
         assert!(observer.requests.lock().unwrap().is_empty(), "{case:?}");
