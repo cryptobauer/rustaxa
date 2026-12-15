@@ -19,11 +19,16 @@ impl TransactionQueue {
     /// each insertion. The completion flag still compares the queue size
     /// with the requested count.
     pub fn ordered_hashes_plan(&self, count: u64) -> TransactionQueueOrderedHashesPlan {
-        // The account map visits senders in address order. Its index preserves
-        // the sender tie-break when two account heads have the same price.
+        self.order_from(count, 0)
+    }
+
+    fn order_from(&self, count: u64, rotation: u32) -> TransactionQueueOrderedHashesPlan {
         let mut iterators = Vec::with_capacity(self.account_nonce_transactions.len());
         let mut heads = Vec::with_capacity(self.account_nonce_transactions.len());
-        for transactions in self.account_nonce_transactions.values() {
+        let accounts = self.account_nonce_transactions.values();
+        let len = accounts.len();
+        let start = rotation as usize % len.max(1);
+        for transactions in accounts.cycle().skip(start).take(len) {
             let mut transactions = transactions.values();
             let account_index = iterators.len();
             if let Some(hash) = transactions.next()
@@ -67,7 +72,18 @@ impl TransactionQueue {
 
     /// Returns proposer-ordered queued transactions with canonical bytes.
     pub fn ordered_transactions(&self, count: u64) -> Vec<TransactionQueueEntry> {
-        self.ordered_hashes(count)
+        self.proposal_transactions(count, 0)
+    }
+
+    /// Rotate sender ties for local DAG proposals so that concurrent wallets
+    /// can cover different nonce chains during queue congestion.
+    pub(crate) fn proposal_transactions(
+        &self,
+        count: u64,
+        rotation: u32,
+    ) -> Vec<TransactionQueueEntry> {
+        self.order_from(count, rotation)
+            .hashes
             .into_iter()
             .filter_map(|hash| self.transaction(hash))
             .collect()

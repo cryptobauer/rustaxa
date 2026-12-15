@@ -218,7 +218,10 @@ impl DagServiceState {
             matches!(session.action, DagProposerSessionAction::PackTransactions),
             "DAG_PROPOSER_PACK_SESSION_WRONG_STAGE"
         );
+        // The verified VRF proof depends on the wallet, level and period hash.
+        let seed = rustaxa_types::keccak256(&session.vrf_proof);
         Ok(DagProposerPackParameters {
+            sender_rotation: u32::from_be_bytes(seed.0[..4].try_into().expect("digest prefix")),
             proposal_period: session.attempt.proposal_period,
             weight_limit: session.attempt.proposal_weight_limit,
             total_transaction_shards: session.attempt.total_transaction_shards,

@@ -324,3 +324,34 @@ fn known_hash_precedes_sender_overflow_and_replacement() {
     );
     assert_eq!(queue.ordered_transactions(2), vec![original]);
 }
+
+#[test]
+fn proposer_rotation_breaks_only_equal_price_ties() {
+    let mut queue = TransactionQueue::new(100);
+    assert!(queue.proposal_transactions(3, 1).is_empty());
+    for (sender, prices) in [(1, [5, 9]), (2, [7, 5]), (3, [5, 1])] {
+        for (nonce, price) in prices.into_iter().enumerate() {
+            queue
+                .insert(
+                    entry(sender, nonce as u64, price, sender * 10 + nonce as u8),
+                    true,
+                )
+                .unwrap();
+        }
+    }
+    for (rotation, order) in [
+        (0, [20, 10, 11, 21]),
+        (1, [20, 21, 30, 10]),
+        (5, [20, 30, 10, 11]),
+    ] {
+        let selected = queue.proposal_transactions(4, rotation);
+        assert_eq!(
+            selected.iter().map(|entry| entry.hash).collect::<Vec<_>>(),
+            order.map(H256::repeat_byte)
+        );
+    }
+    assert_eq!(
+        queue.ordered_transactions(4),
+        queue.proposal_transactions(4, 0)
+    );
+}
