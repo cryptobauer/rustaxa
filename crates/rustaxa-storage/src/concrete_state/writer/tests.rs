@@ -435,3 +435,28 @@ fn borrowed_keys_distinguish_columns_periods_and_empty_rows() {
     }
     assert_eq!(rows.len(), 7);
 }
+
+#[test]
+fn large_preparations_keep_distinct_sets_and_bound_eviction() {
+    let small = VersionProbe::for_accounts(16);
+    let large = VersionProbe::for_accounts(usize::MAX);
+    for row in 0..16 {
+        for set in 0..16 {
+            let mut key = [0; 32];
+            key[0] = row;
+            key[1] = set;
+            small.remember(key, &[row, set]);
+            large.remember(key, &[row, set]);
+        }
+    }
+    let mut displaced = [0; 32];
+    displaced[1] = 1;
+    assert_eq!(small.get(&displaced), None);
+    assert_eq!(large.get(&displaced), Some(vec![0, 1]));
+    assert_eq!(large.get(&[0; 32]), Some(vec![0, 0]));
+    let mut key = [0; 32];
+    key[31] = 1;
+    large.remember(key, &[]);
+    assert_eq!(large.get(&[0; 32]), None);
+    assert_eq!(large.get(&key), Some(vec![]));
+}
