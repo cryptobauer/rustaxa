@@ -477,7 +477,7 @@ impl<S: PhysicalTrieStore, F: Fn([u8; 32]) -> [u8; 32] + Copy> Context<'_, S, F>
     }
 }
 
-fn compact_view(bytes: &[u8]) -> Result<(bool, [u8; 64], usize), ConcreteReadError> {
+fn compact_shape(bytes: &[u8]) -> Result<(bool, usize), ConcreteReadError> {
     let first = *bytes
         .first()
         .ok_or_else(|| corrupt("physical short-node compact key is empty"))?;
@@ -492,18 +492,25 @@ fn compact_view(bytes: &[u8]) -> Result<(bool, [u8; 64], usize), ConcreteReadErr
     if length > 64 {
         return Err(corrupt("physical compact key exceeds 64 nibbles"));
     }
-    let mut out = [0_u8; 64];
-    let mut cursor = 0;
-    if flag & 1 != 0 {
-        out[0] = first & 15;
-        cursor = 1;
+    Ok((flag & 2 != 0, length))
+}
+
+fn leaf_key(prefix: &[u8], compact: &[u8]) -> Result<[u8; 32], ConcreteReadError> {
+    // The caller checked the flags and total width. The compact suffix
+    // already has the byte alignment of the complete key.
+    if prefix.iter().any(|n| *n > 15) {
+        return Err(corrupt("physical trie key has invalid nibbles"));
     }
-    for byte in &bytes[1..] {
-        out[cursor] = byte >> 4;
-        out[cursor + 1] = byte & 15;
-        cursor += 2;
+    let mut out = [0; 32];
+    let (pairs, tail) = prefix.as_chunks::<2>();
+    for (dest, pair) in out.iter_mut().zip(pairs) {
+        *dest = (pair[0] << 4) | pair[1];
     }
-    Ok((flag & 2 != 0, out, length))
+    if let [high] = tail {
+        out[pairs.len()] = high << 4 | (compact[0] & 15);
+    }
+    out[prefix.len().div_ceil(2)..].copy_from_slice(&compact[1..]);
+    Ok(out)
 }
 
 fn decode_compact(bytes: &[u8]) -> Result<(bool, Vec<u8>), ConcreteReadError> {

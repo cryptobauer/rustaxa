@@ -114,3 +114,26 @@ fn storage_branches_do_not_use_the_account_digest_table() {
     trie.put(paths[1], vec![9]).unwrap();
     assert_eq!(cache.digest_hits.get(), 0);
 }
+
+#[test]
+fn compact_leaf_reconstructs_each_prefix_width() {
+    let key = std::array::from_fn(|i| u8::try_from(i * 7 + 13).unwrap());
+    let path = bytes_to_nibbles(key);
+    for width in 0_usize..=64 {
+        let mut compact = vec![if width % 2 == 0 {
+            0x20
+        } else {
+            0x30 | path[width]
+        }];
+        compact.extend_from_slice(&key[width.div_ceil(2)..]);
+        assert_eq!(compact_shape(&compact), Ok((true, 64 - width)));
+        assert_eq!(leaf_key(&path[..width], &compact), Ok(key));
+    }
+    for bad in [&[][..], &[0x21], &[0x40], &[0x30; 33]] {
+        assert!(compact_shape(bad).is_err());
+    }
+    assert_eq!(
+        leaf_key(&[16], &[0x30; 32]),
+        Err(corrupt("physical trie key has invalid nibbles"))
+    );
+}
