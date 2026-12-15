@@ -277,3 +277,27 @@ fn logical_projection_binds_predecessor_and_final_roots() {
         decode_concrete_state_projection(&encode_concrete_state_projection(&projection)).is_err()
     );
 }
+
+#[test]
+fn logical_account_keeps_empty_roots_and_checks_later_fields() {
+    for size in [0, 1, 18, 19, 32, 55, 56, 128] {
+        let mut stream = RlpStream::new_list(5);
+        stream
+            .append(&1u8)
+            .append(&vec![2u8; size])
+            .append_empty_data()
+            .append(&[4u8; 32].as_slice())
+            .append(&1u8);
+        let bytes = stream.out();
+        assert_eq!(
+            encode_logical_transaction_account(&bytes).unwrap(),
+            bytes.as_ref()
+        );
+    }
+    for bad in [
+        &[0xc5, 1, 2, 0x80, 0x80, 0xc0][..],
+        &[0xc5, 1, 2, 0x80, 0x80, 0x80, 0x80],
+    ] {
+        assert!(encode_logical_transaction_account(bad).is_err());
+    }
+}

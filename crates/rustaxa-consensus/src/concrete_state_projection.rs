@@ -151,8 +151,13 @@ pub fn encode_logical_transaction_account(physical_rlp: &[u8]) -> anyhow::Result
     if physical_rlp.is_empty() {
         return Ok(Vec::new());
     }
-    rustaxa_storage::decode_physical_account(physical_rlp)?;
+    let record = rustaxa_storage::decode_physical_account(physical_rlp)?;
     let account = Rlp::new(physical_rlp);
+    // Validation above checks the entire list. With an empty storage field
+    // the physical bytes already represent the logical account.
+    if account.at(2)?.as_raw() == [0x80] {
+        return Ok(record.physical_rlp);
+    }
     let mut stream = RlpStream::new_list(5);
     for index in 0..5 {
         if index == 2 {
