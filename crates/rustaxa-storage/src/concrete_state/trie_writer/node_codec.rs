@@ -81,17 +81,27 @@ fn decode_node<S: TrieWriteStore>(
         16 => {
             let mut children = empty_children();
             let mut canonical = RlpStream::new_list(17);
-            let mut child_prefix = prefix.to_vec();
+            let mut child_prefix = Vec::with_capacity(prefix.len() + 1);
+            child_prefix.extend_from_slice(prefix);
             child_prefix.push(0);
             for (nibble, child) in (0_u8..).zip(&mut children) {
-                child_prefix[prefix.len()] = nibble;
-                *child = decode_node(
-                    store,
-                    schema,
-                    rlp.at(usize::from(nibble)).map_err(corrupt)?.as_raw(),
-                    &child_prefix,
-                )?
-                .append_child(&mut canonical);
+                let field = rlp.at(usize::from(nibble)).map_err(corrupt)?.as_raw();
+                // Only exact empty and hash fields can enter the parent unchanged.
+                // Embedded nodes still need their path, selected value and hint checks.
+                match field {
+                    [0x80] => {
+                        canonical.append_empty_data();
+                    }
+                    [0xa0, bytes @ ..] if bytes.len() == 32 => {
+                        *child = Node::Hash(bytes.try_into().expect("checked hash width"));
+                        canonical.append_raw(field, 1);
+                    }
+                    _ => {
+                        child_prefix[prefix.len()] = nibble;
+                        *child = decode_node(store, schema, field, &child_prefix)?
+                            .append_child(&mut canonical);
+                    }
+                }
             }
             canonical.append_empty_data();
             Ok(Decoded {
