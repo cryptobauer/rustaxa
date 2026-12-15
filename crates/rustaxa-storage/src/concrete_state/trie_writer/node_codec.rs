@@ -113,10 +113,12 @@ fn decode_node<S: TrieWriteStore>(
             let compact = rlp.at(0).map_err(corrupt)?.data().map_err(corrupt)?;
             let (terminal, part) = decode_compact(compact)?;
             if terminal {
-                let full = [prefix, &part].concat();
-                if full.len() != 64 {
+                if prefix.len().checked_add(part.len()) != Some(64) {
                     return Err(corrupt("leaf path is not 32 bytes"));
                 }
+                let mut full = [0; 64];
+                full[..prefix.len()].copy_from_slice(prefix);
+                full[prefix.len()..].copy_from_slice(&part);
                 let key = nibbles_to_bytes(&full)?;
                 let value = store
                     .value(key)?
@@ -207,7 +209,8 @@ pub(super) fn encode_node(
             })
         }
         Node::Leaf { part, value } => {
-            let compact = encode_compact(part, true);
+            let mut buffer = [0; 33];
+            let compact = encode_compact(part, true, &mut buffer);
             let (canonical, hash) = if let (TrieSchema::Account, Some(cache)) = (schema, projection)
             {
                 let (inline, digest) = cache.account_leaf(&compact, value)?;
@@ -227,7 +230,8 @@ pub(super) fn encode_node(
         }
         Node::Extension { part, child } => {
             let child = encode_node(projection, schema, child, false, writes)?;
-            let compact = encode_compact(part, false);
+            let mut buffer = [0; 33];
+            let compact = encode_compact(part, false, &mut buffer);
             let canonical = list(&[Data(&compact), Raw(&child.canonical_field)])?;
             let hash = (is_root || canonical.len() >= 32).then(|| keccak256(&canonical));
             let physical = list(&[Data(&compact), Raw(&child.physical_field)])?;

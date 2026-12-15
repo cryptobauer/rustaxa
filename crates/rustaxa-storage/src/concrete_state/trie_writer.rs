@@ -428,9 +428,25 @@ fn nibbles_to_bytes(nibbles: &[u8]) -> Result<[u8; 32], ConcreteReadError> {
     Ok(bytes)
 }
 
-fn encode_compact(part: &[u8], terminal: bool) -> Vec<u8> {
+fn encode_compact<'a>(
+    part: &[u8],
+    terminal: bool,
+    buffer: &'a mut [u8; 33],
+) -> std::borrow::Cow<'a, [u8]> {
+    use std::borrow::Cow;
+    let size = part.len() / 2 + 1;
+    // An extension can end at an unopened hash. Preserve oversized parts
+    // without truncating them.
+    if size > buffer.len() {
+        let mut bytes = vec![0; size];
+        write_compact(part, terminal, &mut bytes);
+        return Cow::Owned(bytes);
+    }
+    write_compact(part, terminal, &mut buffer[..size]);
+    Cow::Borrowed(&buffer[..size])
+}
+fn write_compact(part: &[u8], terminal: bool, compact: &mut [u8]) {
     let odd = part.len() % 2 == 1;
-    let mut compact = vec![0_u8; part.len() / 2 + 1];
     compact[0] = (terminal as u8) << 5;
     let mut source = part;
     if odd {
@@ -440,7 +456,6 @@ fn encode_compact(part: &[u8], terminal: bool) -> Vec<u8> {
     for (index, pair) in source.as_chunks::<2>().0.iter().enumerate() {
         compact[index + 1] = (pair[0] << 4) | pair[1];
     }
-    compact
 }
 
 fn decode_compact(compact: &[u8]) -> Result<(bool, Vec<u8>), ConcreteReadError> {
