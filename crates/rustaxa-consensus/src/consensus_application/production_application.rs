@@ -179,6 +179,7 @@ pub struct BoundConsensusApplication {
     source: Arc<ApplicationScopeSource>,
     predecessor: std::sync::Mutex<certified_publication::PublicationPredecessor>,
     query: crate::ConsensusQueryApi,
+    preparation_open: std::sync::atomic::AtomicBool,
     preparing_thread: std::sync::RwLock<Option<std::thread::ThreadId>>,
     production_configuration: ProductionConfiguration,
     transition_policy: transition_preparation::TransitionPolicy,

@@ -267,6 +267,7 @@ impl BoundConsensusApplication {
             )),
             query,
             previous_transactions: Default::default(),
+            preparation_open: Default::default(),
             preparing_thread: Default::default(),
             production_configuration: qualified.production_configuration,
             transition_policy,

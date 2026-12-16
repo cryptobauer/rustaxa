@@ -7,11 +7,14 @@ use rustaxa_storage::StorageCoordinationError;
 use rustaxa_types::concrete_state::{ConcreteRead, ConcreteReadError};
 use rustaxa_types::dashboard::{DetailRequest, DetailStatus};
 use rustaxa_types::validator_signals::rpc::RECEIPT_READ;
+use std::sync::atomic::Ordering;
 
 struct PreparationHeadReads<'a>(&'a BoundConsensusApplication);
 
 impl Drop for PreparationHeadReads<'_> {
     fn drop(&mut self) {
+        // Stop admitting readers before waiting for outstanding lookups.
+        self.0.preparation_open.store(false, Ordering::Release);
         *self
             .0
             .preparing_thread
@@ -22,7 +25,7 @@ impl Drop for PreparationHeadReads<'_> {
 
 impl BoundConsensusApplication {
     // Preparation holds the exclusive application read scope. Close shared
-    // height reads before releasing that scope, including on early return.
+    // lookups before releasing that scope, including on early return.
     pub(super) fn share_preparation_head<'a>(
         &'a self,
         action: &'a BoundApplicationAction<'_>,
@@ -32,7 +35,22 @@ impl BoundConsensusApplication {
             .preparing_thread
             .write()
             .unwrap_or_else(|e| e.into_inner()) = Some(std::thread::current().id());
+        self.preparation_open.store(true, Ordering::Release);
         Ok(PreparationHeadReads(self))
+    }
+
+    // Only use for primary store lookups that do not take application locks.
+    // Keep the guard for the entire lookup, never while waiting for the owner.
+    pub(super) fn preparation_reader(
+        &self,
+    ) -> Option<std::sync::RwLockReadGuard<'_, Option<std::thread::ThreadId>>> {
+        if !self.preparation_open.load(Ordering::Acquire) {
+            return None;
+        }
+        let reader = self.preparing_thread.try_read().ok()?;
+        (self.preparation_open.load(Ordering::Acquire)
+            && reader.is_some_and(|id| id != std::thread::current().id()))
+        .then_some(reader)
     }
 
     #[doc(hidden)]
@@ -194,11 +212,7 @@ impl BoundConsensusApplication {
     }
     #[doc(hidden)]
     pub fn query_final_chain_last_block_number(&self) -> Result<u64> {
-        // This lookup goes directly to one metadata key and takes no application
-        // locks. Keep the shared guard through the read, never through fallback.
-        if let Ok(preparing) = self.preparing_thread.try_read()
-            && preparing.is_some_and(|id| id != std::thread::current().id())
-        {
+        if let Some(_guard) = self.preparation_reader() {
             return self.query.final_chain_last_block_number();
         }
         let _action = self.source.read_class(GateClass::FinalizedHead)?;
@@ -334,6 +348,9 @@ impl BoundConsensusApplication {
     }
     #[doc(hidden)]
     pub fn query_transaction_by_hash(&self, hash: [u8; 32]) -> Result<TransactionView> {
+        if let Some(_guard) = self.preparation_reader() {
+            return self.query.transaction_by_hash(hash);
+        }
         let _action = self.source.read()?;
         self.query.transaction_by_hash(hash)
     }
@@ -384,6 +401,11 @@ impl BoundConsensusApplication {
         &self,
         hash: [u8; 32],
     ) -> Result<TransactionReceiptView> {
+        if let Some(_guard) = self.preparation_reader() {
+            let result = self.query.transaction_receipt_by_hash(hash);
+            RECEIPT_READ.increment(usize::from(result.is_err()));
+            return result;
+        }
         self.query_receipt(|| self.query.transaction_receipt_by_hash(hash))
     }
     #[doc(hidden)]
