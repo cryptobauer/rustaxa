@@ -428,7 +428,9 @@ fn account_from_proof(
     select_version: impl FnOnce() -> Result<Option<Vec<u8>>, ConcreteReadError>,
 ) -> Result<ConcreteRead<ConcreteAccountRecord>, ConcreteReadError> {
     match proof {
-        PathProof::Member(value) => decode_physical_account(&value).map(ConcreteRead::Present),
+        PathProof::Member(value) => {
+            super::super::codec::decode_owned_account(value).map(ConcreteRead::Present)
+        }
         PathProof::NonMember => match select_version()? {
             Some(value) if value.is_empty() => Ok(ConcreteRead::Tombstone),
             Some(_) => Err(corrupt(

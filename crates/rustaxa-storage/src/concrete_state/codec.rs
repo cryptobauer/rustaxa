@@ -30,7 +30,25 @@ pub(crate) fn decode_descriptor(bytes: &[u8]) -> Result<ConcreteStateIdentity, C
 /// nonce domain requires. Balance bytes and short legacy optional hashes are
 /// accepted as the Go decoder accepts them; their physical bytes remain intact.
 pub fn decode_physical_account(bytes: &[u8]) -> Result<ConcreteAccountRecord, ConcreteReadError> {
-    PhysicalAccount::decode(bytes)?.record()
+    let account = decode_account_fields(bytes)?;
+    Ok(ConcreteAccountRecord {
+        account,
+        physical_rlp: bytes.to_vec(),
+    })
+}
+
+pub(super) fn decode_account_fields(bytes: &[u8]) -> Result<ConcreteAccount, ConcreteReadError> {
+    PhysicalAccount::decode(bytes)?.account()
+}
+
+pub(super) fn decode_owned_account(
+    physical_rlp: Vec<u8>,
+) -> Result<ConcreteAccountRecord, ConcreteReadError> {
+    let account = decode_account_fields(&physical_rlp)?;
+    Ok(ConcreteAccountRecord {
+        account,
+        physical_rlp,
+    })
 }
 
 /// Reconstructs the four-field account bytes committed by the reference trie.
@@ -39,7 +57,7 @@ pub(super) fn account_commitment_rlp(
     record: &ConcreteAccountRecord,
 ) -> Result<Vec<u8>, ConcreteReadError> {
     let physical = PhysicalAccount::decode(&record.physical_rlp)?;
-    if physical.record()? != *record {
+    if physical.account()? != record.account {
         return Err(corrupt(
             "decoded account fields do not match preserved physical RLP",
         ));
@@ -54,7 +72,6 @@ pub(super) fn physical_account_commitment_rlp(bytes: &[u8]) -> Result<Vec<u8>, C
 }
 
 struct PhysicalAccount<'a> {
-    bytes: &'a [u8],
     nonce: &'a [u8],
     balance: &'a [u8],
     storage_root: &'a [u8],
@@ -83,7 +100,6 @@ impl<'a> PhysicalAccount<'a> {
             return Err(shape());
         }
         Ok(Self {
-            bytes,
             nonce: field_data(Rlp::new(fields[0]), "nonce")?,
             balance: field_data(Rlp::new(fields[1]), "balance")?,
             storage_root: optional_hash_data(Rlp::new(fields[2]), "storage root")?,
@@ -92,17 +108,14 @@ impl<'a> PhysicalAccount<'a> {
         })
     }
 
-    fn record(&self) -> Result<ConcreteAccountRecord, ConcreteReadError> {
+    fn account(&self) -> Result<ConcreteAccount, ConcreteReadError> {
         let nonce = FinalChainNonce::from_bytes(self.nonce).map_err(corrupt)?;
-        Ok(ConcreteAccountRecord {
-            account: ConcreteAccount {
-                nonce,
-                balance: ConcreteAccountBalance::new(BigUint::from_bytes_be(self.balance)),
-                storage_root: pad_hash(self.storage_root),
-                code_hash: pad_hash(self.code_hash),
-                code_size: self.code_size,
-            },
-            physical_rlp: self.bytes.to_vec(),
+        Ok(ConcreteAccount {
+            nonce,
+            balance: ConcreteAccountBalance::new(BigUint::from_bytes_be(self.balance)),
+            storage_root: pad_hash(self.storage_root),
+            code_hash: pad_hash(self.code_hash),
+            code_size: self.code_size,
         })
     }
 
@@ -248,6 +261,28 @@ pub(crate) fn corrupt(error: impl std::fmt::Display) -> ConcreteReadError {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn owned_account_keeps_the_proven_row_and_errors() {
+        for hex in [
+            "c780820001808080",
+            "c58080078080",
+            "c58080808080",
+            "c50080808080",
+            "c180",
+            "80",
+            "c58100808080",
+        ] {
+            let bytes = hex::decode(hex).unwrap();
+            let expected = decode_physical_account(&bytes);
+            let source = bytes.as_ptr();
+            let result = decode_owned_account(bytes);
+            if let Ok(row) = &result {
+                assert_eq!(source, row.physical_rlp.as_ptr());
+            }
+            assert_eq!(result, expected);
+        }
+    }
+
     use super::*;
     use rlp::RlpStream;
 

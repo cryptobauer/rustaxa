@@ -93,14 +93,14 @@ fn stage_state_roots() {
         }
 
         let case = if root.is_none() { "absent" } else { "changed" };
-        let mut values = Vec::with_capacity(16384);
+        let mut values = vec![input; 16384];
         timed("account_root", case, 16384, || {
-            for _ in 0..16384 {
-                values.push(replace_storage_root(black_box(&input), black_box(root)));
+            for value in &mut values {
+                replace_storage_root(black_box(value), black_box(root)).unwrap();
             }
         });
         for value in values {
-            assert_eq!(value.unwrap(), expected);
+            assert_eq!(value, expected);
         }
     }
 }

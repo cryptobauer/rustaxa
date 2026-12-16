@@ -254,11 +254,12 @@ impl ConcreteStateWriter {
                     .and_then(|record| record.account.storage_root)
                     .unwrap_or_else(empty_trie_root)
             };
-            let explicit = account_changes.get(&address);
-            let base_record = match explicit {
+            let change = account_changes.remove(&address);
+            let explicit = change.is_some();
+            let base_record = match change {
                 Some(ConcreteAccountMutation::Upsert { record, .. }) => {
-                    validate_record(record)?;
-                    Some(record.clone())
+                    validate_record(&record)?;
+                    Some(record)
                 }
                 Some(ConcreteAccountMutation::Delete { .. }) => unreachable!("rejected above"),
                 None => prior_record,
@@ -323,12 +324,12 @@ impl ConcreteStateWriter {
             for (hash, node) in commit.nodes {
                 merge_prepared_row(base, &mut rows, "4", hash.to_vec(), node)?;
             }
-            if explicit.is_some() || any_changed {
+            if explicit || any_changed {
                 let root = (commit.root != empty_trie_root()).then_some(commit.root);
-                let base_record = base_record.ok_or_else(|| {
+                let mut record = base_record.ok_or_else(|| {
                     corrupt("live storage insertion has no prior or upserted account")
                 })?;
-                let record = replace_storage_root(&base_record, root)?;
+                replace_storage_root(&mut record, root)?;
                 account_changes
                     .insert(address, ConcreteAccountMutation::Upsert { address, record });
             }
@@ -346,7 +347,7 @@ impl ConcreteStateWriter {
                         .remove(address)
                         .and_then(|prior| prior.account.storage_root)
                 };
-                *record = replace_storage_root(record, prior_root)?;
+                replace_storage_root(record, prior_root)?;
             }
         }
 
@@ -371,7 +372,7 @@ impl ConcreteStateWriter {
             let path = account_version_prefix(address);
             let value = match mutation {
                 ConcreteAccountMutation::Upsert { record, .. } => {
-                    validate_record(&record)?;
+                    // Both update paths validated the preserved fields during root replacement.
                     self.validate_code_reference_at(&record, &code_changes, base)?;
                     main.put(path, record.physical_rlp.clone())?;
                     Some(record.physical_rlp)
