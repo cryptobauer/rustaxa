@@ -178,20 +178,14 @@ impl<S: PhysicalTrieStore, F: Fn([u8; 32]) -> [u8; 32] + Copy> Context<'_, S, F>
                 .account_cache
                 .and_then(|cache| cache.member(value_prefix));
             let from_store = cached.is_none();
+            let version =
+                super::super::codec::versioned_key(value_prefix, self.store.identity().period);
             let value = match cached {
-                Some(value) => value,
-                None => {
-                    self.store
-                        .value(
-                            self.value_column,
-                            value_prefix,
-                            self.store.identity().period,
-                        )?
-                        .ok_or_else(|| {
-                            ConcreteReadError::HistoryUnavailable(self.store.identity())
-                        })?
-                        .value
-                }
+                Some(value) => Cow::Owned(value),
+                None => self
+                    .store
+                    .proof_value(self.value_column, &version)?
+                    .ok_or_else(|| ConcreteReadError::HistoryUnavailable(self.store.identity()))?,
             };
             if value.is_empty() {
                 return Err(corrupt("physical trie references a tombstoned value"));
@@ -204,7 +198,7 @@ impl<S: PhysicalTrieStore, F: Fn([u8; 32]) -> [u8; 32] + Copy> Context<'_, S, F>
             if !content.is_empty() && content.len() != 32 && content.len() > 8 {
                 return Err(corrupt("physical leaf has invalid inline value width"));
             }
-            if !content.is_empty() && content.len() <= 8 && content != value {
+            if !content.is_empty() && content.len() <= 8 && content != value.as_ref() {
                 return Err(corrupt("physical inline leaf and versioned value differ"));
             }
             let hint: Option<[u8; 32]> = content.try_into().ok();
@@ -219,7 +213,7 @@ impl<S: PhysicalTrieStore, F: Fn([u8; 32]) -> [u8; 32] + Copy> Context<'_, S, F>
                 canonical,
                 proof: if follows_target {
                     Some(if exact_target {
-                        PathProof::Member(value)
+                        PathProof::Member(value.into_owned())
                     } else {
                         PathProof::NonMember
                     })

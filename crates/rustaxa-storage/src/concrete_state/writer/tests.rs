@@ -544,3 +544,44 @@ fn next_phase_checks_descriptor_and_sequence_before_consuming_base() {
     );
     assert_eq!(sequence, writer.sequence.get());
 }
+
+#[test]
+fn proof_borrows_only_the_current_phase_value() {
+    let database = TestDb::new();
+    let identity = ConcreteStateIdentity {
+        period: FinalChainBlockNumber::GENESIS,
+        state_root: empty_trie_root(),
+    };
+    let writer = ConcreteStateWriter::open(&database.path, identity).unwrap();
+    let prefix = [3; 32];
+    let key = LookupKey {
+        column: "3",
+        key: versioned_key(prefix, identity.period).to_vec().into(),
+    };
+    for value in [vec![3, 2, 1], Vec::new()] {
+        let rows = BTreeMap::from([(key.clone(), value.clone())]);
+        let store = PreparedTrieStore {
+            writer: &writer,
+            durable_accounts: None,
+            prepared: None,
+            phase_rows: Some(&rows),
+            identity,
+            node_column: "2",
+            value_column: "3",
+            address: None,
+        };
+        let version = versioned_key(prefix, identity.period);
+        let bytes = store.proof_value("3", &version).unwrap().unwrap();
+        assert!(matches!(bytes, std::borrow::Cow::Borrowed(_)));
+        assert_eq!(bytes.as_ref(), value);
+        assert!(store.proof_value("5", &version).is_err());
+        assert!(
+            store
+                .proof_value(
+                    "3",
+                    &versioned_key(prefix, identity.period.checked_next().unwrap())
+                )
+                .is_err()
+        );
+    }
+}

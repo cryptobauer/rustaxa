@@ -94,6 +94,19 @@ pub(crate) trait PhysicalTrieStore {
         prefix: [u8; 32],
         period: FinalChainBlockNumber,
     ) -> Result<Option<SelectedVersion>, ConcreteReadError>;
+    /// Select the same version as value. A proof can use a sibling in place.
+    fn proof_value<'a>(
+        &'a self,
+        column: &str,
+        key: &'a [u8; 40],
+    ) -> Result<Option<Cow<'a, [u8]>>, ConcreteReadError> {
+        let (prefix, suffix) = key.split_at(32);
+        let period = FinalChainBlockNumber::new(u64::from_be_bytes(
+            suffix.try_into().expect("eight-byte period"),
+        ));
+        self.value(column, prefix.try_into().expect("32-byte prefix"), period)
+            .map(|row| row.map(|v| Cow::Owned(v.value)))
+    }
 }
 
 pub(super) fn verify_account_path<S: PhysicalTrieStore>(

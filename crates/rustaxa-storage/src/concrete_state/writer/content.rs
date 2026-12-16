@@ -402,6 +402,33 @@ impl ConcreteStateWriter {
 }
 
 impl PreparedTrieStore<'_> {
+    pub(super) fn version_bytes<'a>(
+        &'a self,
+        key: &'a [u8; 40],
+    ) -> Result<Option<std::borrow::Cow<'a, [u8]>>, ConcreteReadError> {
+        if (self.phase_rows.is_some() || self.prepared.is_some())
+            && let Some(value) = self.prepared_row(self.value_column, key)
+        {
+            return Ok(Some(std::borrow::Cow::Borrowed(value)));
+        }
+        let prefix = key[..32].try_into().expect("32-byte prefix");
+        // The caller fixes the writer and prior period for one preparation.
+        // Always select unpublished rows first, even when the prior is cached.
+        if let Some(value) = self.durable_accounts.and_then(|rows| rows.get(&prefix)) {
+            return Ok(Some(std::borrow::Cow::Owned(value)));
+        }
+        let selected = select_version(
+            &self.writer.db,
+            self.value_column,
+            prefix,
+            self.writer.prior.period,
+        )?;
+        if let (Some(rows), Some(value)) = (self.durable_accounts, &selected) {
+            rows.remember(prefix, value);
+        }
+        Ok(selected.map(std::borrow::Cow::Owned))
+    }
+
     fn account(
         &self,
         path: [u8; 32],

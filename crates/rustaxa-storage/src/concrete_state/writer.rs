@@ -314,7 +314,7 @@ struct PreparedTrieStore<'a> {
 }
 
 impl PreparedTrieStore<'_> {
-    fn prepared_row(&self, column: &'static str, bytes: &[u8]) -> Option<Vec<u8>> {
+    fn prepared_row<'a>(&'a self, column: &'static str, bytes: &'a [u8]) -> Option<&'a [u8]> {
         let key = LookupKey {
             column,
             key: bytes.into(),
@@ -322,33 +322,12 @@ impl PreparedTrieStore<'_> {
         self.phase_rows
             .and_then(|rows| rows.get(&key))
             .or_else(|| self.prepared.and_then(|prepared| prepared.rows.get(&key)))
-            .cloned()
+            .map(Vec::as_slice)
     }
 
     fn value_for_prefix(&self, prefix: [u8; 32]) -> Result<Option<Vec<u8>>, ConcreteReadError> {
-        if (self.phase_rows.is_some() || self.prepared.is_some())
-            && let Some(value) = self.prepared_row(
-                self.value_column,
-                &versioned_key(prefix, self.identity.period),
-            )
-        {
-            return Ok(Some(value));
-        }
-        // The caller fixes the writer and prior period for one preparation.
-        // Always select unpublished rows first, even when the prior is cached.
-        if let Some(value) = self.durable_accounts.and_then(|rows| rows.get(&prefix)) {
-            return Ok(Some(value));
-        }
-        let selected = select_version(
-            &self.writer.db,
-            self.value_column,
-            prefix,
-            self.writer.prior.period,
-        )?;
-        if let (Some(rows), Some(value)) = (self.durable_accounts, &selected) {
-            rows.remember(prefix, value);
-        }
-        Ok(selected)
+        self.version_bytes(&versioned_key(prefix, self.identity.period))
+            .map(|row| row.map(std::borrow::Cow::into_owned))
     }
 }
 
@@ -364,7 +343,7 @@ impl TrieWriteStore for PreparedTrieStore<'_> {
         if (self.phase_rows.is_some() || self.prepared.is_some())
             && let Some(node) = self.prepared_row(self.node_column, &hash)
         {
-            return Ok(Some(node));
+            return Ok(Some(node.to_vec()));
         }
         let handle = self
             .writer
@@ -401,11 +380,22 @@ impl PhysicalTrieStore for PreparedTrieStore<'_> {
         prefix: [u8; 32],
         period: FinalChainBlockNumber,
     ) -> Result<Option<SelectedVersion>, ConcreteReadError> {
-        if column != self.value_column || period != self.identity.period {
+        self.proof_value(column, &versioned_key(prefix, period))
+            .map(|selected| {
+                selected.map(|value| SelectedVersion {
+                    value: value.into_owned(),
+                })
+            })
+    }
+    fn proof_value<'a>(
+        &'a self,
+        column: &str,
+        key: &'a [u8; 40],
+    ) -> Result<Option<std::borrow::Cow<'a, [u8]>>, ConcreteReadError> {
+        if column != self.value_column || key[32..] != self.identity.period.as_u64().to_be_bytes() {
             return Err(corrupt("trie proof requested an unexpected value view"));
         }
-        self.value_for_prefix(prefix)
-            .map(|selected| selected.map(|value| SelectedVersion { value }))
+        self.version_bytes(key)
     }
 }
 
