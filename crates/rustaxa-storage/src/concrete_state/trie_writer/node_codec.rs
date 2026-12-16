@@ -1,7 +1,7 @@
 //! Authentication and encoding of persisted trie nodes.
 
 use super::super::physical_node::Canonical;
-use super::super::witness_rlp::{Part, data, list};
+use super::super::witness_rlp::{Part, list};
 use super::*;
 
 struct Decoded {
@@ -185,6 +185,23 @@ fn decode_node<S: TrieWriteStore>(
     }
 }
 
+impl Encoded {
+    pub(super) fn canonical(&self) -> Part<'_> {
+        match self {
+            Self::Empty => Part::Data(&[]),
+            Self::Short { hash, .. } | Self::Reference(hash) => Part::Data(hash),
+            Self::Inline { canonical, .. } => Part::Raw(canonical),
+        }
+    }
+
+    pub(super) fn physical(&self) -> Part<'_> {
+        match self {
+            Self::Inline { physical, .. } | Self::Short { physical, .. } => Part::Raw(physical),
+            _ => self.canonical(),
+        }
+    }
+}
+
 pub(super) fn encode_node(
     projection: Option<&ProjectionBranches>,
     schema: TrieSchema,
@@ -192,22 +209,11 @@ pub(super) fn encode_node(
     is_root: bool,
     writes: &mut Vec<([u8; 32], Vec<u8>)>,
 ) -> Result<Encoded, ConcreteReadError> {
-    use Part::{Data, Raw};
+    use Part::Data;
 
     match node {
-        Node::Empty => Ok(Encoded {
-            canonical_field: vec![0x80],
-            physical_field: vec![0x80],
-            hash: None,
-        }),
-        Node::Hash(hash) => {
-            let field = data(hash)?;
-            Ok(Encoded {
-                canonical_field: field.clone(),
-                physical_field: field,
-                hash: Some(*hash),
-            })
-        }
+        Node::Empty => Ok(Encoded::Empty),
+        Node::Hash(hash) => Ok(Encoded::Reference(*hash)),
         Node::Leaf { part, value } => {
             let mut buffer = [0; 33];
             let compact = encode_compact(part, true, &mut buffer);
@@ -226,16 +232,16 @@ pub(super) fn encode_node(
                 None if value.len() <= 8 => list(&[Data(&compact), Data(value)])?,
                 None => list(&[Data(&compact)])?,
             };
-            short_node(canonical, physical, hash, is_root, writes)
+            Ok(short_node(canonical, physical, hash, is_root, writes))
         }
         Node::Extension { part, child } => {
             let child = encode_node(projection, schema, child, false, writes)?;
             let mut buffer = [0; 33];
             let compact = encode_compact(part, false, &mut buffer);
-            let canonical = list(&[Data(&compact), Raw(&child.canonical_field)])?;
+            let canonical = list(&[Data(&compact), child.canonical()])?;
             let hash = (is_root || canonical.len() >= 32).then(|| keccak256(&canonical));
-            let physical = list(&[Data(&compact), Raw(&child.physical_field)])?;
-            short_node(canonical, physical, hash, is_root, writes)
+            let physical = list(&[Data(&compact), child.physical()])?;
+            Ok(short_node(canonical, physical, hash, is_root, writes))
         }
         Node::Branch(children) => {
             // Only expanded children need owned fields. Empty slots and existing
@@ -248,8 +254,8 @@ pub(super) fn encode_node(
             }
             let field = |i: usize, physical: bool| match (&children[i], &expanded[i]) {
                 (Node::Hash(hash), _) => Data(hash),
-                (_, Some(child)) if physical => Raw(&child.physical_field),
-                (_, Some(child)) => Raw(&child.canonical_field),
+                (_, Some(child)) if physical => child.physical(),
+                (_, Some(child)) => child.canonical(),
                 _ => Data(&[]),
             };
             let fields: [Part<'_>; 17] =
@@ -258,10 +264,9 @@ pub(super) fn encode_node(
             let fields: [Part<'_>; 16] = std::array::from_fn(|i| field(i, true));
             let physical = list(&fields)?;
             if !is_root && canonical.len() < 32 {
-                return Ok(Encoded {
-                    canonical_field: canonical,
-                    physical_field: physical,
-                    hash: None,
+                return Ok(Encoded::Inline {
+                    canonical,
+                    physical,
                 });
             }
             let hash = if let (TrieSchema::Account, Some(cache)) = (schema, projection) {
@@ -269,19 +274,8 @@ pub(super) fn encode_node(
             } else {
                 keccak256(&canonical)
             };
-            let canonical_field = data(&hash)?;
-            let physical_field = if is_root {
-                writes.push((hash, physical.clone()));
-                physical
-            } else {
-                writes.push((hash, physical));
-                canonical_field.clone()
-            };
-            Ok(Encoded {
-                canonical_field,
-                physical_field,
-                hash: Some(hash),
-            })
+            writes.push((hash, physical));
+            Ok(Encoded::Reference(hash))
         }
     }
 }
@@ -294,19 +288,18 @@ fn short_node(
     hash: Option<[u8; 32]>,
     is_root: bool,
     writes: &mut Vec<([u8; 32], Vec<u8>)>,
-) -> Result<Encoded, ConcreteReadError> {
-    if is_root {
-        writes.push((hash.expect("root is hashed"), physical.clone()));
+) -> Encoded {
+    match hash {
+        Some(hash) if is_root => {
+            writes.push((hash, physical));
+            Encoded::Reference(hash)
+        }
+        Some(hash) => Encoded::Short { hash, physical },
+        None => Encoded::Inline {
+            canonical,
+            physical,
+        },
     }
-    let canonical_field = match hash {
-        Some(hash) => data(&hash)?,
-        None => canonical,
-    };
-    Ok(Encoded {
-        canonical_field,
-        physical_field: physical,
-        hash,
-    })
 }
 
 pub(super) fn exact_rlp(bytes: &[u8]) -> Result<Rlp<'_>, ConcreteReadError> {

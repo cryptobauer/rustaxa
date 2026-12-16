@@ -47,10 +47,28 @@ enum Node {
     Branch(Box<[Node; 16]>),
 }
 
-struct Encoded {
-    canonical_field: Vec<u8>,
-    physical_field: Vec<u8>,
-    hash: Option<[u8; 32]>,
+#[derive(Debug, PartialEq, Eq)]
+enum Encoded {
+    Empty,
+    Inline {
+        canonical: Vec<u8>,
+        physical: Vec<u8>,
+    },
+    Reference([u8; 32]),
+    // A hashed leaf or extension still has an embedded physical row.
+    Short {
+        hash: [u8; 32],
+        physical: Vec<u8>,
+    },
+}
+
+impl Encoded {
+    fn hash(&self) -> Option<[u8; 32]> {
+        match self {
+            Self::Short { hash, .. } | Self::Reference(hash) => Some(*hash),
+            _ => None,
+        }
+    }
 }
 
 impl<'a, S: TrieWriteStore> IncrementalTrie<'a, S> {
@@ -85,7 +103,7 @@ impl<'a, S: TrieWriteStore> IncrementalTrie<'a, S> {
             self.schema,
             std::mem::replace(&mut self.root, Node::Empty),
             &path,
-            &[],
+            0,
             value,
         )?;
         Ok(())
@@ -101,7 +119,7 @@ impl<'a, S: TrieWriteStore> IncrementalTrie<'a, S> {
             self.schema,
             std::mem::replace(&mut self.root, Node::Empty),
             &path,
-            &[],
+            0,
         )?;
         self.root = root;
         Ok(changed)
@@ -131,7 +149,7 @@ impl<'a, S: TrieWriteStore> IncrementalTrie<'a, S> {
             &mut nodes,
         )?;
         let root = encoded
-            .hash
+            .hash()
             .ok_or_else(|| corrupt("non-empty trie root was not hashed"))?;
         Ok(TrieCommit { root, nodes })
     }
@@ -142,10 +160,11 @@ fn insert<S: TrieWriteStore>(
     node_column: &str,
     schema: TrieSchema,
     node: Node,
-    remaining: &[u8],
-    prefix: &[u8],
+    path: &[u8; 64],
+    depth: usize,
     value: Vec<u8>,
 ) -> Result<Node, ConcreteReadError> {
+    let (prefix, remaining) = path.split_at(depth);
     match node {
         Node::Empty => Ok(Node::Leaf {
             part: remaining.to_vec(),
@@ -153,15 +172,7 @@ fn insert<S: TrieWriteStore>(
         }),
         Node::Hash(hash) => {
             let resolved = resolve_hash(store, node_column, schema, hash, prefix)?;
-            insert(
-                store,
-                node_column,
-                schema,
-                resolved,
-                remaining,
-                prefix,
-                value,
-            )
+            insert(store, node_column, schema, resolved, path, depth, value)
         }
         Node::Leaf {
             part,
@@ -202,15 +213,13 @@ fn insert<S: TrieWriteStore>(
         Node::Extension { part, child } => {
             let common = common_prefix(remaining, &part);
             if common == part.len() {
-                let mut child_prefix = prefix.to_vec();
-                child_prefix.extend_from_slice(&part);
                 let child = insert(
                     store,
                     node_column,
                     schema,
                     *child,
-                    &remaining[common..],
-                    &child_prefix,
+                    path,
+                    depth + common,
                     value,
                 )?;
                 return Ok(Node::Extension {
@@ -244,18 +253,16 @@ fn insert<S: TrieWriteStore>(
             }
         }
         Node::Branch(mut children) => {
-            let (&pivot, rest) = remaining
+            let (&pivot, _) = remaining
                 .split_first()
                 .ok_or_else(|| corrupt("branch reached the end of a fixed-width trie key"))?;
-            let mut child_prefix = prefix.to_vec();
-            child_prefix.push(pivot);
             children[pivot as usize] = insert(
                 store,
                 node_column,
                 schema,
                 std::mem::replace(&mut children[pivot as usize], Node::Empty),
-                rest,
-                &child_prefix,
+                path,
+                depth + 1,
                 value,
             )?;
             Ok(Node::Branch(children))
@@ -268,15 +275,15 @@ fn delete<S: TrieWriteStore>(
     node_column: &str,
     schema: TrieSchema,
     node: Node,
-    remaining: &[u8],
-    prefix: &[u8],
+    path: &[u8; 64],
+    depth: usize,
 ) -> Result<(Node, bool), ConcreteReadError> {
+    let (prefix, remaining) = path.split_at(depth);
     match node {
         Node::Empty => Ok((Node::Empty, false)),
         Node::Hash(hash) => {
             let resolved = resolve_hash(store, node_column, schema, hash, prefix)?;
-            let (updated, changed) =
-                delete(store, node_column, schema, resolved, remaining, prefix)?;
+            let (updated, changed) = delete(store, node_column, schema, resolved, path, depth)?;
             Ok((if changed { updated } else { Node::Hash(hash) }, changed))
         }
         Node::Leaf { part, value } => {
@@ -290,16 +297,8 @@ fn delete<S: TrieWriteStore>(
             if !remaining.starts_with(&part) {
                 return Ok((Node::Extension { part, child }, false));
             }
-            let mut child_prefix = prefix.to_vec();
-            child_prefix.extend_from_slice(&part);
-            let (child, changed) = delete(
-                store,
-                node_column,
-                schema,
-                *child,
-                &remaining[part.len()..],
-                &child_prefix,
-            )?;
+            let (child, changed) =
+                delete(store, node_column, schema, *child, path, depth + part.len())?;
             if !changed {
                 return Ok((
                     Node::Extension {
@@ -341,39 +340,36 @@ fn delete<S: TrieWriteStore>(
             }
         }
         Node::Branch(mut children) => {
-            let Some((&pivot, rest)) = remaining.split_first() else {
+            let Some((&pivot, _)) = remaining.split_first() else {
                 return Ok((Node::Branch(children), false));
             };
-            let mut child_prefix = prefix.to_vec();
-            child_prefix.push(pivot);
             let (child, changed) = delete(
                 store,
                 node_column,
                 schema,
                 std::mem::replace(&mut children[pivot as usize], Node::Empty),
-                rest,
-                &child_prefix,
+                path,
+                depth + 1,
             )?;
             children[pivot as usize] = child;
             if !changed {
                 return Ok((Node::Branch(children), false));
             }
-            let present = children
+            let mut present = children
                 .iter()
                 .enumerate()
                 .filter(|(_, child)| !matches!(child, Node::Empty))
-                .map(|(index, _)| index)
-                .collect::<Vec<_>>();
-            if present.len() != 1 {
+                .map(|(index, _)| index);
+            let (Some(only), None) = (present.next(), present.next()) else {
                 return Ok((Node::Branch(children), true));
-            }
-            let only = present[0];
+            };
             let mut child = std::mem::replace(&mut children[only], Node::Empty);
             let nibble = u8::try_from(only).expect("trie branch has 16 children");
             if let Node::Hash(hash) = child {
-                let mut only_prefix = prefix.to_vec();
-                only_prefix.push(nibble);
-                child = resolve_hash(store, node_column, schema, hash, &only_prefix)?;
+                // Collapse follows the surviving sibling, not the deleted key.
+                let mut sibling = *path;
+                sibling[depth] = nibble;
+                child = resolve_hash(store, node_column, schema, hash, &sibling[..=depth])?;
             }
             let result = match child {
                 Node::Leaf { part, value } => Node::Leaf {

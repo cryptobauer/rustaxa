@@ -155,8 +155,8 @@ fn sparse_branch_preserves_sibling_fields_and_canonical_value_slot() {
     for schema in [TrieSchema::Storage, TrieSchema::Account] {
         let mut writes = Vec::new();
         let encoded = encode_node(None, schema, &branch, true, &mut writes).unwrap();
-        assert_eq!(encoded.hash, Some(root));
-        assert_eq!(encoded.physical_field, physical);
+        assert_eq!(encoded.hash(), Some(root));
+        assert_eq!(encoded, Encoded::Reference(root));
         assert_eq!(writes, vec![(root, physical.clone())]);
     }
 }
@@ -188,12 +188,20 @@ fn short_nodes_match_stream_fields_and_hash_boundaries() {
             let physical = physical.out().to_vec();
             let mut writes = Vec::new();
             let actual = encode_node(None, TrieSchema::Storage, &leaf, root, &mut writes).unwrap();
-            assert_eq!(actual.hash, hash);
-            assert_eq!(actual.physical_field, physical);
+            assert_eq!(actual.hash(), hash);
+            if !root {
+                assert!(
+                    matches!(actual.physical(),super::super::witness_rlp::Part::Raw(raw) if raw==physical)
+                );
+            }
             let field = hash
                 .map(|h| rlp::encode(&h.as_slice()).to_vec())
                 .unwrap_or_else(|| canonical.to_vec());
-            assert_eq!(actual.canonical_field, field);
+            let rendered = match actual.canonical() {
+                super::super::witness_rlp::Part::Raw(raw) => raw.to_vec(),
+                super::super::witness_rlp::Part::Data(bytes) => rlp::encode(&bytes).to_vec(),
+            };
+            assert_eq!(rendered, field);
             if root {
                 assert_eq!(writes, vec![(keccak256(&canonical), physical)]);
                 continue;
@@ -210,7 +218,7 @@ fn short_nodes_match_stream_fields_and_hash_boundaries() {
             row.append(&0x13u8).append_raw(&physical, 1);
             let encoded =
                 encode_node(None, TrieSchema::Storage, &extension, true, &mut writes).unwrap();
-            assert_eq!(encoded.hash, Some(root));
+            assert_eq!(encoded.hash(), Some(root));
             assert_eq!(writes, vec![(root, row.out().to_vec())]);
         }
     }
@@ -262,7 +270,7 @@ fn branch_writes_hashed_child_before_root_at_inline_boundary() {
         };
         let mut writes = vec![];
         let result = encode_node(None, TrieSchema::Storage, &node, true, &mut writes).unwrap();
-        assert_eq!(result.hash, Some(root));
+        assert_eq!(result.hash(), Some(root));
         assert_eq!(writes, expected);
     }
 }
@@ -289,12 +297,7 @@ fn projected_account_keeps_short_and_hashed_fields_across_path_changes() {
                 let mut writes = Vec::new();
                 let encoded =
                     encode_node(cache, TrieSchema::Account, &leaf, root, &mut writes).unwrap();
-                (
-                    encoded.canonical_field,
-                    encoded.physical_field,
-                    encoded.hash,
-                    writes,
-                )
+                (encoded, writes)
             };
             assert_eq!(encode(Some(&cache)), encode(None));
         }
@@ -358,5 +361,66 @@ fn compact_paths_keep_both_flags_at_the_stack_limit() {
             let compact = encode_compact(&path, terminal, &mut buffer);
             assert_eq!(decode_compact(&compact).unwrap(), (terminal, path.clone()));
         }
+    }
+}
+
+#[test]
+fn deleting_a_divergent_key_restores_the_surviving_root() {
+    for nibble in [0, 1, 2, 31, 62, 63] {
+        let store = MemoryStore::default();
+        let a = [0x33; 32];
+        let mut b = a;
+        b[nibble / 2] ^= if nibble % 2 == 0 { 0x40 } else { 4 };
+        let mut trie = IncrementalTrie::new(
+            &store,
+            "nodes",
+            TrieSchema::Storage,
+            super::super::codec::empty_trie_root(),
+        );
+        trie.put(a, vec![1; 40]).unwrap();
+        let original = trie.commit().unwrap();
+        trie.put(b, vec![2; 40]).unwrap();
+        let both = trie.commit().unwrap();
+        assert_ne!(original.root, both.root);
+        assert!(!trie.delete([0xff; 32]).unwrap());
+        assert_eq!(trie.commit().unwrap().root, both.root);
+        assert!(trie.delete(b).unwrap());
+        let after = trie.commit().unwrap();
+        assert_eq!(after.root, original.root);
+        assert_eq!(after.nodes, original.nodes);
+    }
+}
+
+#[test]
+fn collapse_resolves_the_persisted_sibling_at_its_own_prefix() {
+    let store = MemoryStore::default();
+    let a = [0x33; 32];
+    let mut b = a;
+    b[8] ^= 1;
+    let mut c = a;
+    c[8] ^= 0x40;
+    let mut trie = IncrementalTrie::new(
+        &store,
+        "nodes",
+        TrieSchema::Storage,
+        super::super::codec::empty_trie_root(),
+    );
+    for key in [a, b] {
+        trie.put(key, vec![1; 32]).unwrap();
+    }
+    let expected = trie.commit().unwrap();
+    trie.put(c, vec![2; 32]).unwrap();
+    let persisted = trie.commit().unwrap();
+    store.nodes.borrow_mut().extend(persisted.nodes);
+    store
+        .values
+        .borrow_mut()
+        .extend([(a, vec![1; 32]), (b, vec![1; 32]), (c, vec![2; 32])]);
+    let mut reopened = IncrementalTrie::new(&store, "nodes", TrieSchema::Storage, persisted.root);
+    assert!(reopened.delete(c).unwrap());
+    let restored = reopened.commit().unwrap();
+    assert_eq!(restored.root, expected.root);
+    for (hash, row) in restored.nodes {
+        assert!(expected.nodes.contains(&(hash, row)));
     }
 }
