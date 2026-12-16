@@ -1,7 +1,7 @@
 //! Short-lived signed facts from successful public admission. State-dependent
 //! checks and authorization always belong to the current execution attempt.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashSet, VecDeque};
 use std::sync::Mutex;
 
 use ethereum_types::H256;
@@ -15,6 +15,25 @@ const MAX_BYTES: usize = 192;
 // Only regular signed decoding can produce this type. System transactions
 // can have identical wire bytes but use different sender rules.
 pub(crate) struct SignedAdmission(Box<LegacyTransactionEnvelope>);
+
+// The retained envelope owns the index key. Equality here selects a candidate.
+// A hit still requires the complete signed bytes in lookup.
+impl std::borrow::Borrow<H256> for SignedAdmission {
+    fn borrow(&self) -> &H256 {
+        &self.0.hash
+    }
+}
+impl std::hash::Hash for SignedAdmission {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.0.hash.hash(state);
+    }
+}
+impl PartialEq for SignedAdmission {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.hash == other.0.hash
+    }
+}
+impl Eq for SignedAdmission {}
 
 impl SignedAdmission {
     pub(crate) fn decode(
@@ -33,13 +52,13 @@ impl SignedAdmission {
 #[derive(Default)]
 struct Entries {
     order: VecDeque<H256>,
-    by_hash: HashMap<H256, SignedAdmission>,
+    by_hash: HashSet<SignedAdmission>,
 }
 
 impl Entries {
     fn insert(&mut self, proof: SignedAdmission, limit: usize) {
         let hash = proof.0.hash;
-        if self.by_hash.contains_key(&hash) {
+        if self.by_hash.contains(&hash) {
             return;
         }
         if self.order.len() == limit
@@ -48,7 +67,7 @@ impl Entries {
             self.by_hash.remove(&old);
         }
         self.order.push_back(hash);
-        self.by_hash.insert(hash, proof);
+        self.by_hash.insert(proof);
     }
 }
 
@@ -100,6 +119,9 @@ mod tests {
         assert!(SignedAdmission::decode(signed(3, vec![1])?)?.1.is_none());
         assert!(SignedAdmission::decode(vec![0x80]).is_err());
         let mut entries = cache.0.lock().unwrap();
+        entries.insert(SignedAdmission::decode(a.clone())?.1.unwrap(), 1);
+        assert_eq!(entries.order.len(), 1);
+        assert!(entries.by_hash.contains(&tx.hash));
         for raw in [a.clone(), b] {
             entries.insert(SignedAdmission::decode(raw)?.1.unwrap(), 1);
         }
