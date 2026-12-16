@@ -482,6 +482,15 @@ fn isolated_view_checks_the_live_source_before_and_after_a_phase() {
         .unwrap();
     transition.apply_phase(Default::default()).unwrap();
     assert!(transition.current_view(&writer, false).is_ok());
+    let changed = ConcreteStateIdentity {
+        state_root: [0x44; 32],
+        ..genesis
+    };
+    writer
+        .db
+        .put(DESCRIPTOR_KEY, encode_descriptor(changed))
+        .unwrap();
+    assert!(transition.current_view(&writer, false).is_err());
     writer.db.put(DESCRIPTOR_KEY, [0xff]).unwrap();
     assert!(transition.current_view(&writer, false).is_err());
     writer
@@ -490,4 +499,48 @@ fn isolated_view_checks_the_live_source_before_and_after_a_phase() {
         .unwrap();
     writer.invalidate_preparations().unwrap();
     assert!(transition.current_view(&writer, false).is_err());
+}
+
+#[test]
+fn next_phase_checks_descriptor_and_sequence_before_consuming_base() {
+    let database = TestDb::new();
+    let genesis = ConcreteStateIdentity {
+        period: FinalChainBlockNumber::GENESIS,
+        state_root: empty_trie_root(),
+    };
+    let writer = ConcreteStateWriter::open(&database.path, genesis).unwrap();
+    let next = genesis.period.checked_next().unwrap();
+    let mut base = writer
+        .prepare_observer_phase(next, None, Default::default())
+        .unwrap();
+    let sequence = writer.sequence.get();
+    let changed = ConcreteStateIdentity {
+        state_root: [0x44; 32],
+        ..genesis
+    };
+    writer
+        .db
+        .put(DESCRIPTOR_KEY, encode_descriptor(changed))
+        .unwrap();
+    assert!(
+        writer
+            .prepare_observer_phase(next, Some(&mut base), Default::default())
+            .is_err()
+    );
+    assert_eq!(sequence, writer.sequence.get());
+    writer
+        .db
+        .put(DESCRIPTOR_KEY, encode_descriptor(genesis))
+        .unwrap();
+    let mut base = writer
+        .prepare_observer_phase(next, Some(&mut base), Default::default())
+        .unwrap();
+    writer.invalidate_preparations().unwrap();
+    let sequence = writer.sequence.get();
+    assert!(
+        writer
+            .prepare_observer_phase(next, Some(&mut base), Default::default())
+            .is_err()
+    );
+    assert_eq!(sequence, writer.sequence.get());
 }

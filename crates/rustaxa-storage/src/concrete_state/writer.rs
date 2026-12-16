@@ -544,7 +544,7 @@ fn open_existing_database(path: &Path, read_only: bool) -> Result<DB, ConcreteRe
 
 fn current_identity(db: &DB) -> Result<ConcreteStateIdentity, ConcreteReadError> {
     let bytes = db
-        .get(DESCRIPTOR_KEY)
+        .get_pinned(DESCRIPTOR_KEY)
         .map_err(|e| diagnostic_io(e, "descriptor_get_prior_prepared", "default", "descriptor"))?
         .ok_or_else(|| corrupt("concrete descriptor is missing"))?;
     decode_descriptor(&bytes)

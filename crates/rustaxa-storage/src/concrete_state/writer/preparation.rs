@@ -144,7 +144,8 @@ impl ConcreteStateWriter {
             }
             match base {
                 Some(prepared) => {
-                    self.validate_prepared(prepared)?;
+                    // The descriptor was checked above for both preparation paths.
+                    self.validate_prepared_binding(prepared)?;
                     if prepared.next.period != next_period {
                         return Err(corrupt(
                             "observer phases must remain in one prepared period",
