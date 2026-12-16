@@ -72,3 +72,30 @@ impl<R: ConcreteExecutionRead> ConcreteExecutionRead for OverlayView<'_, R> {
             .read(code_hash, || self.prior.code(code_hash))
     }
 }
+
+impl<R: ConcreteExecutionRead> OverlayView<'_, R> {
+    pub(in crate::production_transition) fn logical_account(
+        &self,
+        address: Address,
+    ) -> Result<Vec<u8>> {
+        use rustaxa_consensus::concrete_state_projection::encode_logical_transaction_account;
+        self.binding.clone()?;
+        let Some(account) = self.overlay.accounts.get(&address) else {
+            return match self.predecessor_account(address)? {
+                ConcreteRead::Present(row) => encode_logical_transaction_account(&row.physical_rlp),
+                ConcreteRead::Absent | ConcreteRead::Tombstone => Ok(Vec::new()),
+            };
+        };
+        self.overlay.account_reads.overlay_hit();
+        let ConcreteRead::Present(record) = account else {
+            return Ok(Vec::new());
+        };
+        // preserve_storage_root validates every staged record. Only an
+        // empty storage field already has the logical encoding.
+        let bytes = &record.physical_rlp;
+        if Rlp::new(bytes).at(2)?.as_raw() == [0x80] {
+            return Ok(bytes.clone());
+        }
+        encode_logical_transaction_account(bytes)
+    }
+}

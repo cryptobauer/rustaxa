@@ -150,8 +150,10 @@ fn caches_predecessor_outcomes_for_each_read_method() -> Result<()> {
 
     let mut different = prior;
     different.identity.state_root = [11; 32];
+    let stale = overlay.view(different, identity());
+    assert!(stale.logical_account(CONTRACT).is_err());
     assert_eq!(
-        overlay.view(different, identity()).account(CONTRACT),
+        stale.account(CONTRACT),
         Err(ConcreteReadError::IdentityMismatch {
             expected: identity(),
             observed: different.identity,
@@ -548,6 +550,44 @@ fn matches_phased_storage_across_deletion_and_recreation() -> Result<()> {
             expected.storage(CONTRACT, key)?
         );
         assert_eq!(actual.storage(CONTRACT, key)?, value);
+    }
+    Ok(())
+}
+
+#[test]
+fn logical_overlay_reads_match_the_validating_encoder() -> Result<()> {
+    use rustaxa_consensus::concrete_state_projection::encode_logical_transaction_account;
+    for storage_root in [None, Some([7; 32])] {
+        let prior = Prior {
+            storage_root,
+            ..Prior::default()
+        };
+        let mut overlay = BlockOverlay::default();
+        for mutation in [
+            ConcreteAccountMutation::Upsert {
+                address: CONTRACT,
+                record: record(8, None, None),
+            },
+            ConcreteAccountMutation::Delete { address: CONTRACT },
+        ] {
+            overlay.apply(
+                ConcreteObserverPhaseDelta {
+                    accounts: vec![mutation],
+                    ..Default::default()
+                },
+                prior,
+            )?;
+            let view = overlay.view(prior, identity());
+            for key in [CONTRACT, MISSING] {
+                let expected = match view.account(key)? {
+                    ConcreteRead::Present(row) => {
+                        encode_logical_transaction_account(&row.physical_rlp)?
+                    }
+                    _ => Vec::new(),
+                };
+                assert_eq!(view.logical_account(key)?, expected);
+            }
+        }
     }
     Ok(())
 }

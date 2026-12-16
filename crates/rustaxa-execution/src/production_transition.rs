@@ -148,6 +148,12 @@ impl PeriodState for ProductionState<'_> {
             dirty
                 .into_iter()
                 .map(|address| {
+                    if let ProductionView::Overlay(overlay) = &view {
+                        return Ok(FinalChainConcreteAccountProjection {
+                            address,
+                            raw_account_rlp: overlay.logical_account(address)?,
+                        });
+                    }
                     let mut row = project(ConcreteObserverAccountChange {
                         address,
                         account: view.account(address)?,
