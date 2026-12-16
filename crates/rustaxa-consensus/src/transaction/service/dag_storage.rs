@@ -108,7 +108,7 @@ pub(crate) fn prepare_dag_transaction_publication(
     let mut accepted = prepared.accepted.clone();
     for (accepted_entry, payload) in accepted.iter_mut().zip(prepared.accepted_payloads.iter()) {
         accepted_entry.erased_from_queue = queue.erase(payload.hash);
-        sidecar.insert_non_finalized(payload.hash, payload.trx_rlp.clone())?;
+        sidecar.insert_non_finalized_bytes(payload.hash, &payload.trx_rlp)?;
     }
     sidecar.set_transaction_count(prepared.target_transaction_count);
     Ok(PreparedDagTransactionPublication {

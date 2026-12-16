@@ -149,3 +149,40 @@ fn sidecar_owns_count_and_known_decision() {
             .unwrap()
     );
 }
+
+#[test]
+fn prepared_sidecar_changes_do_not_mutate_live_payloads() {
+    let key = H256::from([9; 32]);
+    let mut current = TransactionManagerSidecar::new(0);
+    current.insert_non_finalized(key, vec![0x11]).unwrap();
+    let mut prepared = current.clone();
+    prepared.apply_finalized_transition(2, vec![key]).unwrap();
+    current.insert_non_finalized(key, vec![0x22]).unwrap();
+    let lookup = |state: &TransactionManagerSidecar| {
+        state
+            .lookup_payloads_ordered(vec![(0, key)])
+            .unwrap()
+            .pop()
+            .unwrap()
+    };
+    assert_eq!(lookup(&prepared).trx_rlp, vec![0x11]);
+    assert_eq!(lookup(&current).trx_rlp, vec![0x22]);
+    assert_eq!(prepared.evict_recently_finalized_stale_period(2), 1);
+    assert!(!lookup(&prepared).found);
+    assert!(current.contains_non_finalized(key));
+}
+
+#[test]
+fn finalization_keeps_the_supplied_bytes_even_for_an_existing_key() {
+    let key = H256::from([8; 32]);
+    let mut sidecar = TransactionManagerSidecar::new(0);
+    sidecar.insert_non_finalized_bytes(key, &[0x11]).unwrap();
+    assert!(
+        sidecar
+            .insert_recently_finalized_bytes(4, key, &[0x22])
+            .unwrap()
+    );
+    let result = sidecar.lookup_payloads_ordered(vec![(0, key)]).unwrap();
+    assert_eq!(result[0].trx_rlp, [0x22]);
+    assert!(!sidecar.contains_non_finalized(key));
+}

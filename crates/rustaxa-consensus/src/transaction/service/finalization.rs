@@ -165,7 +165,7 @@ impl TransactionServiceState {
         let mut queue_erased = Vec::new();
         for (action, fact) in plan.accepted_transactions.iter().zip(validated_facts) {
             sidecar
-                .insert_recently_finalized(period, fact.hash, fact.tx_rlp.clone())
+                .insert_recently_finalized_bytes(period, fact.hash, &fact.tx_rlp)
                 .context("TM_RUNTIME_FINALIZED_STATUS_INSERT")?;
             queue.mark_transaction_known(fact.hash);
             if queue.erase(fact.hash) {

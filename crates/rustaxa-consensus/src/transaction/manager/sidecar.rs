@@ -1,6 +1,7 @@
 //! Stores canonical payloads and counts for pending and recently finalized transactions.
 
 use super::*;
+use std::sync::Arc;
 
 /// One lookup result in request order.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -33,8 +34,10 @@ pub struct TransactionManagerSidecarRecoveryEntry {
 #[derive(Clone, Debug, Default)]
 pub struct TransactionManagerSidecar {
     transaction_count: u64,
-    non_finalized: HashMap<H256, Vec<u8>>,
-    recently_finalized: HashMap<H256, Vec<u8>>,
+    // Prepared publications clone the maps before committing. Only immutable
+    // payloads are shared with the current transaction service.
+    non_finalized: HashMap<H256, Arc<[u8]>>,
+    recently_finalized: HashMap<H256, Arc<[u8]>>,
     recently_finalized_periods: BTreeMap<u64, Vec<H256>>,
     gas_estimation_cache: TransactionGasEstimationCache,
 }
@@ -133,9 +136,13 @@ impl TransactionManagerSidecar {
 
     /// Inserts or updates one non-finalized transaction payload in canonical form.
     pub fn insert_non_finalized(&mut self, hash: H256, trx_rlp: Vec<u8>) -> Result<()> {
+        self.insert_non_finalized_bytes(hash, &trx_rlp)
+    }
+
+    pub(crate) fn insert_non_finalized_bytes(&mut self, hash: H256, trx_rlp: &[u8]) -> Result<()> {
         ensure!(!hash.is_zero(), "sidecar non-finalized hash cannot be zero");
         self.recently_finalized.remove(&hash);
-        self.non_finalized.insert(hash, trx_rlp);
+        self.non_finalized.insert(hash, trx_rlp.into());
         Ok(())
     }
 
@@ -146,17 +153,34 @@ impl TransactionManagerSidecar {
         hash: H256,
         trx_rlp: Vec<u8>,
     ) -> Result<bool> {
+        self.insert_recently_finalized_bytes(period, hash, &trx_rlp)
+    }
+
+    pub(crate) fn insert_recently_finalized_bytes(
+        &mut self,
+        period: u64,
+        hash: H256,
+        trx_rlp: &[u8],
+    ) -> Result<bool> {
         ensure!(
             !hash.is_zero(),
             "sidecar recently-finalized hash cannot be zero"
         );
-        let removed_non_finalized = self.non_finalized.remove(&hash).is_some();
+        let previous = self.non_finalized.remove(&hash);
+        let removed = previous.is_some();
+        let payload = previous
+            .filter(|bytes| bytes.as_ref() == trx_rlp)
+            .unwrap_or_else(|| Arc::from(trx_rlp));
+        self.retain_finalized(period, hash, payload);
+        Ok(removed)
+    }
+
+    fn retain_finalized(&mut self, period: u64, hash: H256, trx_rlp: Arc<[u8]>) {
         self.recently_finalized.insert(hash, trx_rlp);
         self.recently_finalized_periods
             .entry(period)
             .or_default()
             .push(hash);
-        Ok(removed_non_finalized)
     }
 
     /// Removes one non-finalized sidecar payload.
@@ -205,7 +229,7 @@ impl TransactionManagerSidecar {
                 hash,
                 found: payload.is_some(),
                 source,
-                trx_rlp: payload.cloned().unwrap_or_default(),
+                trx_rlp: payload.map(|bytes| bytes.to_vec()).unwrap_or_default(),
             });
         }
         Ok(out)
@@ -218,8 +242,8 @@ impl TransactionManagerSidecar {
                 !hash.is_zero(),
                 "sidecar finalized transition hash cannot be zero"
             );
-            if let Some(trx_rlp) = self.non_finalized.get(&hash).cloned() {
-                self.insert_recently_finalized(period, hash, trx_rlp)?;
+            if let Some(trx_rlp) = self.non_finalized.remove(&hash) {
+                self.retain_finalized(period, hash, trx_rlp);
             }
         }
         Ok(())
@@ -259,7 +283,7 @@ impl TransactionManagerSidecar {
                 continue;
             }
             self.recently_finalized.remove(&entry.hash);
-            self.non_finalized.insert(entry.hash, entry.trx_rlp);
+            self.non_finalized.insert(entry.hash, entry.trx_rlp.into());
             inserted += 1;
         }
         Ok(inserted)
