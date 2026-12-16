@@ -240,6 +240,17 @@ impl ConcreteStateWriter {
         &self,
         prepared: &PreparedConcreteState,
     ) -> Result<(), ConcreteReadError> {
+        self.validate_prepared_binding(prepared)?;
+        if current_identity(&self.db)? != self.durable_prior {
+            return Err(corrupt("prepared state prior is no longer the descriptor"));
+        }
+        Ok(())
+    }
+
+    pub(super) fn validate_prepared_binding(
+        &self,
+        prepared: &PreparedConcreteState,
+    ) -> Result<(), ConcreteReadError> {
         if prepared.writer_id != self.writer_id
             || prepared.prior != self.prior
             || prepared.sequence != self.sequence.get()
@@ -247,9 +258,6 @@ impl ConcreteStateWriter {
             return Err(corrupt(
                 "prepared state is stale or belongs to another writer",
             ));
-        }
-        if current_identity(&self.db)? != self.durable_prior {
-            return Err(corrupt("prepared state prior is no longer the descriptor"));
         }
         Ok(())
     }

@@ -300,7 +300,7 @@ fn changed_account_proofs_apply_to_the_new_root_only() {
     assert!(hits > 0);
     assert_eq!(
         transition
-            .current_view(false)
+            .current_view(&writer, false)
             .unwrap()
             .account(address)
             .unwrap(),
@@ -322,7 +322,7 @@ fn changed_account_proofs_apply_to_the_new_root_only() {
     assert_eq!(transition.phase_branch_hits(), 0);
     assert_eq!(
         transition
-            .current_view(false)
+            .current_view(&writer, false)
             .unwrap()
             .account(address)
             .unwrap(),
@@ -331,7 +331,10 @@ fn changed_account_proofs_apply_to_the_new_root_only() {
     assert!(transition.phase_branch_hits() > 0);
     transition.remove_prepared_account_version_for_test(address);
     assert_eq!(
-        transition.current_view(false).unwrap().account(address),
+        transition
+            .current_view(&writer, false)
+            .unwrap()
+            .account(address),
         Err(ConcreteReadError::HistoryUnavailable(identity))
     );
 }
@@ -459,4 +462,32 @@ fn large_preparations_keep_distinct_sets_and_bound_eviction() {
     large.remember(key, &[]);
     assert_eq!(large.get(&[0; 32]), None);
     assert_eq!(large.get(&key), Some(vec![]));
+}
+
+#[test]
+fn isolated_view_checks_the_live_source_before_and_after_a_phase() {
+    let database = TestDb::new();
+    let genesis = ConcreteStateIdentity {
+        period: FinalChainBlockNumber::GENESIS,
+        state_root: empty_trie_root(),
+    };
+    let writer = ConcreteStateWriter::open(&database.path, genesis).unwrap();
+    let mut transition = writer.begin_isolated_transition().unwrap();
+    assert!(transition.current_view(&writer, false).is_ok());
+    writer.db.delete(DESCRIPTOR_KEY).unwrap();
+    assert!(transition.current_view(&writer, false).is_err());
+    writer
+        .db
+        .put(DESCRIPTOR_KEY, encode_descriptor(genesis))
+        .unwrap();
+    transition.apply_phase(Default::default()).unwrap();
+    assert!(transition.current_view(&writer, false).is_ok());
+    writer.db.put(DESCRIPTOR_KEY, [0xff]).unwrap();
+    assert!(transition.current_view(&writer, false).is_err());
+    writer
+        .db
+        .put(DESCRIPTOR_KEY, encode_descriptor(genesis))
+        .unwrap();
+    writer.invalidate_preparations().unwrap();
+    assert!(transition.current_view(&writer, false).is_err());
 }

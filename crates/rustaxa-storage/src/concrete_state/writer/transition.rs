@@ -96,13 +96,24 @@ impl ConcreteTransitionWriter {
 
     pub(in crate::concrete_state) fn current_view(
         &self,
+        owner: &ConcreteStateWriter,
         imported: bool,
     ) -> Result<ConcreteExecutionProbeView<'_>, ConcreteReadError> {
-        match self.prepared.as_ref() {
-            Some(prepared) => self.writer.validate_prepared(prepared)?,
-            None => {
-                self.writer.transition_source_token()?;
-            }
+        self.verify_source(owner)?;
+        // The source token already checked the descriptor for this database
+        // and prior. The isolated writer still has its own preparation sequence.
+        if !Arc::ptr_eq(&owner.db, &self.writer.db)
+            || self.writer.durable_prior != owner.durable_prior
+        {
+            return Err(corrupt("concrete transition writer source changed"));
+        }
+        self.writer.ensure_durable_prior()?;
+        if let Some(prepared) = self.prepared.as_ref() {
+            self.writer.validate_prepared_binding(prepared)?;
+        } else if self.writer.persisted_sequence.get().is_some() {
+            return Err(corrupt(
+                "concrete transition source is not clean and committed",
+            ));
         }
         Ok(ConcreteExecutionProbeView {
             imported,

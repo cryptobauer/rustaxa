@@ -71,8 +71,10 @@ impl ConcreteTransitionBuilder<'_> {
     pub fn current_view(
         &self,
     ) -> Result<super::super::writer::ConcreteExecutionProbeView<'_>, ConcreteReadError> {
-        self.ensure_usable()?;
-        self.writer.current_view(self.imported)
+        if self.failed {
+            return Err(corrupt("concrete transition preparation failed"));
+        }
+        self.writer.current_view(self.owner, self.imported)
     }
 
     /// Applies one ordered phase. A failed phase invalidates this builder.
