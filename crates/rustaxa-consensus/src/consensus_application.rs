@@ -174,6 +174,7 @@ pub struct ConsensusApplication {
 /// Shared DAG and transaction admission for local and peer inputs.
 /// Callers supply execution access for the duration of the operation.
 pub(crate) struct ConsensusIngressService {
+    admitted_transactions: crate::transaction::admission::AdmittedTransactions,
     transaction_policy: transaction_ingress::TransactionAdmissionPolicy,
     transaction_verification_cache: transaction_ingress::TransactionVerificationCache,
     sync_payloads: std::sync::Mutex<dag_sync_ingress::SyncPayloads>,

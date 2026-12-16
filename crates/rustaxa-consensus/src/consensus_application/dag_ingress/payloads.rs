@@ -76,12 +76,23 @@ pub(in super::super) fn plan_dag_verification_gas<'a>(
 }
 
 impl ConsensusIngressService {
+    pub(in super::super) fn verified_dag_envelope(
+        &self,
+        admission: Option<H256>,
+        bytes: &[u8],
+    ) -> Option<rustaxa_types::transaction::LegacyTransactionEnvelope> {
+        self.transaction_verification_cache
+            .lookup(bytes)
+            .or_else(|| self.admitted_transactions.lookup(admission?, bytes))
+    }
+
     pub(in super::super) fn dag_transaction(
         &self,
+        admission: Option<H256>,
         bytes: &[u8],
         trace: &mut Option<&mut dyn DagIngressTrace>,
     ) -> Result<DecodedDagTransaction> {
-        let cached = self.transaction_verification_cache.lookup(bytes);
+        let cached = self.verified_dag_envelope(admission, bytes);
         if let Some(trace) = trace {
             trace.observe_native_transaction_decode(cached.is_some());
         }
@@ -95,6 +106,7 @@ impl ConsensusIngressService {
         &self,
         previous: Option<&'a [DecodedDagTransaction]>,
         position: usize,
+        admission: Option<H256>,
         bytes: &[u8],
         trace: &mut Option<&mut dyn DagIngressTrace>,
     ) -> Result<Cow<'a, DecodedDagTransaction>> {
@@ -106,7 +118,8 @@ impl ConsensusIngressService {
             }
             return Ok(Cow::Borrowed(decoded));
         }
-        self.dag_transaction(bytes, trace).map(Cow::Owned)
+        self.dag_transaction(admission, bytes, trace)
+            .map(Cow::Owned)
     }
 }
 

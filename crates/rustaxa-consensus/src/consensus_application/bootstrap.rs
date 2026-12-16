@@ -330,6 +330,7 @@ impl ConsensusApplication {
         );
         let ingress = Arc::new(ConsensusIngressService {
             transaction_policy,
+            admitted_transactions: Default::default(),
             transaction_verification_cache: Default::default(),
             sync_payloads: Default::default(),
             composition: composition.clone(),

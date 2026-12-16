@@ -112,18 +112,30 @@ fn dag_native_transaction_lookup_reuses_only_exact_verified_bytes() -> Result<()
 
     let (other, _) = signed_public_transaction_with_gas(71_677);
     assert!(cache.lookup(&other).is_none());
+    let (tx, proof) = crate::transaction::admission::SignedAdmission::decode(other.clone())?;
+    root.ingress.admitted_transactions.remember(proof.unwrap());
+    let hash = tx.hash;
+    let lookup = |key, bytes: &[u8]| root.ingress.verified_dag_envelope(key, bytes);
+    assert_eq!(lookup(Some(hash), &other), Some(tx));
+    assert!(lookup(None, &other).is_none());
+    assert!(lookup(Some(hash), &[0xc0]).is_none());
+    assert!(lookup(Some(H256::zero()), &other).is_none());
     for raw in [&bytes, &other] {
-        let actual = root.ingress.dag_transaction(raw, &mut None)?;
+        let actual = root.ingress.dag_transaction(None, raw, &mut None)?;
         let expected = DecodedDagTransaction::decode(raw)?;
         assert_eq!(actual.transaction_rlp(), expected.transaction_rlp());
         assert_eq!(actual.hash(), expected.hash());
         assert_eq!(actual.gas(), expected.gas());
     }
-    assert!(root.ingress.dag_transaction(&[0xc0], &mut None).is_err());
+    assert!(
+        root.ingress
+            .dag_transaction(None, &[0xc0], &mut None)
+            .is_err()
+    );
     let batch = [DecodedDagTransaction::decode(&bytes)?];
     let lookup = |pos, raw: &[u8]| {
         root.ingress
-            .native_member(Some(&batch), pos, raw, &mut None)
+            .native_member(Some(&batch), pos, None, raw, &mut None)
     };
     assert!(matches!(lookup(0, &bytes)?, std::borrow::Cow::Borrowed(_)));
     assert!(matches!(lookup(1, &bytes)?, std::borrow::Cow::Owned(_)));

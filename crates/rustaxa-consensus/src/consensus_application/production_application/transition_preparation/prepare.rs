@@ -313,7 +313,9 @@ impl BoundConsensusApplication {
                 limits(),
                 crate::pbft_execution_validation::SignedSources {
                     previous: previous.as_ref(),
-                    admitted: synced.is_none().then_some(&self.admitted_transactions),
+                    admitted: synced
+                        .is_none()
+                        .then_some(&self.core.ingress.admitted_transactions),
                 },
             )
             .map_err(|error| {

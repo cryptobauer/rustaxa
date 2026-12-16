@@ -70,6 +70,8 @@ impl ConsensusIngressService {
         selected: Option<HashMap<H256, DecodedDagTransaction>>,
     ) -> Result<DagBlockIngressReport> {
         let operation = self.composition.mutation()?;
+        // Sync selects its own payloads and keeps its existing verification path.
+        let allow_admission = selected.is_none();
         let (block, block_hash, supplied_payloads) = observe_dag_ingress(
             trace,
             DagIngressStage::BlockDecode,
@@ -85,7 +87,7 @@ impl ConsensusIngressService {
                     .transaction_rlps
                     .iter()
                     .map(|bytes| {
-                        let transaction = self.dag_transaction(bytes, &mut None)?;
+                        let transaction = self.dag_transaction(None, bytes, &mut None)?;
                         let hash = transaction.hash();
                         if let Some(hashes) = attachment_hashes.as_mut() {
                             hashes.push(hash);
@@ -284,7 +286,13 @@ impl ConsensusIngressService {
                             &transactions.payloads,
                             &supplied_payloads,
                             |position, bytes| {
-                                self.native_member(previous.as_deref(), position, bytes, trace)
+                                self.native_member(
+                                    previous.as_deref(),
+                                    position,
+                                    allow_admission.then(|| transactions.payloads[position].hash),
+                                    bytes,
+                                    trace,
+                                )
                             },
                         )?;
                         transactions.decoded = plan.decoded_transactions;
