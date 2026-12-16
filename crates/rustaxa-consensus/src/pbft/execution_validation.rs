@@ -9,6 +9,12 @@ mod ordering;
 mod snapshot;
 mod verified;
 
+#[derive(Default)]
+pub(crate) struct SignedSources<'a> {
+    pub(crate) previous: Option<&'a VerifiedBatch>,
+    pub(crate) admitted: Option<&'a crate::transaction::admission::AdmittedTransactions>,
+}
+
 pub(crate) use verified::{PreviousTransactions, VerifiedBatch};
 
 pub(crate) use ordering::order_finalized_transactions;

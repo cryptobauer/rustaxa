@@ -60,6 +60,17 @@ impl TransactionAdmissionPolicy {
 pub(super) struct PublicSubmission(Result<LegacyTransactionEnvelope>);
 
 impl PublicSubmission {
+    pub(super) fn decode_for_execution(
+        bytes: Vec<u8>,
+    ) -> (Self, Option<crate::transaction::admission::SignedAdmission>) {
+        match crate::transaction::admission::SignedAdmission::decode(bytes)
+            .context("PUBLIC_TRANSACTION_DECODE_FAILED")
+        {
+            Ok((tx, proof)) => (Self(Ok(tx)), proof),
+            Err(error) => (Self(Err(error)), None),
+        }
+    }
+
     pub(super) fn decode(transaction_rlp: Vec<u8>) -> Self {
         Self(
             LegacyTransactionEnvelope::decode_owned(transaction_rlp)

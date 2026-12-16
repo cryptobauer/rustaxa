@@ -174,6 +174,7 @@ impl ApplicationScopeSource {
 /// Live consensus services bound to a storage owner and its current generation.
 /// Publication also requires the authority issued when the owner was restored.
 pub struct BoundConsensusApplication {
+    admitted_transactions: crate::transaction::admission::AdmittedTransactions,
     previous_transactions: crate::pbft_execution_validation::PreviousTransactions,
     core: ConsensusApplication,
     source: Arc<ApplicationScopeSource>,
@@ -259,9 +260,16 @@ impl BoundConsensusApplication {
         &self,
         transaction_rlp: Vec<u8>,
     ) -> Result<PublicTransactionSubmissionReport> {
-        let submission = super::transaction_ingress::PublicSubmission::decode(transaction_rlp);
+        let (submission, proof) =
+            super::transaction_ingress::PublicSubmission::decode_for_execution(transaction_rlp);
         let _action = self.source.mutation_class(GateClass::Submit)?;
-        self.core.ingress.admit_public_submission(submission)
+        let report = self.core.ingress.admit_public_submission(submission)?;
+        if report.accepted
+            && let Some(proof) = proof
+        {
+            self.admitted_transactions.remember(proof);
+        }
+        Ok(report)
     }
 
     #[doc(hidden)]

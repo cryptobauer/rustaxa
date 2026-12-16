@@ -365,28 +365,45 @@ fn previous_batch_reuses_only_exact_transactions_on_the_same_parent() -> Result<
     let earlier = signed_transfer(1, 1, 841, 10);
     let competing = signed_transfer(2, 1, 841, 20);
     let base = context();
-    let make = |members: &[&LegacyTransactionEnvelope],
-                ctx: &PbftExecutionContext,
-                prior: Option<&VerifiedBatch>| {
-        let hashes = members.iter().map(|tx| tx.hash).collect::<Vec<_>>();
-        let dag = vec![signed_dag(&hashes, 1)];
-        let lookups = members
-            .iter()
-            .map(|tx| PbftExecutionTransactionLookup::Included {
-                hash: tx.hash,
-                rlp: tx.rlp.clone(),
-            })
-            .collect();
-        PbftExecutionSnapshot::new_with_previous(
-            signed_block(&dag),
-            dag,
-            lookups,
-            vec![],
-            ctx,
-            limits(),
-            prior,
-        )
-    };
+    let from_sources =
+        |members: &[&LegacyTransactionEnvelope],
+         ctx: &PbftExecutionContext,
+         prior: Option<&VerifiedBatch>,
+         admitted: Option<&crate::transaction::admission::AdmittedTransactions>| {
+            let hashes = members.iter().map(|tx| tx.hash).collect::<Vec<_>>();
+            let dag = vec![signed_dag(&hashes, 1)];
+            let lookups = members
+                .iter()
+                .map(|tx| PbftExecutionTransactionLookup::Included {
+                    hash: tx.hash,
+                    rlp: tx.rlp.clone(),
+                })
+                .collect();
+            PbftExecutionSnapshot::new_with_sources(
+                signed_block(&dag),
+                dag,
+                lookups,
+                vec![],
+                ctx,
+                limits(),
+                SignedSources {
+                    previous: prior,
+                    admitted,
+                },
+            )
+        };
+    let make =
+        |members: &[&LegacyTransactionEnvelope],
+         ctx: &PbftExecutionContext,
+         prior: Option<&VerifiedBatch>| from_sources(members, ctx, prior, None);
+    let admitted = crate::transaction::admission::AdmittedTransactions::default();
+    for tx in [&primary, &signed_transaction_for_chain(1, 842)] {
+        admitted.remember(
+            crate::transaction::admission::SignedAdmission::decode(tx.rlp.clone())?
+                .1
+                .unwrap(),
+        );
+    }
     let cold = make(&[&primary, &earlier], &base, None)?;
     assert_eq!(cold.transactions()[0].hash, earlier.hash);
     let request = PbftExecutionRequest::new(Arc::new(cold), base.clone())?;
@@ -409,6 +426,9 @@ fn previous_batch_reuses_only_exact_transactions_on_the_same_parent() -> Result<
         for ctx in [&base, &certified] {
             let warm = make(&members, ctx, Some(&batch))?;
             let expected = make(&members, ctx, None)?;
+            let partial = from_sources(&members, ctx, None, Some(&admitted))?;
+            assert_eq!(partial.digest(), expected.digest());
+            assert_eq!(partial.transactions(), expected.transactions());
             assert_eq!(warm.digest(), expected.digest());
             assert_eq!(warm.transactions(), expected.transactions());
         }
@@ -425,6 +445,10 @@ fn previous_batch_reuses_only_exact_transactions_on_the_same_parent() -> Result<
     invalid.rlp = raw.out().to_vec();
     invalid.hash = H256(hash(&invalid.rlp));
     for tx in [&forged, &invalid, &signed_transaction_for_chain(1, 842)] {
+        assert_eq!(
+            from_sources(&[tx], &base, None, Some(&admitted)).unwrap_err(),
+            make(&[tx], &base, None).unwrap_err()
+        );
         assert_eq!(
             make(&[tx], &base, Some(&batch)).unwrap_err(),
             make(&[tx], &base, None).unwrap_err()

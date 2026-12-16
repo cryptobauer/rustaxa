@@ -6,6 +6,7 @@
 //! DAG and transaction coordinator handles operations that also need the DAG
 //! or sortition state.
 
+pub(crate) mod admission;
 pub mod manager;
 pub mod packing;
 pub mod queue;

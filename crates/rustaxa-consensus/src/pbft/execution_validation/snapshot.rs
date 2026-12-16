@@ -13,17 +13,25 @@ impl PbftExecutionSnapshot {
         context: &PbftExecutionContext,
         limits: PbftExecutionInputLimits,
     ) -> std::result::Result<Self, PbftExecutionInputError> {
-        Self::new_with_previous(block_rlp, dag, lookups, reward_votes, context, limits, None)
+        Self::new_with_sources(
+            block_rlp,
+            dag,
+            lookups,
+            reward_votes,
+            context,
+            limits,
+            Default::default(),
+        )
     }
 
-    pub(crate) fn new_with_previous(
+    pub(crate) fn new_with_sources(
         block_rlp: Vec<u8>,
         dag: Vec<DagSyncBlockRlp>,
         lookups: Vec<PbftExecutionTransactionLookup>,
         reward_votes: Vec<Vec<u8>>,
         context: &PbftExecutionContext,
         limits: PbftExecutionInputLimits,
-        previous: Option<&VerifiedBatch>,
+        sources: SignedSources<'_>,
     ) -> std::result::Result<Self, PbftExecutionInputError> {
         let mut bytes = block_rlp.len() as u64;
         let mut charge = |amount: usize| -> std::result::Result<(), PbftExecutionInputError> {
@@ -56,7 +64,7 @@ impl PbftExecutionSnapshot {
         {
             return Err(PbftExecutionInputError::LocalLimit);
         }
-        Self::resolve(block_rlp, dag, lookups, reward_votes, context, previous).map_err(|error| {
+        Self::resolve(block_rlp, dag, lookups, reward_votes, context, sources).map_err(|error| {
             match error.downcast::<MissingInput>() {
                 Ok(missing) => PbftExecutionInputError::MissingTransaction(missing.0),
                 Err(error) => PbftExecutionInputError::InvalidStructure(format!("{error:#}")),
@@ -70,7 +78,7 @@ impl PbftExecutionSnapshot {
         lookups: Vec<PbftExecutionTransactionLookup>,
         reward_votes: Vec<Vec<u8>>,
         context: &PbftExecutionContext,
-        previous: Option<&VerifiedBatch>,
+        sources: SignedSources<'_>,
     ) -> Result<Self> {
         exact_rlp(&block_rlp)?;
         ensure!(
@@ -142,7 +150,8 @@ impl PbftExecutionSnapshot {
             resolved.keys().all(|key| seen_transactions.contains(key)),
             "PBFT_EXECUTION_UNEXPECTED_LOOKUP"
         );
-        let prior = previous
+        let prior = sources
+            .previous
             .map(|batch| batch.index(context))
             .unwrap_or_default();
         let mut transactions = Vec::new();
@@ -158,7 +167,10 @@ impl PbftExecutionSnapshot {
                     // exclusions, policy checks and request digest for this attempt.
                     let envelope = match prior.get(&hash) {
                         Some(tx) if tx.rlp == rlp => (*tx).clone(),
-                        _ => LegacyTransactionEnvelope::decode_owned(rlp)?,
+                        _ => match sources.admitted.and_then(|set| set.lookup(hash, &rlp)) {
+                            Some(tx) => tx,
+                            None => LegacyTransactionEnvelope::decode_owned(rlp)?,
+                        },
                     };
                     ensure!(
                         envelope.hash == hash

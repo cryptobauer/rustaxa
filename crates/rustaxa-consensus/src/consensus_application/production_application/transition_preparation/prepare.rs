@@ -307,11 +307,14 @@ impl BoundConsensusApplication {
         let snapshot = inputs
             .as_ref()
             .clone()
-            .into_snapshot_with_previous(
+            .into_snapshot_with_sources(
                 &context,
                 reward_bytes.clone(),
                 limits(),
-                previous.as_ref(),
+                crate::pbft_execution_validation::SignedSources {
+                    previous: previous.as_ref(),
+                    admitted: synced.is_none().then_some(&self.admitted_transactions),
+                },
             )
             .map_err(|error| {
                 if synced.is_some() && !matches!(error, PbftExecutionInputError::LocalLimit) {

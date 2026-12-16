@@ -266,6 +266,7 @@ impl BoundConsensusApplication {
                 qualified.concrete,
             )),
             query,
+            admitted_transactions: Default::default(),
             previous_transactions: Default::default(),
             preparation_open: Default::default(),
             preparing_thread: Default::default(),
