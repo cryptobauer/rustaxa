@@ -538,3 +538,16 @@ fn skipped_siblings_keep_depth_and_reference_error_order() {
 }
 
 mod reference;
+
+#[test]
+fn projected_paths_match_full_addresses_across_phase_changes() {
+    let branches = ProjectionBranches::default();
+    for i in [0, 1, 0, 2, 3, 4, 1, 0, 5, 1] {
+        let mut address = [0; 20];
+        address[13] = i;
+        let expected = crate::concrete_state::codec::account_version_prefix(address);
+        assert_eq!(branches.account_path(address), expected);
+        branches.clear();
+        assert_eq!(branches.account_path(address), expected);
+    }
+}

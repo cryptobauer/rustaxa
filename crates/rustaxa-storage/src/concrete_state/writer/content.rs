@@ -298,7 +298,10 @@ impl ConcreteStateWriter {
         branches: Option<&ProjectionBranches>,
         durable_accounts: Option<&VersionProbe>,
     ) -> Result<ConcreteRead<ConcreteAccountRecord>, ConcreteReadError> {
-        let path = account_version_prefix(address);
+        let path = branches.map_or_else(
+            || account_version_prefix(address),
+            |cache| cache.account_path(address),
+        );
         let store = PreparedTrieStore {
             durable_accounts,
             phase_rows,

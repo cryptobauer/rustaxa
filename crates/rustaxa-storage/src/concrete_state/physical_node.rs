@@ -171,6 +171,7 @@ pub(crate) fn verify_path<S: PhysicalTrieStore>(
 /// Reuses authenticated direct branches during a single account projection.
 #[derive(Default)]
 pub(crate) struct ProjectionBranches {
+    paths: RefCell<[Option<AccountPath>; 4]>,
     nodes: RefCell<HashMap<[u8; 32], ProjectionBranch>>,
     hits: Cell<u64>,
     #[cfg(test)]
@@ -179,6 +180,11 @@ pub(crate) struct ProjectionBranches {
     #[cfg(test)]
     digest_hits: Cell<usize>,
     encoded: RefCell<HashMap<[u8; 32], Vec<u8>>>,
+}
+
+struct AccountPath {
+    address: [u8; 20],
+    prefix: [u8; 32],
 }
 
 struct ProjectionLeaf {
@@ -195,6 +201,19 @@ struct ProjectionBranch {
 }
 
 impl ProjectionBranches {
+    // A transfer normally reads both accounts before mutation and proves
+    // them again afterwards. Only the address determines the version prefix.
+    pub(super) fn account_path(&self, address: [u8; 20]) -> [u8; 32] {
+        let mut paths = self.paths.borrow_mut();
+        if let Some(path) = paths.iter().flatten().find(|path| path.address == address) {
+            return path.prefix;
+        }
+        let prefix = super::codec::account_version_prefix(address);
+        paths.rotate_right(1);
+        paths[0] = Some(AccountPath { address, prefix });
+        prefix
+    }
+
     pub(super) fn clear(&self) {
         self.nodes.borrow_mut().clear();
         // Leaf encodings and branch digests depend only on their exact inputs.

@@ -370,7 +370,10 @@ impl ConcreteStateWriter {
         );
         let mut changed_account_addresses = Vec::new();
         for (address, mutation) in account_changes {
-            let path = account_version_prefix(address);
+            let path = self.phase_branches.as_ref().map_or_else(
+                || account_version_prefix(address),
+                |cache| cache.account_path(address),
+            );
             let value = match mutation {
                 ConcreteAccountMutation::Upsert { record, .. } => {
                     // Both update paths validated the preserved fields during root replacement.
