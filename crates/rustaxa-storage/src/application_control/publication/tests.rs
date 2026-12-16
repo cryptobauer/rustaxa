@@ -277,3 +277,31 @@ fn primary_size_matches_canonical_rows_at_prefix_boundaries() {
         }
     }
 }
+
+#[test]
+fn primary_codec_orders_by_column_name_then_exact_key() {
+    let encode = |keys: &[(&str, &[u8])]| {
+        let mut out = RlpStream::new_list(keys.len());
+        for (name, key) in keys {
+            out.begin_list(4)
+                .append(name)
+                .append(key)
+                .begin_list(0)
+                .begin_list(0);
+        }
+        out.out().to_vec()
+    };
+    let a = ("status", b"a".as_slice());
+    let b = ("status", b"aa".as_slice());
+    let c = ("transactions", b"a".as_slice());
+    let ordered = encode(&[a, b, c]);
+    assert_eq!(
+        CertifiedPrimaryPlan::decode(&ordered).unwrap().encode(),
+        ordered
+    );
+    for rows in [[a, a], [b, a], [c, b]] {
+        assert!(
+            matches!(CertifiedPrimaryPlan::decode(&encode(&rows)), Err(err) if err.to_string()=="CERTIFIED_PRIMARY_ORDER")
+        );
+    }
+}

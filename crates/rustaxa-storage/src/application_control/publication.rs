@@ -5,7 +5,7 @@ use crate::{CertifiedConcreteCommit, ConcreteStateLifecycle, PreparedConcreteTra
 use crate::{Column, StorageWriteBatch, StoredFinalizedRewardVoteCursor};
 use anyhow::{Result, ensure};
 use rlp::{Rlp, RlpStream};
-use rocksdb::WriteBatchIteratorCf;
+
 use rustaxa_types::FinalChainBlockNumber;
 use rustaxa_types::codec::rlp::concrete_lifecycle::{
     concrete_state_bytes_digest, decode_concrete_execution_marker,
@@ -16,7 +16,8 @@ use rustaxa_types::concrete_lifecycle::{
     FinalChainConcreteIdentity, FinalChainConcreteStateProvenance,
 };
 use rustaxa_types::concrete_state::ConcreteStateIdentity;
-use std::collections::{BTreeMap, HashMap};
+#[cfg(feature = "production_integration_test")]
+use std::collections::BTreeMap;
 
 const MAX_BYTES: usize = 32 * 1024 * 1024;
 const MAX_ROWS: usize = 262_144;
@@ -33,52 +34,6 @@ struct Row {
 pub struct CertifiedPrimaryPlan {
     rows: Vec<Row>,
     reward_reset: Option<(Arc<()>, u64)>,
-}
-
-type PendingRows = BTreeMap<(String, Vec<u8>), (Column, Option<Vec<u8>>)>;
-
-struct Collect {
-    names: HashMap<u32, Column>,
-    rows: PendingRows,
-    count: usize,
-    bytes: usize,
-    failed: bool,
-}
-impl Collect {
-    fn put(&mut self, id: u32, key: &[u8], value: Option<&[u8]>) {
-        self.count = self.count.saturating_add(1);
-        self.bytes = self
-            .bytes
-            .saturating_add(key.len())
-            .saturating_add(value.map_or(0, <[u8]>::len));
-        let Some(column) = self.names.get(&id).copied() else {
-            self.failed = true;
-            return;
-        };
-        if self.failed
-            || self.count > MAX_ROWS
-            || self.bytes > MAX_BYTES
-            || (column == Column::Status && key == PBFT_CERTIFIED_INTENT_KEY)
-        {
-            self.failed = true;
-            return;
-        }
-        self.rows.insert(
-            (column.name().into(), key.to_vec()),
-            (column, value.map(Vec::from)),
-        );
-    }
-}
-impl WriteBatchIteratorCf for Collect {
-    fn put_cf(&mut self, id: u32, key: &[u8], value: &[u8]) {
-        self.put(id, key, Some(value));
-    }
-    fn delete_cf(&mut self, id: u32, key: &[u8]) {
-        self.put(id, key, None);
-    }
-    fn merge_cf(&mut self, _: u32, _: &[u8], _: &[u8]) {
-        self.failed = true;
-    }
 }
 
 fn encoded_row_size(name: &str, key: &[u8], prior: Option<&[u8]>, next: Option<&[u8]>) -> usize {
@@ -119,7 +74,7 @@ impl CertifiedPrimaryPlan {
             append_optional(&mut out, &row.prior);
             append_optional(&mut out, &row.next);
         }
-        out.out().to_vec()
+        out.out().into()
     }
 
     pub fn decode(bytes: &[u8]) -> Result<Self> {
@@ -129,12 +84,17 @@ impl CertifiedPrimaryPlan {
             raw.is_list() && raw.item_count()? <= MAX_ROWS,
             "CERTIFIED_PRIMARY_ROWS"
         );
-        let mut rows = Vec::new();
-        let mut previous = None;
+        let mut rows: Vec<Row> = Vec::new();
         for raw in raw.iter() {
             ensure!(raw.item_count()? == 4, "CERTIFIED_PRIMARY_ROW");
-            let name: String = raw.val_at(0)?;
-            let column = Column::from_name(&name)
+            let column = raw
+                .at(0)?
+                .decoder()
+                .decode_value(|bytes| {
+                    let name = std::str::from_utf8(bytes)
+                        .map_err(|_| rlp::DecoderError::RlpExpectedToBeData)?;
+                    Ok(Column::from_name(name))
+                })?
                 .map_err(|_| anyhow::anyhow!("CERTIFIED_PRIMARY_COLUMN"))?;
             let key: Vec<u8> = raw.val_at(1)?;
             column.validate_key(&key)?;
@@ -142,12 +102,13 @@ impl CertifiedPrimaryPlan {
                 column != Column::Status || key != PBFT_CERTIFIED_INTENT_KEY,
                 "CERTIFIED_PRIMARY_RESERVED_KEY"
             );
-            let order = (name, key.clone());
+
             ensure!(
-                previous.as_ref().is_none_or(|p| p < &order),
+                rows.last()
+                    .is_none_or(|p| (p.column.name(), &p.key) < (column.name(), &key)),
                 "CERTIFIED_PRIMARY_ORDER"
             );
-            previous = Some(order);
+
             rows.push(Row {
                 column,
                 key,
@@ -186,90 +147,6 @@ impl Storage {
         let raw = crate::db::DbReader::get(self, Column::Status, PBFT_CERTIFIED_INTENT_KEY)?;
         raw.map(|p| CertifiedPublicationIntent::decode(p.as_ref()))
             .transpose()
-    }
-
-    /// Captures last-write semantics and exact initial values without a write.
-    pub fn prepare_certified_primary(
-        &self,
-        batch: &StorageWriteBatch,
-    ) -> Result<CertifiedPrimaryPlan> {
-        ensure!(
-            batch.len() <= MAX_ROWS && batch.data().len() <= MAX_BYTES,
-            "CERTIFIED_PRIMARY_BATCH_LIMIT"
-        );
-        let mut collector = Collect {
-            names: HashMap::new(),
-            rows: BTreeMap::new(),
-            count: 0,
-            bytes: 0,
-            failed: false,
-        };
-        struct Id(Option<u32>);
-        impl WriteBatchIteratorCf for Id {
-            fn put_cf(&mut self, id: u32, _: &[u8], _: &[u8]) {
-                self.0 = Some(id);
-            }
-            fn delete_cf(&mut self, _: u32, _: &[u8]) {}
-            fn merge_cf(&mut self, _: u32, _: &[u8], _: &[u8]) {}
-        }
-        let cursor_column = self.pbft().cursor_row().0;
-        let legacy = (cursor_column == Column::FinalizedRewardVoteCursor).then_some(cursor_column);
-        for column in Column::all().iter().copied().chain(legacy) {
-            let mut probe = self.create_write_batch();
-            self.batch_put_raw(&mut probe, column, &[0; 8], b"")?;
-            let mut id = Id(None);
-            probe.iterate_cf(&mut id);
-            ensure!(
-                collector
-                    .names
-                    .insert(
-                        id.0.ok_or_else(|| anyhow::anyhow!("CERTIFIED_PRIMARY_CF_ID"))?,
-                        column
-                    )
-                    .is_none(),
-                "CERTIFIED_PRIMARY_DUPLICATE_CF"
-            );
-        }
-        batch.iterate_cf(&mut collector);
-        // Range deletions and unsupported records do not have iterator callbacks.
-        ensure!(
-            !collector.failed && collector.count == batch.len(),
-            "CERTIFIED_PRIMARY_UNSUPPORTED_OPERATION"
-        );
-        let mut payload = 0_usize;
-        let mut rows = Vec::new();
-        for ((name, key), (column, next)) in collector.rows {
-            let prior = crate::db::DbReader::get(self, column, &key)?;
-            // Charge both nested option lists before retaining the pinned predecessor.
-            let row_size = encoded_row_size(
-                &name,
-                &key,
-                prior.as_ref().map(|p| p.as_ref()),
-                next.as_deref(),
-            );
-            payload = payload
-                .checked_add(row_size)
-                .ok_or_else(|| anyhow::anyhow!("CERTIFIED_PRIMARY_SIZE_OVERFLOW"))?;
-            ensure!(
-                list(payload) <= MAX_BYTES,
-                "CERTIFIED_PRIMARY_PRIOR_VALUE_LIMIT"
-            );
-            rows.push(Row {
-                prior: prior.map(|p| p.as_ref().to_vec()),
-                column,
-                key,
-                next,
-            });
-        }
-        let plan = CertifiedPrimaryPlan {
-            rows,
-            reward_reset: None,
-        };
-        ensure!(
-            plan.encode().len() <= MAX_BYTES,
-            "CERTIFIED_PRIMARY_ENCODED_LIMIT"
-        );
-        Ok(plan)
     }
 }
 
@@ -427,6 +304,10 @@ impl CertifiedPublicationIntent {
     }
     /// Reconstructs the exact durable bytes, including the input format version.
     pub fn encode(&self) -> Vec<u8> {
+        self.encode_with_primary(self.primary.encode())
+    }
+
+    fn encode_with_primary(&self, primary: Vec<u8>) -> Vec<u8> {
         let legacy = self.legacy_catalogs.as_ref();
         let mut out = RlpStream::new_list(if legacy.is_some() { 8 } else { 6 });
         let version = match (legacy, self.has_logical_effects()) {
@@ -444,7 +325,9 @@ impl CertifiedPublicationIntent {
         if let Some((_, next)) = legacy {
             out.append(next);
         }
-        out.append(&self.primary.encode());
+        out.append(&primary);
+        drop(primary);
+        // The final list prefix can double the buffer. Retain only the encoded bytes during validation.
         out.out().to_vec()
     }
 
@@ -500,6 +383,7 @@ impl CertifiedPublicationIntent {
             "CERTIFIED_INTENT_LINEAGE"
         );
         let binding = raw.val_at(1)?;
+        let primary: Vec<u8> = raw.val_at(primary_index)?;
         let intent = Self {
             binding: if version == 3 {
                 CertifiedPublicationBinding::LogicalEffects(binding)
@@ -510,13 +394,18 @@ impl CertifiedPublicationIntent {
             marker,
             provenance,
             legacy_catalogs,
-            primary: CertifiedPrimaryPlan::decode(&raw.val_at::<Vec<u8>>(primary_index)?)?,
+            primary: CertifiedPrimaryPlan::decode(&primary)?,
         };
-        ensure!(intent.encode() == bytes, "CERTIFIED_INTENT_NONCANONICAL");
+        // Primary decoding already checked its complete canonical encoding.
+        ensure!(
+            intent.encode_with_primary(primary) == bytes,
+            "CERTIFIED_INTENT_NONCANONICAL"
+        );
         Ok(intent)
     }
 }
 
+mod collection;
 mod concrete;
 mod signals;
 pub use concrete::PreparedCertifiedState;
