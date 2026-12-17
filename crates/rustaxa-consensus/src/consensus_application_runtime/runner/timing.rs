@@ -6,6 +6,7 @@ use super::*;
 pub(in super::super) struct ConsensusTimingOrigins {
     period: u64,
     round: u64,
+    checked_after_vote: bool,
     period_started_ms: u64,
     round_started_ms: u64,
     pub(super) finish_poll_started_ms: u64,
@@ -16,6 +17,7 @@ impl ConsensusTimingOrigins {
         Self {
             period: 0,
             round: 0,
+            checked_after_vote: false,
             period_started_ms: now_ms,
             round_started_ms: now_ms,
             finish_poll_started_ms: now_ms,
@@ -28,28 +30,36 @@ impl ConsensusTimingOrigins {
         if period != self.period {
             self.period = period;
             self.round = round;
+            self.checked_after_vote = false;
             self.period_started_ms = now_ms;
             self.round_started_ms = now_ms;
         } else if round != self.round {
             self.round = round;
+            self.checked_after_vote = false;
             self.round_started_ms = now_ms;
         }
     }
 
     pub(super) fn cert_poll_due(
-        self,
+        &mut self,
         now_ms: u64,
         snapshot: &crate::pbft_manager::PbftManagerRuntimeSnapshot,
         (deadline_ms, poll_ms): (u64, u64),
     ) -> bool {
         let elapsed = self.round_elapsed_ms(now_ms);
-        snapshot.state == PbftManagerRuntimeStateCode::Certify
+        let due = snapshot.state == PbftManagerRuntimeStateCode::Certify
             && (self.period, self.round) == (snapshot.period, snapshot.round)
-            && !snapshot.has_cert_voted_block
             && elapsed >= snapshot.current_round_lambda_ms.saturating_mul(2)
             && deadline_ms
                 .checked_sub(poll_ms)
-                .is_some_and(|end| elapsed <= end)
+                .is_some_and(|end| elapsed <= end);
+        // A certificate can arrive while a synchronous DAG proof runs.
+        // Give the first poll after our vote priority, then resume DAG work
+        // even if peers withhold votes or the proposal is missing.
+        if due && snapshot.has_cert_voted_block {
+            return !std::mem::replace(&mut self.checked_after_vote, true);
+        }
+        due
     }
 
     pub(super) fn state_action_timing(self, now_ms: u64) -> ConsensusStateActionRequest {
@@ -87,7 +97,7 @@ fn dag_deferral_ends_after_the_last_cert_poll_or_a_cursor_change() {
     });
     let mut timing = ConsensusTimingOrigins::new(100);
     timing.observe(128, 1, 100);
-    let due = |elapsed: u64, cursor: &crate::pbft_manager::PbftManagerRuntimeSnapshot| {
+    let mut due = |elapsed: u64, cursor: &crate::pbft_manager::PbftManagerRuntimeSnapshot| {
         timing.cert_poll_due(100 + elapsed, cursor, (5560, 100))
     };
     assert!(!due(5125, &snapshot));
@@ -98,13 +108,25 @@ fn dag_deferral_ends_after_the_last_cert_poll_or_a_cursor_change() {
         assert!(due(elapsed, &snapshot));
     }
     assert!(!due(5461, &snapshot));
-    assert!(!timing.cert_poll_due(5225, &snapshot, (90, 100)));
     snapshot.has_cert_voted_block = true;
+    assert!(!due(5461, &snapshot));
+    assert!(due(5225, &snapshot));
     assert!(!due(5225, &snapshot));
+    assert!(!due(5325, &snapshot));
     snapshot.has_cert_voted_block = false;
     snapshot.round = 2;
     assert!(!due(5225, &snapshot));
     snapshot.round = 1;
     snapshot.period += 1;
     assert!(!due(5225, &snapshot));
+    assert!(!timing.cert_poll_due(5225, &snapshot, (90, 100)));
+    snapshot.has_cert_voted_block = true;
+    timing.observe(129, 1, 6000);
+    assert!(!timing.cert_poll_due(9000, &snapshot, (90, 100)));
+    assert!(timing.cert_poll_due(9000, &snapshot, (5560, 100)));
+    timing.observe(129, 1, 9100);
+    assert!(!timing.cert_poll_due(9200, &snapshot, (5560, 100)));
+    snapshot.round = 2;
+    timing.observe(129, 2, 10000);
+    assert!(timing.cert_poll_due(13000, &snapshot, (5560, 100)));
 }
