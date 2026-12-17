@@ -89,6 +89,56 @@ impl TransactionQueue {
             .collect()
     }
 
+    /// Share the periodic gossip budget across senders before peer filtering.
+    /// A continuously refilled address prefix must not hide later senders.
+    pub(crate) fn gossip_groups(
+        &mut self,
+        limit: usize,
+        second_lane: bool,
+    ) -> Vec<Vec<&TransactionQueueEntry>> {
+        use std::ops::Bound::{Excluded, Unbounded};
+
+        // Each transport lane prepares its own best-effort snapshot.
+        // A shared cursor could permanently partition senders between lanes.
+        let cursor = &mut self.last_gossip_sender[usize::from(second_lane)];
+        let start = cursor.take().map_or(Unbounded, Excluded);
+        let accounts = &self.account_nonce_transactions;
+        let mut pending = VecDeque::new();
+        let mut groups = Vec::new();
+        let mut remaining = limit;
+        for (sender, transactions) in accounts
+            .range((start, Unbounded))
+            .chain(accounts.iter())
+            .take(accounts.len().min(limit))
+        {
+            let mut entries = transactions
+                .values()
+                .filter_map(|hash| self.entries.get(hash).map(|stored| &stored.entry));
+            let Some(entry) = entries.next() else {
+                continue;
+            };
+            if transactions.len() > 1 {
+                pending.push_back((groups.len(), entries));
+            }
+            groups.push(vec![entry]);
+            remaining -= 1;
+            if accounts.len() > limit {
+                *cursor = Some(*sender);
+            }
+        }
+        while remaining != 0 {
+            let Some((index, mut entries)) = pending.pop_front() else {
+                break;
+            };
+            if let Some(entry) = entries.next() {
+                groups[index].push(entry);
+                remaining -= 1;
+                pending.push_back((index, entries));
+            }
+        }
+        groups
+    }
+
     /// Returns proposer transactions grouped per sender and ordered by nonce within each sender.
     pub fn all_transaction_groups(&self) -> Vec<Vec<TransactionQueueEntry>> {
         self.transaction_groups()

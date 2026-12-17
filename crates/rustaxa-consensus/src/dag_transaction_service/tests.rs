@@ -472,6 +472,44 @@ fn transaction_gossip_snapshot_stops_in_nonce_order_at_both_limits() -> Result<(
         }
         assert_eq!(id as usize, count);
     }
-    assert_eq!(root.lock_transaction()?.queue.size(), 5_501);
+    let periodic = root.periodic_gossip(false)?;
+    assert_eq!(periodic.len(), 56);
+    assert_eq!(
+        periodic
+            .iter()
+            .map(|group| group.transactions.len())
+            .sum::<usize>(),
+        5500
+    );
+    for (index, group) in periodic.iter().enumerate() {
+        assert_eq!(group.sender.as_bytes(), &[(index + 1) as u8; 20]);
+        for (nonce, entry) in group.transactions.iter().enumerate() {
+            let id = (index * 100 + nonce) as u64;
+            assert_eq!(entry.hash, H256::from_low_u64_be(id + 1));
+            assert_eq!(entry.transaction_rlp, id.to_be_bytes());
+        }
+    }
+    let mut state = root.lock_transaction()?;
+    let queue = &mut state.queue;
+    assert!(queue.gossip_groups(0, false).is_empty());
+    for index in 0..57 {
+        for lane in [false, true] {
+            let groups = queue.gossip_groups(1, lane);
+            assert_eq!(groups.len(), 1);
+            assert_eq!(
+                groups[0][0].sender.as_bytes(),
+                &[(index % 56 + 1) as u8; 20]
+            );
+        }
+    }
+    for lane in [false, true] {
+        let groups = queue.gossip_groups(112, lane);
+        assert_eq!(groups.len(), 56);
+        assert_eq!(groups.iter().map(Vec::len).sum::<usize>(), 112);
+        assert_eq!(groups[0].len(), 3);
+        assert_eq!(groups.iter().filter(|g| g.len() == 1).count(), 1);
+        assert_eq!(groups.iter().filter(|g| g.len() == 2).count(), 54);
+    }
+    assert_eq!(queue.size(), 5_501);
     Ok(())
 }

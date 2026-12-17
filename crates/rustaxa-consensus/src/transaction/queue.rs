@@ -181,6 +181,7 @@ impl KnownTransactionCache {
 pub struct TransactionQueue {
     entries: HashMap<H256, StoredTransaction>,
     known_transactions: KnownTransactionCache,
+    last_gossip_sender: [Option<H160>; 2],
     account_nonce_transactions: BTreeMap<H160, BTreeMap<U256, H256>>,
     queue_transactions_gas_prices: BTreeMap<Reverse<U256>, u64>,
     non_proposable_transactions: BTreeMap<H256, u64>,
@@ -201,6 +202,7 @@ impl TransactionQueue {
                 max_size.saturating_mul(2),
                 max_size / 5,
             ),
+            last_gossip_sender: [None; 2],
             account_nonce_transactions: BTreeMap::new(),
             queue_transactions_gas_prices: BTreeMap::new(),
             non_proposable_transactions: BTreeMap::new(),

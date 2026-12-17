@@ -407,9 +407,9 @@ impl ConsensusNetworkApi {
         request: NetworkEgressPrepareRequest,
     ) -> Result<NetworkEgressPreparation> {
         let transaction_accounts: Vec<TransactionGossipAccount> = match request.family {
-            NETWORK_EGRESS_FAMILY_TRANSACTION_GOSSIP if request.payload_bytes.is_empty() => {
-                self.dag_transaction.transaction_gossip_snapshot(5500)?
-            }
+            NETWORK_EGRESS_FAMILY_TRANSACTION_GOSSIP if request.payload_bytes.is_empty() => self
+                .dag_transaction
+                .periodic_gossip(request.transport_lane == 6)?,
             _ => Vec::new(),
         };
         let dag_transactions: Vec<TransactionGossipEntry> = match request.family {

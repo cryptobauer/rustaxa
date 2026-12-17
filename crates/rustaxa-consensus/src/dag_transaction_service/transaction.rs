@@ -245,7 +245,29 @@ impl DagTransactionService {
         })
     }
 
-    /// Returns a bounded canonical periodic-gossip snapshot.
+    pub(crate) fn periodic_gossip(
+        &self,
+        second_lane: bool,
+    ) -> Result<Vec<TransactionGossipAccount>> {
+        let mut transaction = self.transaction.lock()?;
+        Ok(transaction
+            .queue
+            .gossip_groups(5_500, second_lane)
+            .into_iter()
+            .map(|group| TransactionGossipAccount {
+                sender: group[0].sender,
+                transactions: group
+                    .into_iter()
+                    .map(|entry| TransactionGossipEntry {
+                        hash: entry.hash,
+                        transaction_rlp: entry.rlp.clone(),
+                    })
+                    .collect(),
+            })
+            .collect())
+    }
+
+    /// Returns a bounded address-ordered gossip snapshot.
     ///
     /// Accounts follow address order and transactions follow nonce order
     /// within each account. The global limit is 5,500 transactions.
