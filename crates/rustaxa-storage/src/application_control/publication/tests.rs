@@ -123,7 +123,43 @@ fn changed_primary_predecessor_refuses_without_writes() {
         .unwrap();
     storage.commit_write_batch_with_sync(changed, true).unwrap();
     let before = all_rows(&storage);
-    assert!(plan.batch(&storage).is_err());
+    assert_eq!(
+        plan.validate_predecessors(&storage)
+            .unwrap_err()
+            .to_string(),
+        "CERTIFIED_PRIMARY_PREDECESSOR_CHANGED"
+    );
+    assert_eq!(
+        plan.batch(&storage).err().unwrap().to_string(),
+        "CERTIFIED_PRIMARY_PREDECESSOR_CHANGED"
+    );
+    assert_eq!(all_rows(&storage), before);
+}
+
+#[test]
+fn later_primary_predecessor_is_checked_without_writes() {
+    let storage = store();
+    let mut batch = storage.create_write_batch();
+    storage
+        .batch_put_raw(&mut batch, Column::Status, b"a", b"first")
+        .unwrap();
+    storage
+        .batch_put_raw(&mut batch, Column::Status, b"b", b"second")
+        .unwrap();
+    let plan = storage.prepare_certified_primary(&batch).unwrap();
+    assert!(plan.validate_predecessors(&storage).is_ok());
+    let mut changed = storage.create_write_batch();
+    storage
+        .batch_put_raw(&mut changed, Column::Status, b"b", b"other")
+        .unwrap();
+    storage.commit_write_batch_with_sync(changed, true).unwrap();
+    let before = all_rows(&storage);
+    assert_eq!(
+        plan.validate_predecessors(&storage)
+            .unwrap_err()
+            .to_string(),
+        "CERTIFIED_PRIMARY_PREDECESSOR_CHANGED"
+    );
     assert_eq!(all_rows(&storage), before);
 }
 #[test]

@@ -74,7 +74,7 @@ impl ApplicationConcreteState {
         );
         let encoded = intent.encode();
         CertifiedPublicationIntent::decode(&encoded)?;
-        drop(intent.primary.batch(&self.owner.storage)?);
+        intent.primary.validate_predecessors(&self.owner.storage)?;
         ensure!(
             self.owner
                 .storage

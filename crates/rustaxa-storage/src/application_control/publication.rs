@@ -139,6 +139,17 @@ impl CertifiedPrimaryPlan {
         }
         Ok(batch)
     }
+
+    pub(crate) fn validate_predecessors(&self, storage: &Storage) -> Result<()> {
+        for row in &self.rows {
+            let prior = crate::db::DbReader::get(storage, row.column, &row.key)?;
+            ensure!(
+                prior.as_ref().map(|p| p.as_ref()) == row.prior.as_deref(),
+                "CERTIFIED_PRIMARY_PREDECESSOR_CHANGED"
+            );
+        }
+        Ok(())
+    }
 }
 
 impl Storage {
