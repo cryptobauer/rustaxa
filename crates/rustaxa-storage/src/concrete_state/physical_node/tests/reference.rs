@@ -137,3 +137,55 @@ fn compact_leaf_reconstructs_each_prefix_width() {
         Err(corrupt("physical trie key has invalid nibbles"))
     );
 }
+
+#[test]
+fn projected_hash_branch_rechecks_the_selected_child_and_current_siblings() {
+    let (mut store, paths) = branch_with_eight_accounts();
+    let mut compact = [0; 32];
+    compact[0] = 0x30;
+    let mut leaf = RlpStream::new_list(1);
+    leaf.append(&compact.as_slice());
+    let hash = keccak256(
+        &TrieSchema::Account
+            .canonical_leaf(&compact, &store.inner.values[&paths[0]])
+            .unwrap(),
+    );
+    let mut physical = RlpStream::new_list(16);
+    let mut canonical = RlpStream::new_list(17);
+    for stream in [&mut physical, &mut canonical] {
+        stream.append(&hash.as_slice()).append(&[4; 32].as_slice());
+        for _ in 2..16 {
+            stream.append_empty_data();
+        }
+    }
+    canonical.append_empty_data();
+    let root = keccak256(&canonical.out());
+    store.inner.identity.state_root = root;
+    store.inner.nodes =
+        BTreeMap::from([(root, physical.out().to_vec()), (hash, leaf.out().to_vec())]);
+    let cache = ProjectionBranches::default();
+    let check = |s: &CountedStore, path| {
+        let plain = verify_path(s, root, path, "2", "3", |p| p, TrieSchema::Account);
+        let projected = cache.verify(s, path);
+        assert_eq!(plain, projected);
+        projected
+    };
+    for _ in 0..2 {
+        assert_eq!(
+            check(&store, paths[0]).unwrap(),
+            PathProof::Member(store.inner.values[&paths[0]].clone())
+        );
+        assert_eq!(check(&store, paths[2]).unwrap(), PathProof::NonMember);
+    }
+    assert!(cache.hits() > 0);
+    let row = store.inner.nodes.remove(&hash).unwrap();
+    assert!(matches!(
+        check(&store, paths[0]),
+        Err(ConcreteReadError::HistoryUnavailable(_))
+    ));
+    store.inner.nodes.insert(hash, row);
+    let branch = store.inner.nodes.get_mut(&root).unwrap();
+    let sibling = branch.iter_mut().rfind(|b| **b == 4).unwrap();
+    *sibling ^= 1;
+    assert!(check(&store, paths[0]).is_err());
+}

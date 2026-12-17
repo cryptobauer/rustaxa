@@ -277,26 +277,10 @@ impl ProjectionBranches {
         if nodes.len() >= MAX_BRANCHES || raw.capacity() > MAX_RAW_BYTES {
             return;
         }
-        let rlp = Rlp::new(&raw);
-        if !rlp.is_list() || rlp.item_count() != Ok(16) {
+        let Some(branch) = super::witness_rlp::HashBranch::parse(&Rlp::new(&raw)) else {
             return;
-        }
-        let mut children = [None; 16];
-        for (child, slot) in rlp.iter().zip(&mut children) {
-            // Embedded children have physical version dependencies.
-            if !child.is_data() {
-                return;
-            }
-            let Ok(reference) = child.data() else {
-                return;
-            };
-            if !reference.is_empty() {
-                let Ok(hash) = reference.try_into() else {
-                    return;
-                };
-                *slot = Some(hash);
-            }
-        }
+        };
+        let children = branch.children.map(|hash| hash.copied());
         if nodes.try_reserve(1).is_err() {
             return;
         }

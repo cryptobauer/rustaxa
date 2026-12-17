@@ -31,6 +31,29 @@ impl<S: PhysicalTrieStore, F: Fn([u8; 32]) -> [u8; 32] + Copy> Context<'_, S, F>
             return Err(corrupt("physical branch extends past a complete key"));
         }
         let selected = follows_target.then(|| self.target[prefix.len()]);
+        // An account cache needs each unopened sibling reference. Without
+        // it, all 16 exact references share the same child depth check.
+        if self.account_cache.is_none()
+            && let Some(branch) = witness_rlp::HashBranch::parse(rlp)
+        {
+            let mut path = [0; 64];
+            path[..prefix.len()].copy_from_slice(prefix);
+            let child_prefix = &mut path[..prefix.len() + 1];
+            Self::check_depth(child_prefix, depth + 1)?;
+            let proof = if let Some(nibble) = selected {
+                child_prefix[prefix.len()] = nibble;
+                match branch.children[usize::from(nibble)] {
+                    Some(hash) => self.verify_child(*hash, child_prefix, depth + 2)?,
+                    None => Some(PathProof::NonMember),
+                }
+            } else {
+                None
+            };
+            return Ok(VerifiedNode {
+                canonical: branch.canonical()?.into(),
+                proof,
+            });
+        }
         let cached = self.account_cache.map(|cache| {
             let mut position = BranchPosition {
                 prefix: [0; 64],

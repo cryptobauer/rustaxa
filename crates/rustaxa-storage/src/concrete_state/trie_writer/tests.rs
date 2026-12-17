@@ -424,3 +424,38 @@ fn collapse_resolves_the_persisted_sibling_at_its_own_prefix() {
         assert!(expected.nodes.contains(&(hash, row)));
     }
 }
+
+#[test]
+fn authenticate_branch_references_in_all_positions() {
+    for count in 0..=16u8 {
+        let mut physical = RlpStream::new_list(16);
+        let mut canonical = RlpStream::new_list(17);
+        for i in 0..16u8 {
+            if i < count {
+                physical.append(&[i; 32].as_slice());
+                canonical.append(&[i; 32].as_slice());
+            } else {
+                physical.append_empty_data();
+                canonical.append_empty_data();
+            }
+        }
+        canonical.append_empty_data();
+        let store = MemoryStore::default();
+        let root = keccak256(&canonical.out());
+        let row = physical.out().to_vec();
+        store.nodes.borrow_mut().insert(root, row.clone());
+        for schema in [TrieSchema::Account, TrieSchema::Storage] {
+            let node = resolve_hash(&store, "nodes", schema, root, &[]).unwrap();
+            let mut writes = Vec::new();
+            assert_eq!(
+                encode_node(None, schema, &node, true, &mut writes)
+                    .unwrap()
+                    .hash(),
+                Some(root)
+            );
+            assert_eq!(writes, vec![(root, row.clone())]);
+        }
+        store.nodes.borrow_mut().insert([42; 32], row);
+        assert!(resolve_hash(&store, "nodes", TrieSchema::Account, [42; 32], &[]).is_err());
+    }
+}

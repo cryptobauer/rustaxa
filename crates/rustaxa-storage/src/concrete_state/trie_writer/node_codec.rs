@@ -79,6 +79,15 @@ fn decode_node<S: TrieWriteStore>(
     }
     match rlp.item_count().map_err(corrupt)? {
         16 => {
+            if let Some(branch) = super::super::witness_rlp::HashBranch::parse(&rlp) {
+                let children = branch
+                    .children
+                    .map(|hash| hash.map_or(Node::Empty, |h| Node::Hash(*h)));
+                return Ok(Decoded {
+                    node: Node::Branch(Box::new(children)),
+                    canonical: branch.canonical()?.into(),
+                });
+            }
             let mut children = empty_children();
             let mut canonical = RlpStream::new_list(17);
             let mut child_prefix = Vec::with_capacity(prefix.len() + 1);

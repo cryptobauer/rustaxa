@@ -82,3 +82,63 @@ pub(crate) fn list(parts: &[Part<'_>]) -> Result<Vec<u8>, ConcreteReadError> {
     debug_assert_eq!(out.len(), length);
     Ok(out)
 }
+
+/// A physical branch whose fields need no conversion to canonical references.
+/// Embedded nodes must use the full path and version checks.
+pub(super) struct HashBranch<'a> {
+    payload: &'a [u8],
+    pub(super) children: [Option<&'a [u8; 32]>; 16],
+}
+
+impl<'a> HashBranch<'a> {
+    pub(super) fn parse(node: &rlp::Rlp<'a>) -> Option<Self> {
+        if !node.is_list() {
+            return None;
+        }
+        let info = node.payload_info().ok()?;
+        if info.total() != node.as_raw().len() {
+            return None;
+        }
+        let payload = node.as_raw().get(info.header_len..)?;
+        let mut rest = payload;
+        let mut children = [None; 16];
+        for child in &mut children {
+            match rest {
+                [0x80, tail @ ..] => rest = tail,
+                [0xa0, tail @ ..] => {
+                    let (hash, tail) = tail.split_first_chunk::<32>()?;
+                    *child = Some(hash);
+                    rest = tail;
+                }
+                _ => return None,
+            }
+        }
+        if !rest.is_empty() {
+            return None;
+        }
+        Some(Self { payload, children })
+    }
+    pub(super) fn canonical(&self) -> Result<Vec<u8>, ConcreteReadError> {
+        list(&[Part::Raw(self.payload), Part::Data(&[])])
+    }
+}
+
+#[test]
+fn hash_branch_requires_exact_fields_and_arity() {
+    let parse = |b: &[u8]| HashBranch::parse(&rlp::Rlp::new(b)).is_some();
+    let mut valid = vec![0xd0];
+    valid.extend([0x80; 16]);
+    assert!(parse(&valid));
+    for b in [0, 0x81, 0xa0, 0xc0] {
+        let mut bad = valid.clone();
+        bad[16] = b;
+        assert!(!parse(&bad));
+    }
+    valid.push(0x80);
+    assert!(!parse(&valid));
+    valid[0] = 0xd1;
+    assert!(!parse(&valid));
+    valid.truncate(16);
+    valid[0] = 0xcf;
+    assert!(!parse(&valid));
+}
