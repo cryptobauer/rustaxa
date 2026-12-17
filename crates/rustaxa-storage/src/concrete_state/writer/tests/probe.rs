@@ -380,3 +380,68 @@ fn prepared_tombstone_overrides_a_warm_durable_account() {
         probe.get(&prefix).unwrap()
     );
 }
+
+#[test]
+fn proof_borrows_current_nodes_in_phase_order() {
+    let source = TestDb::new();
+    let (_, identity, _) = seed_two_periods(&source, [7; 20]);
+    let writer = ConcreteStateWriter::open(&source.path, identity).unwrap();
+    let hash = identity.state_root;
+    let key = RowKey {
+        column: "2",
+        key: hash.to_vec().into(),
+    };
+    let mut prepared = writer
+        .prepare(
+            identity.period.checked_next().unwrap(),
+            ConcreteStateMutationBatch::default(),
+        )
+        .unwrap();
+    prepared.rows.insert(key.clone(), vec![3, 4]);
+    let rows = BTreeMap::from([(key, vec![1, 2])]);
+    let store = PreparedTrieStore {
+        durable_accounts: None,
+        writer: &writer,
+        prepared: None,
+        phase_rows: Some(&rows),
+        identity,
+        node_column: "2",
+        value_column: "3",
+        address: None,
+    };
+    assert!(matches!(
+        store.node_bytes("2", &hash),
+        Ok(Some(std::borrow::Cow::Borrowed([1, 2])))
+    ));
+    assert!(store.node_bytes("4", &hash).is_err());
+    assert!(
+        ProjectionBranches::default()
+            .verify(&store, [0; 32])
+            .is_err()
+    );
+    let both = PreparedTrieStore {
+        prepared: Some(&prepared),
+        identity: prepared.next_identity(),
+        ..store
+    };
+    assert!(matches!(
+        both.node_bytes("2", &hash),
+        Ok(Some(std::borrow::Cow::Borrowed([1, 2])))
+    ));
+    let earlier = PreparedTrieStore {
+        phase_rows: None,
+        ..both
+    };
+    assert!(matches!(
+        earlier.node_bytes("2", &hash),
+        Ok(Some(std::borrow::Cow::Borrowed([3, 4])))
+    ));
+    let prior = PreparedTrieStore {
+        phase_rows: None,
+        ..store
+    };
+    assert!(matches!(
+        prior.node_bytes("2", &hash),
+        Ok(Some(std::borrow::Cow::Owned(_)))
+    ));
+}

@@ -420,8 +420,12 @@ impl TrieWriteStore for Projected<'_> {
     fn projection(&self) -> Option<&ProjectionBranches> {
         Some(self.1)
     }
-    fn node(&self, column: &str, hash: [u8; 32]) -> Result<Option<Vec<u8>>, ConcreteReadError> {
-        self.0.node(column, hash)
+    fn node<'a>(
+        &'a self,
+        column: &str,
+        hash: &'a [u8; 32],
+    ) -> Result<Option<std::borrow::Cow<'a, [u8]>>, ConcreteReadError> {
+        self.0.node_bytes(column, hash)
     }
     fn value(&self, key: [u8; 32]) -> Result<Option<Vec<u8>>, ConcreteReadError> {
         Ok(self.0.inner.values.get(&key).cloned())

@@ -14,8 +14,17 @@ impl TrieWriteStore for MemoryStore {
     fn projection(&self) -> Option<&ProjectionBranches> {
         self.projection.as_ref()
     }
-    fn node(&self, _column: &str, hash: [u8; 32]) -> Result<Option<Vec<u8>>, ConcreteReadError> {
-        Ok(self.nodes.borrow().get(&hash).cloned())
+    fn node<'a>(
+        &'a self,
+        _column: &str,
+        hash: &'a [u8; 32],
+    ) -> Result<Option<std::borrow::Cow<'a, [u8]>>, ConcreteReadError> {
+        Ok(self
+            .nodes
+            .borrow()
+            .get(hash)
+            .cloned()
+            .map(std::borrow::Cow::Owned))
     }
 
     fn value(&self, key: [u8; 32]) -> Result<Option<Vec<u8>>, ConcreteReadError> {

@@ -338,14 +338,18 @@ impl TrieWriteStore for PreparedTrieStore<'_> {
         self.writer.phase_branches.as_ref()
     }
 
-    fn node(&self, column: &str, hash: [u8; 32]) -> Result<Option<Vec<u8>>, ConcreteReadError> {
+    fn node<'a>(
+        &'a self,
+        column: &str,
+        hash: &'a [u8; 32],
+    ) -> Result<Option<std::borrow::Cow<'a, [u8]>>, ConcreteReadError> {
         if column != self.node_column {
             return Err(corrupt("trie requested an unexpected node column"));
         }
         if (self.phase_rows.is_some() || self.prepared.is_some())
-            && let Some(node) = self.prepared_row(self.node_column, &hash)
+            && let Some(node) = self.prepared_row(self.node_column, hash)
         {
-            return Ok(Some(node.to_vec()));
+            return Ok(Some(std::borrow::Cow::Borrowed(node)));
         }
         let handle = self
             .writer
@@ -355,6 +359,7 @@ impl TrieWriteStore for PreparedTrieStore<'_> {
         self.writer
             .db
             .get_cf(&handle, hash)
+            .map(|row| row.map(std::borrow::Cow::Owned))
             .map_err(|e| diagnostic_io(e, "node_get_prior_prepared", column, "trie_node"))
     }
 
@@ -373,6 +378,14 @@ impl PhysicalTrieStore for PreparedTrieStore<'_> {
     }
 
     fn node(&self, column: &str, hash: [u8; 32]) -> Result<Option<Vec<u8>>, ConcreteReadError> {
+        self.node_bytes(column, &hash)
+            .map(|v| v.map(std::borrow::Cow::into_owned))
+    }
+    fn node_bytes<'a>(
+        &'a self,
+        column: &str,
+        hash: &'a [u8; 32],
+    ) -> Result<Option<std::borrow::Cow<'a, [u8]>>, ConcreteReadError> {
         <Self as TrieWriteStore>::node(self, column, hash)
     }
 

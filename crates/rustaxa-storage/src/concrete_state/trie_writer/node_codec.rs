@@ -36,7 +36,7 @@ pub(super) fn resolve_hash<S: TrieWriteStore>(
     prefix: &[u8],
 ) -> Result<Node, ConcreteReadError> {
     let raw = store
-        .node(node_column, hash)?
+        .node(node_column, &hash)?
         .ok_or_else(|| corrupt("missing content-addressed trie node"))?;
     if !exact_rlp(&raw)?.is_list() {
         return Err(corrupt("content-addressed trie node row must be a list"));

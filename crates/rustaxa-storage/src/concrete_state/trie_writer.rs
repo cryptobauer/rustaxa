@@ -21,7 +21,11 @@ pub(crate) trait TrieWriteStore {
     fn projection(&self) -> Option<&ProjectionBranches> {
         None
     }
-    fn node(&self, column: &str, hash: [u8; 32]) -> Result<Option<Vec<u8>>, ConcreteReadError>;
+    fn node<'a>(
+        &'a self,
+        column: &str,
+        hash: &'a [u8; 32],
+    ) -> Result<Option<std::borrow::Cow<'a, [u8]>>, ConcreteReadError>;
     fn value(&self, key: [u8; 32]) -> Result<Option<Vec<u8>>, ConcreteReadError>;
 }
 

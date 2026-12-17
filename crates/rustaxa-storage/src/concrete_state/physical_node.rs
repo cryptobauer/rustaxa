@@ -88,6 +88,13 @@ pub(crate) struct SelectedVersion {
 pub(crate) trait PhysicalTrieStore {
     fn identity(&self) -> ConcreteStateIdentity;
     fn node(&self, column: &str, hash: [u8; 32]) -> Result<Option<Vec<u8>>, ConcreteReadError>;
+    fn node_bytes<'a>(
+        &'a self,
+        column: &str,
+        hash: &'a [u8; 32],
+    ) -> Result<Option<Cow<'a, [u8]>>, ConcreteReadError> {
+        self.node(column, *hash).map(|row| row.map(Cow::Owned))
+    }
     fn value(
         &self,
         column: &str,
@@ -269,12 +276,17 @@ impl ProjectionBranches {
         Some(branch.children[usize::from(target[prefix.len()])])
     }
 
-    fn remember(&self, hash: [u8; 32], raw: Vec<u8>, prefix: &[u8], depth: usize) {
+    fn remember(&self, hash: [u8; 32], raw: Cow<'_, [u8]>, prefix: &[u8], depth: usize) {
         const MAX_BRANCHES: usize = 128;
         const MAX_RAW_BYTES: usize = 1024;
 
         let mut nodes = self.nodes.borrow_mut();
-        if nodes.len() >= MAX_BRANCHES || raw.capacity() > MAX_RAW_BYTES {
+        if nodes.len() >= MAX_BRANCHES
+            || match &raw {
+                Cow::Owned(v) => v.capacity(),
+                Cow::Borrowed(b) => b.len(),
+            } > MAX_RAW_BYTES
+        {
             return;
         }
         let Some(branch) = super::witness_rlp::HashBranch::parse(&Rlp::new(&raw)) else {
@@ -293,7 +305,7 @@ impl ProjectionBranches {
         nodes.insert(
             hash,
             ProjectionBranch {
-                raw,
+                raw: raw.into_owned(),
                 position,
                 children,
             },
@@ -358,7 +370,7 @@ impl<S: PhysicalTrieStore, F: Fn([u8; 32]) -> [u8; 32] + Copy> Context<'_, S, F>
     ) -> Result<Option<PathProof>, ConcreteReadError> {
         let raw = self
             .store
-            .node(self.node_column, hash)?
+            .node_bytes(self.node_column, &hash)?
             .ok_or_else(|| ConcreteReadError::HistoryUnavailable(self.store.identity()))?;
         if let Some(cache) = self.projection_branches
             && let Some(child) = cache.selected(hash, &raw, prefix, depth, &self.target)
