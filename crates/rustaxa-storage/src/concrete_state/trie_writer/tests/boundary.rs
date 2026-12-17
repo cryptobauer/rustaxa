@@ -32,3 +32,42 @@ fn branch_rejects_a_complete_key_prefix_before_child_resolution() {
         Err(ConcreteReadError::Corrupt(reason)) if reason == "physical branch extends past a complete key"
     ));
 }
+
+#[test]
+fn mutation_rejects_a_branch_below_a_complete_key_extension() {
+    let store = MemoryStore::default();
+    let mut compact_buffer = [0; 33];
+    let compact = encode_compact(&[0; 64], false, &mut compact_buffer);
+    let mut physical_branch = RlpStream::new_list(16);
+    for _ in 0..16 {
+        physical_branch.append_empty_data();
+    }
+    let mut canonical_branch = RlpStream::new_list(17);
+    for _ in 0..17 {
+        canonical_branch.append_empty_data();
+    }
+    let mut physical_root = RlpStream::new_list(2);
+    physical_root
+        .append(&compact.as_ref())
+        .append_raw(&physical_branch.out(), 1);
+    let mut canonical_root = RlpStream::new_list(2);
+    canonical_root
+        .append(&compact.as_ref())
+        .append_raw(&canonical_branch.out(), 1);
+    let root = keccak256(&canonical_root.out());
+    store
+        .nodes
+        .borrow_mut()
+        .insert(root, physical_root.out().to_vec());
+
+    let mut trie = IncrementalTrie::new(&store, "nodes", TrieSchema::Storage, root);
+    assert!(matches!(
+        trie.put([0; 32], vec![1]),
+        Err(ConcreteReadError::Corrupt(reason)) if reason == "physical branch extends past a complete key"
+    ));
+    let mut trie = IncrementalTrie::new(&store, "nodes", TrieSchema::Storage, root);
+    assert!(matches!(
+        trie.delete([0; 32]),
+        Err(ConcreteReadError::Corrupt(reason)) if reason == "physical branch extends past a complete key"
+    ));
+}
