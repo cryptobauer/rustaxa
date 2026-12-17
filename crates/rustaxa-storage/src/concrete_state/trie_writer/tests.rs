@@ -90,7 +90,9 @@ fn check_account_leaf(store: MemoryStore) {
     store.nodes.borrow_mut().extend(commit.nodes);
     store.values.borrow_mut().insert(key, value.clone());
     let load = || resolve_hash(&store, "nodes", TrieSchema::Account, commit.root, &[]);
-    assert!(matches!(load(),Ok(Node::Leaf { value: loaded, .. }) if value == loaded));
+    assert!(
+        matches!(load(),Ok(Node::Leaf { value: loaded, .. }) if value.as_slice() == loaded.as_ref())
+    );
     store
         .values
         .borrow_mut()
@@ -175,8 +177,8 @@ fn short_nodes_match_stream_fields_and_hash_boundaries() {
     for size in [1, 8, 9, 27, 28, 55, 56, 256] {
         let value = vec![0x81; size];
         let leaf = Node::Leaf {
-            part: Vec::new(),
-            value: value.clone(),
+            part: LeafPath::pack(&[]),
+            value: value.clone().into_boxed_slice(),
         };
         let commitment = rlp::encode(&value.as_slice());
         let mut stream = RlpStream::new_list(2);
@@ -247,8 +249,8 @@ fn branch_writes_hashed_child_before_root_at_inline_boundary() {
                 .append(&rlp::encode(&value.as_slice()).as_ref());
             physical.begin_list(2).append(&0x20u8).append(&value);
             *slot = Node::Leaf {
-                part: vec![],
-                value,
+                part: LeafPath::pack(&[]),
+                value: value.into_boxed_slice(),
             };
         }
         for _ in 2..16 {
@@ -298,8 +300,8 @@ fn projected_account_keeps_short_and_hashed_fields_across_path_changes() {
             expected
         );
         let leaf = Node::Leaf {
-            part,
-            value: value.clone(),
+            part: LeafPath::pack(&part),
+            value: value.clone().into_boxed_slice(),
         };
         for root in [false, true] {
             let encode = |cache| {
@@ -368,7 +370,9 @@ fn compact_paths_keep_both_flags_at_the_stack_limit() {
         for terminal in [false, true] {
             let mut buffer = [255; 33];
             let compact = encode_compact(&path, terminal, &mut buffer);
-            assert_eq!(decode_compact(&compact).unwrap(), (terminal, path.clone()));
+            let (flag, odd) = compact_flags(&compact).unwrap();
+            assert_eq!(flag, terminal);
+            assert_eq!(expand_compact(&compact, odd), path);
         }
     }
 }
@@ -466,5 +470,38 @@ fn authenticate_branch_references_in_all_positions() {
         }
         store.nodes.borrow_mut().insert([42; 32], row);
         assert!(resolve_hash(&store, "nodes", TrieSchema::Account, [42; 32], &[]).is_err());
+    }
+}
+
+#[test]
+fn packed_leaf_preserves_every_suffix_and_prepend_boundary() {
+    let key = bytes_to_nibbles(std::array::from_fn(|i| u8::try_from(i * 7).unwrap()));
+    for i in 0..=64 {
+        let suffix = &key[i..];
+        let path = LeafPath::pack(suffix);
+        assert_eq!(
+            path.compact(),
+            encode_compact(suffix, true, &mut [0; 33]).as_ref()
+        );
+        assert_eq!(path.expand(&mut [0; 64]), suffix);
+        assert_eq!(path.prepend(&key[..i]).unwrap().expand(&mut [0; 64]), key);
+    }
+}
+
+#[test]
+fn terminal_width_and_padding_fail_before_a_value_lookup() {
+    let store = MemoryStore::default();
+    for (compact, prefix, msg) in [
+        (vec![0x21], vec![], "invalid compact trie key padding"),
+        (vec![0x30; 33], vec![], "leaf path is not 32 bytes"),
+        (vec![0x20; 33], vec![0], "leaf path is not 32 bytes"),
+    ] {
+        let mut stream = RlpStream::new_list(1);
+        stream.append(&compact);
+        let row = stream.out().to_vec();
+        store.nodes.borrow_mut().insert([1; 32], row);
+        assert!(
+            matches!(resolve_hash(&store,"nodes",TrieSchema::Storage,[1;32],&prefix),Err(e) if e==corrupt(msg))
+        );
     }
 }

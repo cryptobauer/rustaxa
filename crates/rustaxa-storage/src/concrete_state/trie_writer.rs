@@ -46,7 +46,7 @@ pub(crate) struct TrieCommit {
 enum Node {
     Empty,
     Hash([u8; 32]),
-    Leaf { part: Vec<u8>, value: Vec<u8> },
+    Leaf { part: LeafPath, value: Box<[u8]> },
     Extension { part: Vec<u8>, child: Box<Node> },
     Branch(Box<[Node; 16]>),
 }
@@ -171,8 +171,8 @@ fn insert<S: TrieWriteStore>(
     let (prefix, remaining) = path.split_at(depth);
     match node {
         Node::Empty => Ok(Node::Leaf {
-            part: remaining.to_vec(),
-            value,
+            part: LeafPath::pack(remaining),
+            value: value.into_boxed_slice(),
         }),
         Node::Hash(hash) => {
             let resolved = resolve_hash(store, node_column, schema, hash, prefix)?;
@@ -182,34 +182,31 @@ fn insert<S: TrieWriteStore>(
             part,
             value: old_value,
         } => {
-            let common = common_prefix(remaining, &part);
-            if common == part.len() && common == remaining.len() {
-                return Ok(Node::Leaf { part, value });
+            let mut buffer = [0; 64];
+            let old = part.expand(&mut buffer);
+            let common = common_prefix(remaining, old);
+            if common == old.len() && common == remaining.len() {
+                return Ok(Node::Leaf {
+                    part,
+                    value: value.into_boxed_slice(),
+                });
             }
             let mut children = empty_children();
-            let old_pivot = part[common] as usize;
-            children[old_pivot] = if common + 1 == part.len() {
-                Node::Leaf {
-                    part: Vec::new(),
-                    value: old_value,
-                }
-            } else {
-                Node::Leaf {
-                    part: part[common + 1..].to_vec(),
-                    value: old_value,
-                }
+            children[usize::from(old[common])] = Node::Leaf {
+                part: LeafPath::pack(&old[common + 1..]),
+                value: old_value,
             };
             let new_pivot = remaining[common] as usize;
             children[new_pivot] = Node::Leaf {
-                part: remaining[common + 1..].to_vec(),
-                value,
+                part: LeafPath::pack(&remaining[common + 1..]),
+                value: value.into_boxed_slice(),
             };
             let branch = Node::Branch(Box::new(children));
             if common == 0 {
                 Ok(branch)
             } else {
                 Ok(Node::Extension {
-                    part: part[..common].to_vec(),
+                    part: remaining[..common].to_vec(),
                     child: Box::new(branch),
                 })
             }
@@ -243,8 +240,8 @@ fn insert<S: TrieWriteStore>(
             };
             let new_pivot = remaining[common] as usize;
             children[new_pivot] = Node::Leaf {
-                part: remaining[common + 1..].to_vec(),
-                value,
+                part: LeafPath::pack(&remaining[common + 1..]),
+                value: value.into_boxed_slice(),
             };
             let branch = Node::Branch(Box::new(children));
             if common == 0 {
@@ -291,7 +288,7 @@ fn delete<S: TrieWriteStore>(
             Ok((if changed { updated } else { Node::Hash(hash) }, changed))
         }
         Node::Leaf { part, value } => {
-            if part == remaining {
+            if part.expand(&mut [0; 64]) == remaining {
                 Ok((Node::Empty, true))
             } else {
                 Ok((Node::Leaf { part, value }, false))
@@ -319,7 +316,7 @@ fn delete<S: TrieWriteStore>(
                     value,
                 } => Ok((
                     Node::Leaf {
-                        part: [part, child_part].concat(),
+                        part: child_part.prepend(&part)?,
                         value,
                     },
                     true,
@@ -377,7 +374,7 @@ fn delete<S: TrieWriteStore>(
             }
             let result = match child {
                 Node::Leaf { part, value } => Node::Leaf {
-                    part: [vec![nibble], part].concat(),
+                    part: part.prepend(&[nibble])?,
                     value,
                 },
                 Node::Extension { part, child } => Node::Extension {
@@ -458,7 +455,55 @@ fn write_compact(part: &[u8], terminal: bool, compact: &mut [u8]) {
     }
 }
 
-fn decode_compact(compact: &[u8]) -> Result<(bool, Vec<u8>), ConcreteReadError> {
+// Only leaves have a checked 64-nibble total width. Extensions that
+// end at unopened hashes retain their variable-length representation.
+#[derive(Clone)]
+struct LeafPath {
+    bytes: [u8; 33],
+    len: u8,
+}
+
+impl LeafPath {
+    fn pack(part: &[u8]) -> Self {
+        let mut bytes = [0; 33];
+        write_compact(part, true, &mut bytes);
+        Self {
+            bytes,
+            len: u8::try_from(part.len() / 2 + 1).expect("fixed key width"),
+        }
+    }
+    fn compact(&self) -> &[u8] {
+        &self.bytes[..usize::from(self.len)]
+    }
+    fn expand<'a>(&self, buffer: &'a mut [u8; 64]) -> &'a [u8] {
+        let bytes = self.compact();
+        let odd = usize::from(bytes[0] & 0x10 != 0);
+        buffer[0] = bytes[0] & 15;
+        for (pair, b) in buffer[odd..]
+            .as_chunks_mut::<2>()
+            .0
+            .iter_mut()
+            .zip(&bytes[1..])
+        {
+            pair[0] = b >> 4;
+            pair[1] = b & 15;
+        }
+        &buffer[..odd + 2 * (bytes.len() - 1)]
+    }
+    fn prepend(&self, prefix: &[u8]) -> Result<Self, ConcreteReadError> {
+        let mut scratch = [0; 64];
+        let tail = self.expand(&mut scratch);
+        let mut joined = [0; 64];
+        let len = prefix.len() + tail.len();
+        if len > 64 {
+            return Err(corrupt("leaf path is not 32 bytes"));
+        }
+        joined[..prefix.len()].copy_from_slice(prefix);
+        joined[prefix.len()..len].copy_from_slice(tail);
+        Ok(Self::pack(&joined[..len]))
+    }
+}
+fn compact_flags(compact: &[u8]) -> Result<(bool, bool), ConcreteReadError> {
     if compact.is_empty() || compact[0] & 0xc0 != 0 {
         return Err(corrupt("invalid compact trie key flags"));
     }
@@ -467,6 +512,10 @@ fn decode_compact(compact: &[u8]) -> Result<(bool, Vec<u8>), ConcreteReadError> 
     if !odd && compact[0] & 0x0f != 0 {
         return Err(corrupt("invalid compact trie key padding"));
     }
+    Ok((terminal, odd))
+}
+
+fn expand_compact(compact: &[u8], odd: bool) -> Vec<u8> {
     let mut part = Vec::with_capacity(compact.len() * 2);
     if odd {
         part.push(compact[0] & 0x0f);
@@ -475,7 +524,7 @@ fn decode_compact(compact: &[u8]) -> Result<(bool, Vec<u8>), ConcreteReadError> 
         part.push(byte >> 4);
         part.push(byte & 0x0f);
     }
-    Ok((terminal, part))
+    part
 }
 
 #[cfg(test)]

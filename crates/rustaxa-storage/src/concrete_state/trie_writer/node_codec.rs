@@ -120,14 +120,20 @@ fn decode_node<S: TrieWriteStore>(
         }
         1 | 2 => {
             let compact = rlp.at(0).map_err(corrupt)?.data().map_err(corrupt)?;
-            let (terminal, part) = decode_compact(compact)?;
+            let (terminal, odd) = compact_flags(compact)?;
             if terminal {
-                if prefix.len().checked_add(part.len()) != Some(64) {
+                let width = (compact.len() - 1) * 2 + usize::from(odd);
+                if prefix.len().checked_add(width) != Some(64) {
                     return Err(corrupt("leaf path is not 32 bytes"));
                 }
+                let mut part = LeafPath {
+                    bytes: [0; 33],
+                    len: u8::try_from(compact.len()).expect("checked leaf width"),
+                };
+                part.bytes[..compact.len()].copy_from_slice(compact);
                 let mut full = [0; 64];
                 full[..prefix.len()].copy_from_slice(prefix);
-                full[prefix.len()..].copy_from_slice(&part);
+                full[prefix.len()..].copy_from_slice(part.expand(&mut [0; 64]));
                 let key = nibbles_to_bytes(&full)?;
                 let value = store
                     .value(key)?
@@ -164,10 +170,14 @@ fn decode_node<S: TrieWriteStore>(
                     schema.canonical_leaf(compact, &value)?.into()
                 };
                 Ok(Decoded {
-                    node: Node::Leaf { part, value },
+                    node: Node::Leaf {
+                        part,
+                        value: value.into_boxed_slice(),
+                    },
                     canonical,
                 })
             } else {
+                let part = expand_compact(compact, odd);
                 if rlp.item_count().map_err(corrupt)? != 2 || part.is_empty() {
                     return Err(corrupt("invalid physical extension"));
                 }
@@ -224,22 +234,21 @@ pub(super) fn encode_node(
         Node::Empty => Ok(Encoded::Empty),
         Node::Hash(hash) => Ok(Encoded::Reference(*hash)),
         Node::Leaf { part, value } => {
-            let mut buffer = [0; 33];
-            let compact = encode_compact(part, true, &mut buffer);
+            let compact = part.compact();
             let (canonical, hash) = if let (TrieSchema::Account, Some(cache)) = (schema, projection)
             {
-                let (inline, digest) = cache.account_leaf(&compact, value)?;
+                let (inline, digest) = cache.account_leaf(compact, value)?;
                 let hash = (is_root || inline.is_none()).then_some(digest);
                 (inline.unwrap_or_default(), hash)
             } else {
-                let canonical = schema.canonical_leaf(&compact, value)?;
+                let canonical = schema.canonical_leaf(compact, value)?;
                 let hash = (is_root || canonical.len() >= 32).then(|| keccak256(&canonical));
                 (canonical, hash)
             };
             let physical = match &hash {
-                Some(hash) => list(&[Data(&compact), Data(hash)])?,
-                None if value.len() <= 8 => list(&[Data(&compact), Data(value)])?,
-                None => list(&[Data(&compact)])?,
+                Some(hash) => list(&[Data(compact), Data(hash)])?,
+                None if value.len() <= 8 => list(&[Data(compact), Data(value)])?,
+                None => list(&[Data(compact)])?,
             };
             Ok(short_node(canonical, physical, hash, is_root, writes))
         }
