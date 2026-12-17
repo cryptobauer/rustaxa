@@ -412,6 +412,7 @@ pub(crate) fn check_candidate_transactions(
         PbftExecutionHardError, PbftExecutionValidation,
     };
     concrete.enable_phase_proof_reuse();
+    concrete.enable_prior_account_reuse();
     let started = std::time::Instant::now();
     let request_digest = context.request().digest();
     let phase =

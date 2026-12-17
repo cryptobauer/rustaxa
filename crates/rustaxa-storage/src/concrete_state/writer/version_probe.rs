@@ -1,4 +1,4 @@
-//! Reuse small durable account values inside a single preparation.
+//! Reuse small durable account values for a fixed predecessor search.
 
 use std::cell::RefCell;
 
@@ -58,5 +58,29 @@ impl VersionProbe {
                 length: value.len(),
             });
         }
+    }
+}
+
+// Only an isolated transition owns this probe. It borrows the lifecycle,
+// so the owner cannot publish, reopen or change the database during a read.
+// A write through another handle invalidates the entire set permanently.
+pub(super) struct TransitionVersions {
+    prior: super::ConcreteStateIdentity,
+    sequence: u64,
+    accounts: VersionProbe,
+}
+
+impl TransitionVersions {
+    pub(super) fn new(writer: &super::ConcreteStateWriter) -> Self {
+        Self {
+            prior: writer.prior,
+            sequence: writer.db.latest_sequence_number(),
+            accounts: VersionProbe::for_accounts(256),
+        }
+    }
+
+    pub(super) fn accounts(&self, writer: &super::ConcreteStateWriter) -> Option<&VersionProbe> {
+        (self.prior == writer.prior && self.sequence == writer.db.latest_sequence_number())
+            .then_some(&self.accounts)
     }
 }

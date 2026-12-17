@@ -301,3 +301,82 @@ fn probe_open_exact_and_historical_errors() {
         Err(ConcreteReadError::Corrupt(_))
     ));
 }
+
+#[test]
+fn prior_account_reuse_stops_after_a_write_even_when_the_descriptor_is_unchanged() {
+    let source = TestDb::new();
+    let address = [7; 20];
+    let (_, identity, _) = seed_two_periods(&source, address);
+    let writer = ConcreteStateWriter::open(&source.path, identity).unwrap();
+    let cache = version_probe::TransitionVersions::new(&writer);
+    let rows = cache.accounts(&writer).unwrap();
+    let prefix = account_version_prefix(address);
+    rows.remember(prefix, &[]);
+    assert_eq!(rows.get(&prefix), Some(Vec::new()));
+    rows.remember([8; 32], &[5; 65]);
+    assert_eq!(rows.get(&[8; 32]), None);
+    let values = writer.db.cf_handle("3").unwrap();
+    let key = versioned_key(prefix, identity.period);
+    let old = writer.db.get_cf(&values, key).unwrap().unwrap();
+    writer.db.put_cf(&values, key, [0xff]).unwrap();
+    assert!(cache.accounts(&writer).is_none());
+    writer.db.put_cf(&values, key, &old).unwrap();
+    assert!(cache.accounts(&writer).is_none());
+    assert_eq!(current_identity(&writer.db).unwrap(), identity);
+}
+
+#[test]
+fn prepared_tombstone_overrides_a_warm_durable_account() {
+    let source = TestDb::new();
+    let address = [7; 20];
+    let (_, identity, record) = seed_two_periods(&source, address);
+    let mut writer = ConcreteStateWriter::open(&source.path, identity).unwrap();
+    writer.transition_versions = Some(Box::new(version_probe::TransitionVersions::new(&writer)));
+    let probe = writer
+        .transition_versions
+        .as_ref()
+        .unwrap()
+        .accounts(&writer)
+        .unwrap();
+    let prefix = account_version_prefix(address);
+    assert_eq!(probe.get(&prefix), None);
+    let store = PreparedTrieStore {
+        durable_accounts: None,
+        writer: &writer,
+        prepared: None,
+        phase_rows: None,
+        identity,
+        node_column: "2",
+        value_column: "3",
+        address: None,
+    };
+    let key = versioned_key(prefix, identity.period);
+    assert_eq!(
+        store.version_bytes(&key).unwrap().unwrap().as_ref(),
+        record.physical_rlp.as_slice()
+    );
+    assert_eq!(probe.get(&prefix), Some(record.physical_rlp));
+    let next = identity.period.checked_next().unwrap();
+    let prepared = writer
+        .prepare(
+            next,
+            ConcreteStateMutationBatch {
+                accounts: vec![ConcreteAccountMutation::Delete { address }],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let overlay = PreparedTrieStore {
+        identity: prepared.next_identity(),
+        prepared: Some(&prepared),
+        ..store
+    };
+    assert!(matches!(
+        overlay.version_bytes(&versioned_key(prefix, next)),
+        Ok(Some(std::borrow::Cow::Borrowed([])))
+    ));
+    assert_eq!(
+        store.version_bytes(&key).unwrap().unwrap().as_ref(),
+        probe.get(&prefix).unwrap()
+    );
+}

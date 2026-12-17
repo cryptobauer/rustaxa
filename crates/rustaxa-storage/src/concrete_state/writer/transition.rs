@@ -80,6 +80,12 @@ impl ConcreteTransitionWriter {
         original
     }
 
+    pub(in crate::concrete_state) fn enable_prior_account_reuse(&mut self) {
+        self.writer.transition_versions = Some(Box::new(version_probe::TransitionVersions::new(
+            &self.writer,
+        )));
+    }
+
     pub(in crate::concrete_state) fn enable_phase_proof_reuse(&mut self) {
         self.writer.phase_branches = Some(ProjectionBranches::default());
     }
@@ -213,6 +219,7 @@ impl ConcreteStateWriter {
                 sequence: Cell::new(0),
                 persisted_sequence: Cell::new(None),
                 phase_branches: None,
+                transition_versions: None,
             },
             prepared: None,
             source_token,

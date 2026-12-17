@@ -55,9 +55,17 @@ impl ConcreteTransitionBuilder<'_> {
     /// Reuses branch proofs within one phase. Across phases of this transition,
     /// account leaf encodings and branch digests require exact input matches.
     /// Each read checks the current nodes and versions. Durable account
-    /// selections stay local to one preparation.
+    /// selections stay local to one preparation unless the caller also
+    /// enables prior account reuse.
     pub fn enable_phase_proof_reuse(&mut self) {
         self.writer.enable_phase_proof_reuse();
+    }
+
+    /// Allows this isolated transition to reuse up to 256 small durable
+    /// account rows while the prior and database sequence stay unchanged.
+    /// Unpublished rows take priority. Each proof still checks its current root.
+    pub fn enable_prior_account_reuse(&mut self) {
+        self.writer.enable_prior_account_reuse();
     }
 
     fn ensure_usable(&self) -> Result<(), ConcreteReadError> {

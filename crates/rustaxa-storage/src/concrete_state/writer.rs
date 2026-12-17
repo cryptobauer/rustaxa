@@ -268,6 +268,7 @@ pub struct ConcreteStateWriter {
     sequence: Cell<u64>,
     persisted_sequence: Cell<Option<u64>>,
     phase_branches: Option<ProjectionBranches>,
+    transition_versions: Option<Box<version_probe::TransitionVersions>>,
 }
 
 impl ConcreteStateWriter {
@@ -295,6 +296,7 @@ impl ConcreteStateWriter {
             sequence: Cell::new(0),
             persisted_sequence: Cell::new(None),
             phase_branches: None,
+            transition_versions: None,
         })
     }
 }

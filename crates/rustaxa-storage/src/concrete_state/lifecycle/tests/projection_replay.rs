@@ -101,6 +101,7 @@ fn projection_preserves_order_and_first_dependency_error() {
 
     let mut warmed = builder();
     warmed.enable_phase_proof_reuse();
+    warmed.enable_prior_account_reuse();
     let view = warmed.current_view().unwrap();
     assert!(matches!(
         view.project_accounts([first], |_, row| row),
@@ -123,6 +124,7 @@ fn projection_preserves_order_and_first_dependency_error() {
 
     let mut warmed = builder();
     warmed.enable_phase_proof_reuse();
+    warmed.enable_prior_account_reuse();
     let current = warmed.current_view().unwrap().account(first).unwrap();
     let ConcreteRead::Present(record) = current else {
         panic!("expected an authenticated account");

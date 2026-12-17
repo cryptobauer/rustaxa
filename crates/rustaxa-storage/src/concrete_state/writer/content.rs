@@ -221,6 +221,7 @@ impl ConcreteStateWriter {
             sequence: Cell::new(0),
             persisted_sequence: Cell::new(None),
             phase_branches: None,
+            transition_versions: None,
         }
     }
 
@@ -420,6 +421,15 @@ impl PreparedTrieStore<'_> {
         if let Some(value) = self.durable_accounts.and_then(|rows| rows.get(&prefix)) {
             return Ok(Some(std::borrow::Cow::Owned(value)));
         }
+        let prior = self
+            .writer
+            .transition_versions
+            .as_ref()
+            .filter(|_| self.value_column == "3")
+            .and_then(|reader| reader.accounts(self.writer));
+        if let Some(value) = prior.and_then(|rows| rows.get(&prefix)) {
+            return Ok(Some(std::borrow::Cow::Owned(value)));
+        }
         let selected = select_version(
             &self.writer.db,
             self.value_column,
@@ -427,6 +437,9 @@ impl PreparedTrieStore<'_> {
             self.writer.prior.period,
         )?;
         if let (Some(rows), Some(value)) = (self.durable_accounts, &selected) {
+            rows.remember(prefix, value);
+        }
+        if let (Some(rows), Some(value)) = (prior, &selected) {
             rows.remember(prefix, value);
         }
         Ok(selected.map(std::borrow::Cow::Owned))

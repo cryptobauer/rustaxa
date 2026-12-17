@@ -46,6 +46,7 @@ impl ConcreteStateWriter {
             sequence: Cell::new(0),
             persisted_sequence: Cell::new(None),
             phase_branches: None,
+            transition_versions: None,
         };
         // Authenticate one deterministic path so an empty batch cannot return a
         // caller-injected root without resolving and checking its physical node.

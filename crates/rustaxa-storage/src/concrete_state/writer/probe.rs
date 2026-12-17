@@ -150,6 +150,7 @@ impl<'owner> BorrowedConcreteExecutionProbe<'owner> {
                     sequence: Cell::new(0),
                     persisted_sequence: Cell::new(None),
                     phase_branches: None,
+                    transition_versions: None,
                 },
                 prepared: None,
                 next_period,
