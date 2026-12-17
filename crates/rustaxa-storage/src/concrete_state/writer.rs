@@ -248,9 +248,11 @@ impl PreparedConcreteState {
     }
 }
 
+mod order;
+
 pub(super) type RowKey = LookupKey<'static>;
 
-#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct LookupKey<'a> {
     pub(super) column: &'static str,
     pub(super) key: std::borrow::Cow<'a, [u8]>,

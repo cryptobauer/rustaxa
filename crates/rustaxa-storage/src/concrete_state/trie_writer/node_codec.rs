@@ -79,6 +79,9 @@ fn decode_node<S: TrieWriteStore>(
     }
     match rlp.item_count().map_err(corrupt)? {
         16 => {
+            if prefix.len() >= 64 {
+                return Err(corrupt("physical branch extends past a complete key"));
+            }
             if let Some(branch) = super::super::witness_rlp::HashBranch::parse(&rlp) {
                 let children = branch
                     .children
