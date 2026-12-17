@@ -2,6 +2,7 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 
 use super::*;
+mod boundary;
 
 #[derive(Default)]
 struct MemoryStore {
