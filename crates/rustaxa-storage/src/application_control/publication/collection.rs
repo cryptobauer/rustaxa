@@ -128,7 +128,7 @@ impl Storage {
             reward_reset: None,
         };
         ensure!(
-            plan.encode().len() <= MAX_BYTES,
+            list(payload) <= MAX_BYTES,
             "CERTIFIED_PRIMARY_ENCODED_LIMIT"
         );
         Ok(plan)

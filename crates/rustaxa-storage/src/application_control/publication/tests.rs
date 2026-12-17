@@ -288,6 +288,38 @@ fn primary_plan_charges_exact_encoded_size_before_copying_prior() {
 #[test]
 fn primary_size_matches_canonical_rows_at_prefix_boundaries() {
     let column = Column::DefaultColumn;
+    assert_eq!(
+        list(0),
+        CertifiedPrimaryPlan {
+            rows: Vec::new(),
+            reward_reset: None,
+        }
+        .encode()
+        .len()
+    );
+    for byte in [0x7f, 0x80] {
+        let row = Row {
+            column,
+            key: vec![byte],
+            prior: Some(vec![byte]),
+            next: Some(vec![byte]),
+        };
+        let size = encoded_row_size(
+            column.name(),
+            &row.key,
+            row.prior.as_deref(),
+            row.next.as_deref(),
+        );
+        assert_eq!(
+            list(size),
+            CertifiedPrimaryPlan {
+                rows: vec![row],
+                reward_reset: None,
+            }
+            .encode()
+            .len()
+        );
+    }
     let mut rows = Vec::new();
     let mut payload = 0;
     for size in [0, 1, 2, 54, 55, 56, 255, 256, 65535, 65536] {
