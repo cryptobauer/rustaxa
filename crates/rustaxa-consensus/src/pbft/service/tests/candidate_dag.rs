@@ -379,7 +379,8 @@ fn fresh_order_target_preserves_the_full_candidate_for_peer_checks() -> Result<(
         (2, 4097..8193),
         (3, 8192..8194),
         (4, 8194..12289),
-        (5, 12289..12290),
+        (5, 12289..15001),
+        (6, 15001..15002),
     ] {
         let hashes = range.map(H256::from_low_u64_be).collect::<Vec<_>>();
         let bytes = super::block_support::proposal_block_with_hashes(pivot, level, 1, &hashes);
@@ -402,21 +403,21 @@ fn fresh_order_target_preserves_the_full_candidate_for_peer_checks() -> Result<(
         step.order_hash,
         pbft_candidate_dag_order_hash(&expected.payload)
     );
-    for path in [&ghost[..5], &ghost[..]] {
+    for path in [&ghost[..6], &ghost[..]] {
         service.begin_proposal_session(native_proposal_fact(1, genesis, path.to_vec(), 100));
         let early = service
             .proposal_session_with_slack(&dag, || true)?
             .expect("early proposal");
         let limit = dag
-            .prepare_pbft_candidate_payload(1, ghost[4])?
+            .prepare_pbft_candidate_payload(1, ghost[5])?
             .expect("larger order");
-        assert_eq!(early.anchor_hash, ghost[4]);
+        assert_eq!(early.anchor_hash, ghost[5]);
         assert_eq!(
             early.order_hash,
             pbft_candidate_dag_order_hash(&limit.payload)
         );
     }
-    service.begin_proposal_session(native_proposal_fact(1, genesis, ghost[..5].to_vec(), 100));
+    service.begin_proposal_session(native_proposal_fact(1, genesis, ghost[..6].to_vec(), 100));
     let early = std::cell::Cell::new(true);
     let late = service
         .proposal_session_with_slack(&dag, || early.replace(false))?

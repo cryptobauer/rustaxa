@@ -224,7 +224,7 @@ impl PbftService {
             }
             let requested_anchor = step.requested_anchor_hash;
             let extended = has_slack();
-            let maximum = if extended { 12_288 } else { target };
+            let maximum = if extended { 15_000 } else { target };
             let prepared = dag_transaction_service.prepare_pbft_proposal_blocks(
                 expected_period,
                 requested_anchor,
