@@ -294,7 +294,7 @@ fn changed_account_proofs_apply_to_the_new_root_only() {
             .collect(),
         ..Default::default()
     };
-    transition.apply_phase(delta).unwrap();
+    transition.apply_phase(&writer, delta).unwrap();
     let address = [1; 20];
     let hits = transition.phase_branch_hits();
     assert!(hits > 0);
@@ -310,13 +310,16 @@ fn changed_account_proofs_apply_to_the_new_root_only() {
 
     let updated = account(2, 99, None, None, 0);
     let identity = transition
-        .apply_phase(ConcreteObserverPhaseDelta {
-            accounts: vec![ConcreteAccountMutation::Upsert {
-                address,
-                record: updated.clone(),
-            }],
-            ..Default::default()
-        })
+        .apply_phase(
+            &writer,
+            ConcreteObserverPhaseDelta {
+                accounts: vec![ConcreteAccountMutation::Upsert {
+                    address,
+                    record: updated.clone(),
+                }],
+                ..Default::default()
+            },
+        )
         .unwrap()
         .next_identity();
     assert_eq!(transition.phase_branch_hits(), 0);
@@ -476,11 +479,20 @@ fn isolated_view_checks_the_live_source_before_and_after_a_phase() {
     assert!(transition.current_view(&writer, false).is_ok());
     writer.db.delete(DESCRIPTOR_KEY).unwrap();
     assert!(transition.current_view(&writer, false).is_err());
+    assert!(transition.apply_phase(&writer, Default::default()).is_err());
     writer
         .db
         .put(DESCRIPTOR_KEY, encode_descriptor(genesis))
         .unwrap();
-    transition.apply_phase(Default::default()).unwrap();
+    let other = TestDb::new();
+    let foreign = ConcreteStateWriter::open(&other.path, genesis).unwrap();
+    assert!(
+        transition
+            .apply_phase(&foreign, Default::default())
+            .is_err()
+    );
+    assert!(transition.current_view(&writer, false).is_ok());
+    transition.apply_phase(&writer, Default::default()).unwrap();
     assert!(transition.current_view(&writer, false).is_ok());
     let changed = ConcreteStateIdentity {
         state_root: [0x44; 32],
@@ -491,14 +503,17 @@ fn isolated_view_checks_the_live_source_before_and_after_a_phase() {
         .put(DESCRIPTOR_KEY, encode_descriptor(changed))
         .unwrap();
     assert!(transition.current_view(&writer, false).is_err());
+    assert!(transition.apply_phase(&writer, Default::default()).is_err());
     writer.db.put(DESCRIPTOR_KEY, [0xff]).unwrap();
     assert!(transition.current_view(&writer, false).is_err());
+    assert!(transition.apply_phase(&writer, Default::default()).is_err());
     writer
         .db
         .put(DESCRIPTOR_KEY, encode_descriptor(genesis))
         .unwrap();
     writer.invalidate_preparations().unwrap();
     assert!(transition.current_view(&writer, false).is_err());
+    assert!(transition.apply_phase(&writer, Default::default()).is_err());
 }
 
 #[test]

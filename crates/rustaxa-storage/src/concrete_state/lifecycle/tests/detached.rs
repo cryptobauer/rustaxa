@@ -166,7 +166,7 @@ fn detached_transition_private_payload_rejects_foreign_writer_without_sequence_c
     let second_wal = transition_test_wal(&second);
     let mut isolated = first.writer.begin_isolated_transition().unwrap();
     isolated
-        .apply_phase(ConcreteObserverPhaseDelta::default())
+        .apply_phase(&first.writer, ConcreteObserverPhaseDelta::default())
         .unwrap();
     let sealed = isolated.seal().unwrap();
     assert!(second.writer.prepare_transition_import(sealed).is_err());

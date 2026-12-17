@@ -90,11 +90,10 @@ impl ConcreteTransitionBuilder<'_> {
         &mut self,
         delta: ConcreteObserverPhaseDelta,
     ) -> Result<ConcreteObserverPhaseOutput, ConcreteReadError> {
-        if let Err(error) = self.ensure_usable() {
-            self.failed = true;
-            return Err(error);
+        if self.failed {
+            return Err(corrupt("concrete transition preparation failed"));
         }
-        match self.writer.apply_phase(delta) {
+        match self.writer.apply_phase(self.owner, delta) {
             Ok(prepared) => Ok(transition_phase_output(prepared)),
             Err(error) => {
                 self.failed = true;

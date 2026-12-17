@@ -2,6 +2,10 @@
 
 use super::*;
 
+// Only a live source check on this transition can issue this proof.
+// Consume it in the same call, before any mutation.
+pub(super) struct CheckedPrior(());
+
 pub(in crate::concrete_state) struct ConcreteTransitionWriter {
     writer: ConcreteStateWriter,
     prepared: Option<PreparedConcreteState>,
@@ -105,14 +109,7 @@ impl ConcreteTransitionWriter {
         owner: &ConcreteStateWriter,
         imported: bool,
     ) -> Result<ConcreteExecutionProbeView<'_>, ConcreteReadError> {
-        self.verify_source(owner)?;
-        // The source token already checked the descriptor for this database
-        // and prior. The isolated writer still has its own preparation sequence.
-        if !Arc::ptr_eq(&owner.db, &self.writer.db)
-            || self.writer.durable_prior != owner.durable_prior
-        {
-            return Err(corrupt("concrete transition writer source changed"));
-        }
+        self.check_prior(owner)?;
         self.writer.ensure_durable_prior()?;
         if let Some(prepared) = self.prepared.as_ref() {
             self.writer.validate_prepared_binding(prepared)?;
@@ -128,13 +125,31 @@ impl ConcreteTransitionWriter {
         })
     }
 
+    fn check_prior(&self, owner: &ConcreteStateWriter) -> Result<CheckedPrior, ConcreteReadError> {
+        self.verify_source(owner)?;
+        // The source token already checked the descriptor for this database
+        // and prior. The isolated writer still has its own preparation sequence.
+        if !Arc::ptr_eq(&owner.db, &self.writer.db)
+            || self.writer.durable_prior != owner.durable_prior
+        {
+            return Err(corrupt("concrete transition writer source changed"));
+        }
+        Ok(CheckedPrior(()))
+    }
+
     pub(in crate::concrete_state) fn apply_phase(
         &mut self,
+        owner: &ConcreteStateWriter,
         delta: ConcreteObserverPhaseDelta,
     ) -> Result<&PreparedConcreteState, ConcreteReadError> {
-        let prepared =
-            self.writer
-                .prepare_observer_phase(self.next_period, self.prepared.as_mut(), delta);
+        let checked = self.check_prior(owner)?;
+        let prepared = self.writer.prepare_observer_phase_inner(
+            self.next_period,
+            self.prepared.as_mut(),
+            delta,
+            None,
+            Some(checked),
+        );
         self.prepared = Some(prepared?);
         self.latest()
     }

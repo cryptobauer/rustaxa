@@ -35,7 +35,7 @@ impl ConcreteStateWriter {
         mutations: ConcreteStateMutationBatch,
         genesis: bool,
     ) -> Result<PreparedConcreteState, ConcreteReadError> {
-        self.validate_preparation_base(next_period, None, genesis)?;
+        self.validate_preparation_base(next_period, None, genesis, None)?;
         let mut account_changes = BTreeMap::new();
         for mutation in mutations.accounts {
             if account_changes
@@ -74,7 +74,7 @@ impl ConcreteStateWriter {
         base: Option<&mut PreparedConcreteState>,
         delta: ConcreteObserverPhaseDelta,
     ) -> Result<PreparedConcreteState, ConcreteReadError> {
-        self.prepare_observer_phase_inner(next_period, base, delta, None)
+        self.prepare_observer_phase_inner(next_period, base, delta, None, None)
     }
 
     pub(super) fn prepare_initial_overlay(
@@ -83,17 +83,18 @@ impl ConcreteStateWriter {
         mut delta: ConcreteBlockOverlayDelta,
     ) -> Result<PreparedConcreteState, ConcreteReadError> {
         let phase = std::mem::take(&mut delta.phase);
-        self.prepare_observer_phase_inner(next_period, None, phase, Some(delta))
+        self.prepare_observer_phase_inner(next_period, None, phase, Some(delta), None)
     }
 
-    fn prepare_observer_phase_inner(
+    pub(super) fn prepare_observer_phase_inner(
         &self,
         next_period: FinalChainBlockNumber,
         base: Option<&mut PreparedConcreteState>,
         delta: ConcreteObserverPhaseDelta,
         overlay: Option<ConcreteBlockOverlayDelta>,
+        checked: Option<transition::CheckedPrior>,
     ) -> Result<PreparedConcreteState, ConcreteReadError> {
-        self.validate_preparation_base(next_period, base.as_deref(), false)?;
+        self.validate_preparation_base(next_period, base.as_deref(), false, checked)?;
         let mut account_changes = BTreeMap::new();
         for mutation in delta.accounts {
             if account_changes
@@ -127,6 +128,7 @@ impl ConcreteStateWriter {
         next_period: FinalChainBlockNumber,
         base: Option<&PreparedConcreteState>,
         genesis: bool,
+        checked: Option<transition::CheckedPrior>,
     ) -> Result<(), ConcreteReadError> {
         if genesis {
             if base.is_some()
@@ -139,12 +141,12 @@ impl ConcreteStateWriter {
                 ));
             }
         } else {
-            if current_identity(&self.db)? != self.durable_prior {
+            if checked.is_none() && current_identity(&self.db)? != self.durable_prior {
                 return Err(corrupt("concrete descriptor changed after writer open"));
             }
             match base {
                 Some(prepared) => {
-                    // The descriptor was checked above for both preparation paths.
+                    // Direct preparation or the live owner has checked the descriptor.
                     self.validate_prepared_binding(prepared)?;
                     if prepared.next.period != next_period {
                         return Err(corrupt(
