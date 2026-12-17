@@ -8,7 +8,7 @@
 use crate::concrete_state_projection::{
     FinalChainConcreteProjectionVersion, FinalChainConcreteState,
     FinalChainConcreteStateProjection, concrete_projection_digest,
-    encode_concrete_state_projection,
+    decode_concrete_state_projection, encode_concrete_state_projection,
 };
 use crate::native_session::{
     FinalChainNativeAccount, FinalChainNativeCallKind, FinalChainNativeOrdinaryMutation,
@@ -214,6 +214,50 @@ pub(crate) fn validate_lifecycle_authority(
     Ok(())
 }
 
+/// Prepare immutable bytes before the publication reservation. Defer codec
+/// errors until the owner has checked the certificate and transaction bindings.
+pub(crate) struct PreparedProjection<'a> {
+    projection: &'a FinalChainConcreteStateProjection,
+    encoding: Result<(Vec<u8>, [u8; 32])>,
+}
+
+impl<'a> PreparedProjection<'a> {
+    pub(crate) fn new(projection: &'a FinalChainConcreteStateProjection) -> Self {
+        Self {
+            projection,
+            encoding: Self::encode(projection),
+        }
+    }
+
+    fn encode(projection: &FinalChainConcreteStateProjection) -> Result<(Vec<u8>, [u8; 32])> {
+        let bytes = encode_concrete_state_projection(projection);
+        ensure!(
+            decode_concrete_state_projection(&bytes)? == *projection,
+            "PRODUCTION_PUBLICATION_PROJECTION_CANONICAL"
+        );
+        let hash = concrete_projection_digest(projection.version, &bytes);
+        Ok((bytes, hash))
+    }
+
+    pub(crate) fn projection(&self) -> &'a FinalChainConcreteStateProjection {
+        self.projection
+    }
+
+    pub(crate) fn validate(
+        self,
+        context: &FinalChainNativeProjectionContext,
+        authority: &FinalChainLifecycleAuthority,
+        request_id: [u8; 32],
+        epoch: u64,
+        transactions: &[(u32, [u8; 32])],
+    ) -> Result<(Vec<u8>, [u8; 32])> {
+        let (bytes, hash) = self.encoding?;
+        validate_lifecycle_authority(context, authority, request_id, epoch, hash, transactions)?;
+        context.validate_binding_with_digest(request_id, self.projection, || hash)?;
+        Ok((bytes, hash))
+    }
+}
+
 impl FinalChainNativeProjectionContext {
     /// Validates projection binding and frame facts.
     ///
@@ -225,16 +269,26 @@ impl FinalChainNativeProjectionContext {
         request_id: [u8; 32],
         projection: &FinalChainConcreteStateProjection,
     ) -> Result<()> {
+        self.validate_binding_with_digest(request_id, projection, || {
+            concrete_projection_digest(
+                projection.version,
+                &encode_concrete_state_projection(projection),
+            )
+        })
+    }
+
+    fn validate_binding_with_digest(
+        &self,
+        request_id: [u8; 32],
+        projection: &FinalChainConcreteStateProjection,
+        digest: impl FnOnce() -> [u8; 32],
+    ) -> Result<()> {
         ensure!(
             self.request_id == request_id,
             "FINAL_CHAIN_NATIVE_CONTEXT_REQUEST_MISMATCH"
         );
         ensure!(
-            self.projection_hash
-                == concrete_projection_digest(
-                    projection.version,
-                    &encode_concrete_state_projection(projection),
-                ),
+            self.projection_hash == digest(),
             "FINAL_CHAIN_NATIVE_CONTEXT_PROJECTION_MISMATCH"
         );
         let logical_states_match = match projection.version {

@@ -5,7 +5,7 @@ use super::reward_scheduler::{
 };
 use super::*;
 use crate::concrete_state_projection::{
-    FinalChainConcreteStateProvenance, concrete_projection_digest, encode_concrete_state_provenance,
+    FinalChainConcreteStateProvenance, encode_concrete_state_provenance,
 };
 use crate::final_chain_execution::*;
 use crate::native_session::FinalChainFinishedNativeTransition;
@@ -27,7 +27,7 @@ impl FinalChainFinishedNativeTransition {
         proposal_period_update: crate::final_chain_execution::FinalChainProposalPeriodDagLevelUpdate,
         blocks_per_year: u32,
         marker_raw: &[u8],
-        projection: &FinalChainConcreteStateProjection,
+        prepared_projection: crate::native_projection_context::PreparedProjection<'_>,
         system_transactions: &[Vec<u8>],
         native_replay: (
             &crate::native_projection_context::FinalChainNativeProjectionContext,
@@ -51,6 +51,7 @@ impl FinalChainFinishedNativeTransition {
         self.context.validate(owner)?;
         let facts = request.context().facts();
         let marker = decode_concrete_execution_marker(marker_raw)?;
+        let projection = prepared_projection.projection();
         let plan_hash = projection.version.plan_hash(request.digest());
         ensure!(
             marker.plan_hash == plan_hash
@@ -131,28 +132,18 @@ impl FinalChainFinishedNativeTransition {
                 "PRODUCTION_PUBLICATION_TRANSACTION_BINDING"
             );
         }
-        let projection_raw =
-            crate::concrete_state_projection::encode_concrete_state_projection(projection);
-        ensure!(
-            crate::concrete_state_projection::decode_concrete_state_projection(&projection_raw)?
-                == *projection,
-            "PRODUCTION_PUBLICATION_PROJECTION_CANONICAL"
-        );
-        let projection_hash = concrete_projection_digest(projection.version, &projection_raw);
         let (context, authority) = native_replay;
         let transaction_ids = transactions
             .iter()
             .map(|tx| (tx.position.as_u32(), tx.hash))
             .collect::<Vec<_>>();
-        crate::native_projection_context::validate_lifecycle_authority(
+        let (projection_raw, projection_hash) = prepared_projection.validate(
             context,
             authority,
             request.digest(),
             self.state_api_epoch,
-            projection_hash,
             &transaction_ids,
         )?;
-        context.validate_binding(request.digest(), projection)?;
 
         let total_reward = self.outcome.total_reward.to_fixed_be_bytes().to_vec();
         let identity = FinalChainProjectionIdentity {

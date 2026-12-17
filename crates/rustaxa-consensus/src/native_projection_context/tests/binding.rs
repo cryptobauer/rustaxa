@@ -240,3 +240,80 @@ fn logical_lifecycle_identity_matches_each_effect() {
         "FINAL_CHAIN_NATIVE_CONTEXT_LOGICAL_STATE_MISMATCH"
     );
 }
+
+#[test]
+fn prepared_projection_binds_authority_and_context_to_the_same_bytes() {
+    use crate::concrete_state_projection::{
+        FINAL_CHAIN_CONCRETE_PROJECTION_VERSION, FinalChainConcreteIdentity,
+        concrete_storage_catalog_hash,
+    };
+
+    let (mut context, _) = fixture();
+    context.invocations.clear();
+    context.lifecycle.clear();
+    let state = |period, root| FinalChainConcreteState {
+        period,
+        root: [root; 32],
+    };
+    for version in [
+        FinalChainConcreteProjectionVersion::TrieRoots,
+        FinalChainConcreteProjectionVersion::LogicalEffects,
+    ] {
+        let projection = FinalChainConcreteStateProjection {
+            version,
+            identity: FinalChainConcreteIdentity {
+                policy_version: FINAL_CHAIN_CONCRETE_PROJECTION_VERSION,
+                database_id: [1; 32],
+                chain_id: [2; 32],
+            },
+            prior_state: state(0, 3),
+            post_transaction_state: state(1, 4),
+            post_rewards_state: state(1, 5),
+            catalog_hash: concrete_storage_catalog_hash(&[]),
+            ..Default::default()
+        };
+        let bytes = encode_concrete_state_projection(&projection);
+        let hash = concrete_projection_digest(version, &bytes);
+        context.projection_hash = hash;
+        let mut authority = FinalChainLifecycleAuthority {
+            request_id: context.request_id,
+            state_api_epoch: 3,
+            projection_hash: hash,
+            receipts: Vec::new(),
+        };
+        let check = |context: &FinalChainNativeProjectionContext,
+                     authority: &FinalChainLifecycleAuthority| {
+            PreparedProjection::new(&projection).validate(context, authority, [5; 32], 3, &[])
+        };
+        assert_eq!(check(&context, &authority).unwrap(), (bytes, hash));
+        context.projection_hash[0] ^= 1;
+        assert_eq!(
+            check(&context, &authority).unwrap_err().to_string(),
+            "FINAL_CHAIN_NATIVE_CONTEXT_PROJECTION_MISMATCH"
+        );
+        authority.projection_hash = context.projection_hash;
+        assert_eq!(
+            check(&context, &authority).unwrap_err().to_string(),
+            "FINAL_CHAIN_NATIVE_AUTHORITY_BINDING_MISMATCH"
+        );
+    }
+}
+
+#[test]
+fn prepared_projection_defers_codec_errors_until_before_authority_checks() {
+    let (context, projection) = fixture();
+    let prepared = PreparedProjection::new(&projection);
+    assert!(std::ptr::eq(prepared.projection(), &projection));
+    let authority = FinalChainLifecycleAuthority {
+        request_id: [0; 32],
+        state_api_epoch: 0,
+        projection_hash: [0; 32],
+        receipts: Vec::new(),
+    };
+    let expected = decode_concrete_state_projection(&encode_concrete_state_projection(&projection))
+        .unwrap_err();
+    let error = prepared
+        .validate(&context, &authority, [5; 32], 3, &[])
+        .unwrap_err();
+    assert_eq!(error.to_string(), expected.to_string());
+}

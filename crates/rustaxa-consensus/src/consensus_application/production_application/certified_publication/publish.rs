@@ -34,6 +34,8 @@ impl BoundConsensusApplication {
     ) -> Result<ConcreteStateIdentity> {
         #[cfg(not(feature = "production_integration_test"))]
         ensure!(stop == 0, "PRODUCTION_TEST_STOP_UNAVAILABLE");
+        let prepared_projection =
+            crate::native_projection_context::PreparedProjection::new(&projection);
         let action = self.source.read_class(GateClass::Publication)?;
         let facts = evidence.request.context().facts();
         let period = facts.period.as_u64();
@@ -185,7 +187,7 @@ impl BoundConsensusApplication {
             proposal_period_update,
             current.blocks_per_year,
             &marker,
-            &projection,
+            prepared_projection,
             system_transactions,
             native_replay,
             &results,
