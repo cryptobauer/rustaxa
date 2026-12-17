@@ -9,6 +9,22 @@ pub trait ConsensusProcessPort {
     /// Unix wall-clock seconds used for canonical PBFT block timestamps.
     fn unix_time_seconds(&self) -> u64;
     fn wait(&self, request: &ConsensusWaitRequest) -> Result<ConsensusWaitReport>;
+    /// Returns a notification for one worker. It must only wake the process
+    /// wait and must never acquire an application or executor lock.
+    fn proof_waker(&self) -> Option<Box<dyn FnOnce() + Send>> {
+        None
+    }
+
+    /// Hosts with a proof waker may report Elapsed as soon as this job is
+    /// ready. Other hosts keep the timed frontier check.
+    fn wait_for_proof(
+        &self,
+        request: &ConsensusWaitRequest,
+        _ready: &AtomicBool,
+    ) -> Result<ConsensusWaitReport> {
+        self.wait(request)
+    }
+
     fn stop_requested(&self, generation: u64) -> bool;
 
     /// Signals that the runner restored its startup state and can start ticking.

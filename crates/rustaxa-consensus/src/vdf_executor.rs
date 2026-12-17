@@ -11,7 +11,8 @@ use rustaxa_vdf::vdf_sortition::{
     VdfSortitionProofOutcome, encode_vdf_sortition_payload, prove_vdf_sortition,
 };
 use std::collections::HashMap;
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 
 /// Complete input for one native DAG VDF worker.
@@ -38,7 +39,24 @@ pub(crate) enum NativeVdfPollResult {
     Cancelled,
 }
 
+struct ProofCompletion {
+    ready: Arc<AtomicBool>,
+    wake: Option<Box<dyn FnOnce() + Send>>,
+}
+
+impl Drop for ProofCompletion {
+    fn drop(&mut self) {
+        // The worker can still be returning when the scheduler wakes. Publish
+        // readiness before notification, including on a proof error or panic.
+        self.ready.store(true, Ordering::Release);
+        if let Some(wake) = self.wake.take() {
+            wake();
+        }
+    }
+}
+
 struct NativeVdfJob {
+    ready: Arc<AtomicBool>,
     cancellation: CancellationToken,
     worker: JoinHandle<Result<VdfSortitionProofOutcome>>,
 }
@@ -70,8 +88,12 @@ impl NativeVdfExecutor {
         }
     }
 
-    /// Starts one proof worker and returns its nonzero native identity.
-    pub(crate) fn start(&self, request: NativeVdfRequest) -> Result<u64> {
+    /// Returns the job identity and its persistent completion flag.
+    pub(crate) fn start(
+        &self,
+        request: NativeVdfRequest,
+        wake: Option<Box<dyn FnOnce() + Send>>,
+    ) -> Result<(u64, Arc<AtomicBool>)> {
         ensure!(request.lambda_bound != 0, "CONSENSUS_DAG_VDF_LAMBDA_ZERO");
         let cancellation = CancellationToken::new();
         let worker_cancellation = cancellation.clone();
@@ -88,9 +110,15 @@ impl NativeVdfExecutor {
             job_id != 0 && !jobs.jobs.contains_key(&job_id),
             "CONSENSUS_DAG_VDF_JOB_ID_COLLISION"
         );
+        let ready = Arc::new(AtomicBool::new(false));
+        let worker_ready = Arc::clone(&ready);
         let worker = thread::Builder::new()
             .name(format!("rustaxa-vdf-{job_id}"))
             .spawn(move || {
+                let _completion = ProofCompletion {
+                    ready: worker_ready,
+                    wake,
+                };
                 prove_vdf_sortition(
                     &request.vrf_proof,
                     &request.vdf_message,
@@ -103,11 +131,12 @@ impl NativeVdfExecutor {
         jobs.jobs.insert(
             job_id,
             NativeVdfJob {
+                ready: Arc::clone(&ready),
                 cancellation,
                 worker,
             },
         );
-        Ok(job_id)
+        Ok((job_id, ready))
     }
 
     /// Polls one job without blocking while it is active.
@@ -125,7 +154,7 @@ impl NativeVdfExecutor {
                 .jobs
                 .get(&job_id)
                 .context("CONSENSUS_DAG_VDF_JOB_NOT_FOUND")?;
-            if !job.worker.is_finished() {
+            if !job.ready.load(Ordering::Acquire) {
                 return Ok(NativeVdfPollResult::Pending);
             }
             jobs.jobs
@@ -194,17 +223,14 @@ mod tests {
     #[test]
     fn native_executor_completes_and_consumes_canonical_payload() {
         let executor = NativeVdfExecutor::new();
-        let job_id = executor.start(request(5)).unwrap();
-        let deadline = Instant::now() + Duration::from_secs(5);
-        let payload = loop {
-            match executor.poll(job_id).unwrap() {
-                NativeVdfPollResult::Pending => {
-                    assert!(Instant::now() < deadline, "native VDF worker timed out");
-                    thread::yield_now();
-                }
-                NativeVdfPollResult::Completed(payload) => break payload,
-                NativeVdfPollResult::Cancelled => panic!("completed job reported cancellation"),
-            }
+        let (tx, rx) = std::sync::mpsc::channel();
+        let (job_id, ready) = executor
+            .start(request(5), Some(Box::new(move || tx.send(()).unwrap())))
+            .unwrap();
+        rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert!(ready.load(Ordering::Acquire));
+        let NativeVdfPollResult::Completed(payload) = executor.poll(job_id).unwrap() else {
+            panic!("ready job must return its proof");
         };
         let decoded = rustaxa_vdf::vdf_sortition::decode_vdf_sortition_payload(&payload).unwrap();
         assert_eq!(decoded.vrf_proof, [0x11; 80]);
@@ -217,7 +243,7 @@ mod tests {
     #[test]
     fn native_executor_cancels_and_consumes_exact_job() {
         let executor = NativeVdfExecutor::new();
-        let job_id = executor.start(request(18)).unwrap();
+        let (job_id, _) = executor.start(request(18), None).unwrap();
         executor.cancel(job_id).unwrap();
         assert!(executor.poll(job_id).is_err());
         assert!(executor.cancel(job_id).is_err());
@@ -228,11 +254,11 @@ mod tests {
         let executor = NativeVdfExecutor::new();
         let mut invalid = request(1);
         invalid.lambda_bound = 0;
-        assert!(executor.start(invalid).is_err());
+        assert!(executor.start(invalid, None).is_err());
 
         let mut invalid = request(1);
         invalid.vrf_proof.pop();
-        let job_id = executor.start(invalid).unwrap();
+        let (job_id, _) = executor.start(invalid, None).unwrap();
         let deadline = Instant::now() + Duration::from_secs(5);
         loop {
             match executor.poll(job_id) {

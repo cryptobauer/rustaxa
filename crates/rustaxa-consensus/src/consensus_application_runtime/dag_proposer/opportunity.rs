@@ -81,8 +81,12 @@ impl ConsensusApplicationRuntime {
         generation: u64,
         process: &impl ConsensusProcessPort,
         delay_ms: u64,
+        ready: Option<&AtomicBool>,
     ) -> Result<Option<u64>> {
-        match self.wait_for(generation, delay_ms, process, None)? {
+        match self.wait_with(generation, delay_ms, None, |request| match ready {
+            Some(flag) => process.wait_for_proof(request, flag),
+            None => process.wait(request),
+        })? {
             RuntimeWaitOutcome::Elapsed(resumed) => Ok(resumed),
             RuntimeWaitOutcome::Stopped | RuntimeWaitOutcome::StaleWork => {
                 Err(DagProposerStale.into())

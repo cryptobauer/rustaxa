@@ -7,7 +7,7 @@ use rustaxa_consensus::{
 use std::io;
 use std::mem::MaybeUninit;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// Stop signals blocked in this thread and all workers that inherit its mask.
@@ -94,11 +94,16 @@ impl StopSignals {
     }
 }
 
+#[derive(Default)]
+struct SchedulerWait {
+    stopped: Mutex<bool>,
+    wake: Condvar,
+}
+
 /// One scheduler's monotonic clock and cancellation state.
 pub struct Process {
     started: Instant,
-    stopped: Mutex<bool>,
-    wake: Condvar,
+    scheduler: Arc<SchedulerWait>,
     ready: AtomicBool,
 }
 
@@ -106,10 +111,32 @@ impl Process {
     pub fn new() -> Self {
         Self {
             started: Instant::now(),
-            stopped: Mutex::new(false),
-            wake: Condvar::new(),
+            scheduler: Arc::default(),
             ready: AtomicBool::new(false),
         }
+    }
+
+    fn wait_until(
+        &self,
+        request: &ConsensusWaitRequest,
+        ready: Option<&AtomicBool>,
+    ) -> Result<ConsensusWaitReport> {
+        let stopped = self.scheduler.stopped.lock().expect("consensus stop state");
+        let (stopped, _) = self
+            .scheduler
+            .wake
+            .wait_timeout_while(stopped, Duration::from_millis(request.delay_ms), |stop| {
+                !*stop && ready.is_none_or(|flag| !flag.load(Ordering::Acquire))
+            })
+            .expect("consensus stop state");
+        Ok(ConsensusWaitReport {
+            effect_id: request.effect_id,
+            outcome: if *stopped {
+                ConsensusWaitOutcome::Stopped
+            } else {
+                ConsensusWaitOutcome::Elapsed
+            },
+        })
     }
 
     pub fn is_ready(&self) -> bool {
@@ -118,8 +145,8 @@ impl Process {
 
     /// Cancels existing and subsequent waits.
     pub fn stop(&self) {
-        *self.stopped.lock().expect("consensus stop state") = true;
-        self.wake.notify_all();
+        *self.scheduler.stopped.lock().expect("consensus stop state") = true;
+        self.scheduler.wake.notify_all();
     }
 }
 
@@ -136,28 +163,126 @@ impl ConsensusProcessPort for Process {
     }
 
     fn wait(&self, request: &ConsensusWaitRequest) -> Result<ConsensusWaitReport> {
-        let stopped = self.stopped.lock().expect("consensus stop state");
-        let (stopped, _) = self
-            .wake
-            .wait_timeout_while(stopped, Duration::from_millis(request.delay_ms), |stop| {
-                !*stop
-            })
-            .expect("consensus stop state");
-        Ok(ConsensusWaitReport {
-            effect_id: request.effect_id,
-            outcome: if *stopped {
-                ConsensusWaitOutcome::Stopped
-            } else {
-                ConsensusWaitOutcome::Elapsed
-            },
-        })
+        self.wait_until(request, None)
+    }
+
+    fn proof_waker(&self) -> Option<Box<dyn FnOnce() + Send>> {
+        let scheduler = Arc::clone(&self.scheduler);
+        Some(Box::new(move || {
+            // Serialize notification with the predicate check and entry
+            // into the wait. The worker already set its completion flag.
+            let _guard = scheduler.stopped.lock().expect("consensus stop state");
+            scheduler.wake.notify_all();
+        }))
+    }
+
+    fn wait_for_proof(
+        &self,
+        request: &ConsensusWaitRequest,
+        ready: &AtomicBool,
+    ) -> Result<ConsensusWaitReport> {
+        self.wait_until(request, Some(ready))
     }
 
     fn stop_requested(&self, _generation: u64) -> bool {
-        *self.stopped.lock().expect("consensus stop state")
+        *self.scheduler.stopped.lock().expect("consensus stop state")
     }
 
     fn startup_complete(&self) {
         self.ready.store(true, Ordering::Release);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn request() -> ConsensusWaitRequest {
+        ConsensusWaitRequest {
+            effect_id: rustaxa_consensus::ConsensusEffectId {
+                generation: 2,
+                sequence: 3,
+            },
+            delay_ms: 5000,
+        }
+    }
+
+    #[test]
+    fn proof_ready_before_wait_and_stop_takes_priority() {
+        let process = Process::new();
+        let ready = AtomicBool::new(true);
+        process.proof_waker().unwrap()();
+        let start = Instant::now();
+        let report = process.wait_for_proof(&request(), &ready).unwrap();
+        assert_eq!(report.effect_id, request().effect_id);
+        assert_eq!(report.outcome, ConsensusWaitOutcome::Elapsed);
+        assert!(start.elapsed() < Duration::from_secs(2));
+        process.stop();
+        assert_eq!(
+            process.wait_for_proof(&request(), &ready).unwrap().outcome,
+            ConsensusWaitOutcome::Stopped
+        );
+    }
+
+    #[test]
+    fn completion_and_stop_interrupt_pending_proof_waits() {
+        for stop in [false, true] {
+            let process = Process::new();
+            let ready = AtomicBool::new(false);
+            let wake = process.proof_waker().unwrap();
+            let (tx, rx) = std::sync::mpsc::channel();
+            std::thread::scope(|scope| {
+                scope.spawn(|| {
+                    let report = process.wait_for_proof(&request(), &ready).unwrap();
+                    tx.send(report.outcome).unwrap();
+                });
+                process.proof_waker().unwrap()();
+                assert!(rx.recv_timeout(Duration::from_millis(20)).is_err());
+                if stop {
+                    process.stop();
+                } else {
+                    ready.store(true, Ordering::Release);
+                    wake();
+                }
+                let expected = if stop {
+                    ConsensusWaitOutcome::Stopped
+                } else {
+                    ConsensusWaitOutcome::Elapsed
+                };
+                assert_eq!(rx.recv_timeout(Duration::from_secs(2)).unwrap(), expected);
+            });
+        }
+    }
+
+    #[test]
+    fn ordinary_timer_ignores_proof_notifications() {
+        let process = Process::new();
+        let mut timer = request();
+        timer.delay_ms = 50;
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                for _ in 0..5 {
+                    std::thread::sleep(Duration::from_millis(5));
+                    process.proof_waker().unwrap()();
+                }
+            });
+            let start = Instant::now();
+            let report = process.wait(&timer).unwrap();
+            assert_eq!(report.outcome, ConsensusWaitOutcome::Elapsed);
+            assert!(start.elapsed() >= Duration::from_millis(timer.delay_ms));
+        });
+    }
+
+    #[test]
+    fn pending_proof_keeps_frontier_timeout() {
+        let process = Process::new();
+        let mut timer = request();
+        timer.delay_ms = 10;
+        let start = Instant::now();
+        let report = process
+            .wait_for_proof(&timer, &AtomicBool::new(false))
+            .unwrap();
+        assert_eq!(report.outcome, ConsensusWaitOutcome::Elapsed);
+        assert!(start.elapsed() >= Duration::from_millis(10));
     }
 }

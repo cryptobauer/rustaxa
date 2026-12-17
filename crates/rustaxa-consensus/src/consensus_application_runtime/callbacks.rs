@@ -19,9 +19,21 @@ impl ConsensusApplicationRuntime {
         process: &P,
         prepared_generation: Option<u64>,
     ) -> Result<RuntimeWaitOutcome> {
+        self.wait_with(generation, delay_ms, prepared_generation, |request| {
+            process.wait(request)
+        })
+    }
+
+    pub(super) fn wait_with(
+        &self,
+        generation: u64,
+        delay_ms: u64,
+        prepared_generation: Option<u64>,
+        wait: impl FnOnce(&ConsensusWaitRequest) -> Result<ConsensusWaitReport>,
+    ) -> Result<RuntimeWaitOutcome> {
         let ApplicationComposition::Production(source) = &self.composition else {
             let id = self.next_effect(generation)?;
-            let report = process.wait(&ConsensusWaitRequest {
+            let report = wait(&ConsensusWaitRequest {
                 effect_id: id,
                 delay_ms,
             })?;
@@ -48,7 +60,7 @@ impl ConsensusApplicationRuntime {
         if prepared_generation.is_some() && fence.generation() != expected_generation {
             return Ok(RuntimeWaitOutcome::StaleWork);
         }
-        let result = process.wait(&request);
+        let result = wait(&request);
         drop(fence);
         let report = result?;
         let resumed = source.mutation()?;

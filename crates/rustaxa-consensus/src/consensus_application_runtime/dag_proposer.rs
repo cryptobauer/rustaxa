@@ -188,7 +188,11 @@ impl ConsensusApplicationRuntime {
             };
             check_budget(owner_generation)?;
             proposal_outcome = Some(DagProposalOutcome::Failed);
-            let job_id = {
+            let wake = {
+                let _scope = callback(owner_generation)?;
+                process.proof_waker()
+            };
+            let (job_id, ready) = {
                 let request = NativeVdfRequest {
                     vrf_proof: step.vrf_proof.clone(),
                     vdf_message: step.vdf_message.clone(),
@@ -196,7 +200,7 @@ impl ConsensusApplicationRuntime {
                     difficulty: step.vdf_difficulty,
                 };
                 let _operation = mutation(&mut owner_generation)?;
-                self.vdf_executor.start(request)
+                self.vdf_executor.start(request, wake)
             }?;
             active_vdf_job = Some(job_id);
             let vdf_rlp = loop {
@@ -218,14 +222,16 @@ impl ConsensusApplicationRuntime {
                 }
                 match {
                     let _operation = mutation(&mut owner_generation)?;
-                    self.vdf_executor.poll(job_id)
+                    let result = self.vdf_executor.poll(job_id);
+                    if !matches!(result, Ok(NativeVdfPollResult::Pending)) {
+                        active_vdf_job = None;
+                    }
+                    result
                 }? {
                     NativeVdfPollResult::Completed(vdf_rlp) => {
-                        active_vdf_job = None;
                         break vdf_rlp;
                     }
                     NativeVdfPollResult::Cancelled => {
-                        active_vdf_job = None;
                         bail!("CONSENSUS_DAG_VDF_UNEXPECTED_CANCELLATION");
                     }
                     NativeVdfPollResult::Pending => {}
@@ -235,6 +241,7 @@ impl ConsensusApplicationRuntime {
                     process,
                     crate::dag::DAG_PROPOSER_VDF_POLL_INTERVAL_MS
                         .min(check_budget(owner_generation)?),
+                    Some(&ready),
                 )?;
             };
             check_budget(owner_generation)?;
@@ -257,6 +264,7 @@ impl ConsensusApplicationRuntime {
                     generation,
                     process,
                     crate::dag::DAG_PROPOSER_STALE_PROOF_SLEEP_MS,
+                    None,
                 )?;
                 step = {
                     let _operation = mutation(&mut owner_generation)?;
