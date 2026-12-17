@@ -181,20 +181,28 @@ impl PbftService {
         &self,
         dag_transaction_service: &crate::dag_transaction_service::DagTransactionService,
     ) -> Result<Option<PbftManagerProposalSessionStep>> {
+        self.proposal_session_with_slack(dag_transaction_service, || false)
+    }
+
+    pub(crate) fn proposal_session_with_slack(
+        &self,
+        dag_transaction_service: &DagTransactionService,
+        has_slack: impl Fn() -> bool,
+    ) -> Result<Option<PbftManagerProposalSessionStep>> {
         if !self.readiness.is_ready() {
             return Ok(None);
         }
         // Large fresh orders can consume the voting window before gossip.
         // Prefer an earlier complete order. The first child can exceed this
         // target, and peer blocks still use the full execution input budget.
-        const FRESH_ORDER_TARGET: u64 = 8_192;
-        self.proposal_with_hash_limit(dag_transaction_service, FRESH_ORDER_TARGET)
+        self.proposal_with_hash_limit(dag_transaction_service, 8_192, has_slack)
     }
 
     pub(super) fn proposal_with_hash_limit(
         &self,
         dag_transaction_service: &DagTransactionService,
-        maximum_hashes: u64,
+        target: u64,
+        has_slack: impl Fn() -> bool,
     ) -> Result<Option<PbftManagerProposalSessionStep>> {
         let Some((mut step, expected_period, expected_generation)) = ({
             let mut manager = self.manager_state();
@@ -215,12 +223,23 @@ impl PbftService {
                 return Ok(Some(step));
             }
             let requested_anchor = step.requested_anchor_hash;
+            let extended = has_slack();
+            let maximum = if extended { 12_288 } else { target };
             let prepared = dag_transaction_service.prepare_pbft_proposal_blocks(
                 expected_period,
                 requested_anchor,
-                maximum_hashes,
+                target,
+                maximum,
             )?;
-            let hash_prefix = prepared.as_ref().map_or(0, |order| order.hash_prefix);
+            // Order capture can consume the available slack. Use the shorter
+            // prefix of the same order if the worker needs to return to voting.
+            let (hash_prefix, extended_prefix) = prepared.as_ref().map_or((0, 0), |order| {
+                if extended && has_slack() {
+                    (order.hash_prefix, order.extended_prefix)
+                } else {
+                    (order.hash_prefix, order.hash_prefix)
+                }
+            });
             let report = match prepared {
                 Some(prepared) => PbftManagerProposalDagOrderReport {
                     anchor_hash: requested_anchor,
@@ -244,6 +263,7 @@ impl PbftService {
                 expected_generation,
                 report,
                 hash_prefix,
+                extended_prefix,
             );
             let Some(reported) = reported else {
                 return Ok(None);
@@ -257,13 +277,19 @@ impl PbftService {
         expected_generation: u64,
         report: PbftManagerProposalDagOrderReport,
         hash_prefix: usize,
+        extended_prefix: usize,
     ) -> Option<PbftManagerProposalSessionStep> {
         let mut manager = self.manager_state();
         if manager.proposal_session_generation != expected_generation {
             return Some(stale_pbft_manager_proposal_session_step());
         }
         manager.proposal_session.as_mut().map(|session| {
-            crate::pbft::manager::report_local_proposal_order(session, report, hash_prefix)
+            crate::pbft::manager::report_local_proposal_order(
+                session,
+                report,
+                hash_prefix,
+                extended_prefix,
+            )
         })
     }
 }

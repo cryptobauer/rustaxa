@@ -118,6 +118,34 @@ pub fn compose_value_proposal(
     eligible_wallet_indices: Vec<u64>,
     allow_retained_admission: bool,
 ) -> Result<ConsensusValueProposalAction> {
+    compose_timed_value_proposal(
+        service,
+        final_chain,
+        dag,
+        timestamp,
+        eligible_wallet_indices,
+        allow_retained_admission,
+        None,
+    )
+}
+
+fn has_order_slack(round: u64, wallets: usize, lambda_ms: u64, elapsed: Option<u64>) -> bool {
+    // Filter starts at two lambda intervals. Multiple local candidates
+    // require separate execution checks before the first gossip.
+    round == 1
+        && wallets == 1
+        && elapsed.is_some_and(|ms| lambda_ms.saturating_mul(2).saturating_sub(ms) >= 2_200)
+}
+
+pub(crate) fn compose_timed_value_proposal(
+    service: &PbftService,
+    final_chain: &FinalChain,
+    dag: &DagTransactionService,
+    timestamp: u64,
+    eligible_wallet_indices: Vec<u64>,
+    allow_retained_admission: bool,
+    elapsed: Option<(std::time::Instant, u64)>,
+) -> Result<ConsensusValueProposalAction> {
     let live = service.manager_snapshot();
     if eligible_wallet_indices.is_empty() {
         return Ok(ConsensusValueProposalAction::NoWork);
@@ -253,7 +281,19 @@ pub fn compose_value_proposal(
         has_non_finalized_fallback: fallback.is_some(),
         non_finalized_fallback_hash: fallback.unwrap_or_default(),
     });
-    let Some(step) = service.proposal_session_next_with_dag(dag)? else {
+    let slack = || {
+        has_order_slack(
+            live.round,
+            eligible_wallet_indices.len(),
+            live.current_round_lambda_ms,
+            // Account for the mutation lock wait and setup without a clock
+            // callback inside the owner mutation.
+            elapsed.map(|(sampled, ms)| {
+                ms.saturating_add(u64::try_from(sampled.elapsed().as_millis()).unwrap_or(u64::MAX))
+            }),
+        )
+    };
+    let Some(step) = service.proposal_session_with_slack(dag, slack)? else {
         return Ok(ConsensusValueProposalAction::NoWork);
     };
     if step.action != PbftManagerProposalAction::BuildProposal {
@@ -350,6 +390,16 @@ mod tests {
     use super::*;
     use k256::ecdsa::SigningKey;
     use k256::ecdsa::signature::hazmat::PrehashSigner;
+
+    #[test]
+    fn large_orders_require_a_single_early_first_round_candidate() {
+        assert!(has_order_slack(1, 1, 1400, Some(600)));
+        assert!(!has_order_slack(1, 1, 1400, Some(601)));
+        assert!(!has_order_slack(1, 1, 1400, None));
+        assert!(!has_order_slack(2, 1, 1400, Some(0)));
+        assert!(!has_order_slack(1, 2, 1400, Some(0)));
+        assert!(!has_order_slack(1, 1, 1000, Some(u64::MAX)));
+    }
 
     #[test]
     fn canonical_block_signing_round_trip() {

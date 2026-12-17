@@ -291,13 +291,14 @@ pub fn report_pbft_manager_proposal_dag_order(
     report: PbftManagerProposalDagOrderReport,
 ) -> PbftManagerProposalSessionStep {
     let count = report.dag_blocks.len();
-    report_local_proposal_order(session, report, count)
+    report_local_proposal_order(session, report, count, count)
 }
 
 pub(crate) fn report_local_proposal_order(
     session: &mut PbftManagerProposalSession,
     report: PbftManagerProposalDagOrderReport,
-    hash_prefix: usize,
+    ordinary_prefix: usize,
+    extended_prefix: usize,
 ) -> PbftManagerProposalSessionStep {
     let Some(requested_anchor) = session.requested_anchor else {
         session.terminal_status = Some(PbftManagerProposalStatus::InvalidBridgeFacts);
@@ -320,6 +321,14 @@ pub(crate) fn report_local_proposal_order(
     }
 
     let included = pbft_manager_proposal_clip(&report.dag_blocks, session.fact.pbft_gas_limit);
+    // The anchor may precede a dependency outside the gas prefix. Keep
+    // the strict predecessor search when only the extended order fits
+    // the hash target and the full order exceeds gas.
+    let hash_prefix = if ordinary_prefix < report.dag_blocks.len() {
+        extended_prefix.min(included)
+    } else {
+        ordinary_prefix
+    };
     if hash_prefix < report.dag_blocks.len() {
         // The requested anchor can precede a dependency in the order.
         // Only move back on GHOST and recompute the complete order.

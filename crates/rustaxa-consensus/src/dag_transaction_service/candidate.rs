@@ -9,10 +9,11 @@ pub(crate) struct DagPbftCandidatePayloadPreparation {
     pub total_gas: U256,
 }
 
-/// Canonical order and the longest prefix within the execution hash budget.
+/// Canonical order and the prefixes within the two local hash targets.
 pub(crate) struct ProposalOrder {
     pub blocks: Vec<DagPbftCandidateBlockFact>,
     pub hash_prefix: usize,
+    pub extended_prefix: usize,
 }
 
 /// One canonical DAG block fact prepared for native PBFT proposal planning.
@@ -55,6 +56,7 @@ impl DagTransactionService {
         &self,
         period: u64,
         anchor: H256,
+        target: u64,
         maximum_hashes: u64,
     ) -> Result<Option<ProposalOrder>> {
         let Some((order, storage)) = self.pbft_candidate_order_and_storage(period, anchor)? else {
@@ -63,6 +65,7 @@ impl DagTransactionService {
         let mut blocks = Vec::with_capacity(order.len());
         let mut hashes = std::collections::HashSet::new();
         let mut hash_prefix = 0;
+        let mut extended_prefix = 0;
         for hash in order {
             let Some(block_rlp) = storage
                 .dag()
@@ -74,13 +77,16 @@ impl DagTransactionService {
             let block = DagBlock::try_from(DagBlockRlp::new(&block_rlp))
                 .context("PBFT_PROPOSAL_DAG_BLOCK_DECODE")?;
             // Capture counts each hash once, including prior finalized transactions.
-            if hash_prefix == blocks.len()
+            if extended_prefix == blocks.len()
                 && block.transactions.into_iter().all(|tx| {
                     hashes.insert(tx);
                     hashes.len() as u64 <= maximum_hashes
                 })
             {
-                hash_prefix += 1;
+                extended_prefix += 1;
+                if hashes.len() as u64 <= target {
+                    hash_prefix = extended_prefix;
+                }
             }
             blocks.push(DagPbftCandidateBlockFact {
                 hash,
@@ -90,6 +96,7 @@ impl DagTransactionService {
         Ok(Some(ProposalOrder {
             blocks,
             hash_prefix,
+            extended_prefix,
         }))
     }
 

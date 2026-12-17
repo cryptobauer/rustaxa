@@ -15,6 +15,7 @@ impl ConsensusApplicationRuntime {
     pub(super) fn prepare_value_proposal<P, S, T, E, O>(
         &self,
         generation: u64,
+        timing: ConsensusTimingOrigins,
         session: &RuntimeSessionGuard<'_>,
         services: &ConsensusRuntimeServices<'_>,
         process: &P,
@@ -83,9 +84,15 @@ impl ConsensusApplicationRuntime {
                 eligible.push(identity.wallet_index);
             }
         }
-        let timestamp = {
-            let _operation = self.composition.callback()?;
-            process.unix_time_seconds()
+        let (timestamp, elapsed) = {
+            let operation = self.composition.callback()?;
+            let elapsed = operation.generation().map(|_| {
+                (
+                    std::time::Instant::now(),
+                    timing.round_elapsed_ms(process.now_millis()),
+                )
+            });
+            (process.unix_time_seconds(), elapsed)
         };
         let (action, proposal_generation) = {
             let operation = self.composition.mutation()?;
@@ -94,13 +101,14 @@ impl ConsensusApplicationRuntime {
                 return Ok(None);
             }
             (
-                compose_value_proposal(
+                compose_timed_value_proposal(
                     pbft,
                     final_chain,
                     dag_transaction,
                     timestamp,
                     eligible,
                     operation.generation().is_none(),
+                    elapsed,
                 )?,
                 operation.generation(),
             )

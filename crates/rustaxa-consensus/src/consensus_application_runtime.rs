@@ -93,7 +93,7 @@ use crate::consensus_state_actions::{
     compose_bound_state_vote, compose_consensus_state_action,
 };
 use crate::consensus_value_proposal::{
-    ConsensusValueProposalAction, complete_value_proposal_signing, compose_value_proposal,
+    ConsensusValueProposalAction, complete_value_proposal_signing, compose_timed_value_proposal,
 };
 use crate::dag_service::{
     DagProposerAddBlockReport, DagProposerSessionAction, DagProposerSessionBeginInput,

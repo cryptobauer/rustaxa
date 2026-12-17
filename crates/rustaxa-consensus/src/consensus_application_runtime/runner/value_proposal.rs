@@ -8,9 +8,14 @@ mod prepare;
 use prepare::PreparedValueProposal;
 
 impl ConsensusApplicationRuntime {
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "The round clock bounds local order selection."
+    )]
     pub(super) fn run_value_proposal<P, S, T, E, O>(
         &self,
         generation: u64,
+        timing: ConsensusTimingOrigins,
         session: &RuntimeSessionGuard<'_>,
         services: &ConsensusRuntimeServices<'_>,
         process: &P,
@@ -38,7 +43,7 @@ impl ConsensusApplicationRuntime {
             candidates,
             mut reward_votes_bundle_rlp,
             publish_selected_block,
-        }) = self.prepare_value_proposal(generation, session, services, process, ports)?
+        }) = self.prepare_value_proposal(generation, timing, session, services, process, ports)?
         else {
             return Ok(RuntimeActionFlow::Restart);
         };

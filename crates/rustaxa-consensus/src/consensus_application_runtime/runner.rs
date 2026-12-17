@@ -343,6 +343,7 @@ impl ConsensusApplicationRuntime {
                     PbftManagerRuntimeAction::RunValueProposal => {
                         match self.run_value_proposal(
                             generation,
+                            timing,
                             &session,
                             &services,
                             process,
