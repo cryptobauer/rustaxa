@@ -228,6 +228,9 @@ fn insert<S: TrieWriteStore>(
                     child: Box::new(child),
                 });
             }
+            let (&pivot, suffix) = remaining[common..]
+                .split_first()
+                .ok_or_else(|| corrupt("extension exceeds the fixed-width trie key"))?;
             let mut children = empty_children();
             let old_pivot = part[common] as usize;
             children[old_pivot] = if common + 1 == part.len() {
@@ -238,9 +241,9 @@ fn insert<S: TrieWriteStore>(
                     child,
                 }
             };
-            let new_pivot = remaining[common] as usize;
+            let new_pivot = usize::from(pivot);
             children[new_pivot] = Node::Leaf {
-                part: LeafPath::pack(&remaining[common + 1..]),
+                part: LeafPath::pack(suffix),
                 value: value.into_boxed_slice(),
             };
             let branch = Node::Branch(Box::new(children));

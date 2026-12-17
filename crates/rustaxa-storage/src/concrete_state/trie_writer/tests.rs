@@ -505,3 +505,27 @@ fn terminal_width_and_padding_fail_before_a_value_lookup() {
         );
     }
 }
+
+#[test]
+fn extension_split_requires_a_remaining_key_nibble() {
+    let store = MemoryStore::default();
+    let mut compact = [0u8; 33];
+    compact[0] = 0x10;
+    let mut row = RlpStream::new_list(2);
+    row.append(&compact.as_slice())
+        .append(&[7u8; 32].as_slice());
+    let raw = row.out().to_vec();
+    let root = keccak256(&raw);
+    store.nodes.borrow_mut().insert(root, raw);
+    let open = || IncrementalTrie::new(&store, "nodes", TrieSchema::Storage, root);
+    assert!(matches!(
+        open().put([0; 32], vec![1]),
+        Err(ConcreteReadError::Corrupt(reason)) if reason == "extension exceeds the fixed-width trie key"
+    ));
+
+    let mut trie = open();
+    let mut key = [0; 32];
+    key[31] = 1;
+    trie.put(key, vec![1]).unwrap();
+    assert_ne!(trie.commit().unwrap().root, root);
+}
