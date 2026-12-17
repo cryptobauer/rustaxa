@@ -567,3 +567,23 @@ fn replay_reuse_rechecks_first_transfer_after_native_call() {
         "FINAL_CHAIN_NATIVE_CONTEXT_OUTCOME_MISMATCH",
     );
 }
+
+#[test]
+fn external_transfers_reuse_the_boundary_without_skipping_account_effects() {
+    let mut fixture = Fixture::new("external-reuse", 4);
+    for tx in &mut fixture.transactions[1..3] {
+        tx.kind = FINAL_CHAIN_EXECUTION_TX_KIND_EXTERNAL_EVM_CALL;
+    }
+    let checks = [
+        FullBoundary(0),
+        FullTransition(0),
+        Completed(0),
+        ReusedBoundary(1),
+        Completed(1),
+        ReusedBoundary(2),
+        Completed(2),
+        ReusedBoundary(3),
+        Completed(3),
+    ];
+    trace_replay(|| fixture.replay(fixture.snapshot()), None, &checks).unwrap();
+}

@@ -62,7 +62,6 @@ impl FinalChain {
         for (transaction, effect) in transactions.iter().zip(transaction_effects) {
             #[cfg(test)]
             replay_reuse_tests::change_before_snapshot(effect.index, &mut dpos_snapshot);
-            let dpos_before_effect = dpos_snapshot.clone();
             let mut semantic_changes = BTreeMap::new();
             let mut replay_boundary = None;
             anyhow::ensure!(
@@ -75,11 +74,16 @@ impl FinalChain {
                 && native_context.is_some()
                 && native_replay
                     .as_ref()
-                    .is_some_and(|replay| replay.projection_snapshot() == &dpos_before_effect);
+                    .is_some_and(|replay| replay.projection_snapshot() == &dpos_snapshot);
             let reuse_boundary =
-                empty_native_effect && validated_snapshot.as_ref() == Some(&dpos_before_effect);
+                empty_native_effect && validated_snapshot.as_ref() == Some(&dpos_snapshot);
             #[cfg(test)]
             let reuse_boundary = replay_reuse_tests::record_boundary(effect.index, reuse_boundary);
+            // A reused boundary already owns an exact copy of the active snapshot.
+            let dpos_before_effect = validated_snapshot
+                .take()
+                .filter(|_| reuse_boundary)
+                .unwrap_or_else(|| dpos_snapshot.clone());
             if !reuse_boundary
                 && let (Some(replay), Some(context)) = (native_replay.as_mut(), native_context)
             {
@@ -192,7 +196,11 @@ impl FinalChain {
                 apply_concrete_account_projection(&mut accounts, &effect.accounts)?;
             } else {
                 if let Some(replay) = native_replay.as_ref() {
-                    dpos_snapshot = replay.projection_snapshot().clone();
+                    // No invocation ran on a reused boundary. The active snapshot
+                    // still equals the replay state checked above.
+                    if !reuse_boundary {
+                        dpos_snapshot = replay.projection_snapshot().clone();
+                    }
                 } else {
                     for invocation in &effect.invocations {
                         self.replay_concrete_precompile_invocation(
@@ -240,6 +248,7 @@ impl FinalChain {
                 // canonical rows and all transition checks repeat the prior success.
                 let unchanged = empty_native_effect && dpos_snapshot == dpos_before_effect;
                 if reuse_boundary && unchanged {
+                    validated_snapshot = Some(dpos_before_effect);
                     #[cfg(test)]
                     replay_reuse_tests::record_completion(effect.index);
                     continue;
