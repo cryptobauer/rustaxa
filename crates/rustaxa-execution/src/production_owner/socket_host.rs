@@ -394,7 +394,7 @@ impl PeerState {
 
 #[derive(Default)]
 struct KnownObjects {
-    hashes: HashSet<[u8; 32]>,
+    hashes: rustaxa_consensus::transaction::queue::PeerKnowledge,
     order: VecDeque<([u8; 32], u64)>,
     last_chain_size: u64,
 }
@@ -441,4 +441,21 @@ impl Worker {
             self.blacklist.insert(peer.node, Instant::now());
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn periodic_transaction_knowledge_follows_session_eviction() {
+    let mut objects = KnownObjects::default();
+    for id in 1..=3 {
+        objects.insert([id; 32], 1, 2, 1);
+    }
+    assert!(!objects.hashes.contains(&[1; 32]));
+    assert!(objects.hashes.contains(&[2; 32]));
+    objects.insert([4; 32], 12, 2, 1);
+    assert!(!objects.hashes.contains(&[2; 32]));
+    assert!(!objects.hashes.contains(&[3; 32]));
+    assert!(objects.hashes.contains(&[4; 32]));
+    let replacement = KnownObjects::default();
+    assert!(!replacement.hashes.contains(&[4; 32]));
 }

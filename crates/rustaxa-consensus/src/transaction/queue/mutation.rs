@@ -269,6 +269,15 @@ impl TransactionQueue {
             .queue_transactions_gas_prices
             .entry(Reverse(entry.gas_price))
             .or_default() += entry.gas;
+        // A replacement or a late lower nonce can invalidate an earlier scan.
+        for progress in &mut self.gossip_progress {
+            if progress
+                .through(&entry.sender)
+                .is_some_and(|nonce| entry.nonce <= nonce)
+            {
+                progress.forget(&entry.sender);
+            }
+        }
         self.account_nonce_transactions
             .entry(entry.sender)
             .or_default()
@@ -316,6 +325,9 @@ impl TransactionQueue {
             transactions.remove(&entry.nonce);
             if transactions.is_empty() {
                 self.account_nonce_transactions.remove(&entry.sender);
+                for progress in &mut self.gossip_progress {
+                    progress.forget(&entry.sender);
+                }
             }
         }
         if let Some(gas) = self

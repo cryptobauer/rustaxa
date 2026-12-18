@@ -95,6 +95,7 @@ impl TransactionQueue {
         &mut self,
         limit: usize,
         second_lane: bool,
+        peers: &[&PeerKnowledge],
     ) -> Vec<Vec<&TransactionQueueEntry>> {
         use std::ops::Bound::{Excluded, Unbounded};
 
@@ -102,6 +103,8 @@ impl TransactionQueue {
         // A shared cursor could permanently partition senders between lanes.
         let cursor = &mut self.last_gossip_sender[usize::from(second_lane)];
         let start = cursor.take().map_or(Unbounded, Excluded);
+        let progress = &mut self.gossip_progress[usize::from(second_lane)];
+        progress.refresh(peers);
         let accounts = &self.account_nonce_transactions;
         let mut pending = VecDeque::new();
         let mut groups = Vec::new();
@@ -111,9 +114,13 @@ impl TransactionQueue {
             .chain(accounts.iter())
             .take(accounts.len().min(limit))
         {
+            if accounts.len() > limit {
+                *cursor = Some(*sender);
+            }
+            let first = progress.through(sender).map_or(Unbounded, Excluded);
             let mut entries = transactions
-                .values()
-                .filter_map(|hash| self.entries.get(hash).map(|stored| &stored.entry));
+                .range((first, Unbounded))
+                .filter_map(|(_, hash)| self.entries.get(hash).map(|stored| &stored.entry));
             let Some(entry) = entries.next() else {
                 continue;
             };
@@ -122,9 +129,6 @@ impl TransactionQueue {
             }
             groups.push(vec![entry]);
             remaining -= 1;
-            if accounts.len() > limit {
-                *cursor = Some(*sender);
-            }
         }
         while remaining != 0 {
             let Some((index, mut entries)) = pending.pop_front() else {
@@ -135,6 +139,9 @@ impl TransactionQueue {
                 remaining -= 1;
                 pending.push_back((index, entries));
             }
+        }
+        if !peers.is_empty() {
+            groups.retain_mut(|group| progress.trim(group, peers));
         }
         groups
     }

@@ -74,7 +74,24 @@ impl Worker {
     fn execute_egress(&mut self, request: NetworkEgressPrepareRequest, relay: bool) -> Result<u64> {
         let lane = request.transport_lane;
         let source = request.source_payload_id;
-        let preparation = self.client.prepare_egress(request)?;
+        let preparation = if request.family == NETWORK_EGRESS_FAMILY_TRANSACTION_GOSSIP
+            && request.payload_bytes.is_empty()
+        {
+            let knowledge = self
+                .peers
+                .values()
+                .filter(|s| {
+                    s.ready
+                        && !s.syncing
+                        && (lane == 0 || s.lane == lane)
+                        && self.socket.is_live(&s.session)
+                })
+                .map(|s| &s.known[0].hashes)
+                .collect::<Vec<_>>();
+            self.client.prepare_periodic_gossip(request, &knowledge)?
+        } else {
+            self.client.prepare_egress(request)?
+        };
         let mut targets = BTreeMap::new();
         let mut peers = Vec::new();
         for (node, state) in &self.peers {

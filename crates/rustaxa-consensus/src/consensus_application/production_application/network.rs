@@ -392,9 +392,22 @@ impl BoundConsensusApplication {
         &self,
         request: NetworkEgressPrepareRequest,
     ) -> Result<NetworkEgressPreparation> {
+        self.network_prepare_egress_with_peers(request, &[])
+    }
+
+    /// Borrows current transport knowledge only for periodic transaction selection.
+    #[doc(hidden)]
+    pub fn network_prepare_egress_with_peers(
+        &self,
+        request: NetworkEgressPrepareRequest,
+        peers: &[&crate::transaction::queue::PeerKnowledge],
+    ) -> Result<NetworkEgressPreparation> {
         let _action = self.source.mutation()?;
         if !proposal_egress::requires_proposal_egress_lease(&request) {
-            return self.core.network_api.prepare_egress(request);
+            return self
+                .core
+                .network_api
+                .prepare_egress_with_peers(request, peers);
         }
         self.source
             .authorize_proposal_egress_preparation(&request)?;

@@ -472,7 +472,7 @@ fn transaction_gossip_snapshot_stops_in_nonce_order_at_both_limits() -> Result<(
         }
         assert_eq!(id as usize, count);
     }
-    let periodic = root.periodic_gossip(false)?;
+    let periodic = root.periodic_gossip(false, &[])?;
     assert_eq!(periodic.len(), 56);
     assert_eq!(
         periodic
@@ -491,10 +491,10 @@ fn transaction_gossip_snapshot_stops_in_nonce_order_at_both_limits() -> Result<(
     }
     let mut state = root.lock_transaction()?;
     let queue = &mut state.queue;
-    assert!(queue.gossip_groups(0, false).is_empty());
+    assert!(queue.gossip_groups(0, false, &[]).is_empty());
     for index in 0..57 {
         for lane in [false, true] {
-            let groups = queue.gossip_groups(1, lane);
+            let groups = queue.gossip_groups(1, lane, &[]);
             assert_eq!(groups.len(), 1);
             assert_eq!(
                 groups[0][0].sender.as_bytes(),
@@ -503,7 +503,7 @@ fn transaction_gossip_snapshot_stops_in_nonce_order_at_both_limits() -> Result<(
         }
     }
     for lane in [false, true] {
-        let groups = queue.gossip_groups(112, lane);
+        let groups = queue.gossip_groups(112, lane, &[]);
         assert_eq!(groups.len(), 56);
         assert_eq!(groups.iter().map(Vec::len).sum::<usize>(), 112);
         assert_eq!(groups[0].len(), 3);

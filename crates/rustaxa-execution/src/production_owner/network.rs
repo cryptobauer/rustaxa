@@ -308,6 +308,16 @@ impl ProductionNetworkClient {
     ) -> Result<NetworkEgressPreparation> {
         self.owner.inner.application.network_prepare_egress(request)
     }
+    pub(super) fn prepare_periodic_gossip(
+        &self,
+        request: NetworkEgressPrepareRequest,
+        peers: &[&rustaxa_consensus::transaction::queue::PeerKnowledge],
+    ) -> Result<NetworkEgressPreparation> {
+        self.owner
+            .inner
+            .application
+            .network_prepare_egress_with_peers(request, peers)
+    }
     pub fn plan_egress(&self, request: NetworkEgressPlanRequest) -> Result<NetworkIngressDecision> {
         self.owner.inner.application.network_plan_egress(request)
     }

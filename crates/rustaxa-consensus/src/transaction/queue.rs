@@ -6,6 +6,8 @@ use ethereum_types::{H160, H256, U256};
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
+mod gossip;
+pub use gossip::PeerKnowledge;
 mod mutation;
 mod ordering;
 #[cfg(test)]
@@ -181,6 +183,7 @@ impl KnownTransactionCache {
 pub struct TransactionQueue {
     entries: HashMap<H256, StoredTransaction>,
     known_transactions: KnownTransactionCache,
+    gossip_progress: [gossip::GossipProgress; 2],
     last_gossip_sender: [Option<H160>; 2],
     account_nonce_transactions: BTreeMap<H160, BTreeMap<U256, H256>>,
     queue_transactions_gas_prices: BTreeMap<Reverse<U256>, u64>,
@@ -202,6 +205,7 @@ impl TransactionQueue {
                 max_size.saturating_mul(2),
                 max_size / 5,
             ),
+            gossip_progress: Default::default(),
             last_gossip_sender: [None; 2],
             account_nonce_transactions: BTreeMap::new(),
             queue_transactions_gas_prices: BTreeMap::new(),

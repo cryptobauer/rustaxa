@@ -248,11 +248,12 @@ impl DagTransactionService {
     pub(crate) fn periodic_gossip(
         &self,
         second_lane: bool,
+        peers: &[&crate::transaction::queue::PeerKnowledge],
     ) -> Result<Vec<TransactionGossipAccount>> {
         let mut transaction = self.transaction.lock()?;
         Ok(transaction
             .queue
-            .gossip_groups(5_500, second_lane)
+            .gossip_groups(5_500, second_lane, peers)
             .into_iter()
             .map(|group| TransactionGossipAccount {
                 sender: group[0].sender,

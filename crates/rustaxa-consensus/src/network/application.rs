@@ -406,10 +406,18 @@ impl ConsensusNetworkApi {
         &self,
         request: NetworkEgressPrepareRequest,
     ) -> Result<NetworkEgressPreparation> {
+        self.prepare_egress_with_peers(request, &[])
+    }
+
+    pub(crate) fn prepare_egress_with_peers(
+        &self,
+        request: NetworkEgressPrepareRequest,
+        peers: &[&crate::transaction::queue::PeerKnowledge],
+    ) -> Result<NetworkEgressPreparation> {
         let transaction_accounts: Vec<TransactionGossipAccount> = match request.family {
             NETWORK_EGRESS_FAMILY_TRANSACTION_GOSSIP if request.payload_bytes.is_empty() => self
                 .dag_transaction
-                .periodic_gossip(request.transport_lane == 6)?,
+                .periodic_gossip(request.transport_lane == 6, peers)?,
             _ => Vec::new(),
         };
         let dag_transactions: Vec<TransactionGossipEntry> = match request.family {
