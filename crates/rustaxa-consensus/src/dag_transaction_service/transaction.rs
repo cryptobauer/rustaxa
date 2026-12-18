@@ -168,7 +168,7 @@ impl DagTransactionService {
             rlp: envelope.rlp,
             last_block_number: rules.last_block_number,
         };
-        let report = self.transaction.execute_public_admission(
+        let report = self.transaction.admit_decoded_envelope(
             verification,
             admission,
             TransactionServiceFinalChainAdmissionFact {

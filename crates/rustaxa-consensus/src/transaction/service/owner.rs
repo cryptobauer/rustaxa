@@ -290,6 +290,26 @@ impl TransactionService {
             .execute_public_admission(verify_fact, admission_fact, final_chain_fact, entry)
     }
 
+    /// Accepts only entries built directly from regular signed decoding.
+    pub(crate) fn admit_decoded_envelope(
+        &self,
+        verify_fact: TransactionManagerVerifyTransactionFact,
+        admission_fact: TransactionServiceValidatedAdmissionFact,
+        final_chain_fact: TransactionServiceFinalChainAdmissionFact,
+        entry: TransactionQueueEntry,
+    ) -> Result<TransactionServicePublicAdmissionReport> {
+        let mut state = self.lock()?;
+        let report =
+            state.execute_public_admission(verify_fact, admission_fact, final_chain_fact, entry)?;
+        if let Some(admission) = &report.admission
+            && admission.transaction_status == TransactionQueueInsertStatus::Inserted
+            && let Some(hash) = admission.inserted_hash
+        {
+            state.queue.mark_signed_decode(hash);
+        }
+        Ok(report)
+    }
+
     /// Persists and publishes finalized transaction status plus periodic queue purge.
     ///
     /// Count persistence precedes all live publication. The complete status

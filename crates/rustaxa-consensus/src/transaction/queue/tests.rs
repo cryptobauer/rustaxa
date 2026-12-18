@@ -355,3 +355,25 @@ fn proposer_rotation_breaks_only_equal_price_ties() {
         queue.proposal_transactions(4, 0)
     );
 }
+
+#[test]
+fn signed_facts_do_not_survive_queue_replacement_or_demotion() {
+    let mut queue = TransactionQueue::new(100);
+    let tx = entry(1, 1, 10, 1);
+    let hash = tx.hash;
+    queue.insert(tx.clone(), true).unwrap();
+    assert_eq!(queue.signed_proposal_facts(hash, &tx.rlp), None);
+    queue.mark_signed_decode(hash);
+    assert_eq!(
+        queue.signed_proposal_facts(hash, &tx.rlp),
+        Some((tx.nonce, tx.sender))
+    );
+    assert_eq!(queue.signed_proposal_facts(hash, &[0xfe, 0xed]), None);
+    assert_eq!(queue.signed_proposal_facts(H256::zero(), &tx.rlp), None);
+    queue.demote(hash, 33);
+    assert_eq!(queue.signed_proposal_facts(hash, &tx.rlp), None);
+    queue.erase_plan(hash);
+    queue.insert(tx.clone(), true).unwrap();
+    assert!(queue.is_proposable(hash));
+    assert_eq!(queue.signed_proposal_facts(hash, &tx.rlp), None);
+}

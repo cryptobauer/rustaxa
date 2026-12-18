@@ -152,6 +152,11 @@ pub(super) fn keccak256_bytes(bytes: &[u8]) -> [u8; 32] {
     hash
 }
 
+#[cfg(test)]
+thread_local! {
+    pub(super) static FALLBACK_DECODES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 impl DagTransactionService {
     /// Prepares one add-block transition without mutating live or durable state.
     ///
@@ -171,7 +176,7 @@ impl DagTransactionService {
         request: DagAddBlockPrepareRequest,
         decoded: &[Cow<'_, DecodedDagTransaction>],
     ) -> Result<DagAddBlockPreparation> {
-        let (mut dag, _transaction) = self.lock_dag_and_transaction()?;
+        let (mut dag, transaction) = self.lock_dag_and_transaction()?;
         ensure!(
             dag.pending_add_block.is_none(),
             "DAG_ADD_BLOCK_SESSION_ALREADY_ACTIVE"
@@ -226,13 +231,24 @@ impl DagTransactionService {
                     expected_hash == payload.hash,
                     "DAG_ADD_BLOCK_PREPARE_TRANSACTION_ORDER_MISMATCH"
                 );
-                let (hash, nonce, sender) = match decoded.get(input_index) {
-                    Some(transaction)
-                        if transaction.transaction_rlp() == payload.transaction_rlp.as_slice() =>
-                    {
-                        (transaction.hash, transaction.nonce, transaction.sender)
-                    }
-                    _ => {
+                let known = decoded
+                    .get(input_index)
+                    .filter(|tx| tx.transaction_rlp() == payload.transaction_rlp.as_slice())
+                    .map(|tx| (tx.hash, tx.nonce, tx.sender))
+                    .or_else(|| {
+                        if !request.proposed {
+                            return None;
+                        }
+                        transaction
+                            .queue
+                            .signed_proposal_facts(expected_hash, &payload.transaction_rlp)
+                            .map(|(nonce, sender)| (expected_hash, nonce, Some(sender)))
+                    });
+                let (hash, nonce, sender) = match known {
+                    Some(facts) => facts,
+                    None => {
+                        #[cfg(test)]
+                        FALLBACK_DECODES.set(FALLBACK_DECODES.get() + 1);
                         let envelope = LegacyTransactionEnvelope::decode(&payload.transaction_rlp)
                             .context("DAG_ADD_BLOCK_PREPARE_TRANSACTION_DECODE")?;
                         (envelope.hash, envelope.nonce, envelope.sender)

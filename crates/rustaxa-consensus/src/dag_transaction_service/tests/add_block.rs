@@ -65,6 +65,53 @@ fn add_block_reuses_only_facts_bound_to_the_transaction_bytes() -> Result<()> {
             }],
         }
     };
+    let sender = envelope.sender.unwrap();
+    let (report, _) = root.submit_decoded_public_transaction(
+        envelope.clone(),
+        PublicTransactionRules {
+            expected_chain_id: 2999,
+            maximum_gas_limit: 30_000_000,
+            minimum_gas_price: U256::zero(),
+            last_block_number: 0,
+            cornus_active: false,
+        },
+        PublicTransactionFinalChainFacts {
+            sender: sender.0,
+            account_found: true,
+            account_nonce: U256::zero(),
+            account_balance: U256::MAX,
+            finalized_period: None,
+        },
+    )?;
+    assert!(report.accepted);
+    assert_eq!(
+        root.lock_transaction()?
+            .queue
+            .signed_proposal_facts(envelope.hash, &transaction_rlp),
+        Some((envelope.nonce, sender))
+    );
+    let mut local = request(envelope.hash, envelope.hash, transaction_rlp.clone());
+    local.proposed = true;
+    use crate::dag_transaction_service::add_block::FALLBACK_DECODES;
+    FALLBACK_DECODES.set(0);
+    let prepared = root.prepare_add_block(local)?;
+    assert_eq!(FALLBACK_DECODES.get(), 0);
+    assert_eq!(prepared.account_requests[0].sender, sender);
+    assert!(root.abort_add_block(prepared.cursor_id)?);
+    let mut changed = request(envelope.hash, envelope.hash, vec![0xff]);
+    changed.proposed = true;
+    changed.block_rlp =
+        composed_add_block_rlp(H256::repeat_byte(1), 1, &[envelope.hash, other_hash]);
+    changed.expected_hash = keccak256(&changed.block_rlp);
+    changed.transactions.push(DagAddBlockTransactionPayload {
+        hash: envelope.hash,
+        transaction_rlp: vec![],
+    });
+    assert_eq!(
+        root.prepare_add_block(changed).unwrap_err().to_string(),
+        "DAG_ADD_BLOCK_PREPARE_TRANSACTION_DECODE"
+    );
+    assert_eq!(FALLBACK_DECODES.get(), 1);
     for (block_hash, payload_hash, bytes, expected_error) in [
         (
             envelope.hash,

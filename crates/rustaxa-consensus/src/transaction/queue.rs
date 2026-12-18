@@ -122,6 +122,7 @@ pub struct TransactionQueueAccountNonceFact {
 struct StoredTransaction {
     entry: TransactionQueueEntry,
     proposable: bool,
+    signed_decode: bool,
 }
 
 /// FIFO transaction-known cache used by the Rust-backed queue admission path.
@@ -197,6 +198,20 @@ pub struct TransactionQueue {
 }
 
 impl TransactionQueue {
+    // Only the owner that inserted a freshly decoded signed envelope can
+    // establish this property. Public queue entries can contain arbitrary facts.
+    pub(super) fn mark_signed_decode(&mut self, hash: H256) {
+        if let Some(slot) = self.entries.get_mut(&hash) {
+            slot.signed_decode = true;
+        }
+    }
+
+    pub(crate) fn signed_proposal_facts(&self, hash: H256, bytes: &[u8]) -> Option<(U256, H160)> {
+        let slot = self.entries.get(&hash)?;
+        (slot.proposable && slot.signed_decode && slot.entry.rlp == bytes)
+            .then_some((slot.entry.nonce, slot.entry.sender))
+    }
+
     /// Creates an empty transaction queue with the same derived limits as the legacy C++ queue.
     pub fn new(max_size: u64) -> Self {
         Self {

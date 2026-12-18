@@ -285,6 +285,7 @@ impl TransactionQueue {
         slot.insert(StoredTransaction {
             entry,
             proposable: true,
+            signed_decode: false,
         });
         Ok(())
     }
@@ -299,6 +300,7 @@ impl TransactionQueue {
         slot.insert(StoredTransaction {
             entry,
             proposable: false,
+            signed_decode: false,
         });
         Ok(())
     }
