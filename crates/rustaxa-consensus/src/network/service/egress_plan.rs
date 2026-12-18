@@ -34,10 +34,17 @@ impl ConsensusNetworkApi {
             }
             _ => 1,
         };
+        let maximum_marks_per_peer = match &pending.payload {
+            PendingNetworkEgressPayload::TransactionGossip { .. } => pending
+                .probes
+                .len()
+                .min(super::transaction_packets::MAX_TRANSACTIONS_PER_PACKET),
+            _ => pending.probes.len(),
+        };
         let maximum_new_effects = request
             .peers
             .len()
-            .saturating_mul(pending.probes.len().saturating_add(maximum_sends_per_peer));
+            .saturating_mul(maximum_marks_per_peer.saturating_add(maximum_sends_per_peer));
         ensure!(
             self.pending_effects
                 .len()
