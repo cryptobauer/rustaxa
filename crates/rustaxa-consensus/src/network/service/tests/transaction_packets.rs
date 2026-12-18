@@ -53,6 +53,7 @@ fn transaction_gossip_known_marks_depend_on_successful_send() {
                 transaction_rlp: vec![0x01],
             }],
         }],
+        &[0],
     );
     assert_eq!(decision.queued_effect_count, 2);
     let send = api.drain_work(6, 10).effects;
@@ -69,7 +70,7 @@ fn transaction_gossip_preserves_unknown_member_order_for_each_peer() {
     let decision = api.enqueue_transaction_gossip(
         6,
         77,
-        vec![(peer(4), vec![[2; 32]]), (peer(5), vec![[1; 32]])],
+        vec![(peer(4), vec![2]), (peer(5), vec![1])],
         vec![TransactionGossipAccount {
             sender: [3; 20].into(),
             transactions: (1..=3)
@@ -79,6 +80,7 @@ fn transaction_gossip_preserves_unknown_member_order_for_each_peer() {
                 })
                 .collect(),
         }],
+        &[0, 1, 2],
     );
     assert_eq!(decision.queued_effect_count, 6);
     let sends = api.drain_work(6, 10).effects;
@@ -140,6 +142,8 @@ fn transaction_gossip_validates_ids_and_uses_the_last_probe_for_a_repeated_hash(
     for (ids, message) in [
         (vec![1, 1], "NETWORK_EGRESS_DUPLICATE_PROBE"),
         (vec![3], "NETWORK_EGRESS_UNKNOWN_PROBE"),
+        (vec![3, 1, 1], "NETWORK_EGRESS_UNKNOWN_PROBE"),
+        (vec![1, 1, 3], "NETWORK_EGRESS_DUPLICATE_PROBE"),
     ] {
         let token = prepare(&mut api);
         let error = api
@@ -177,6 +181,14 @@ fn transaction_gossip_validates_ids_and_uses_the_last_probe_for_a_repeated_hash(
             .unwrap_err();
         assert_eq!(error.to_string(), message);
     }
+    let token = prepare(&mut api);
+    let error = api
+        .plan_egress(NetworkEgressPlanRequest {
+            token,
+            peers: vec![snapshot(1, vec![]), snapshot(1, vec![3])],
+        })
+        .unwrap_err();
+    assert_eq!(error.to_string(), "NETWORK_EGRESS_DUPLICATE_PEER");
     let token = prepare(&mut api);
     api.plan_egress(NetworkEgressPlanRequest {
         token,
@@ -264,6 +276,69 @@ fn repeated_hash_across_rotated_accounts_uses_last_probe_for_each_peer() {
 }
 
 #[test]
+fn transaction_gossip_known_bits_cross_word_and_packet_boundaries() {
+    let mut api = ConsensusNetworkApi::new();
+    let hash_for = |id: u32| {
+        let mut hash = [0; 32];
+        hash[28..].copy_from_slice(&id.to_be_bytes());
+        hash
+    };
+    let payload_for = |id: u32| rlp::encode(&id).to_vec();
+    let transactions = (0..1_024_u32)
+        .map(|id| crate::TransactionGossipEntry {
+            hash: H256::from(hash_for(id)),
+            transaction_rlp: payload_for(id),
+        })
+        .collect();
+    let prepared = api
+        .prepare_egress(
+            NetworkEgressPrepareRequest {
+                family: NETWORK_EGRESS_FAMILY_TRANSACTION_GOSSIP,
+                transport_lane: 6,
+                source_payload_id: 99,
+                source_peer_id: peer(0),
+                rebroadcast: false,
+                object_hash: [0; 32],
+                payload_bytes: Vec::new(),
+                related_payload_bytes: Vec::new(),
+            },
+            vec![TransactionGossipAccount {
+                sender: [3; 20].into(),
+                transactions,
+            }],
+            Vec::new(),
+            77,
+        )
+        .unwrap();
+    let snapshot = |id, known_probe_ids| NetworkEgressPeerSnapshot {
+        peer_id: peer(id),
+        known_probe_ids,
+        ..Default::default()
+    };
+    let planned = api
+        .plan_egress(NetworkEgressPlanRequest {
+            token: prepared.token,
+            peers: vec![
+                snapshot(0, vec![1_023]),
+                NetworkEgressPeerSnapshot {
+                    syncing: true,
+                    ..snapshot(3, vec![511])
+                },
+                snapshot(1, (0..1_024).collect()),
+                snapshot(2, (0..512).collect()),
+            ],
+        })
+        .unwrap();
+    assert_eq!(planned.queued_effect_count, 501);
+    let sends = api.drain_work(6, 600).effects;
+    assert_eq!(sends.len(), 1);
+    assert_eq!(sends[0].peer_id, peer(2));
+    let (full, hashes) = decode_transaction_packet(&sends[0].payload_bytes).unwrap();
+    assert_eq!(full, (512..1_012_u32).map(payload_for).collect::<Vec<_>>());
+    assert_eq!(hashes, (1_012..1_024_u32).map(hash_for).collect::<Vec<_>>());
+}
+
+#[test]
 fn full_transaction_gossip_snapshot_fits_twelve_peer_effect_budget() {
     let mut api = ConsensusNetworkApi::new();
     let transactions = (0..5_500_u64)
@@ -347,7 +422,16 @@ fn benchmark_transaction_gossip_plan() {
         .unwrap_or_else(|_| "32".to_owned())
         .parse()
         .unwrap();
-    assert!((1..=12).contains(&peers) && known_percent <= 100 && (1..=256).contains(&repetitions));
+    let probes: usize = std::env::var("RUSTAXA_T26_PROBES")
+        .unwrap_or_else(|_| "5500".to_owned())
+        .parse()
+        .unwrap();
+    assert!(
+        (1..=12).contains(&peers)
+            && known_percent <= 100
+            && (1..=256).contains(&repetitions)
+            && (128..=5_500).contains(&probes)
+    );
 
     let mut accounts = Vec::with_capacity(128);
     let mut known_ids = Vec::new();
@@ -355,7 +439,11 @@ fn benchmark_transaction_gossip_plan() {
     for sender in 0..128_u64 {
         let mut address = [0; 20];
         address[12..].copy_from_slice(&(sender + 1).to_be_bytes());
-        let count = if sender < 124 { 43 } else { 42 };
+        let count = probes / 128 + usize::from(sender < (probes % 128) as u64);
+        let known = count * known_percent / 100
+            + usize::from(
+                probes != 5_500 && (sender * 37 % 100) < (count * known_percent % 100) as u64,
+            );
         let mut transactions = Vec::with_capacity(count);
         for nonce in 0..count {
             let mut rlp = RlpStream::new_list(3);
@@ -368,7 +456,7 @@ fn benchmark_transaction_gossip_plan() {
                 hash,
                 transaction_rlp: payload,
             });
-            if nonce < count * known_percent / 100 {
+            if nonce < known {
                 known_ids.push(probe_id);
             }
             probe_id += 1;
@@ -378,7 +466,7 @@ fn benchmark_transaction_gossip_plan() {
             transactions,
         });
     }
-    assert_eq!(probe_id, 5_500);
+    assert_eq!(probe_id as usize, probes);
     let peer_snapshots = (1..=peers)
         .map(|id| NetworkEgressPeerSnapshot {
             peer_id: peer(id),
@@ -411,7 +499,7 @@ fn benchmark_transaction_gossip_plan() {
                 77,
             )
             .unwrap();
-        assert_eq!(prepared.probes.len(), 5_500);
+        assert_eq!(prepared.probes.len(), probes);
         let peers = peer_snapshots.clone();
         if profile_allocations {
             println!("STAGE t26_plan_begin 0");
@@ -456,7 +544,7 @@ fn benchmark_transaction_gossip_plan() {
         api.pending_effects.clear();
     }
     println!(
-        "T26_PLAN peers={peers} known={known_percent} reps={repetitions} probes=5500 effects={effect_count} packet_bytes={packet_bytes} cpu_ns={plan_cpu} wall_ns={plan_wall} digest={:#x}",
+        "T26_PLAN peers={peers} known={known_percent} reps={repetitions} probes={probes} effects={effect_count} packet_bytes={packet_bytes} cpu_ns={plan_cpu} wall_ns={plan_wall} digest={:#x}",
         keccak256(&digests)
     );
 }
