@@ -278,7 +278,7 @@ fn packet_pipeline_smoke() -> Result<()> {
 }
 
 #[test]
-fn failed_gossip_write_leaves_transaction_knowledge_unset() -> Result<()> {
+fn failed_gossip_write_retries_after_reconnection() -> Result<()> {
     let storage = tempfile::tempdir()?;
     let fixture = Fixture::new(storage.path())?;
     let application = fixture.open(&storage.path().join("memory"))?;
@@ -303,6 +303,23 @@ fn failed_gossip_write_leaves_transaction_knowledge_unset() -> Result<()> {
     assert!(driver.barrier(true).is_err());
     assert!(!driver.peer_knows_transaction(receiver.peer(), hash)?);
     assert_eq!(sink.snapshot().total.failed, 1);
+    let retry_receiver = driver.add_peer(identity(3))?;
+    assert_ne!(retry_receiver.peer(), receiver.peer());
+    sink.reset();
+    driver.barrier(true)?;
+    assert!(driver.peer_knows_transaction(retry_receiver.peer(), hash)?);
+    let snapshot = sink.snapshot();
+    assert_eq!(snapshot.total.failed, 0);
+    let retry = snapshot
+        .packets
+        .context("missing exact packet capture")?
+        .into_iter()
+        .filter(|packet| {
+            packet.peer == *retry_receiver.peer() && packet.kind == PacketType::TransactionPacket
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(retry.len(), 1);
+    assert_eq!(retry[0].payload, packet);
     driver.stop();
     Ok(())
 }

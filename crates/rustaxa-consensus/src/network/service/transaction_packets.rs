@@ -22,7 +22,7 @@ const ERROR_TRANSACTION_PACKET_TOO_LARGE: &str = "NETWORK_TRANSACTION_PACKET_TOO
 
 const ERROR_TRANSACTION_PACKET_REJECTED: &str = "NETWORK_TRANSACTION_PACKET_REJECTED";
 
-const MAX_TRANSACTIONS_PER_PACKET: usize = 500;
+pub(super) const MAX_TRANSACTIONS_PER_PACKET: usize = 500;
 
 const MAX_TRANSACTION_HASHES_PER_PACKET: usize = 5000;
 
@@ -314,8 +314,9 @@ impl ConsensusNetworkApi {
         &mut self,
         transport_lane: u32,
         source_payload_id: u64,
-        peers: Vec<([u8; 64], Vec<[u8; 32]>)>,
+        peers: Vec<([u8; 64], Vec<u64>)>,
         accounts: Vec<TransactionGossipAccount>,
+        last_probe_ids: &[u32],
     ) -> NetworkIngressDecision {
         if accounts.is_empty() || peers.is_empty() {
             return local_network_decision(
@@ -325,18 +326,36 @@ impl ConsensusNetworkApi {
             );
         }
         let before = self.pending_effects.len();
+        let mut account_probe_offsets = Vec::new();
+        if !last_probe_ids.is_empty() {
+            account_probe_offsets.reserve(accounts.len());
+            let mut probe_count = 0;
+            for account in &accounts {
+                account_probe_offsets.push(probe_count);
+                probe_count += account.transactions.len();
+            }
+            debug_assert_eq!(probe_count, last_probe_ids.len());
+        }
         let mut account_start = self.next_transaction_gossip_account % accounts.len();
-        for (peer_id, known_hashes) in peers {
-            let known = known_hashes.into_iter().collect::<HashSet<_>>();
+        for (peer_id, known) in peers {
             let mut full = Vec::new();
-            let mut hashes = Vec::new();
+            let mut hashes: Vec<[u8; 32]> = Vec::new();
             let mut next_start = (account_start + 1) % accounts.len();
             for offset in 0..accounts.len() {
                 let index = (account_start + offset) % accounts.len();
-                for transaction in &accounts[index].transactions {
-                    let hash: [u8; 32] = transaction.hash.into();
-                    if known.contains(&hash) {
-                        continue;
+                for (transaction_index, transaction) in
+                    accounts[index].transactions.iter().enumerate()
+                {
+                    if !known.is_empty() {
+                        let last_probe_id = last_probe_ids
+                            [account_probe_offsets[index] + transaction_index]
+                            as usize;
+                        let known_hash = known
+                            .get(last_probe_id / 64)
+                            .is_some_and(|word| word & (1_u64 << (last_probe_id % 64)) != 0);
+                        if known_hash {
+                            continue;
+                        }
                     }
                     if full.len() < MAX_TRANSACTIONS_PER_PACKET {
                         full.push(transaction);
@@ -344,7 +363,7 @@ impl ConsensusNetworkApi {
                             next_start = (index + 1) % accounts.len();
                         }
                     } else if hashes.len() < MAX_TRANSACTION_HASHES_PER_PACKET {
-                        hashes.push(hash);
+                        hashes.push(transaction.hash.into());
                     }
                 }
                 if hashes.len() == MAX_TRANSACTION_HASHES_PER_PACKET {

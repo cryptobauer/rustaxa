@@ -13,18 +13,43 @@ impl ConsensusNetworkApi {
             .ok_or_else(|| anyhow!("NETWORK_EGRESS_STALE_TOKEN"))?;
         let mut unique_peers = HashSet::new();
         let probe_count = pending.probes.len() as u32;
+        let transaction_gossip = matches!(
+            &pending.payload,
+            PendingNetworkEgressPayload::TransactionGossip { .. }
+        );
+        let mut gossip_known = if transaction_gossip {
+            Vec::with_capacity(request.peers.len())
+        } else {
+            Vec::new()
+        };
         for peer in &request.peers {
             ensure!(
                 unique_peers.insert(peer.peer_id),
                 "NETWORK_EGRESS_DUPLICATE_PEER"
             );
-            let mut unique_probes = HashSet::new();
-            for probe_id in &peer.known_probe_ids {
-                ensure!(*probe_id < probe_count, "NETWORK_EGRESS_UNKNOWN_PROBE");
-                ensure!(
-                    unique_probes.insert(*probe_id),
-                    "NETWORK_EGRESS_DUPLICATE_PROBE"
-                );
+            if transaction_gossip {
+                let mut known = if peer.known_probe_ids.is_empty() {
+                    Vec::new()
+                } else {
+                    vec![0_u64; pending.probes.len().div_ceil(64)]
+                };
+                for probe_id in &peer.known_probe_ids {
+                    ensure!(*probe_id < probe_count, "NETWORK_EGRESS_UNKNOWN_PROBE");
+                    let word = &mut known[*probe_id as usize / 64];
+                    let bit = 1_u64 << (*probe_id % 64);
+                    ensure!(*word & bit == 0, "NETWORK_EGRESS_DUPLICATE_PROBE");
+                    *word |= bit;
+                }
+                gossip_known.push(known);
+            } else {
+                let mut unique_probes = HashSet::new();
+                for probe_id in &peer.known_probe_ids {
+                    ensure!(*probe_id < probe_count, "NETWORK_EGRESS_UNKNOWN_PROBE");
+                    ensure!(
+                        unique_probes.insert(*probe_id),
+                        "NETWORK_EGRESS_DUPLICATE_PROBE"
+                    );
+                }
             }
         }
         let before = self.pending_effects.len();
@@ -34,10 +59,17 @@ impl ConsensusNetworkApi {
             }
             _ => 1,
         };
+        let maximum_marks_per_peer = match &pending.payload {
+            PendingNetworkEgressPayload::TransactionGossip { .. } => pending
+                .probes
+                .len()
+                .min(super::transaction_packets::MAX_TRANSACTIONS_PER_PACKET),
+            _ => pending.probes.len(),
+        };
         let maximum_new_effects = request
             .peers
             .len()
-            .saturating_mul(pending.probes.len().saturating_add(maximum_sends_per_peer));
+            .saturating_mul(maximum_marks_per_peer.saturating_add(maximum_sends_per_peer));
         ensure!(
             self.pending_effects
                 .len()
@@ -251,33 +283,33 @@ impl ConsensusNetworkApi {
             PendingNetworkEgressPayload::TransactionGossip { accounts } => {
                 // Preparation numbers probes in account order. For repeated
                 // hashes only the last probe controls peer knowledge.
-                let last = pending
-                    .probes
-                    .iter()
-                    .map(|probe| (probe.object_hash, probe.probe_id))
-                    .collect::<HashMap<_, _>>();
-                let unique = last.len() == pending.probes.len();
+                let last_probe_ids = if gossip_known.iter().any(|known| !known.is_empty()) {
+                    let last = pending
+                        .probes
+                        .iter()
+                        .map(|probe| (probe.object_hash, probe.probe_id))
+                        .collect::<HashMap<_, _>>();
+                    pending
+                        .probes
+                        .iter()
+                        .map(|probe| last[&probe.object_hash])
+                        .collect::<Vec<_>>()
+                } else {
+                    Vec::new()
+                };
                 let peers = request
                     .peers
                     .into_iter()
-                    .filter(|peer| !peer.syncing && peer.peer_id != pending.source_peer_id)
-                    .map(|peer| {
-                        let known = peer
-                            .known_probe_ids
-                            .into_iter()
-                            .filter_map(|id| {
-                                let hash = pending.probes[id as usize].object_hash;
-                                (unique || last.get(&hash) == Some(&id)).then_some(hash)
-                            })
-                            .collect();
-                        (peer.peer_id, known)
-                    })
+                    .zip(gossip_known)
+                    .filter(|(peer, _)| !peer.syncing && peer.peer_id != pending.source_peer_id)
+                    .map(|(peer, known)| (peer.peer_id, known))
                     .collect();
                 self.enqueue_transaction_gossip(
                     pending.transport_lane,
                     pending.source_payload_id,
                     peers,
                     accounts,
+                    &last_probe_ids,
                 );
             }
             PendingNetworkEgressPayload::PillarVotesRequest {
