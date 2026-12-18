@@ -364,28 +364,25 @@ impl ConsensusApplicationRuntime {
                     )
                 } else {
                     active_add = Some(prepared.cursor_id);
-                    let accounts = self.load_account_facts(
+                    let nonces = self.composition.dag_publication_nonces(
+                        final_chain,
                         prepared
                             .account_requests
                             .iter()
                             .map(|value| value.sender.0)
                             .collect(),
-                        final_chain,
+                        &mut None,
                     )?;
                     let commit = dag.complete_add_block(DagAddBlockCompletion {
                         cursor_id: prepared.cursor_id,
-                        account_nonce_facts: accounts
-                            .accounts
+                        account_nonce_facts: nonces
                             .into_iter()
                             .enumerate()
-                            .map(|(idx, value)| {
-                                use crate::consensus_application::production_application::bounded_account_integer;
-                                Ok(DagAddBlockAccountNonceFact {
-                                    input_index: idx as u64,
-                                    account_nonce: bounded_account_integer(&value.nonce)?,
-                                })
+                            .map(|(index, account_nonce)| DagAddBlockAccountNonceFact {
+                                input_index: index as u64,
+                                account_nonce,
                             })
-                            .collect::<Result<_>>()?,
+                            .collect(),
                     })?;
                     active_add = None;
                     (
