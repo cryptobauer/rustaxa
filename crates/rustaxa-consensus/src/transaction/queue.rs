@@ -5,6 +5,7 @@ use anyhow::{Result, ensure};
 use ethereum_types::{H160, H256, U256};
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::sync::Arc;
 
 mod gossip;
 pub use gossip::PeerKnowledge;
@@ -183,7 +184,7 @@ impl KnownTransactionCache {
 #[derive(Clone)]
 pub struct TransactionQueue {
     entries: HashMap<H256, StoredTransaction>,
-    known_transactions: KnownTransactionCache,
+    known_transactions: Arc<KnownTransactionCache>,
     gossip_progress: [gossip::GossipProgress; 2],
     last_gossip_sender: [Option<H160>; 2],
     account_nonce_transactions: BTreeMap<H160, BTreeMap<U256, H256>>,
@@ -216,10 +217,10 @@ impl TransactionQueue {
     pub fn new(max_size: u64) -> Self {
         Self {
             entries: HashMap::new(),
-            known_transactions: KnownTransactionCache::new(
+            known_transactions: Arc::new(KnownTransactionCache::new(
                 max_size.saturating_mul(2),
                 max_size / 5,
-            ),
+            )),
             gossip_progress: Default::default(),
             last_gossip_sender: [None; 2],
             account_nonce_transactions: BTreeMap::new(),
@@ -256,7 +257,13 @@ impl TransactionQueue {
     /// re-admission attempts after transactions leave live queue state. It evicts older hashes with the same FIFO
     /// capacity and delete-step policy as the legacy C++ `ExpirationCache`.
     pub fn mark_transaction_known(&mut self, hash: H256) -> bool {
-        self.known_transactions.insert(hash)
+        if let Some(known) = Arc::get_mut(&mut self.known_transactions) {
+            return known.insert(hash);
+        }
+        if self.known_transactions.contains(hash) {
+            return false;
+        }
+        Arc::make_mut(&mut self.known_transactions).insert(hash)
     }
 
     /// Returns true when `hash` is present in the local transaction-known cache.
@@ -269,7 +276,11 @@ impl TransactionQueue {
     /// This is used for queue-owned expiry and overflow plans where legacy behavior allowed the same hash to be
     /// admitted again after the queue dropped it from both live state and the known cache.
     pub fn forget_transaction_known(&mut self, hash: H256) {
-        self.known_transactions.erase(hash);
+        if let Some(known) = Arc::get_mut(&mut self.known_transactions) {
+            known.erase(hash);
+        } else if self.known_transactions.contains(hash) {
+            Arc::make_mut(&mut self.known_transactions).erase(hash);
+        }
     }
 
     /// Returns canonical transaction bytes and metadata for a queued hash.

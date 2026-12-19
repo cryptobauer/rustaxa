@@ -274,6 +274,80 @@ fn known_transaction_cache_uses_legacy_fifo_eviction() {
 }
 
 #[test]
+fn known_cache_clone_preserves_exact_membership_and_fifo() {
+    let mut original = TransactionQueue::new(5);
+    for hash in 1..=10 {
+        assert!(original.mark_transaction_known(H256::repeat_byte(hash)));
+    }
+    let mut changed = original.clone();
+    assert!(Arc::ptr_eq(
+        &original.known_transactions,
+        &changed.known_transactions
+    ));
+    assert!(!changed.mark_transaction_known(H256::repeat_byte(1)));
+    changed.forget_transaction_known(H256::repeat_byte(99));
+    assert!(Arc::ptr_eq(
+        &original.known_transactions,
+        &changed.known_transactions
+    ));
+    assert!(changed.mark_transaction_known(H256::repeat_byte(11)));
+    assert!(!Arc::ptr_eq(
+        &original.known_transactions,
+        &changed.known_transactions
+    ));
+    assert!(original.is_transaction_known(H256::repeat_byte(1)));
+    assert!(!original.is_transaction_known(H256::repeat_byte(11)));
+    assert!(!changed.is_transaction_known(H256::repeat_byte(1)));
+    assert!(changed.is_transaction_known(H256::repeat_byte(11)));
+
+    let mut stale = original.clone();
+    stale.forget_transaction_known(H256::repeat_byte(1));
+    assert!(stale.mark_transaction_known(H256::repeat_byte(1)));
+    assert!(stale.mark_transaction_known(H256::repeat_byte(11)));
+    assert!(!stale.is_transaction_known(H256::repeat_byte(1)));
+    assert!(original.is_transaction_known(H256::repeat_byte(1)));
+}
+
+#[test]
+fn known_cache_clone_keeps_overflow_expiry_and_dag_erase_isolated() {
+    let mut original = TransactionQueue::new(100);
+    original.insert(entry(1, 1, 1, 1), true).unwrap();
+    let mut published = original.clone();
+    assert!(published.erase(H256::repeat_byte(1)));
+    assert!(Arc::ptr_eq(
+        &original.known_transactions,
+        &published.known_transactions
+    ));
+    assert!(original.contains(H256::repeat_byte(1)));
+    assert!(!published.contains(H256::repeat_byte(1)));
+    assert!(published.is_transaction_known(H256::repeat_byte(1)));
+
+    let mut expiry = TransactionQueue::new(100);
+    expiry.insert(entry(2, 1, 1, 2), false).unwrap();
+    let mut expired = expiry.clone();
+    assert_eq!(expired.block_finalized(12), [H256::repeat_byte(2)]);
+    assert!(expiry.contains(H256::repeat_byte(2)));
+    assert!(expiry.is_transaction_known(H256::repeat_byte(2)));
+    assert!(!expired.contains(H256::repeat_byte(2)));
+    assert!(!expired.is_transaction_known(H256::repeat_byte(2)));
+
+    let mut overflow = TransactionQueue::new(100);
+    for hash in 1..=100 {
+        overflow
+            .insert(entry(hash, 1, hash as u64, hash), true)
+            .unwrap();
+    }
+    let mut evicted = overflow.clone();
+    let result = evicted.insert(entry(101, 1, 101, 101), true).unwrap();
+    assert_eq!(result.overflow_removed_hashes, [H256::repeat_byte(1)]);
+    assert!(overflow.contains(H256::repeat_byte(1)));
+    assert!(overflow.is_transaction_known(H256::repeat_byte(1)));
+    assert!(!evicted.contains(H256::repeat_byte(1)));
+    assert!(!evicted.is_transaction_known(H256::repeat_byte(1)));
+    assert!(evicted.is_transaction_known(H256::repeat_byte(101)));
+}
+
+#[test]
 fn insert_and_expiry_update_known_transaction_cache() {
     let mut queue = TransactionQueue::new(100);
     let hash = H256::from([1; 32]);
@@ -284,6 +358,88 @@ fn insert_and_expiry_update_known_transaction_cache() {
     queue.block_finalized(12);
     assert!(!queue.contains(hash));
     assert!(!queue.is_transaction_known(hash));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "release native known-cache admission benchmark"]
+fn known_cache_admission_release() {
+    use rustaxa_types::validator_signals::rpc::thread_cpu_ns;
+    use std::time::Instant;
+
+    const HISTORY: usize = 390_000;
+    const FRESH: usize = 10_000;
+    let mut queue = TransactionQueue::new(200_000);
+    for index in 0..HISTORY {
+        assert!(
+            queue.mark_transaction_known(H256::from_low_u64_be(
+                0x8000_0000_0000_0000 + index as u64
+            ))
+        );
+    }
+    assert_eq!(queue.known_transactions.cache.len(), HISTORY);
+
+    let first_hash = H256::from_low_u64_be(0xa000_0000_0000_0000);
+    let first_cpu = thread_cpu_ns().expect("thread CPU clock");
+    let first_wall = Instant::now();
+    let mut snapshot = queue.clone();
+    assert!(snapshot.mark_transaction_known(first_hash));
+    let first_wall_ns = first_wall.elapsed().as_nanos();
+    let first_cpu_ns = thread_cpu_ns().expect("thread CPU clock") - first_cpu;
+    assert!(snapshot.is_transaction_known(first_hash));
+    assert!(!queue.is_transaction_known(first_hash));
+    drop(snapshot);
+    println!("T27_FIRST_WRITE known={HISTORY} cpu_ns={first_cpu_ns} wall_ns={first_wall_ns}");
+
+    let inputs = (0..FRESH)
+        .map(|index| {
+            let sender = index % 128;
+            let mut rlp = vec![0_u8; 104];
+            rlp[..8].copy_from_slice(&(index as u64).to_be_bytes());
+            TransactionQueueEntry {
+                hash: H256::from_low_u64_be(0x9000_0000_0000_0000 + index as u64),
+                sender: H160::from_low_u64_be(sender as u64 + 1),
+                nonce: U256::from(index / 128 + 1),
+                gas_price: U256::from(2),
+                gas: 21_000,
+                data_size: 0,
+                rlp,
+                last_block_number: 0,
+            }
+        })
+        .collect::<Vec<_>>();
+    let hashes = inputs.iter().map(|entry| entry.hash).collect::<Vec<_>>();
+    let mut outcomes = Vec::with_capacity(FRESH);
+    let cpu = thread_cpu_ns().expect("thread CPU clock");
+    let wall = Instant::now();
+    for input in inputs {
+        outcomes.push(queue.insert(input, true).expect("fresh queue insertion"));
+    }
+    let wall_ns = wall.elapsed().as_nanos();
+    let cpu_ns = thread_cpu_ns().expect("thread CPU clock") - cpu;
+    for (hash, outcome) in hashes.iter().copied().zip(outcomes) {
+        assert_eq!(outcome.status, TransactionQueueInsertStatus::Inserted);
+        assert_eq!(outcome.inserted_hash, Some(hash));
+        assert!(outcome.demoted_hashes.is_empty());
+        assert!(outcome.overflow_removed_hashes.is_empty());
+        assert!(queue.contains(hash));
+        assert!(queue.is_transaction_known(hash));
+    }
+    for index in 0..HISTORY {
+        assert!(
+            queue.is_transaction_known(H256::from_low_u64_be(0x8000_0000_0000_0000 + index as u64))
+        );
+    }
+    assert_eq!(queue.size(), FRESH as u64);
+    assert_eq!(queue.known_transactions.cache.len(), HISTORY + FRESH);
+    assert_eq!(queue.known_transactions.expiration.len(), HISTORY + FRESH);
+    let hash_sum = (0..FRESH).fold(0_u64, |sum, index| {
+        sum.wrapping_add(0x9000_0000_0000_0000 + index as u64)
+    });
+    println!(
+        "T27_ADMISSION fresh={FRESH} known_before={HISTORY} known_after={} hash_sum={hash_sum:016x} cpu_ns={cpu_ns} wall_ns={wall_ns}",
+        queue.known_transactions.cache.len()
+    );
 }
 
 #[cfg(target_os = "linux")]
