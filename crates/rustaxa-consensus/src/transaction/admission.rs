@@ -1,4 +1,4 @@
-//! Short-lived signed facts from successful public admission. State-dependent
+//! Short-lived signed facts from successful admission. State-dependent
 //! checks and authorization always belong to the current execution attempt.
 
 use std::collections::{HashSet, VecDeque};
@@ -39,13 +39,24 @@ impl SignedAdmission {
     pub(crate) fn decode(
         bytes: Vec<u8>,
     ) -> anyhow::Result<(LegacyTransactionEnvelope, Option<Self>)> {
-        let tx = LegacyTransactionEnvelope::decode_owned(bytes)?;
+        Ok(Self::from_signed(LegacyTransactionEnvelope::decode_owned(
+            bytes,
+        )?))
+    }
+
+    pub(crate) fn decode_packet(
+        bytes: &[u8],
+    ) -> anyhow::Result<(LegacyTransactionEnvelope, Option<Self>)> {
+        Ok(Self::from_signed(LegacyTransactionEnvelope::decode(bytes)?))
+    }
+
+    fn from_signed(tx: LegacyTransactionEnvelope) -> (LegacyTransactionEnvelope, Option<Self>) {
         let proof = (tx.signature_valid
             && tx.sender.is_some()
             && tx.data.is_empty()
             && tx.rlp.len() <= MAX_BYTES)
             .then(|| Self(Box::new(tx.clone())));
-        Ok((tx, proof))
+        (tx, proof)
     }
 }
 

@@ -138,16 +138,21 @@ impl ConsensusIngressService {
         let start = start_stage();
         let envelope = self
             .transaction_verification_cache
-            .decode(transaction_rlp.as_ref())
+            .decode_packet(transaction_rlp.as_ref())
             .context("PUBLIC_TRANSACTION_DECODE_FAILED");
         #[cfg(feature = "packet_pipeline_bench")]
         finish_stage(TxStage::Decode, start);
-        let envelope = envelope?;
+        let (envelope, proof) = envelope?;
         if let Some(sender) = envelope.sender {
             transaction_batch::sender(sender.0);
         }
         let (report, outcome) =
             self.admit_packet_member_at_head(envelope, packet_head, accounts)?;
+        if report.transaction_observed
+            && let Some(proof) = proof
+        {
+            self.admitted_transactions.remember(proof);
+        }
         if report.transaction_observed && report.transaction_hash.0[0] < 16 {
             record(|| {
                 Event::new("dag", "transaction_peer_observed")
