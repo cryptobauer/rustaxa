@@ -2,7 +2,7 @@
 //!
 //! Consensus retains scheduling and exact proposer cursor state while this
 //! executor owns only CPU-heavy proof workers, job identities, cancellation,
-//! and canonical legacy payload construction. Private keys never enter this
+//! canonical payload construction and proof verification. Private keys never enter this
 //! module: callers provide the VRF proof already returned by the signing port.
 
 use anyhow::{Context, Result, ensure};
@@ -29,12 +29,12 @@ pub(crate) struct NativeVdfRequest {
 }
 
 /// Nonblocking observation of one native VDF job.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub(crate) enum NativeVdfPollResult {
     /// The worker is still computing and remains registered.
     Pending,
-    /// The worker completed and returned canonical legacy sortition RLP.
-    Completed(Vec<u8>),
+    /// The owner checks its budget before consuming the verification result.
+    Completed(Result<Vec<u8>>),
     /// The worker observed cancellation before producing a payload.
     Cancelled,
 }
@@ -58,7 +58,7 @@ impl Drop for ProofCompletion {
 struct NativeVdfJob {
     ready: Arc<AtomicBool>,
     cancellation: CancellationToken,
-    worker: JoinHandle<Result<VdfSortitionProofOutcome>>,
+    worker: JoinHandle<Result<NativeVdfPollResult>>,
 }
 
 struct NativeVdfJobs {
@@ -92,6 +92,7 @@ impl NativeVdfExecutor {
     pub(crate) fn start(
         &self,
         request: NativeVdfRequest,
+        verify: impl FnOnce(&NativeVdfRequest, &[u8]) -> Result<()> + Send + 'static,
         wake: Option<Box<dyn FnOnce() + Send>>,
     ) -> Result<(u64, Arc<AtomicBool>)> {
         ensure!(request.lambda_bound != 0, "CONSENSUS_DAG_VDF_LAMBDA_ZERO");
@@ -119,13 +120,23 @@ impl NativeVdfExecutor {
                     ready: worker_ready,
                     wake,
                 };
-                prove_vdf_sortition(
+                match prove_vdf_sortition(
                     &request.vrf_proof,
                     &request.vdf_message,
                     request.difficulty,
                     request.lambda_bound,
                     &worker_cancellation,
-                )
+                )? {
+                    VdfSortitionProofOutcome::Completed(payload) => {
+                        if worker_cancellation.is_cancelled() {
+                            return Ok(NativeVdfPollResult::Cancelled);
+                        }
+                        let bytes = encode_vdf_sortition_payload(&payload);
+                        let checked = verify(&request, &bytes).map(|()| bytes);
+                        Ok(NativeVdfPollResult::Completed(checked))
+                    }
+                    VdfSortitionProofOutcome::Cancelled => Ok(NativeVdfPollResult::Cancelled),
+                }
             })
             .context("CONSENSUS_DAG_VDF_WORKER_SPAWN_FAILED")?;
         jobs.jobs.insert(
@@ -161,12 +172,7 @@ impl NativeVdfExecutor {
                 .remove(&job_id)
                 .context("CONSENSUS_DAG_VDF_JOB_NOT_FOUND")?
         };
-        match join_worker(job)? {
-            VdfSortitionProofOutcome::Completed(payload) => Ok(NativeVdfPollResult::Completed(
-                encode_vdf_sortition_payload(&payload),
-            )),
-            VdfSortitionProofOutcome::Cancelled => Ok(NativeVdfPollResult::Cancelled),
-        }
+        join_worker(job)
     }
 
     /// Cancels and joins one exact active worker.
@@ -199,7 +205,7 @@ impl Drop for NativeVdfExecutor {
     }
 }
 
-fn join_worker(job: NativeVdfJob) -> Result<VdfSortitionProofOutcome> {
+fn join_worker(job: NativeVdfJob) -> Result<NativeVdfPollResult> {
     job.worker
         .join()
         .map_err(|_| anyhow::anyhow!("CONSENSUS_DAG_VDF_WORKER_PANICKED"))?
@@ -225,11 +231,15 @@ mod tests {
         let executor = NativeVdfExecutor::new();
         let (tx, rx) = std::sync::mpsc::channel();
         let (job_id, ready) = executor
-            .start(request(5), Some(Box::new(move || tx.send(()).unwrap())))
+            .start(
+                request(5),
+                |_, _| Ok(()),
+                Some(Box::new(move || tx.send(()).unwrap())),
+            )
             .unwrap();
         rx.recv_timeout(Duration::from_secs(5)).unwrap();
         assert!(ready.load(Ordering::Acquire));
-        let NativeVdfPollResult::Completed(payload) = executor.poll(job_id).unwrap() else {
+        let NativeVdfPollResult::Completed(Ok(payload)) = executor.poll(job_id).unwrap() else {
             panic!("ready job must return its proof");
         };
         let decoded = rustaxa_vdf::vdf_sortition::decode_vdf_sortition_payload(&payload).unwrap();
@@ -241,9 +251,75 @@ mod tests {
     }
 
     #[test]
+    fn proof_check_finishes_before_wake_and_failure_returns_no_bytes() {
+        let executor = NativeVdfExecutor::new();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let checked = tx.clone();
+        let (job, _) = executor
+            .start(
+                request(5),
+                move |input, bytes| {
+                    let decoded = rustaxa_vdf::vdf_sortition::decode_vdf_sortition_payload(bytes)?;
+                    assert_eq!(decoded.vrf_proof.as_slice(), input.vrf_proof.as_slice());
+                    checked.send("checked").unwrap();
+                    anyhow::bail!("invalid test proof")
+                },
+                Some(Box::new(move || tx.send("ready").unwrap())),
+            )
+            .unwrap();
+        for event in ["checked", "ready"] {
+            assert_eq!(rx.recv_timeout(Duration::from_secs(5)).unwrap(), event);
+        }
+        let NativeVdfPollResult::Completed(Err(error)) = executor.poll(job).unwrap() else {
+            panic!("failed verification must not return a payload");
+        };
+        assert_eq!(error.to_string(), "invalid test proof");
+        assert!(executor.poll(job).is_err());
+    }
+
+    #[test]
+    fn cancellation_discards_verification_and_joins_before_return() {
+        let executor = NativeVdfExecutor::new();
+        let (entered, started) = std::sync::mpsc::channel();
+        let (release, wait) = std::sync::mpsc::channel();
+        let (job, ready) = executor
+            .start(
+                request(5),
+                move |_, _| {
+                    entered.send(()).unwrap();
+                    wait.recv_timeout(Duration::from_secs(5)).unwrap();
+                    anyhow::bail!("discard stale result")
+                },
+                None,
+            )
+            .unwrap();
+        started.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert!(!ready.load(Ordering::Acquire));
+        assert!(matches!(
+            executor.poll(job),
+            Ok(NativeVdfPollResult::Pending)
+        ));
+        let token = executor.jobs.lock().unwrap().jobs[&job]
+            .cancellation
+            .clone();
+        thread::scope(|scope| {
+            let cancel = scope.spawn(|| executor.cancel(job));
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while !token.is_cancelled() {
+                assert!(Instant::now() < deadline);
+                thread::yield_now();
+            }
+            release.send(()).unwrap();
+            cancel.join().unwrap().unwrap();
+        });
+        assert!(ready.load(Ordering::Acquire));
+        assert!(executor.poll(job).is_err());
+    }
+
+    #[test]
     fn native_executor_cancels_and_consumes_exact_job() {
         let executor = NativeVdfExecutor::new();
-        let (job_id, _) = executor.start(request(18), None).unwrap();
+        let (job_id, _) = executor.start(request(18), |_, _| Ok(()), None).unwrap();
         executor.cancel(job_id).unwrap();
         assert!(executor.poll(job_id).is_err());
         assert!(executor.cancel(job_id).is_err());
@@ -254,11 +330,11 @@ mod tests {
         let executor = NativeVdfExecutor::new();
         let mut invalid = request(1);
         invalid.lambda_bound = 0;
-        assert!(executor.start(invalid, None).is_err());
+        assert!(executor.start(invalid, |_, _| Ok(()), None).is_err());
 
         let mut invalid = request(1);
         invalid.vrf_proof.pop();
-        let (job_id, _) = executor.start(invalid, None).unwrap();
+        let (job_id, _) = executor.start(invalid, |_, _| Ok(()), None).unwrap();
         let deadline = Instant::now() + Duration::from_secs(5);
         loop {
             match executor.poll(job_id) {

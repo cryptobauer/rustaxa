@@ -2,36 +2,46 @@
 
 use super::*;
 
-pub(in super::super) fn verify_proof(
+// Capture only immutable inputs. The owner must still check the live
+// cursor, frontier, committed head and transaction eligibility on return.
+pub(super) fn verifier(
     step: &crate::dag_service::DagProposerSessionStep,
-    vrf_public_key: &[u8; 32],
-    vdf_rlp: &[u8],
-) -> Result<()> {
-    use rustaxa_vdf::sortition::{
-        LEGACY_SORTITION_STATUS_VALID, decode_legacy_vdf_sortition,
-        verify_decoded_legacy_vdf_sortition,
-    };
-    let proof = decode_legacy_vdf_sortition(vdf_rlp)?;
-    ensure!(
-        proof.vrf_proof.as_slice() == step.vrf_proof.as_slice()
-            && proof.difficulty == step.vdf_difficulty,
-        "PRODUCTION_DAG_VDF_RESULT_MISMATCH"
-    );
-    let verified = verify_decoded_legacy_vdf_sortition(
-        step.sortition_params.into(),
-        vrf_public_key,
-        &proof,
-        &step.vrf_input,
-        &step.vdf_message,
-        step.vote_count,
-        step.max_vote_count,
-    )?;
-    ensure!(
-        verified.status == LEGACY_SORTITION_STATUS_VALID,
-        "PRODUCTION_DAG_VDF_VERIFICATION_FAILED: {}",
-        verified.status
-    );
-    Ok(())
+    key: Option<[u8; 32]>,
+) -> impl FnOnce(&NativeVdfRequest, &[u8]) -> Result<()> + use<> {
+    let params = step.sortition_params;
+    let input = step.vrf_input.clone();
+    let votes = step.vote_count;
+    let maximum = step.max_vote_count;
+    move |request, vdf_rlp| {
+        let Some(vrf_public_key) = key else {
+            return Ok(());
+        };
+        use rustaxa_vdf::sortition::{
+            LEGACY_SORTITION_STATUS_VALID, decode_legacy_vdf_sortition,
+            verify_decoded_legacy_vdf_sortition,
+        };
+        let proof = decode_legacy_vdf_sortition(vdf_rlp)?;
+        ensure!(
+            proof.vrf_proof.as_slice() == request.vrf_proof.as_slice()
+                && proof.difficulty == request.difficulty,
+            "PRODUCTION_DAG_VDF_RESULT_MISMATCH"
+        );
+        let verified = verify_decoded_legacy_vdf_sortition(
+            params.into(),
+            &vrf_public_key,
+            &proof,
+            &input,
+            &request.vdf_message,
+            votes,
+            maximum,
+        )?;
+        ensure!(
+            verified.status == LEGACY_SORTITION_STATUS_VALID,
+            "PRODUCTION_DAG_VDF_VERIFICATION_FAILED: {}",
+            verified.status
+        );
+        Ok(())
+    }
 }
 
 use crate::pbft_manager::PbftManagerRuntimeSnapshot;

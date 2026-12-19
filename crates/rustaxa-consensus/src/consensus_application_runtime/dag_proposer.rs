@@ -200,7 +200,8 @@ impl ConsensusApplicationRuntime {
                     difficulty: step.vdf_difficulty,
                 };
                 let _operation = mutation(&mut owner_generation)?;
-                self.vdf_executor.start(request, wake)
+                let verify = opportunity::verifier(&step, owner_generation.map(|_| vrf_public_key));
+                self.vdf_executor.start(request, verify, wake)
             }?;
             active_vdf_job = Some(job_id);
             let vdf_rlp = loop {
@@ -246,12 +247,9 @@ impl ConsensusApplicationRuntime {
             };
             check_budget(owner_generation)?;
             step = {
-                if owner_generation.is_some() {
-                    opportunity::verify_proof(&step, &vrf_public_key, &vdf_rlp)?;
-                }
                 let report = DagProposerVdfProofReport {
                     proof_ok: true,
-                    vdf_rlp,
+                    vdf_rlp: vdf_rlp?,
                 };
                 let _operation = mutation(&mut owner_generation)?;
                 dag.report_proposer_vdf_proof(session_id, report)
