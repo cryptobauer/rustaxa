@@ -202,6 +202,9 @@ fn apply_packing_step_effects(
     step: &crate::transaction::packing::TransactionPackingStep,
     cache_context: &'static str,
 ) -> Result<(Vec<TransactionPackingSelection>, Vec<H256>)> {
+    if step.effects.is_empty() {
+        return Ok((step.selected.clone(), Vec::new()));
+    }
     let mut next_queue = runtime.queue.clone();
     let mut next_sidecar = runtime.sidecar.clone();
     let mut demoted_hashes = Vec::new();
