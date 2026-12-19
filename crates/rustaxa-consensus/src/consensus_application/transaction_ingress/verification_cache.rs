@@ -4,6 +4,7 @@
 use std::hash::{BuildHasher, RandomState};
 use std::sync::Mutex;
 
+use crate::transaction::admission::SignedAdmission;
 use anyhow::Result;
 use rustaxa_types::{LegacyTransactionEnvelope, validator_signals::network::transaction_batch};
 
@@ -106,7 +107,15 @@ impl TransactionVerificationCache {
             .map(|entry| (**entry).clone())
     }
 
-    pub(super) fn decode(&self, bytes: &[u8]) -> Result<LegacyTransactionEnvelope> {
+    #[cfg(test)]
+    fn decode(&self, bytes: &[u8]) -> Result<LegacyTransactionEnvelope> {
+        self.decode_packet(bytes).map(|(tx, _)| tx)
+    }
+
+    pub(super) fn decode_packet(
+        &self,
+        bytes: &[u8],
+    ) -> Result<(LegacyTransactionEnvelope, Option<SignedAdmission>)> {
         if bytes.len() > MAX_ENTRY_BUFFER_BYTES {
             #[cfg(any(feature = "packet_pipeline_bench", test))]
             {
@@ -114,7 +123,7 @@ impl TransactionVerificationCache {
                 state.stats.misses += 1;
             }
             transaction_batch::verified_cache(false);
-            return LegacyTransactionEnvelope::decode(bytes);
+            return SignedAdmission::decode_packet(bytes);
         }
 
         let hash = self.hash.hash_one(bytes) as usize;
@@ -127,7 +136,9 @@ impl TransactionVerificationCache {
                     state.stats.hits += 1;
                 }
                 transaction_batch::verified_cache(true);
-                return Ok(envelope);
+                // A hit can follow failed admission. Only fresh regular decoding
+                // supplies a proof for the independent execution cache.
+                return Ok((envelope, None));
             }
             #[cfg(any(feature = "packet_pipeline_bench", test))]
             {
@@ -136,14 +147,14 @@ impl TransactionVerificationCache {
         }
 
         transaction_batch::verified_cache(false);
-        let envelope = LegacyTransactionEnvelope::decode(bytes)?;
+        let (envelope, proof) = SignedAdmission::decode_packet(bytes)?;
         if envelope.signature_valid
             && envelope.sender.is_some()
             && envelope.rlp.len() + envelope.data.len() <= MAX_ENTRY_BUFFER_BYTES
         {
             self.remember(hash, &envelope);
         }
-        Ok(envelope)
+        Ok((envelope, proof))
     }
 
     fn remember(&self, hash: usize, envelope: &LegacyTransactionEnvelope) {

@@ -81,6 +81,13 @@ fn cache_hit_preserves_ordered_source_knowledge_across_peers() -> Result<()> {
     for member in &first_report.transactions {
         assert!(member.submission.accepted && member.observe_transaction);
     }
+    let hash = first_report.transactions[0].submission.transaction_hash;
+    let admitted = &root.ingress.admitted_transactions;
+    assert_eq!(
+        admitted.lookup(hash, &first),
+        Some(LegacyTransactionEnvelope::decode(&first)?)
+    );
+    assert!(admitted.lookup(hash, &second).is_none());
     let replay = packet(&root, &[&second.clone(), &first.clone()], [8; 64], 2)?;
     assert!(replay.decision.payload_accepted);
     let effects = root.network_api.drain_work(0, 2, true, 8)?.effects;
@@ -170,6 +177,13 @@ fn cache_hit_checks_the_current_head_and_cornus_rules() -> Result<()> {
         1
     );
 
+    let hash = LegacyTransactionEnvelope::decode(&bytes)?.hash;
+    assert!(
+        root.ingress
+            .admitted_transactions
+            .lookup(hash, &bytes)
+            .is_none()
+    );
     let reference = include_bytes!("../../../../tests/fixtures/finalization_order/cpp-period.rlp");
     let block = Rlp::new(reference).at(0)?.as_raw().to_vec();
     root.final_chain.finalize_block(block, vec![], vec![])?;
@@ -354,3 +368,36 @@ fn colliding_members_fill_the_set_and_keep_the_latest_hit() -> Result<()> {
 
 #[cfg(target_os = "linux")]
 mod benchmark;
+
+#[test]
+fn packet_retry_after_head_change_can_miss_execution_cache() -> Result<()> {
+    let signer = LegacyTransactionSigner::new(&[0x35; 32])?;
+    let bytes = signer.sign(&transaction_input(1))?;
+    let config = transaction_fixture("transaction_cache_retry", 64, &[signer]);
+    let path = config.storage_path.clone();
+    let root = config.bootstrap()?;
+    let ingress = &root.ingress;
+    let error = ingress
+        .submit_packet_member_at_head(&bytes, &mut Some(1))
+        .unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "PUBLIC_TRANSACTION_ACCOUNT_FACTS_HEAD_MISMATCH"
+    );
+    let accepted = ingress.submit_packet_member_at_head(&bytes, &mut Some(0))?;
+    assert!(accepted.accepted && accepted.transaction_observed);
+    assert_eq!(ingress.transaction_verification_cache.stats().hits, 1);
+    assert!(
+        ingress
+            .admitted_transactions
+            .lookup(accepted.transaction_hash, &bytes)
+            .is_none()
+    );
+    assert_eq!(
+        LegacyTransactionEnvelope::decode(&bytes)?.hash,
+        accepted.transaction_hash
+    );
+    drop(root);
+    std::fs::remove_dir_all(path)?;
+    Ok(())
+}
