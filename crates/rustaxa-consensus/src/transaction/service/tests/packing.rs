@@ -340,3 +340,87 @@ fn proposer_pack_rejects_overflowing_envelope_cost_and_aborts() -> Result<()> {
     std::fs::remove_dir_all(temp_dir)?;
     Ok(())
 }
+
+#[path = "packing_benchmark.rs"]
+mod packing_benchmark;
+
+#[test]
+fn proposer_pack_without_effects_keeps_queue_and_order() -> Result<()> {
+    let (service, temp_dir) = build_service_with_defaults(
+        None,
+        16,
+        GasPricerConfig {
+            percentile: 50,
+            minimum_price: U256::one(),
+            history_blocks: 0,
+            is_light_node: false,
+            blocks_gas_pricer: false,
+        },
+    )?;
+    let signer = SigningKey::from_slice(&[0x55; 32])?;
+    let expected = {
+        let mut state = service.lock()?;
+        for nonce in 0_u64..2 {
+            let rlp = signed_legacy_transaction_rlp_with_fields(
+                &signer,
+                U256::from(nonce),
+                U256::from(2),
+                21_000,
+                U256::from(3),
+            );
+            let envelope = LegacyTransactionEnvelope::decode(&rlp)?;
+            state.queue.insert(
+                TransactionQueueEntry {
+                    hash: envelope.hash,
+                    sender: envelope.sender.context("signed transaction sender")?,
+                    nonce: envelope.nonce,
+                    gas_price: envelope.gas_price,
+                    gas: envelope.gas,
+                    data_size: envelope.data.len() as u64,
+                    rlp,
+                    last_block_number: 0,
+                },
+                true,
+            )?;
+        }
+        state.queue.ordered_transactions(2)
+    };
+    let cached_hash = H256::from_low_u64_be(9);
+    service.store_gas_estimation(TransactionServiceGasEstimationResult {
+        hash: cached_hash,
+        proposal_period: 7,
+        gas_used: 19_000,
+        result_rlp: vec![0xC1],
+    })?;
+    for session in 1..=2 {
+        let prepared = service.lock()?.prepare_proposer_pack(
+            TransactionPackingOwner::DagProposer(session),
+            pack_parameters(),
+            21_000,
+            200_000,
+            10,
+        )?;
+        assert!(prepared.request_estimates.is_empty());
+        assert_eq!(prepared.selected_transactions.len(), 2);
+        for (selected, entry) in prepared.selected_transactions.iter().zip(&expected) {
+            assert_eq!(selected.hash, entry.hash);
+            assert_eq!(selected.transaction_rlp, entry.rlp);
+            assert_eq!(selected.gas_used, 21_000);
+        }
+        assert_eq!(service.lock()?.queue.ordered_transactions(2), expected);
+        assert_eq!(
+            service.plan_gas_estimation(TransactionServiceGasEstimationRequest {
+                hash: cached_hash,
+                declared_gas: 50_000,
+                proposal_period: 7,
+                estimate_gas_limit: 30_000,
+            })?,
+            TransactionServiceGasEstimationPlan::Cached {
+                gas_used: 19_000,
+                result_rlp: vec![0xC1],
+            }
+        );
+    }
+    std::fs::remove_dir_all(temp_dir)?;
+    Ok(())
+}

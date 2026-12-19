@@ -147,3 +147,68 @@ fn transaction_pool_release() {
         run_case(size, true, true, false, &format!("skew_gaps_{size}"));
     }
 }
+
+#[test]
+#[ignore = "release proposer candidate selection benchmark"]
+fn proposer_selection_release() {
+    let population = std::env::var("RUSTAXA_T27_POP")
+        .ok()
+        .map(|value| value.parse::<usize>().unwrap())
+        .unwrap_or(6_353);
+    assert!([1_499, 6_353, 12_000, 20_000].contains(&population));
+    let skew = std::env::var("RUSTAXA_T27_SHAPE").unwrap_or_else(|_| "uniform".into());
+    assert!(matches!(skew.as_str(), "uniform" | "skew"));
+    let repeats = std::env::var("RUSTAXA_T27_REPS")
+        .ok()
+        .map(|value| value.parse::<usize>().unwrap())
+        .unwrap_or(64);
+    assert!((1..=128).contains(&repeats));
+    let rotation = std::env::var("RUSTAXA_T27_ROTATION")
+        .ok()
+        .map(|value| value.parse::<usize>().unwrap())
+        .unwrap_or(0);
+    assert!([0, 1, 64].contains(&rotation));
+    let mut queue = TransactionQueue::new(30_000);
+    let mut reference = transfers(population, skew == "skew", false);
+    for entry in reference.iter().cloned() {
+        assert_eq!(
+            queue.insert(entry, true).unwrap().status,
+            TransactionQueueInsertStatus::Inserted
+        );
+    }
+    let count = population.min(1_500);
+    reference.sort_unstable_by_key(|entry| {
+        let sender_id = usize::from(entry.sender.0[19]);
+        (
+            Reverse(entry.gas_price),
+            (sender_id + 127 - rotation) % 128,
+            entry.nonce,
+        )
+    });
+    let expected = reference
+        .iter()
+        .take(count)
+        .map(|entry| entry.hash)
+        .collect::<Vec<_>>();
+    let mut cpu_ns = 0_u64;
+    let mut wall_ns = 0_u128;
+    for repeat in 0..=repeats {
+        let cpu_start = thread_cpu_ns().expect("thread CPU clock");
+        let start = Instant::now();
+        let selected = queue.proposal_transactions(count as u64, rotation as u32);
+        let wall = start.elapsed().as_nanos();
+        let cpu = thread_cpu_ns().expect("thread CPU clock") - cpu_start;
+        assert_eq!(selected.len(), count);
+        let hashes = selected.iter().map(|entry| entry.hash).collect::<Vec<_>>();
+        assert_eq!(hashes, expected);
+        if repeat != 0 {
+            cpu_ns += cpu;
+            wall_ns += wall;
+        }
+    }
+    assert_eq!(queue.size(), population as u64);
+    println!(
+        "T27_SELECT shape={skew} population={population} rotation={rotation} repeats={repeats} selected={count} payload_bytes={} cpu_ns={cpu_ns} wall_ns={wall_ns}",
+        count * 104 * repeats
+    );
+}
