@@ -471,7 +471,7 @@ impl ConsensusApplicationRuntime {
             vote_execution.save(task.vote_type, task.round, proof);
         }
         drop(in_flight);
-        let sent = self.send_proposal_egress(egress, pbft, transport, false)?;
+        let sent = self.send_proposal_egress(egress, pbft, transport, false, || Ok(false))?;
         let current_generation = match sent {
             OwnedVoteTransport::Completed(generation) => generation,
             OwnedVoteTransport::Stale | OwnedVoteTransport::Incomplete => return Ok(None),

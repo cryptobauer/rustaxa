@@ -18,6 +18,7 @@ impl ConsensusApplicationRuntime {
             pbft,
             transport,
             require_delivery,
+            || Ok(false),
         )
     }
 
@@ -29,6 +30,7 @@ impl ConsensusApplicationRuntime {
         pbft: &PbftService,
         transport: &T,
         require_delivery: bool,
+        stopping: impl Fn() -> Result<bool>,
     ) -> Result<OwnedVoteTransport> {
         let ApplicationComposition::Production(source) = &self.composition else {
             bail!("PRODUCTION_PROPOSAL_OWNER_MISSING");
@@ -60,11 +62,12 @@ impl ConsensusApplicationRuntime {
             if require_delivery && !report.succeeded {
                 return Ok(OwnedVoteTransport::Incomplete);
             }
-            ensure!(
-                !is_rewards || report.succeeded,
-                "CONSENSUS_PROPOSAL_REWARD_GOSSIP_FAILED: {}",
-                report.error_code
-            );
+            if is_rewards && !report.succeeded {
+                return reward_failure(completion.started, &report.error_code, stopping, || {
+                    let _operation = self.composition.callback()?;
+                    Ok(transport.transport_status().available)
+                });
+            }
             if !completion.complete {
                 if !completion.started
                     && !report.succeeded
@@ -80,6 +83,70 @@ impl ConsensusApplicationRuntime {
                 return Ok(OwnedVoteTransport::Incomplete);
             }
             generation = completion.generation;
+        }
+    }
+}
+
+// The supervisor can stop peer I/O after vote admission but before the
+// first transport lane starts. A partial send must still report its error.
+fn reward_failure(
+    started: bool,
+    error: &str,
+    stopping: impl FnOnce() -> Result<bool>,
+    available: impl FnOnce() -> Result<bool>,
+) -> Result<OwnedVoteTransport> {
+    if !started && error == "network scheduler stopped" && stopping()? && !available()? {
+        return Ok(OwnedVoteTransport::Incomplete);
+    }
+    bail!("CONSENSUS_PROPOSAL_REWARD_GOSSIP_FAILED: {error}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_an_unstarted_reward_send_during_shutdown_can_be_cancelled() {
+        for error in [
+            "network scheduler stopped",
+            "network scheduler lock poisoned",
+            "TRANSPORT_UNAVAILABLE",
+        ] {
+            for started in [false, true] {
+                for stopping in [false, true] {
+                    for available in [false, true] {
+                        let result =
+                            reward_failure(started, error, || Ok(stopping), || Ok(available));
+                        if (error, started, stopping, available)
+                            == ("network scheduler stopped", false, true, false)
+                        {
+                            assert!(matches!(result, Ok(OwnedVoteTransport::Incomplete)));
+                        } else {
+                            let Err(failure) = result else {
+                                panic!("transport failure was lost")
+                            };
+                            assert_eq!(
+                                failure.to_string(),
+                                format!("CONSENSUS_PROPOSAL_REWARD_GOSSIP_FAILED: {error}")
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn stop_and_transport_callback_errors_propagate() {
+        let stopped = "network scheduler stopped";
+        for result in [
+            reward_failure(false, stopped, || bail!("callback failed"), || panic!()),
+            reward_failure(false, stopped, || Ok(true), || bail!("callback failed")),
+        ] {
+            let Err(error) = result else {
+                panic!("callback failure was lost")
+            };
+            assert_eq!(error.to_string(), "callback failed");
         }
     }
 }

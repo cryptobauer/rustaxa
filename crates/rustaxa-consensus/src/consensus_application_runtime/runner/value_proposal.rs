@@ -256,7 +256,15 @@ impl ConsensusApplicationRuntime {
             if let Some(write) = owner_write {
                 let egress = write.bind_admitted_vote_egress(production_egress)?;
                 drop(write);
-                self.send_proposal_egress(egress, pbft, transport, false)?;
+                let sent = self.send_proposal_egress(egress, pbft, transport, false, || {
+                    self.stop_requested(generation, process)
+                })?;
+                if matches!(sent, OwnedVoteTransport::Incomplete)
+                    && self.stop_requested(generation, process)?
+                {
+                    session.discard()?;
+                    return Ok(RuntimeActionFlow::Restart);
+                }
             }
         }
 
