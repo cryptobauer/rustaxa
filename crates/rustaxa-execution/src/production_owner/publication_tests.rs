@@ -398,7 +398,11 @@ pub fn run_publication_fixture_checks(
             (Propose, Cert, 2, 1, second.block.as_slice()),
             (Propose, Soft, 2, 1, block.as_slice()),
             (Propose, Soft, 2, 2, second.block.as_slice()),
-            (Soft, Next, 2, 1, second.block.as_slice()),
+            (Propose, Next, 2, 1, second.block.as_slice()),
+            (Cert, Next, 2, 1, second.block.as_slice()),
+            (Soft, Next, 3, 1, second.block.as_slice()),
+            (Soft, Next, 2, 2, second.block.as_slice()),
+            (Soft, Next, 2, 1, block.as_slice()),
             (Soft, Cert, 3, 1, second.block.as_slice()),
             (Soft, Cert, 2, 2, second.block.as_slice()),
             (Soft, Cert, 2, 1, block.as_slice()),
@@ -408,6 +412,10 @@ pub fn run_publication_fixture_checks(
             assert!(proof.is_none());
             assert_eq!(calls, 2);
         }
+        let (next, calls) =
+            execute()?.integration_reuse_vote(Soft, 1, Next, 2, 1, &second.block)?;
+        assert_eq!(calls, 1);
+        assert!(next.is_some());
         let (proposal, calls) =
             execute()?.integration_reuse_vote(Propose, 1, Soft, 2, 1, &second.block)?;
         assert_eq!(calls, 1);

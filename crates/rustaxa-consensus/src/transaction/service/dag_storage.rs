@@ -98,21 +98,18 @@ pub(crate) fn append_prepared_dag_transactions(
     )
 }
 
-/// Precomputes queue and sidecar state for post-commit publication.
+/// Validates sidecar state for post-commit publication.
 pub(crate) fn prepare_dag_transaction_publication(
     runtime: &TransactionServiceState,
     prepared: &PreparedDagTransactionSave,
 ) -> Result<PreparedDagTransactionPublication> {
-    let mut queue = runtime.queue.clone();
     let mut sidecar = runtime.sidecar.clone();
-    let mut accepted = prepared.accepted.clone();
-    for (accepted_entry, payload) in accepted.iter_mut().zip(prepared.accepted_payloads.iter()) {
-        accepted_entry.erased_from_queue = queue.erase(payload.hash);
+    let accepted = prepared.accepted.clone();
+    for payload in &prepared.accepted_payloads {
         sidecar.insert_non_finalized_bytes(payload.hash, &payload.trx_rlp)?;
     }
     sidecar.set_transaction_count(prepared.target_transaction_count);
     Ok(PreparedDagTransactionPublication {
-        queue,
         sidecar,
         outcome: DagTransactionSaveOutcome { accepted },
     })
@@ -123,7 +120,10 @@ pub(crate) fn publish_dag_transactions(
     runtime: &mut TransactionServiceState,
     publication: PreparedDagTransactionPublication,
 ) -> DagTransactionSaveOutcome {
-    runtime.queue = publication.queue;
+    let mut outcome = publication.outcome;
+    for accepted in &mut outcome.accepted {
+        accepted.erased_from_queue = runtime.queue.erase(accepted.hash);
+    }
     runtime.sidecar = publication.sidecar;
-    publication.outcome
+    outcome
 }
