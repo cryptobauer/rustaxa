@@ -62,12 +62,9 @@ impl VoteExecution {
         round: u64,
         proof: CheckedProposalExecution,
     ) {
-        let next = match vote {
-            PbftVoteType::Propose => PbftVoteType::Soft,
-            PbftVoteType::Soft => PbftVoteType::Cert,
-            _ => return,
-        };
-        self.pending = Some((next, round, proof));
+        if matches!(vote, PbftVoteType::Propose | PbftVoteType::Soft) {
+            self.pending = Some((vote, round, proof));
+        }
     }
 
     pub(super) fn check(
@@ -80,8 +77,12 @@ impl VoteExecution {
     ) -> Result<Option<ProposalExecutionCheck>> {
         // Consume the proof once. Both vote scopes still check the predecessor,
         // ordered inputs and reward votes against the original execution request.
-        if let Some((next, saved_round, proof)) = self.pending.take()
-            && vote == next
+        if let Some((previous, saved_round, proof)) = self.pending.take()
+            && matches!(
+                (previous, vote),
+                (PbftVoteType::Propose, PbftVoteType::Soft)
+                    | (PbftVoteType::Soft, PbftVoteType::Cert | PbftVoteType::Next)
+            )
             && saved_round == round
             && proof.matches_candidate(period, block)
         {
