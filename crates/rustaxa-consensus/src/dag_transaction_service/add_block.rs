@@ -297,10 +297,10 @@ impl DagTransactionService {
 
     /// Completes one prepared add-block through a single shared durable batch.
     ///
-    /// DAG and transaction next states are fully prevalidated before persistence.
-    /// The pending cursor is retained when the batch commit fails. Neither live
-    /// state is published before commit; after success both are published
-    /// infallibly while DAG and transaction locks remain held.
+    /// DAG state and transaction sidecar changes are prevalidated before persistence.
+    /// The pending cursor is retained when the batch commit fails. Queue erasure
+    /// and both live state publications follow a successful commit while DAG and
+    /// transaction locks remain held.
     pub fn complete_add_block(
         &self,
         completion: DagAddBlockCompletion,

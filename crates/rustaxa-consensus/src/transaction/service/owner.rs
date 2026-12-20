@@ -55,10 +55,10 @@ impl TransactionService {
     ///
     /// Filtering, finalized-storage lookup, transaction-count authority, the
     /// durable write batch, and live queue/sidecar publication execute under
-    /// one native transaction lock. Live state is prevalidated on clones and
-    /// is published only after a successful storage commit. Empty or fully
-    /// filtered input performs no write. Any planning, validation, storage, or
-    /// lock error leaves live state unpublished.
+    /// one native transaction lock. Sidecar changes are validated on a clone;
+    /// queue erasure and sidecar publication follow a successful storage commit.
+    /// Empty or fully filtered input performs no write.
+    /// Any planning, validation, storage, or lock error leaves live state unpublished.
     pub fn save_dag_transactions(
         &self,
         facts: Vec<DagTransactionSaveInput>,

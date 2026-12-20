@@ -207,3 +207,90 @@ fn save_dag_transactions_commit_failure_publishes_nothing() -> Result<()> {
     std::fs::remove_dir_all(temp_dir)?;
     Ok(())
 }
+
+#[test]
+fn save_dag_transactions_erases_only_accepted_queued_hashes() -> Result<()> {
+    let (service, temp_dir) = build_service_with_defaults(
+        Some(7),
+        16,
+        GasPricerConfig {
+            percentile: 50,
+            minimum_price: U256::one(),
+            history_blocks: 10,
+            is_light_node: false,
+            blocks_gas_pricer: false,
+        },
+    )?;
+    let queued = H256::repeat_byte(0x31);
+    let untouched = H256::repeat_byte(0x32);
+    let absent = H256::repeat_byte(0x33);
+    let filtered = H256::repeat_byte(0x34);
+    let payload = vec![0xC1, 0x80];
+    {
+        let mut runtime = service.lock()?;
+        for (hash, nonce) in [(queued, 5), (untouched, 6), (filtered, 7)] {
+            runtime.queue.insert(
+                TransactionQueueEntry {
+                    hash,
+                    sender: H160::repeat_byte(0x22),
+                    nonce: U256::from(nonce),
+                    gas_price: U256::from(2),
+                    gas: 21_000,
+                    data_size: 0,
+                    rlp: payload.clone(),
+                    last_block_number: 0,
+                },
+                true,
+            )?;
+        }
+        runtime
+            .sidecar
+            .insert_non_finalized(filtered, payload.clone())?;
+    }
+    let facts = [queued, absent, queued, filtered]
+        .into_iter()
+        .enumerate()
+        .map(|(index, hash)| DagTransactionSaveInput {
+            input_index: index as u64,
+            hash,
+            transaction_rlp: payload.clone(),
+            transaction_nonce: U256::from(5),
+            sender_account_nonce: U256::from(4),
+        })
+        .collect();
+    let outcome = service.save_dag_transactions(facts)?;
+    assert_eq!(
+        outcome.accepted,
+        vec![
+            DagTransactionSaveAccepted {
+                hash: queued,
+                erased_from_queue: true,
+            },
+            DagTransactionSaveAccepted {
+                hash: absent,
+                erased_from_queue: false,
+            },
+        ]
+    );
+    {
+        let runtime = service.lock()?;
+        assert!(!runtime.queue.contains(queued));
+        assert!(runtime.queue.is_transaction_known(queued));
+        assert!(runtime.queue.contains(untouched));
+        assert!(runtime.queue.contains(filtered));
+        assert!(!runtime.queue.contains(absent));
+        assert!(runtime.sidecar.contains_non_finalized(queued));
+        assert!(runtime.sidecar.contains_non_finalized(absent));
+        assert!(runtime.sidecar.contains_non_finalized(filtered));
+        assert!(!runtime.sidecar.contains_non_finalized(untouched));
+        assert_eq!(runtime.sidecar.transaction_count(), 9);
+        assert_eq!(
+            runtime.storage.transaction().rlp(queued)?,
+            Some(payload.clone())
+        );
+        assert_eq!(runtime.storage.transaction().rlp(absent)?, Some(payload));
+    }
+    drop(service);
+    std::fs::remove_dir_all(temp_dir)?;
+    Ok(())
+}

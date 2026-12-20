@@ -178,9 +178,8 @@ pub(crate) struct PreparedDagTransactionSave {
     target_transaction_count: u64,
 }
 
-/// Fully prevalidated transaction live-state publication.
+/// Validated sidecar state and accepted hashes for transaction publication.
 pub(crate) struct PreparedDagTransactionPublication {
-    queue: TransactionQueue,
     sidecar: TransactionManagerSidecar,
     outcome: DagTransactionSaveOutcome,
 }
