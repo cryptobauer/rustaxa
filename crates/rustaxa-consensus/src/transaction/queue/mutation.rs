@@ -144,21 +144,25 @@ impl TransactionQueue {
         account_nonce: U256,
     ) -> TransactionQueuePurgeOutcome {
         let removed = self
-            .account_nonce_transactions
-            .get(&sender)
-            .map(|nonces| {
-                nonces
-                    .range(..account_nonce)
-                    .map(|(_, hash)| *hash)
-                    .collect::<Vec<_>>()
-            })
-            .unwrap_or_default();
+            .purge_account_hashes(sender, account_nonce)
+            .collect::<Vec<_>>();
         for hash in &removed {
             self.erase(*hash);
         }
         TransactionQueuePurgeOutcome {
             removed_hashes: removed,
         }
+    }
+
+    pub(in crate::transaction) fn purge_account_hashes(
+        &self,
+        sender: H160,
+        account_nonce: U256,
+    ) -> impl Iterator<Item = H256> + '_ {
+        self.account_nonce_transactions
+            .get(&sender)
+            .into_iter()
+            .flat_map(move |nonces| nonces.range(..account_nonce).map(|(_, hash)| *hash))
     }
 
     /// Removes proposer transactions for all supplied finalized account nonce facts.

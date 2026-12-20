@@ -186,25 +186,10 @@ pub(crate) struct PreparedDagTransactionPublication {
 }
 
 pub(crate) struct PreparedFinalizedTransactionUpdate {
-    queue: TransactionQueue,
+    finalized: Vec<H256>,
     sidecar: TransactionManagerSidecar,
     pub(crate) count_write: Option<u64>,
     report: TransactionServiceFinalizedStatusReport,
-}
-
-impl PreparedFinalizedTransactionUpdate {
-    pub(crate) fn install(
-        self,
-        state: &mut TransactionServiceState,
-    ) -> TransactionServiceFinalizedStatusReport {
-        state.queue = self.queue;
-        state.sidecar = self.sidecar;
-        state.pool_evictions.stale_nonce = state
-            .pool_evictions
-            .stale_nonce
-            .saturating_add(self.report.finalized_account_purged.len() as u64);
-        self.report
-    }
 }
 
 /// Owned canonical payload used by transaction-sidecar mutation tasks.

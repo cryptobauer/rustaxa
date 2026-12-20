@@ -4,7 +4,7 @@ use super::*;
 fn finalized_status_persists_before_native_sidecar_and_queue_publication() -> Result<()> {
     let (service, path) = build_service_with_defaults(
         Some(7),
-        8,
+        100,
         GasPricerConfig {
             percentile: 50,
             minimum_price: U256::one(),
@@ -15,11 +15,16 @@ fn finalized_status_persists_before_native_sidecar_and_queue_publication() -> Re
     )?;
     let hash = H256::from_low_u64_be(0xf1);
     let stale = H256::from_low_u64_be(0xf2);
+    let retained = H256::from_low_u64_be(0xf3);
     let sender = H160::from_low_u64_be(9);
     {
         let mut state = service.lock()?;
         state.sidecar.insert_non_finalized(hash, vec![0x11])?;
-        for (hash, nonce) in [(hash, U256::one()), (stale, U256::zero())] {
+        for (hash, nonce) in [
+            (hash, U256::one()),
+            (stale, U256::zero()),
+            (retained, U256::from(2)),
+        ] {
             state.queue.insert(
                 TransactionQueueEntry {
                     hash,
@@ -39,7 +44,7 @@ fn finalized_status_persists_before_native_sidecar_and_queue_publication() -> Re
     let nonces = vec![TransactionServiceAccountNonceFact {
         sender: sender.0,
         account_found: true,
-        account_nonce: U256::one().to_big_endian(),
+        account_nonce: U256::from(2).to_big_endian(),
     }];
     let finalized = vec![TransactionServiceFinalizedStatusFact {
         input_index: 0,
@@ -52,6 +57,9 @@ fn finalized_status_persists_before_native_sidecar_and_queue_publication() -> Re
             state.prepare_finalized_status(100, 10, nonces.clone(), finalized.clone(), &[])?;
         assert_eq!(update.report.finalized_account_purged, vec![stale]);
         assert_eq!(state.pool_evictions, PoolEvictionCounts::default());
+        assert!(state.queue.contains(hash));
+        assert!(state.queue.contains(stale));
+        assert!(state.sidecar.contains_non_finalized(hash));
     }
 
     let report = service.update_finalized_status(100, 10, nonces.clone(), finalized)?;
@@ -65,6 +73,9 @@ fn finalized_status_persists_before_native_sidecar_and_queue_publication() -> Re
     assert!(state.sidecar.contains_recently_finalized(hash));
     assert!(!state.queue.contains(hash));
     assert!(!state.queue.contains(stale));
+    assert!(state.queue.contains(retained));
+    assert!(state.queue.is_transaction_known(hash));
+    assert!(state.queue.is_transaction_known(stale));
     assert_eq!(
         state.pool_evictions,
         PoolEvictionCounts {
@@ -194,6 +205,43 @@ fn finalized_status_rejects_bad_input_index_before_count_persistence() -> Result
             .status_field(StatusField::TrxCount as u8)?,
         7
     );
+    drop(state);
+    std::fs::remove_dir_all(path)?;
+    Ok(())
+}
+
+#[test]
+fn finalized_status_discards_an_unpublished_update_without_marking_known() -> Result<()> {
+    let (service, path) = build_service_with_defaults(
+        Some(7),
+        8,
+        GasPricerConfig {
+            percentile: 50,
+            minimum_price: U256::one(),
+            history_blocks: 0,
+            is_light_node: false,
+            blocks_gas_pricer: false,
+        },
+    )?;
+    let hash = H256::from_low_u64_be(0x51);
+    let fact = TransactionServiceFinalizedStatusFact {
+        input_index: 0,
+        hash,
+        tx_rlp: vec![0x51],
+    };
+    {
+        let state = service.lock()?;
+        drop(state.prepare_finalized_status(11, 10, vec![], vec![fact.clone()], &[])?);
+        assert!(!state.queue.is_transaction_known(hash));
+        assert!(!state.sidecar.contains_recently_finalized(hash));
+        assert_eq!(state.sidecar.transaction_count(), 7);
+    }
+    let report = service.update_finalized_status(11, 10, vec![], vec![fact])?;
+    assert!(report.queue_erased.is_empty());
+    let state = service.lock()?;
+    assert!(state.queue.is_transaction_known(hash));
+    assert!(state.sidecar.contains_recently_finalized(hash));
+    assert_eq!(state.sidecar.transaction_count(), 8);
     drop(state);
     std::fs::remove_dir_all(path)?;
     Ok(())

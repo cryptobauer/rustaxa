@@ -152,7 +152,7 @@ impl TransactionServiceState {
             .collect::<Result<Vec<_>>>()?;
         let count_write =
             (!plan.accepted_transactions.is_empty()).then_some(plan.target_transaction_count);
-        let mut queue = self.queue.clone();
+        let mut finalized = Vec::with_capacity(validated_facts.len());
         let mut sidecar = self.sidecar.clone();
         for hash in expired {
             sidecar.remove_non_finalized(*hash);
@@ -162,62 +162,74 @@ impl TransactionServiceState {
         }
 
         let mut removed_non_finalized = Vec::new();
-        let mut queue_erased = Vec::new();
         for (action, fact) in plan.accepted_transactions.iter().zip(validated_facts) {
             sidecar
                 .insert_recently_finalized_bytes(period, fact.hash, &fact.tx_rlp)
                 .context("TM_RUNTIME_FINALIZED_STATUS_INSERT")?;
-            queue.mark_transaction_known(fact.hash);
-            if queue.erase(fact.hash) {
-                queue_erased.push(fact.hash);
-            }
+            finalized.push(fact.hash);
             if action.removed_non_finalized {
                 removed_non_finalized.push(fact.hash);
             }
         }
         sidecar.set_transaction_count(plan.target_transaction_count);
 
-        let supplied: HashMap<H160, (bool, U256)> = account_nonce_facts
-            .into_iter()
-            .map(|fact| {
-                (
-                    H160::from(fact.sender),
-                    (
-                        fact.account_found,
-                        U256::from_big_endian(&fact.account_nonce),
-                    ),
-                )
-            })
-            .collect();
-        let purge_facts = queue
-            .proposable_accounts()
-            .into_iter()
-            .map(|sender| {
-                let (account_found, account_nonce) =
-                    supplied.get(&sender).copied().unwrap_or_default();
-                crate::transaction::queue::TransactionQueueAccountNonceFact {
-                    sender,
-                    account_found,
-                    account_nonce,
-                }
-            })
-            .collect::<Vec<_>>();
         let finalized_account_purged = if plan.purge_transactions {
-            queue.purge_accounts_plan(&purge_facts).removed_hashes
+            let supplied: HashMap<_, _> = account_nonce_facts
+                .into_iter()
+                .map(|fact| (H160::from(fact.sender), fact))
+                .collect();
+            let direct: std::collections::HashSet<_> = finalized.iter().copied().collect();
+            let mut purged = Vec::new();
+            for sender in self.queue.proposable_accounts() {
+                if let Some(fact) = supplied.get(&sender).filter(|fact| fact.account_found) {
+                    let nonce = U256::from_big_endian(&fact.account_nonce);
+                    purged.extend(
+                        self.queue
+                            .purge_account_hashes(sender, nonce)
+                            .filter(|hash| !direct.contains(hash)),
+                    );
+                }
+            }
+            purged
         } else {
             Vec::new()
         };
 
         Ok(PreparedFinalizedTransactionUpdate {
-            queue,
+            finalized,
             sidecar,
             count_write,
             report: TransactionServiceFinalizedStatusReport {
                 removed_non_finalized,
-                queue_erased,
+                queue_erased: Vec::with_capacity(plan.accepted_transactions.len()),
                 finalized_account_purged,
                 accepted_count: plan.accepted_transactions.len() as u64,
             },
         })
+    }
+}
+
+impl PreparedFinalizedTransactionUpdate {
+    /// The service lock or the production publication guard excludes intervening
+    /// queue writes. Apply only infallible index changes after persistence.
+    pub(crate) fn install(
+        mut self,
+        state: &mut TransactionServiceState,
+    ) -> TransactionServiceFinalizedStatusReport {
+        for hash in self.finalized {
+            state.queue.mark_transaction_known(hash);
+            if state.queue.erase(hash) {
+                self.report.queue_erased.push(hash);
+            }
+        }
+        for hash in &self.report.finalized_account_purged {
+            state.queue.erase(*hash);
+        }
+        state.sidecar = self.sidecar;
+        state.pool_evictions.stale_nonce = state
+            .pool_evictions
+            .stale_nonce
+            .saturating_add(self.report.finalized_account_purged.len() as u64);
+        self.report
     }
 }
