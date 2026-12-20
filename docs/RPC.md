@@ -11,8 +11,10 @@ The base response lists `eth`, `net`, and `taraxa`. A node with optional diagnos
 
 ## HTTP request limits
 
-The listener accepts up to 3,072 live connections. Additional connections wait
-in the kernel listen queue. The HTTP parser returns HTTP 431 if the request head exceeds its 32 KiB buffer.
+The listener accepts up to 8,192 live connections. Additional connections wait
+in the kernel listen queue. Up to 3,072 connections can process HTTP at once.
+A socket waits for the first byte before it requests a processing slot. The
+30-second header deadline includes both waits. The HTTP parser returns HTTP 431 if the request head exceeds its 32 KiB buffer.
 The maximum request body is 1 MiB. The listener
 permits up to 32 larger or chunked uploads at once. A request with a declared
 body length of 4 KiB or less can proceed without a large upload slot.

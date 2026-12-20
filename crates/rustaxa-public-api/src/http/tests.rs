@@ -402,3 +402,88 @@ fn rpc_accepts_the_body_limit_and_rejects_the_first_excess_byte() {
         assert_response(&mut client, status);
     }
 }
+
+#[test]
+fn rpc_idle_sockets_leave_active_capacity_available() {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        let mut limits = RpcLimits::new(1);
+        limits.active = tokio::sync::Semaphore::new(1);
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let deadline = || tokio::time::Instant::now() + TIMEOUT;
+        let short = || tokio::time::Instant::now() + Duration::from_millis(20);
+        let idle = TcpStream::connect(address).unwrap();
+        let (waiting, _) = listener.accept().await.unwrap();
+        let mut first = std::pin::pin!(limits.begin_request(&waiting, deadline()));
+        tokio::select! {
+            biased;
+            _ = &mut first => panic!("idle socket completed before any bytes arrived"),
+            _ = std::future::ready(()) => {}
+        }
+        assert_eq!(limits.active.available_permits(), 1);
+        let mut client = TcpStream::connect(address).unwrap();
+        let (active, _) = listener.accept().await.unwrap();
+        client.write_all(b"P").unwrap();
+        let permit = limits.begin_request(&active, deadline()).await.unwrap();
+        assert_eq!(limits.active.available_permits(), 0);
+        assert!(limits.begin_request(&active, short()).await.is_none());
+        drop(permit);
+        let mut byte = [0];
+        assert_eq!(active.try_read(&mut byte).unwrap(), 1);
+        assert_eq!(byte, *b"P");
+        drop(idle);
+        assert!(first.await.is_none());
+        assert_eq!(limits.active.available_permits(), 1);
+        let _idle = TcpStream::connect(address).unwrap();
+        let (waiting, _) = listener.accept().await.unwrap();
+        assert!(limits.begin_request(&waiting, short()).await.is_none());
+    });
+}
+
+#[test]
+fn rpc_shutdown_releases_idle_partial_and_queued_connections() {
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
+        .enable_all()
+        .build()
+        .unwrap();
+    let listener = runtime.block_on(async { TcpListener::bind("127.0.0.1:0").await.unwrap() });
+    let address = listener.local_addr().unwrap();
+    let (stop, stopped) = oneshot::channel();
+    let mut limits = RpcLimits::new(1);
+    limits.active = tokio::sync::Semaphore::new(1);
+    let limits = Arc::new(limits);
+    let server = runtime.spawn(serve(
+        listener,
+        stopped,
+        Arc::new(|_, _| std::future::ready(Response::new(Full::new(Bytes::new())))),
+        Some(Service::Rpc),
+        None,
+        None,
+        Some(limits.clone()),
+    ));
+    let _idle = connect(address);
+    let mut partial = connect(address);
+    partial.get_mut().write_all(b"P").unwrap();
+    assert_waiting(&mut partial);
+    assert_eq!(limits.active.available_permits(), 0);
+    let mut queued = connect(address);
+    queued.get_mut().write_all(WAIT_FOR_BODY).unwrap();
+    assert_waiting(&mut queued);
+    reset(queued);
+    let mut pending = connect(address);
+    pending.get_mut().write_all(WAIT_FOR_BODY).unwrap();
+    assert_waiting(&mut pending);
+    stop.send(()).unwrap();
+    runtime.block_on(async {
+        tokio::time::timeout(TIMEOUT, server)
+            .await
+            .unwrap()
+            .unwrap()
+    });
+    assert_eq!(limits.active.available_permits(), 1);
+}
