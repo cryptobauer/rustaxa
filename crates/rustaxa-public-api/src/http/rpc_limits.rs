@@ -7,8 +7,7 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
-const CONNECTIONS: usize = 8192;
-const ACTIVE_CONNECTIONS: usize = 3072;
+const CONNECTIONS: usize = 3072;
 pub(super) const HTTP_READ_BUFFER: usize = 32 * 1024;
 const IO_TIMEOUT: Duration = Duration::from_secs(30);
 pub(super) const SMALL_BODY: usize = 4 * 1024;
@@ -17,7 +16,6 @@ pub(super) const REPLIES: usize = 64;
 
 pub(super) struct RpcLimits {
     pub(super) connections: usize,
-    pub(super) active: Semaphore,
     pub(super) io_timeout: Duration,
     pub(super) dispatch: Semaphore,
     large_bodies: Arc<Semaphore>,
@@ -28,28 +26,11 @@ impl RpcLimits {
     pub(super) fn new(workers: usize) -> Self {
         Self {
             connections: CONNECTIONS,
-            active: Semaphore::new(ACTIVE_CONNECTIONS),
             io_timeout: IO_TIMEOUT,
             dispatch: Semaphore::new(workers),
             large_bodies: Arc::new(Semaphore::new(LARGE_BODIES)),
             replies: Arc::new(Semaphore::new(REPLIES)),
         }
-    }
-
-    // Prefetched sockets must not reserve an HTTP parser before any bytes arrive.
-    pub(super) async fn begin_request(
-        &self,
-        stream: &tokio::net::TcpStream,
-        deadline: tokio::time::Instant,
-    ) -> Option<tokio::sync::SemaphorePermit<'_>> {
-        tokio::time::timeout_at(deadline, async {
-            if stream.peek(&mut [0]).await.ok()? == 0 {
-                return None;
-            }
-            self.active.acquire().await.ok()
-        })
-        .await
-        .ok()?
     }
 
     pub(super) async fn read(
