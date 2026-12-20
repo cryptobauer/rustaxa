@@ -222,6 +222,7 @@ async fn serve<F, ReplyFuture>(
                     if connection_limit.is_some_and(|limit| connections.len() >= limit) {
                         continue;
                     }
+                    let header_deadline = tokio::time::Instant::now() + Duration::from_secs(30);
                     let rpc_connection = (matches!(owner, Some(Service::Rpc)) && rpc_signals::enabled())
                         .then(|| rpc_signals::Connection::new(Instant::now()));
                     let handler = Arc::clone(&handler);
@@ -232,6 +233,14 @@ async fn serve<F, ReplyFuture>(
                             connection.start();
                             Mutex::new(connection)
                         });
+                        let _active = if let Some(limits) = &rpc {
+                            let Some(permit) = limits.begin_request(&stream, header_deadline).await else {
+                                return;
+                            };
+                            Some(permit)
+                        } else {
+                            None
+                        };
                         let (sent, sent_signal) = oneshot::channel();
                         let completion = Mutex::new(None);
                         let delivery = metrics.as_deref().map(Metrics::delivery);
@@ -311,7 +320,10 @@ async fn serve<F, ReplyFuture>(
                             .timer(TokioTimer::new())
                             .header_read_timeout(Duration::from_secs(30));
                         if rpc.is_some() {
-                            builder.keep_alive(false)
+                            let Some(remaining) = header_deadline.checked_duration_since(tokio::time::Instant::now()) else {
+                                return;
+                            };
+                            builder.header_read_timeout(remaining).keep_alive(false)
                                 .max_header_size(rpc_limits::HTTP_READ_BUFFER)
                                 .max_buf_size(rpc_limits::HTTP_READ_BUFFER);
                         }
