@@ -304,11 +304,11 @@ impl ConsensusApplicationRuntime {
                 self.validate_report_in_scope(signing_effect, report.effect_id)?;
                 Self::checked_signature(report)?
             };
-            step = {
-                let report = DagProposerSigningReport { signature };
-                let _operation = mutation(&mut owner_generation)?;
-                dag.report_proposer_signing(session_id, report)
-            }?;
+            // Keep the signed proposal current while we assemble its payload.
+            // An unrelated mutation between the report and commit would cancel it.
+            let publication = mutation(&mut owner_generation)?;
+            step =
+                dag.report_proposer_signing(session_id, DagProposerSigningReport { signature })?;
             ensure!(
                 matches!(step.action, DagProposerSessionAction::AddBlock),
                 "CONSENSUS_DAG_PROPOSER_EXPECTED_ADD"
@@ -340,7 +340,6 @@ impl ConsensusApplicationRuntime {
                 })
                 .collect();
             let (emit_verified, gossip) = {
-                let _scope = mutation(&mut owner_generation)?;
                 let prepared = dag.prepare_add_block(DagAddBlockPrepareRequest {
                     expected_hash: signed.block_hash,
                     block_rlp: signed.block_rlp.clone(),
@@ -402,6 +401,7 @@ impl ConsensusApplicationRuntime {
                 step = dag.report_proposer_add_block(session_id, add)?;
                 (emit_verified, gossip)
             };
+            drop(publication);
             if emit_verified {
                 let effect_id = {
                     let _scope = mutation(&mut owner_generation)?;

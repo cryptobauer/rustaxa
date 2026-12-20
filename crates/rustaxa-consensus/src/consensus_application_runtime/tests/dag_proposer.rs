@@ -23,6 +23,7 @@ enum DriverCase {
     Stale,
     Invalid,
     Rejected,
+    Accepted,
 }
 
 struct ProposerPorts<'a> {
@@ -97,8 +98,11 @@ impl ConsensusSigningPort for ProposerPorts<'_> {
     }
 
     fn sign_digest(&self, request: &ConsensusSignRequest) -> Result<ConsensusSignReport> {
-        assert_eq!(self.case, DriverCase::Rejected);
-        self.replace_pivot()?;
+        if self.case == DriverCase::Rejected {
+            self.replace_pivot()?;
+        } else {
+            assert_eq!(self.case, DriverCase::Accepted);
+        }
         let key = SigningKey::from_slice(&[0x44; 32])?;
         let (signature, recovery_id) = key.sign_prehash(&request.digest)?;
         let mut signature = signature.to_bytes().to_vec();
@@ -145,6 +149,13 @@ impl ConsensusExecutionPort for ProposerPorts<'_> {
 #[test]
 fn dag_driver_counts_terminal_attempts_and_skips_idle_ticks() -> Result<()> {
     for (case, expected) in [
+        (
+            DriverCase::Accepted,
+            DagProposalCounts {
+                accepted: 1,
+                ..DagProposalCounts::default()
+            },
+        ),
         (DriverCase::Idle, DagProposalCounts::default()),
         (DriverCase::FilterExpired, DagProposalCounts::default()),
         (
@@ -241,9 +252,13 @@ fn dag_driver_counts_terminal_attempts_and_skips_idle_ticks() -> Result<()> {
             assert_eq!(ports.wait_count.get(), 0);
             assert!(!dag.abort_proposer_session(1)?);
         }
-        assert!(!result, "{case:?}");
+        assert_eq!(result, case == DriverCase::Accepted, "{case:?}");
         assert_eq!(dag.dag_metrics()?.proposals, expected, "{case:?}");
-        assert!(observer.requests.lock().unwrap().is_empty(), "{case:?}");
+        assert_eq!(
+            observer.requests.lock().unwrap().len(),
+            usize::from(case == DriverCase::Accepted),
+            "{case:?}"
+        );
     }
     Ok(())
 }
