@@ -1,33 +1,49 @@
 //! Sequences the VDF, signing, and stale-proof steps.
 
 use super::*;
+use crate::dag::DagProposerBlockConstructionPlan;
+
+mod sibling;
+
+fn construct_block(
+    state: &DagServiceState,
+    session: &DagProposerSession,
+) -> Result<DagProposerBlockConstructionPlan> {
+    let input = &session.begin_input;
+    plan_dag_proposer_block_construction_from_storage(
+        state.storage.as_ref(),
+        DagProposerStorageBlockConstructionInput {
+            frontier_tips: session.observation.frontier.frontier.tips.clone(),
+            transaction_gas_estimations: session.transaction_gas_estimations.clone(),
+            pbft_gas_limit: input.pbft_gas_limit,
+            dag_gas_limit: input.dag_gas_limit,
+            max_tips: input.max_tips,
+        },
+    )
+}
 
 fn prepare_proposer_session_signing(
     state: &mut DagServiceState,
     session_id: u64,
     vdf_rlp: Vec<u8>,
 ) -> Result<DagProposerSessionStep> {
+    let construction = construct_block(state, &state.proposer_sessions[&session_id]);
+    prepare_signing(state, session_id, vdf_rlp, construction)
+}
+
+fn prepare_signing(
+    state: &mut DagServiceState,
+    session_id: u64,
+    vdf_rlp: Vec<u8>,
+    construction: Result<DagProposerBlockConstructionPlan>,
+) -> Result<DagProposerSessionStep> {
     let session = &state.proposer_sessions[&session_id];
-    let frontier_tips = session.observation.frontier.frontier.tips.clone();
-    let transaction_gas_estimations = session.transaction_gas_estimations.clone();
-    let pbft_gas_limit = session.begin_input.pbft_gas_limit;
-    let dag_gas_limit = session.begin_input.dag_gas_limit;
-    let max_tips = session.begin_input.max_tips;
     let pivot = session.observation.frontier.frontier.pivot;
     let proposal_level = session.attempt.proposal_level;
     let transaction_hashes = session.selected_transaction_hashes.clone();
 
     let prepared = (|| -> Result<DagProposerUnsignedBlockIntent> {
-        let construction = plan_dag_proposer_block_construction_from_storage(
-            state.storage.as_ref(),
-            DagProposerStorageBlockConstructionInput {
-                frontier_tips,
-                transaction_gas_estimations,
-                pbft_gas_limit,
-                dag_gas_limit,
-                max_tips,
-            },
-        )?;
+        let construction = construction?;
         let timestamp = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .context("DAG_PROPOSER_CURRENT_TIMESTAMP")?

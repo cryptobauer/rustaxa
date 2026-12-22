@@ -286,3 +286,226 @@ fn dag_service_state_proposer_session_vdf_cancel_and_stale_resume() -> Result<()
     std::fs::remove_dir_all(path)?;
     Ok(())
 }
+
+#[test]
+fn sibling_requires_original_binding_authorization_and_live_pressure() -> Result<()> {
+    let directory = tempfile::tempdir()?;
+    let storage = Arc::new(Storage::new(Config::new(directory.path().into()))?);
+    let genesis = H256::repeat_byte(1);
+    let service = DagService::restore(
+        storage.clone(),
+        DagServiceConfig {
+            genesis_hash: genesis,
+            dag_expiry_limit: 32,
+            max_levels_per_period: 100,
+        },
+    )?;
+    let mut dag = service.lock()?;
+    let mut attempts = Vec::new();
+    for change in [
+        "strict",
+        "keep",
+        "anchor",
+        "votes",
+        "max",
+        "key",
+        "eligibility",
+        "pressure",
+        "minimum",
+        "transactions",
+        "vrf",
+        "vdf",
+        "difficulty",
+        "params",
+        "gas",
+        "expiry",
+        "head",
+        "period",
+        "advance",
+    ] {
+        let id = begin_proposer_vdf_session(
+            &mut dag,
+            proposer_sortition_params(),
+            H256::repeat_byte(9),
+        )?;
+        attempts.push((id, change, dag.proposer_session_step(id)?));
+    }
+    for byte in [2, 3] {
+        dag.state.add_block(DagManagerBlock {
+            hash: H256::repeat_byte(byte),
+            pivot: genesis,
+            tips: Vec::new(),
+            level: 1,
+            difficulty: 1,
+        })?;
+    }
+    let live = dag.state.proposer_frontier_facts();
+    assert_ne!(live.frontier.pivot, genesis);
+    assert_eq!(live.frontier.tips.len(), 1);
+    for (id, change, mut launch) in attempts {
+        let mut auth = proposer_authorization_facts(proposer_vrf_key());
+        let mut params = proposer_sortition_params();
+        let mut pressure = proposer_transaction_observation();
+        let session = dag.proposer_sessions.get_mut(&id).unwrap();
+        match change {
+            "strict" | "keep" => {}
+            "anchor" => session.observation.frontier.anchor = H256::zero(),
+            "votes" => auth.sender_eligible_vote_count += 1,
+            "max" => auth.vdf_sortition_max_vote_count += 1,
+            "key" => auth.vrf_key = None,
+            "eligibility" => auth.eligibility_status = DAG_VERIFY_DPOS_STATUS_NOT_CHECKED,
+            "pressure" => session.begin_input.max_non_finalized_dag_blocks = 1,
+            "minimum" => {
+                session
+                    .begin_input
+                    .max_non_finalized_dag_blocks_low_difficulty = 1
+            }
+            "transactions" => pressure.non_finalized_transaction_count = 101,
+            "vrf" => launch.vrf_input.clear(),
+            "vdf" => launch.vdf_message.clear(),
+            "difficulty" => launch.vdf_difficulty += 1,
+            "params" => params.vdf.lambda_bound += 1,
+            "gas" => session.begin_input.dag_gas_limit = 99,
+            "expiry" => dag.state.dag_expiry_level = 2,
+            "head" => launch.last_finalized_period += 1,
+            "period" => {
+                ensure_proposal_period_mapping(&storage, 1, 1)?;
+            }
+            "advance" => {
+                ensure_proposal_period_mapping(&storage, 1, 0)?;
+                dag.state.add_block(DagManagerBlock {
+                    hash: H256::repeat_byte(4),
+                    pivot: live.frontier.pivot,
+                    tips: Vec::new(),
+                    level: 2,
+                    difficulty: 1,
+                })?;
+            }
+            _ => unreachable!(),
+        }
+        let result = if change == "strict" {
+            dag.report_proposer_vdf_proof(
+                id,
+                DagProposerVdfProofReport {
+                    proof_ok: true,
+                    vdf_rlp: vec![0xc0],
+                },
+            )?
+        } else {
+            dag.complete_sibling_proof(id, &launch, vec![0xc0], auth, params, pressure)?
+        };
+        dag.state.dag_expiry_level = 0;
+        if change == "keep" {
+            assert_eq!(result.action, DagProposerSessionAction::SignBlock);
+            let intent = dag.proposer_sessions[&id].unsigned_intent.as_ref().unwrap();
+            assert_eq!(intent.pivot, genesis);
+            assert_eq!(intent.level, 1);
+            assert!(intent.selected_tips.is_empty());
+            assert_eq!(
+                intent.transaction_hashes,
+                launch.selected_transaction_hashes
+            );
+            assert!(dag.abort_proposer_session(id));
+        } else {
+            assert_eq!(
+                result.reason_code,
+                crate::dag::DAG_PROPOSER_REASON_STALE_OBSERVATION,
+                "{change}"
+            );
+            assert!(!dag.proposer_sessions.contains_key(&id), "{change}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn sibling_requires_original_level_after_pruning() -> Result<()> {
+    let directory = tempfile::tempdir()?;
+    let storage = Arc::new(Storage::new(Config::new(directory.path().into()))?);
+    let genesis = H256::repeat_byte(1);
+    let service = DagService::restore(
+        storage.clone(),
+        DagServiceConfig {
+            genesis_hash: genesis,
+            dag_expiry_limit: 32,
+            max_levels_per_period: 100,
+        },
+    )?;
+    let mut dag = service.lock()?;
+    let intent = plan_dag_proposer_block_intent(DagProposerBlockIntentInput {
+        pivot: genesis,
+        level: 1,
+        timestamp: 1,
+        vdf_rlp: vec![0xc0],
+        selected_tips: Vec::new(),
+        transaction_hashes: Vec::new(),
+        block_gas_estimation: 100,
+    });
+    let tip = finalize_dag_proposer_signed_block_intent(DagProposerSignedBlockIntentInput {
+        signature: sign_dag_hash(0x44, intent.signing_hash.into()),
+        intent,
+    })?;
+    storage.dag().write(tip.block_hash, 1, 0, &tip.block_rlp)?;
+    dag.state.add_block(DagManagerBlock {
+        hash: tip.block_hash,
+        pivot: genesis,
+        tips: Vec::new(),
+        level: 1,
+        difficulty: 3,
+    })?;
+    // Isolate the case where the highest reference is a tip.
+    dag.state.frontier.pivot = genesis;
+    dag.state.frontier.tips = vec![tip.block_hash];
+    let mut ids = Vec::new();
+    for _ in 0..3 {
+        let id = begin_proposer_vdf_session(
+            &mut dag,
+            proposer_sortition_params(),
+            H256::repeat_byte(9),
+        )?;
+        ids.push((id, dag.proposer_session_step(id)?));
+    }
+    dag.state.add_block(DagManagerBlock {
+        hash: H256::repeat_byte(2),
+        pivot: genesis,
+        tips: Vec::new(),
+        level: 1,
+        difficulty: 3,
+    })?;
+    for (index, (id, launch)) in ids.into_iter().enumerate() {
+        if index == 1 {
+            dag.state.add_block(DagManagerBlock {
+                hash: H256::repeat_byte(3),
+                pivot: tip.block_hash,
+                tips: Vec::new(),
+                level: 2,
+                difficulty: 3,
+            })?;
+            dag.proposer_sessions
+                .get_mut(&id)
+                .unwrap()
+                .begin_input
+                .max_tips = 0;
+        }
+        let step = dag.complete_sibling_proof(
+            id,
+            &launch,
+            vec![0xc0],
+            proposer_authorization_facts(proposer_vrf_key()),
+            proposer_sortition_params(),
+            proposer_transaction_observation(),
+        )?;
+        if index == 2 {
+            assert_eq!(step.action, DagProposerSessionAction::SignBlock);
+            let intent = dag.proposer_sessions[&id].unsigned_intent.as_ref().unwrap();
+            assert_eq!(intent.selected_tips, vec![tip.block_hash]);
+            assert_eq!(intent.level, 2);
+        } else {
+            assert_eq!(
+                step.reason_code,
+                crate::dag::DAG_PROPOSER_REASON_STALE_OBSERVATION
+            );
+        }
+    }
+    Ok(())
+}

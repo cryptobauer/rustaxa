@@ -232,6 +232,67 @@ impl DagTransactionService {
             .report_proposer_vdf_proof(session_id, report)
     }
 
+    /// The runtime holds the application mutation scope across these reads.
+    /// Release the DAG lock during the historical FinalChain query.
+    pub(crate) fn complete_verified_proof(
+        &self,
+        session_id: u64,
+        launch: &DagProposerSessionStep,
+        report: DagProposerVdfProofReport,
+        final_chain: &FinalChain,
+        address: [u8; 20],
+        key: [u8; 32],
+    ) -> Result<DagProposerSessionStep> {
+        {
+            let mut dag = self.dag.lock()?;
+            if !report.proof_ok
+                || launch.vdf_stale
+                || launch.proposal_level != dag.state.max_level()
+                || launch.proposal_level.checked_add(1)
+                    != Some(dag.state.proposer_frontier_facts().propose_level)
+            {
+                return dag.report_proposer_vdf_proof(session_id, report);
+            }
+        }
+        if final_chain.last_block_number()? != launch.last_finalized_period {
+            let mut dag = self.dag.lock()?;
+            if dag.proposer_sessions.contains_key(&session_id) {
+                return Ok(dag.cancel_stale_proposal(session_id));
+            }
+            return dag.report_proposer_vdf_proof(session_id, report);
+        }
+        let authorization =
+            final_chain.dag_dpos_authorization_facts(launch.proposal_period.into(), address)?;
+        let mut dag = self.dag.lock()?;
+        let Some(session) = dag.proposer_sessions.get(&session_id) else {
+            return dag.report_proposer_vdf_proof(session_id, report);
+        };
+        if session.begin_input.proposer_address != address
+            || session.begin_input.wallet_vrf_public_key != key
+        {
+            return Ok(dag.cancel_stale_proposal(session_id));
+        }
+        let sortition = self.sortition.lock()?;
+        let params = sortition.params_for_period_from_storage(launch.proposal_period)?;
+        let transactions = self.transaction.lock()?;
+        if !transactions.transactions_are_proposable(&launch.selected_transaction_hashes) {
+            return Ok(dag.cancel_stale_proposal(session_id));
+        }
+        let (transaction_pool_size, non_finalized_transaction_count) =
+            transactions.dag_proposer_transaction_pressure();
+        dag.complete_sibling_proof(
+            session_id,
+            launch,
+            report.vdf_rlp,
+            authorization,
+            params,
+            DagProposerTransactionObservation {
+                transaction_pool_size,
+                non_finalized_transaction_count,
+            },
+        )
+    }
+
     /// Resumes one stale-proof cursor after the retained external sleep.
     pub fn resume_proposer_stale_proof(&self, session_id: u64) -> Result<DagProposerSessionStep> {
         self.dag.lock()?.resume_proposer_stale_proof(session_id)

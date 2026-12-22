@@ -29,18 +29,7 @@ pub(super) fn revalidate_proposer_session_observation(
     if current.fingerprint == state.proposer_sessions[&session_id].observation.fingerprint {
         return Ok(None);
     }
-    let session = state
-        .proposer_sessions
-        .get_mut(&session_id)
-        .expect("session still live");
-    session.action = DagProposerSessionAction::Complete;
-    session.status = DAG_PROPOSER_SESSION_STATUS_COMPLETE;
-    session.reason_code = crate::dag::DAG_PROPOSER_REASON_STALE_OBSERVATION;
-    session.return_value = false;
-    session.update_retry_state = false;
-    session.error_code = "DAG_PROPOSER_SESSION_STALE_OBSERVATION".to_owned();
-    let step = proposer_session_step(session);
-    Ok(Some(finish_proposer_session_step(state, session_id, step)))
+    Ok(Some(state.cancel_stale_proposal(session_id)))
 }
 
 pub(super) fn proposer_observation_fingerprint(
@@ -81,6 +70,21 @@ pub(super) fn empty_sortition_params() -> SortitionParams {
 }
 
 impl DagServiceState {
+    pub(crate) fn cancel_stale_proposal(&mut self, session_id: u64) -> DagProposerSessionStep {
+        let session = self
+            .proposer_sessions
+            .get_mut(&session_id)
+            .expect("session still live");
+        session.action = DagProposerSessionAction::Complete;
+        session.status = DAG_PROPOSER_SESSION_STATUS_COMPLETE;
+        session.reason_code = crate::dag::DAG_PROPOSER_REASON_STALE_OBSERVATION;
+        session.return_value = false;
+        session.update_retry_state = false;
+        session.error_code = "DAG_PROPOSER_SESSION_STALE_OBSERVATION".to_owned();
+        let step = proposer_session_step(session);
+        finish_proposer_session_step(self, session_id, step)
+    }
+
     /// Validates and snapshots a proposer cursor before external chain/sortition facts.
     pub(crate) fn prepare_proposer_final_chain_facts(
         &mut self,

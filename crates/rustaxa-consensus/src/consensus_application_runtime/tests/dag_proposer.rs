@@ -20,6 +20,8 @@ enum DriverCase {
     Idle,
     FilterExpired,
     Stopped,
+    StopAtSigning,
+    SyncAtSigning,
     Stale,
     Invalid,
     Rejected,
@@ -28,6 +30,7 @@ enum DriverCase {
 
 struct ProposerPorts<'a> {
     dag: &'a DagTransactionService,
+    pbft: &'a PbftService,
     case: DriverCase,
     interrupted: Cell<bool>,
     wait_count: Cell<u16>,
@@ -63,6 +66,40 @@ impl ConsensusProcessPort for ProposerPorts<'_> {
                 DriverCase::Invalid => assert!(self.dag.abort_proposer_session(1).unwrap()),
                 _ => {}
             }
+        }
+        if matches!(
+            self.case,
+            DriverCase::StopAtSigning | DriverCase::SyncAtSigning
+        ) && self.dag.next_proposer_session(1).unwrap().action
+            == DagProposerSessionAction::SignBlock
+        {
+            if self.case == DriverCase::StopAtSigning {
+                return true;
+            }
+            use crate::network::service::{
+                NetworkPbftSyncPeerCandidate, NetworkPbftSyncStartRequest,
+            };
+            let sync = self
+                .pbft
+                .network_service()
+                .begin_pbft_sync(NetworkPbftSyncStartRequest {
+                    start: true,
+                    now_ms: 0,
+                    local_pbft_synced_period: 0,
+                    local_pbft_chain_size: 0,
+                    candidates: vec![NetworkPbftSyncPeerCandidate {
+                        peer_id: [7; 64],
+                        pbft_chain_size: 20,
+                        dag_level: 20,
+                        is_light_node: false,
+                        light_node_history: 0,
+                        peer_dag_synced: false,
+                        peer_dag_syncing: false,
+                        dag_sync_allowed: true,
+                    }],
+                })
+                .unwrap();
+            assert!(sync.started);
         }
         self.case == DriverCase::Stopped
     }
@@ -159,6 +196,20 @@ fn dag_driver_counts_terminal_attempts_and_skips_idle_ticks() -> Result<()> {
         (DriverCase::Idle, DagProposalCounts::default()),
         (DriverCase::FilterExpired, DagProposalCounts::default()),
         (
+            DriverCase::StopAtSigning,
+            DagProposalCounts {
+                cancelled: 1,
+                ..DagProposalCounts::default()
+            },
+        ),
+        (
+            DriverCase::SyncAtSigning,
+            DagProposalCounts {
+                cancelled: 1,
+                ..DagProposalCounts::default()
+            },
+        ),
+        (
             DriverCase::Stopped,
             DagProposalCounts {
                 cancelled: 1,
@@ -203,6 +254,7 @@ fn dag_driver_counts_terminal_attempts_and_skips_idle_ticks() -> Result<()> {
         let runtime = ConsensusApplicationRuntime::new(vec![identity()], 100)?;
         let ports = ProposerPorts {
             dag: &dag,
+            pbft: &pbft,
             case,
             interrupted: Cell::new(false),
             wait_count: Cell::new(0),
@@ -259,6 +311,119 @@ fn dag_driver_counts_terminal_attempts_and_skips_idle_ticks() -> Result<()> {
             usize::from(case == DriverCase::Accepted),
             "{case:?}"
         );
+    }
+    Ok(())
+}
+
+#[test]
+fn verified_sibling_requires_live_transactions_and_unchanged_head() -> Result<()> {
+    use rustaxa_vdf::prover::CancellationToken;
+    use rustaxa_vdf::vdf_sortition::{
+        VdfSortitionProofOutcome, encode_vdf_sortition_payload, prove_vdf_sortition,
+    };
+    for (remove, advance) in [(false, false), (true, false), (false, true)] {
+        let directory = tempfile::tempdir()?;
+        let storage = Arc::new(Storage::new(Config::new(directory.path().into()))?);
+        let mut config = service_config();
+        config.sortition.params.vrf.threshold_upper = u16::MAX;
+        config.sortition.params.vdf.difficulty_min = 3;
+        config.sortition.params.vdf.difficulty_max = 3;
+        let dag = DagTransactionService::restore(storage.clone(), config)?;
+        let input = proposer_begin_input();
+        let address = input.proposer_address;
+        let key = input.wallet_vrf_public_key;
+        let chain = final_chain_with_proposer(storage.clone(), address);
+        let tx = insert_pack_transaction(&dag, &SigningKey::from_slice(&[0x71; 32])?)?;
+        let id = dag.begin_proposer_session(input)?;
+        let step = dag.report_proposer_final_chain_facts_with_final_chain(id, &chain)?;
+        let proof = vrf::prove(&PROPOSER_VRF_SECRET, &step.vrf_input)?;
+        let output = vrf::verify_output(&key, &proof, &step.vrf_input)?.unwrap();
+        dag.report_proposer_vrf(
+            id,
+            DagProposerVrfReport {
+                proof: proof.to_vec(),
+                output: output.to_vec(),
+            },
+        )?;
+        let launch = dag
+            .prepare_proposer_pack(DagProposerPackPrepareRequest {
+                session_id: id,
+                network_throttled: false,
+                min_transaction_gas: 21_000,
+                estimate_gas_limit: 200_000,
+                last_block_number: 0,
+            })?
+            .session;
+        assert_eq!(launch.action, DagProposerSessionAction::StartVdf);
+        let VdfSortitionProofOutcome::Completed(payload) = prove_vdf_sortition(
+            &launch.vrf_proof,
+            &launch.vdf_message,
+            launch.vdf_difficulty,
+            launch.sortition_params.vdf.lambda_bound,
+            &CancellationToken::new(),
+        )?
+        else {
+            panic!("unexpected cancellation")
+        };
+        let vdf_rlp = encode_vdf_sortition_payload(&payload);
+        let verified = rustaxa_vdf::sortition::verify_legacy_vdf_sortition(
+            launch.sortition_params.into(),
+            &key,
+            &vdf_rlp,
+            &launch.vrf_input,
+            &launch.vdf_message,
+            launch.vote_count,
+            launch.max_vote_count,
+        )?;
+        assert_eq!(
+            verified.status,
+            rustaxa_vdf::sortition::LEGACY_SORTITION_STATUS_VALID
+        );
+        dag.lock_dag()?
+            .state
+            .add_block(crate::dag::DagManagerBlock {
+                hash: H256::repeat_byte(2),
+                pivot: launch.frontier_pivot,
+                tips: Vec::new(),
+                level: launch.proposal_level,
+                difficulty: 3,
+            })?;
+        if remove {
+            assert!(dag.lock_transaction()?.queue.erase(tx.hash));
+        }
+        if advance {
+            let mut batch = storage.create_write_batch();
+            storage.batch_put_raw(
+                &mut batch,
+                rustaxa_storage::Column::FinalChainMeta,
+                &crate::final_chain::FinalChain::DB_META_LAST_NUMBER.to_le_bytes(),
+                &1_u64.to_le_bytes(),
+            )?;
+            storage.commit_write_batch_with_sync(batch, true)?;
+            assert_ne!(chain.last_block_number()?, launch.last_finalized_period);
+        }
+        let result = dag.complete_verified_proof(
+            id,
+            &launch,
+            DagProposerVdfProofReport {
+                proof_ok: true,
+                vdf_rlp,
+            },
+            &chain,
+            address,
+            key,
+        )?;
+        if remove || advance {
+            assert_eq!(
+                result.reason_code,
+                crate::dag::DAG_PROPOSER_REASON_STALE_OBSERVATION
+            );
+            assert!(!dag.abort_proposer_session(id)?);
+        } else {
+            assert_eq!(result.action, DagProposerSessionAction::SignBlock);
+            assert_eq!(result.frontier_pivot, launch.frontier_pivot);
+            assert!(dag.abort_proposer_session(id)?);
+        }
     }
     Ok(())
 }

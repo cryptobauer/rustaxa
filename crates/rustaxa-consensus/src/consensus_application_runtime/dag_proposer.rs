@@ -59,6 +59,7 @@ impl ConsensusApplicationRuntime {
             observer,
         } = *ports;
         let vrf_public_key = input.wallet_vrf_public_key;
+        let address = input.proposer_address;
         let (session_id, mut owner_generation) = {
             let scope = self.composition.mutation()?;
             if let ApplicationComposition::Production(source) = &self.composition {
@@ -255,7 +256,18 @@ impl ConsensusApplicationRuntime {
                     vdf_rlp: vdf_rlp?,
                 };
                 let _operation = mutation(&mut owner_generation)?;
-                dag.report_proposer_vdf_proof(session_id, report)
+                if owner_generation.is_some() {
+                    dag.complete_verified_proof(
+                        session_id,
+                        &step,
+                        report,
+                        final_chain,
+                        address,
+                        vrf_public_key,
+                    )
+                } else {
+                    dag.report_proposer_vdf_proof(session_id, report)
+                }
             }?;
             if matches!(step.action, DagProposerSessionAction::StaleProofSleep) {
                 if opportunity.is_some() {
@@ -284,8 +296,6 @@ impl ConsensusApplicationRuntime {
             );
             let signing_effect = {
                 let scope = mutation(&mut owner_generation)?;
-                // DAG proof waits allow network work to proceed. The proof
-                // stages check the frontier again before this admission check.
                 if scope.generation().is_some()
                     && (final_chain.last_block_number()? != committed_period
                         || !dag.transactions_are_proposable(&step.selected_transaction_hashes)?)
@@ -298,6 +308,15 @@ impl ConsensusApplicationRuntime {
                 let _scope = callback(owner_generation)?;
                 if let Some(limit) = opportunity {
                     limit.check(generation, process, pbft)?;
+                } else if process.stop_requested(generation)
+                    || pbft
+                        .network_service()
+                        .pbft_sync_status(process.now_millis())?
+                        .active
+                    || (owner_generation.is_some()
+                        && committed_period.checked_add(1) != Some(pbft.manager_snapshot().period))
+                {
+                    return Err(DagProposerStale.into());
                 }
                 let report = signer.sign_digest(&ConsensusSignRequest {
                     effect_id: signing_effect,
@@ -307,8 +326,6 @@ impl ConsensusApplicationRuntime {
                 self.validate_report_in_scope(signing_effect, report.effect_id)?;
                 Self::checked_signature(report)?
             };
-            // Keep the signed proposal current while we assemble its payload.
-            // An unrelated mutation between the report and commit would cancel it.
             let publication = mutation(&mut owner_generation)?;
             step =
                 dag.report_proposer_signing(session_id, DagProposerSigningReport { signature })?;
