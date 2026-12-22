@@ -135,6 +135,106 @@ pub(super) fn proposal_block_with_hashes(
     block.out().to_vec()
 }
 
+pub(super) fn finalized_prefix_candidate(
+    dag: &DagTransactionService,
+    storage: &Storage,
+    genesis: H256,
+) -> Result<([H256; 3], [H256; 3], Vec<u8>)> {
+    dag.lock_dag()?.state.advance_empty_period(1)?;
+    let prior_period =
+        include_bytes!("../../../../tests/fixtures/finalization_order/cpp-period.rlp");
+    let prior_transaction = Rlp::new(prior_period).at(3)?.at(0)?.as_raw().to_vec();
+    let members = [
+        rustaxa_types::keccak256(&prior_transaction),
+        H256::repeat_byte(0xb1),
+        H256::repeat_byte(0xc1),
+    ];
+    let decoded = rustaxa_types::LegacyTransactionEnvelope::decode(&prior_transaction)?;
+    anyhow::ensure!(
+        decoded.signature_valid && decoded.hash == members[0],
+        "prior-period fixture transaction is not signed"
+    );
+    storage.period().write(1, prior_period)?;
+    let mut pivot = genesis;
+    let mut blocks = [H256::zero(); 3];
+    for (index, transaction) in members.iter().enumerate() {
+        let level = index as u64 + 1;
+        let bytes = proposal_block_with_hashes(pivot, level, 1, &[*transaction]);
+        let block = dag_manager_block_from_rlp(&bytes)?;
+        pivot = block.hash;
+        dag.lock_dag()?.state.add_block(block)?;
+        save_dag_block_to_storage(storage, pivot, level, 0, &bytes)?;
+        blocks[index] = pivot;
+    }
+    Ok((members, blocks, prior_transaction))
+}
+
+pub(super) fn selected_finalized_prefix_anchor(
+    dag: &DagTransactionService,
+    storage: Arc<Storage>,
+    genesis: H256,
+    blocks: [H256; 3],
+) -> Result<H256> {
+    let service = PbftService::restore(storage, config(1))?;
+    service.complete_bootstrap();
+    service.begin_proposal_session(native_proposal_fact(
+        2,
+        genesis,
+        vec![genesis, blocks[0], blocks[1], blocks[2]],
+        100,
+    ));
+    let proposal = service
+        .proposal_with_hash_limit(dag, 2, || false)?
+        .expect("proposal");
+    assert_eq!(proposal.action, PbftManagerProposalAction::BuildProposal);
+    Ok(proposal.anchor_hash)
+}
+
+pub(super) fn nonfinalized_references(
+    storage: &Storage,
+    members: &[H256],
+    limit: usize,
+) -> Result<usize> {
+    members[..limit].iter().try_fold(0, |count, hash| {
+        Ok(count + usize::from(!storage.transaction().finalized(*hash)?))
+    })
+}
+
+pub(super) fn assert_finalized_prefix_selection(
+    dag: &DagTransactionService,
+    storage: Arc<Storage>,
+    genesis: H256,
+    members: [H256; 3],
+    blocks: [H256; 3],
+) -> Result<()> {
+    let order = dag
+        .prepare_pbft_proposal_blocks(2, blocks[2], 2, 2)?
+        .expect("candidate order");
+    assert_eq!((order.hash_prefix, order.extended_prefix), (2, 2));
+    assert_eq!(order.blocks.len(), blocks.len());
+    assert_eq!(
+        order
+            .blocks
+            .iter()
+            .map(|block| block.hash)
+            .collect::<Vec<_>>(),
+        blocks
+    );
+    assert_eq!(
+        nonfinalized_references(&storage, &members, order.hash_prefix)?,
+        1
+    );
+    assert_eq!(
+        nonfinalized_references(&storage, &members, order.blocks.len())?,
+        2
+    );
+    assert_eq!(
+        selected_finalized_prefix_anchor(dag, storage, genesis, blocks)?,
+        blocks[1]
+    );
+    Ok(())
+}
+
 pub(super) fn native_proposal_fact(
     period: u64,
     genesis: H256,

@@ -367,6 +367,42 @@ fn fresh_proposal_reanchors_only_on_distinct_hash_overflow() -> Result<()> {
 }
 
 #[test]
+fn finalized_hash_still_uses_a_proposal_prefix_slot() -> Result<()> {
+    let (path, storage) = temp_storage("rustaxa_consensus_proposal_finalized_prefix");
+    let dag = dag_service(storage.clone());
+    let genesis = H256::repeat_byte(1);
+    let (members, blocks, prior_transaction) =
+        super::block_support::finalized_prefix_candidate(&dag, &storage, genesis)?;
+
+    assert!(!storage.transaction().finalized(members[0])?);
+    assert_eq!(
+        super::block_support::nonfinalized_references(&storage, &members, 2)?,
+        2
+    );
+
+    storage
+        .transaction()
+        .write_location(members[0], 1, 0, false)?;
+    assert!(storage.transaction().finalized(members[0])?);
+    assert_eq!(
+        storage.transaction().by_period_position_rlp(1, 0)?,
+        Some(prior_transaction)
+    );
+    super::block_support::assert_finalized_prefix_selection(
+        &dag,
+        storage.clone(),
+        genesis,
+        members,
+        blocks,
+    )?;
+
+    drop(dag);
+    drop(storage);
+    std::fs::remove_dir_all(path)?;
+    Ok(())
+}
+
+#[test]
 fn fresh_order_target_preserves_the_full_candidate_for_peer_checks() -> Result<()> {
     let (path, storage) = temp_storage("rustaxa_consensus_fresh_order_target");
     let service = PbftService::restore(storage.clone(), config(1))?;

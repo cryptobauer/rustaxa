@@ -3,6 +3,123 @@
 use super::*;
 
 #[test]
+fn overlapping_signed_dag_candidates_capture_distinct_period_two_inputs() -> Result<()> {
+    use crate::pbft_execution_validation::PbftExecutionTransactionLookup as Lookup;
+    use std::collections::HashSet;
+
+    let fixture = InputFixture::new()?;
+    let prior = InputFixture::tx_with_nonce(0x61, 0)?;
+    let fresh = [0x62, 0x63, 0x64]
+        .map(|seed| InputFixture::tx_with_nonce(seed, 0))
+        .into_iter()
+        .collect::<Result<Vec<_>>>()?;
+    let prior_hash = fixture.include(&prior)?;
+    let fresh_hashes = fresh
+        .iter()
+        .map(|raw| fixture.include(raw))
+        .collect::<Result<Vec<_>>>()?;
+    fixture
+        .storage
+        .transaction()
+        .write_location(prior_hash, 1, 0, false)?;
+    fixture.raw_put(
+        rustaxa_storage::Column::PeriodData,
+        &1_u64.to_le_bytes(),
+        &InputFixture::period_data(std::slice::from_ref(&prior)),
+    )?;
+
+    let genesis = service_config().dag.genesis_hash;
+    let first = fixture.block(genesis, 1, &[prior_hash, fresh_hashes[0]])?;
+    let sibling = fixture.block(genesis, 1, &[fresh_hashes[0], fresh_hashes[1]])?;
+    let child = fixture.block_with_tips(first, &[sibling], 2, &[fresh_hashes[2]])?;
+    let expected_order = if first < sibling {
+        vec![sibling, first, child]
+    } else {
+        vec![first, sibling, child]
+    };
+    assert_eq!(
+        fixture.root.lock_dag()?.state.compute_order(child),
+        Some(expected_order.clone())
+    );
+
+    let planned = fixture
+        .root
+        .prepare_pbft_proposal_blocks(2, child, 4, 4)?
+        .context("signed overlap proposal order")?;
+    assert_eq!(
+        planned
+            .blocks
+            .iter()
+            .map(|block| block.hash)
+            .collect::<Vec<_>>(),
+        expected_order
+    );
+    assert_eq!((planned.hash_prefix, planned.extended_prefix), (3, 3));
+
+    let candidate = fixture.ready(&fixture.candidate(child)?)?;
+    let mut seen = HashSet::new();
+    let expected_hashes = expected_order
+        .iter()
+        .flat_map(|block| {
+            if *block == first {
+                vec![prior_hash, fresh_hashes[0]]
+            } else if *block == sibling {
+                vec![fresh_hashes[0], fresh_hashes[1]]
+            } else {
+                vec![fresh_hashes[2]]
+            }
+        })
+        .filter(|hash| seen.insert(*hash))
+        .collect::<Vec<_>>();
+    assert_eq!(expected_hashes.len(), 4);
+    assert_eq!(candidate.lookups().len(), 4);
+    for (lookup, hash) in candidate.lookups().iter().zip(&expected_hashes) {
+        match lookup {
+            Lookup::Finalized {
+                hash: found,
+                period,
+                ..
+            } if *hash == prior_hash => {
+                assert_eq!(found, hash);
+                assert_eq!(period.as_u64(), 1);
+            }
+            Lookup::Included { hash: found, rlp } => {
+                assert_eq!(found, hash);
+                let index = fresh_hashes.iter().position(|item| item == hash).unwrap();
+                assert_eq!(rlp, &fresh[index]);
+            }
+            other => panic!("unexpected signed overlap lookup: {other:?}"),
+        }
+    }
+    assert_eq!(candidate.finalized_payloads(), &[(prior_hash, prior)]);
+    assert_eq!(
+        candidate
+            .lookups()
+            .iter()
+            .filter(|lookup| matches!(lookup, Lookup::Included { .. }))
+            .count(),
+        3
+    );
+    for (anchor, expected) in [
+        (first, [prior_hash, fresh_hashes[0]]),
+        (sibling, [fresh_hashes[0], fresh_hashes[1]]),
+    ] {
+        let inputs = fixture.ready(&fixture.candidate(anchor)?)?;
+        let observed = inputs
+            .lookups()
+            .iter()
+            .map(|lookup| match lookup {
+                Lookup::Included { hash, .. }
+                | Lookup::Finalized { hash, .. }
+                | Lookup::Missing { hash } => *hash,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(observed, expected.to_vec());
+    }
+    fixture.finish()
+}
+
+#[test]
 fn pbft_execution_inputs_ordered_dag_and_first_occurrence() -> Result<()> {
     use crate::pbft_execution_validation::PbftExecutionTransactionLookup as L;
     let f = InputFixture::new()?;

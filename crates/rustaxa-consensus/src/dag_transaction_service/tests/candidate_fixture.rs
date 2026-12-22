@@ -47,6 +47,35 @@ impl InputFixture {
     pub(super) fn tx(seed: u8) -> Vec<u8> {
         signed_legacy_transaction_rlp(&SigningKey::from_slice(&[seed; 32]).unwrap())
     }
+    pub(super) fn tx_with_nonce(seed: u8, nonce: u64) -> Result<Vec<u8>> {
+        let key = SigningKey::from_slice(&[seed; 32])?;
+        let chain_id = 2999_u64;
+        let mut unsigned = RlpStream::new_list(9);
+        unsigned
+            .append(&nonce)
+            .append(&2_u64)
+            .append(&21_000_u64)
+            .append(&H160::repeat_byte(0x44))
+            .append(&3_u64)
+            .append(&Vec::<u8>::new())
+            .append(&chain_id)
+            .append(&0_u64)
+            .append(&0_u64);
+        let (signature, recovery) = key.sign_prehash(keccak256(&unsigned.out()).as_bytes())?;
+        let signature = signature.to_bytes();
+        let mut signed = RlpStream::new_list(9);
+        signed
+            .append(&nonce)
+            .append(&2_u64)
+            .append(&21_000_u64)
+            .append(&H160::repeat_byte(0x44))
+            .append(&3_u64)
+            .append(&Vec::<u8>::new())
+            .append(&(chain_id * 2 + 35 + u64::from(recovery.to_byte())))
+            .append(&U256::from_big_endian(&signature[..32]))
+            .append(&U256::from_big_endian(&signature[32..]));
+        Ok(signed.out().to_vec())
+    }
     pub(super) fn include(&self, raw: &[u8]) -> Result<H256> {
         let hash = keccak256(raw);
         self.root
@@ -56,7 +85,33 @@ impl InputFixture {
         Ok(hash)
     }
     pub(super) fn block(&self, pivot: H256, level: u64, transactions: &[H256]) -> Result<H256> {
+        self.block_with_tips(pivot, &[], level, transactions)
+    }
+    pub(super) fn block_with_tips(
+        &self,
+        pivot: H256,
+        tips: &[H256],
+        level: u64,
+        transactions: &[H256],
+    ) -> Result<H256> {
         let raw = composed_add_block_rlp(pivot, level, transactions);
+        let raw = if tips.is_empty() {
+            raw
+        } else {
+            let view = rlp::Rlp::new(&raw);
+            let mut with_tips = RlpStream::new_list(8);
+            for index in 0..8 {
+                if index == 4 {
+                    with_tips.begin_list(tips.len());
+                    for tip in tips {
+                        with_tips.append(tip);
+                    }
+                } else {
+                    with_tips.append_raw(view.at(index)?.as_raw(), 1);
+                }
+            }
+            with_tips.out().to_vec()
+        };
         let decoded = DagBlock::try_from(DagBlockRlp::new(&raw))?;
         let (signature, recovery) = SigningKey::from_slice(&[0x71; 32])
             .unwrap()
