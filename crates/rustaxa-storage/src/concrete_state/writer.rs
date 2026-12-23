@@ -161,6 +161,7 @@ pub struct PreparedConcreteState {
     sequence: u64,
     changed_accounts: Vec<([u8; 20], ConcreteRead<ConcreteAccountRecord>)>,
     storage_owners: BTreeSet<[u8; 20]>,
+    account_versions: Option<std::collections::HashMap<Vec<u8>, Vec<u8>>>,
     pub(super) rows: BTreeMap<RowKey, Vec<u8>>,
 }
 
@@ -236,7 +237,7 @@ impl PreparedConcreteState {
 
     /// Number of compatible column-family rows staged by this preparation.
     pub fn row_count(&self) -> usize {
-        self.rows.len()
+        self.rows.len() + self.account_versions.as_ref().map_or(0, |rows| rows.len())
     }
 
     pub(super) fn changed_accounts(&self) -> &[([u8; 20], ConcreteRead<ConcreteAccountRecord>)] {
@@ -325,7 +326,7 @@ impl PreparedTrieStore<'_> {
         };
         self.phase_rows
             .and_then(|rows| rows.get(&key))
-            .or_else(|| self.prepared.and_then(|prepared| prepared.rows.get(&key)))
+            .or_else(|| self.prepared.and_then(|state| state.lookup(&key)))
             .map(Vec::as_slice)
     }
 

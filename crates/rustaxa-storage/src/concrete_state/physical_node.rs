@@ -185,7 +185,7 @@ pub(crate) struct ProjectionBranches {
     hits: Cell<u64>,
     #[cfg(test)]
     leaf_hits: Cell<u64>,
-    leaves: RefCell<HashMap<u64, ProjectionLeaf>>,
+    leaves: RefCell<Vec<Option<ProjectionLeaf>>>,
     #[cfg(test)]
     digest_hits: Cell<usize>,
     encoded: RefCell<HashMap<[u8; 32], Vec<u8>>>,

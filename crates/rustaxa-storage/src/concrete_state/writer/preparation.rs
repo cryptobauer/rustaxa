@@ -173,7 +173,7 @@ impl ConcreteStateWriter {
     fn prepare_from_base(
         &self,
         next_period: FinalChainBlockNumber,
-        base_state: Option<&mut PreparedConcreteState>,
+        mut base_state: Option<&mut PreparedConcreteState>,
         mut account_changes: BTreeMap<[u8; 20], ConcreteAccountMutation>,
         storage_changes: OrderedStorageChanges,
         code_changes: BTreeMap<[u8; 32], Vec<u8>>,
@@ -433,6 +433,17 @@ impl ConcreteStateWriter {
         if let Some(overlay) = overlay {
             storage_owners.extend(overlay.retired_storage.into_iter().map(|slot| slot.address));
         }
+        // Choose one representation for the whole transition. The first
+        // phase may precede a late request for proof reuse.
+        let mut account_versions = match base_state.as_deref_mut() {
+            Some(base) => base.account_versions.take(),
+            None => branches.map(|_| std::collections::HashMap::new()),
+        };
+        if let Some(versions) = &mut account_versions {
+            for (key, value) in rows.extract_if(.., |key, _| key.column == "3") {
+                versions.insert(key.key.into_owned(), value);
+            }
+        }
         if let Some(base) = base_state {
             base.rows.extend(rows);
             rows = std::mem::take(&mut base.rows);
@@ -440,6 +451,7 @@ impl ConcreteStateWriter {
             storage_owners = std::mem::take(&mut base.storage_owners);
         }
         let prepared = PreparedConcreteState {
+            account_versions,
             prior: self.prior,
             next,
             writer_id: self.writer_id,

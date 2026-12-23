@@ -316,10 +316,10 @@ fn projection_reuses_embedded_leaf_digests_in_scalar_error_order() {
     }
     assert_eq!(branches.hits(), 0);
     assert_eq!(branches.leaf_hits(), 16);
-    assert_eq!(branches.leaves.borrow().len(), paths.len());
+    assert_eq!(branches.leaf_count(), paths.len());
 
     branches.clear();
-    assert_eq!(branches.leaves.borrow().len(), paths.len());
+    assert_eq!(branches.leaf_count(), paths.len());
     assert_eq!(
         branches.verify(&store, paths[0]),
         uncached(&store, paths[0])

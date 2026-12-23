@@ -223,6 +223,90 @@ fn projection_preserves_order_and_first_dependency_error() {
     );
 }
 
+#[test]
+fn transition_account_versions_follow_phase_order_until_seal() {
+    let path = TestPath::new();
+    let owner = ConcreteStateLifecycle::create_fresh_exclusive(
+        &path.0,
+        [0x48; 32],
+        ConcreteStateMutationBatch::default(),
+        Vec::new(),
+    )
+    .unwrap();
+    let before = owner.observation().unwrap();
+    let (_, marker_rlp) = marker(&before, 0x49);
+    let put = |id, balance| ConcreteAccountMutation::Upsert {
+        address: address(id),
+        record: account(0, balance),
+    };
+    let run = |activation| {
+        let mut builder = owner.begin_transition(1.into()).unwrap();
+        let mut roots = Vec::new();
+        for (i, accounts) in [
+            vec![put(1, 2), put(2, 3), put(4, 6)],
+            vec![
+                put(1, 4),
+                ConcreteAccountMutation::Delete {
+                    address: address(2),
+                },
+            ],
+            vec![put(3, 5)],
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            if i == activation {
+                builder.enable_phase_proof_reuse();
+            }
+            builder
+                .apply_phase(ConcreteObserverPhaseDelta {
+                    accounts,
+                    ..Default::default()
+                })
+                .unwrap();
+            let view = builder.current_view().unwrap();
+            roots.push(view.identity());
+            if i > 0 {
+                assert_eq!(
+                    view.account(address(4)).unwrap(),
+                    ConcreteRead::Present(account(0, 6))
+                );
+                assert_eq!(
+                    view.account(address(1)).unwrap(),
+                    ConcreteRead::Present(account(0, 4))
+                );
+                assert_eq!(view.account(address(2)).unwrap(), ConcreteRead::Tombstone);
+            }
+        }
+        let sealed = builder.seal(&marker_rlp).unwrap();
+        let updates = [1, 2, 3, 4, 5].map(|id| sealed.account_update(address(id)).unwrap());
+        assert_eq!(updates[1], Some(ConcreteRead::Tombstone));
+        assert_eq!(updates[3], Some(ConcreteRead::Present(account(0, 6))));
+        assert_eq!(updates[4], None);
+        (roots, updates)
+    };
+    let scalar = run(3);
+    assert_eq!(run(0), scalar);
+    assert_eq!(run(1), scalar);
+    let mut failed = owner.begin_transition(1.into()).unwrap();
+    failed.enable_phase_proof_reuse();
+    for accounts in [vec![put(1, 6)], vec![put(1, 7), put(1, 8)]] {
+        let duplicate = accounts.len() > 1;
+        assert_eq!(
+            failed
+                .apply_phase(ConcreteObserverPhaseDelta {
+                    accounts,
+                    ..Default::default()
+                })
+                .is_err(),
+            duplicate
+        );
+    }
+    assert!(failed.current_view().is_err());
+    assert!(failed.seal(&marker_rlp).is_err());
+    assert_eq!(owner.observation().unwrap(), before);
+}
+
 fn view_identity(mut identity: ConcreteStateIdentity) -> ConcreteStateIdentity {
     identity.period = 1.into();
     identity

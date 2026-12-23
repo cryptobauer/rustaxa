@@ -46,6 +46,17 @@ impl SealedConcreteTransition {
     }
 }
 
+impl PreparedConcreteState {
+    pub(super) fn lookup<'a>(&'a self, key: &LookupKey<'a>) -> Option<&'a Vec<u8>> {
+        if key.column == "3"
+            && let Some(versions) = &self.account_versions
+        {
+            return versions.get(key.key.as_ref());
+        }
+        self.rows.get(key)
+    }
+}
+
 impl ConcreteTransitionWriter {
     #[cfg(test)]
     pub(super) fn phase_branch_hits(&self) -> u64 {
@@ -71,7 +82,11 @@ impl ConcreteTransitionWriter {
                 .to_vec()
                 .into(),
         };
-        self.prepared.as_mut().unwrap().rows.remove(&key).unwrap()
+        let prepared = self.prepared.as_mut().unwrap();
+        if let Some(versions) = &mut prepared.account_versions {
+            return versions.remove(key.key.as_ref()).unwrap();
+        }
+        prepared.rows.remove(&key).unwrap()
     }
 
     #[cfg(feature = "production_integration_test")]
@@ -89,7 +104,12 @@ impl ConcreteTransitionWriter {
                 .to_vec()
                 .into(),
         };
-        let row = self.prepared.as_mut().unwrap().rows.get_mut(&key).unwrap();
+        let prepared = self.prepared.as_mut().unwrap();
+        let row = match &mut prepared.account_versions {
+            Some(versions) => versions.get_mut(key.key.as_ref()),
+            None => prepared.rows.get_mut(&key),
+        }
+        .unwrap();
         let original = row.clone();
         *row = replace(&original);
         original
@@ -197,9 +217,20 @@ impl ConcreteTransitionWriter {
         self,
     ) -> Result<SealedConcreteTransition, ConcreteReadError> {
         self.latest()?;
-        let prepared = self
+        let mut prepared = self
             .prepared
             .ok_or_else(|| corrupt("concrete transition has no successful phase"))?;
+        if let Some(versions) = prepared.account_versions {
+            for (key, value) in versions {
+                prepared.rows.insert(
+                    RowKey {
+                        column: "3",
+                        key: key.into(),
+                    },
+                    value,
+                );
+            }
+        }
         Ok(SealedConcreteTransition {
             source_token: self.source_token,
             prior: prepared.prior,
@@ -275,6 +306,7 @@ impl ConcreteStateWriter {
             sequence,
             changed_accounts: sealed.changed_accounts,
             storage_owners: sealed.storage_owners,
+            account_versions: None,
             rows: sealed.rows,
         })
     }
