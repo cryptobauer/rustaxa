@@ -173,6 +173,64 @@ impl<S: PhysicalTrieStore, F: Fn([u8; 32]) -> [u8; 32] + Copy> Context<'_, S, F>
         Ok(canonical.into())
     }
 
+    pub(super) fn checked_leaf<'b>(
+        &self,
+        key: [u8; 32],
+        compact: &[u8],
+        follows_target: bool,
+        remember: Option<(&[u8], &[u8])>,
+        content: impl FnOnce() -> Result<&'b [u8], ConcreteReadError>,
+    ) -> Result<VerifiedNode<'static>, ConcreteReadError> {
+        let value_prefix = (self.value_prefix)(key);
+        let cached = self
+            .account_cache
+            .and_then(|cache| cache.member(value_prefix));
+        let from_store = cached.is_none();
+        let version =
+            super::super::codec::versioned_key(value_prefix, self.store.identity().period);
+        let value = match cached {
+            Some(value) => Cow::Owned(value),
+            None => self
+                .store
+                .proof_value(self.value_column, &version)?
+                .ok_or_else(|| ConcreteReadError::HistoryUnavailable(self.store.identity()))?,
+        };
+        if value.is_empty() {
+            return Err(corrupt("physical trie references a tombstoned value"));
+        }
+        let content = content()?;
+        if !content.is_empty() && content.len() != 32 && content.len() > 8 {
+            return Err(corrupt("physical leaf has invalid inline value width"));
+        }
+        if !content.is_empty() && content.len() <= 8 && content != value.as_ref() {
+            return Err(corrupt("physical inline leaf and versioned value differ"));
+        }
+        let hint: Option<[u8; 32]> = content.try_into().ok();
+        let canonical = self.canonical_leaf(compact, &value, hint)?;
+        if let Some((raw, prefix)) = remember
+            && let Some((cache, hash)) = self.projection_branches.zip(hint)
+        {
+            cache.remember_leaf(raw, prefix, key, compact, hash);
+        }
+        // The enclosing proof authenticates these bytes up to the pinned root.
+        // A sibling behind an unopened hash reference never reaches this point.
+        if from_store && let Some(cache) = self.account_cache {
+            cache.stage_member(value_prefix, &value);
+        }
+        let exact_target = follows_target && key == nibbles_to_bytes(&self.target)?;
+        Ok(VerifiedNode {
+            canonical,
+            proof: if follows_target {
+                Some(if exact_target {
+                    PathProof::Member(value.into_owned())
+                } else {
+                    PathProof::NonMember
+                })
+            } else {
+                None
+            },
+        })
+    }
     pub(super) fn short<'raw>(
         &self,
         rlp: &Rlp<'raw>,
@@ -196,54 +254,19 @@ impl<S: PhysicalTrieStore, F: Fn([u8; 32]) -> [u8; 32] + Copy> Context<'_, S, F>
                 return Err(corrupt("physical leaf key is not 32 bytes"));
             }
             let key = leaf_key(prefix, compact)?;
-            let value_prefix = (self.value_prefix)(key);
-            let cached = self
-                .account_cache
-                .and_then(|cache| cache.member(value_prefix));
-            let from_store = cached.is_none();
-            let version =
-                super::super::codec::versioned_key(value_prefix, self.store.identity().period);
-            let value = match cached {
-                Some(value) => Cow::Owned(value),
-                None => self
-                    .store
-                    .proof_value(self.value_column, &version)?
-                    .ok_or_else(|| ConcreteReadError::HistoryUnavailable(self.store.identity()))?,
-            };
-            if value.is_empty() {
-                return Err(corrupt("physical trie references a tombstoned value"));
-            }
-            let content = if count == 2 {
-                rlp.at(1).map_err(corrupt)?.data().map_err(corrupt)?
-            } else {
-                &[]
-            };
-            if !content.is_empty() && content.len() != 32 && content.len() > 8 {
-                return Err(corrupt("physical leaf has invalid inline value width"));
-            }
-            if !content.is_empty() && content.len() <= 8 && content != value.as_ref() {
-                return Err(corrupt("physical inline leaf and versioned value differ"));
-            }
-            let hint: Option<[u8; 32]> = content.try_into().ok();
-            let canonical = self.canonical_leaf(compact, &value, hint)?;
-            // The enclosing proof authenticates these bytes up to the pinned root.
-            // A sibling behind an unopened hash reference never reaches this point.
-            if from_store && let Some(cache) = self.account_cache {
-                cache.stage_member(value_prefix, &value);
-            }
-            let exact_target = follows_target && key == nibbles_to_bytes(&self.target)?;
-            return Ok(VerifiedNode {
-                canonical,
-                proof: if follows_target {
-                    Some(if exact_target {
-                        PathProof::Member(value.into_owned())
+            return self.checked_leaf(
+                key,
+                compact,
+                follows_target,
+                Some((rlp.as_raw(), prefix)),
+                || {
+                    if count == 2 {
+                        rlp.at(1).map_err(corrupt)?.data().map_err(corrupt)
                     } else {
-                        PathProof::NonMember
-                    })
-                } else {
-                    None
+                        Ok(&[])
+                    }
                 },
-            });
+            );
         }
         if count != 2 {
             return Err(corrupt("physical extension node has no child"));

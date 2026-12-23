@@ -60,6 +60,17 @@ fn decode_node<S: TrieWriteStore>(
     raw: &[u8],
     prefix: &[u8],
 ) -> Result<Decoded, ConcreteReadError> {
+    if let (TrieSchema::Account, Some(cache)) = (schema, store.projection())
+        && let Some(leaf) = cache.parsed_leaf(raw, prefix)
+    {
+        let compact = leaf.compact();
+        let mut part = LeafPath {
+            bytes: [0; 33],
+            len: u8::try_from(compact.len()).expect("checked leaf width"),
+        };
+        part.bytes[..compact.len()].copy_from_slice(compact);
+        return decode_leaf(store, schema, part, leaf.key, || Ok(&leaf.hint));
+    }
     let rlp = exact_rlp(raw)?;
     if !rlp.is_list() {
         let data = rlp.data().map_err(corrupt)?;
@@ -138,46 +149,12 @@ fn decode_node<S: TrieWriteStore>(
                 full[..prefix.len()].copy_from_slice(prefix);
                 full[prefix.len()..].copy_from_slice(part.expand(&mut [0; 64]));
                 let key = nibbles_to_bytes(&full)?;
-                let value = store
-                    .value(key)?
-                    .ok_or_else(|| corrupt("trie leaf has no selected version value"))?;
-                if value.is_empty() {
-                    return Err(corrupt("trie leaf selects a tombstone"));
-                }
-                let count = rlp.item_count().map_err(corrupt)?;
-                let content = if count == 2 {
-                    rlp.at(1).map_err(corrupt)?.data().map_err(corrupt)?
-                } else {
-                    &[]
-                };
-                if !content.is_empty() && content.len() != 32 && content.len() > 8 {
-                    return Err(corrupt("physical leaf has invalid inline value width"));
-                }
-                if !content.is_empty() && content.len() <= 8 && content != value {
-                    return Err(corrupt("physical inline leaf and version value differ"));
-                }
-                let canonical = if content.len() == 32 {
-                    let (inline, hash) =
-                        if let (TrieSchema::Account, Some(cache)) = (schema, store.projection()) {
-                            cache.account_leaf(compact, &value)?
-                        } else {
-                            let bytes = schema.canonical_leaf(compact, &value)?;
-                            let hash = keccak256(&bytes);
-                            ((bytes.len() < 32).then_some(bytes), hash)
-                        };
-                    if hash.as_slice() != content {
-                        return Err(corrupt("physical leaf hash hint differs from its value"));
+                decode_leaf(store, schema, part, key, || {
+                    if rlp.item_count().map_err(corrupt)? == 2 {
+                        rlp.at(1).map_err(corrupt)?.data().map_err(corrupt)
+                    } else {
+                        Ok(&[])
                     }
-                    inline.map_or(Canonical::Hash(hash), Canonical::from)
-                } else {
-                    schema.canonical_leaf(compact, &value)?.into()
-                };
-                Ok(Decoded {
-                    node: Node::Leaf {
-                        part,
-                        value: value.into_boxed_slice(),
-                    },
-                    canonical,
                 })
             } else {
                 let part = expand_compact(compact, odd);
@@ -205,6 +182,52 @@ fn decode_node<S: TrieWriteStore>(
         }
         _ => Err(corrupt("invalid physical trie node arity")),
     }
+}
+
+fn decode_leaf<'a, S: TrieWriteStore>(
+    store: &S,
+    schema: TrieSchema,
+    part: LeafPath,
+    key: [u8; 32],
+    content: impl FnOnce() -> Result<&'a [u8], ConcreteReadError>,
+) -> Result<Decoded, ConcreteReadError> {
+    let compact = part.compact();
+    let value = store
+        .value(key)?
+        .ok_or_else(|| corrupt("trie leaf has no selected version value"))?;
+    if value.is_empty() {
+        return Err(corrupt("trie leaf selects a tombstone"));
+    }
+    let content = content()?;
+    if !content.is_empty() && content.len() != 32 && content.len() > 8 {
+        return Err(corrupt("physical leaf has invalid inline value width"));
+    }
+    if !content.is_empty() && content.len() <= 8 && content != value {
+        return Err(corrupt("physical inline leaf and version value differ"));
+    }
+    let canonical = if content.len() == 32 {
+        let (inline, hash) =
+            if let (TrieSchema::Account, Some(cache)) = (schema, store.projection()) {
+                cache.account_leaf(compact, &value)?
+            } else {
+                let bytes = schema.canonical_leaf(compact, &value)?;
+                let hash = keccak256(&bytes);
+                ((bytes.len() < 32).then_some(bytes), hash)
+            };
+        if hash.as_slice() != content {
+            return Err(corrupt("physical leaf hash hint differs from its value"));
+        }
+        inline.map_or(Canonical::Hash(hash), Canonical::from)
+    } else {
+        schema.canonical_leaf(compact, &value)?.into()
+    };
+    Ok(Decoded {
+        node: Node::Leaf {
+            part,
+            value: value.into_boxed_slice(),
+        },
+        canonical,
+    })
 }
 
 impl Encoded {

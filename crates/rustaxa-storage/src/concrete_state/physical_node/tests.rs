@@ -555,3 +555,28 @@ fn projected_paths_match_full_addresses_across_phase_changes() {
         assert_eq!(branches.account_path(address), expected);
     }
 }
+
+#[test]
+fn writer_rechecks_warm_sibling_values() {
+    let (mut store, paths) = branch_with_eight_accounts();
+    let cache = ProjectionBranches::default();
+    cache.verify(&store, paths[0]).unwrap();
+    let value = store.inner.values[&paths[0]].clone();
+    for row in [Some(value.clone()), Some(vec![0xff]), Some(vec![]), None] {
+        store.inner.values.remove(&paths[7]);
+        if let Some(bytes) = row {
+            store.inner.values.insert(paths[7], bytes);
+        }
+        let error = |cache| {
+            let writer = Projected(&store, cache);
+            let mut trie = IncrementalTrie::new(
+                &writer,
+                "2",
+                TrieSchema::Account,
+                store.identity().state_root,
+            );
+            trie.put(paths[0], value.clone()).unwrap_err()
+        };
+        assert_eq!(error(&cache), error(&ProjectionBranches::default()));
+    }
+}

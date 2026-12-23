@@ -29,6 +29,7 @@ mod canonical_node;
 mod reference;
 pub(super) use reference::Canonical;
 mod leaf;
+mod validated_leaf;
 pub(super) use account_proof_cache::AccountProofCache;
 use account_proof_cache::BranchPosition;
 
@@ -178,6 +179,7 @@ pub(crate) fn verify_path<S: PhysicalTrieStore>(
 /// Reuses authenticated direct branches during a single account projection.
 #[derive(Default)]
 pub(crate) struct ProjectionBranches {
+    parsed: RefCell<Vec<Option<validated_leaf::Entry>>>,
     paths: RefCell<[Option<AccountPath>; 4]>,
     nodes: RefCell<HashMap<[u8; 32], ProjectionBranch>>,
     hits: Cell<u64>,
@@ -412,6 +414,15 @@ impl<S: PhysicalTrieStore, F: Fn([u8; 32]) -> [u8; 32] + Copy> Context<'_, S, F>
         follows_target: bool,
         depth: usize,
     ) -> Result<VerifiedNode<'raw>, ConcreteReadError> {
+        if let Some(leaf) = self
+            .projection_branches
+            .and_then(|cache| cache.parsed_leaf(raw, prefix))
+        {
+            Self::check_depth(prefix, depth)?;
+            return self.checked_leaf(leaf.key, leaf.compact(), follows_target, None, || {
+                Ok(&leaf.hint)
+            });
+        }
         let rlp = exact_rlp(raw, "physical trie child")?;
         Self::check_depth(prefix, depth)?;
         let physical_is_list = rlp.is_list();
