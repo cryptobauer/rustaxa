@@ -120,7 +120,7 @@ impl Listener {
         socket.bind(&address.into())?;
         // Let short RPC bursts wait in the kernel when all connection slots are in use.
         let backlog = match service {
-            Some(Service::Rpc) => 1024,
+            Some(Service::Rpc) => 4096,
             _ => 128,
         };
         socket.listen(backlog)?;

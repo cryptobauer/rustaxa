@@ -145,7 +145,7 @@ fn assert_request_metrics(
 }
 
 #[test]
-#[ignore = "requires a TCP listen queue of at least 512 entries and 2048 file descriptors"]
+#[ignore = "requires a TCP listen queue of 4096 entries and 10000 file descriptors"]
 fn rpc_accepts_a_burst_while_the_worker_waits_for_publication() {
     use std::sync::mpsc;
 
@@ -176,14 +176,16 @@ fn rpc_accepts_a_burst_while_the_worker_waits_for_publication() {
         .write_all(b"POST / HTTP/1.1\r\nHost: localhost\r\nContent-Length: 0\r\n\r\n")
         .unwrap();
     waiting.recv_timeout(TIMEOUT).unwrap();
-    let pending = (0..512)
+    // Fill the active connection limit and require another 2048 queued sockets.
+    let burst = RpcLimits::new(1).connections + 2048;
+    let pending = (0..burst)
         .map(|_| TcpStream::connect_timeout(&address, Duration::from_millis(200)))
         .collect::<io::Result<Vec<_>>>();
     release.send(()).unwrap();
     let mut reply = String::new();
     client.read_to_string(&mut reply).unwrap();
     assert!(reply.ends_with("\r\n\r\nSent"));
-    assert_eq!(pending.unwrap().len(), 512);
+    assert_eq!(pending.unwrap().len(), burst);
 }
 
 #[test]
