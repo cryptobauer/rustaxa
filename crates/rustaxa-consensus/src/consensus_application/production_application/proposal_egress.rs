@@ -404,3 +404,100 @@ impl ApplicationScopeSource {
         });
     }
 }
+
+/// Only the mutation that committed the signed block binds its one local delivery.
+pub(crate) struct CommittedDagDelivery {
+    owner: Option<Arc<()>>,
+    signed: crate::dag::DagProposerSignedBlockIntent,
+    observation: Option<ConsensusEffectId>,
+    gossip: Option<ConsensusEffectId>,
+}
+
+impl ApplicationOperationScope<'_> {
+    pub(crate) fn bind_committed_dag(
+        &self,
+        signed: crate::dag::DagProposerSignedBlockIntent,
+        observation: Option<ConsensusEffectId>,
+        gossip: Option<ConsensusEffectId>,
+    ) -> Result<CommittedDagDelivery> {
+        let owner = match self {
+            Self::Historical => None,
+            Self::Mutation(source, _) => Some(Arc::clone(&source.identity)),
+            Self::Read(_) => bail!("PRODUCTION_DAG_DELIVERY_MUTATION_REQUIRED"),
+        };
+        Ok(CommittedDagDelivery {
+            owner,
+            signed,
+            observation,
+            gossip,
+        })
+    }
+}
+
+impl CommittedDagDelivery {
+    pub(crate) fn is_current(&self, scope: &ApplicationOperationScope<'_>) -> Result<bool> {
+        match (&self.owner, scope) {
+            (None, ApplicationOperationScope::Historical) => Ok(true),
+            (Some(owner), ApplicationOperationScope::Read(action)) => {
+                let source = action.source;
+                if !Arc::ptr_eq(owner, &source.identity) || !action.guard.is_current() {
+                    return Ok(false);
+                }
+                let bytes = source
+                    .storage
+                    .dag()
+                    .non_finalized_rlp(self.signed.block_hash)?;
+                Ok(bytes.as_deref() == Some(self.signed.block_rlp.as_slice()))
+            }
+            _ => Ok(false),
+        }
+    }
+
+    pub(crate) fn take_observation(
+        &mut self,
+    ) -> Option<crate::consensus_application_runtime::ConsensusObservationRequest> {
+        Some(
+            crate::consensus_application_runtime::ConsensusObservationRequest {
+                effect_id: self.observation.take()?,
+                kind: 2,
+                period: 0,
+                hash: self.signed.block_hash.0,
+                canonical_rlp: self.signed.block_rlp.clone(),
+            },
+        )
+    }
+
+    pub(crate) fn has_gossip(&self) -> bool {
+        self.gossip.is_some()
+    }
+
+    fn into_request(self) -> Result<GossipDagBlockRequest> {
+        Ok(GossipDagBlockRequest {
+            effect_id: self.gossip.context("DAG_GOSSIP_NOT_REQUESTED")?,
+            block_hash: self.signed.block_hash.0,
+            block_rlp: self.signed.block_rlp,
+        })
+    }
+
+    pub(crate) fn historical_request(self) -> Result<GossipDagBlockRequest> {
+        ensure!(self.owner.is_none(), "PRODUCTION_DAG_LEASE_REQUIRED");
+        self.into_request()
+    }
+
+    pub(crate) fn open<'a>(
+        self,
+        scope: &ApplicationOperationScope<'a>,
+    ) -> Result<NextProposalEgress<'a>> {
+        let ApplicationOperationScope::Read(action) = scope else {
+            bail!("PRODUCTION_DAG_DELIVERY_READ_REQUIRED");
+        };
+        if !self.is_current(scope)? {
+            return Ok(NextProposalEgress::Stale);
+        }
+        let packet = ProposalEgressPacket::Dag(self.into_request()?);
+        let lease = action
+            .source
+            .open_proposal_egress(action.generation, packet.clone())?;
+        Ok(NextProposalEgress::Send(packet, lease))
+    }
+}

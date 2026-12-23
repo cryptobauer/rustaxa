@@ -564,6 +564,7 @@ fn persisted_vote_egress_survives_unrelated_writes_and_relay_followups() -> Resu
     Ok(())
 }
 
+mod dag_delivery;
 mod dashboard;
 mod filter;
 

@@ -227,3 +227,170 @@ fn view_identity(mut identity: ConcreteStateIdentity) -> ConcreteStateIdentity {
     identity.period = 1.into();
     identity
 }
+
+#[test]
+fn prior_proofs_are_consumed_only_for_the_same_prepared_phase() {
+    let path = TestPath::new();
+    let owner = ConcreteStateLifecycle::create_fresh_exclusive(
+        &path.0,
+        [0x35; 32],
+        ConcreteStateMutationBatch::default(),
+        Vec::new(),
+    )
+    .unwrap();
+    let first = address(1);
+    let second = address(2);
+    let transfer = |value| ConcreteObserverPhaseDelta {
+        accounts: vec![
+            ConcreteAccountMutation::Upsert {
+                address: first,
+                record: account(1, value),
+            },
+            ConcreteAccountMutation::Upsert {
+                address: second,
+                record: account(2, 100 - value),
+            },
+        ],
+        ..Default::default()
+    };
+    let mut reference = owner.begin_transition(1.into()).unwrap();
+    let mut builder = owner.begin_transition(1.into()).unwrap();
+    builder.enable_phase_proof_reuse();
+    builder.enable_prior_account_reuse();
+    for value in [10, 20] {
+        let expected = reference.apply_phase(transfer(value)).unwrap();
+        let result = builder.apply_phase(transfer(value)).unwrap();
+        assert_eq!(result.identity(), expected.identity());
+        assert_eq!(result.changed_accounts(), expected.changed_accounts());
+        let view = builder.current_view().unwrap();
+        for address in [second, first] {
+            assert_eq!(
+                view.account(address).unwrap(),
+                reference.current_view().unwrap().account(address).unwrap()
+            );
+        }
+    }
+    assert_eq!(builder.writer.verified_account_hits(), 2);
+
+    let previous = builder.current_view().unwrap().identity();
+    let empty = builder
+        .apply_phase(ConcreteObserverPhaseDelta::default())
+        .unwrap();
+    assert_eq!(previous, empty.identity());
+    builder.apply_phase(transfer(30)).unwrap();
+    assert_eq!(builder.writer.verified_account_hits(), 2);
+
+    let view = builder.current_view().unwrap();
+    assert_eq!(
+        view.account(first).unwrap(),
+        ConcreteRead::Present(account(1, 30))
+    );
+    builder
+        .writer
+        .remove_prepared_account_version_for_test(first);
+    assert!(builder.apply_phase(transfer(40)).is_err());
+    assert_eq!(builder.writer.verified_account_hits(), 2);
+    assert!(builder.current_view().is_err());
+}
+
+#[test]
+fn prior_proofs_retain_at_most_two_small_accounts() {
+    let path = TestPath::new();
+    let owner = ConcreteStateLifecycle::create_fresh_exclusive(
+        &path.0,
+        [0x36; 32],
+        ConcreteStateMutationBatch::default(),
+        Vec::new(),
+    )
+    .unwrap();
+    let mut builder = owner.begin_transition(1.into()).unwrap();
+    builder.enable_prior_account_reuse();
+    let mut large = RlpStream::new_list(5);
+    large
+        .append_empty_data()
+        .append(&[1u8; 256].as_slice())
+        .append_empty_data()
+        .append_empty_data()
+        .append_empty_data();
+    let large = crate::decode_physical_account(&large.out()).unwrap();
+    assert!(large.physical_rlp.len() > 256);
+    let delta = |records: Vec<ConcreteAccountRecord>| ConcreteObserverPhaseDelta {
+        accounts: records
+            .into_iter()
+            .zip(1..)
+            .map(|(record, index)| ConcreteAccountMutation::Upsert {
+                address: address(index),
+                record,
+            })
+            .collect(),
+        ..Default::default()
+    };
+    builder.apply_phase(delta(vec![large.clone()])).unwrap();
+    assert_eq!(
+        builder.current_view().unwrap().account(address(1)).unwrap(),
+        ConcreteRead::Present(large)
+    );
+    builder.apply_phase(delta(vec![account(1, 5); 3])).unwrap();
+    assert_eq!(builder.writer.verified_account_hits(), 0);
+    for index in 1..=3 {
+        let row = builder
+            .current_view()
+            .unwrap()
+            .account(address(index))
+            .unwrap();
+        assert_eq!(row, ConcreteRead::Present(account(1, 5)));
+    }
+    builder.apply_phase(delta(vec![account(2, 6); 3])).unwrap();
+    assert_eq!(builder.writer.verified_account_hits(), 2);
+}
+
+#[test]
+fn prepared_proofs_distinguish_absence_deletion_and_database_changes() {
+    let path = TestPath::new();
+    let owner = ConcreteStateLifecycle::create_fresh_exclusive(
+        &path.0,
+        [0x37; 32],
+        ConcreteStateMutationBatch::default(),
+        Vec::new(),
+    )
+    .unwrap();
+    let mut builder = owner.begin_transition(1.into()).unwrap();
+    builder.enable_prior_account_reuse();
+    let address = address(1);
+    let change = |mutation| ConcreteObserverPhaseDelta {
+        accounts: vec![mutation],
+        ..Default::default()
+    };
+    let put = || {
+        change(ConcreteAccountMutation::Upsert {
+            address,
+            record: account(1, 20),
+        })
+    };
+    builder
+        .apply_phase(ConcreteObserverPhaseDelta::default())
+        .unwrap();
+    assert_eq!(
+        builder.current_view().unwrap().account(address).unwrap(),
+        ConcreteRead::Absent
+    );
+    builder.apply_phase(put()).unwrap();
+    assert_eq!(builder.writer.verified_account_hits(), 1);
+    builder
+        .apply_phase(change(ConcreteAccountMutation::Delete { address }))
+        .unwrap();
+    assert_eq!(
+        builder.current_view().unwrap().account(address).unwrap(),
+        ConcreteRead::Tombstone
+    );
+    builder.apply_phase(put()).unwrap();
+    assert_eq!(builder.writer.verified_account_hits(), 2);
+    let expected = builder.current_view().unwrap().account(address).unwrap();
+    owner.writer.db.put(b"unrelated", b"write").unwrap();
+    builder.apply_phase(put()).unwrap();
+    assert_eq!(builder.writer.verified_account_hits(), 2);
+    assert_eq!(
+        builder.current_view().unwrap().account(address).unwrap(),
+        expected
+    );
+}

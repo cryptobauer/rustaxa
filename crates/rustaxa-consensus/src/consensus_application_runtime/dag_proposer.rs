@@ -6,6 +6,9 @@ use rustaxa_types::validator_signals::consensus::{DAG_MEMBERS, DAG_SKIP};
 use rustaxa_types::validator_signals::{Event, capture_enabled, record};
 
 mod completion;
+mod delivery;
+#[cfg(test)]
+mod delivery_seam;
 mod opportunity;
 pub(super) use opportunity::FilterOpportunity;
 mod packing;
@@ -401,49 +404,28 @@ impl ConsensusApplicationRuntime {
                 step = dag.report_proposer_add_block(session_id, add)?;
                 (emit_verified, gossip)
             };
-            drop(publication);
-            if emit_verified {
-                let effect_id = {
-                    let _scope = mutation(&mut owner_generation)?;
-                    self.next_effect_in_scope(generation)?
-                };
-                let _scope = callback(owner_generation)?;
-                if let Ok(report) = observer.observe(&ConsensusObservationRequest {
-                    effect_id,
-                    kind: 2,
-                    period: 0,
-                    hash: signed.block_hash.0,
-                    canonical_rlp: signed.block_rlp.clone(),
-                }) {
-                    self.validate_report_in_scope(effect_id, report.effect_id)?;
-                }
-            }
-            if gossip {
-                let effect_id = {
-                    let _scope = mutation(&mut owner_generation)?;
-                    self.next_effect_in_scope(generation)?
-                };
-                let request = GossipDagBlockRequest {
-                    effect_id,
-                    block_hash: signed.block_hash.0,
-                    block_rlp: signed.block_rlp,
-                };
-                if let Some(egress_generation) = owner_generation {
-                    self.send_persisted_proposal(
-                        egress_generation,
-                        vec![ProposalEgressPacket::Dag(request)],
-                        pbft,
-                        transport,
-                        false,
-                    )?;
-                } else if let Ok(report) = transport.gossip_dag_block(&request) {
-                    self.validate_report_in_scope(effect_id, report.effect_id)?;
-                }
-            }
             ensure!(
-                matches!(step.action, DagProposerSessionAction::Complete),
+                matches!(step.action, DagProposerSessionAction::Complete)
+                    && step.has_valid_completion(),
                 "CONSENSUS_DAG_PROPOSER_NOT_COMPLETE"
             );
+            if proposal_outcome == Some(DagProposalOutcome::Accepted) && (emit_verified || gossip) {
+                delivery::DagDelivery {
+                    signed,
+                    generation,
+                    committed_period,
+                    emit_verified,
+                    gossip,
+                }
+                .deliver(
+                    self,
+                    publication,
+                    services,
+                    process,
+                    observer,
+                    transport,
+                )?;
+            }
             Ok(step.return_value)
         })();
         self.finish_dag_proposer_attempt(

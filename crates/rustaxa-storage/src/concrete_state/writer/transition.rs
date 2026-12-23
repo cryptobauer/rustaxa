@@ -52,11 +52,19 @@ impl ConcreteTransitionWriter {
         self.writer.phase_branches.as_ref().unwrap().hits()
     }
 
+    #[cfg(test)]
+    pub(in crate::concrete_state) fn verified_account_hits(&self) -> usize {
+        self.writer.transition_versions.as_ref().unwrap().hits.get()
+    }
+
     #[cfg(any(test, feature = "production_integration_test"))]
     pub(in crate::concrete_state) fn remove_prepared_account_version_for_test(
         &mut self,
         address: [u8; 20],
     ) -> Vec<u8> {
+        if let Some(versions) = &mut self.writer.transition_versions {
+            versions.clear_verified();
+        }
         let key = RowKey {
             column: "3",
             key: versioned_key(account_version_prefix(address), self.next_period)
@@ -72,6 +80,9 @@ impl ConcreteTransitionWriter {
         address: [u8; 20],
         replace: impl FnOnce(&[u8]) -> Vec<u8>,
     ) -> Vec<u8> {
+        if let Some(versions) = &mut self.writer.transition_versions {
+            versions.clear_verified();
+        }
         let key = RowKey {
             column: "3",
             key: versioned_key(account_version_prefix(address), self.next_period)

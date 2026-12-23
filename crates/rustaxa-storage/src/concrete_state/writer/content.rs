@@ -148,7 +148,11 @@ impl ConcreteStateWriter {
         address: [u8; 20],
     ) -> Result<ConcreteRead<ConcreteAccountRecord>, ConcreteReadError> {
         self.validate_prepared(prepared)?;
-        self.verified_account(Some(prepared), address)
+        let account = self.verified_account(Some(prepared), address)?;
+        if let Some(versions) = &self.transition_versions {
+            versions.remember_verified(self, prepared, address, &account);
+        }
+        Ok(account)
     }
 
     /// Borrows an execution-only reader for an exact validated preparation.
@@ -299,6 +303,16 @@ impl ConcreteStateWriter {
         branches: Option<&ProjectionBranches>,
         durable_accounts: Option<&VersionProbe>,
     ) -> Result<ConcreteRead<ConcreteAccountRecord>, ConcreteReadError> {
+        // Only the prior read of a write batch can consume a proof from execution.
+        // The staged rows must be proved separately even if the root is unchanged.
+        if phase_rows.is_none()
+            && durable_accounts.is_some()
+            && let (Some(versions), Some(base)) = (&self.transition_versions, prepared)
+            && identity == base.next_identity()
+            && let Some(account) = versions.take_verified(self, base, address)
+        {
+            return Ok(account);
+        }
         let path = branches.map_or_else(
             || account_version_prefix(address),
             |cache| cache.account_path(address),

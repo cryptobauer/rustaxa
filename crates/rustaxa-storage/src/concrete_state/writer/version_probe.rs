@@ -1,4 +1,6 @@
-//! Reuse small durable account values for a fixed predecessor search.
+//! Reuse small durable values and verified accounts within an isolated transition.
+
+use super::{ConcreteAccountRecord, ConcreteRead, ConcreteStateIdentity, PreparedConcreteState};
 
 use std::cell::RefCell;
 
@@ -68,6 +70,16 @@ pub(super) struct TransitionVersions {
     prior: super::ConcreteStateIdentity,
     sequence: u64,
     accounts: VersionProbe,
+    verified: RefCell<Vec<VerifiedAccount>>,
+    #[cfg(test)]
+    pub(super) hits: std::cell::Cell<usize>,
+}
+
+struct VerifiedAccount {
+    token: (u64, u64),
+    identity: ConcreteStateIdentity,
+    address: [u8; 20],
+    account: ConcreteRead<ConcreteAccountRecord>,
 }
 
 impl TransitionVersions {
@@ -76,11 +88,70 @@ impl TransitionVersions {
             prior: writer.prior,
             sequence: writer.db.latest_sequence_number(),
             accounts: VersionProbe::for_accounts(256),
+            verified: RefCell::new(Vec::with_capacity(2)),
+            #[cfg(test)]
+            hits: Default::default(),
         }
     }
 
     pub(super) fn accounts(&self, writer: &super::ConcreteStateWriter) -> Option<&VersionProbe> {
-        (self.prior == writer.prior && self.sequence == writer.db.latest_sequence_number())
-            .then_some(&self.accounts)
+        self.is_current(writer).then_some(&self.accounts)
+    }
+
+    fn is_current(&self, writer: &super::ConcreteStateWriter) -> bool {
+        self.prior == writer.prior && self.sequence == writer.db.latest_sequence_number()
+    }
+
+    pub(super) fn remember_verified(
+        &self,
+        writer: &super::ConcreteStateWriter,
+        prepared: &PreparedConcreteState,
+        address: [u8; 20],
+        account: &ConcreteRead<ConcreteAccountRecord>,
+    ) {
+        // Keep at most a transfer pair. Legacy account values have no fixed width.
+        if !self.is_current(writer)
+            || matches!(account, ConcreteRead::Present(row) if row.physical_rlp.len() > 256)
+        {
+            return;
+        }
+        let mut rows = self.verified.borrow_mut();
+        let token = prepared.token();
+        if rows.first().is_some_and(|row| row.token != token) {
+            rows.clear();
+        }
+        if rows.len() < 2 && !rows.iter().any(|row| row.address == address) {
+            rows.push(VerifiedAccount {
+                token,
+                identity: prepared.next_identity(),
+                address,
+                account: account.clone(),
+            });
+        }
+    }
+
+    pub(super) fn take_verified(
+        &self,
+        writer: &super::ConcreteStateWriter,
+        prepared: &PreparedConcreteState,
+        address: [u8; 20],
+    ) -> Option<ConcreteRead<ConcreteAccountRecord>> {
+        if !self.is_current(writer) {
+            return None;
+        }
+        let mut rows = self.verified.borrow_mut();
+        let index = rows.iter().position(|row| {
+            row.token == prepared.token()
+                && row.identity == prepared.next_identity()
+                && row.address == address
+        })?;
+        #[cfg(test)]
+        self.hits.set(self.hits.get() + 1);
+        Some(rows.swap_remove(index).account)
+    }
+
+    #[cfg(any(test, feature = "production_integration_test"))]
+    pub(super) fn clear_verified(&mut self) {
+        self.verified.get_mut().clear();
     }
 }
