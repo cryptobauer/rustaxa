@@ -44,6 +44,18 @@ fn check_buffer_budget(bytes: usize, filters: bool) -> Result<()> {
                     column,
                     Column::TrxPeriod | Column::FinalChainReceiptByTrxHash
                 );
+            let table = format!("[TableOptions/BlockBasedTable \"{}\"]", column.name());
+            let policy = options
+                .split_once(&table)
+                .unwrap()
+                .1
+                .split('[')
+                .next()
+                .unwrap()
+                .lines()
+                .find_map(|line| line.trim().strip_prefix("filter_policy="))
+                .unwrap();
+            assert_eq!(policy == "bloomfilter", enabled);
             assert_eq!(
                 setting("memtable_whole_key_filtering="),
                 enabled.to_string()
@@ -260,13 +272,18 @@ fn hash_index_filters_preserve_snapshots_and_reopened_rows() -> Result<()> {
         let snapshot = storage.read_snapshot();
         storage.put(column, &sibling, b"sibling")?;
         assert_eq!(storage.get_raw(column, &key)?, Some(b"first".to_vec()));
+        storage.db.raw.flush_cf(&family)?;
+        assert_eq!(storage.get_raw(column, &key)?, Some(b"first".to_vec()));
         storage.delete(column, &key)?;
         assert!(storage.get_raw(column, &key)?.is_none());
         assert!(snapshot.get(column, &sibling)?.is_none());
         assert_eq!(snapshot.get(column, &key)?.as_deref(), Some(&b"first"[..]));
     }
     drop(storage);
-    let storage = Storage::open_existing(Config::new(path.clone()))?;
+    // The low-budget reader must still read tables made with filters.
+    let mut config = Config::new(path.clone());
+    config.db_write_buffer_size = 7 * 1024 * 1024;
+    let storage = Storage::open_existing(config)?;
     for column in columns {
         assert!(storage.get_raw(column, &key)?.is_none());
         assert_eq!(
@@ -274,6 +291,12 @@ fn hash_index_filters_preserve_snapshots_and_reopened_rows() -> Result<()> {
             Some(b"sibling".to_vec())
         );
         storage.put(column, &key, b"next")?;
+        let family = storage.db.raw.cf_handle(column.name()).unwrap();
+        storage.db.raw.flush_cf(&family)?;
+    }
+    drop(storage);
+    let storage = Storage::open_existing(Config::new(path.clone()))?;
+    for column in columns {
         assert_eq!(storage.get_raw(column, &key)?, Some(b"next".to_vec()));
     }
     drop(storage);

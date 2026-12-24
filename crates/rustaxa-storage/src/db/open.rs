@@ -69,6 +69,16 @@ impl Storage {
         if config.db_write_buffer_size >= 128 * 1024 * 1024 {
             filtered.set_memtable_whole_key_filtering(true);
             filtered.set_memtable_prefix_bloom_ratio(0.01);
+            // Older tables can still contain a hash absent from the memtable.
+            // Keep the default table format and check full keys after a match.
+            let mut table = rocksdb::BlockBasedOptions::default();
+            // Share the RocksDB 11.8 default cache budget across both factories.
+            let cache = rocksdb::Cache::new_hyper_clock_cache(32 << 20, 0);
+            table.set_block_cache(&cache);
+            opts.set_block_based_table_factory(&table);
+            table.set_cache_index_and_filter_blocks(true);
+            table.set_bloom_filter(10.0, false);
+            filtered.set_block_based_table_factory(&table);
         }
         let descriptors = || {
             config
