@@ -46,12 +46,22 @@ impl SealedConcreteTransition {
     }
 }
 
+// Only an isolated transition can move these rows out of the ordered map.
+// Seal returns both columns to that map before import.
+#[derive(Debug, Default)]
+pub(super) struct AccountRows {
+    pub(super) nodes: std::collections::HashMap<Vec<u8>, Vec<u8>>,
+    pub(super) versions: std::collections::HashMap<Vec<u8>, Vec<u8>>,
+}
+
 impl PreparedConcreteState {
     pub(super) fn lookup<'a>(&'a self, key: &LookupKey<'a>) -> Option<&'a Vec<u8>> {
-        if key.column == "3"
-            && let Some(versions) = &self.account_versions
-        {
-            return versions.get(key.key.as_ref());
+        if let Some(index) = &self.accounts {
+            match key.column {
+                "2" => return index.nodes.get(key.key.as_ref()),
+                "3" => return index.versions.get(key.key.as_ref()),
+                _ => {}
+            }
         }
         self.rows.get(key)
     }
@@ -83,8 +93,8 @@ impl ConcreteTransitionWriter {
                 .into(),
         };
         let prepared = self.prepared.as_mut().unwrap();
-        if let Some(versions) = &mut prepared.account_versions {
-            return versions.remove(key.key.as_ref()).unwrap();
+        if let Some(index) = &mut prepared.accounts {
+            return index.versions.remove(key.key.as_ref()).unwrap();
         }
         prepared.rows.remove(&key).unwrap()
     }
@@ -105,8 +115,8 @@ impl ConcreteTransitionWriter {
                 .into(),
         };
         let prepared = self.prepared.as_mut().unwrap();
-        let row = match &mut prepared.account_versions {
-            Some(versions) => versions.get_mut(key.key.as_ref()),
+        let row = match &mut prepared.accounts {
+            Some(index) => index.versions.get_mut(key.key.as_ref()),
             None => prepared.rows.get_mut(&key),
         }
         .unwrap();
@@ -220,15 +230,17 @@ impl ConcreteTransitionWriter {
         let mut prepared = self
             .prepared
             .ok_or_else(|| corrupt("concrete transition has no successful phase"))?;
-        if let Some(versions) = prepared.account_versions {
-            for (key, value) in versions {
-                prepared.rows.insert(
-                    RowKey {
-                        column: "3",
-                        key: key.into(),
-                    },
-                    value,
-                );
+        if let Some(index) = prepared.accounts {
+            for (column, table) in [("2", index.nodes), ("3", index.versions)] {
+                for (key, value) in table {
+                    prepared.rows.insert(
+                        RowKey {
+                            column,
+                            key: key.into(),
+                        },
+                        value,
+                    );
+                }
             }
         }
         Ok(SealedConcreteTransition {
@@ -306,7 +318,7 @@ impl ConcreteStateWriter {
             sequence,
             changed_accounts: sealed.changed_accounts,
             storage_owners: sealed.storage_owners,
-            account_versions: None,
+            accounts: None,
             rows: sealed.rows,
         })
     }

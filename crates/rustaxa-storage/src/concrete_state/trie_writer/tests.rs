@@ -530,3 +530,22 @@ fn extension_split_requires_a_remaining_key_nibble() {
     trie.put(key, vec![1]).unwrap();
     assert_ne!(trie.commit().unwrap().root, root);
 }
+
+#[test]
+fn deep_branch_checks_the_first_missing_version_before_an_invalid_sibling() {
+    let store = MemoryStore::default();
+    let mut raw = vec![0xc1, 0x20];
+    for _ in 0..64 {
+        let mut branch = rlp::RlpStream::new_list(16);
+        branch.append_raw(&raw, 1).begin_list(0);
+        for _ in 2..16 {
+            branch.append_empty_data();
+        }
+        raw = branch.out().to_vec();
+    }
+    store.nodes.borrow_mut().insert([1; 32], raw);
+    assert_eq!(
+        resolve_hash(&store, "nodes", TrieSchema::Storage, [1; 32], &[]).err(),
+        Some(corrupt("trie leaf has no selected version value"))
+    );
+}

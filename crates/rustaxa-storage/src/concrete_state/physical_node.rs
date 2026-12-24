@@ -465,8 +465,13 @@ impl<S: PhysicalTrieStore, F: Fn([u8; 32]) -> [u8; 32] + Copy> Context<'_, S, F>
         if !rlp.is_list() {
             return self.reference(rlp, raw, prefix, follows_target, depth);
         }
-        match rlp.item_count().map_err(corrupt)? {
-            16 => self.branch(rlp, prefix, follows_target, depth),
+        let fields = super::witness_rlp::branch_fields(rlp);
+        let count = match &fields {
+            Some(_) => 16,
+            None => rlp.item_count().map_err(corrupt)?,
+        };
+        match count {
+            16 => self.branch(rlp, prefix, follows_target, depth, fields.as_ref()),
             1 | 2 => self.short(rlp, prefix, follows_target, depth),
             _ => Err(corrupt("physical trie node has invalid list arity")),
         }

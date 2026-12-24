@@ -445,3 +445,54 @@ fn proof_borrows_current_nodes_in_phase_order() {
         Ok(Some(std::borrow::Cow::Owned(_)))
     ));
 }
+
+#[test]
+fn isolated_node_rows_preserve_conflicts_and_sealed_bytes() {
+    let database = TestDb::new();
+    let genesis = ConcreteStateIdentity {
+        period: FinalChainBlockNumber::GENESIS,
+        state_root: empty_trie_root(),
+    };
+    let writer = ConcreteStateWriter::open(&database.path, genesis).unwrap();
+    let run = |activation| {
+        let mut transition = writer.begin_isolated_transition().unwrap();
+        let mut phases = Vec::new();
+        for phase in 0..3 {
+            if phase == activation {
+                transition.enable_phase_proof_reuse();
+            }
+            let delta = ConcreteObserverPhaseDelta {
+                accounts: (1..=16)
+                    .map(|id| ConcreteAccountMutation::Upsert {
+                        address: [id; 20],
+                        record: account(1, 100 + phase, None, None, 0),
+                    })
+                    .collect(),
+                ..Default::default()
+            };
+            let state = transition.apply_phase(&writer, delta).unwrap();
+            phases.push((state.next_identity(), state.row_count()));
+            if activation == 0 {
+                let index = state.accounts.as_ref().unwrap();
+                assert!(!state.rows.keys().any(|key| matches!(key.column, "2" | "3")));
+                let (key, value) = index.nodes.iter().next().unwrap();
+                let mut rows = BTreeMap::new();
+                merge_prepared_row(Some(state), &mut rows, "2", key.clone(), value.clone())
+                    .unwrap();
+                let mut bad = value.clone();
+                bad.push(0);
+                assert!(merge_prepared_row(Some(state), &mut rows, "2", key.clone(), bad).is_err());
+                assert!(rows.is_empty());
+            }
+        }
+        let imported = writer
+            .prepare_transition_import(transition.seal().unwrap())
+            .unwrap();
+        assert!(imported.accounts.is_none());
+        assert_eq!(imported.rows.len(), phases.last().unwrap().1);
+        (phases, imported.rows)
+    };
+    let scalar = run(3);
+    assert_eq!(run(0), scalar);
+    assert_eq!(run(1), scalar);
+}

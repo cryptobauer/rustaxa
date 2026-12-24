@@ -435,13 +435,18 @@ impl ConcreteStateWriter {
         }
         // Choose one representation for the whole transition. The first
         // phase may precede a late request for proof reuse.
-        let mut account_versions = match base_state.as_deref_mut() {
-            Some(base) => base.account_versions.take(),
-            None => branches.map(|_| std::collections::HashMap::new()),
+        let mut accounts = match base_state.as_deref_mut() {
+            Some(base) => base.accounts.take(),
+            None => branches.map(|_| transition::AccountRows::default()),
         };
-        if let Some(versions) = &mut account_versions {
-            for (key, value) in rows.extract_if(.., |key, _| key.column == "3") {
-                versions.insert(key.key.into_owned(), value);
+        if let Some(index) = &mut accounts {
+            for (key, value) in rows.extract_if(.., |key, _| matches!(key.column, "2" | "3")) {
+                let table = if key.column == "2" {
+                    &mut index.nodes
+                } else {
+                    &mut index.versions
+                };
+                table.insert(key.key.into_owned(), value);
             }
         }
         if let Some(base) = base_state {
@@ -451,7 +456,7 @@ impl ConcreteStateWriter {
             storage_owners = std::mem::take(&mut base.storage_owners);
         }
         let prepared = PreparedConcreteState {
-            account_versions,
+            accounts,
             prior: self.prior,
             next,
             writer_id: self.writer_id,

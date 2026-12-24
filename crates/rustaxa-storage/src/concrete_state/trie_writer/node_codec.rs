@@ -88,7 +88,12 @@ fn decode_node<S: TrieWriteStore>(
             canonical: Vec::new().into(),
         });
     }
-    match rlp.item_count().map_err(corrupt)? {
+    let fields = super::super::witness_rlp::branch_fields(&rlp);
+    let count = match &fields {
+        Some(_) => 16,
+        None => rlp.item_count().map_err(corrupt)?,
+    };
+    match count {
         16 => {
             if prefix.len() >= 64 {
                 return Err(corrupt("physical branch extends past a complete key"));
@@ -108,7 +113,10 @@ fn decode_node<S: TrieWriteStore>(
             child_prefix.extend_from_slice(prefix);
             child_prefix.push(0);
             for (nibble, child) in (0_u8..).zip(&mut children) {
-                let field = rlp.at(usize::from(nibble)).map_err(corrupt)?.as_raw();
+                let field = match &fields {
+                    Some(fields) => fields[usize::from(nibble)],
+                    None => rlp.at(usize::from(nibble)).map_err(corrupt)?.as_raw(),
+                };
                 // Only exact empty and hash fields can enter the parent unchanged.
                 // Embedded nodes still need their path, selected value and hint checks.
                 match field {

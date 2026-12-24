@@ -26,6 +26,7 @@ impl<S: PhysicalTrieStore, F: Fn([u8; 32]) -> [u8; 32] + Copy> Context<'_, S, F>
         prefix: &[u8],
         follows_target: bool,
         depth: usize,
+        fields: Option<&[&'raw [u8]; 16]>,
     ) -> Result<VerifiedNode<'raw>, ConcreteReadError> {
         if prefix.len() >= 64 {
             return Err(corrupt("physical branch extends past a complete key"));
@@ -104,7 +105,10 @@ impl<S: PhysicalTrieStore, F: Fn([u8; 32]) -> [u8; 32] + Copy> Context<'_, S, F>
         let mut child_prefix = [0; 64];
         child_prefix[..prefix.len()].copy_from_slice(prefix);
         for (nibble, slot) in (0_u8..).zip(&mut children) {
-            let raw = rlp.at(usize::from(nibble)).map_err(corrupt)?.as_raw();
+            let raw = match &fields {
+                Some(fields) => fields[usize::from(nibble)],
+                None => rlp.at(usize::from(nibble)).map_err(corrupt)?.as_raw(),
+            };
             let child_follows = selected == Some(nibble);
             // Only these exact RLP fields are already canonical. An account proof
             // cache also records unopened hash references, so let it see those.

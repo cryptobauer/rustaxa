@@ -161,7 +161,7 @@ pub struct PreparedConcreteState {
     sequence: u64,
     changed_accounts: Vec<([u8; 20], ConcreteRead<ConcreteAccountRecord>)>,
     storage_owners: BTreeSet<[u8; 20]>,
-    account_versions: Option<std::collections::HashMap<Vec<u8>, Vec<u8>>>,
+    accounts: Option<transition::AccountRows>,
     pub(super) rows: BTreeMap<RowKey, Vec<u8>>,
 }
 
@@ -237,7 +237,11 @@ impl PreparedConcreteState {
 
     /// Number of compatible column-family rows staged by this preparation.
     pub fn row_count(&self) -> usize {
-        self.rows.len() + self.account_versions.as_ref().map_or(0, |rows| rows.len())
+        self.rows.len()
+            + self
+                .accounts
+                .as_ref()
+                .map_or(0, |a| a.nodes.len() + a.versions.len())
     }
 
     pub(super) fn changed_accounts(&self) -> &[([u8; 20], ConcreteRead<ConcreteAccountRecord>)] {
@@ -520,7 +524,7 @@ fn merge_prepared_row(
     if matches!(column, "1" | "2" | "4")
         && let Some(previous) = rows
             .get(&row)
-            .or_else(|| base.and_then(|state| state.rows.get(&row)))
+            .or_else(|| base.and_then(|state| state.lookup(&row)))
     {
         if previous != &value {
             return Err(corrupt(

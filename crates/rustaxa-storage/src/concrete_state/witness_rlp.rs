@@ -83,6 +83,31 @@ pub(crate) fn list(parts: &[Part<'_>]) -> Result<Vec<u8>, ConcreteReadError> {
     Ok(out)
 }
 
+// Split common branch fields once. The child decoders must still verify
+// every embedded node. Unsupported fields use the original scalar path.
+pub(super) fn branch_fields<'a>(node: &rlp::Rlp<'a>) -> Option<[&'a [u8]; 16]> {
+    let info = node.payload_info().ok()?;
+    if !node.is_list() || info.header_len.checked_add(info.value_len)? != node.as_raw().len() {
+        return None;
+    }
+    let mut rest = node.as_raw().get(info.header_len..)?;
+    let mut fields = [&[][..]; 16];
+    for field in &mut fields {
+        let width = match rest.first()? {
+            0x80 => 1,
+            0xa0 => 33,
+            0xc0..=0xf7 => usize::from(rest[0] - 0xc0) + 1,
+            0xf8..=0xff => {
+                let info = rlp::Rlp::new(rest).payload_info().ok()?;
+                info.header_len.checked_add(info.value_len)?
+            }
+            _ => return None,
+        };
+        (*field, rest) = rest.split_at_checked(width)?;
+    }
+    rest.is_empty().then_some(fields)
+}
+
 /// A physical branch whose fields need no conversion to canonical references.
 /// Embedded nodes must use the full path and version checks.
 pub(super) struct HashBranch<'a> {
@@ -141,4 +166,42 @@ fn hash_branch_requires_exact_fields_and_arity() {
     valid.truncate(16);
     valid[0] = 0xcf;
     assert!(!parse(&valid));
+}
+
+#[test]
+fn mixed_fields_match_scalar_slices_and_reject_incomplete_branches() {
+    use rlp::{Rlp, RlpStream};
+    for n in [0, 1, 55, 56, 255, 256] {
+        let mut stream = RlpStream::new_list(16);
+        stream.append(&[7; 32].as_slice()).begin_list(n);
+        for _ in 0..n {
+            stream.append_empty_data();
+        }
+        for _ in 2..16 {
+            stream.append_empty_data();
+        }
+        let mut raw = stream.out().to_vec();
+        let node = Rlp::new(&raw);
+        let fields = branch_fields(&node).unwrap();
+        for (i, field) in fields.iter().enumerate() {
+            assert_eq!(*field, node.at(i).unwrap().as_raw());
+        }
+        raw.push(0x80);
+        assert!(branch_fields(&Rlp::new(&raw)).is_none());
+    }
+    for tail in [
+        &[][..],
+        &[0x80, 0x80],
+        &[0xa0],
+        &[0xf8, 1, 0x80],
+        &[0xff],
+        &[0xc1],
+    ] {
+        let mut raw = vec![0xcf + u8::try_from(tail.len()).unwrap()];
+        raw.extend([0x80; 15]);
+        raw.extend_from_slice(tail);
+        assert!(branch_fields(&Rlp::new(&raw)).is_none());
+    }
+    let raw = rlp::encode(&[0x80; 16].as_slice());
+    assert!(branch_fields(&Rlp::new(&raw)).is_none());
 }
