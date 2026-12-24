@@ -74,6 +74,16 @@ impl ConcreteTransitionWriter {
     }
 
     #[cfg(test)]
+    pub(in crate::concrete_state) fn changed_account_hits(&self) -> usize {
+        self.writer
+            .transition_versions
+            .as_ref()
+            .unwrap()
+            .post_hits
+            .get()
+    }
+
+    #[cfg(test)]
     pub(in crate::concrete_state) fn verified_account_hits(&self) -> usize {
         self.writer.transition_versions.as_ref().unwrap().hits.get()
     }
@@ -191,7 +201,11 @@ impl ConcreteTransitionWriter {
             None,
             Some(checked),
         );
-        self.prepared = Some(prepared?);
+        let prepared = prepared?;
+        if let Some(versions) = &mut self.writer.transition_versions {
+            versions.record_phase(&prepared);
+        }
+        self.prepared = Some(prepared);
         self.latest()
     }
 

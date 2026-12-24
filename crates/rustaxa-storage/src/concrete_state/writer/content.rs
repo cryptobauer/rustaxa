@@ -148,7 +148,14 @@ impl ConcreteStateWriter {
         address: [u8; 20],
     ) -> Result<ConcreteRead<ConcreteAccountRecord>, ConcreteReadError> {
         self.validate_prepared(prepared)?;
-        let account = self.verified_account(Some(prepared), address)?;
+        let account = match self
+            .transition_versions
+            .as_ref()
+            .and_then(|versions| versions.changed(self, prepared, address))
+        {
+            Some(account) => account,
+            None => self.verified_account(Some(prepared), address)?,
+        };
         if let Some(versions) = &self.transition_versions {
             versions.remember_verified(self, prepared, address, &account);
         }

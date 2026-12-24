@@ -71,6 +71,9 @@ pub(super) struct TransitionVersions {
     sequence: u64,
     accounts: VersionProbe,
     verified: RefCell<Vec<VerifiedAccount>>,
+    proven: Option<((u64, u64), ConcreteStateIdentity)>,
+    #[cfg(test)]
+    pub(super) post_hits: std::cell::Cell<usize>,
     #[cfg(test)]
     pub(super) hits: std::cell::Cell<usize>,
 }
@@ -88,7 +91,10 @@ impl TransitionVersions {
             prior: writer.prior,
             sequence: writer.db.latest_sequence_number(),
             accounts: VersionProbe::for_accounts(256),
+            proven: None,
             verified: RefCell::new(Vec::with_capacity(2)),
+            #[cfg(test)]
+            post_hits: Default::default(),
             #[cfg(test)]
             hits: Default::default(),
         }
@@ -100,6 +106,31 @@ impl TransitionVersions {
 
     fn is_current(&self, writer: &super::ConcreteStateWriter) -> bool {
         self.prior == writer.prior && self.sequence == writer.db.latest_sequence_number()
+    }
+
+    pub(super) fn record_phase(&mut self, prepared: &PreparedConcreteState) {
+        self.proven = Some((prepared.token(), prepared.next_identity()));
+    }
+
+    // The isolated writer proved the changed accounts against this exact root
+    // before sealing the phase. Do not scan a large change set for each read.
+    pub(super) fn changed(
+        &self,
+        writer: &super::ConcreteStateWriter,
+        prepared: &PreparedConcreteState,
+        address: [u8; 20],
+    ) -> Option<ConcreteRead<ConcreteAccountRecord>> {
+        let rows = prepared.changed_accounts();
+        if rows.len() > 2 || self.proven != Some((prepared.token(), prepared.next_identity())) {
+            return None;
+        }
+        let (_, account) = rows.iter().find(|(key, _)| *key == address)?;
+        if !self.is_current(writer) {
+            return None;
+        }
+        #[cfg(test)]
+        self.post_hits.set(self.post_hits.get() + 1);
+        Some(account.clone())
     }
 
     pub(super) fn remember_verified(
@@ -152,6 +183,7 @@ impl TransitionVersions {
 
     #[cfg(any(test, feature = "production_integration_test"))]
     pub(super) fn clear_verified(&mut self) {
+        self.proven = None;
         self.verified.get_mut().clear();
     }
 }

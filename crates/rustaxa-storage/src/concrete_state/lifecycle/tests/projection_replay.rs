@@ -356,11 +356,17 @@ fn prior_proofs_are_consumed_only_for_the_same_prepared_phase() {
     }
     assert_eq!(builder.writer.verified_account_hits(), 2);
 
+    assert_eq!(builder.writer.changed_account_hits(), 4);
     let previous = builder.current_view().unwrap().identity();
     let empty = builder
         .apply_phase(ConcreteObserverPhaseDelta::default())
         .unwrap();
     assert_eq!(previous, empty.identity());
+    builder.current_view().unwrap().account(first).unwrap();
+    assert_eq!(builder.writer.changed_account_hits(), 4);
+    builder
+        .apply_phase(ConcreteObserverPhaseDelta::default())
+        .unwrap();
     builder.apply_phase(transfer(30)).unwrap();
     assert_eq!(builder.writer.verified_account_hits(), 2);
 
@@ -372,6 +378,8 @@ fn prior_proofs_are_consumed_only_for_the_same_prepared_phase() {
     builder
         .writer
         .remove_prepared_account_version_for_test(first);
+    assert!(builder.current_view().unwrap().account(first).is_err());
+    assert_eq!(builder.writer.changed_account_hits(), 5);
     assert!(builder.apply_phase(transfer(40)).is_err());
     assert_eq!(builder.writer.verified_account_hits(), 2);
     assert!(builder.current_view().is_err());
@@ -424,6 +432,7 @@ fn prior_proofs_retain_at_most_two_small_accounts() {
             .unwrap();
         assert_eq!(row, ConcreteRead::Present(account(1, 5)));
     }
+    assert_eq!(builder.writer.changed_account_hits(), 1);
     builder.apply_phase(delta(vec![account(2, 6); 3])).unwrap();
     assert_eq!(builder.writer.verified_account_hits(), 2);
 }
@@ -470,11 +479,18 @@ fn prepared_proofs_distinguish_absence_deletion_and_database_changes() {
     builder.apply_phase(put()).unwrap();
     assert_eq!(builder.writer.verified_account_hits(), 2);
     let expected = builder.current_view().unwrap().account(address).unwrap();
+    assert_eq!(builder.writer.changed_account_hits(), 2);
     owner.writer.db.put(b"unrelated", b"write").unwrap();
+    assert_eq!(
+        builder.current_view().unwrap().account(address).unwrap(),
+        expected
+    );
+    assert_eq!(builder.writer.changed_account_hits(), 2);
     builder.apply_phase(put()).unwrap();
     assert_eq!(builder.writer.verified_account_hits(), 2);
     assert_eq!(
         builder.current_view().unwrap().account(address).unwrap(),
         expected
     );
+    assert_eq!(builder.writer.changed_account_hits(), 2);
 }
