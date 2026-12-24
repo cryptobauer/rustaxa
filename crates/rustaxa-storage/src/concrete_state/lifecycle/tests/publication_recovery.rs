@@ -357,3 +357,98 @@ fn prepared_primary_requires_its_original_owner_and_generation() -> anyhow::Resu
     }
     Ok(())
 }
+
+#[test]
+fn predecessor_reuse_requires_the_same_owner_and_generation() -> anyhow::Result<()> {
+    use crate::application_control::CertifiedPrimaryPlan;
+
+    for case in ["current", "foreign", "stale", "decoded"] {
+        let dir = tempfile::tempdir()?;
+        let storage = Arc::new(Storage::new(Config::new(dir.path().join("primary")))?);
+        let owner = storage.claim_application_owner()?;
+        let cursor = crate::StoredFinalizedRewardVoteCursor {
+            period: 1,
+            round: 1,
+            step: 3,
+            block_hash: ethereum_types::H256::repeat_byte(9),
+            votes_bundle_rlp: vec![0xc1, 0x07],
+        };
+        let mut batch = storage.create_write_batch();
+        storage.batch_put_raw(&mut batch, Column::Status, b"period", b"next")?;
+        storage
+            .pbft()
+            .replace_cert_votes_in_batch(&mut batch, &cursor.votes_bundle_rlp)?;
+        storage
+            .pbft()
+            .write_finalized_reward_vote_cursor_in_batch(&mut batch, cursor.clone())?;
+        let scope = owner.try_read(Duration::ZERO)?;
+        let generation = scope.generation();
+        let mut plan = owner.prepare_certified_primary_with_reward_reset(&scope, &batch, cursor)?;
+        drop(scope);
+        if case == "decoded" {
+            plan = CertifiedPrimaryPlan::decode(&plan.encode())?;
+        }
+        if matches!(case, "decoded" | "stale") {
+            let key: &[u8] = if case == "decoded" {
+                b"period"
+            } else {
+                b"unrelated"
+            };
+            let mut changed = storage.create_write_batch();
+            storage.batch_put_raw(&mut changed, Column::Status, key, b"changed")?;
+            storage.commit_write_batch_with_sync(changed, true)?;
+        }
+        let (storage, owner) = if case == "foreign" {
+            let other = Arc::new(Storage::new(Config::new(dir.path().join("other")))?);
+            let owner = other.claim_application_owner()?;
+            (other, owner)
+        } else {
+            (storage, owner)
+        };
+        let lifecycle = ConcreteStateLifecycle::create_fresh_exclusive(
+            dir.path().join("state"),
+            [4; 32],
+            Default::default(),
+            vec![slot(0)],
+        )?;
+        let owner = Arc::new(owner);
+        let state = ApplicationConcreteState::new(Arc::clone(&owner), lifecycle)?;
+        let scope = owner.try_read(Duration::ZERO)?;
+        assert_eq!(
+            scope.generation() == generation,
+            matches!(case, "current" | "foreign")
+        );
+        let prior = state.observation(&scope)?;
+        let period = prior.committed.period.checked_next().unwrap();
+        let (_, marker) = marker(&prior, 0x91);
+        let transition =
+            state.with_preparation(&scope, &prior, period, prior.committed, |mut builder, _| {
+                builder.apply_phase(Default::default())?;
+                Ok(builder.seal(&marker)?)
+            })?;
+        let result = state.prepare_certified_state(
+            &scope,
+            transition,
+            [9; 32],
+            encode_concrete_storage_catalog([slot(0)].into_iter()),
+            plan,
+            CertifiedPublicationBinding::TrieRoots(vec![3]),
+        );
+        match case {
+            "current" => {
+                result?;
+            }
+            "decoded" => assert_eq!(
+                result.err().expect("changed row").to_string(),
+                "CERTIFIED_PRIMARY_PREDECESSOR_CHANGED"
+            ),
+            _ => assert_eq!(
+                result.err().expect("stale plan").to_string(),
+                "CERTIFIED_REWARD_RESET_STALE_PLAN"
+            ),
+        }
+        assert_eq!(state.observation(&scope)?, prior);
+        assert!(storage.pending_certified_intent()?.is_none());
+    }
+    Ok(())
+}

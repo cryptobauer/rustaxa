@@ -74,7 +74,11 @@ impl ApplicationConcreteState {
         );
         let encoded = intent.encode();
         CertifiedPublicationIntent::decode(&encoded)?;
-        intent.primary.validate_predecessors(&self.owner.storage)?;
+        // Only the reward reset path captures every predecessor under the
+        // owner and generation checked above. Decoding loses that binding.
+        if intent.primary.reward_reset.is_none() {
+            intent.primary.validate_predecessors(&self.owner.storage)?;
+        }
         ensure!(
             self.owner
                 .storage
@@ -126,7 +130,7 @@ impl ApplicationConcreteState {
             "CERTIFIED_STATE_CONCRETE_CHANGED"
         );
         let raw = prepared.intent.encode();
-        // Preparation checked every predecessor before permit consumption.
+        // Preparation captured or rechecked every predecessor before permit consumption.
         // The same issuer and generation exclude intervening primary writes.
         // Recovery has no such scope and checks each row again in batch().
         let mut final_batch = self.owner.storage.create_write_batch();
