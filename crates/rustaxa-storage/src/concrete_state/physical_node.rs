@@ -188,6 +188,7 @@ pub(crate) struct ProjectionBranches {
     leaves: RefCell<Vec<Option<ProjectionLeaf>>>,
     #[cfg(test)]
     digest_hits: Cell<usize>,
+    verified: RefCell<Vec<Option<reference::VerifiedBytes>>>,
     encoded: RefCell<HashMap<[u8; 32], Vec<u8>>>,
 }
 

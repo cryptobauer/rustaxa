@@ -189,3 +189,62 @@ fn projected_hash_branch_rechecks_the_selected_child_and_current_siblings() {
     *sibling ^= 1;
     assert!(check(&store, paths[0]).is_err());
 }
+
+#[test]
+fn verified_bytes_require_both_digest_and_full_current_input() {
+    let cache = ProjectionBranches::default();
+    let bytes = vec![7; 532];
+    let expected = keccak256(&bytes);
+    let exact = Canonical::from(bytes.clone());
+    assert!(exact.matches_hash(&expected, Some(&cache), keccak256));
+    cache.clear();
+    assert!(exact.matches_hash(&expected, Some(&cache), |_| panic!("expected reuse")));
+    let mut changed = bytes.clone();
+    changed[531] ^= 1;
+    assert!(!Canonical::from(changed).matches_hash(&expected, Some(&cache), keccak256));
+    let mut other = expected;
+    other[31] ^= 1;
+    assert!(!exact.matches_hash(&other, Some(&cache), keccak256));
+    assert!(exact.matches_hash(&expected, Some(&cache), |_| panic!(
+        "failed checks must not replace a valid entry"
+    )));
+    for i in 0_u16..300 {
+        let raw = i.to_be_bytes().to_vec();
+        let hash = keccak256(&raw);
+        assert!(Canonical::from(raw).matches_hash(&hash, Some(&cache), keccak256));
+    }
+    assert_eq!(cache.verified.borrow().len(), 128);
+    assert!(exact.matches_hash(&expected, Some(&cache), keccak256));
+}
+
+#[test]
+fn colliding_reconstructions_evict_and_oversized_inputs_bypass() {
+    let cache = ProjectionBranches::default();
+    let first = vec![1; 32];
+    let digest = keccak256(&first);
+    let second = (0_u16..=u16::MAX)
+        .map(|n| n.to_be_bytes().to_vec())
+        .find(|row| keccak256(row)[0] & 127 == digest[0] & 127)
+        .unwrap();
+    let other = keccak256(&second);
+    let original = Canonical::from(first);
+    assert!(original.matches_hash(&digest, Some(&cache), keccak256));
+    assert!(Canonical::from(second).matches_hash(&other, Some(&cache), keccak256));
+    let mut called = false;
+    assert!(original.matches_hash(&digest, Some(&cache), |bytes| {
+        called = true;
+        keccak256(bytes)
+    }));
+    assert!(called);
+    let big = vec![4; 533];
+    let key = keccak256(&big);
+    let large = Canonical::from(big);
+    for _ in 0..2 {
+        called = false;
+        assert!(large.matches_hash(&key, Some(&cache), |bytes| {
+            called = true;
+            keccak256(bytes)
+        }));
+        assert!(called);
+    }
+}

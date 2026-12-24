@@ -37,6 +37,25 @@ impl Canonical<'_> {
                     cache.digest_hits.set(cache.digest_hits.get() + 1);
                     return true;
                 }
+                if let Some(cache) = projection
+                    && bytes.len() <= 532
+                {
+                    let slot = usize::from(expected[0] & 127);
+                    if cache
+                        .verified
+                        .borrow()
+                        .get(slot)
+                        .and_then(Option::as_ref)
+                        .is_some_and(|row| row.digest == *expected && row.bytes == bytes.as_ref())
+                    {
+                        return true;
+                    }
+                    if hash(bytes) != *expected {
+                        return false;
+                    }
+                    cache.remember_verified(slot, *expected, bytes);
+                    return true;
+                }
                 hash(bytes) == *expected
             }
         }
@@ -71,5 +90,36 @@ impl ProjectionBranches {
             }
         }
         hash
+    }
+}
+
+// Unlike the writer preimages, these bytes come from successful read-side
+// verification. The slot selects a candidate only. Every lookup compares the
+// complete current reconstruction after resolving the current sibling values.
+pub(super) struct VerifiedBytes {
+    digest: [u8; 32],
+    bytes: Vec<u8>,
+}
+
+impl ProjectionBranches {
+    fn remember_verified(&self, slot: usize, digest: [u8; 32], bytes: &[u8]) {
+        let mut slots = self.verified.borrow_mut();
+        if slots.is_empty() {
+            if slots.try_reserve_exact(128).is_err() {
+                return;
+            }
+            slots.resize_with(128, || None);
+        }
+        let row = slots[slot].get_or_insert_with(|| VerifiedBytes {
+            digest,
+            bytes: Vec::new(),
+        });
+        row.bytes.clear();
+        if row.bytes.try_reserve_exact(bytes.len()).is_err() {
+            slots[slot] = None;
+            return;
+        }
+        row.bytes.extend_from_slice(bytes);
+        row.digest = digest;
     }
 }
