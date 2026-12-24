@@ -126,7 +126,13 @@ impl ApplicationConcreteState {
             "CERTIFIED_STATE_CONCRETE_CHANGED"
         );
         let raw = prepared.intent.encode();
-        let mut final_batch = prepared.intent.primary.batch(&self.owner.storage)?;
+        // Preparation checked every predecessor before permit consumption.
+        // The same issuer and generation exclude intervening primary writes.
+        // Recovery has no such scope and checks each row again in batch().
+        let mut final_batch = self.owner.storage.create_write_batch();
+        for row in &prepared.intent.primary.rows {
+            row.append(&self.owner.storage, &mut final_batch)?;
+        }
         let reward_reset = prepared
             .intent
             .primary

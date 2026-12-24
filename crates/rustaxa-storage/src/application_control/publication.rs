@@ -30,6 +30,16 @@ struct Row {
     next: Option<Vec<u8>>,
 }
 
+impl Row {
+    fn append(&self, storage: &Storage, batch: &mut StorageWriteBatch) -> Result<()> {
+        match &self.next {
+            Some(value) => storage.batch_put_raw(batch, self.column, &self.key, value)?,
+            None => storage.batch_delete_raw(batch, self.column, &self.key)?,
+        }
+        Ok(())
+    }
+}
+
 /// A bounded batch with actual predecessor values. It grants no consensus authority.
 pub struct CertifiedPrimaryPlan {
     rows: Vec<Row>,
@@ -132,10 +142,7 @@ impl CertifiedPrimaryPlan {
                 prior.as_ref().map(|p| p.as_ref()) == row.prior.as_deref(),
                 "CERTIFIED_PRIMARY_PREDECESSOR_CHANGED"
             );
-            match &row.next {
-                Some(value) => storage.batch_put_raw(&mut batch, row.column, &row.key, value)?,
-                None => storage.batch_delete_raw(&mut batch, row.column, &row.key)?,
-            }
+            row.append(storage, &mut batch)?;
         }
         Ok(batch)
     }

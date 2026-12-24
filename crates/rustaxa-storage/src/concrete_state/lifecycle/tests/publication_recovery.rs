@@ -269,3 +269,91 @@ fn publishes_unchanged_large_catalog_then_adds_one_slot() {
         Some(2u64.to_le_bytes().to_vec())
     );
 }
+
+#[test]
+fn prepared_primary_requires_its_original_owner_and_generation() -> anyhow::Result<()> {
+    for change in ["before", "after", "foreign"] {
+        let dir = tempfile::tempdir()?;
+        let create = |name: &str| -> anyhow::Result<_> {
+            let storage = Arc::new(Storage::new(Config::new(dir.path().join(name)))?);
+            let owner = Arc::new(storage.claim_application_owner()?);
+            let lifecycle = ConcreteStateLifecycle::create_fresh_exclusive(
+                dir.path().join(format!("{name}-state")),
+                [4; 32],
+                Default::default(),
+                vec![slot(0)],
+            )?;
+            let state = ApplicationConcreteState::new(Arc::clone(&owner), lifecycle)?;
+            Ok((storage, owner, state))
+        };
+        let (storage, owner, state) = create("primary")?;
+        let mut batch = storage.create_write_batch();
+        storage.batch_put_raw(&mut batch, Column::Status, b"period", b"next")?;
+        let primary = storage.prepare_certified_primary(&batch)?;
+        let change_row = || -> anyhow::Result<()> {
+            let mut changed = storage.create_write_batch();
+            storage.batch_put_raw(&mut changed, Column::Status, b"period", b"changed")?;
+            storage.commit_write_batch_with_sync(changed, true)?;
+            Ok(())
+        };
+        if change == "before" {
+            change_row()?;
+        }
+        let scope = owner.try_read(Duration::ZERO)?;
+        let generation = scope.generation();
+        let prior = state.observation(&scope)?;
+        let period = prior.committed.period.checked_next().unwrap();
+        let (_, marker) = marker(&prior, 0x91);
+        let transition =
+            state.with_preparation(&scope, &prior, period, prior.committed, |mut builder, _| {
+                builder.apply_phase(Default::default())?;
+                Ok(builder.seal(&marker)?)
+            })?;
+        let prepared = state.prepare_certified_state(
+            &scope,
+            transition,
+            [9; 32],
+            encode_concrete_storage_catalog([slot(0)].into_iter()),
+            primary,
+            CertifiedPublicationBinding::TrieRoots(vec![3]),
+        );
+        if change == "before" {
+            let error = prepared.err().expect("the captured predecessor changed");
+            assert_eq!(error.to_string(), "CERTIFIED_PRIMARY_PREDECESSOR_CHANGED");
+            assert_eq!(state.observation(&scope)?, prior);
+            assert!(storage.pending_certified_intent()?.is_none());
+            assert_eq!(
+                storage.get_raw(Column::Status, b"period")?,
+                Some(b"changed".to_vec())
+            );
+            continue;
+        }
+        let prepared = prepared?;
+        drop(scope);
+        let foreign = change == "foreign";
+
+        let (storage, owner, state) = if foreign {
+            create("other")?
+        } else {
+            change_row()?;
+            (storage, owner, state)
+        };
+        let scope = owner.try_read(Duration::ZERO)?;
+        assert_eq!(scope.generation() == generation, foreign);
+        let before = state.observation(&scope)?;
+        let value = storage.get_raw(Column::Status, b"period")?;
+        let error = state
+            .publish_certified_state_retaining_scope(
+                scope,
+                prepared,
+                0,
+                &mut PublicationSignals::new(),
+            )
+            .expect_err("a changed owner or generation must invalidate the plan");
+        assert_eq!(error.to_string(), "CERTIFIED_STATE_STALE_OWNER");
+        assert!(storage.pending_certified_intent()?.is_none());
+        assert_eq!(storage.get_raw(Column::Status, b"period")?, value);
+        assert_eq!(state.observation(&owner.try_read(Duration::ZERO)?)?, before);
+    }
+    Ok(())
+}
