@@ -36,22 +36,22 @@ impl ProjectionBranches {
             leaves.resize_with(MAX_LEAVES, || None);
         }
         // Only the full path and value authorize a hit. Limit probing even
-        // when many keys share a suffix. Prefer an older value of this path
+        // when many keys share a suffix. Replace the first older value of this path
         // when all eight positions are occupied.
         let suffix = compact.last_chunk::<2>().copied().unwrap_or_default();
         let index = usize::from(u16::from_be_bytes(suffix)) % MAX_LEAVES;
-        let mut replace = index;
+        let mut replace = None;
         for offset in 0..8 {
             let slot = (index + offset) % MAX_LEAVES;
             let Some(leaf) = &leaves[slot] else {
-                replace = slot;
+                replace = Some(slot);
                 break;
             };
             if leaf.bytes[..leaf.compact_len] != *compact {
                 continue;
             }
             if leaf.bytes[leaf.compact_len..leaf.value_end] != *value {
-                replace = slot;
+                replace.get_or_insert(slot);
                 continue;
             }
             let encoded = &leaf.bytes[leaf.value_end..];
@@ -75,6 +75,7 @@ impl ProjectionBranches {
                 &[]
             };
             let value_end = compact.len() + value.len();
+            let replace = replace.unwrap_or(index);
             let mut bytes = leaves[replace].take().map_or_else(Vec::new, |e| e.bytes);
             bytes.clear();
             if bytes.try_reserve_exact(value_end + encoded.len()).is_ok() {
@@ -115,6 +116,22 @@ fn collisions_and_eviction_preserve_leaf_validation() {
         check(&path, &value);
     }
     assert_eq!(cache.leaf_count(), 8);
+    let same = ProjectionBranches::default();
+    let path = [0x20, 0, 0];
+    for n in 1..=9 {
+        let mut row = value.clone();
+        row[1] = n;
+        same.account_leaf(&path, &row).unwrap();
+        if n == 9 {
+            let slots = same.leaves.borrow();
+            let first = slots[0].as_ref().unwrap();
+            assert_eq!(
+                &first.bytes[first.compact_len..first.value_end],
+                row.as_slice()
+            );
+        }
+    }
+    assert_eq!(same.leaf_count(), 8);
     check(&[0x20], &value);
     check(&[0x20], &[0; 257]);
 }
