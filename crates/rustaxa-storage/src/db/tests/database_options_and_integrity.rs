@@ -2,9 +2,14 @@ use super::*;
 
 #[test]
 fn database_write_buffer_budget_applies_across_columns_after_reopen() -> Result<()> {
+    check_buffer_budget(7 * 1024 * 1024, false)?;
+    check_buffer_budget(128 * 1024 * 1024, true)
+}
+
+fn check_buffer_budget(bytes: usize, filters: bool) -> Result<()> {
     let path = unique_temp_dir("buffer_budget");
     let mut config = Config::new(path.clone());
-    config.db_write_buffer_size = 7 * 1024 * 1024;
+    config.db_write_buffer_size = bytes;
     let check_options = || -> Result<()> {
         let options_path = fs::read_dir(&config.db_path)?
             .collect::<std::io::Result<Vec<_>>>()?
@@ -19,6 +24,35 @@ fn database_write_buffer_budget_applies_across_columns_after_reopen() -> Result<
             .max()
             .expect("RocksDB should persist options");
         let options = fs::read_to_string(options_path)?;
+        for column in &config.column_families {
+            let header = format!("[CFOptions \"{}\"]", column.name());
+            let section = options
+                .split_once(&header)
+                .unwrap()
+                .1
+                .split('[')
+                .next()
+                .unwrap();
+            let setting = |name: &str| {
+                section
+                    .lines()
+                    .find_map(|line| line.trim().strip_prefix(name))
+                    .unwrap()
+            };
+            let enabled = filters
+                && matches!(
+                    column,
+                    Column::TrxPeriod | Column::FinalChainReceiptByTrxHash
+                );
+            assert_eq!(
+                setting("memtable_whole_key_filtering="),
+                enabled.to_string()
+            );
+            assert_eq!(
+                setting("memtable_prefix_bloom_size_ratio=").parse::<f64>()?,
+                if enabled { 0.01 } else { 0.0 }
+            );
+        }
         let mut db_budget = None;
         let mut column_buffers = Vec::new();
         for line in options.lines().map(str::trim) {
@@ -208,5 +242,41 @@ fn descriptor_comparator_releases_after_close_and_failed_open() -> Result<()> {
     let missing = ColumnFamilyDescriptor::new("missing", Options::default());
     assert!(DB::open_cf_descriptors(&options, dir.path(), [descriptor(), missing]).is_err());
     assert_eq!(drops.load(Ordering::Relaxed), 2);
+    Ok(())
+}
+
+#[test]
+fn hash_index_filters_preserve_snapshots_and_reopened_rows() -> Result<()> {
+    let (path, storage) = storage_at("hash_index_filters");
+    let columns = [Column::TrxPeriod, Column::FinalChainReceiptByTrxHash];
+    let key = [0x64; 32];
+    let mut sibling = key;
+    sibling[31] += 1;
+    for column in columns {
+        assert!(storage.get_raw(column, &key)?.is_none());
+        storage.put(column, &key, b"first")?;
+        let family = storage.db.raw.cf_handle(column.name()).unwrap();
+        storage.db.raw.flush_cf(&family)?;
+        let snapshot = storage.read_snapshot();
+        storage.put(column, &sibling, b"sibling")?;
+        assert_eq!(storage.get_raw(column, &key)?, Some(b"first".to_vec()));
+        storage.delete(column, &key)?;
+        assert!(storage.get_raw(column, &key)?.is_none());
+        assert!(snapshot.get(column, &sibling)?.is_none());
+        assert_eq!(snapshot.get(column, &key)?.as_deref(), Some(&b"first"[..]));
+    }
+    drop(storage);
+    let storage = Storage::open_existing(Config::new(path.clone()))?;
+    for column in columns {
+        assert!(storage.get_raw(column, &key)?.is_none());
+        assert_eq!(
+            storage.get_raw(column, &sibling)?,
+            Some(b"sibling".to_vec())
+        );
+        storage.put(column, &key, b"next")?;
+        assert_eq!(storage.get_raw(column, &key)?, Some(b"next".to_vec()));
+    }
+    drop(storage);
+    fs::remove_dir_all(path)?;
     Ok(())
 }

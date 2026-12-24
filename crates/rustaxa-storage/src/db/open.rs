@@ -61,11 +61,25 @@ impl Storage {
         opts.set_db_write_buffer_size(config.db_write_buffer_size);
         opts.set_max_open_files(config.max_open_files);
 
+        // These two bytewise indexes see mostly absent hashes during publication.
+        // A whole-key filter uses about 1% of each memtable's write buffer.
+        let mut filtered = opts.clone();
+        // The filters allocate on open. Avoid premature flushes if the shared
+        // budget cannot hold two default 64 MiB write buffers.
+        if config.db_write_buffer_size >= 128 * 1024 * 1024 {
+            filtered.set_memtable_whole_key_filtering(true);
+            filtered.set_memtable_prefix_bloom_ratio(0.01);
+        }
         let descriptors = || {
             config
                 .column_families
                 .iter()
-                .map(|col| col.descriptor(&opts))
+                .map(|col| match col {
+                    Column::TrxPeriod | Column::FinalChainReceiptByTrxHash => {
+                        col.descriptor(&filtered)
+                    }
+                    _ => col.descriptor(&opts),
+                })
                 .collect::<Vec<_>>()
         };
 
