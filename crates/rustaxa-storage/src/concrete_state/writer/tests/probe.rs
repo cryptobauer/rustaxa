@@ -496,3 +496,61 @@ fn isolated_node_rows_preserve_conflicts_and_sealed_bytes() {
     assert_eq!(run(0), scalar);
     assert_eq!(run(1), scalar);
 }
+
+#[test]
+fn descriptor_reuse_checks_the_current_bytes_before_each_observation() {
+    let source = TestDb::new();
+    let (_, identity, _) = seed_two_periods(&source, [7; 20]);
+    let writer = ConcreteStateWriter::open(&source.path, identity).unwrap();
+    let versions = version_probe::TransitionVersions::new(&writer);
+    let mut transition = writer.begin_isolated_transition().unwrap();
+    transition.enable_prior_account_reuse();
+    transition.apply_phase(&writer, Default::default()).unwrap();
+    let check = |valid| {
+        assert_eq!(transition.current_view(&writer, false).is_ok(), valid);
+        assert_eq!(transition.latest().is_ok(), valid);
+    };
+    check(true);
+    let read = || version_probe::observed_identity(&writer.db, Some(&versions));
+    assert_eq!(read().unwrap(), identity);
+    let mut changed = identity;
+    changed.state_root[0] ^= 1;
+    for other in [
+        changed,
+        ConcreteStateIdentity {
+            period: identity.period.checked_next().unwrap(),
+            ..identity
+        },
+    ] {
+        writer
+            .db
+            .put(DESCRIPTOR_KEY, encode_descriptor(other))
+            .unwrap();
+        assert_eq!(read().unwrap(), other);
+        check(false);
+    }
+    for invalid in [
+        vec![],
+        vec![0xff],
+        [encode_descriptor(identity), vec![0]].concat(),
+    ] {
+        writer.db.put(DESCRIPTOR_KEY, &invalid).unwrap();
+        check(false);
+        assert_eq!(
+            read().unwrap_err(),
+            decode_descriptor(&invalid).unwrap_err()
+        );
+    }
+    writer.db.delete(DESCRIPTOR_KEY).unwrap();
+    check(false);
+    assert_eq!(
+        read().unwrap_err(),
+        corrupt("concrete descriptor is missing")
+    );
+    writer
+        .db
+        .put(DESCRIPTOR_KEY, encode_descriptor(identity))
+        .unwrap();
+    assert_eq!(read().unwrap(), identity);
+    check(true);
+}

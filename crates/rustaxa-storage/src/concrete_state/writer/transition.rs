@@ -149,7 +149,9 @@ impl ConcreteTransitionWriter {
         &self,
         owner: &ConcreteStateWriter,
     ) -> Result<(), ConcreteReadError> {
-        if owner.transition_source_token()? != self.source_token {
+        if owner.source_token_with_prior(self.writer.transition_versions.as_deref())?
+            != self.source_token
+        {
             return Err(corrupt("concrete transition source changed"));
         }
         Ok(())
@@ -272,8 +274,15 @@ impl ConcreteStateWriter {
     pub(in crate::concrete_state) fn transition_source_token(
         &self,
     ) -> Result<(u64, u64), ConcreteReadError> {
+        self.source_token_with_prior(None)
+    }
+
+    fn source_token_with_prior(
+        &self,
+        prior: Option<&version_probe::TransitionVersions>,
+    ) -> Result<(u64, u64), ConcreteReadError> {
         self.ensure_durable_prior()?;
-        if current_identity(&self.db)? != self.durable_prior
+        if version_probe::observed_identity(&self.db, prior)? != self.durable_prior
             || self.persisted_sequence.get().is_some()
         {
             return Err(corrupt(

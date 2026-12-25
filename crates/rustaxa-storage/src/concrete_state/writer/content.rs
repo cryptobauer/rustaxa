@@ -253,7 +253,9 @@ impl ConcreteStateWriter {
         prepared: &PreparedConcreteState,
     ) -> Result<(), ConcreteReadError> {
         self.validate_prepared_binding(prepared)?;
-        if current_identity(&self.db)? != self.durable_prior {
+        if version_probe::observed_identity(&self.db, self.transition_versions.as_deref())?
+            != self.durable_prior
+        {
             return Err(corrupt("prepared state prior is no longer the descriptor"));
         }
         Ok(())

@@ -65,10 +65,12 @@ impl VersionProbe {
 
 // Only an isolated transition owns this probe. It borrows the lifecycle,
 // so the owner cannot publish, reopen or change the database during a read.
-// A write through another handle invalidates the entire set permanently.
+// An external write invalidates the account rows and proofs. The descriptor
+// is only an encoding of the prior and must match every fresh read.
 pub(super) struct TransitionVersions {
     prior: super::ConcreteStateIdentity,
     sequence: u64,
+    descriptor: Vec<u8>,
     accounts: VersionProbe,
     verified: RefCell<Vec<VerifiedAccount>>,
     proven: Option<((u64, u64), ConcreteStateIdentity)>,
@@ -89,6 +91,7 @@ impl TransitionVersions {
     pub(super) fn new(writer: &super::ConcreteStateWriter) -> Self {
         Self {
             prior: writer.prior,
+            descriptor: super::encode_descriptor(writer.prior),
             sequence: writer.db.latest_sequence_number(),
             accounts: VersionProbe::for_accounts(256),
             proven: None,
@@ -186,4 +189,21 @@ impl TransitionVersions {
         self.proven = None;
         self.verified.get_mut().clear();
     }
+}
+
+// Fetch the current descriptor even when the writer has not advanced.
+// Only the exact canonical encoding can bypass decoding.
+pub(super) fn observed_identity(
+    db: &rocksdb::DB,
+    prior: Option<&TransitionVersions>,
+) -> Result<ConcreteStateIdentity, super::ConcreteReadError> {
+    use super::{DESCRIPTOR_KEY, corrupt, decode_descriptor, diagnostic_io};
+    let bytes = db
+        .get_pinned(DESCRIPTOR_KEY)
+        .map_err(|e| diagnostic_io(e, "descriptor_get_prior_prepared", "default", "descriptor"))?
+        .ok_or_else(|| corrupt("concrete descriptor is missing"))?;
+    if let Some(matched) = prior.filter(|p| bytes.as_ref() == p.descriptor) {
+        return Ok(matched.prior);
+    }
+    decode_descriptor(&bytes)
 }
